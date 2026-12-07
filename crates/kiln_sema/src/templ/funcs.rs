@@ -1302,6 +1302,20 @@ impl Sema<'_, '_> {
         self.ast.templates.push_spec_written_args(first, loc, w);
     }
 
+    fn record_function_inst_redecl(
+        &mut self,
+        target: DeclId,
+        lexical: DeclId,
+        qualifier: Option<DeclId>,
+        name_loc: Loc,
+        ty: QualType,
+    ) {
+        let fspec = self.ast.decls.function(target).map(|x| x.spec).unwrap_or_default();
+        let redecl = self.builder().function_inst_redecl(target, lexical, name_loc, ty, fspec);
+        self.note_spec_written_ns(redecl, qualifier, lexical);
+        self.note_explicit_inst_decl(redecl);
+    }
+
     /// `[extern] template R f<args>(params);` for specialization `m.spec`
     /// ([temp.explicit]; §4.5): an explicit instantiation definition
     /// instantiates the definition (now or at the end of the translation
@@ -1326,16 +1340,11 @@ impl Sema<'_, '_> {
         let first_explicit =
             matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
         match (info.kind, declaration) {
-            (SpecKind::ExplicitSpecialization, true) => return,
-            (SpecKind::ExplicitInstantiationDeclaration, true) => {
-                // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): a repeated
-                // `extern template` keeps its own lexical/written opening
-                // without clobbering the earlier declaration.
-                let fspec = self.ast.decls.function(s).map(|x| x.spec).unwrap_or_default();
-                let redecl =
-                    self.builder().function_inst_redecl(s, lexical, name_loc, ty, fspec, false);
-                self.note_spec_written_ns(redecl, qualifier, lexical);
-                self.note_explicit_inst_decl(redecl);
+            (
+                SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
+                true,
+            ) => {
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
@@ -1348,6 +1357,7 @@ impl Sema<'_, '_> {
                     .arg(name)
                     .with_note(note);
                 self.emit(e);
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
@@ -1396,35 +1406,24 @@ impl Sema<'_, '_> {
             }
             self.note_spec_written_ns(s, qualifier, lexical);
             if declaration {
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
                 return;
             }
             self.module_note_explicit_inst_def(s);
-            // [temp.explicit]/10: the definition is instantiated (clang lists
-            // the specialization where the explicit instantiation appears).
             if self.ast.decls.member_list(lexical).is_some() {
                 self.ast.decls.append_member(lexical, s);
             }
             self.instantiate_function_definition(s, name_loc);
             if self.ast.definition(s).is_none() {
-                // Defined later: instantiated, and emitted, at the end of the
-                // TU (clang `PerformPendingInstantiations`).
                 self.queue_instantiation(s, name_loc);
                 let first = self.ast.first(s);
                 self.ast.templates.add_late_explicit_inst(first);
             }
             return;
         }
-        // `!first_explicit` && `!declaration`: explicit instantiation
-        // definition after an `extern template` declaration (WP-4738).
-        // Create a redeclaration in `lexical` so this definition records its
-        // own lexical/written opening while the earlier `extern template`
-        // keeps its own opening.
         self.module_note_explicit_inst_def(s);
         let anchor = self.explicit_inst_anchor();
-        let fspec = self.ast.decls.function(s).map(|x| x.spec).unwrap_or_default();
-        let redecl = self.builder().function_inst_redecl(s, lexical, name_loc, ty, fspec, true);
-        self.note_spec_written_ns(redecl, qualifier, lexical);
-        self.note_explicit_inst_decl(redecl);
+        self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
         self.instantiate_function_definition(s, name_loc);
         if self.ast.definition(s).is_none() {
             self.queue_instantiation(s, name_loc);
@@ -2087,11 +2086,16 @@ impl Sema<'_, '_> {
         let name = self.unqualified_decl_name(m);
         let lexical = self.ctx;
         match (info.kind, declaration) {
-            (SpecKind::ExplicitSpecialization, true) => return,
+            (SpecKind::ExplicitSpecialization, true) => {
+                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+                self.note_spec_written_ns(redecl, None, lexical);
+                self.note_explicit_inst_decl(redecl);
+                return;
+            }
             (SpecKind::ExplicitInstantiationDeclaration, true) => {
                 let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-                let redecl =
-                    self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec, false);
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
                 self.note_spec_written_ns(redecl, None, lexical);
                 self.note_explicit_inst_decl(redecl);
                 return;
@@ -2105,6 +2109,10 @@ impl Sema<'_, '_> {
                     .arg(name)
                     .with_note(note);
                 self.emit(e);
+                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+                self.note_spec_written_ns(redecl, None, lexical);
+                self.note_explicit_inst_decl(redecl);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
@@ -2147,8 +2155,7 @@ impl Sema<'_, '_> {
         // in-class member `m` or clobbering any earlier `extern template`.
         let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
         let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-        let redecl =
-            self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec, !declaration);
+        let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
         self.note_spec_written_ns(redecl, None, lexical);
         self.note_explicit_inst_decl(redecl);
         if !declaration {

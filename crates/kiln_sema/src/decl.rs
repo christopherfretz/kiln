@@ -11422,7 +11422,8 @@ impl Sema<'_, '_> {
     /// instantiated on use (WP-3819).
     pub(crate) fn instantiated_friend_definition(&self, f: DeclId) -> Option<DeclId> {
         self.ast.redecls_of(f).filter(|&y| y != f).find(|&y| {
-            self.ast.decls.get(y).misc().friend() != FriendKind::None
+            !self.ast.decls.get(y).misc().expl_inst_directive()
+                && self.ast.decls.get(y).misc().friend() != FriendKind::None
                 && !self.is_dependent_friend_fn(y)
                 && self.ast.instantiated_from(y).is_some_and(|p| {
                     self.ast.decls.function(p).is_some_and(|x| x.body.is_some())
@@ -12191,6 +12192,7 @@ impl Sema<'_, '_> {
             self.ast.templates.update_member_spec(i, |m| {
                 m.kind = kiln_ast::templates::SpecKind::ExplicitSpecialization;
             });
+            self.note_spec_written_ns(d, None, self.ctx);
         }
     }
 

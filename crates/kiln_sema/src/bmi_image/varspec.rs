@@ -369,5 +369,9 @@ impl Sema<'_, '_> {
                 },
             );
         self.note_spec_written_ns(s, qualified.then_some(s_ctx), lex);
+        let ty = self.ast.decls.get(s).ty().unwrap_or(QualType::ERROR);
+        let fspec = self.ast.decls.function(s).map(|x| x.spec).unwrap_or_default();
+        let redecl = self.builder().function_inst_redecl(s, lex, loc, ty, fspec);
+        self.note_spec_written_ns(redecl, qualified.then_some(s_ctx), lex);
     }
 }

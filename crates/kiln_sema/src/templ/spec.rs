@@ -1266,6 +1266,7 @@ impl Sema<'_, '_> {
 
     // -- explicit instantiations -----------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn add_explicit_class_inst_redecl(
         &mut self,
         spec: DeclId,
@@ -1274,9 +1275,11 @@ impl Sema<'_, '_> {
         lexical: DeclId,
         name_loc: Loc,
         record_written_inst: bool,
+        dump_kind: Option<bool>,
     ) -> DeclId {
         let tag = self.spec_redecl_tag(spec, keyword);
-        let redecl = self.builder().class_spec_redecl(spec, lexical, name_loc, tag);
+        let redecl =
+            self.builder().class_inst_redecl(spec, lexical, name_loc, tag, false, dump_kind);
         self.note_spec_written_ns(redecl, qualifier, lexical);
         if record_written_inst {
             self.note_explicit_inst_decl(redecl);
@@ -1363,21 +1366,15 @@ impl Sema<'_, '_> {
             self.record_extra_spec_written_args(spec, name_loc, written_list);
         }
         let lexical = self.ctx;
+        let has_qual = qual_record.is_some();
         match (info.kind, declaration) {
-            (SpecKind::ExplicitSpecialization, true) => return Ok(spec),
-            (SpecKind::ExplicitInstantiationDeclaration, true) => {
-                // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): a repeated
-                // `extern template` in a (possibly reopened) namespace keeps
-                // its own lexical opening and written namespace without
-                // clobbering the earlier declaration (matching clang's
-                // redeclaration `ClassTemplateSpecializationDecl`).
+            (
+                SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
+                true,
+            ) => {
+                let dump_kind = (info.kind == SpecKind::ExplicitSpecialization).then_some(true);
                 return Ok(self.add_explicit_class_inst_redecl(
-                    spec,
-                    keyword,
-                    qualifier,
-                    lexical,
-                    name_loc,
-                    qual_record.is_some(),
+                    spec, keyword, qualifier, lexical, name_loc, has_qual, dump_kind,
                 ));
             }
             _ => {
@@ -1388,7 +1385,15 @@ impl Sema<'_, '_> {
                     declaration,
                     name_loc,
                 )? {
-                    return Ok(spec);
+                    return Ok(self.add_explicit_class_inst_redecl(
+                        spec,
+                        keyword,
+                        qualifier,
+                        lexical,
+                        name_loc,
+                        has_qual,
+                        Some(false),
+                    ));
                 }
             }
         }
@@ -1436,6 +1441,7 @@ impl Sema<'_, '_> {
                 lexical,
                 name_loc,
                 qual_record.is_some(),
+                None,
             )
         };
         self.instantiate_members_of(spec, name_loc, declaration, 0);
@@ -1629,18 +1635,29 @@ impl Sema<'_, '_> {
         let inst_loc = ext.unwrap_or(template_loc);
         let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
         self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
+        let lexical = self.ctx;
+        if info.kind == SpecKind::ExplicitSpecialization {
+            // [temp.explicit]/8 (WP-4738): a no-effect explicit instantiation
+            // of an explicitly specialized member class still creates a
+            // directive-only redeclaration in its enclosing opening so its
+            // written-ref / lexical_ctx / written_ns point to this opening
+            // (checked before `has_written_out_of_class_member_def`, which is
+            // true once the explicit specialization is defined).
+            let tag = self.spec_redecl_tag(m, keyword);
+            let redecl = self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
+            self.note_spec_written_ns(redecl, None, lexical);
+            return Some(redecl);
+        }
         if self.ast.has_written_out_of_class_member_def(m) {
             return None;
         }
-        let lexical = self.ctx;
         match (info.kind, declaration) {
-            // [temp.explicit]/8 (clang: no effect).
-            (SpecKind::ExplicitSpecialization, _) => return None,
             // A repeated declaration is harmless and still keeps its own
             // lexical opening (WP-4738).
             (SpecKind::ExplicitInstantiationDeclaration, true) => {
                 let tag = self.spec_redecl_tag(m, keyword);
-                let redecl = self.builder().class_spec_redecl(m, lexical, name_loc, tag);
+                let redecl =
+                    self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
                 self.note_spec_written_ns(redecl, None, lexical);
                 return Some(redecl);
             }
@@ -1709,7 +1726,7 @@ impl Sema<'_, '_> {
         }
         let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
         let tag = self.spec_redecl_tag(m, keyword);
-        let redecl = self.builder().class_spec_redecl(m, lexical, name_loc, tag);
+        let redecl = self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
         self.note_spec_written_ns(redecl, None, lexical);
         if !declaration {
             if fresh {

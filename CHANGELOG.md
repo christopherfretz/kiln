@@ -14,19 +14,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and `DeclArena::written_ns` for every explicit instantiation declaration and
   definition (`[temp.explicit]`, `[namespace.def]`) — class templates, function
   templates, variable templates, member functions, static data members, and
-  member classes — as well as explicit and partial specializations
-  (`[temp.expl.spec]`) across reopened namespaces, header + translation-unit
-  boundaries, inline namespaces, and out-of-line qualified forms. Subsequent
-  explicit instantiation directives (e.g., an explicit instantiation definition
-  following an `extern template` declaration) now create their own redeclaration
-  `DeclId` in their enclosing lexical opening (`class_spec_redecl`,
-  `function_inst_redecl`, `var_spec_redecl`), keeping each earlier `extern
-  template` declaration's opening unclobbered while giving the definition its
-  own opening, extent, and `written_refs` owner. Visibility walks in
-  `kiln_ast::visibility` continue to follow clang's `getDeclContext()` rule
-  (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module BMI
-  declaration images without schema version bumps (`PCH 266`, `IMAGE 174`
-  unchanged; `spec/ast.md` §4.1/§4.3).
+  member classes (including repeated `extern template` and no-effect explicit
+  instantiations following an explicit specialization) — as well as explicit and
+  partial specializations (`[temp.expl.spec]`, including member class explicit
+  specializations in reopened namespaces) across reopened namespaces, header +
+  translation-unit boundaries, inline namespaces, and out-of-line qualified
+  forms. Per-directive redeclaration `DeclId`s (`class_inst_redecl`,
+  `function_inst_redecl`, `var_inst_redecl`) keep each earlier `extern template`
+  declaration's opening unclobbered while giving each directive its own opening,
+  extent, `written_refs` owner, and `members(opening)` entry (including function
+  and member function `extern template` declarations); kiln-only non-class
+  directive redeclarations carry `DeclMisc::expl_inst_directive` so `-fdump-ast`
+  stays aligned with the clang oracle and variable/static-member definitions do
+  not carry `VarStorage::Extern` or count as variable definitions. Visibility
+  walks in `kiln_ast::visibility` continue to follow clang's `getDeclContext()`
+  rule (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module
+  BMI declaration images without schema version bumps (`PCH 266`, `IMAGE 174`
+  unchanged; `spec/ast.md` §4.1/§4.3); a module interface containing repeated
+  function `extern template` declarations for the same specialization across
+  reopened namespace openings fails closed out of the native image (`"a
+  redeclared explicit instantiation declaration in a reopened namespace"`) and
+  replays from source so per-opening metadata is preserved.
 
 ### Fixed (WP-4708)
 

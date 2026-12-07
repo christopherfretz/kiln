@@ -5915,6 +5915,16 @@ impl Writer<'_, '_, '_> {
         let n = ast.decls.get(d);
         let in_skipped = |c: Option<DeclId>| c.is_some_and(|c| st.skipped.contains(&c));
         if in_skipped(n.ctx())
+            && d != ast.first(d)
+            && ast
+                .member_spec_info(ast.first(d))
+                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+        {
+            return Err(
+                "an explicit specialization of a member of a class template specialization",
+            );
+        }
+        if in_skipped(n.ctx())
             || (n.has(DeclFlags::HAS_LEXICAL_CTX) && in_skipped(ast.decls.lexical_ctx(d)))
         {
             let _ = st.skipped.insert(d);

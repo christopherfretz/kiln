@@ -497,6 +497,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             match s {
                 Search::Decl(d) => {
                     let n = self.ast.decls.get(d);
+                    if n.misc().expl_inst_directive() {
+                        continue;
+                    }
                     let kind = n.kind();
                     let explicit_inst = self.ast.spec_info(d).is_some_and(|(_, i)| {
                         matches!(
@@ -1035,9 +1038,20 @@ impl<'a, W: io::Write> Dumper<'a, W> {
     fn member_children(&self, d: DeclId, kids: &mut Vec<(Node, Option<&'static str>)>) {
         let decls = &self.ast.decls;
         for m in self.ast.members(d) {
+            let n = decls.get(m);
+            let misc = n.misc();
             if self.shown(d, m)
-                && decls.get(m).misc().friend() == FriendKind::None
+                && !misc.expl_inst_directive()
+                && misc.friend() == FriendKind::None
                 && decls.hidden_shadow(m).is_none()
+                && !(n.kind().is_function()
+                    && self.ast.spec_info(m).is_some_and(|(_, i)| {
+                        matches!(
+                            i.kind,
+                            SpecKind::ExplicitInstantiationDefinition
+                                | SpecKind::ExplicitInstantiationDeclaration
+                        )
+                    }))
             {
                 kids.push((Node::Decl(m), None));
             }
@@ -1816,16 +1830,24 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                     }
                     // clang's specialization kind word (an implicit
                     // instantiation's is printed once defined, above).
-                    let explicit = match ast.spec_info(d).map(|(_, i)| i.kind) {
-                        Some(SpecKind::ExplicitSpecialization) => Some("explicit_specialization"),
-                        Some(SpecKind::ExplicitInstantiationDefinition) => {
-                            Some("explicit_instantiation_definition")
-                        }
-                        Some(SpecKind::ExplicitInstantiationDeclaration) => {
-                            Some("explicit_instantiation_declaration")
-                        }
-                        _ if ast.partial_spec_info(d).is_some() => Some("explicit_specialization"),
-                        _ => None,
+                    let explicit = match n.misc().expl_inst_dump_kind() {
+                        Some(true) => Some("explicit_instantiation_declaration"),
+                        Some(false) => Some("explicit_instantiation_definition"),
+                        None => match ast.spec_info(d).map(|(_, i)| i.kind) {
+                            Some(SpecKind::ExplicitSpecialization) => {
+                                Some("explicit_specialization")
+                            }
+                            Some(SpecKind::ExplicitInstantiationDefinition) => {
+                                Some("explicit_instantiation_definition")
+                            }
+                            Some(SpecKind::ExplicitInstantiationDeclaration) => {
+                                Some("explicit_instantiation_declaration")
+                            }
+                            _ if ast.partial_spec_info(d).is_some() => {
+                                Some("explicit_specialization")
+                            }
+                            _ => None,
+                        },
                     };
                     if let Some(w) = explicit {
                         self.line.push(' ');

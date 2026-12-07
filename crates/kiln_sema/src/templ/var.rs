@@ -1147,6 +1147,7 @@ impl Sema<'_, '_> {
             let effect = self.check_explicit_var_inst_redecl(v, info, declaration, name_loc);
             let repeat_decl =
                 !effect && declaration && info.kind == SpecKind::ExplicitInstantiationDeclaration;
+            let after_spec = !effect && info.kind == SpecKind::ExplicitSpecialization;
             if effect {
                 // The point of instantiation stays where the specialization
                 // was first named (clang's `setTemplateSpecializationKind`).
@@ -1167,21 +1168,21 @@ impl Sema<'_, '_> {
                 self.instantiate_var_spec_init(v, name_loc);
             }
             let anchor = (effect && !declaration).then(|| self.explicit_inst_anchor()).flatten();
-            if effect || repeat_decl {
+            if effect || repeat_decl || after_spec {
                 // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a
-                // written redeclaration in `lexical` so this directive owns
-                // its enclosing lexical/written namespace opening without
-                // clobbering any earlier `extern template` or the implicit
-                // specialization listed in the template's opening.
-                let vspec = self
-                    .ast
-                    .decls
-                    .var(v)
-                    .map(|x| x.spec)
-                    .unwrap_or_default()
-                    .with_storage(kiln_ast::decl::VarStorage::Extern);
+                // directive-only redeclaration in `lexical` (hidden from
+                // `-fdump-ast`, listed in `members(lexical)`) so this directive
+                // owns its enclosing lexical/written namespace opening without
+                // clobbering any earlier `extern template` or marking a
+                // definition with `VarStorage::Extern`.
+                let base_spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
+                let vspec = if declaration {
+                    base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
+                } else {
+                    base_spec.with_storage(kiln_ast::decl::VarStorage::None)
+                };
                 let redecl =
-                    self.builder().var_spec_redecl(v, lexical, name_loc, declared.0, vspec);
+                    self.builder().var_inst_redecl(v, lexical, name_loc, declared.0, vspec);
                 self.note_spec_written_ns(redecl, d.qualifier, lexical);
                 self.note_explicit_inst_decl(redecl);
             }
@@ -1227,9 +1228,12 @@ impl Sema<'_, '_> {
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
         let mut repeat_decl = false;
+        let mut after_spec = false;
         if let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) {
             match info.kind {
-                SpecKind::ExplicitSpecialization => return,
+                SpecKind::ExplicitSpecialization => {
+                    after_spec = true;
+                }
                 SpecKind::ExplicitInstantiationDefinition => {
                     self.diag_explicit_inst_after_definition(
                         d,
@@ -1244,7 +1248,7 @@ impl Sema<'_, '_> {
                 }
                 _ => {}
             }
-            if !repeat_decl {
+            if !repeat_decl && !after_spec {
                 self.ast.templates.update_member_spec(i, |x| {
                     x.kind = kind;
                     x.point_of_instantiation = name_loc;
@@ -1254,21 +1258,22 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
-        // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a written
-        // redeclaration in `lexical` for this static data member explicit
-        // instantiation so it owns its enclosing lexical/written opening.
-        let vspec = self
-            .ast
-            .decls
-            .var(m)
-            .map(|x| x.spec)
-            .unwrap_or_default()
-            .with_storage(kiln_ast::decl::VarStorage::Extern);
-        let redecl = self.builder().var_spec_redecl(m, lexical, name_loc, declared.0, vspec);
+        let anchor = (!declaration && !after_spec).then(|| self.explicit_inst_anchor()).flatten();
+        // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a directive-only
+        // redeclaration in `lexical` (hidden from `-fdump-ast`, listed in
+        // `members(lexical)`) for this static data member explicit instantiation
+        // so it owns its enclosing lexical/written opening without setting
+        // `VarStorage::Extern` on a definition directive.
+        let base_spec = self.ast.decls.var(m).map(|x| x.spec).unwrap_or_default();
+        let vspec = if declaration {
+            base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
+        } else {
+            base_spec.with_storage(kiln_ast::decl::VarStorage::None)
+        };
+        let redecl = self.builder().var_inst_redecl(m, lexical, name_loc, declared.0, vspec);
         self.note_spec_written_ns(redecl, d.qualifier, lexical);
         self.note_explicit_inst_decl(redecl);
-        if declaration || repeat_decl {
+        if declaration || repeat_decl || after_spec {
             return;
         }
         self.instantiate_static_member_init(m, name_loc);

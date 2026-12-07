@@ -882,8 +882,16 @@ fields used by fewer than ~5% of decls of a kind go there.
   `members(opening)` lists exactly the declarations written directly in
   `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
   — including redeclarations and definitions of explicit and partial
-  specializations, explicit instantiations (`[temp.explicit]`), and opaque
-  enumerations declared in an earlier opening (WP-3874, WP-4738).
+  specializations, explicit instantiations (`[temp.explicit]`, including
+  `extern template` declarations and no-effect explicit instantiations
+  following an explicit specialization), and opaque enumerations declared
+  in an earlier opening (WP-3874, WP-4738). Per-directive explicit
+  instantiation redeclarations that clang does not emit in `-ast-dump`
+  (function, member function, variable, static data member, and member
+  class explicit instantiations) carry `DeclMisc::expl_inst_directive`,
+  which keeps them in `members(opening)` for namespace views while hiding
+  them from `-fdump-ast` and preventing variable-directive redeclarations
+  from being treated as variable definitions.
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate

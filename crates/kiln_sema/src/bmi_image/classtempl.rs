@@ -198,6 +198,21 @@ impl Writer<'_, '_, '_> {
 
     /// Lists class `d`, record `i`, an explicit or partial
     /// specialization, before its class checks.
+    fn check_carried_explicit_spec(ast: &kiln_ast::Ast, d: DeclId, kind: SpecKind) -> W<()> {
+        let misc = ast.decls.get(d).misc();
+        match kind {
+            SpecKind::ExplicitSpecialization
+                if misc.expl_inst_dump_kind().is_none() && !misc.expl_inst_directive() =>
+            {
+                Ok(())
+            }
+            SpecKind::ExplicitSpecialization
+            | SpecKind::ExplicitInstantiationDeclaration
+            | SpecKind::ExplicitInstantiationDefinition => Err("an explicit instantiation"),
+            _ => Err("an explicit specialization or instantiation"),
+        }
+    }
+
     pub(super) fn class_spec_entry(&mut self, d: DeclId, i: u32) -> W<()> {
         let ast = &self.s.ast;
         // A variable template's specializations are listed the same way
@@ -257,14 +272,7 @@ impl Writer<'_, '_, '_> {
         } else {
             let (_, si) = ast.spec_info(d).ok_or(MALFORMED)?;
             let si = *si;
-            match si.kind {
-                SpecKind::ExplicitSpecialization => {}
-                SpecKind::ExplicitInstantiationDeclaration
-                | SpecKind::ExplicitInstantiationDefinition => {
-                    return Err("an explicit instantiation");
-                }
-                _ => return Err("an explicit specialization or instantiation"),
-            }
+            Self::check_carried_explicit_spec(ast, d, si.kind)?;
             if si.from != ast.first(d) {
                 return Err("an explicit specialization or instantiation");
             }

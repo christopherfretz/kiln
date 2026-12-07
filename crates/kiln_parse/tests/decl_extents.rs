@@ -336,7 +336,7 @@ fn an_explicit_instantiation_row_keeps_its_attributes() {
         .filter(|&x| table.rows_of(x).count() == 1 && ast.spec_info(x).is_some())
         .collect();
     assert_eq!(fs.len(), 2, "f<int>, written twice as distinct explicit instantiation directives");
-    assert_eq!(ast.first(fs[1]), fs[0]);
+    assert_eq!(ast.first(fs[0]), ast.first(fs[1]));
     let vis = (AttrKind::VISIBILITY, AttrSyntax::Gnu, "visibility(\"hidden\")");
     assert_eq!(written(fs[0], 0), [(AttrKind::WEAK, AttrSyntax::Gnu, "weak")]);
     assert_eq!(written(fs[1], 0), [vis, (AttrKind::WEAK, AttrSyntax::Gnu, "weak")]);
@@ -351,9 +351,12 @@ fn an_explicit_instantiation_row_keeps_its_attributes() {
         .find(|&x| table.row_attrs(x, 0).next().is_some())
         .expect("v<int> has a written attribute");
     assert_eq!(written(var, 0), [(AttrKind::WEAK, AttrSyntax::Gnu, "weak")]);
-    // Merged: the decl-specifier attributes only.
-    let merged: Vec<AttrKind> =
-        ast.lists.iter(ast.attrs.of_decl(fs[0])).map(|a| ast.attrs.get(a).kind).collect();
+    // Merged: the decl-specifier attributes only (on the canonical specialization).
+    let merged: Vec<AttrKind> = ast
+        .lists
+        .iter(ast.attrs.of_decl(ast.first(fs[0])))
+        .map(|a| ast.attrs.get(a).kind)
+        .collect();
     assert!(merged.contains(&AttrKind::WEAK) && merged.contains(&AttrKind::VISIBILITY));
     let dump = table.dump(ast, &sm, Some(file));
     assert!(dump.contains(" attr=Weak@4:32-4:36"), "{dump}");
