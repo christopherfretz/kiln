@@ -284,6 +284,11 @@ Version 266 (WP-4721) carries `WrittenRefsSection::dtor_companions`,
 linking each companion destructor `RefRole::Type` row to its primary
 `Member`/`Expr` destructor row (spec/ast.md §18.4), validated on restore.
 
+Version 267 (WP-4742) extends `RegionPart` with `ReturnType`, `ParamType`,
+`Noexcept`, and `Explicit` so `WrittenRefs::subst_region` exposes
+pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
+§18.14.11, §18.14.12).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

@@ -1771,7 +1771,7 @@ impl Sema<'_, '_> {
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
-            let has_region = wr.has_subst_region(region_decl);
+            let has_region = wr.has_subst_region_for(region_decl, k.kind);
 
             let Some(stored) = k.unaccounted() else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
@@ -1818,6 +1818,45 @@ impl Sema<'_, '_> {
                                 "key {} has non-qualifying row for entry {}",
                                 id.index(),
                                 r.entry.index()
+                            ),
+                        );
+                    }
+                }
+                if has_region {
+                    let mut region_entries: Vec<WrittenRefId> =
+                        wr.subst_region(&self.ast, id).map(|(w, _, _)| w).collect();
+                    region_entries.sort_unstable();
+                    region_entries.dedup();
+                    for r in wr.subst_rows(id) {
+                        if r.flags & SUBST_EXPANDED == 0
+                            && region_entries.binary_search(&r.entry).is_err()
+                        {
+                            emit_err(
+                                at,
+                                format!(
+                                    "deduction key {} row entry {} is outside its recorded region for decl {}",
+                                    id.index(),
+                                    r.entry.index(),
+                                    region_decl.index()
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(failure) = wr.subst_fail(id)
+                        && let Some(entry) = failure.entry
+                        && region_entries.binary_search(&entry).is_err()
+                        && !wr
+                            .subst_rows(id)
+                            .iter()
+                            .any(|r| r.entry == entry && r.flags & SUBST_EXPANDED != 0)
+                    {
+                        emit_err(
+                            at,
+                            format!(
+                                "deduction key {} failure entry {} is outside its recorded region for decl {}",
+                                id.index(),
+                                entry.index(),
+                                region_decl.index()
                             ),
                         );
                     }

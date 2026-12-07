@@ -1439,6 +1439,9 @@ impl Sema<'_, '_> {
             self.check_friend_template_defaults(head);
         }
         let target = self.finish_template_pattern(f).unwrap_or(f);
+        if target != f {
+            self.note_function_template_region(target, Some(ds), d);
+        }
         if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
             self.record_extern_c(name, f);
         }

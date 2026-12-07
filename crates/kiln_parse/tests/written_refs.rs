@@ -14468,3 +14468,452 @@ fn record_member_type_taint_propagation_fails_closed() {
         });
     }
 }
+
+/// WP-4742: `WrittenRefs::subst_region(ast, id)` gives every reached and failed
+/// entry of a `SubstKind::Deduction` key an exact, stable pattern-relative
+/// coordinate across the function template's declaration pattern:
+/// 1. Leading return type failure (repro + namespace relocation equivalence),
+/// 2. Reached-and-succeeded entries (in both `Failed` and `Rejected` keys),
+/// 3. SFINAE failure in a parameter type (preserving parameter index and
+///    excluding default function arguments),
+/// 4. SFINAE failure in a trailing return type,
+/// 5. Deduction failure inside a default template argument (single decl and
+///    redeclaration) plus template-parameter-list `NttpType` / `TtpParams`,
+/// 6. Trailing `requires` clause (without disrupting `Satisfaction`) and
+///    `noexcept` specifier (free, member late-parsed, and local-scope SFINAE)
+///    plus conditional `explicit(...)`,
+/// 7. Stability across repeated deductions.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all Deduction pattern-relative coordinate parts")]
+fn deduction_pattern_relative_coordinates() {
+    use kiln_ast::written_refs::{DeductionStep, RegionPart, SubstKind, SubstOutcome};
+
+    let coord_of = |ast: &kiln_ast::Ast,
+                    sm: &SourceManager,
+                    id: kiln_ast::written_refs::SubstKeyId,
+                    target: kiln_ast::written_refs::WrittenRefId|
+     -> (RegionPart, u16, usize, String) {
+        let refs = &ast.written_refs;
+        let region: Vec<_> = refs.subst_region(ast, id).collect();
+        let mut ord = 0usize;
+        for &(entry, part, idx) in &region {
+            if entry == target {
+                let text = sm.span_text(refs.get(entry).range).unwrap_or("?").to_owned();
+                return (part, idx, ord, text);
+            }
+            if region
+                .iter()
+                .find(|&&(e, _, _)| e == target)
+                .is_some_and(|&(_, tp, ti)| tp == part && ti == idx)
+            {
+                ord += 1;
+            }
+        }
+        panic!("entry {} not found in subst_region for key {}", target.index(), id.index());
+    };
+
+    let region_coords = |ast: &kiln_ast::Ast,
+                         sm: &SourceManager,
+                         id: kiln_ast::written_refs::SubstKeyId|
+     -> Vec<(RegionPart, u16, String)> {
+        let refs = &ast.written_refs;
+        refs.subst_region(ast, id)
+            .map(|(entry, part, idx)| {
+                let text = sm.span_text(refs.get(entry).range).unwrap_or("?").to_owned();
+                (part, idx, text)
+            })
+            .collect()
+    };
+
+    let name_of = |ast: &kiln_ast::Ast, d: kiln_ast::DeclId| -> String {
+        ast.decls
+            .get(d)
+            .name()
+            .as_ident()
+            .map_or_else(String::new, |s| ast.symbols().as_str(s).to_owned())
+    };
+
+    // 1 + 7: Repro (`Failed` at `T::member`) + repeated deductions + namespace relocation.
+    let repro_src = "\
+struct X {};
+namespace from {
+template<class T> typename T::member pick(T) { return 1; }
+long pick(...) { return 0; }
+}
+namespace to {
+template<class T> typename T::member pick(T) { return 1; }
+long pick(...) { return 0; }
+}
+int use() {
+  return from::pick(X{}) + from::pick(X{}) + to::pick(X{}) + to::pick(X{});
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(repro_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let ded: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction).collect();
+            assert_eq!(ded.len(), 2, "compat={compat}\n{dump}");
+            let mut coords = Vec::new();
+            for (id, key) in ded {
+                assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                assert!(!refs.subst_diverged(id), "repeated deductions must not diverge\n{dump}");
+                let rows = refs.subst_rows(id);
+                assert_eq!(rows.len(), 1, "{dump}");
+                let fail_entry = refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                assert_eq!(fail_entry, rows[0].entry);
+                let c = coord_of(ast, sm, id, fail_entry);
+                assert_eq!(c, (RegionPart::ReturnType, 0, 0, "member".to_owned()), "{dump}");
+                coords.push(region_coords(ast, sm, id));
+            }
+            assert_eq!(coords[0], coords[1], "relocated templates must share exact coordinates");
+        });
+    }
+
+    // 2 + 3 + 4: Reached-and-succeeded entries (Failed + Rejected), parameter-type failure
+    // (with default function arg excluded), and trailing return type failure.
+    let sig_src = "\
+struct X {};
+struct HasOk { using ok = int; };
+template<class T> struct rr { using type = T; };
+template<class T> struct rr<T &> { using type = T; };
+
+// Parameter 0 succeeds (`ok`), trailing return type fails (`missing`).
+template<class T> auto trail_fail(T, typename T::ok) -> typename T::missing;
+long trail_fail(...);
+
+// Parameter 1 fails (`pbad`), default function arg (`T::ignored_def`) is excluded from ParamType.
+template<class T> int param_fail(T, typename T::pbad * = T::ignored_def);
+long param_fail(...);
+
+// Reached-and-succeeded in a Rejected Deduction key (`rr<T>::type`).
+template<class T> T &&fwd_fn(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+template<class T> T &&fwd_fn(typename rr<T>::type &&t) { return static_cast<T &&>(t); }
+
+long use() {
+  double d = 0;
+  fwd_fn<double &>(d);
+  return trail_fail(HasOk{}, 0) + param_fail(X{});
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(sig_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut saw_trail = false;
+            let mut saw_param = false;
+            let mut saw_fwd = false;
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                match name_of(ast, key.template).as_str() {
+                    "trail_fail" => {
+                        saw_trail = true;
+                        assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![
+                                (RegionPart::ParamType, 1, "ok".to_owned()),
+                                (RegionPart::ReturnType, 0, "missing".to_owned()),
+                            ],
+                            "{dump}"
+                        );
+                        let rows = refs.subst_rows(id);
+                        assert_eq!(rows.len(), 2, "{dump}");
+                        let ok_row = rows.iter().find(|r| r.entity.is_some()).expect("ok row");
+                        let fail_entry =
+                            refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                        assert_eq!(
+                            coord_of(ast, sm, id, ok_row.entry),
+                            (RegionPart::ParamType, 1, 0, "ok".to_owned())
+                        );
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::ReturnType, 0, 0, "missing".to_owned())
+                        );
+                    }
+                    "param_fail" => {
+                        saw_param = true;
+                        assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                        // Default function argument `T::ignored_def` must NOT appear in ParamType.
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![(RegionPart::ParamType, 1, "pbad".to_owned())],
+                            "{dump}"
+                        );
+                        let fail_entry =
+                            refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::ParamType, 1, 0, "pbad".to_owned())
+                        );
+                    }
+                    "fwd_fn" => {
+                        saw_fwd = true;
+                        assert_eq!(key.outcome, SubstOutcome::Rejected, "{dump}");
+                        let rows = refs.subst_rows(id);
+                        assert_eq!(rows.len(), 1, "{dump}");
+                        assert!(rows[0].entity.is_some(), "{dump}");
+                        assert_eq!(
+                            coord_of(ast, sm, id, rows[0].entry),
+                            (RegionPart::ParamType, 0, 0, "type".to_owned())
+                        );
+                    }
+                    other => panic!("unexpected Deduction key for {other}\n{dump}"),
+                }
+            }
+            assert!(saw_trail && saw_param && saw_fwd, "compat={compat}\n{dump}");
+        });
+    }
+
+    // 5: Default template argument failure (direct + redeclared), plus NttpType & TtpParams.
+    let head_src = "\
+struct X {};
+struct HasOk { using ok = int; };
+template<class T, class U = typename T::def_bad> int def_direct(T);
+long def_direct(...);
+
+template<class T, class U> int def_redecl(T);
+template<class T, class U = typename T::redecl_bad> int def_redecl(T);
+long def_redecl(...);
+
+template<class T, typename T::nttp_bad N> int nttp_fail(T);
+template<class, int> long nttp_fail(...);
+
+template<int N> struct Box {};
+template<class T, template<typename T::ok> class C> typename T::ret_bad ttp_fn(T, C<0>);
+long ttp_fn(...);
+
+long use() {
+  return def_direct(X{}) + def_redecl(X{}) + nttp_fail<X, 0>(X{}) + ttp_fn(HasOk{}, Box<0>{});
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(head_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            // Function template default args stay on the Deduction key, never DefaultArg keys.
+            assert!(
+                !refs.subst_keys().any(|(_, k)| k.kind == SubstKind::DefaultArg),
+                "function template defaults must not create DefaultArg keys\n{dump}"
+            );
+            let mut seen = std::collections::HashSet::new();
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                let tname = name_of(ast, key.template);
+                let fail_entry = refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                let extra = key.deduction().expect("DeductionExtra");
+                match tname.as_str() {
+                    "def_direct" => {
+                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(extra.step, DeductionStep::Default, "{dump}");
+                        assert_eq!(extra.index, 1, "{dump}");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::DefaultArg, 1, 0, "def_bad".to_owned())
+                        );
+                    }
+                    "def_redecl" => {
+                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(extra.step, DeductionStep::Default, "{dump}");
+                        assert_eq!(extra.index, 1, "{dump}");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::DefaultArg, 1, 0, "redecl_bad".to_owned())
+                        );
+                    }
+                    "nttp_fail" => {
+                        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                        assert_eq!(extra.step, DeductionStep::Explicit, "{dump}");
+                        assert_eq!(extra.index, 1, "{dump}");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::NttpType, 1, 0, "nttp_bad".to_owned())
+                        );
+                    }
+                    "ttp_fn" => {
+                        assert_eq!(extra.step, DeductionStep::Signature, "{dump}");
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![
+                                (RegionPart::TtpParams, 1, "ok".to_owned()),
+                                (RegionPart::ReturnType, 0, "ret_bad".to_owned()),
+                            ],
+                            "{dump}"
+                        );
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::ReturnType, 0, 0, "ret_bad".to_owned())
+                        );
+                    }
+                    other => panic!("unexpected Deduction key for {other}\n{dump}"),
+                }
+                seen.insert(tname);
+            }
+            assert_eq!(seen.len(), 4, "compat={compat}: {seen:?}\n{dump}");
+        });
+    }
+
+    // 6: Trailing `requires`, `noexcept` (free, member late-parsed, and local-scope SFINAE),
+    // and conditional `explicit(...)`.
+    let clauses_src = "\
+struct X {};
+struct Good { using ok = int; static constexpr bool req_ok = false; };
+
+// Trailing requires + default arg evidence -> Deduction delegates to Satisfaction.
+template<class T, class = typename T::ok>
+int req_fn(T) requires (T::req_ok);
+long req_fn(...);
+
+// Free function template with deferred noexcept(T::noex).
+template<class T> typename T::ret_bad free_noex(T) noexcept(T::noex);
+long free_noex(...);
+
+// Member function template with late-parsed noexcept(T::mem_noex).
+struct S {
+  template<class T> typename T::mem_bad mem_noex(T) noexcept(T::mem_noex);
+  static long mem_noex(...);
+};
+
+// Conditional explicit(...) on a constructor template (Post rejection).
+template<class T> struct Trait { static constexpr bool flag = true; };
+template<class T> struct CtorBox {
+  CtorBox() = default;
+  CtorBox(const CtorBox &) = default;
+  template<class U> explicit(!Trait<U>::flag) CtorBox(CtorBox<U> &&) {}
+};
+
+// Generic lambda in local scope where noexcept(T::local_noex) fails in SFINAE.
+template<class F, class T> auto call_lam(F f, T t) -> decltype(f(t));
+long call_lam(...);
+
+long use(const CtorBox<int> &box) {
+  auto lam = []<class T>(T) noexcept(T::local_noex) { return 1; };
+  CtorBox<int> copy(static_cast<const CtorBox<int> &&>(box));
+  (void)copy;
+  S s;
+  return req_fn(Good{}) + free_noex(X{}) + s.mem_noex(X{}) + call_lam(lam, X{});
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(clauses_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut saw_req = false;
+            let mut saw_free_noex = false;
+            let mut saw_mem_noex = false;
+            let mut saw_local_noex = false;
+            let mut saw_explicit = false;
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                let tname = name_of(ast, key.template);
+                match tname.as_str() {
+                    "call_lam" => {}
+                    "req_fn" => {
+                        saw_req = true;
+                        assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![
+                                (RegionPart::DefaultArg, 1, "ok".to_owned()),
+                                (RegionPart::Constraint, 0, "req_ok".to_owned()),
+                            ],
+                            "{dump}"
+                        );
+                        // Verify delegated Satisfaction key still sees ONLY Constraint.
+                        let sat_id = refs
+                            .subst_delegations(id)
+                            .iter()
+                            .find_map(|&d| {
+                                (d.kind == SubstKind::Satisfaction)
+                                    .then(|| refs.subst_delegation_key(d))
+                                    .flatten()
+                            })
+                            .expect("Satisfaction delegation");
+                        assert_eq!(
+                            region_coords(ast, sm, sat_id),
+                            vec![(RegionPart::Constraint, 0, "req_ok".to_owned())],
+                            "{dump}"
+                        );
+                    }
+                    "free_noex" => {
+                        saw_free_noex = true;
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![
+                                (RegionPart::ReturnType, 0, "ret_bad".to_owned()),
+                                (RegionPart::Noexcept, 0, "noex".to_owned()),
+                            ],
+                            "{dump}"
+                        );
+                        let fail_entry =
+                            refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::ReturnType, 0, 0, "ret_bad".to_owned())
+                        );
+                    }
+                    "mem_noex" => {
+                        saw_mem_noex = true;
+                        assert_eq!(
+                            region_coords(ast, sm, id),
+                            vec![
+                                (RegionPart::ReturnType, 0, "mem_bad".to_owned()),
+                                (RegionPart::Noexcept, 0, "mem_noex".to_owned()),
+                            ],
+                            "{dump}"
+                        );
+                        let fail_entry =
+                            refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                        assert_eq!(
+                            coord_of(ast, sm, id, fail_entry),
+                            (RegionPart::ReturnType, 0, 0, "mem_bad".to_owned())
+                        );
+                    }
+                    "" => {
+                        let rc = region_coords(ast, sm, id);
+                        if rc == vec![(RegionPart::Noexcept, 0, "local_noex".to_owned())] {
+                            // Generic lambda `operator()` template failing in `noexcept(...)`.
+                            saw_local_noex = true;
+                            assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+                            let fail_entry =
+                                refs.subst_fail(id).and_then(|f| f.entry).expect("fail entry");
+                            assert_eq!(
+                                coord_of(ast, sm, id, fail_entry),
+                                (RegionPart::Noexcept, 0, 0, "local_noex".to_owned())
+                            );
+                        } else {
+                            // Constructor template `CtorBox::CtorBox` with conditional `explicit(...)`.
+                            saw_explicit = true;
+                            assert_eq!(key.outcome, SubstOutcome::Rejected, "{dump}");
+                            assert_eq!(
+                                rc,
+                                vec![
+                                    (RegionPart::Explicit, 0, "flag".to_owned()),
+                                    (RegionPart::Explicit, 0, "!".to_owned()),
+                                ],
+                                "{dump}"
+                            );
+                            let rows = refs.subst_rows(id);
+                            assert_eq!(rows.len(), 2, "{dump}");
+                            assert_eq!(
+                                coord_of(ast, sm, id, rows[0].entry),
+                                (RegionPart::Explicit, 0, 0, "flag".to_owned())
+                            );
+                            assert_eq!(
+                                coord_of(ast, sm, id, rows[1].entry),
+                                (RegionPart::Explicit, 0, 1, "!".to_owned())
+                            );
+                        }
+                    }
+                    other => panic!("unexpected Deduction key for {other}\n{dump}"),
+                }
+            }
+            assert!(
+                saw_req && saw_free_noex && saw_mem_noex && saw_local_noex && saw_explicit,
+                "compat={compat}\n{dump}"
+            );
+        });
+    }
+}

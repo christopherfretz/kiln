@@ -5143,6 +5143,7 @@ impl Sema<'_, '_> {
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
         if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
             self.set_member_access(t);
             if d.qualifier.is_some() && self.templ.member_spec.is_some() {
                 self.specialize_member_template(t);
@@ -5233,6 +5234,9 @@ impl Sema<'_, '_> {
         self.act_on_written_trailing_requires(decl, d);
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
+        if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
+        }
         if templ.is_some()
             && let Some((SpecialName::Conversion(ct), _)) = d.special
             && let Some(kw) = self.placeholder_keyword(ct)

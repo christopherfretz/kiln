@@ -168,7 +168,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 173 (WP-4670) records failed and rejected function template deductions.
 /// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
 /// pure dependent base specifiers from dependent-value misses.
-pub(crate) const IMAGE_VERSION: u32 = 174;
+/// Version 175 (WP-4742) carries function template `Deduction` region spans
+/// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 175;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

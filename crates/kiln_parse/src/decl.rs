@@ -1728,6 +1728,9 @@ impl Parser<'_, '_> {
             let held = std::mem::take(&mut ds.held_attr_diags);
             self.s.release_held_attr_diags(held);
         }
+        if record_type_refs && ds.base_loc != before_specifier.0 {
+            ds.type_specifier_refs = before_specifier.1..self.s.ast.written_refs.len();
+        }
         self.reject_friend_storage(&mut ds, thread_spelling.as_deref().unwrap_or("thread_local"));
         if ctx == DeclaratorContext::TypeName {
             self.reject_type_name_specifiers(&mut ds, false);
@@ -1957,8 +1960,12 @@ impl Parser<'_, '_> {
             self.spec_error(&e, loc);
         }
         let open = self.bump().span.lo;
+        let lo = self.s.written_ref_len();
         if let Some(e) = self.with_greater_op(true, Self::parse_constant_expr) {
             ds.explicit_expr = self.s.act_on_explicit_operand(e);
+            if self.s.ast.written_refs.subst_keys_on() {
+                ds.explicit_refs = Some((lo, self.s.written_ref_len()));
+            }
             self.expect_closing(Punct::RParen, Punct::LParen, open);
         } else {
             ds.invalid = true;
@@ -5191,6 +5198,7 @@ impl Parser<'_, '_> {
         let mut params = Vec::new();
         let mut variadic = false;
         let fn_decl = is_function_declaration_clause(d, site);
+        let record_param_refs = fn_decl && self.s.ast.written_refs.subst_keys_on();
         loop {
             if self.at(Punct::RParen) || self.at_eof() {
                 break;
@@ -5227,6 +5235,7 @@ impl Parser<'_, '_> {
             let first = Some(needs_typename && params.is_empty());
             let saved_recovery = std::mem::replace(&mut self.param_recovery, first);
             let wmark = self.s.written_ref_mark();
+            let param_lo = if record_param_refs { self.s.written_ref_len() } else { 0 };
             let promoted_mark = self.promoted_wrefs.len();
             let specs_pos = self.pos();
             let mut ds = self.parse_decl_specifiers(DeclaratorContext::Prototype);
@@ -5302,6 +5311,12 @@ impl Parser<'_, '_> {
                         pd.attr_mark.1,
                         decl,
                     );
+                }
+            }
+            if record_param_refs {
+                let param_hi = self.s.written_ref_len();
+                if let Ok(idx) = u16::try_from(params.len()) {
+                    d.param_type_refs.push((idx, param_lo, param_hi));
                 }
             }
             if self.at(Punct::Equal) {
@@ -5601,6 +5616,7 @@ impl Parser<'_, '_> {
         let mut quals = Quals::NONE;
         let mut ref_qual = RefQual::None;
         let mut trailing = None;
+        let record_fn_refs = d.chunks.is_empty() && self.s.ast.written_refs.subst_keys_on();
         loop {
             let loc = self.loc();
             match self.kw() {
@@ -5645,12 +5661,16 @@ impl Parser<'_, '_> {
                         self.late_fn.noexcept = Some(self.capture_exception_spec());
                         exc = Some(ExcSpec::None);
                     } else {
+                        let exc_lo = if record_fn_refs { self.s.written_ref_len() } else { 0 };
                         let this = !d.friend
                             && self
                                 .s
                                 .act_on_start_this_scope(d.ctx == DeclaratorContext::Member, quals);
                         exc = Some(self.parse_exception_spec());
                         self.s.act_on_end_this_scope(this);
+                        if record_fn_refs {
+                            d.noexcept_refs = Some((exc_lo, self.s.written_ref_len()));
+                        }
                     }
                     // [except.spec]/2 (C++14): no exception specification
                     // in a typedef or alias-declaration (clang
@@ -5678,7 +5698,11 @@ impl Parser<'_, '_> {
                     self.bump();
                     // A failed type-id was diagnosed: the declarator is
                     // invalid.
+                    let ret_lo = if record_fn_refs { self.s.written_ref_len() } else { 0 };
                     let ty = self.parse_trailing_return_type(d, quals);
+                    if record_fn_refs {
+                        d.trailing_return_refs = Some((ret_lo, self.s.written_ref_len()));
+                    }
                     trailing = Some((ty, loc));
                     return (exc.unwrap_or_default(), quals, ref_qual, trailing);
                 }

@@ -8,6 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4742)
+
+- Expose stable pattern-relative coordinates for `SubstKind::Deduction` keys
+  through `WrittenRefs::subst_region(ast, id)` by adding `RegionPart` variants
+  `ReturnType`, `ParamType`, `Noexcept`, and `Explicit` and recording function
+  template declaration regions across return types (leading, declarator-wrapped,
+  conversion-type-id, trailing), parameter types (indexed, excluding default
+  function arguments), template-head parameters and default template arguments
+  (including redeclared defaults), trailing `requires` clauses, conditional
+  `explicit(...)` specifiers, and `noexcept(...)` specifications (including
+  late-parsed member `noexcept`). Scope region presence checks by kind
+  (`has_subst_region_for`) so existing `Alias`, `DefaultArg`, `PartialMatch`,
+  and `Satisfaction` regions and census counts are unchanged; verify Deduction
+  row and failure-entry region membership under `KILN_VERIFY_WRITTEN_REFS=1`;
+  bump PCH `FORMAT_VERSION` to 267 and BMI `IMAGE_VERSION` to 175
+  (`spec/ast.md` §18.14.11–12, `spec/pch.md`, `spec/modules.md`).
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced

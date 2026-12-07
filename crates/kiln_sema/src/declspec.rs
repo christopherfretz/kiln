@@ -284,6 +284,9 @@ pub struct DeclSpec {
     /// Written references from the base type specifier of a file-scope
     /// or member declaration.
     pub type_specifier_refs: std::ops::Range<usize>,
+    /// Written references recorded inside a conditional `explicit(...)`
+    /// specifier when substitution keys are enabled (WP-4742).
+    pub explicit_refs: Option<(u32, u32)>,
     /// The name of a dependent elaborated-type-specifier (`Member` in
     /// `class A<T>::Member`): where a [temp.friend]/5 friend is reported.
     pub dependent_tag_name: Option<Loc>,
@@ -967,6 +970,20 @@ pub struct Declarator {
     pub trailing_requires: Option<ExprId>,
     /// The written references recorded while parsing the trailing requires-clause.
     pub trailing_requires_refs: Option<(u32, u32)>,
+    /// Written reference spans `(param_index, lo, hi)` for each parameter's
+    /// declared type (excluding default arguments) when substitution keys are
+    /// enabled (WP-4742).
+    pub param_type_refs: Vec<(u16, u32, u32)>,
+    /// Written reference span `(lo, hi)` of an immediate exception
+    /// specification (`noexcept(...)` / `throw(...)`) when substitution keys
+    /// are enabled (WP-4742).
+    pub noexcept_refs: Option<(u32, u32)>,
+    /// Written reference span `(lo, hi)` of a trailing return type when
+    /// substitution keys are enabled (WP-4742).
+    pub trailing_return_refs: Option<(u32, u32)>,
+    /// Written reference span `(lo, hi)` of a conversion-type-id
+    /// (`operator T`) when substitution keys are enabled (WP-4742).
+    pub conversion_type_refs: Option<(u32, u32)>,
     /// Location of the `<` of a specialization template-id declarator-id
     /// (`f<int>`, `v<int>`), for `ClauseExtents` (WP-3703).
     pub spec_langle: Loc,
@@ -1204,6 +1221,10 @@ impl Declarator {
             abstract_at: None,
             trailing_requires: None,
             trailing_requires_refs: None,
+            param_type_refs: Vec::new(),
+            noexcept_refs: None,
+            trailing_return_refs: None,
+            conversion_type_refs: None,
             spec_langle: Loc::INVALID,
             attr_mark: (u32::MAX, 0),
             dropped: false,

@@ -334,7 +334,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 264 (WP-4658) carries complete dependent alias withholding decisions.
 /// Version 265 (WP-4702) carries function-prototype parameter text-owner links in written references.
 /// Version 266 (WP-4721) carries typed destructor-companion links in written references.
-pub(crate) const FORMAT_VERSION: u32 = 266;
+/// Version 267 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
+pub(crate) const FORMAT_VERSION: u32 = 267;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
