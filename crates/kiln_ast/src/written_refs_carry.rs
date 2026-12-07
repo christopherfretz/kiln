@@ -1194,7 +1194,9 @@ impl Ast {
         use crate::ids::space;
         let args = self.types.max_table_ids()[2];
         let ok = s.subst_keys.iter().all(|k| match k.kind {
-            SubstKind::DefaultArg => k.extra != 0 && k.extra as usize <= self.decls.len(),
+            SubstKind::DefaultArg | SubstKind::NttpType => {
+                k.extra != 0 && k.extra as usize <= self.decls.len()
+            }
             SubstKind::PartialMatch => k.extra as usize <= args,
             SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
@@ -1205,7 +1207,9 @@ impl Ast {
         let bounds = self.id_bounds();
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
         let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
-            SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
+            SubstKind::DefaultArg | SubstKind::NttpType => {
+                d.extra != 0 && d.extra as usize <= self.decls.len()
+            }
             SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
@@ -2258,7 +2262,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "exercise an entire attempt graph in one snapshot")]
     fn attempt_evidence_pch_round_trip() {
-        use crate::written_refs::{DeductionStep, REF_UNRESOLVED, SubstAccountCommit};
+        use crate::written_refs::{DeductionStep, REF_UNRESOLVED, RegionPart, SubstAccountCommit};
 
         let (mut ast, args, template) = with_deduction_template();
         let tu = ast.tu;
@@ -2268,6 +2272,11 @@ mod tests {
         let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
         let failing = refs.push(dep).unwrap();
         let skipped = refs.push(dep).unwrap();
+        let ded_spans = [
+            RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 },
+            RegionSpan { lo: 1, hi: 2, part: RegionPart::Noexcept, index: 0 },
+        ];
+        refs.set_subst_region(template, &ded_spans);
         let row = SubstRef {
             entry: failing,
             entity: None,
@@ -2360,6 +2369,11 @@ mod tests {
         assert_eq!(restored.subst_delegation_key(partial_edge), Some(partial));
         assert_eq!(restored.subst_key(rejected).outcome, SubstOutcome::Rejected);
         assert_eq!(restored.subst_key(rejected).deduction(), Some(extra));
+        assert_eq!(restored.subst_region_spans(template), &ded_spans);
+        assert_eq!(
+            restored.subst_region(&back, rejected).collect::<Vec<_>>(),
+            vec![(failing, RegionPart::ReturnType, 0), (skipped, RegionPart::Noexcept, 0)]
+        );
         assert_eq!(restored.subst_fail(rejected), None);
         assert!(restored.subst_diverged(rejected));
         assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));

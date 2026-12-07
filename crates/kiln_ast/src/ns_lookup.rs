@@ -53,6 +53,11 @@ pub use exact::{
 };
 use exact::{ExactPositions, LookupLimit};
 
+#[path = "ns_rename.rs"]
+mod rename;
+pub use rename::NsMerge;
+use rename::RenameLayout;
+
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
 const CHAIN_BOUND: usize = 4096;
@@ -472,14 +477,15 @@ pub fn walk_using_directive_closure(
 /// A namespace under a counterfactual view: one of the unit
 /// (`Real`, any declaration of it or a namespace alias naming it; the
 /// translation unit too), or a namespace the view creates (`New`, an index
-/// into [`NsCounterfactual::new_ns`]). In results, `Real` holds the
+/// into [`NsCounterfactual::new_ns`], followed by implied rename parents).
+/// In results, `Real` holds the
 /// namespace's first declaration, or for a found declaration the
 /// declaration itself.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum NsRef {
     /// A namespace (or, in [`NsFound::decl`], a declaration) of the unit.
     Real(DeclId),
-    /// The namespace `NsCounterfactual::new_ns[i]`.
+    /// A namespace explicitly created by the view or implied by a rename.
     New(u32),
 }
 
@@ -494,6 +500,9 @@ pub struct NewNs {
     /// a real one).
     pub inline: bool,
 }
+
+/// An absolute path of named namespace components, starting at the translation unit.
+pub type NsPath<'a> = &'a [Symbol];
 
 /// A hypothetical change to the unit for [`lookup_in_namespace`],
 /// [`resolve_ns_path`] and [`ns_closure`]: the lookup is answered as if
@@ -514,6 +523,9 @@ pub struct NsCounterfactual<'a> {
     /// content, its using-directives and its inline namespaces. The last
     /// entry for a namespace wins.
     pub rehome_ns: &'a [(DeclId, NsRef)],
+    /// Rename or wrap every opening of a namespace in place. Descendant
+    /// paths follow it except where explicitly re-homed.
+    pub rename_ns: &'a [(DeclId, NsPath<'a>)],
     /// `(namespace, declaration)`: the declaration is a member of the
     /// namespace. A declaration is matched by its own name and hides the
     /// namespace's directive closure like any own declaration (an
@@ -561,12 +573,13 @@ pub struct NsCounterfactual<'a> {
 impl NsCounterfactual<'_> {
     /// No change: the plain end-of-unit answer.
     pub const NONE: NsCounterfactual<'static> =
-        NsCounterfactual { new_ns: &[], rehome_ns: &[], add: &[], remove: &[] };
+        NsCounterfactual { new_ns: &[], rehome_ns: &[], rename_ns: &[], add: &[], remove: &[] };
 
     /// True when it changes nothing.
     pub fn is_empty(&self) -> bool {
         self.new_ns.is_empty()
             && self.rehome_ns.is_empty()
+            && self.rename_ns.is_empty()
             && self.add.is_empty()
             && self.remove.is_empty()
     }
@@ -587,6 +600,17 @@ pub enum NsViewError {
     /// A `rehome_ns` entry is not a `Namespace` declaration (an alias, or
     /// any other declaration).
     RehomeNotNamespace(DeclId),
+    /// The rename has no named source namespace or valid target path.
+    InvalidRename(DeclId),
+    /// Two root renames overlap, or a re-home cuts a renamed root or ancestor.
+    OverlappingRename(DeclId),
+    /// The opening's namespace name came from an expanded token.
+    MacroNamespaceName {
+        /// The opening being renamed.
+        decl: DeclId,
+        /// The raw location of its name token.
+        at: Loc,
+    },
     /// An `add` or `remove` of a `Namespace` declaration (namespaces move
     /// with `rehome_ns`), or of an `extern "C"` or `export` block (a
     /// `LinkageSpec` or `Export` declaration: list its members instead).
@@ -653,6 +677,13 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::RehomeNotNamespace(d) => {
                 write!(f, "re-homed declaration {} is not a namespace declaration", d.index())
+            }
+            NsViewError::InvalidRename(d) => write!(f, "invalid namespace rename {}", d.index()),
+            NsViewError::OverlappingRename(d) => {
+                write!(f, "overlapping namespace rename at declaration {}", d.index())
+            }
+            NsViewError::MacroNamespaceName { decl, at } => {
+                write!(f, "macro namespace name at {at:?} for declaration {}", decl.index())
             }
             NsViewError::NamespaceInAddRemove(d) => write!(
                 f,
@@ -858,7 +889,15 @@ pub fn lookup_in_namespace(
     name: DeclName,
     cf: &NsCounterfactual<'_>,
 ) -> Result<NsLookup, NsViewError> {
-    let v = View::new(ast, cf)?;
+    lookup_complete(&View::new(ast, cf)?, ns, name)
+}
+
+pub(super) fn lookup_complete(
+    v: &View<'_, '_>,
+    ns: NsRef,
+    name: DeclName,
+) -> Result<NsLookup, NsViewError> {
+    v.take_fail();
     let n = v.check_ns(ns)?;
     let r = v.lookup(n, name, &|_| true, None, true);
     v.moved_block_externs(name);
@@ -881,7 +920,16 @@ pub fn resolve_ns_path(
     from: NsRef,
     path: &[Symbol],
 ) -> Result<Option<NsRef>, NsViewError> {
-    let v = View::new(ast, cf)?;
+    resolve_complete(&View::new(ast, cf)?, from, path)
+}
+
+pub(super) fn resolve_complete(
+    v: &View<'_, '_>,
+    from: NsRef,
+    path: &[Symbol],
+) -> Result<Option<NsRef>, NsViewError> {
+    v.take_fail();
+    let ast = v.ast;
     let mut cur = v.check_ns(from)?;
     for &sym in path {
         let r = v.lookup(cur, DeclName::ident(sym), &|item| v.nested_name_kind(item), None, false);
@@ -894,7 +942,7 @@ pub fn resolve_ns_path(
                         v.refuse(NsViewError::Unanswerable(d));
                         return v.finish(None);
                     }
-                    DeclKind::Namespace | DeclKind::NamespaceAlias => NsRef::Real(v.ns_primary(d)),
+                    DeclKind::Namespace | DeclKind::NamespaceAlias => v.norm(NsRef::Real(d)),
                     _ => return v.finish(None),
                 },
             };
@@ -925,7 +973,22 @@ pub fn ns_closure(
     ns: NsRef,
     cf: &NsCounterfactual<'_>,
 ) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
-    let v = View::new(ast, cf)?;
+    closure_complete(&View::new(ast, cf)?, ns)
+}
+
+/// Merged namespace scopes produced by the in-place renames in `cf`.
+///
+/// # Errors
+/// The view is invalid or unanswerable.
+pub fn ns_rename_merges(ast: &Ast, cf: &NsCounterfactual<'_>) -> Result<Vec<NsMerge>, NsViewError> {
+    Ok(View::new(ast, cf)?.rename_merges())
+}
+
+pub(super) fn closure_complete(
+    v: &View<'_, '_>,
+    ns: NsRef,
+) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+    v.take_fail();
     let n = v.check_ns(ns)?;
     // Each namespace's path extends its parent's (visited before it).
     let mut out: Vec<(NsRef, Vec<NsRef>)> = Vec::new();
@@ -933,7 +996,7 @@ pub fn ns_closure(
     // Route uniqueness (spec/ast.md §4.3.1): a namespace reached by two
     // or more routes, one through an added directive, has the path the
     // paste decides.
-    let check = !cf.is_empty();
+    let check = !v.cf.is_empty();
     let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
     walk_closure(
         n,
@@ -1039,6 +1102,8 @@ pub(crate) struct View<'a, 'c> {
     /// `new_ns` or `rehome_ns` is not empty: the namespace tree (and with
     /// it the inline namespace sets) differs from the unit's.
     pub(crate) layout: bool,
+    /// The composed namespace topology for an in-place rename.
+    rename_layout: Option<RenameLayout>,
     /// The using-declarations being recomputed (the depth bound; a cycle
     /// guard, though the point-of-declaration rule already rules cycles
     /// out).
@@ -1566,20 +1631,24 @@ impl<'a, 'c> View<'a, 'c> {
 
     #[cfg(test)]
     fn new_for_test(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Self {
-        Self::init(ast, cf, None)
+        Self::init(ast, cf, None).expect("valid test counterfactual")
     }
 
+    #[allow(clippy::too_many_lines, reason = "one initialization per view cache")]
     fn init(
         ast: &'a Ast,
         cf: &'c NsCounterfactual<'c>,
         exact: Option<Box<ExactPositions<'a>>>,
-    ) -> Self {
-        let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
-        View {
+    ) -> Result<Self, NsViewError> {
+        let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty() || !cf.rename_ns.is_empty();
+        Ok(View {
             ast,
             cf,
             exact,
             layout,
+            rename_layout: (!cf.rename_ns.is_empty())
+                .then(|| RenameLayout::build(ast, cf))
+                .transpose()?,
             using_stack: RefCell::default(),
             dir_cache: RefCell::default(),
             fail: RefCell::default(),
@@ -1628,7 +1697,7 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
-        }
+        })
     }
 
     fn new_with_positions(
@@ -1636,10 +1705,20 @@ impl<'a, 'c> View<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         exact: Option<Box<ExactPositions<'a>>>,
     ) -> Result<Self, NsViewError> {
-        let v = Self::init(ast, cf, exact);
+        let v = Self::init(ast, cf, exact)?;
         let layout = v.layout;
         if cf.is_empty() {
             return Ok(v);
+        }
+        for &(t, d) in cf.add.iter().chain(cf.remove) {
+            v.check_decl(d)?;
+            match t {
+                NsRef::Real(t) => v.check_decl(t)?,
+                NsRef::New(i) if i as usize >= cf.new_ns.len() => {
+                    return Err(NsViewError::NoSuchNewNs(i));
+                }
+                NsRef::New(_) => {}
+            }
         }
         for n in cf.new_ns {
             v.check_ns(n.parent)?;
@@ -1653,7 +1732,6 @@ impl<'a, 'c> View<'a, 'c> {
         }
         for &(t, d) in cf.add.iter().chain(cf.remove) {
             v.check_ns(t)?;
-            v.check_decl(d)?;
             if matches!(
                 ast.decls.get(d).kind(),
                 DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
@@ -1662,7 +1740,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         for &(t, d) in cf.remove {
-            if v.norm(t) != NsRef::Real(v.member_home(d)) {
+            if v.norm(t) != v.norm(NsRef::Real(v.member_home(d))) {
                 return Err(NsViewError::NotAMember { ns: t, decl: d });
             }
         }
@@ -1670,8 +1748,15 @@ impl<'a, 'c> View<'a, 'c> {
             v.check_parent_cycles()?;
             v.check_layout_names()?;
         }
-        v.check_plain_runs()?;
-        v.check_macro_state(None)?;
+        if cf.rename_ns.is_empty()
+            || !cf.new_ns.is_empty()
+            || !cf.rehome_ns.is_empty()
+            || !cf.add.is_empty()
+            || !cf.remove.is_empty()
+        {
+            v.check_plain_runs()?;
+            v.check_macro_state(None)?;
+        }
         Ok(v)
     }
 
@@ -1712,6 +1797,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// enclosing namespace). Quadratic in the namespaces re-homed and
     /// created (each one's parent's inline set), linear in the rest.
     fn check_layout_names(&self) -> Result<(), NsViewError> {
+        if self.rename_layout.is_some() {
+            return self.check_rename_layout_names();
+        }
         let ast = self.ast;
         // `(namespace, parent in the view, name)`, each namespace once.
         let mut placed: Vec<(NsRef, NsRef, DeclName)> = Vec::new();
@@ -1806,7 +1894,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// real; checked views have no parent cycle).
     fn real_above(&self, r: NsRef) -> DeclId {
         let mut cur = r;
-        for _ in 0..=self.cf.new_ns.len() {
+        for _ in 0..CHAIN_BOUND {
             match cur {
                 NsRef::Real(d) => return d,
                 NsRef::New(_) => match self.parent(cur) {
@@ -1853,12 +1941,17 @@ impl<'a, 'c> View<'a, 'c> {
                         Err(NsViewError::Unanswerable(d))
                     }
                     DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit => {
-                        Ok(NsRef::Real(self.ns_primary(d)))
+                        Ok(self.norm(r))
                     }
                     _ => Err(NsViewError::NotANamespace(d)),
                 }
             }
-            NsRef::New(i) if (i as usize) < self.cf.new_ns.len() => Ok(r),
+            NsRef::New(i)
+                if (i as usize) < self.cf.new_ns.len()
+                    || self.rename_layout.as_ref().is_some_and(|l| l.groups.contains_key(&r)) =>
+            {
+                Ok(self.norm(r))
+            }
             NsRef::New(i) => Err(NsViewError::NoSuchNewNs(i)),
         }
     }
@@ -1913,14 +2006,18 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// `r` (checked by [`View::new`]) as the view names namespaces.
     pub(crate) fn norm(&self, r: NsRef) -> NsRef {
-        match r {
+        let primary = match r {
             NsRef::Real(d) => NsRef::Real(self.ns_primary(d)),
             NsRef::New(_) => r,
-        }
+        };
+        self.rename_layout.as_ref().map_or(primary, |l| l.canonical(primary))
     }
 
     /// The enclosing namespace of `y` in the view.
     pub(crate) fn parent(&self, y: NsRef) -> Option<NsRef> {
+        if let Some(layout) = &self.rename_layout {
+            return layout.groups.get(&self.norm(y))?.parent;
+        }
         match y {
             NsRef::New(i) => self.cf.new_ns.get(i as usize).map(|n| self.norm(n.parent)),
             NsRef::Real(d) => {
@@ -1938,6 +2035,9 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     fn is_inline(&self, y: NsRef) -> bool {
+        if let Some(layout) = &self.rename_layout {
+            return layout.groups.get(&self.norm(y)).is_some_and(|g| g.inline);
+        }
         match y {
             NsRef::New(i) => self.cf.new_ns.get(i as usize).is_some_and(|n| n.inline),
             NsRef::Real(d) => self.ast.decls.namespace(d).is_some_and(NamespaceData::is_inline),
@@ -1966,6 +2066,9 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// `x`'s inline namespace set in the view, outermost first.
     pub(crate) fn inline_set(&self, x: NsRef) -> Vec<NsRef> {
+        if let Some(layout) = &self.rename_layout {
+            return layout.inline_set(self.norm(x));
+        }
         let mut set: Vec<NsRef> = Vec::new();
         let mut i = 0;
         let mut cur = Some(x);
@@ -2005,7 +2108,7 @@ impl<'a, 'c> View<'a, 'c> {
             return false;
         }
         let hd = semantic_namespace(ast, d);
-        let home = NsRef::Real(hd);
+        let home = self.norm(NsRef::Real(hd));
         let e = ast.first(d);
         let rm = self.rm();
         if let Some(u) = ast.shadow_using(d) {
@@ -2112,7 +2215,14 @@ impl<'a, 'c> View<'a, 'c> {
     /// with [`Friends::Detached`], friend declarations left behind do not
     /// count (WP-4001).
     pub(crate) fn partial_move(&self, d: DeclId, friends: Friends) -> bool {
-        self.partial_move_with_owner(d, friends, None)
+        self.partial_move_with_owner(d, friends, None, false)
+    }
+
+    /// Like [`Self::partial_move`], but ignores block-scope `extern`
+    /// redeclarations (`Ast::is_block_scope_extern`) after the caller has
+    /// already verified their enclosing declarations moved to the same target.
+    pub(crate) fn partial_move_excluding_block_externs(&self, d: DeclId, friends: Friends) -> bool {
+        self.partial_move_with_owner(d, friends, None, true)
     }
 
     fn partial_move_with_owner(
@@ -2120,6 +2230,7 @@ impl<'a, 'c> View<'a, 'c> {
         d: DeclId,
         friends: Friends,
         member_owner: Option<DeclId>,
+        skip_block_externs: bool,
     ) -> bool {
         let ast = self.ast;
         let editable_members = member_owner == Some(ast.first(d));
@@ -2129,9 +2240,10 @@ impl<'a, 'c> View<'a, 'c> {
         if (!ast.all_redecls_c_language_linkage(d)
             || ast.c_language_linkage_entity_has_default_arg(d))
             && ast.redecls_of(d).any(|r| {
-                r != d
-                    && !self.in_remove(r)
-                    && !(friends == Friends::Detached && is_friend_decl(ast, r))
+                !(r == d
+                    || self.in_remove(r)
+                    || (skip_block_externs && ast.is_block_scope_extern(r))
+                    || (friends == Friends::Detached && is_friend_decl(ast, r)))
             })
         {
             return true;
@@ -2637,7 +2749,7 @@ impl<'a, 'c> View<'a, 'c> {
             if !seen.insert(primary) {
                 continue;
             }
-            let orig = NsRef::Real(semantic_namespace(self.ast, primary));
+            let orig = self.norm(NsRef::Real(semantic_namespace(self.ast, primary)));
             let dest = self.parent(NsRef::Real(primary)).unwrap_or(NsRef::Real(self.ast.tu));
             if dest != orig {
                 out.push((primary, dest));
@@ -3102,7 +3214,7 @@ impl<'a, 'c> View<'a, 'c> {
             let ast = self.ast;
             let mut edits = TagEdits {
                 changes_routes: !self.cf.new_ns.is_empty(),
-                changes_graph: !self.cf.rehome_ns.is_empty(),
+                changes_graph: !self.cf.rehome_ns.is_empty() || !self.cf.rename_ns.is_empty(),
                 ..TagEdits::default()
             };
             for (adding, &(at, d)) in self
@@ -3153,7 +3265,9 @@ impl<'a, 'c> View<'a, 'c> {
         if let Some(&why) = self.tag_stability.borrow().get(&name) {
             return why.map_or(Ok(()), Err);
         }
-        let table = self.layout_evidence().expect("a nonempty view has source evidence");
+        // An in-place rename needs the opening's name location, not the
+        // cut/paste table.
+        let Some(table) = self.layout_evidence() else { return Ok(()) };
         let Some(rows) = table.by_name.get(&name) else { return Ok(()) };
         if !self.tag_busy.borrow_mut().insert(name) {
             return Err(self.ast.tu);
@@ -3477,7 +3591,7 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         self.delta
             .get_or_init(|| {
-                if !self.cf.new_ns.is_empty() || !self.cf.rehome_ns.is_empty() {
+                if self.layout {
                     return None;
                 }
                 let mut out = HashSet::new();
@@ -3530,7 +3644,7 @@ impl<'a, 'c> View<'a, 'c> {
     pub(crate) fn edit_front(&self) -> u32 {
         let ast = self.ast;
         *self.front.get_or_init(|| {
-            if !self.cf.new_ns.is_empty() || !self.cf.rehome_ns.is_empty() {
+            if self.layout {
                 return 0;
             }
             let mut front = u32::MAX;
@@ -3606,7 +3720,7 @@ impl<'a, 'c> View<'a, 'c> {
         let anchor = self.anchor(ast.strip_shadow(x));
         match self.add_namespaces_of(anchor) {
             [] if self.in_remove(anchor) => None,
-            [] => Some(NsRef::Real(self.member_home(anchor))),
+            [] => Some(self.norm(NsRef::Real(self.member_home(anchor)))),
             &[t] if self.in_remove(anchor) => Some(t),
             _ => None,
         }
@@ -5990,9 +6104,12 @@ impl<'a, 'c> View<'a, 'c> {
         let put = |sum: &mut NameSummary, x: DeclId, templated: bool, block: bool| {
             self.put_summary(sum, x, templated, block);
         };
-        if let NsRef::Real(td) = t {
+        for td in self.physical_namespaces(t) {
             for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
                 if flags.contains(LookupFlags::VIA_INLINE) || self.removed(x) {
+                    continue;
+                }
+                if self.rename_layout.is_some() && ast.decls.get(x).kind() == DeclKind::Namespace {
                     continue;
                 }
                 match self.using_of(x) {
@@ -6028,14 +6145,17 @@ impl<'a, 'c> View<'a, 'c> {
                 put(&mut sum, x, self.in_templated(x), true);
             }
         }
-        sum.namespace =
+        sum.namespace = if self.rename_layout.is_some() {
+            self.renamed_namespace_child(t, name)
+        } else {
             self.cf.rehome_ns.iter().any(|&(r, p)| {
                 ast.decls.get(self.ns_primary(r)).name() == name && self.norm(p) == t
             }) || self
                 .cf
                 .new_ns
                 .iter()
-                .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t);
+                .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t)
+        };
         let sum = std::rc::Rc::new(sum);
         self.summaries.borrow_mut().insert((t, name), std::rc::Rc::clone(&sum));
         sum
@@ -6776,6 +6896,11 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         step(1);
         let usings: RefCell<Vec<DeclId>> = RefCell::default();
+        if self.rename_layout.is_some() {
+            self.renamed_own_set(self.norm(x), name, limit, accept, f);
+            self.added_entries(self.norm(x), name, limit, &usings, accept, friends, f);
+            return;
+        }
         if let NsRef::Real(xd) = x {
             if !self.cf.is_empty() {
                 self.check_regrouping(xd, name, limit);
@@ -7080,7 +7205,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move_with_owner(d, friends, member_owner)
+                _ if self.partial_move_with_owner(d, friends, member_owner, false)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -7484,7 +7609,12 @@ impl<'a, 'c> View<'a, 'c> {
     fn path_unsafe(&self, w: &Written, at: DeclId, depth: usize) -> bool {
         match w {
             Written::Unknown => self.touches_nested_names(),
-            Written::Known { names, global, aliases, .. } => {
+            Written::Known { names, global, aliases, comps } => {
+                if aliases.is_empty()
+                    && self.direct_namespace_path_survives(comps, *global, at, depth)
+                {
+                    return false;
+                }
                 self.touches_names(names, *global, at)
                     || names.iter().any(|&n| self.tag_name_stable(n).is_err())
                     || (!aliases.is_empty() && depth >= ALIAS_DEPTH_BOUND)
@@ -7502,6 +7632,7 @@ impl<'a, 'c> View<'a, 'c> {
         let cf = self.cf;
         !cf.new_ns.is_empty()
             || !cf.rehome_ns.is_empty()
+            || !cf.rename_ns.is_empty()
             || *self.nested_touch.get_or_init(|| {
                 cf.add.iter().chain(cf.remove).any(|&(_, d)| {
                     matches!(
@@ -7526,6 +7657,9 @@ impl<'a, 'c> View<'a, 'c> {
             return true;
         }
         if !cf.rehome_ns.is_empty() && self.rehome_touches(names, global, at) {
+            return true;
+        }
+        if self.rename_touches_names(names, global, at) {
             return true;
         }
         let (moved_names, targets) = self.touch_index.get_or_init(|| {
@@ -7858,7 +7992,7 @@ impl<'a, 'c> View<'a, 'c> {
         holders.extend(self.inline_set(x));
         let mut decls: Vec<DeclId> = Vec::new();
         for &y in &holders {
-            if let NsRef::Real(yd) = y {
+            for yd in self.physical_namespaces(y) {
                 self.directive_decls_of(yd, &mut decls);
             }
         }
@@ -7901,7 +8035,7 @@ impl<'a, 'c> View<'a, 'c> {
             if !self.cf.is_empty() && self.written_unsafe(d) {
                 self.refuse(NsViewError::Unanswerable(d));
             }
-            f(NsRef::Real(self.ns_primary(t)), Some(d), i >= kept || self.layout_held(x, d));
+            f(self.norm(NsRef::Real(t)), Some(d), i >= kept || self.layout_held(x, d));
         }
     }
 
@@ -7990,6 +8124,7 @@ impl<'a, 'c> View<'a, 'c> {
         // overload set can be large).
         let mut entities: HashMap<NsRef, usize> = HashMap::new();
         let entity = |r: NsRef| match r {
+            NsRef::Real(d) if ast.decls.get(d).kind() == DeclKind::Namespace => self.norm(r),
             NsRef::Real(d) => NsRef::Real(ast.first(d)),
             NsRef::New(_) => r,
         };
@@ -8096,6 +8231,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// unit.
     fn layout_held(&self, x: NsRef, d: DeclId) -> bool {
         if !self.layout {
+            return false;
+        }
+        if self.rename_layout.is_some() && self.rehomed_around(d).is_empty() {
             return false;
         }
         let h = semantic_namespace(self.ast, d);
@@ -8467,7 +8605,7 @@ mod tests {
         let cf =
             NsCounterfactual { add: &[(NsRef::Real(tu), benign_decl)], ..NsCounterfactual::NONE };
         let exact = Box::new(ExactPositions::new_for_test(&sm));
-        let view = View::init(&ast, &cf, Some(exact));
+        let view = View::init(&ast, &cf, Some(exact)).expect("valid test counterfactual");
         let opts = StableOpts { force_recheck: true, ..StableOpts::LOOKUP };
 
         // Baseline: `T` row is present, so `T2` certifies.

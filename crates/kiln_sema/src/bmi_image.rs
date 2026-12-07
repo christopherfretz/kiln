@@ -169,7 +169,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
 /// pure dependent base specifiers from dependent-value misses.
 /// Version 175 (WP-4704) adds `COLD_CONV_WRITTEN` carrying `ColdExprData::conv_written_type`.
-pub(crate) const IMAGE_VERSION: u32 = 175;
+/// Version 176 (WP-4720) carries `SubstKind::NttpType` keys and delegations.
+/// Version 177 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) on
+/// references to non-dependent template locals instead of `ExprDeps::INSTANTIATION`.
+/// Version 178 (WP-4742) carries function template `Deduction` region spans
+/// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 178;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

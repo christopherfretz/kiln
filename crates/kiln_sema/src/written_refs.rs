@@ -1658,10 +1658,150 @@ impl Sema<'_, '_> {
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
         self.report_declarative_ref_faults();
+        self.report_failed_route_presence_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
         }
+    }
+
+    /// Verifies presence invariant P (spec/ast.md §18.16.1, WP-4730) on
+    /// recorded failure rows across entries, specializations, substitution
+    /// keys, and in-scope token-less selections under
+    /// `KILN_VERIFY_WRITTEN_REFS=1`.
+    fn report_failed_route_presence_faults(&self) {
+        use kiln_ast::written_refs::{RouteState, TokenLessRole};
+
+        if self.is_c() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let refs = &self.ast.written_refs;
+        for (id, r) in refs.iter() {
+            self.check_failed_route_presence(
+                "entry",
+                id,
+                r.entity,
+                r.flags,
+                r.how,
+                refs.adl_set(id).is_some(),
+                false,
+                refs.route_state(id),
+            );
+        }
+        for (_, r) in refs.specs() {
+            self.check_failed_route_presence(
+                "spec",
+                r.entry,
+                r.entity,
+                r.flags,
+                r.how,
+                refs.spec_adl_set(r).is_some(),
+                r.naming_class.is_some(),
+                refs.spec_route_state(r),
+            );
+        }
+        for (kid, _) in refs.subst_keys() {
+            for r in refs.subst_rows(kid) {
+                self.check_failed_route_presence(
+                    "subst",
+                    r.entry,
+                    r.entity,
+                    r.flags,
+                    r.how,
+                    refs.subst_adl_set(r).is_some(),
+                    r.naming_class.is_some(),
+                    refs.subst_route_state(r),
+                );
+            }
+        }
+        for r in refs.token_less_selections() {
+            if matches!(
+                r.role,
+                TokenLessRole::RangeBegin
+                    | TokenLessRole::RangeEnd
+                    | TokenLessRole::RangeNe
+                    | TokenLessRole::RangeInc
+                    | TokenLessRole::RangeDeref
+                    | TokenLessRole::Get
+                    | TokenLessRole::OperatorCoAwait
+                    | TokenLessRole::DefaultedCmpMember
+            ) && refs.token_less_route_state(r) == RouteState::NotInScope
+            {
+                let at = sm.spelling_loc(r.loc);
+                let msg = format!(
+                    "token-less ({:?}): in-scope lookup row lacks a route set (invariant P)",
+                    r.role
+                );
+                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "row fields for invariant P failure check")]
+    fn check_failed_route_presence(
+        &self,
+        label: &str,
+        w: WrittenRefId,
+        entity: Option<DeclId>,
+        flags: u8,
+        how: RefLookup,
+        has_adl: bool,
+        class_lookup: bool,
+        state: kiln_ast::written_refs::RouteState,
+    ) {
+        use kiln_ast::written_refs::{
+            REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RouteState, SPEC_BUILTIN,
+            SUBST_DEPENDENT,
+        };
+
+        if entity.is_some()
+            || flags & REF_UNRESOLVED == 0
+            || flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
+            || state != RouteState::NotInScope
+        {
+            return;
+        }
+        let sm = self.diags.sm();
+        let refs = &self.ast.written_refs;
+        let r = refs.get(w);
+        let allocation_syntax = r.role == RefRole::Operator
+            && sm
+                .span_text(r.range)
+                .is_some_and(|text| text.starts_with("new") || text.starts_with("delete"));
+        let failed_oper =
+            matches!(r.role, RefRole::Operator | RefRole::UdSuffix) && !allocation_syntax;
+        let failed_unqual_call = r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && !class_lookup
+            && (has_adl
+                || matches!(how, RefLookup::Adl | RefLookup::Both)
+                || refs
+                    .found_at_definition(w)
+                    .is_some_and(|set| set.adl() || !set.dependent_base())
+                || refs.is_failed_unqual_member_call(w));
+        let qualified = !class_lookup
+            && !allocation_syntax
+            && r.flags & REF_MEMBER == 0
+            && match r.qualifier.link() {
+                QualLink::Global => true,
+                QualLink::Entry(q) => refs.get(q).entity.is_some_and(|d| {
+                    self.kind_of(self.ast.resolve_alias(d)) == DeclKind::Namespace
+                }),
+                QualLink::Specifier => refs.specifier_namespace(w).is_some(),
+                QualLink::None => false,
+            };
+        if !failed_oper && !failed_unqual_call && !qualified {
+            return;
+        }
+        let at = sm.spelling_loc(r.range.lo);
+        let spelling = sm.span_text(r.range).unwrap_or("");
+        let msg = format!(
+            "{label} ({}) {spelling:?}: failed lookup row lacks a route set (invariant P)",
+            r.role.spelling()
+        );
+        self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
     }
 
     /// Verifies that dumped key identities remain distinguishable.
@@ -1695,6 +1835,13 @@ impl Sema<'_, '_> {
                     let msg = "completed DefaultArg key does not hold one converted argument";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
                 }
+                if d.kind == SubstKind::NttpType
+                    && !matches!(refs.subst_root(id), [root] if root.as_type().is_some())
+                {
+                    let at = self.ast.decls.get(d.parameter().unwrap_or(d.template)).loc();
+                    let msg = "completed NttpType key does not hold one substituted type";
+                    self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                }
                 if d.kind == SubstKind::Satisfaction
                     && (refs.subst_root(id).is_empty()
                         || refs.subst_root(id).iter().any(|slot| {
@@ -1722,6 +1869,15 @@ impl Sema<'_, '_> {
                     p,
                     format!(
                         "completed substitution of a default argument of '{name}' has no DefaultArg key"
+                    ),
+                )
+            } else if d.kind == SubstKind::NttpType
+                && let Some(p) = d.parameter()
+            {
+                (
+                    p,
+                    format!(
+                        "completed substitution of a non-type parameter type of '{name}' has no NttpType key"
                     ),
                 )
             } else if d.kind == SubstKind::Satisfaction {
@@ -1752,7 +1908,7 @@ impl Sema<'_, '_> {
                 refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
             let Some((_, first)) = rows.next() else { continue };
             let kind = match part {
-                RegionPart::NttpType | RegionPart::TtpParams => SpecUnkeyedKind::NttpType,
+                RegionPart::TtpParams => SpecUnkeyedKind::NttpType,
                 _ => SpecUnkeyedKind::Alias,
             };
             if first.was_unkeyed(kind) || rows.any(|(_, row)| row.was_unkeyed(kind)) {
@@ -1800,7 +1956,7 @@ impl Sema<'_, '_> {
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
-            let has_region = wr.has_subst_region(region_decl);
+            let has_region = wr.has_subst_region_for(region_decl, k.kind);
 
             let Some(stored) = k.unaccounted() else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
@@ -1847,6 +2003,45 @@ impl Sema<'_, '_> {
                                 "key {} has non-qualifying row for entry {}",
                                 id.index(),
                                 r.entry.index()
+                            ),
+                        );
+                    }
+                }
+                if has_region {
+                    let mut region_entries: Vec<WrittenRefId> =
+                        wr.subst_region(&self.ast, id).map(|(w, _, _)| w).collect();
+                    region_entries.sort_unstable();
+                    region_entries.dedup();
+                    for r in wr.subst_rows(id) {
+                        if r.flags & SUBST_EXPANDED == 0
+                            && region_entries.binary_search(&r.entry).is_err()
+                        {
+                            emit_err(
+                                at,
+                                format!(
+                                    "deduction key {} row entry {} is outside its recorded region for decl {}",
+                                    id.index(),
+                                    r.entry.index(),
+                                    region_decl.index()
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(failure) = wr.subst_fail(id)
+                        && let Some(entry) = failure.entry
+                        && region_entries.binary_search(&entry).is_err()
+                        && !wr
+                            .subst_rows(id)
+                            .iter()
+                            .any(|r| r.entry == entry && r.flags & SUBST_EXPANDED != 0)
+                    {
+                        emit_err(
+                            at,
+                            format!(
+                                "deduction key {} failure entry {} is outside its recorded region for decl {}",
+                                id.index(),
+                                entry.index(),
+                                region_decl.index()
                             ),
                         );
                     }
@@ -2226,13 +2421,14 @@ impl Sema<'_, '_> {
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
         let mut r = *self.ast.written_refs.get(w);
-        if let Some(entity) = r.entity {
+        let failed_cands = if let Some(entity) = r.entity {
             if let Some(c) = self.take_written_name_candidate(named, entity) {
                 self.set_written_udir(w, c.udir);
             }
+            None
         } else {
-            self.written_walk_prov.name_candidates.remove(&named);
-        }
+            self.written_walk_prov.name_candidates.remove(&named)
+        };
         if let Some(f) = facts
             && let Some((how, set)) = self.written_call_lookup(r.entity, r.found, f)
         {
@@ -2248,29 +2444,88 @@ impl Sema<'_, '_> {
         if r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && name != DeclName::EMPTY
-            && let Some(entity) = r.entity
         {
-            let rs = if self.is_member_or_builtin_fn(entity) {
-                self.intern_empty_complete_routes(&[name])
-            } else if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
-                let (routes, ord_ok) = if r.how == RefLookup::Both {
-                    (
-                        self.ast.written_refs.routes(w).to_vec(),
-                        self.ast.written_refs.routes_complete(w),
-                    )
+            let rs = if let Some(entity) = r.entity {
+                if self.is_member_or_builtin_fn(entity) {
+                    self.intern_empty_complete_routes(&[name])
+                } else if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
+                    let (routes, ord_ok) = if r.how == RefLookup::Both {
+                        (
+                            self.ast.written_refs.routes(w).to_vec(),
+                            self.ast.written_refs.routes_complete(w),
+                        )
+                    } else {
+                        (Vec::new(), true)
+                    };
+                    let winner_key = self.winner_lookup_key(entity);
+                    let adl = facts
+                        .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
+                        .unwrap_or_default();
+                    self.intern_nonmember_routes(r.how, &[name], routes, ord_ok, adl)
                 } else {
-                    (Vec::new(), true)
-                };
-                let winner_key = self.winner_lookup_key(entity);
-                let adl = facts
-                    .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
-                    .unwrap_or_default();
-                self.intern_nonmember_routes(r.how, &[name], routes, ord_ok, adl)
+                    return;
+                }
             } else {
-                return;
+                self.failed_written_call_routes(w, named, name, failed_cands.as_deref(), facts)
             };
             self.ast.written_refs.set_routes(w, rs);
         }
+    }
+
+    fn failed_written_call_routes(
+        &mut self,
+        w: WrittenRefId,
+        named: ExprId,
+        name: DeclName,
+        cands: Option<&[WrittenNameCandidate]>,
+        facts: Option<&crate::overload::adl::AdlFacts>,
+    ) -> RouteSetId {
+        let mut routes = Vec::new();
+        let mut ord_ok = true;
+        if self.ast.exprs.get(named).kind() == ExprKind::UnresolvedLookupExpr {
+            let decls = self.ast.unresolved_decls(named);
+            let mut seen_keys = FxHashSet::default();
+            for d in decls {
+                let target = self.ast.strip_shadow(d);
+                let key = self.ast.first(target);
+                if !seen_keys.insert(key) {
+                    continue;
+                }
+                let kind = self.kind_of(target);
+                if !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+                    || self.is_member_or_builtin_fn(target)
+                {
+                    continue;
+                }
+                let cand_routes = cands
+                    .and_then(|list| list.iter().find(|c| c.decl == key))
+                    .and_then(|c| c.routes)
+                    .map(|rs| self.ast.written_refs.routes_of(rs))
+                    .or_else(|| self.ast.written_refs.pattern_ord_routes(w, key));
+                let Some(cand_routes) = cand_routes else {
+                    ord_ok = false;
+                    break;
+                };
+                for &rt in cand_routes {
+                    if !routes.contains(&rt) {
+                        routes.push(rt);
+                    }
+                }
+            }
+        } else {
+            ord_ok = false;
+        }
+        if !ord_ok {
+            return self.ast.written_refs.intern_routes(&[name], &[], 0);
+        }
+        if let Some(f) = facts {
+            for rt in self.collect_all_adl_routes(name, &f.assoc) {
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
+            }
+        }
+        self.ast.written_refs.intern_routes(&[name], &routes, ROUTES_COMPLETE)
     }
 
     /// The name of an in-scope written reference to a non-member function.
@@ -2936,6 +3191,26 @@ impl Sema<'_, '_> {
         winner_key: DeclId,
         assoc: &crate::overload::adl::AssocSet,
     ) -> Vec<Route> {
+        self.collect_adl_routes_inner(name, Some(winner_key), assoc)
+    }
+
+    /// Re-scans `assoc.namespaces` for every function/template matching `name`
+    /// to build all `AdlNamespace` and `AdlFriend` routes found by a failed
+    /// ADL lookup (spec/ast.md §18.16.1, WP-4730).
+    pub(crate) fn collect_all_adl_routes(
+        &self,
+        name: DeclName,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Vec<Route> {
+        self.collect_adl_routes_inner(name, None, assoc)
+    }
+
+    fn collect_adl_routes_inner(
+        &self,
+        name: DeclName,
+        winner_key: Option<DeclId>,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Vec<Route> {
         let mut routes = Vec::new();
         for &ns in &assoc.namespaces {
             let ns_first = self.ast.first(ns);
@@ -2952,7 +3227,9 @@ impl Sema<'_, '_> {
                 if !(k == DeclKind::Function || k == DeclKind::FunctionTemplate) {
                     continue;
                 }
-                if self.ast.first(d) != winner_key {
+                if let Some(winner) = winner_key
+                    && self.ast.first(d) != winner
+                {
                     continue;
                 }
                 if flags.contains(crate::lookup::LookupFlags::ADL_ONLY) {
@@ -2973,6 +3250,115 @@ impl Sema<'_, '_> {
             }
         }
         routes
+    }
+
+    /// Definition-context ordinary routes for every non-member function
+    /// candidate in `found_at_definition(entry)` matching `names` (empty
+    /// `names` accepts any name). Returns `(routes, true)` when exact and
+    /// `(empty, false)` when provenance is unavailable or incomplete.
+    pub(crate) fn pattern_failed_ord_routes(
+        &self,
+        entry: WrittenRefId,
+        names: &[DeclName],
+    ) -> (Vec<Route>, bool) {
+        let Some(set) = self.ast.written_refs.found_at_definition(entry) else {
+            return (Vec::new(), false);
+        };
+        let mut routes = Vec::new();
+        let mut seen_keys = FxHashSet::default();
+        for fd in set.decls {
+            let key = fd.decl;
+            if !seen_keys.insert(key) {
+                continue;
+            }
+            let kind = self.kind_of(key);
+            if !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+                || self.is_member_or_builtin_fn(key)
+            {
+                continue;
+            }
+            let dname = self.ast.decls.get(key).name();
+            if !names.is_empty() && !names.contains(&dname) {
+                continue;
+            }
+            let Some(cand_routes) = self.ast.written_refs.pattern_ord_routes(entry, key) else {
+                return (Vec::new(), false);
+            };
+            for &rt in cand_routes {
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
+            }
+        }
+        (routes, true)
+    }
+
+    /// Computes and interns the route set for a failed lookup on pattern entry
+    /// `entry` (looked up as `name`, with instantiation-time ADL `facts`).
+    pub(crate) fn failed_pattern_call_routes(
+        &mut self,
+        entry: WrittenRefId,
+        name: DeclName,
+        facts: Option<&crate::overload::adl::AdlFacts>,
+    ) -> Option<RouteSetId> {
+        let pat = *self.ast.written_refs.get(entry);
+        if pat.flags & REF_MEMBER != 0 {
+            return None;
+        }
+        if pat.qualifier.link() != QualLink::None {
+            return self.qualified_pattern_routes(entry, None);
+        }
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let (mut routes, ord_ok) = self.pattern_failed_ord_routes(entry, &[name]);
+        if !ord_ok {
+            return Some(self.ast.written_refs.intern_routes(&[name], &[], 0));
+        }
+        if let Some(f) = facts {
+            for rt in self.collect_all_adl_routes(name, &f.assoc) {
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
+            }
+        }
+        Some(self.ast.written_refs.intern_routes(&[name], &routes, ROUTES_COMPLETE))
+    }
+
+    /// Ordinary routes for every non-member function candidate in `decls`
+    /// from the walk provenance `prov` of a failed non-dependent lookup
+    /// (operator, `co_await`, or UDL).
+    pub(crate) fn collect_walk_failed_ord_routes(
+        &mut self,
+        name: DeclName,
+        decls: &[DeclId],
+        prov: &WalkProvenance,
+    ) -> (Vec<Route>, bool) {
+        let mut routes = Vec::new();
+        let mut seen_keys = FxHashSet::default();
+        for &d in decls {
+            let target = self.ast.strip_shadow(d);
+            let key = self.ast.first(target);
+            if !seen_keys.insert(key) {
+                continue;
+            }
+            let kind = self.kind_of(target);
+            if !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+                || self.is_member_or_builtin_fn(target)
+            {
+                continue;
+            }
+            let (cand_routes, ok) = self.collect_ordinary_routes_from_walk(key, name, prov);
+            if !ok || cand_routes.is_empty() {
+                return (Vec::new(), false);
+            }
+            for rt in cand_routes {
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
+            }
+        }
+        (routes, true)
     }
 
     /// Interns an empty complete route set for a member function or built-in

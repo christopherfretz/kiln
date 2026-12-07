@@ -217,6 +217,90 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         tag_hazard(self.edited_lookup()?, at)
     }
 
+    /// Returns the projected semantic namespace (`NsRef::Real` or `NsRef::New`)
+    /// that uniquely owns `decl` as a namespace member in this session's edited
+    /// program. The returned `NsRef` is read directly from this session's
+    /// checked projection, is deterministic for the same inputs, and is scoped
+    /// to this session. Pass it directly to [`requal_admissible`] or
+    /// [`respell_admissible`].
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NotNamespaceMember`] when `decl` is not a
+    /// namespace-lookupable member (for example, a class member, local
+    /// declaration, hidden friend without an ordinary namespace declaration, or
+    /// an entity removed from all namespaces), [`RequalReason::QualifierUnstable`]
+    /// when declarations of the entity project to more than one namespace, or
+    /// [`RequalReason::NoEvidence`] when the declaration or projection lacks
+    /// usable evidence.
+    pub fn projected_owner(&self, decl: DeclId) -> Result<NsRef, RequalReason> {
+        self.edited_lookup()?
+            .projected_owner(decl)
+            .map_err(lookup_refusal)?
+            .ok_or(RequalReason::NotNamespaceMember)
+    }
+
+    /// Returns the projected semantic namespace of the entity denoted by written
+    /// reference `row` in this session's edited program, failing closed when the
+    /// reference is invalid, dependent, unresolved, ambiguous, non-namespace, or
+    /// its candidate set spans more than one projected namespace.
+    ///
+    /// # Errors
+    /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
+    /// projected namespace owner in this session.
+    pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+        use RequalReason as R;
+        let refs = &self.ast.written_refs;
+        if row.index() >= refs.len() {
+            return Err(R::NoNameToken);
+        }
+        let entry = refs.get(row);
+        if entry.flags & REF_DEPENDENT != 0 || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+            return Err(R::DependentName);
+        }
+        if entry.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+            return Err(R::NoEvidence);
+        }
+        match entry.how {
+            RefLookup::Injected => return Err(R::InjectedClassName),
+            RefLookup::Member => return Err(R::NotNamespaceMember),
+            _ => {}
+        }
+        if refs.route_flags(row) & ROUTES_AMBIGUOUS != 0 {
+            return Err(R::NoEvidence);
+        }
+        let mut owner = match entry.entity {
+            Some(entity) => Some(self.projected_owner(entity)?),
+            None => None,
+        };
+        if refs.route_state(row) == RouteState::Complete {
+            for route in refs.routes(row) {
+                let route_owner = self.projected_owner(route.found)?;
+                if owner.is_some_and(|prev| prev != route_owner) {
+                    return Err(R::QualifierUnstable);
+                }
+                owner = Some(route_owner);
+            }
+        }
+        if entry.role == RefRole::UsingDecl
+            && let Some(using_decl) = refs.declared(row)
+            && matches!(
+                self.ast.decls.get(using_decl).kind(),
+                DeclKind::Using | DeclKind::UsingEnum
+            )
+        {
+            let decl_owner = self.projected_owner(using_decl)?;
+            if owner.is_some_and(|prev| prev != decl_owner) {
+                return Err(R::QualifierUnstable);
+            }
+            owner = Some(decl_owner);
+        }
+        owner.ok_or(match entry.role {
+            RefRole::Elaborated => R::FriendDeclares,
+            RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
+            _ => R::NotNamespaceMember,
+        })
+    }
+
     /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for
     /// declaration `decl` directly from the unit's `Ast`, without re-parsing
     /// source text.
@@ -233,7 +317,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     self.cf,
                     self.placements,
                 )?;
-                self.check_cut_sources()?;
+                self.check_edit_sources()?;
                 Ok(lookup)
             })
             .as_ref()
@@ -260,7 +344,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NoEvidence)
     }
 
-    fn check_cut_sources(&self) -> Result<(), NsViewError> {
+    fn check_edit_sources(&self) -> Result<(), NsViewError> {
+        let check = |d, loc| {
+            let unknown = || NsViewError::Unanswerable(d);
+            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
+            let index = self.source_index().map_err(|_| unknown())?;
+            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
+            if sources.precompiled || sources.instances.len() != 1 {
+                return Err(unknown());
+            }
+            Ok(())
+        };
         let removals = self.cf.remove.iter().map(|&(_, d)| d);
         let rehomes = self.cf.rehome_ns.iter().flat_map(|&(d, _)| self.ast.redecls_of(d));
         for d in removals.chain(rehomes) {
@@ -268,14 +362,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
-            let unknown = || NsViewError::Unanswerable(d);
-            let extent = self.ast.decl_extent(d).ok_or_else(unknown)?;
-            let loc = self.sm.expansion_loc(extent.full.lo);
-            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
-            let index = self.source_index().map_err(|_| unknown())?;
-            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
-            if sources.precompiled || sources.instances.len() != 1 {
-                return Err(unknown());
+            let extent = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?;
+            check(d, self.sm.expansion_loc(extent.full.lo))?;
+        }
+        for &(root, _) in self.cf.rename_ns {
+            for d in self.ast.redecls_of(root) {
+                if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
+                let at = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?.name.lo;
+                check(d, at)?;
             }
         }
         Ok(())
@@ -441,6 +537,26 @@ pub fn respell_admissible(
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
     check_spelling(session, row, replaced, target, rooted, true)
+}
+
+/// Checks replacing the first `replaced` named qualifier components of `row`
+/// using the entity's projected semantic namespace from `session` directly,
+/// without requiring the caller to construct or pass an `NsRef`.
+///
+/// Equivalent to resolving [`RequalSession::projected_ref_owner`] and calling
+/// [`respell_admissible`] with the resulting target namespace.
+///
+/// # Errors
+/// Returns the first reason why the projected target cannot be determined or
+/// the proposed spelling cannot be certified.
+pub fn respell_admissible_projected(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    rooted: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
+    let target = session.projected_ref_owner(row)?;
+    respell_admissible(session, row, replaced, target, rooted)
 }
 
 struct WrittenName {

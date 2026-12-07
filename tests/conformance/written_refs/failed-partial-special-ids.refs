@@ -60,7 +60,7 @@
 89:49-89:50  type  'T' -> T@88:16 in=POpBase@89:8
 89:44-89:48  nns  'Base' -> Base@12:26 in=POpBase@89:8
 89:53-89:62  member  'operator+' -> (dependent) q=89:44 in=POpBase@89:8 dep-lookup=type-member
-89:53-89:62  member  'operator+' -> (unresolved) key=partial:POpBase@89:8<X, void> naming=Base<X>@12:26 failed
+89:53-89:62  member  'operator+' -> (unresolved) found=Base<X>::operator+@12:37 key=partial:POpBase@89:8<X, void> naming=Base<X>@12:26 failed
 89:19-89:25  template  'void_t' -> void_t@9:26 in=POpBase@89:8
 89:8-89:15  spec-target  'POpBase' -> POpBase@87:40 in=POpBase@89:8
 95:16-95:17  type  'T' -> T@94:16 in=POpTmpl@95:8

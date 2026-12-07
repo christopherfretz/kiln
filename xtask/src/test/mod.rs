@@ -19,7 +19,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use directives::PpCompare;
@@ -93,6 +92,9 @@ options:
                       bound when MAKEFLAGS names a jobserver fifo, whose tokens
                       every spawned process then also holds (spec/harness.md)
   --timeout <secs>    run-time limit for test binaries (default: 10)
+  --slow-threshold <secs>
+                      report tests taking at least <secs> seconds in the summary
+                      (default: 30; 0 disables)
   --mem-limit <MiB>   address-space cap of every compiler, oracle and test
                       binary process (default: 8192; 0 disables it, leaving
                       only `mem<=N` budgets); kiln's stack reservation is added
@@ -219,6 +221,9 @@ pub struct Options {
     pub update: bool,
     pub jobs: Option<usize>,
     pub run_timeout: Duration,
+    /// `--slow-threshold <secs>`: report tests taking at least this long in the
+    /// summary (`None` when disabled via `0`).
+    pub slow_threshold: Option<Duration>,
     /// `--mem-limit`, in MiB; `0` disables the default cap.
     pub mem_limit_mib: u64,
     pub verbose: bool,
@@ -258,6 +263,7 @@ impl Default for Options {
             update: false,
             jobs: None,
             run_timeout: Duration::from_secs(10),
+            slow_threshold: Some(report::DEFAULT_SLOW_THRESHOLD),
             mem_limit_mib: process::DEFAULT_MEM_LIMIT_MIB,
             verbose: false,
             pp_compare: None,
@@ -321,6 +327,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Optio
                     .filter(|s: &f64| s.is_finite() && *s > 0.0)
                     .ok_or_else(|| format!("bad --timeout `{v}`"))?;
                 o.run_timeout = Duration::from_secs_f64(secs);
+            }
+            "--slow-threshold" => {
+                let v = value("--slow-threshold")?;
+                let secs: f64 =
+                    v.parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0).ok_or_else(
+                        || format!("bad --slow-threshold `{v}` (seconds; 0 disables)"),
+                    )?;
+                o.slow_threshold = (secs > 0.0).then(|| Duration::from_secs_f64(secs));
             }
             "--mem-limit" => {
                 let v = value("--mem-limit")?;
@@ -655,6 +669,9 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
     }
     let counts = report::Counts::of(&results);
     text.push_str(&report::format_summary(&counts, results.len(), start.elapsed()));
+    if let Some(threshold) = opts.slow_threshold {
+        text.push_str(&report::format_slow_tests(&results, threshold));
+    }
     if let Some(mode) = opts.pch_diff {
         text.push_str(&report::format_pch_accounting(mode, &results));
         text.push_str(&cfg.pch_producers.format());
@@ -766,20 +783,22 @@ fn resolve_gcc(
 }
 
 fn run_all(cfg: &runner::Config, cases: &[discover::TestCase], jobs: usize) -> Vec<TestResult> {
-    let next = AtomicUsize::new(0);
+    let queue =
+        runner::WorkQueue::new(cases.len(), |i| runner::is_heavy_std_module_test(&cases[i].path));
     let slots: Mutex<Vec<Option<TestResult>>> = Mutex::new(vec![None; cases.len()]);
     std::thread::scope(|s| {
         for _ in 0..jobs.max(1) {
             s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(case) = cases.get(i) else { break };
+                while let Some(item) = queue.next() {
+                    let i = item.index();
+                    let case = &cases[i];
                     let r = runner::run_test(cfg, case, i);
                     // A run that failed for want of descriptors on the host
                     // runs once more, in a scratch directory of its own
                     // (spec/harness.md "Host errors").
                     let again = || runner::run_test(cfg, case, cases.len() + i);
                     let r = host_error::retry_on_host_error(r, host_error::PAUSE, again);
+                    drop(item);
                     slots.lock().expect("no worker panics while holding the lock")[i] = Some(r);
                 }
             });

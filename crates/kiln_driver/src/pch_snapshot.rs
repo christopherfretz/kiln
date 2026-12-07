@@ -335,7 +335,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 265 (WP-4702) carries function-prototype parameter text-owner links in written references.
 /// Version 266 (WP-4721) carries typed destructor-companion links in written references.
 /// Version 267 (WP-4704) adds `ColdExprData::conv_written_type`.
-pub(crate) const FORMAT_VERSION: u32 = 267;
+/// Version 268 (WP-4720) carries `SubstKind::NttpType` substitution keys.
+/// Version 269 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) for
+/// non-dependent template-local references instead of `ExprDeps::INSTANTIATION`.
+/// Version 270 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
+pub(crate) const FORMAT_VERSION: u32 = 270;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -589,6 +593,10 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
 const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
 
+/// The producer keys non-type template parameter type substitutions (WP-4720).
+const NTTP_TYPE_KEYS: &str = "written-reference nttp-type keys";
+const NTTP_TYPE_KEYS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -627,6 +635,7 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
+        add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1016,6 +1025,7 @@ fn cxx_policy_difference(
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,
                 "destructor written types differ",
             ),
+            (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);
@@ -2575,6 +2585,219 @@ mod changed_file_tests {
                 "fatal error: file 'p.h' has been modified since the precompiled header 'p.pch' was built: content changed"
             ),
             "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4742 ([temp.deduct]/7-8, [temp.deduct.call], [except.spec]/13,
+    /// [cpp.include]): restoring a real `.pch` snapshot and continuing into a
+    /// consumer TU preserves `WrittenRefs::subst_region(ast, id)` coordinates
+    /// for both producer-side and consumer-side `SubstKind::Deduction` keys.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "builds, restores, and checks real PCH snapshot")]
+    fn deduction_region_coordinates_survive_real_pch_restore() {
+        use kiln_ast::written_refs::{RegionPart, SubstKind};
+
+        use super::{Capture, open};
+        use crate::SharedWriter;
+
+        let d =
+            std::env::temp_dir().join(format!("kiln-wp4742-pch-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let h_path = d.join("h.h");
+        let pch_path = d.join("h.pch");
+        let use_path = d.join("use.cpp");
+        std::fs::write(
+            &h_path,
+            "\
+struct X {};
+struct Good { using ok = int; static constexpr bool req_ok = false; };
+template<class T> typename T::lead_bad lead_fn(T) noexcept(sizeof(typename T::lead_noex) > 0);
+inline long lead_fn(...) { return 0; }
+template<class T> auto trail_fn(T, typename T::ok) -> typename T::trail_bad;
+inline long trail_fn(...) { return 0; }
+template<class T> int param_fn(T, typename T::param_bad * = 0);
+inline long param_fn(...) { return 0; }
+template<class T, class U = typename T::def_bad> int def_fn(T);
+inline long def_fn(...) { return 0; }
+template<class T, class = typename T::ok> int req_fn(T) requires (T::req_ok);
+inline long req_fn(...) { return 0; }
+struct Mem {
+  template<class T> typename T::mem_bad mem_fn(T) noexcept(sizeof(typename T::mem_noex) > 0);
+  static long mem_fn(...) { return 0; }
+};
+inline long trigger_producer() { return lead_fn(X{}) + param_fn(X{}); }
+",
+        )
+        .unwrap();
+        std::fs::write(
+            &use_path,
+            "\
+long trigger_consumer() {
+  Mem m;
+  return lead_fn(X{}) + trail_fn(Good{}, 0) + param_fn(X{}) + def_fn(X{}) + req_fn(Good{}) + m.mem_fn(X{});
+}
+",
+        )
+        .unwrap();
+
+        let h_s = h_path.to_str().unwrap().to_owned();
+        let pch_s = pch_path.to_str().unwrap().to_owned();
+        let use_s = use_path.to_str().unwrap().to_owned();
+        let prod_err = Capture::default();
+        let prod_rc = crate::run_as(
+            "kiln++",
+            &[
+                "-std=c++20".into(),
+                "-fkiln-written-ref-keys".into(),
+                "-x".into(),
+                "c++-header".into(),
+                h_s,
+                "-o".into(),
+                pch_s.clone(),
+            ],
+            crate::Io {
+                stdout: Box::new(Capture::default()),
+                stderr: SharedWriter::new(prod_err.clone()),
+                stdin: Box::new(std::io::empty()),
+            },
+        );
+        assert_eq!(prod_rc, 0, "{}", prod_err.text());
+
+        let args = crate::args::Args::parse_as(
+            "kiln++",
+            &[
+                "-std=c++20".into(),
+                "-fkiln-written-ref-keys".into(),
+                "-fsyntax-only".into(),
+                "-include-pch".into(),
+                pch_s,
+                use_s.clone(),
+            ],
+        );
+        let drv_sm = SourceManager::new();
+        let diag_opts = crate::diag_options(&args);
+        let err_cap = Capture::default();
+        let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err_cap.clone()), None);
+        let tc = crate::toolchain_of(&args, &drv);
+        let std = crate::input_std(&args, crate::args::Lang::Cxx).unwrap();
+        let in_refs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+        let args = crate::pch::consumer(
+            &args,
+            &tc,
+            &in_refs,
+            &diag_opts,
+            &SharedWriter::new(err_cap.clone()),
+        )
+        .expect("pch consumer")
+        .expect("pch args");
+        let snap = args.pch.snapshot_use.as_ref().expect("snapshot must match consumer flags");
+
+        let (sm, interner, mut restore) = open(snap).expect("open snapshot");
+        let mut engine =
+            crate::make_engine(&sm, &diag_opts, SharedWriter::new(err_cap.clone()), None);
+        engine.snap_restore(&mut restore.reader).expect("restore diag engine");
+        let job = crate::pp_cmd::Job {
+            args: &args,
+            toolchain: &tc,
+            std,
+            path: &use_s,
+            stdin_text: None,
+            diag_opts: &diag_opts,
+            stderr: SharedWriter::new(err_cap.clone()),
+            asm: false,
+        };
+        let sjob = crate::syntax_cmd::SyntaxJob(job);
+        let inputs = sjob.0.pp_inputs(&sm, &engine).expect("pp inputs");
+        let target = sjob.target(&engine).expect("target");
+        let (sema, pp, _deps, popts) = sjob
+            .0
+            .restore_front(&sm, &engine, &interner, inputs, &mut restore, &target, || {
+                sjob.parse_options()
+            })
+            .expect("restore_front");
+        let (tu, _pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
+
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let mut got = std::collections::BTreeMap::new();
+        for (id, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+            assert_eq!(k.unaccounted(), Some(0));
+            let tname = ast
+                .decls
+                .get(k.template)
+                .name()
+                .as_ident()
+                .map(|s| ast.symbols().as_str(s).to_owned())
+                .unwrap_or_default();
+            let region: Vec<_> = refs
+                .subst_region(ast, id)
+                .map(|(e, p, i)| {
+                    (e, p, i, sm.span_text(refs.get(e).range).unwrap_or("?").to_owned())
+                })
+                .collect();
+            let fail = refs.subst_fail(id).and_then(|f| f.entry).map(|e| {
+                region.iter().find(|&&(re, _, _, _)| re == e).map_or_else(
+                    || panic!("{tname}: fail entry missing from subst_region"),
+                    |(_, p, i, s)| (*p, *i, s.clone()),
+                )
+            });
+            let reg_sig: Vec<_> = region.iter().map(|(_, p, i, s)| (*p, *i, s.clone())).collect();
+            got.insert(tname, (reg_sig, fail));
+        }
+        assert_eq!(got.len(), 6, "{got:?}");
+        assert_eq!(
+            got["lead_fn"],
+            (
+                vec![
+                    (RegionPart::ReturnType, 0, "lead_bad".to_owned()),
+                    (RegionPart::Noexcept, 0, "lead_noex".to_owned()),
+                ],
+                Some((RegionPart::ReturnType, 0, "lead_bad".to_owned())),
+            )
+        );
+        assert_eq!(
+            got["trail_fn"],
+            (
+                vec![
+                    (RegionPart::ParamType, 1, "ok".to_owned()),
+                    (RegionPart::ReturnType, 0, "trail_bad".to_owned()),
+                ],
+                Some((RegionPart::ReturnType, 0, "trail_bad".to_owned())),
+            )
+        );
+        assert_eq!(
+            got["param_fn"],
+            (
+                vec![(RegionPart::ParamType, 1, "param_bad".to_owned())],
+                Some((RegionPart::ParamType, 1, "param_bad".to_owned())),
+            )
+        );
+        assert_eq!(
+            got["def_fn"],
+            (
+                vec![(RegionPart::DefaultArg, 1, "def_bad".to_owned())],
+                Some((RegionPart::DefaultArg, 1, "def_bad".to_owned())),
+            )
+        );
+        assert_eq!(
+            got["req_fn"].0,
+            vec![
+                (RegionPart::DefaultArg, 1, "ok".to_owned()),
+                (RegionPart::Constraint, 0, "req_ok".to_owned()),
+            ]
+        );
+        assert_eq!(
+            got["mem_fn"],
+            (
+                vec![
+                    (RegionPart::ReturnType, 0, "mem_bad".to_owned()),
+                    (RegionPart::Noexcept, 0, "mem_noex".to_owned()),
+                ],
+                Some((RegionPart::ReturnType, 0, "mem_bad".to_owned())),
+            )
         );
         let _ = std::fs::remove_dir_all(&d);
     }
