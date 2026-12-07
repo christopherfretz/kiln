@@ -30,6 +30,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   expressions with template-local bounds (`new char[n + 1]`) are no longer
   spuriously marked instantiation-dependent.
 
+### Fixed (WP-4708)
+
+- Certify in-place namespace-declarator and whole-opening renames inside braced
+  `extern "C++" { }` blocks (`[dcl.link]/4`) across `respell_out_of_line_in_place`,
+  `respell_namespace_declarator_in_place`, `respell_member_declarator_in_place`,
+  `RequalSession::with_retained_openings`, and whole-opening `with_split_segments`,
+  while keeping cut-under-linkage-block refusals (WP-4710) and `extern "C"` /
+  `export` refusals intact (`spec/ast.md`).
+- Certify in-place namespace-declarator edits for non-template functions also
+  declared (or sibling overloads defined) as unqualified non-member `friend`s
+  inside non-local classes and class templates carried by the selected openings
+  (`[class.friend]`, `[namespace.memdef]/2-3`), while refusing hidden-friend-only
+  definitions, qualified friends, friends in unmoved/split/out-of-line/local/
+  `extern "C"` classes, and templates (`UnsupportedForm`).
+
+### Changed (WP-4727)
+
+- Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
+  `SpecUnkeyedKind::ALL` in a `const` loop, add exhaustive
+  `SpecUnkeyedKind::index` and `SpecUnkeyedKind::bit` methods with a
+  compile-time assertion checking that `ALL` matches `index` densely with
+  distinct power-of-two bits, and verify that all `SpecRef::unkeyed`
+  writers stay within `SPEC_UNKEYED_MASK` and round-trip losslessly across
+  PCH snapshots and native BMI declaration images (no format change).
+
 ### Fixed (WP-4728)
 
 - Read the process command line via `std::env::args_os()` in `kiln_driver`
