@@ -14472,6 +14472,9 @@ fn record_member_type_taint_propagation_fails_closed() {
 /// WP-4742: `WrittenRefs::subst_region(ast, id)` gives every reached and failed
 /// entry of a `SubstKind::Deduction` key an exact, stable pattern-relative
 /// coordinate across the function template's declaration pattern:
+/// WP-4742 ([temp.deduct]/7-8, [temp.deduct.call], [temp.arg.explicit],
+/// [temp.constr.decl], [except.spec]/13, [dcl.fct]/22): pattern-relative
+/// coordinates for `SubstKind::Deduction` keys.
 /// 1. Leading return type failure (repro + namespace relocation equivalence),
 /// 2. Reached-and-succeeded entries (in both `Failed` and `Rejected` keys),
 /// 3. SFINAE failure in a parameter type (preserving parameter index and
@@ -14482,7 +14485,9 @@ fn record_member_type_taint_propagation_fails_closed() {
 /// 6. Trailing `requires` clause (without disrupting `Satisfaction`) and
 ///    `noexcept` specifier (free, member late-parsed, and local-scope SFINAE)
 ///    plus conditional `explicit(...)`,
-/// 7. Stability across repeated deductions.
+/// 7. Stability across repeated deductions,
+/// 8. Mixed explicit template-head + abbreviated `C auto` parameters fail
+///    closed on `Satisfaction` (`unaccounted=?`, no spurious `foreign`).
 #[test]
 #[allow(clippy::too_many_lines, reason = "covers all Deduction pattern-relative coordinate parts")]
 fn deduction_pattern_relative_coordinates() {
@@ -14916,4 +14921,103 @@ long use(const CtorBox<int> &box) {
             );
         });
     }
+
+    // 8: Mixed explicit template-head + invented abbreviated `C auto`
+    // parameters ([dcl.fct]/22, [temp.constr.decl]/3): Satisfaction must fail
+    // closed (`unaccounted=?`, zero foreign rows) rather than claiming
+    // completeness over only the explicit head's `requires`-clause, while the
+    // explicit parameter spelling keeps `unaccounted=1` + `unaccounted-silent`.
+    let mixed_head_src = "\
+template<class T> concept C = sizeof(T) > 1;
+template<class T, class U> concept D = sizeof(T) == sizeof(U);
+struct Y { using x = long; };
+struct Z {};
+
+template<class T> requires C<T>
+int mixed(T, C auto, D<typename T::x> auto) { return 1; }
+long mixed(...) { return 0; }
+
+template<class T, C A, D<typename T::x> B> requires C<T>
+int explicit_form(T, A, B) { return 1; }
+long explicit_form(...) { return 0; }
+
+long use() {
+  return mixed(Y{}, char{}, 1L)
+       + mixed(Y{}, 1L, 1L)
+       + mixed(Z{}, 1L, 1L)
+       + explicit_form(Y{}, char{}, 1L);
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(mixed_head_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut mixed_sat = 0usize;
+            let mut explicit_sat = 0usize;
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction) {
+                match name_of(ast, key.template).as_str() {
+                    "mixed" => {
+                        mixed_sat += 1;
+                        assert_eq!(
+                            key.unaccounted(),
+                            None,
+                            "mixed explicit+abbreviated head must withhold Satisfaction account (compat={compat})\n{dump}"
+                        );
+                        assert!(
+                            !refs.has_subst_region_for(key.template, SubstKind::Satisfaction),
+                            "mixed head must not carry a partial Constraint region\n{dump}"
+                        );
+                        assert_eq!(
+                            refs.subst_foreign(id),
+                            0,
+                            "withheld Satisfaction key must not report foreign rows\n{dump}"
+                        );
+                    }
+                    "explicit_form" => {
+                        explicit_sat += 1;
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "explicit spelling must keep unaccounted=1 (compat={compat})\n{dump}"
+                        );
+                        assert!(dump.contains("unaccounted-silent="), "{dump}");
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(mixed_sat, 3, "compat={compat}\n{dump}");
+            assert_eq!(explicit_sat, 1, "compat={compat}\n{dump}");
+        });
+    }
+}
+
+/// WP-4742 ([temp.param], [temp.deduct]/7): a function template whose
+/// declaration pattern produces more than `u16::MAX` region spans (e.g.
+/// 66,000 template parameters with dependent defaults) withholds its region
+/// cleanly instead of panicking.
+#[test]
+fn deduction_region_withheld_past_u16_span_limit() {
+    use std::fmt::Write as _;
+
+    let mut src = String::with_capacity(2_200_000);
+    src.push_str("template<class T");
+    for i in 0..66_000usize {
+        let _ = write!(src, ", class U{i} = typename T::d{i}");
+    }
+    src.push_str("> void h(T);\n");
+
+    with_keys_in_compat(&src, 22, |ast, _sm| {
+        let ft = ast
+            .members(ast.tu)
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == kiln_ast::decl::DeclKind::FunctionTemplate
+                    && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "h")
+            })
+            .expect("FunctionTemplate h");
+        assert!(
+            !ast.written_refs.has_subst_region(ft),
+            "function template past u16::MAX spans must withhold its region cleanly"
+        );
+    });
 }

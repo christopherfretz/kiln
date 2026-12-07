@@ -212,11 +212,7 @@ impl Parser<'_, '_> {
             trailing = Some((ty, arrow));
         }
         if specs.explicit_params && self.eat_kw(Kw::Requires).is_some() {
-            let req_lo = self.s.written_ref_len();
             d.trailing_requires = self.parse_requires_clause();
-            if d.trailing_requires.is_some() && self.s.ast.written_refs.subst_keys_on() {
-                d.trailing_requires_refs = Some((req_lo, self.s.written_ref_len()));
-            }
         }
         // [expr.prim.lambda.general]/1: the seq ends the lambda-declarator;
         // replayed once the call operator is declared.

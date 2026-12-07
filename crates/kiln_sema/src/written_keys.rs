@@ -5716,10 +5716,11 @@ mod tests {
         });
     }
 
-    /// WP-4742: a `Deduction` key resolves its pattern region through
-    /// `subst_region(&ast, id)` across `ReturnType`, `ParamType`, `DefaultArg`,
-    /// `Noexcept`, `Explicit`, and `Constraint` without giving an unconstrained
-    /// function template a spurious `Satisfaction` region.
+    /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): a `Deduction` key
+    /// resolves its pattern region through `subst_region(&ast, id)` across
+    /// `ReturnType`, `ParamType`, `DefaultArg`, `Noexcept`, `Explicit`, and
+    /// `Constraint` without giving an unconstrained function template a
+    /// spurious `Satisfaction` region.
     #[test]
     fn deduction_key_subst_region_exposes_pattern_coordinates() {
         use kiln_ast::QualType;

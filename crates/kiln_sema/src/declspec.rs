@@ -974,6 +974,10 @@ pub struct Declarator {
     /// declared type (excluding default arguments) when substitution keys are
     /// enabled (WP-4742).
     pub param_type_refs: Vec<(u16, u32, u32)>,
+    /// Whether the function parameter list exceeded `u16::MAX` parameters so
+    /// `param_type_refs` is incomplete and the region must be withheld
+    /// (WP-4742).
+    pub param_type_refs_overflow: bool,
     /// Written reference span `(lo, hi)` of an immediate exception
     /// specification (`noexcept(...)` / `throw(...)`) when substitution keys
     /// are enabled (WP-4742).
@@ -1222,6 +1226,7 @@ impl Declarator {
             trailing_requires: None,
             trailing_requires_refs: None,
             param_type_refs: Vec::new(),
+            param_type_refs_overflow: false,
             noexcept_refs: None,
             trailing_return_refs: None,
             conversion_type_refs: None,

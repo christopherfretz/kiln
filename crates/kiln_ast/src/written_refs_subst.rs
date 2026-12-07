@@ -191,15 +191,33 @@ impl WrittenRefs {
     /// Records the parse-time entry-id region spans of written template
     /// pattern `decl` (nothing when keys are off). Presence of `decl` in the
     /// region map marks its region as known even when `spans` holds zero
-    /// dependent entries.
+    /// dependent entries. Withholds the region cleanly (removing any prior
+    /// entry for `decl`, leaving keys without an account) if `spans.len()`
+    /// exceeds `u16::MAX` or the region-span table would overflow `u32`.
     pub fn set_subst_region(&mut self, decl: DeclId, spans: &[RegionSpan]) {
         if !self.subst_keys_on() {
             return;
         }
-        let start = u32::try_from(self.subst.region_spans.len()).expect("region table exhausted");
-        let len = u16::try_from(spans.len()).expect("region span count exceeded u16");
+        let Ok(len) = u16::try_from(spans.len()) else {
+            self.subst.regions.remove(&decl);
+            return;
+        };
+        let Ok(start) = u32::try_from(self.subst.region_spans.len()) else {
+            self.subst.regions.remove(&decl);
+            return;
+        };
+        if u32::try_from(self.subst.region_spans.len().saturating_add(spans.len())).is_err() {
+            self.subst.regions.remove(&decl);
+            return;
+        }
         self.subst.region_spans.extend_from_slice(spans);
         self.subst.regions.insert(decl, (start, len));
+    }
+
+    /// Removes any recorded region spans for `decl`, withholding its region
+    /// (no account).
+    pub fn clear_subst_region(&mut self, decl: DeclId) {
+        self.subst.regions.remove(&decl);
     }
 
     /// Whether `[lo, hi)` contains at least one `REF_DEPENDENT` entry.
@@ -2327,10 +2345,12 @@ mod tests {
         assert!(!t.subst_attempt_limit_reached());
     }
 
-    /// WP-4742: `RegionPart` variants for `Deduction` (`ReturnType`, `ParamType`,
-    /// `Noexcept`, `Explicit`) round-trip through `from_u8`, belong only to
-    /// `SubstKind::Deduction`, and `has_subst_region_for` isolates `Deduction`
-    /// spans from `Satisfaction`/`Alias`/`PartialMatch`/`DefaultArg` regions.
+    /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
+    /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
+    /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
+    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
+    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
+    /// without panicking.
     #[test]
     fn deduction_region_parts_and_has_subst_region_for() {
         for (raw, part) in [
@@ -2394,5 +2414,16 @@ mod tests {
                 (e2, RegionPart::Noexcept, 0),
             ]
         );
+
+        // Overflowing `u16::MAX` region spans must withhold the region cleanly
+        // (clearing any prior region, no panic).
+        let huge = vec![
+            RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
+            usize::from(u16::MAX) + 1
+        ];
+        t.set_subst_region(ft, &huge);
+        assert!(!t.has_subst_region(ft));
+        assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
+        assert!(t.subst_region_spans(ft).is_empty());
     }
 }

@@ -5317,6 +5317,8 @@ impl Parser<'_, '_> {
                 let param_hi = self.s.written_ref_len();
                 if let Ok(idx) = u16::try_from(params.len()) {
                     d.param_type_refs.push((idx, param_lo, param_hi));
+                } else {
+                    d.param_type_refs_overflow = true;
                 }
             }
             if self.at(Punct::Equal) {

@@ -20,7 +20,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `explicit(...)` specifiers, and `noexcept(...)` specifications (including
   late-parsed member `noexcept`). Scope region presence checks by kind
   (`has_subst_region_for`) so existing `Alias`, `DefaultArg`, `PartialMatch`,
-  and `Satisfaction` regions and census counts are unchanged; verify Deduction
+  and `Satisfaction` regions remain isolated (with `libcxx-cxx23` gaining one
+  complete `Satisfaction` key on recursive `std::byteswap<unsigned long>`,
+  `576 -> 577`, `no-account: 1 -> 0`, because function-template regions attach
+  before parsing the body; abbreviated/mixed-head function templates omit
+  `Constraint` spans to fail closed, and regions past `u16::MAX` spans or
+  parameters are withheld cleanly without panicking); verify Deduction
   row and failure-entry region membership under `KILN_VERIFY_WRITTEN_REFS=1`;
   bump PCH `FORMAT_VERSION` to 267 and BMI `IMAGE_VERSION` to 175
   (`spec/ast.md` §18.14.11–12, `spec/pch.md`, `spec/modules.md`).

@@ -11242,7 +11242,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   specifications (`Noexcept`, including late-parsed member `noexcept(...)`).
   `has_subst_region_for(decl, kind)` checks for spans belonging to `kind` so
   recording `Deduction` spans does not alter `Satisfaction`, `Alias`,
-  `DefaultArg`, or `PartialMatch` region presence or accounting.
+  `DefaultArg`, or `PartialMatch` region presence or accounting; function
+  templates with invented abbreviated parameters (`auto` / `C auto`) omit
+  `Constraint` spans so `Satisfaction` fails closed (`unaccounted=?`), and a
+  template whose region exceeds `u16::MAX` spans or `u16::MAX` parameters
+  withholds its region cleanly (no account, never panics).
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
   Its instantiated satisfaction keys use the written function's region.

@@ -5892,11 +5892,13 @@ fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
 }
 
 /// WP-4742: `WrittenRefs::subst_region(ast, id)` coordinates for `Deduction`
-/// keys (leading return type, trailing return type, parameter type, default
-/// template argument, trailing `requires`, and `noexcept` including member
-/// late-parsed `noexcept`) survive both PCH snapshot carry and C++20 module
-/// BMI declaration-image carry unchanged, for both producer-side and
-/// consumer-side deduction attempts.
+/// WP-4742 ([temp.deduct]/7-8, [temp.deduct.call], [except.spec]/13,
+/// [cpp.include], [module.import]): pattern-relative coordinates for
+/// `SubstKind::Deduction` keys (leading return type, trailing return type,
+/// parameter type, default template argument, trailing `requires`, and
+/// `noexcept` including member late-parsed `noexcept`) survive both PCH
+/// snapshot carry and C++20 module BMI declaration-image carry unchanged, for
+/// both producer-side and consumer-side deduction attempts.
 #[test]
 #[allow(clippy::too_many_lines, reason = "verifies direct, PCH, and BMI Deduction coordinates")]
 fn deduction_pattern_coordinates_round_trip_through_pch_and_bmi() {
@@ -6035,10 +6037,23 @@ long trigger_consumer() {
     );
     assert_eq!(direct["mem_fn"].2, Some((RegionPart::ReturnType, 0, "mem_bad".to_owned())));
 
-    // Verify PCH snapshot carry: restore hits the snapshot, passes the
-    // differential verifier (which checks every Deduction key's rows and
-    // failure entries against `subst_region`), matches direct `-include h.h`,
-    // and passes `-fkiln-pch-snapshot=check`.
+    // Verify PCH snapshot carry under `KILN_VERIFY_WRITTEN_REFS=1` (checking
+    // every Deduction key's rows and failure entries against `subst_region`
+    // after real snapshot restore), by dump equality with `-include h.h`, and
+    // under `-fkiln-pch-snapshot=check` (direct `subst_region` coordinate
+    // assertions after real PCH restore are also covered in
+    // `pch_snapshot::tests::deduction_region_coordinates_survive_real_pch_restore`).
+    let verify_pch = Command::new(kilnpp())
+        .args([std, keys, "-fsyntax-only", "-include-pch", "h.pch", "-v", "use.cpp"])
+        .current_dir(&dir)
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let verify_stderr = String::from_utf8_lossy(&verify_pch.stderr);
+    assert!(verify_pch.status.success(), "{verify_stderr}");
+    assert!(verify_stderr.contains("snapshot matches; restoring it"), "{verify_stderr}");
     let dump_flags = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
     let direct_dump = kiln(&dir, &[&dump_flags[..], &["-include", "h.h", "use.cpp"]].concat());
     assert_eq!(direct_dump.code, 0, "{}", direct_dump.stderr);
