@@ -3719,7 +3719,14 @@ position.
   their declarations (locals, using-directives, lambdas' locals, a class
   an elaborated-type-specifier in a late-parsed default argument
   declares at namespace scope) follow members written after them. Every
-  declaration written in a class body is exempt.
+  declaration written in a class body is exempt: `DeclOrder` exempts
+  both any declaration lexically enclosed by a non-lambda class
+  (`DeclArena::lexical_ctx` chain, so out-of-line member definitions
+  and lambdas outside classes remain ordered while local classes' and
+  macro-spelled classes' bodies stay exempt; WP-4756) and any
+  declaration whose token expansion-order position lies inside a class
+  body's brace interval (catching namespace-scoped declarations written
+  in a class body even when both braces come from one macro expansion).
 - *Trailing requires-clauses.* A function's trailing requires-clause is
   parsed before sema makes the function, since it takes part in
   matching redeclarations ([basic.scope.scope]/4), so the declarations
@@ -3728,15 +3735,15 @@ position.
   function and its template although its locus is before them: `void
   f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. The
   declarations written from the start of the clause's expression to the
-  function's body (or the end of its declaration) are exempt; the
-  function itself is not.
+  function's body (or the end of its declaration) in token expansion
+  order are exempt; the function itself is not.
 - *Enum-bases.* A named enumeration's enum-base is parsed before sema
   makes the enumeration, since its fixed underlying type takes part in
   matching redeclarations, so the declarations in it precede the
   enumeration although its locus is before them (`enum E :
   decltype(sizeof(struct Q*)) {}`: `Q` < `E`). The declarations written
-  between the enumeration's name and its body are exempt; the
-  enumeration is not.
+  between the enumeration's name and its body in token expansion order
+  are exempt; the enumeration is not.
 - *Specializations.* An explicit specialization or explicit
   instantiation of a class, function or variable template, or of a
   member of a class template specialization, is keyed by the
