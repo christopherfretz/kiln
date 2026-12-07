@@ -846,7 +846,10 @@ impl Oven {
                     what = "non-constexpr";
                     inh = None;
                 }
-                extra.push(Note::new(ast.decls.get(ast.latest(d)).loc(), "declared here"));
+                extra.push(Note::new(
+                    ast.decls.get(ast.latest_non_directive(d)).loc(),
+                    "declared here",
+                ));
                 let msg = if let Some(t) = inh {
                     let base = ast.decls.get(t).ctx().map(|c| name_of(ast, c)).unwrap_or_default();
                     format!(

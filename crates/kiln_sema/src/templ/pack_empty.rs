@@ -42,6 +42,7 @@ pub(crate) enum PackPattern {
     ScopedType(QualType, Loc, WrittenScope),
     Expr(ExprId),
     Nns(NnsId, Loc),
+    ScopedNns(NnsId, Loc, WrittenScope),
     TemplateName(TemplateNameId, Loc),
     Decl(DeclId),
 }
@@ -91,7 +92,9 @@ impl Substituter<'_, '_, '_> {
                     self.collect_type_packs(q, loc, &mut col, 0);
                 }
                 PackPattern::Expr(e) => self.collect_expr_packs(e, &mut col, 0),
-                PackPattern::Nns(n, loc) => self.collect_nns_packs(n, loc, &mut col, 0),
+                PackPattern::Nns(n, loc) | PackPattern::ScopedNns(n, loc, _) => {
+                    self.collect_nns_packs(n, loc, &mut col, 0);
+                }
                 PackPattern::TemplateName(tn, loc) => {
                     self.collect_template_name_packs(tn, loc, &mut col, 0);
                 }
@@ -773,7 +776,9 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.written_refs.subst_keys_on() && !self.sema.key_scopes.scopes.is_empty();
         if !need_keys
             && self.written_scope.is_none()
-            && !patterns.iter().any(|pat| matches!(pat, PackPattern::ScopedType(..)))
+            && !patterns
+                .iter()
+                .any(|pat| matches!(pat, PackPattern::ScopedType(..) | PackPattern::ScopedNns(..)))
         {
             return;
         }
@@ -788,6 +793,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 PackPattern::Expr(e) => self.mark_empty_expr(e, 0),
                 PackPattern::Nns(n, loc) => self.mark_empty_nns(n, loc, 0),
+                PackPattern::ScopedNns(n, loc, scope) => {
+                    self.with_written_scope(scope, |s| s.mark_empty_nns(n, loc, 0));
+                }
                 PackPattern::TemplateName(tn, loc) => self.mark_empty_template_name(tn, loc, 0),
                 PackPattern::Decl(d) => {
                     if let Some(w) = self.sema.ast.written_refs.pattern_entry(PatternNode::Decl(d))

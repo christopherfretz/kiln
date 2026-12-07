@@ -501,6 +501,14 @@ impl Sema<'_, '_> {
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+        if self
+            .ast
+            .types
+            .nns_flags(n)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        {
+            self.note_written_loc(WrittenKey::Nns(n), loc);
+        }
         if self.ast.types.flags(ty.ty()).contains(TypeFlags::DEPENDENT) {
             return Some((self.decltype_scope_marker(), n));
         }

@@ -72,6 +72,7 @@ impl Substituter<'_, '_, '_> {
             .act_on_explicit_class_spec(
                 keyword,
                 tmpl,
+                None,
                 &args,
                 &[],
                 use_,

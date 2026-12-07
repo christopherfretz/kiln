@@ -768,6 +768,14 @@ impl SyntaxJob<'_> {
         }
         if a.dump_written_ref_census {
             result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
+            if !tu.shadow_failed_repeat_mismatches.is_empty() {
+                use std::fmt::Write as _;
+                let _ = writeln!(
+                    result.output,
+                    "census-shadow-repeat-mismatches {}",
+                    tu.shadow_failed_repeat_mismatches.len()
+                );
+            }
         }
         if a.decl_extents {
             self.verify_decl_extents(&tu.ast, result);

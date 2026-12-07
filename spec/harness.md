@@ -2587,14 +2587,23 @@ to both corpus runs as `cargo xtask test --shard K/N` ("Command line": the
 sorted default list, test `i` in shard `K` iff `i % N == K - 1`), and the
 corpus lines then name the shard (`corpus (kiln, shard 2/6): ...`); with
 neither `self-check` nor `kiln` selected it is a usage error.
-`--unit-group <group>` runs one group of the `unit` step: `cargo test -p
-<pkg>...` for a group of `UNIT_GROUPS` (`xtask/src/main.rs`: today `xtask`
-and `codegen` = `kiln_codegen`), or `rest` = `cargo test --workspace
---exclude <every grouped package>`, so a new crate falls into `rest` and
-the groups always cover the workspace. It needs `unit` selected and not
-`--oracle-only` (usage error otherwise). `ci_tests` checks the groups are
-disjoint packages that exist, and that `.github/workflows/ci-lane.yml`'s
-unit matrix lists every group. Each selected step prints its time
+`--unit-group <group>` runs one group of the `unit` step (WP-692, WP-4772):
+`cargo test -p <pkg>...` for a whole-package group of `UNIT_GROUPS`
+(`xtask/src/main.rs`: `xtask`, `codegen` = `kiln_codegen`, `parse` =
+`kiln_parse`), a two-way target partition for `kiln_driver` (`driver-1` =
+integration tests `tests/*.rs` / `tests/*/main.rs` whose non-empty target
+name starts with a byte `<= 'm'` after ASCII lowercasing, covering `a..=m`,
+`A..=M`, digits, `_`, and bytes `<= 0x6d`; `driver-2` = `--lib --bins`, all
+remaining integration tests — the exact complement, covering `n..=z`,
+`N..=Z`, bytes `> 0x7a`, non-ASCII, or empty — and `--doc`), or `rest` = `cargo test --workspace --exclude <every
+grouped package>`, so a new crate falls into `rest` and any new `kiln_driver`
+integration test falls into exactly one of `driver-1`/`driver-2` and the
+groups always cover the workspace. It needs `unit` selected and not
+`--oracle-only` (usage error otherwise). `ci_tests` checks the groups
+partition the workspace cleanly (no overlap, every split package has both
+halves and covers 100% of its discovered `tests/` targets plus `--lib`,
+`--bins`, and `--doc`), and that `.github/workflows/ci-lane.yml`'s unit
+matrix lists every group. Each selected step prints its time
 (`xtask ci: unit: done in 61.2s`, `xtask ci: kiln built in 48.0s`), and
 so does each cargo command of a step when it ends (WP-1436): `xtask ci:
 cargo <args>: ok in 12.3s`, or on failure `xtask ci: failed with <exit
