@@ -545,6 +545,12 @@ pub struct TemplState {
     /// Where each dependent type and nested-name-specifier component was
     /// written, sorted (§5.8; [`Sema::written_loc`]).
     pub(crate) written_locs: kiln_source::fx::FxHashMap<written::WrittenKey, Vec<Loc>>,
+    /// Lazily-built expansion-order index of `written_locs` per key
+    /// (`(raw_len, sorted)`), so expansion-order lookups with macro locations
+    /// binary-search in `O(log N)` instead of scanning `written_locs` (WP-4477).
+    #[snap(skip)]
+    pub(crate) written_locs_exp:
+        std::cell::RefCell<kiln_source::fx::FxHashMap<written::WrittenKey, written::ExpOrderEntry>>,
     /// The raw locations of names in each leading return type, in
     /// parser order (WP-4231).
     pub(crate) leading_type_locs: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
@@ -570,6 +576,10 @@ pub struct TemplState {
     /// return type: its dependent names are found after it (§5.8), not
     /// among the parameters' (`auto f(int (*p)(T::type)) -> T::type`).
     pub(crate) trailing_arrow: kiln_source::fx::FxHashMap<DeclId, Loc>,
+    /// Token-order type extent `[S, spec_end) U [begin, end)` for each
+    /// dependent-typed declaration (`S` is `decls.cold.begin_loc`, §5.8,
+    /// WP-4477).
+    pub(crate) decl_type_spans: kiln_source::fx::FxHashMap<DeclId, written::DeclTypeSpan>,
     /// The target written by each out-of-line conversion function
     /// definition whose declared type is its earlier declaration's (the
     /// exception specification inherited, [except.spec]/5): a

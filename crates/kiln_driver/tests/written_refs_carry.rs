@@ -7514,3 +7514,70 @@ O2<Base>::Dt<int> post_d;
     .unwrap();
     assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
 }
+
+#[test]
+fn wp4477_shared_declarator_and_macro_round_trip_through_pch() {
+    let hdr = "\
+#define PASS(x) x
+#define DECL_MP(id) void (Fn<typename T::X>::*id)(typename T::X);
+template <class F> struct Fn {};
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Box {
+    PASS(typename T::X) (*g)(PASS(typename T::X)), (*h)(PASS(typename T::X));
+    void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);
+    int (*arr[sizeof(typename T::X)])(typename T::X);
+    DECL_MP(m1)
+    DECL_MP(m2)
+};
+template <class T> void fp(void (*cb)(typename T::X), typename T::X) {}
+";
+    let user = "\
+Box<S1> b1;
+Box<S2> b2;
+void use_fp() {
+    fp<S1>(nullptr, {});
+    fp<S2>(nullptr, {});
+}
+";
+    let pch_dir = scratch("wp4477-extent-pch");
+    std::fs::write(pch_dir.join("h.h"), hdr).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), user).unwrap();
+    let pch = kiln(
+        &pch_dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert!(
+        !via_pch.stdout.contains("spec-miss"),
+        "unexpected spec-miss in PCH dump:\n{}",
+        via_pch.stdout
+    );
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+}

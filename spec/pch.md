@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 270)
+u32 FORMAT_VERSION                      little-endian (now 271)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -298,6 +298,10 @@ Version 270 (WP-4742) extends `RegionPart` with `ReturnType`, `ParamType`,
 `Noexcept`, and `Explicit` so `WrittenRefs::subst_region` exposes
 pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
 §18.14.11, §18.14.12).
+
+Version 271 (WP-4477) adds `TemplState::decl_type_spans`, the declarator
+type extents written-reference substitution uses (spec/sema-templates.md
+§5.8).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

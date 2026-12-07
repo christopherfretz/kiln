@@ -2766,7 +2766,7 @@ impl Sema<'_, '_> {
                     sub.chunk_loc = chunk;
                     // Written after the parameter's name, from its `=`
                     // when that was recorded (spec/sema-templates.md §5.8).
-                    let scope = WrittenScope { anchor: at, ..WrittenScope::after(written_at) };
+                    let scope = WrittenScope { anchor: at, ..WrittenScope::expansion(written_at) };
                     let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
                     if let Some(c) = outer {
                         s.ctx = c;

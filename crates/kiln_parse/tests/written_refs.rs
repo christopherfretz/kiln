@@ -9402,12 +9402,15 @@ fn misses_are_local_to_the_substitution_key() {
 
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
-/// comes from a type written through a macro in the default's lambda body.
+/// comes from a repeated dependent type in a requires-expression parameter
+/// inside the default's lambda body.
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
 
-    let src = include_str!("../../../tests/conformance/written_refs/subst-default-macro-miss.cpp");
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/subst-default-requires-param-miss.cpp"
+    );
     for keys in [false, true] {
         let opts = ParseOptions {
             written_refs: true,
@@ -9420,8 +9423,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
             let [miss] = refs.spec_misses() else {
                 panic!("one ordinary miss: {:?}", refs.spec_misses())
             };
-            assert_eq!(line_col(sm, miss.at), (9, 24));
-            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (13, 8));
+            assert_eq!(line_col(sm, miss.at), (11, 78));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (12, 8));
             if keys {
                 let [(id, default), (_, partial)] = refs.subst_keys().collect::<Vec<_>>()[..]
                 else {
@@ -18612,4 +18615,1081 @@ int ok = legacy::nonzero<1u>();
         "C++20 must record both direct::operator!= and direct::operator==:\n{d20}"
     );
     assert!(d20.contains("search=operator==:"), "C++20 must search operator== for !=:\n{d20}");
+}
+
+const WP4477_SRC: &str = r"
+template <class...> using Void = void;
+template <class A, class B> struct Pair { A first; B second; };
+namespace n {
+    struct Base {};
+    struct Base2 {};
+    struct S {
+        struct X {};
+        using I = int;
+        using B = Base;
+    };
+    struct S2 {
+        struct X {};
+        using I = long;
+        using B = Base2;
+    };
+}
+
+#define PASS(x) x
+#define PASS2(x) PASS(x)
+#define WHOLE typename T::X
+#define TY PASS(typename T::X)
+#define FIELD(name) typename T::X name;
+#define TWO_FIELDS typename T::X m1; typename T::X m2;
+#define PAIR(x) Pair<x, x>
+
+template <class T> struct Body {
+    PASS(typename T::X) f1;
+    PASS(typename T::X) f2;
+    PASS2(typename T::X) n1;
+    PASS2(typename T::X) n2;
+    WHOLE w1;
+    WHOLE w2;
+    typename T::X mix1;
+    PASS(typename T::X) mix2;
+    PASS(typename T::X) mix3;
+    typename T::X mix4;
+    FIELD(mf1)
+    FIELD(mf2)
+    TWO_FIELDS
+    const PASS(typename T::X) cf1{};
+    const PASS(typename T::X) cf2{};
+    PAIR(typename T::X) p1;
+    PAIR(typename T::X) p2;
+    PASS(typename T::X) md1, (*md2)(PASS(typename T::X));
+    PASS(typename T::X) (*md_g)(PASS(typename T::X)), (*md_h)(PASS(typename T::X));
+    TY (*ty_g)(TY), (*ty_h)(TY);
+    static PASS(typename T::X) s1;
+    static PASS(typename T::X) s2;
+    typedef PASS(typename T::X) TD1;
+    typedef PASS(typename T::X) TD2;
+    using A1 = PASS(typename T::X);
+    using A2 = PASS(typename T::X);
+    PASS(typename T::X) r1();
+    PASS(typename T::X) r2();
+    auto tr1() -> PASS(typename T::X);
+    auto tr2() -> PASS(typename T::X);
+    operator PASS(typename T::X)();
+    void fn1(PASS(typename T::X) a, PASS(typename T::X) b);
+    void fn2(PASS(typename T::X), PASS(typename T::X));
+    enum E1 : PASS(typename T::I);
+    enum E2 : PASS(typename T::I);
+    friend PASS(typename T::X);
+    friend PASS(typename T::X);
+    int arr1[sizeof(PASS(typename T::X))];
+    int arr2[sizeof(PASS(typename T::X))];
+    template <PASS(typename T::I) V1, PASS(typename T::I) V2> struct MN {};
+    template <class U> using MA1 = PASS(typename T::X);
+    template <class U> using MA2 = PASS(typename T::X);
+    template <class U> static PASS(typename T::X) mt1;
+    template <class U> static PASS(typename T::X) mt2;
+};
+
+template <class T> PASS(typename T::X) Body<T>::s1{};
+template <class T> PASS(typename T::X) Body<T>::s2{};
+
+template <class T> struct Derived : PASS(T::B) {
+    PASS(typename T::B) b1;
+    PASS(typename T::B) b2;
+};
+
+template <class T, class = void> struct PartialPlainArg {};
+template <class T> struct PartialPlainArg<T, Void<typename T::X>> {
+    PASS(typename T::X) a;
+    PASS(typename T::X) b;
+};
+
+template <class T, class = void> struct PartialMacroArg {};
+template <class T> struct PartialMacroArg<T, Void<PASS(typename T::X)>> {
+    PASS(typename T::X) a;
+    PASS(typename T::X) b;
+};
+
+template <class T, class = void> PASS(typename T::X) vt{};
+template <class T> PASS(typename T::X) vt<T, Void<typename T::X>>{};
+
+Body<n::S> body_inst;
+Body<n::S2> body_inst2;
+auto *s1_ptr = &Body<n::S>::s1;
+auto *s2_ptr = &Body<n::S>::s2;
+auto *s1_ptr2 = &Body<n::S2>::s1;
+auto *s2_ptr2 = &Body<n::S2>::s2;
+Body<n::S>::MN<1, 2> mn_inst;
+Body<n::S2>::MN<1L, 2L> mn_inst2;
+Body<n::S>::MA1<int> ma1_inst;
+Body<n::S>::MA2<int> ma2_inst;
+Body<n::S2>::MA1<int> ma1_inst2;
+Body<n::S2>::MA2<int> ma2_inst2;
+auto *mt1_ptr = &Body<n::S>::mt1<int>;
+auto *mt2_ptr = &Body<n::S>::mt2<int>;
+auto *mt1_ptr2 = &Body<n::S2>::mt1<int>;
+auto *mt2_ptr2 = &Body<n::S2>::mt2<int>;
+Derived<n::S> derived_inst;
+Derived<n::S2> derived_inst2;
+PartialPlainArg<n::S> partial_plain_inst;
+PartialPlainArg<n::S2> partial_plain_inst2;
+PartialMacroArg<n::S> partial_macro_inst;
+PartialMacroArg<n::S2> partial_macro_inst2;
+auto *vt_ptr = &vt<n::S>;
+auto *vt_ptr2 = &vt<n::S2>;
+";
+
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`, `[temp.spec.partial.match]`,
+/// `[temp.arg.general]`): macro-spelled repeated dependent names across member
+/// declarations, shared multi-declarator decl-specifiers, and partial
+/// specialization bodies each get their own distinct per-specialization rows.
+#[test]
+fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
+    let src = WP4477_SRC;
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat {compat} keys={keys}: unexpected spec misses: {:?}",
+                    refs.spec_misses()
+                );
+
+                let src_lines: Vec<&str> = src.lines().collect();
+                let mut dep_entries = 0usize;
+                let mut vt_partial_specs = 0usize;
+                let mut vt_partial_entries = 0usize;
+                for (id, row) in refs.iter() {
+                    if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                        continue;
+                    }
+                    if !matches!(row.role, RefRole::Type | RefRole::Base) {
+                        continue;
+                    }
+                    let text = sm.span_text(row.range).unwrap_or("");
+                    if !matches!(text, "X" | "I" | "B") {
+                        continue;
+                    }
+                    dep_entries += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let keyed: Vec<_> = refs.subst_rows_of(id).collect();
+                    let exp_line = sm.line_col(sm.expansion_loc(row.range.lo)).unwrap().line;
+                    let line_text =
+                        src_lines.get(exp_line.saturating_sub(1) as usize).copied().unwrap_or("");
+                    if line_text.contains("template <class T, class = void> PASS(") {
+                        // Primary variable template never selected (partial wins).
+                        continue;
+                    }
+                    if line_text.contains("Void<") && !line_text.contains("vt<T,") {
+                        // Class partial-argument X entries must carry only the
+                        // partial-match keyed rows (never body spec rows).
+                        assert!(
+                            specs.is_empty(),
+                            "compat {compat} keys={keys}: partial-arg '{text}' at line {exp_line} ({line_text:?}) got body spec rows: {specs:?}"
+                        );
+                        if keys {
+                            assert_eq!(
+                                keyed.len(),
+                                2,
+                                "compat {compat} keys={keys}: partial-arg '{text}' at line {exp_line} ({line_text:?}) expected 2 partial keyed rows, got {keyed:?}"
+                            );
+                        }
+                    } else if line_text.contains("vt<T,") {
+                        // Variable template partial has its declared type (2 specs)
+                        // and its Void<typename T::X> arg (2 partial keyed rows
+                        // when keys are on, 0 spec rows when keys are off).
+                        vt_partial_entries += 1;
+                        vt_partial_specs += specs.len();
+                        if keys {
+                            assert_eq!(
+                                specs.len() + keyed.len(),
+                                2,
+                                "compat {compat} keys={keys}: var partial '{text}' at line {exp_line} expected 2 rows, got specs={specs:?} keyed={keyed:?}"
+                            );
+                        } else {
+                            assert!(
+                                specs.is_empty() || specs.len() == 2,
+                                "compat {compat} keys={keys}: var partial '{text}' at line {exp_line} expected 0 or 2 spec rows, got {specs:?}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(
+                            specs.len(),
+                            2,
+                            "compat {compat} keys={keys}: dependent '{text}' at exp line {exp_line} ({line_text:?}) expected 2 distinct specialization rows, got specs={specs:?} keyed={keyed:?}"
+                        );
+                    }
+                }
+                assert_eq!(
+                    vt_partial_entries, 2,
+                    "compat {compat} keys={keys}: vt partial entries"
+                );
+                assert_eq!(vt_partial_specs, 2, "compat {compat} keys={keys}: vt partial specs");
+                assert!(
+                    dep_entries >= 54,
+                    "compat {compat} keys={keys}: expected >= 54 dependent entries, got {dep_entries}"
+                );
+            });
+        }
+    }
+}
+
+/// WP-4477 (`[temp.inst]`): many macro-spelled members repeating the same
+/// dependent type key must resolve in `O(log N)` per lookup via the cached
+/// expansion-order index rather than scanning all recorded occurrences.
+#[test]
+fn wp4477_many_macro_spelled_members_stay_linear() {
+    use std::fmt::Write as _;
+
+    let mut src = String::from("#define PASS(x) x\n");
+    for i in 1..=8 {
+        let _ = writeln!(src, "struct S{i} {{ struct X {{}}; }};");
+    }
+    src.push_str("template <class T> struct B {\n");
+    for i in 1..=500 {
+        let _ = writeln!(src, "  PASS(typename T::X) m{i};");
+    }
+    src.push_str("};\n");
+    for i in 1..=8 {
+        let _ = writeln!(src, "B<S{i}> b{i};");
+    }
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    with_ast_options(&src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+        let mut count = 0usize;
+        for (id, row) in refs.iter() {
+            if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                && row.role == RefRole::Type
+                && sm.span_text(row.range) == Some("X")
+            {
+                assert_eq!(refs.specs_of(id).count(), 8);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 500);
+    });
+
+    // 2000 shared-specifier declarators + 2000 array-bound members stay linear
+    // (`O(log N)` extent lookup + short hole lists).
+    let mut big = String::from(
+        "struct S1 { struct X {}; };\n\
+         struct S2 { struct X {}; };\n\
+         template <class T> struct Big {\n\
+           void (*s0)(typename T::X)",
+    );
+    for i in 1..2000 {
+        let _ = write!(big, ", (*s{i})(typename T::X)");
+    }
+    big.push_str(";\n");
+    for i in 0..2000 {
+        let _ = writeln!(big, "  int (*a{i}[sizeof(typename T::X)])(typename T::X);");
+    }
+    big.push_str("};\nBig<S1> g1;\nBig<S2> g2;\n");
+
+    let start = std::time::Instant::now();
+    with_ast_options(&big, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+        let mut count = 0usize;
+        for (id, row) in refs.iter() {
+            if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                && row.role == RefRole::Type
+                && sm.span_text(row.range) == Some("X")
+            {
+                assert_eq!(refs.specs_of(id).count(), 2);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 6000);
+    });
+    assert!(
+        start.elapsed().as_secs() < 30,
+        "2000 shared + 2000 array-bound declarators took {:?}",
+        start.elapsed()
+    );
+}
+
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`): function types written inside a
+/// decl-specifier (template arguments like `Fn<void(typename T::X)>`,
+/// `Id<void(*)(typename T::X)>`, `__typeof__(void(typename T::X))`,
+/// `decltype(...)`, or combined with declarator-level function-pointer params)
+/// must keep the decl-specifier floor and never skip their parameter
+/// occurrences before the declarator-id.
+#[test]
+fn wp4477_function_type_in_decl_specifier_keeps_its_spec_rows() {
+    let src = r"
+#define PASS(x) x
+template <class F> struct Fn {};
+template <class F> struct Id { using type = F; };
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Handler {
+    Fn<void(typename T::X)> on_a;
+    Fn<void(typename T::X)> on_b;
+    Fn<void(PASS(typename T::X))> on_c;
+    Id<void(*)(typename T::X)> on_d;
+    __typeof__(void(typename T::X)) *on_e;
+    typedef __typeof__(void(typename T::X)) typeof_fn_t;
+    decltype(static_cast<void(*)(typename T::X)>(nullptr)) on_f;
+    Fn<void(typename T::X)> (*g)(typename T::X), (*h)(typename T::X);
+    Fn<void(typename T::X)> single_only;
+    typename T::X last;
+};
+template <class T> struct Solo {
+    Fn<void(typename T::X)> a;
+};
+Handler<S1> h1;
+Handler<S2> h2;
+Solo<S1> s1;
+Solo<S2> s2;
+";
+    for keys in [false, true] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "keys={keys}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut dep_x = 0usize;
+            for (id, row) in refs.iter() {
+                if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                    && row.role == RefRole::Type
+                    && sm.span_text(row.range) == Some("X")
+                {
+                    dep_x += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let line = sm.line_col(sm.expansion_loc(row.range.lo)).unwrap().line;
+                    assert_eq!(
+                        specs.len(),
+                        2,
+                        "keys={keys}: X at line {line} expected 2 spec rows, got {specs:?}"
+                    );
+                }
+            }
+            assert_eq!(dep_x, 13, "keys={keys}: expected 13 dependent X entries");
+        });
+    }
+}
+
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`): generated declarator shape matrix
+/// covering every declarator chunk (plain, pointer, lvalue/rvalue ref, constant
+/// and dependent-sized array, function pointer, member data pointer, member
+/// function pointer, nested combinations, trailing return types, typedefs,
+/// static data members, type aliases, member-function leading returns, and
+/// named/unnamed parameters), dependent `T::X` in every position (decl-specifier,
+/// class qualifier, parameter list, prefix/trailing return, array bound),
+/// cardinality (1 member, 2 members, shared decl-specifier), and plain + macro
+/// spellings. Asserts per-occurrence `(line:col)` specialization rows with zero
+/// silent drops and zero spec misses.
+#[test]
+#[allow(clippy::too_many_lines, reason = "generated declarator shape matrix")]
+fn wp4477_declarator_shape_matrix() {
+    struct Case {
+        name: String,
+        body: String,
+        /// Exact expected count of dependent `X` rows in `written_refs`.
+        /// When `check_source_locs` is true, also verifies every `::X`
+        /// `(line, col)` in `body` has 2 distinct specialization rows.
+        expected_x: usize,
+        check_source_locs: bool,
+    }
+
+    fn count_source_x(body: &str) -> usize {
+        body.match_indices("::X").count()
+    }
+
+    fn push_plain(cases: &mut Vec<Case>, name: impl Into<String>, body: impl Into<String>) {
+        let body = body.into();
+        let expected_x = count_source_x(&body);
+        assert!(expected_x > 0, "matrix cell must contain at least one ::X");
+        cases.push(Case { name: name.into(), body, expected_x, check_source_locs: true });
+    }
+
+    fn push_macro(
+        cases: &mut Vec<Case>,
+        name: impl Into<String>,
+        body: impl Into<String>,
+        expected_x: usize,
+    ) {
+        cases.push(Case {
+            name: name.into(),
+            body: body.into(),
+            expected_x,
+            check_source_locs: false,
+        });
+    }
+
+    let mut cases = Vec::new();
+
+    // 1. Declarator chunk x decl-specifier matrix (single, pair, shared decl-specifier).
+    let value_bases = [
+        ("int", "int"),
+        ("dep", "typename T::X"),
+        ("fn_dep", "Fn<typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass", "PASS(typename T::X)"),
+        ("typeof_fnptr", "__typeof__(void(*)(typename T::X))"),
+        ("decltype_fnptr", "decltype(static_cast<void(*)(typename T::X)>(nullptr))"),
+    ];
+    let ret_bases = [
+        ("void", "void"),
+        ("dep", "typename T::X"),
+        ("fn_dep", "Fn<typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass", "PASS(typename T::X)"),
+    ];
+    let classes = [
+        ("fn_x", "Fn<typename T::X>"),
+        ("pair_xx", "Pair<typename T::X, typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass_fn_x", "Fn<PASS(typename T::X)>"),
+    ];
+    let params =
+        [("dep", "typename T::X"), ("fn_x", "Fn<typename T::X>"), ("pass", "PASS(typename T::X)")];
+
+    // Plain, pointer, lvalue ref, rvalue ref, constant array, dependent-sized array.
+    for (bname, base) in value_bases {
+        if base != "int" {
+            push_plain(&mut cases, format!("plain_1_{bname}"), format!("{base} a;"));
+            push_plain(&mut cases, format!("plain_2_{bname}"), format!("{base} a;\n{base} b;"));
+            push_plain(&mut cases, format!("plain_shared_{bname}"), format!("{base} a, b;"));
+            push_plain(&mut cases, format!("ptr_2_{bname}"), format!("{base} *a;\n{base} *b;"));
+            push_plain(&mut cases, format!("ptr_shared_{bname}"), format!("{base} *a, *b;"));
+            push_plain(&mut cases, format!("lref_2_{bname}"), format!("{base} &a;\n{base} &b;"));
+            push_plain(&mut cases, format!("rref_2_{bname}"), format!("{base} &&a;\n{base} &&b;"));
+            push_plain(
+                &mut cases,
+                format!("arr_const_2_{bname}"),
+                format!("{base} a[2];\n{base} b[2];"),
+            );
+        }
+        push_plain(
+            &mut cases,
+            format!("arr_dep_1_{bname}"),
+            format!("{base} a[sizeof(typename T::X)];"),
+        );
+        push_plain(
+            &mut cases,
+            format!("arr_dep_shared_{bname}"),
+            format!("{base} a[sizeof(typename T::X)], b[sizeof(typename T::X)];"),
+        );
+    }
+
+    // Function pointers across return base x param x cardinality.
+    for (bname, base) in ret_bases {
+        for (pname, param) in params {
+            push_plain(
+                &mut cases,
+                format!("fnptr_1_{bname}_{pname}"),
+                format!("{base} (*fp)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("fnptr_2_{bname}_{pname}"),
+                format!("{base} (*fp)({param});\n{base} (*fq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("fnptr_shared_{bname}_{pname}"),
+                format!("{base} (*fp)({param}), (*fq)({param});"),
+            );
+        }
+    }
+
+    // Member data pointers across value base x class x cardinality.
+    for (bname, base) in [("int", "int"), ("dep", "typename T::X"), ("fn_dep", "Fn<typename T::X>")]
+    {
+        for (cname, cls) in
+            [("fn_x", "Fn<typename T::X>"), ("pair_xx", "Pair<typename T::X, typename T::X>")]
+        {
+            push_plain(
+                &mut cases,
+                format!("mdata_1_{bname}_{cname}"),
+                format!("{base} {cls}::*mp;"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mdata_2_{bname}_{cname}"),
+                format!("{base} {cls}::*mp;\n{base} {cls}::*mq;"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mdata_shared_{bname}_{cname}"),
+                format!("{base} {cls}::*mp, {cls}::*mq;"),
+            );
+        }
+    }
+
+    // Member function pointers across return base x class x param x cardinality (q01, q02, q09).
+    for (bname, base) in ret_bases {
+        for (cname, cls) in classes {
+            let param = if bname == "pass" { "PASS(typename T::X)" } else { "typename T::X" };
+            push_plain(
+                &mut cases,
+                format!("mfn_1_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_2_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param});\n{base} ({cls}::*mq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_shared_int_dep_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)(int), ({cls}::*mq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_shared_both_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param}), ({cls}::*mq)({param});"),
+            );
+        }
+    }
+
+    // Nested combinations (fn-ptr returning fn-ptr, fn-ptr returning mfn-ptr,
+    // mfn-ptr returning mfn-ptr, array/dep-array/ref of mfn-ptr, ptr-to-array-of-fn-ptr,
+    // trailing return types, dynamic exc / noexcept, typedefs, static, aliases,
+    // member fn leading return, named/unnamed params).
+    let nested_plain = [
+        (
+            "nested_fnptr_ret_fnptr",
+            "void (*(*fp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (*(*fq)(Fn<typename T::X>))(typename T::X);",
+        ),
+        (
+            "nested_fnptr_ret_mfnptr",
+            "void (Fn<typename T::X>::*(*fp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*(*fq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ret_mfnptr",
+            "void (Fn<typename T::X>::*(Fn<typename T::X>::*mp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*(Fn<typename T::X>::*mq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ret_mfnptr_shared",
+            "Fn<typename T::X> (Fn<typename T::X>::*(Fn<typename T::X>::*mp)(int))(typename T::X),\n\
+             (Fn<typename T::X>::*(Fn<typename T::X>::*mq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_arr_const",
+            "void (Fn<typename T::X>::*arr[2])(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*arr2[2])(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_arr_dep",
+            "void (Fn<typename T::X>::*arr[sizeof(typename T::X)])(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*arr2[sizeof(typename T::X)])(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ref",
+            "void (Fn<typename T::X>::*&ref)(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*&&rref)(typename T::X);",
+        ),
+        (
+            "nested_ptr_to_arr_of_fnptr",
+            "void (*(*pa)[2])(typename T::X);\n\
+             Fn<typename T::X> (*(*pb)[sizeof(typename T::X)])(typename T::X);",
+        ),
+        (
+            "nested_trailing_ret_fnptr",
+            "auto (*fp)(typename T::X) -> Fn<typename T::X>;\n\
+             auto (*fq)(typename T::X) -> typename T::X;",
+        ),
+        (
+            "nested_trailing_ret_mfnptr",
+            "auto (Fn<typename T::X>::*mp)(typename T::X) -> Fn<typename T::X>;\n\
+             auto (Fn<typename T::X>::*mq)(typename T::X) -> typename T::X;",
+        ),
+        (
+            "nested_trailing_ret_mfnptr_nested_typeid",
+            "auto (Fn<typename T::X>::*mp)(typename T::X) -> void (Fn<typename T::X>::*)(typename T::X);",
+        ),
+        (
+            "nested_trailing_ret_mfnptr_arr_ref",
+            "auto (Fn<typename T::X>::*arr[2])(typename T::X) -> Fn<typename T::X>;\n\
+             auto (Fn<typename T::X>::*&ref)(typename T::X) -> Fn<typename T::X>;",
+        ),
+        (
+            "nested_mfnptr_in_template_arg_and_declarator",
+            "Fn<void (Fn<typename T::X>::*)(typename T::X)> (Fn<typename T::X>::*mp)(typename T::X),\n\
+             (Fn<typename T::X>::*mq)(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_noexcept",
+            "void (Fn<typename T::X>::*mp)(typename T::X) noexcept(sizeof(typename T::X) > 0);\n\
+             auto (*fp)(typename T::X) noexcept(sizeof(typename T::X) > 0) -> typename T::X;\n\
+             auto (Fn<typename T::X>::*mq)(typename T::X) noexcept(sizeof(typename T::X) > 0) -> Fn<typename T::X>;",
+        ),
+        (
+            "nested_typedef_mfnptr",
+            "typedef void (Fn<typename T::X>::*mp_t)(int), (Fn<typename T::X>::*mq_t)(typename T::X);",
+        ),
+        (
+            "nested_static_mfnptr",
+            "static void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);",
+        ),
+        (
+            "nested_using_alias_mfnptr",
+            "using u1 = void (Fn<typename T::X>::*)(typename T::X);\n\
+             using u2 = Fn<typename T::X> (Fn<typename T::X>::*)(typename T::X);",
+        ),
+        (
+            "nested_member_fn_leading_ret_mfnptr",
+            "void (Fn<typename T::X>::* get(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_member_fn_params_mfnptr",
+            "void take_named(void (Fn<typename T::X>::*p)(typename T::X));\n\
+             void take_unnamed(void (Fn<typename T::X>::*)(typename T::X));",
+        ),
+        (
+            "nested_typeof_and_decltype_with_mfnptr",
+            "typedef __typeof__(void(typename T::X)) tf1, tf2;\n\
+             __typeof__(void(typename T::X)) *p1, *p2;\n\
+             __typeof__(void(*)(typename T::X)) (Fn<typename T::X>::*mp)(typename T::X);\n\
+             decltype(static_cast<void(*)(typename T::X)>(nullptr)) (Fn<typename T::X>::*mq)(typename T::X);\n\
+             decltype(sizeof(typename T::X)) (Fn<typename T::X>::*mr)(typename T::X);",
+        ),
+        (
+            "nested_same_fn_type_in_ret_class_param",
+            "Fn<typename T::X> (Fn<typename T::X>::*mp)(Fn<typename T::X>);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*mq)(int), (Fn<typename T::X>::*mr)(Fn<typename T::X>);\n\
+             void (*(*fp)(Fn<typename T::X>))(Fn<typename T::X>);",
+        ),
+        (
+            "nested_cv_ref_qualified_mfnptr",
+            "void (Fn<typename T::X>::* const mp)(typename T::X) const &;\n\
+             void (Fn<typename T::X>::*mq)(typename T::X) const, (Fn<typename T::X>::*mr)(typename T::X) volatile &&;",
+        ),
+        (
+            "nested_multi_param_mfnptr_and_fnptr",
+            "void (Fn<typename T::X>::*mp)(typename T::X, Fn<typename T::X>, PASS(typename T::X));\n\
+             void (*(*fp)(typename T::X, int))(int, typename T::X);",
+        ),
+        (
+            "nested_ptr_to_mptr_and_grouped_parens",
+            "void (Fn<typename T::X>::**mpp)(typename T::X);\n\
+             int Fn<typename T::X>::**mdp;\n\
+             int (Fn<typename T::X>::*(*pa)[2]);\n\
+             void ((Fn<typename T::X>::*(gp)))(typename T::X);\n\
+             Fn<typename T::X> ((*gfp))(typename T::X);",
+        ),
+        (
+            "nested_2d_dep_arr_and_fn_ret_ptr_to_dep_arr",
+            "void (Fn<typename T::X>::*arr[sizeof(typename T::X)][sizeof(typename T::X)])(typename T::X);\n\
+             Fn<typename T::X> (*get(typename T::X))[sizeof(typename T::X)];",
+        ),
+        (
+            "nested_pass_shared_mfnptr",
+            "PASS(void) (Fn<PASS(typename T::X)>::*mp)(int), (Fn<PASS(typename T::X)>::*mq)(PASS(typename T::X));",
+        ),
+    ];
+    for (name, body) in nested_plain {
+        push_plain(&mut cases, name, body);
+    }
+
+    // Macro-spelled cells (q06 and macro variants).
+    push_macro(&mut cases, "macro_full_mfn_1", "DECL_MP(mp)", 2);
+    push_macro(&mut cases, "macro_full_mfn_2", "DECL_MP(mp)\nDECL_MP(mq)", 4);
+    push_macro(&mut cases, "macro_two_shared_mfn", "TWO_MP", 3);
+    push_macro(&mut cases, "macro_dup_arg_mfn_1", "DUP_MP(typename T::X, mp)", 2);
+    push_macro(
+        &mut cases,
+        "macro_dup_arg_mfn_2",
+        "DUP_MP(typename T::X, mp)\nDUP_MP(typename T::X, mq)",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_reorder_arg_mfn",
+        "REORD_MP(mp, Fn<typename T::X>, typename T::X)\n\
+         REORD_MP(mq, Fn<typename T::X>, typename T::X)",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_split_head_mfn",
+        "MP_HEAD mp)(typename T::X);\nMP_HEAD mq)(typename T::X);",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_spec_shared_mfn",
+        "SPEC_FN (Fn<typename T::X>::*mp)(typename T::X), (Fn<typename T::X>::*mq)(typename T::X);",
+        5,
+    );
+
+    let preamble = "\
+#define PASS(x) x
+#define DECL_MP(id) void (Fn<typename T::X>::*id)(typename T::X);
+#define TWO_MP void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);
+#define DUP_MP(TY, ID) void (Fn<TY>::*ID)(TY);
+#define REORD_MP(ID, CLS, ARG) void (CLS::*ID)(ARG);
+#define MP_HEAD void (Fn<typename T::X>::*
+#define SPEC_FN Fn<typename T::X>
+template <class F> struct Fn {};
+template <class A, class B> struct Pair {};
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Box {
+";
+    let epilogue = "\n};\nint _sz1 = sizeof(Box<S1>);\nint _sz2 = sizeof(Box<S2>);\n";
+
+    let body_start_line = preamble.lines().count() as u32 + 1;
+    assert!(cases.len() >= 100, "expected >= 100 matrix cells, got {}", cases.len());
+
+    for case in &cases {
+        let src = format!("{preamble}{}{epilogue}", case.body);
+        let expected_locs: Vec<(u32, u32)> = if case.check_source_locs {
+            let mut locs = Vec::new();
+            for (idx, line) in case.body.lines().enumerate() {
+                let line_no = body_start_line + idx as u32;
+                for (pos, _) in line.match_indices("::X") {
+                    let col_no = (pos + 2) as u32 + 1; // 1-based column of 'X'
+                    locs.push((line_no, col_no));
+                }
+            }
+            locs
+        } else {
+            Vec::new()
+        };
+
+        for keys in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "case={} keys={keys}: unexpected spec misses: {:?}\nsrc:\n{src}",
+                    case.name,
+                    refs.spec_misses()
+                );
+                let mut found_locs = Vec::new();
+                let mut dep_x_count = 0usize;
+                for (id, row) in refs.iter() {
+                    if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                        && row.role == RefRole::Type
+                        && sm.span_text(row.range) == Some("X")
+                    {
+                        dep_x_count += 1;
+                        let specs: Vec<_> = refs.specs_of(id).collect();
+                        let lc = sm.line_col(sm.spelling_loc(row.range.lo)).unwrap();
+                        assert_eq!(
+                            specs.len(),
+                            2,
+                            "case={} keys={keys}: X at {}:{} expected 2 spec rows, got {specs:?}\nsrc:\n{src}",
+                            case.name,
+                            lc.line,
+                            lc.col
+                        );
+                        assert!(
+                            specs[0].1.entity.is_some()
+                                && specs[1].1.entity.is_some()
+                                && specs[0].1.entity != specs[1].1.entity,
+                            "case={} keys={keys}: X at {}:{} spec rows must resolve to distinct S1::X / S2::X entities, got {specs:?}",
+                            case.name,
+                            lc.line,
+                            lc.col
+                        );
+                        found_locs.push((lc.line, lc.col));
+                    }
+                }
+                assert_eq!(
+                    dep_x_count, case.expected_x,
+                    "case={} keys={keys}: expected {} dependent X entries, got {dep_x_count}\nsrc:\n{src}",
+                    case.name, case.expected_x
+                );
+                if case.check_source_locs {
+                    found_locs.sort_unstable();
+                    assert_eq!(
+                        found_locs, expected_locs,
+                        "case={} keys={keys}: mismatch in per-occurrence (line, col) positions\nsrc:\n{src}",
+                        case.name
+                    );
+                }
+            });
+        }
+    }
+
+    // Fail-closed cells (design §7 item 5): residual order-dependent holes
+    // (such as a nested parameter array bound registered after an outer return
+    // type already claimed inside it, or a lambda with the same key inside an
+    // array bound) must never silently drop an `X` — every dependent `X` has
+    // either 2 distinct specialization rows or a fail-closed `spec_miss`.
+    let fail_closed = [
+        (
+            "fail_closed_hole_after_outer_event",
+            "void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X);",
+            true,
+        ),
+        (
+            "fail_closed_lambda_in_array_bound",
+            "int (*p[sizeof([](typename T::X) { return 0; })])(typename T::X);",
+            false,
+        ),
+    ];
+    for (name, body, expect_miss) in fail_closed {
+        let src = format!("{preamble}{body}{epilogue}");
+        let expected_x = count_source_x(body);
+        for keys in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let miss_locs: std::collections::BTreeSet<(u32, u32)> = refs
+                    .spec_misses()
+                    .iter()
+                    .map(|m| {
+                        let lc = sm.line_col(sm.spelling_loc(m.at)).unwrap();
+                        (lc.line, lc.col)
+                    })
+                    .collect();
+                if expect_miss {
+                    assert!(
+                        !miss_locs.is_empty(),
+                        "case={name} keys={keys}: expected fail-closed spec_miss, got none"
+                    );
+                }
+                let mut dep_x = 0usize;
+                for (id, row) in refs.iter() {
+                    if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                        && row.role == RefRole::Type
+                        && sm.span_text(row.range) == Some("X")
+                    {
+                        dep_x += 1;
+                        let lc = sm.line_col(sm.spelling_loc(row.range.lo)).unwrap();
+                        let specs: Vec<_> = refs.specs_of(id).collect();
+                        let has_two_distinct = specs.len() == 2
+                            && specs[0].1.entity.is_some()
+                            && specs[1].1.entity.is_some()
+                            && specs[0].1.entity != specs[1].1.entity;
+                        let has_miss = miss_locs.contains(&(lc.line, lc.col));
+                        assert!(
+                            has_two_distinct || has_miss,
+                            "case={name} keys={keys}: X at {}:{} has neither 2 distinct rows nor a spec-miss (specs={specs:?}, misses={miss_locs:?})",
+                            lc.line,
+                            lc.col
+                        );
+                    }
+                }
+                assert_eq!(dep_x, expected_x, "case={name} keys={keys}: expected {expected_x} X");
+            });
+        }
+    }
+}
+
+/// WP-4477 (`[temp.deduct.call]`, `[dcl.fct]`): function template parameter
+/// extents are keyed by the parameter declaration rather than comparing the
+/// substitution anchor against the declarator-id, so call-site anchors during
+/// explicit-argument substitution, deduction, redeclaration-after-call,
+/// macro-spelled parameters, member-function-pointer parameters, trailing
+/// return types, and default arguments all produce zero misses and exact
+/// per-specialization rows.
+#[test]
+fn wp4477_function_template_param_extents_with_call_site_anchor() {
+    let src = r"
+#define PASS(x) x
+template <class F> struct Fn {};
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+
+template <class T>
+void fp(void (*cb)(typename T::X), typename T::X);
+
+template <class T>
+void mfp(void (Fn<typename T::X>::*mp)(typename T::X), PASS(typename T::X));
+
+template <class T>
+auto trailing_cb(void (*cb)(typename T::X), typename T::X = {}) -> Fn<typename T::X> {
+    return {};
+}
+
+template <class T>
+void with_default(void (*cb)(typename T::X) = nullptr);
+
+template <class T>
+void deduced_cb(void (*cb)(typename T::X), T*);
+
+void cb1(S1::X) {}
+void cb2(S2::X) {}
+
+void call_site() {
+    fp<S1>(nullptr, {});
+    fp<S2>(nullptr, {});
+    mfp<S1>(nullptr, {});
+    mfp<S2>(nullptr, {});
+    (void)trailing_cb<S1>(nullptr);
+    (void)trailing_cb<S2>(nullptr);
+    with_default<S1>();
+    with_default<S2>();
+    S1 s1{};
+    S2 s2{};
+    deduced_cb(cb1, &s1);
+    deduced_cb(cb2, &s2);
+}
+
+// Redeclaration after the call site: `redecl_written_types` substitutes its
+// parameters with its own parameter extents.
+template <class T>
+void fp(void (*cb)(typename T::X), typename T::X) {}
+
+template <class T>
+void mfp(void (Fn<typename T::X>::*mp)(typename T::X), PASS(typename T::X)) {}
+";
+    for keys in [false, true] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "keys={keys}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut dep_x = 0usize;
+            for (id, row) in refs.iter() {
+                if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                    && row.role == RefRole::Type
+                    && sm.span_text(row.range) == Some("X")
+                {
+                    dep_x += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let lc = sm.line_col(sm.spelling_loc(row.range.lo)).unwrap();
+                    assert_eq!(
+                        specs.len(),
+                        2,
+                        "keys={keys}: X at {}:{} expected 2 spec rows, got {specs:?}",
+                        lc.line,
+                        lc.col
+                    );
+                    assert!(
+                        specs[0].1.entity.is_some()
+                            && specs[1].1.entity.is_some()
+                            && specs[0].1.entity != specs[1].1.entity,
+                        "keys={keys}: X at {}:{} must resolve to distinct S1::X / S2::X entities",
+                        lc.line,
+                        lc.col
+                    );
+                }
+            }
+            // fp(2) + mfp(3) + trailing_cb(3) + with_default(1) + deduced_cb(1)
+            // + redecl fp(2) + redecl mfp(3) = 15 dependent X occurrences.
+            assert_eq!(dep_x, 15, "keys={keys}: expected 15 dependent X entries");
+        });
+    }
+}
+
+/// WP-4477 (`[dcl.attr]`, `[dcl.decl]`): expression operands of declarator
+/// attributes inside `[begin, end)` (such as `[[gnu::aligned(alignof(T::X))]]`,
+/// `__attribute__((aligned(alignof(T::X))))`, and `[[clang::annotate(..., sizeof(T::X))]]`)
+/// are pre-registered as holes on entry to `WrittenSide::Extent`, so outer type
+/// substitution never claims an attribute's token and the exit sweep produces
+/// zero spurious `spec-miss` entries.
+#[test]
+fn wp4477_declarator_attribute_operands_holed_in_extent() {
+    let src = r#"
+struct S1 { struct X { int v; }; };
+struct S2 { struct X { double v; }; };
+
+template <class T>
+struct Attrs {
+    typename T::X a [[gnu::aligned(alignof(typename T::X))]];
+    typename T::X (*fp [[gnu::aligned(alignof(typename T::X))]])(typename T::X);
+    typename T::X (*g [[gnu::aligned(alignof(typename T::X))]])(typename T::X),
+                  (*h [[gnu::aligned(alignof(typename T::X))]])(typename T::X);
+    typename T::X gnu_a __attribute__((aligned(alignof(typename T::X))));
+    typename T::X ann_a [[clang::annotate("tag", sizeof(typename T::X))]];
+};
+
+template <class T>
+void fn_attr(typename T::X (*p [[gnu::aligned(alignof(typename T::X))]])(typename T::X)) {}
+
+Attrs<S1> a1;
+Attrs<S2> a2;
+void call_fn_attr() {
+    fn_attr<S1>(nullptr);
+    fn_attr<S2>(nullptr);
+}
+"#;
+    for keys in [false, true] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "keys={keys}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut dep_x = 0usize;
+            for (id, row) in refs.iter() {
+                if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                    && row.role == RefRole::Type
+                    && sm.span_text(row.range) == Some("X")
+                {
+                    dep_x += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let lc = sm.line_col(sm.spelling_loc(row.range.lo)).unwrap();
+                    assert_eq!(
+                        specs.len(),
+                        2,
+                        "keys={keys}: X at {}:{} expected 2 spec rows, got {specs:?}",
+                        lc.line,
+                        lc.col
+                    );
+                    assert!(
+                        specs[0].1.entity.is_some()
+                            && specs[1].1.entity.is_some()
+                            && specs[0].1.entity != specs[1].1.entity,
+                        "keys={keys}: X at {}:{} must resolve to distinct S1::X / S2::X entities",
+                        lc.line,
+                        lc.col
+                    );
+                }
+            }
+            // a(2) + fp(3) + g,h(5) + gnu_a(2) + ann_a(2) + fn_attr(3) = 17.
+            assert_eq!(dep_x, 17, "keys={keys}: expected 17 dependent X entries");
+        });
+    }
 }

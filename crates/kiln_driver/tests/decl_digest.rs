@@ -120,6 +120,33 @@ void use_dtors(Impl *ip, ns::Node *np, ns::Wrap<int> *wp, int *xp, Expected<int>
 }
 ";
 
+const DECLARATOR_EXTENTS: &str = r"
+#define PASS(x) x
+#define DECL_MP(id) void (Fn<typename T::X>::*id)(typename T::X);
+template <class F> struct Fn {};
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Box {
+  PASS(typename T::X) a;
+  PASS(typename T::X) b;
+  PASS(typename T::X) (*g)(PASS(typename T::X)), (*h)(PASS(typename T::X));
+  Fn<void(typename T::X)> fn_spec;
+  void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);
+  void (Fn<typename T::X>::*arr[sizeof(typename T::X)])(typename T::X);
+  auto (*tr)(typename T::X) noexcept(sizeof(typename T::X) > 0) -> typename T::X;
+  decltype(static_cast<void(*)(typename T::X)>(nullptr)) (Fn<typename T::X>::*dm)(typename T::X);
+  DECL_MP(m1)
+  DECL_MP(m2)
+};
+template <class T> void cb_fn(void (*cb)(typename T::X), typename T::X) {}
+Box<S1> b1;
+Box<S2> b2;
+void call_cb() {
+  cb_fn<S1>(nullptr, {});
+  cb_fn<S2>(nullptr, {});
+}
+";
+
 // WP-4663: at compat 22 with `-fkiln-written-ref-keys`, `replay_alias_key_root`
 // re-substitutes a sugared alias template with canonical arguments after the
 // ordinary run bumped `decl_gen` on a winning overload. Failed function
@@ -345,6 +372,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
         ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
         ("concrete-unkeyed-alias.cpp", CONCRETE_UNKEYED_ALIAS),
         ("destructor-written-types.cpp", DESTRUCTOR_WRITTEN_TYPES),
+        ("declarator-extents.cpp", DECLARATOR_EXTENTS),
         ("replay-failed-deduction.cpp", REPLAY_FAILED_DEDUCTION),
         ("std-headers.cpp", STD_HEADERS),
     ] {

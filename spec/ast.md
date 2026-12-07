@@ -3034,6 +3034,11 @@ desugared to its canonical type and every class or enumeration in it
 must have its definition before the edit front and untouched by the
 counterfactual (`SignatureUnstable` otherwise); identity-only parameter
 and return-type positions (`W`, `W*`, `Box<W>`) retain the identity rule.
+The differential harness in `crates/kiln_driver/tests/requal_diff.rs`
+(WP-4744) checks `certified => same entity` across the generated matrix
+(indirection kind × written form × counterfactual paste × declarator
+form) against Kiln re-elaboration and `clang++-19`/`clang++-22` and
+gates any future addition to the `check_sig_expr` safe list.
 
 **Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
 Because a function or variable with C language linkage names the same entity
@@ -3163,7 +3168,44 @@ overload or a destination root already present in the unit gives
 `QualifierUnstable`. The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
-using-directive.
+using-directive. When the outermost namespace being renamed also has
+any retained (unselected) non-implicit opening — regardless of enclosing
+linkage-specification blocks (`extern "C"`, `extern "C++"`) or `export`
+blocks (`[dcl.link]`) — all
+three in-place declarator queries (`respell_out_of_line_in_place`,
+`respell_namespace_declarator_in_place`, and
+`respell_member_declarator_in_place`) additionally verify that renaming the
+selected openings does not break or silently change recorded uses in retained
+scopes or split ADL / overloaded-operator lookups across the translation unit
+(WP-4653):
+- Uses in **retained scopes** — both lexically inside a retained opening of the
+  renamed root and inside out-of-line definitions at translation-unit scope of
+  retained members semantically owned under that root (`[basic.scope.namespace]`,
+  `[namespace.memdef]/2`) — refuse with `QualifierUnstable` if a qualified
+  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration, or
+  dangling `using namespace` directive resolves to a moved entity (except
+  C-language-linkage entities retained on both sides, `[dcl.link]`), or with
+  `DependentName` if a dependent use (including one spelled through a macro
+  expansion whose identifier matches a moved declaration or cannot be
+  determined) can bind to a moved declaration (`[temp.dep.candidate]`).
+- **TU-wide ADL, overloaded-operator, and token-less lookups**
+  (`[basic.lookup.argdep]`, `[over.match.oper]/3-4`) refuse with `HiddenEntity`
+  when associated classes, enums, or namespaces under the renamed root and the
+  selected callee, recorded routes, specialization rows, P2468 `operator!=`
+  rewrite-suppression scopes, or same-name candidates in a split associated
+  namespace span opposite sides of the split.
+- **TU-wide dependent unqualified calls and dependent overloaded operators**
+  (`[temp.dep.candidate]`, `[basic.lookup.argdep]`, `[over.match.oper]/3-4`),
+  including macro-spelled dependent calls and operators, refuse with
+  `DependentName` when a definition-time candidate moved away, when their
+  searched name or C++20 rewritten operator name matches a function or operator
+  declared in any split ADL-associated namespace group under the renamed root,
+  or when the written name cannot be recovered.
+- The retained-use verdict depends only on `(old_root, selected)` within a
+  `RequalSession` and is memoized per `(old_root, selected)` on the session.
+When moved types and their ADL callees move together, retained scopes reference
+only retained entities, and no TU-wide dependent call or operator matches a
+split ADL-associated namespace group, in-place admission still certifies.
 
 Whole-opening in-place renames and out-of-line definitions may sit
 inside braced `extern "C++" { }` linkage-specification blocks (including
@@ -3438,7 +3480,13 @@ Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
 The ordinary insertion and replacement queries and the declarator form queries
-use this projected lookup for a retained declaration. Unrooted and rooted
+use this projected lookup for a retained declaration. When `respell_admissible`
+is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
+split session (`with_retained_openings` / `with_split_segments`), it also
+verifies the first non-namespace member component (or terminal) in that
+qualified name (`[basic.lookup.qual]`, `[namespace.memdef]/2`) so a retained
+namespace prefix cannot certify a spelling whose qualified member moved to the
+renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must still enclose the declarator's owner, and an earlier owning
 declaration must remain in the retained namespace ([namespace.memdef]/2,
@@ -9119,6 +9167,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   a function parameter type: an importer of
   `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
   rows and notes no miss, where capsule replay keeps all three (WP-4378).
+  Module declaration images carry no declaration type spans
+  (`TemplState::decl_type_spans`, WP-4477; WP-4768), so imported patterns fall
+  back to the span-less occurrence rule.
 
 #### 18.9.5 The dump
 
@@ -11689,7 +11740,16 @@ interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
 (WP-4456). Each copy of a repeated macro argument has its own
 occurrence. A spelling in the body, base list or requires-clause cannot
-supply an argument's row. The scope leaves the key's argument roots and
+supply an argument's row. Declaration-level scopes (class members,
+parameters, typedefs, type aliases, variables, trailing return types,
+conversion functions, fixed enum bases, friends, base-specifiers, alias
+templates, default template arguments, and expression scopes) use the
+same token expansion order (`WrittenSide::Extent` / `WrittenSide::Expansion`)
+so repeated plain and macro-spelled dependent names in declarator chains,
+shared decl-specifiers, template bodies, and partial specialization bodies
+each resolve to their own written occurrence rather than colliding with an
+earlier declaration or a partial specialization's argument list (WP-4477).
+The scope leaves the key's argument roots and
 the body's separate `specs()` rows intact. Substitution uses the same
 scope to select locations for implicit instantiation with or without
 written-reference recording (WP-4646). PCH snapshots and declaration
