@@ -12043,12 +12043,31 @@ per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 prevent committing an attempt key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
-unqualified call can carry its ADL set. The `found` field can identify a
-declaration lookup reached but could not use.
+unqualified call can carry its ADL set. The `found` field records the
+declaration lookup reached when it was found but unusable in that
+syntactic context (WP-4705): a non-type or non-CTAD class template found
+by `typename T::name`, a wrong tag kind found by an elaborated
+`struct`/`class`/`union`/`enum` `T::name`, a non-template found before
+`<...>` (`T::template f<...>`, `t.template f<...>`, or a single
+non-template callee with explicit template arguments), a type, template
+or namespace found in expression position (`T::Type`, `t.Type`,
+`T::template Box<...>`, or missing template arguments), or a non-class /
+non-namespace declaration found as a nested-name-specifier component.
+Member-expression recoveries for a type named by member access (`t.Type`) and
+for an unrelated-class member (including a static member) reached through an
+instance (`t.Other::m`) route through `recover_member_lookup`, so their
+`(unresolved)` attempt rows also record `naming=<class>` alongside `found=`.
 
 `WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
+The failing dependent entry (`at=<position>`) is populated both for failed
+name lookups and for post-lookup SFINAE failures on a dependent entry
+whose lookup succeeded (WP-4705): access failures on dependent members,
+types, templates, nested-name-specifier components, operators, and
+dependent-type constructors; call-arity failures (too few or too many
+arguments); and single-candidate overload failures (parameter-type
+conversion or implicit-object qualification mismatches).
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
 `Child` and `Memo`. When a child `Alias`, `DefaultArg`, or `NttpType` fails
 directly under a recording attempt scope (outside a `requires`-expression
@@ -12160,8 +12179,9 @@ a diagnostic failure reason validates the ordered diagnostic table
 before interpreting its identifier.
 
 Attempt records add `failed` or `rejected` to the row and key summary.
-The summary shows `diverged` when set. An unresolved row prints its
-`naming` when available. A failed key prints
+The summary shows `diverged` when set. An unresolved row prints `found=`
+when lookup reached an unusable declaration and `naming=` when available.
+A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
 and `delegation=<header>` for a linked edge to or from a committed attempt.

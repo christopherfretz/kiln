@@ -200,6 +200,9 @@ pub(crate) enum ScopeEvent {
     ConstexprLookup(ExprId),
     /// The name whose lookup failed in a discarded substitution.
     FailedLookup(WrittenRefId),
+    /// A dependent entry whose lookup succeeded, then failed access, call
+    /// arity, or single-candidate overload checks in a discarded substitution.
+    FailedSite(WrittenRefId),
     /// A child substitution at this delegation index failed and committed or
     /// matched a failed attempt key.
     FailedChild(u32),
@@ -395,6 +398,25 @@ pub(crate) struct KeyScopes {
     pending_pool: Vec<Vec<ExprId>>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
+    /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
+    dep_loc_indexed: usize,
+    /// `WrittenRefs::entries_truncation_gen` observed when `dep_loc_indexed`
+    /// was populated, so truncate-then-grow rollbacks invalidate the cache.
+    dep_loc_truncation_gen: u64,
+    /// Total entries visited by `dependent_entry_at_loc`'s catch-up loop (test
+    /// step-budget hook to guard against O(N^2) regressions).
+    #[cfg(test)]
+    dep_loc_scan_steps: usize,
+    /// Incremental index of dependent `WrittenRefs` entries keyed by `range.lo`
+    /// (first entry per location), populated lazily on demand so `Deduction`
+    /// failure-site lookups run in amortized O(1).
+    dep_entry_by_loc: FxHashMap<kiln_source::Loc, WrittenRefId>,
+    /// Additional dependent `WrittenRefs` entries sharing a `range.lo` already
+    /// present in `dep_entry_by_loc`.
+    dep_entry_by_loc_extra: FxHashMap<kiln_source::Loc, Vec<WrittenRefId>>,
+    /// Unusable declaration found by the most recent failed nested-name lookup
+    /// in a failed-attempt scope (transient scratch, cleared by its consumer).
+    pub(crate) last_failed_nns_found: Option<DeclId>,
     /// Lazily memoized base-chain purity answers (transient, not serialized).
     purity_cache: PurityCache,
 }
@@ -1213,7 +1235,9 @@ impl Sema<'_, '_> {
 
         let failure = if outcome == SubstOutcome::Failed {
             let first_failure = s.events.iter().find_map(|event| match *event {
-                ScopeEvent::FailedLookup(w) => Some(FirstFailure::Lookup(w)),
+                ScopeEvent::FailedLookup(w) | ScopeEvent::FailedSite(w) => {
+                    Some(FirstFailure::Lookup(w))
+                }
                 ScopeEvent::FailedChild(i) => Some(FirstFailure::Child(i)),
                 _ => None,
             });
@@ -1332,6 +1356,7 @@ impl Sema<'_, '_> {
                 ScopeEvent::Defer(_)
                 | ScopeEvent::ConstexprLookup(_)
                 | ScopeEvent::FailedLookup(_)
+                | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
                 | ScopeEvent::Twin(_, _) => {}
             }
@@ -2882,7 +2907,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let first_failure = s.events.iter().find_map(|event| match *event {
-            ScopeEvent::FailedLookup(w) => Some(FirstFailure::Lookup(w)),
+            ScopeEvent::FailedLookup(w) | ScopeEvent::FailedSite(w) => {
+                Some(FirstFailure::Lookup(w))
+            }
             ScopeEvent::FailedChild(index) => Some(FirstFailure::Child(index)),
             _ => None,
         });
@@ -3160,6 +3187,7 @@ impl Sema<'_, '_> {
                 ScopeEvent::Defer(_)
                 | ScopeEvent::ConstexprLookup(_)
                 | ScopeEvent::FailedLookup(_)
+                | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
                 | ScopeEvent::Twin(_, _) => {}
             }
@@ -3720,6 +3748,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::ReachShort(_)
             | ScopeEvent::ConstexprLookup(_)
             | ScopeEvent::FailedLookup(_)
+            | ScopeEvent::FailedSite(_)
             | ScopeEvent::FailedChild(_)
             | ScopeEvent::Twin(_, _) => None,
         };
@@ -3969,7 +3998,162 @@ impl Sema<'_, '_> {
         reason
     }
 
-    /// Records the first failed lookup entry observed during a `Skip` repeat
+    /// Whether an open diagnostic capture is currently holding diagnostics
+    /// instead of routing them to the active SFINAE trap.
+    pub(crate) fn is_diag_capture_holding(&self) -> bool {
+        self.diag_capture.borrow().as_ref().is_some_and(|c| self.capture_holds(c))
+    }
+
+    /// Records the failing dependent entry `w` on the active failed-attempt
+    /// key scope when a SFINAE error occurred at `w` after lookup succeeded
+    /// (access failure, call-arity failure, or single-candidate overload
+    /// failure). Leaves the scope's rows unchanged.
+    pub(crate) fn note_written_attempt_failure(&mut self, w: WrittenRefId) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_sfinae()
+            || self.in_written_resolution_trial()
+            || self.is_diag_capture_holding()
+        {
+            return;
+        }
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let Some(id) = self.written_key_owner() else { return };
+        if id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let s = &self.key_scopes.scopes[id.0 as usize];
+        if s.mode == KeyMode::Skip {
+            self.note_skip_failed_lookup(w);
+            return;
+        }
+        let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        if !self.records_failed_attempt_lookup(scope) {
+            return;
+        }
+        self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+    }
+
+    /// Records the failing dependent entry at `loc` in the active
+    /// failed-attempt key scope's region (e.g. a nested-name-specifier
+    /// component whose access check failed after lookup succeeded).
+    pub(crate) fn note_written_attempt_failure_at_loc(&mut self, loc: kiln_source::Loc) {
+        if !loc.is_valid()
+            || !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_sfinae()
+            || self.in_written_resolution_trial()
+            || self.is_diag_capture_holding()
+        {
+            return;
+        }
+        let Some(id) = self.written_key_owner() else { return };
+        if id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let (mode, serial, region_decl, kind) = {
+            let s = &self.key_scopes.scopes[id.0 as usize];
+            (s.mode, s.serial, s.region_decl, s.kind)
+        };
+        let scope = ScopeRef { index: id.0, serial, flags: 0 };
+        if mode == KeyMode::Record && !self.records_failed_attempt_lookup(scope) {
+            return;
+        }
+        if mode == KeyMode::Skip
+            && (!matches!(kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
+                || self.in_requirement_for_scope(scope))
+        {
+            return;
+        }
+        let entry = if kind == SubstKind::Deduction {
+            self.dependent_entry_at_loc(loc, region_decl)
+        } else if let Some(region_key) = self.written_key_pattern_region(region_decl) {
+            self.ast.written_refs.subst_region_for(region_key, kind).map(|(w, _, _)| w).find(|&w| {
+                let r = self.ast.written_refs.get(w);
+                r.flags & REF_DEPENDENT != 0 && r.range.lo == loc
+            })
+        } else {
+            None
+        };
+        if let Some(w) = entry {
+            if mode == KeyMode::Skip {
+                self.note_skip_failed_lookup(w);
+            } else {
+                self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+            }
+        }
+    }
+
+    /// Looks up a dependent `WrittenRefs` entry whose `range.lo == loc` using
+    /// an incremental per-`KeyScopes` cursor index so repeated `Deduction`
+    /// failure-site lookups run in amortized O(1) without scanning the table.
+    fn dependent_entry_at_loc(
+        &mut self,
+        loc: kiln_source::Loc,
+        region_decl: DeclId,
+    ) -> Option<WrittenRefId> {
+        let len = self.ast.written_refs.len();
+        let tgen = self.ast.written_refs.entries_truncation_gen();
+        if len < self.key_scopes.dep_loc_indexed || tgen != self.key_scopes.dep_loc_truncation_gen {
+            self.key_scopes.dep_loc_indexed = 0;
+            self.key_scopes.dep_loc_truncation_gen = tgen;
+            self.key_scopes.dep_entry_by_loc.clear();
+            self.key_scopes.dep_entry_by_loc_extra.clear();
+        }
+        let start = self.key_scopes.dep_loc_indexed;
+        if start < len {
+            for (w, r) in self.ast.written_refs.iter_from(start) {
+                #[cfg(test)]
+                {
+                    self.key_scopes.dep_loc_scan_steps += 1;
+                }
+                if r.flags & REF_DEPENDENT != 0 {
+                    match self.key_scopes.dep_entry_by_loc.entry(r.range.lo) {
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            v.insert(w);
+                        }
+                        std::collections::hash_map::Entry::Occupied(_) => {
+                            self.key_scopes
+                                .dep_entry_by_loc_extra
+                                .entry(r.range.lo)
+                                .or_default()
+                                .push(w);
+                        }
+                    }
+                }
+            }
+            self.key_scopes.dep_loc_indexed = len;
+        }
+        let &first = self.key_scopes.dep_entry_by_loc.get(&loc)?;
+        let extra = self.key_scopes.dep_entry_by_loc_extra.get(&loc);
+        let is_dep = |w: WrittenRefId| {
+            let r = self.ast.written_refs.get(w);
+            r.flags & REF_DEPENDENT != 0 && r.range.lo == loc
+        };
+        if extra.is_none() {
+            return is_dep(first).then_some(first);
+        }
+        let written_ft = WrittenRefs::subst_written_decl(&self.ast, region_decl);
+        let written_pat = self.ast.template_info(written_ft).and_then(|i| i.pattern);
+        let first_ft = self.ast.first(written_ft);
+        let first_pat = written_pat.map(|p| self.ast.first(p));
+        let matches_owner = |w: WrittenRefId| {
+            let Some(enc) = self.ast.written_refs.get(w).enclosing else { return false };
+            let enc_first = self.ast.first(enc);
+            if enc_first == first_ft || first_pat == Some(enc_first) {
+                return true;
+            }
+            self.ast.decls.get(enc).ctx().is_some_and(|c| {
+                let c_first = self.ast.first(c);
+                c_first == first_ft || first_pat == Some(c_first)
+            })
+        };
+        std::iter::once(first)
+            .chain(extra.into_iter().flatten().copied())
+            .find(|&w| is_dep(w) && matches_owner(w))
+    }
+
+    /// Records the first failing entry observed during a `Skip` repeat
     /// so `repeated_attempt_key` can detect failure-point divergence (L1).
     pub(crate) fn note_skip_failed_lookup(&mut self, w: WrittenRefId) {
         if self.key_scopes.scopes.is_empty() || self.in_written_resolution_trial() {
@@ -5877,6 +6061,136 @@ mod tests {
             );
             assert!(s.ast.written_refs.subst_diverged(k));
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+        });
+    }
+
+    /// WP-4705: `note_written_attempt_failure_at_loc` resolves `Deduction`
+    /// failure sites via the incremental `KeyScopes` index without scanning
+    /// the whole table, handles newly appended entries and truncation resets,
+    /// and prefers an entry enclosed in the deduced template when multiple
+    /// dependent entries share a location.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn deduction_failure_at_loc_uses_incremental_index() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{DeductionStep, FailReason, RefMark};
+        use kiln_diag::DiagId;
+
+        with_sema(|s| {
+            let ft1 = dummy_fn_template(s, 1);
+            let ft2 = dummy_fn_template(s, 1);
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
+            let reason = FailReason::diagnostic(DiagId::sema_access_member);
+
+            let push_dep = |s: &mut Sema<'_, '_>, raw_lo: u32, enclosing: Option<DeclId>| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(Loc::from_raw(raw_lo), Loc::from_raw(raw_lo + 1)),
+                        entity: None,
+                        found: None,
+                        enclosing,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Nns,
+                        flags: REF_DEPENDENT,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+
+            let w1 = push_dep(s, 100, Some(ft1));
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, ft1, ft1, Loc::INVALID));
+            let id1 = s.key_scope_open_deduction(ft1).unwrap();
+            s.key_scope_note_reach(sref(s, id1.0), w1);
+            let _ = s.key_scope_push(sref(s, id1.0), row(w1, ft1));
+            s.note_written_attempt_failure_at_loc(Loc::from_raw(100));
+            let k1 = s
+                .close_deduction_key(
+                    id1,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("first deduction key commits");
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.subst_fail(k1).and_then(|f| f.entry), Some(w1));
+            assert_eq!(s.key_scopes.dep_loc_indexed, s.ast.written_refs.len());
+
+            // Append a second entry at a new location and a shared-location entry
+            // owned by `ft2`; the incremental index advances without losing `w1`
+            // and picks `ft2`'s entry at the shared location.
+            let w2 = push_dep(s, 200, Some(ft2));
+            let w2_shared = push_dep(s, 100, Some(ft2));
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, ft2, ft2, Loc::INVALID));
+            let id2 = s.key_scope_open_deduction(ft2).unwrap();
+            s.key_scope_note_reach(sref(s, id2.0), w2);
+            let _ = s.key_scope_push(sref(s, id2.0), row(w2, ft2));
+            s.key_scope_note_reach(sref(s, id2.0), w2_shared);
+            let _ = s.key_scope_push(sref(s, id2.0), row(w2_shared, ft2));
+            s.note_written_attempt_failure_at_loc(Loc::from_raw(100));
+            let k2 = s
+                .close_deduction_key(
+                    id2,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason,
+                        reached: &[w2, w2_shared],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("second deduction key commits");
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.subst_fail(k2).and_then(|f| f.entry), Some(w2_shared));
+            assert_eq!(s.key_scopes.dep_loc_indexed, s.ast.written_refs.len());
+
+            // Shared-location fallback: when multiple dependent entries share a
+            // location and none is owned by the queried template, return `None`
+            // rather than an unrelated template's entry (WP-4705 F1).
+            let ft3 = dummy_fn_template(s, 1);
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(100), ft3), None);
+
+            // Truncating `written_refs` and growing back PAST the old cursor
+            // (len 4 > old cursor 3) must still invalidate via `entries_truncation_gen`
+            // and index the newly pushed entries at indices 1 and 2 (WP-4705 F3).
+            let old_cursor = s.key_scopes.dep_loc_indexed;
+            assert_eq!(old_cursor, 3);
+            let decls = s.ast.decls.len() as u32;
+            s.ast.written_refs.truncate(RefMark { entries: 1, decls, token_less: 0 });
+            let w3 = push_dep(s, 300, Some(ft2));
+            let w4 = push_dep(s, 400, Some(ft2));
+            let w5 = push_dep(s, 500, Some(ft2));
+            assert!(s.ast.written_refs.len() > old_cursor);
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(300), ft2), Some(w3));
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(400), ft2), Some(w4));
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(500), ft2), Some(w5));
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(200), ft2), None);
+
+            // Step-budget linearity guard (WP-4705 F1): 1,000 interleaved appends
+            // and lookups must visit only the 1,000 new tail entries (O(N), never
+            // O(N^2) via `Iterator::skip` on a `Map` adapter).
+            let steps_before = s.key_scopes.dep_loc_scan_steps;
+            for i in 0..1000u32 {
+                let raw = 10_000 + i;
+                let wi = push_dep(s, raw, Some(ft1));
+                assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(raw), ft1), Some(wi));
+            }
+            assert_eq!(
+                s.key_scopes.dep_loc_scan_steps - steps_before,
+                1000,
+                "catch-up loop must visit strictly the new tail (O(1) per append)"
+            );
         });
     }
 

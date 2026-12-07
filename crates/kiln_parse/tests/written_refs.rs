@@ -15395,6 +15395,61 @@ fn record_member_type_taint_propagation_fails_closed() {
     }
 }
 
+/// WP-4705: `Deduction` NNS-access failures record `at=` on the failing
+/// dependent qualifier entry across both unconstrained and constrained
+/// (`requires`) function templates, using the incremental `KeyScopes` index.
+#[test]
+fn deduction_nns_access_failure_records_at() {
+    use std::fmt::Write;
+
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let mut src = String::from(
+        "struct A { private: struct Inner { using type = int; }; };\n\
+         template<class T> concept AnyType = true;\n",
+    );
+    for i in 0..8 {
+        let _ = writeln!(
+            src,
+            "template<class T> auto f{i}(int) -> typename T::Inner::type;\n\
+             template<class T> long f{i}(...);\n\
+             static_assert(__is_same(decltype(f{i}<A>(0)), long));"
+        );
+    }
+    let _ = writeln!(
+        src,
+        "template<class T> requires AnyType<T> auto fc(int) -> typename T::Inner::type;\n\
+         template<class T> long fc(...);\n\
+         static_assert(__is_same(decltype(fc<A>(0)), long));"
+    );
+
+    for compat in [19, 22] {
+        with_keys_in_compat(&src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let mut checked = 0;
+            for (id, key) in refs.subst_keys() {
+                if key.kind != SubstKind::Deduction || key.outcome != SubstOutcome::Failed {
+                    continue;
+                }
+                let fail = refs.subst_fail(id).expect("failed Deduction key has subst_fail");
+                let at = fail.entry.expect("Deduction NNS access failure records at=");
+                let entry = refs.get(at);
+                assert_eq!(
+                    sm.span_text(entry.range),
+                    Some("Inner"),
+                    "compat {compat}: at= must point to private NNS component Inner"
+                );
+                assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                checked += 1;
+            }
+            assert_eq!(
+                checked, 9,
+                "compat {compat}: 8 unconstrained + 1 constrained Deduction keys"
+            );
+        });
+    }
+}
+
 /// WP-4720: `SubstKind::NttpType` records distinct per-instantiation ADL
 /// bindings (`NT<n1::A, 0>` / `NT<n1::D, 0>` / `NT<n2::C, 0>`, flipping under
 /// `-DPROOF` when `A` moves from `n1` into `n2`), retires `unkeyed.nttp-type`
