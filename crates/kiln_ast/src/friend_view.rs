@@ -428,10 +428,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
         if let Some(bad) = idx.non_fn_non_tag {
             return Err(refuse(why::NON_FUNCTION, bad));
         }
-        if let Some(&t) = idx.templates.iter().chain(&idx.qual_templates).find(|&&r| {
-            step(1);
-            r != fd
-        }) {
+        if let Some(&t) = idx.templates.iter().chain(&idx.qual_templates).find(|&&r| r != fd) {
             return Err(refuse(why::TEMPLATE_CANDIDATE, t));
         }
         if let Some(qs) = self.view.friends().moved_qual_by_name.get(&name) {
@@ -472,10 +469,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
         let Some(fd_key) = self.view.fn_key(fd) else {
             return Err(refuse(ns_rule::NOT_SIGNATURE, fd));
         };
-        if let Some(&r) = idx.others.iter().find(|&&r| {
-            step(1);
-            r != fd
-        }) {
+        if let Some(&r) = idx.others.iter().find(|&&r| r != fd) {
             if is_extern_c_fn(ast, r) {
                 return Err(refuse(why::LINKAGE, r));
             }
@@ -496,10 +490,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
             // A kept or moved qualified friend targeting `n_prime` under
             // `name` can redeclare the entity `fd` introduces (so `fd` is not
             // its entity's sole declaration). Refuse if one may match `fd`.
-            if let Some(&qfr) = idx.qual_others.iter().find(|&&r| {
-                step(1);
-                r != fd
-            }) {
+            if let Some(&qfr) = idx.qual_others.iter().find(|&&r| r != fd) {
                 return Err(refuse(why::CANDIDATE, qfr));
             }
             if let Some(bucket) = idx.qual_by_key.get(&fd_key)
@@ -637,16 +628,10 @@ impl<'a, 'c> FriendView<'a, 'c> {
             if let Some(u) = idx.first_using {
                 return Err(refuse(why::USING, u));
             }
-            if let Some(&t) = idx.templates.iter().find(|&&r| {
-                step(1);
-                r != fd
-            }) {
+            if let Some(&t) = idx.templates.iter().find(|&&r| r != fd) {
                 return Err(refuse(why::TEMPLATE_CANDIDATE, t));
             }
-            if let Some(&r) = idx.others.iter().find(|&&r| {
-                step(1);
-                r != fd
-            }) {
+            if let Some(&r) = idx.others.iter().find(|&&r| r != fd) {
                 if is_extern_c_fn(ast, r) {
                     return Err(refuse(why::LINKAGE, r));
                 }
