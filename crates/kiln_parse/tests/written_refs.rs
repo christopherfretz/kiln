@@ -16858,3 +16858,896 @@ static_assert(__is_same(R1, long) && __is_same(R2, long) && __is_same(R3, long))
         }
     }
 }
+
+/// Shared prelude for the WP-4654 selection-ledger test matrix
+/// (`docs/design/partial-selection-charging.md` §6).
+const WP4654_PRELUDE: &str = r"
+namespace N {
+  struct X { using tag = int; };
+  struct Tag {};
+#ifdef WITH_BAR
+  void bar(Tag);
+#endif
+}
+template<class T> concept JustBar = requires(T t) { bar(t); };
+template<class T> constexpr bool impl = false;
+template<class T> requires JustBar<T> constexpr bool impl<T> = true;
+template<class T> constexpr char sel = 0;
+template<class T> requires JustBar<T> constexpr long sel<T> = 0;
+template<class T> constexpr auto outer2 = sel<T>;
+template<class T> struct cimpl { static constexpr bool value = false; using type = char; };
+template<class T> requires JustBar<T> struct cimpl<T> { static constexpr bool value = true; using type = long; };
+template<class T> struct couter : cimpl<T> {};
+template<class T> auto gret() { return sel<T>; }
+template<class T> struct W { using U = N::Tag; };
+#define G sizeof(typename T::tag) > 0 &&
+";
+
+fn wp4654_decl_name(ast: &kiln_ast::Ast, d: kiln_ast::ids::DeclId) -> Option<&str> {
+    ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n))
+}
+
+/// Collects direct `PartialMatch` delegation edges `(partial_name, outcome)` on
+/// `key_id`, sorted for deterministic cold-vs-warm comparison.
+fn wp4654_direct_partial_edges(
+    ast: &kiln_ast::Ast,
+    key_id: kiln_ast::written_refs::SubstKeyId,
+) -> Vec<(String, kiln_ast::written_refs::SubstOutcome)> {
+    use kiln_ast::written_refs::SubstKind;
+    let refs = &ast.written_refs;
+    let mut out = Vec::new();
+    for &edge in refs.subst_delegations(key_id) {
+        if edge.kind == SubstKind::PartialMatch
+            && let Some(pid) = refs.subst_delegation_key(edge)
+        {
+            let pk = refs.subst_key(pid);
+            let name = wp4654_decl_name(ast, pk.template).unwrap_or("").to_owned();
+            out.push((name, pk.outcome));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Collects all `PartialMatch` delegation edges `(partial_name, outcome)`
+/// reachable from `key_id` through committed delegation edges (BFS), along with
+/// whether any reached key had `unaccounted != Some(0)`.
+fn wp4654_reachable_partial_edges(
+    ast: &kiln_ast::Ast,
+    start: kiln_ast::written_refs::SubstKeyId,
+) -> (Vec<(String, kiln_ast::written_refs::SubstOutcome)>, bool) {
+    use std::collections::HashSet;
+
+    use kiln_ast::written_refs::SubstKind;
+
+    let refs = &ast.written_refs;
+    let mut seen = HashSet::new();
+    let mut work = vec![start];
+    let mut edges = Vec::new();
+    let mut any_miss = false;
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let k = refs.subst_key(id);
+        if k.unaccounted() != Some(0) {
+            any_miss = true;
+        }
+        for &d in refs.subst_delegations(id) {
+            if let Some(target) = refs.subst_delegation_key(d) {
+                if d.kind == SubstKind::PartialMatch {
+                    let pk = refs.subst_key(target);
+                    let name = wp4654_decl_name(ast, pk.template).unwrap_or("").to_owned();
+                    edges.push((name, pk.outcome));
+                }
+                work.push(target);
+            } else if !refs.is_delegation_trivial(ast, d) {
+                any_miss = true;
+            }
+        }
+    }
+    edges.sort();
+    edges.dedup();
+    (edges, any_miss)
+}
+
+/// Asserts that `key_id` reaches a `PartialMatch` edge to `partial_name` with
+/// `want_outcome`.
+fn wp4654_assert_reaches_partial(
+    ast: &kiln_ast::Ast,
+    key_id: kiln_ast::written_refs::SubstKeyId,
+    partial_name: &str,
+    want_outcome: kiln_ast::written_refs::SubstOutcome,
+    label: &str,
+) {
+    let (edges, any_miss) = wp4654_reachable_partial_edges(ast, key_id);
+    assert!(
+        edges.iter().any(|(n, o)| n == partial_name && *o == want_outcome),
+        "{label}: expected reachable PartialMatch edge ({partial_name}, {want_outcome:?}), \
+         got edges={edges:?}, any_miss={any_miss}"
+    );
+}
+
+/// `[temp.spec.partial.match]` (WP-4654, doc §6 rows D1–D3, L1–L3, T1–T5 +
+/// history independence for D3, T3, T4).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers doc §6 D1-D3, L1-L3, T1-T5 matrix")]
+fn wp4654_ledger_matrix_direct_lambda_transitive() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let body = r"
+#ifdef WARM
+constexpr bool warm_d = impl<N::Tag>;
+constexpr auto warm_t = sizeof(outer2<N::Tag>);
+constexpr auto warm_g = sizeof(gret<N::Tag>());
+constexpr auto warm_c = sizeof(cimpl<N::Tag>::value);
+#endif
+template<class T> constexpr typename cimpl<T>::type vt = 0;
+#ifdef WARM
+constexpr auto warm_vt = sizeof(vt<N::Tag>);
+#endif
+
+// D1
+template<class T> requires (G impl<N::Tag>) int f_d1(T);
+long f_d1(...);
+// D2: sizeof, alignof, noexcept, nested requires
+template<class T> requires (G sizeof(sel<N::Tag>) == sizeof(long)) int f_d2_sz(T);
+long f_d2_sz(...);
+template<class T> requires (G alignof(decltype(sel<N::Tag>)) == alignof(long)) int f_d2_al(T);
+long f_d2_al(...);
+template<class T> requires (G noexcept(sel<N::Tag>)) int f_d2_nx(T);
+long f_d2_nx(...);
+template<class T> requires (G requires { requires impl<N::Tag>; }) int f_d2_rq(T);
+long f_d2_rq(...);
+// D3: dependent
+template<class T> requires (G impl<typename W<T>::U>) int f_d3(T);
+long f_d3(...);
+// L1, L2, L3: lambdas
+template<class T> requires (G []{ return impl<N::Tag>; }()) int f_l1(T);
+long f_l1(...);
+template<class T> requires (G [](auto){ return impl<N::Tag>; }(0)) int f_l2(T);
+long f_l2(...);
+template<class T> requires (G sizeof([]{ return sel<N::Tag>; }()) == sizeof(long)) int f_l3(T);
+long f_l3(...);
+// T1, T2, T3: outer2 transitive
+template<class T> requires (G sizeof(outer2<N::Tag>) == sizeof(long)) int f_t1(T);
+long f_t1(...);
+template<class T> requires (G outer2<N::Tag> == 0) int f_t2(T);
+long f_t2(...);
+template<class T> requires (G sizeof(outer2<typename W<T>::U>) == sizeof(long)) int f_t3(T);
+long f_t3(...);
+// T4: deduced return type (non-dep and dep)
+template<class T> requires (G sizeof(gret<N::Tag>()) == sizeof(long)) int f_t4_nd(T);
+long f_t4_nd(...);
+template<class T> requires (G sizeof(gret<typename W<T>::U>()) == sizeof(long)) int f_t4_dep(T);
+long f_t4_dep(...);
+// T5: variable template whose type comes from class partial
+template<class T> requires (G sizeof(vt<N::Tag>) == sizeof(long)) int f_t5(T);
+long f_t5(...);
+
+using R_d1 = decltype(f_d1(N::X{}));
+using R_d2_sz = decltype(f_d2_sz(N::X{}));
+using R_d2_al = decltype(f_d2_al(N::X{}));
+using R_d2_nx = decltype(f_d2_nx(N::X{}));
+using R_d2_rq = decltype(f_d2_rq(N::X{}));
+using R_d3 = decltype(f_d3(N::X{}));
+using R_l1 = decltype(f_l1(N::X{}));
+using R_l2 = decltype(f_l2(N::X{}));
+using R_l3 = decltype(f_l3(N::X{}));
+using R_t1 = decltype(f_t1(N::X{}));
+using R_t2 = decltype(f_t2(N::X{}));
+using R_t3 = decltype(f_t3(N::X{}));
+using R_t4_nd = decltype(f_t4_nd(N::X{}));
+using R_t4_dep = decltype(f_t4_dep(N::X{}));
+using R_t5 = decltype(f_t5(N::X{}));
+#ifdef WITH_BAR
+static_assert(__is_same(R_d1, int) && __is_same(R_d2_sz, int) && __is_same(R_d2_rq, int));
+static_assert(__is_same(R_d3, int) && __is_same(R_l1, int) && __is_same(R_l2, int));
+static_assert(__is_same(R_l3, int) && __is_same(R_t1, int) && __is_same(R_t3, int));
+static_assert(__is_same(R_t4_nd, int) && __is_same(R_t4_dep, int) && __is_same(R_t5, int));
+#else
+static_assert(__is_same(R_d1, long) && __is_same(R_d2_sz, long) && __is_same(R_d2_rq, long));
+static_assert(__is_same(R_d3, long) && __is_same(R_l1, long) && __is_same(R_l2, long));
+static_assert(__is_same(R_l3, long) && __is_same(R_t1, long) && __is_same(R_t3, long));
+static_assert(__is_same(R_t4_nd, long) && __is_same(R_t4_dep, long) && __is_same(R_t5, long));
+#endif
+";
+    let src = format!("{WP4654_PRELUDE}{body}");
+    let _ = parse_written_refs_keys_parity("wp4654-dlt.cpp", &format!("#define WITH_BAR\n{src}"));
+
+    let cases: &[(&str, &str)] = &[
+        ("f_d1", "impl"),
+        ("f_d2_sz", "sel"),
+        ("f_d2_al", "sel"),
+        ("f_d2_nx", "sel"),
+        ("f_d2_rq", "impl"),
+        ("f_d3", "impl"),
+        ("f_l1", "impl"),
+        ("f_l2", "impl"),
+        ("f_l3", "sel"),
+        ("f_t1", "sel"),
+        ("f_t2", "sel"),
+        ("f_t3", "sel"),
+        ("f_t4_nd", "sel"),
+        ("f_t4_dep", "sel"),
+        ("f_t5", "cimpl"),
+    ];
+
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            let want_pm = if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+            let mut cold_hist: Vec<(&str, Vec<(String, SubstOutcome)>)> = Vec::new();
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    for &(fname, pname) in cases {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("missing sat:{fname} c{compat} bar={with_bar} warm={warm}")
+                            });
+                        wp4654_assert_reaches_partial(
+                            ast,
+                            fid,
+                            pname,
+                            want_pm,
+                            &format!("{fname} c{compat} bar={with_bar} warm={warm}"),
+                        );
+                    }
+                    // History independence (doc §6): D3, T3, T4 exact equal edge sets cold vs warm.
+                    for hist_name in ["f_d3", "f_t3", "f_t4_nd", "f_t4_dep"] {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(hist_name)
+                            })
+                            .unwrap();
+                        let edges = wp4654_direct_partial_edges(ast, fid);
+                        assert!(!edges.is_empty(), "{hist_name} direct edges empty");
+                        if warm {
+                            let (_, cold_edges) =
+                                cold_hist.iter().find(|(n, _)| *n == hist_name).unwrap();
+                            assert_eq!(
+                                cold_edges, &edges,
+                                "history independence violated for {hist_name} c{compat} bar={with_bar}"
+                            );
+                        } else {
+                            cold_hist.push((hist_name, edges));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// `[temp.spec.partial.match]` (WP-4654, doc §6 rows P1–P4, C1–C4 + history
+/// independence for C3).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers doc §6 P1-P4 and C1-C4 matrix")]
+fn wp4654_ledger_matrix_pattern_and_class() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let body = r"
+template<class T> constexpr bool v2 = impl<N::Tag>;
+template<class T> constexpr auto v3 = sel<N::Tag>;
+template<class T> constexpr bool fp() { return impl<N::Tag>; }
+template<class T> struct CP { using ty = decltype(sel<N::Tag>); };
+using CT = cimpl<N::Tag>;
+
+#ifdef WARM
+constexpr bool warm_v2 = v2<N::X>;
+constexpr auto warm_v3_x = sizeof(v3<N::X>);
+constexpr auto warm_v3_i = sizeof(v3<int>);
+constexpr bool warm_fp = fp<N::X>();
+constexpr auto warm_cp = sizeof(typename CP<N::X>::ty);
+constexpr bool warm_c1 = cimpl<N::Tag>::value;
+constexpr bool warm_c3 = couter<N::Tag>::value;
+#endif
+
+// P1, P2 (both v3<T> and v3<int>), P3, P4
+template<class T> requires (G v2<T>) int f_p1(T);
+long f_p1(...);
+template<class T> requires (G sizeof(v3<T>) == sizeof(long)) int f_p2_t(T);
+long f_p2_t(...);
+template<class T> requires (G sizeof(v3<int>) == sizeof(long)) int f_p2_i(T);
+long f_p2_i(...);
+template<class T> requires (G fp<T>()) int f_p3(T);
+long f_p3(...);
+template<class T> requires (G sizeof(typename CP<T>::ty) == sizeof(long)) int f_p4(T);
+long f_p4(...);
+// C1, C2, C3 (non-dep and dep), C4
+template<class T> requires (G cimpl<N::Tag>::value) int f_c1(T);
+long f_c1(...);
+template<class T> requires (G sizeof(typename cimpl<N::Tag>::type) == sizeof(long)) int f_c2(T);
+long f_c2(...);
+template<class T> requires (G couter<N::Tag>::value) int f_c3_nd(T);
+long f_c3_nd(...);
+template<class T> requires (G couter<typename W<T>::U>::value) int f_c3_dep(T);
+long f_c3_dep(...);
+template<class T> requires (G CT::value) int f_c4(T);
+long f_c4(...);
+
+using R_p1 = decltype(f_p1(N::X{}));
+using R_p2_t = decltype(f_p2_t(N::X{}));
+using R_p2_i = decltype(f_p2_i(N::X{}));
+using R_p3 = decltype(f_p3(N::X{}));
+using R_p4 = decltype(f_p4(N::X{}));
+using R_c1 = decltype(f_c1(N::X{}));
+using R_c2 = decltype(f_c2(N::X{}));
+using R_c3_nd = decltype(f_c3_nd(N::X{}));
+using R_c3_dep = decltype(f_c3_dep(N::X{}));
+using R_c4 = decltype(f_c4(N::X{}));
+#ifdef WITH_BAR
+static_assert(__is_same(R_p1, int) && __is_same(R_p2_t, int) && __is_same(R_p2_i, int));
+static_assert(__is_same(R_p3, int) && __is_same(R_p4, int) && __is_same(R_c1, int));
+static_assert(__is_same(R_c2, int) && __is_same(R_c3_nd, int) && __is_same(R_c3_dep, int) && __is_same(R_c4, int));
+#else
+static_assert(__is_same(R_p1, long) && __is_same(R_p2_t, long) && __is_same(R_p2_i, long));
+static_assert(__is_same(R_p3, long) && __is_same(R_p4, long) && __is_same(R_c1, long));
+static_assert(__is_same(R_c2, long) && __is_same(R_c3_nd, long) && __is_same(R_c3_dep, long) && __is_same(R_c4, long));
+#endif
+";
+    let src = format!("{WP4654_PRELUDE}{body}");
+    let _ = parse_written_refs_keys_parity("wp4654-pc.cpp", &format!("#define WITH_BAR\n{src}"));
+
+    let cases: &[(&str, &str)] = &[
+        ("f_p1", "impl"),
+        ("f_p2_t", "sel"),
+        ("f_p2_i", "sel"),
+        ("f_p3", "impl"),
+        ("f_p4", "sel"),
+        ("f_c1", "cimpl"),
+        ("f_c2", "cimpl"),
+        ("f_c3_nd", "cimpl"),
+        ("f_c3_dep", "cimpl"),
+        ("f_c4", "cimpl"),
+    ];
+
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            let want_pm = if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+            let mut cold_hist: Vec<(&str, Vec<(String, SubstOutcome)>)> = Vec::new();
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    for &(fname, pname) in cases {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("missing sat:{fname} c{compat} bar={with_bar} warm={warm}")
+                            });
+                        wp4654_assert_reaches_partial(
+                            ast,
+                            fid,
+                            pname,
+                            want_pm,
+                            &format!("{fname} c{compat} bar={with_bar} warm={warm}"),
+                        );
+                    }
+                    for hist_name in ["f_c3_nd", "f_c3_dep"] {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(hist_name)
+                            })
+                            .unwrap();
+                        let edges = wp4654_direct_partial_edges(ast, fid);
+                        assert!(!edges.is_empty(), "{hist_name} direct edges empty");
+                        if warm {
+                            let (_, cold_edges) =
+                                cold_hist.iter().find(|(n, _)| *n == hist_name).unwrap();
+                            assert_eq!(
+                                cold_edges, &edges,
+                                "history independence violated for {hist_name} c{compat} bar={with_bar}"
+                            );
+                        } else {
+                            cold_hist.push((hist_name, edges));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// `[temp.spec.partial.match]` (WP-4654, doc §6 rows N1–N5, M1–M3 + history
+/// independence for M2).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers doc §6 N1-N5 and M1-M3 matrix")]
+fn wp4654_ledger_matrix_nontemplate_and_members() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let body = r"
+constexpr bool cvar = impl<N::Tag>;
+constexpr bool gfn() { return impl<N::Tag>; }
+constexpr bool gfn_late();
+using AT = decltype(sel<N::Tag>);
+struct S { bool b = impl<N::Tag>; };
+constexpr bool c1 = impl<N::Tag>;
+constexpr bool c2 = c1;
+constexpr bool hfn() { return gfn(); }
+
+template<class T> struct CM {
+  template<class U> requires (sizeof(typename U::tag) > 0 && impl<T>) static int m1(U);
+  static long m1(...);
+  template<class U> requires (sizeof(typename U::tag) > 0 && sizeof(outer2<T>) == sizeof(long)) static int m2(U);
+  static long m2(...);
+};
+template<class T> struct HM {
+  static constexpr bool get() { return impl<T>; }
+  static constexpr bool v = impl<T>;
+};
+
+#ifdef WARM
+constexpr bool warm_hm_get = HM<N::Tag>::get();
+constexpr bool warm_hm_v = HM<N::Tag>::v;
+#endif
+
+// N1–N5
+template<class T> requires (G cvar) int f_n1(T);
+long f_n1(...);
+template<class T> requires (G gfn()) int f_n2_before(T);
+long f_n2_before(...);
+template<class T> requires (G gfn_late()) int f_n2_after(T);
+long f_n2_after(...);
+template<class T> requires (G sizeof(AT) == sizeof(long)) int f_n3(T);
+long f_n3(...);
+template<class T> requires (G S{}.b) int f_n4(T);
+long f_n4(...);
+template<class T> requires (G c2) int f_n5_var(T);
+long f_n5_var(...);
+template<class T> requires (G hfn()) int f_n5_fn(T);
+long f_n5_fn(...);
+
+// Define gfn_late AFTER f_n2_after's constraint was parsed (lazy R4 over redecls).
+constexpr bool gfn_late() { return impl<N::Tag>; }
+
+// M2, M3
+template<class T> requires (G HM<N::Tag>::get()) int f_m2(T);
+long f_m2(...);
+template<class T> requires (G HM<typename W<T>::U>::v) int f_m3(T);
+long f_m3(...);
+
+using R_n1 = decltype(f_n1(N::X{}));
+using R_n2_b = decltype(f_n2_before(N::X{}));
+using R_n2_a = decltype(f_n2_after(N::X{}));
+using R_n3 = decltype(f_n3(N::X{}));
+using R_n4 = decltype(f_n4(N::X{}));
+using R_n5_v = decltype(f_n5_var(N::X{}));
+using R_n5_f = decltype(f_n5_fn(N::X{}));
+using R_m1_a = decltype(CM<N::Tag>::m1(N::X{}));
+using R_m1_b = decltype(CM<N::Tag>::m2(N::X{}));
+using R_m2 = decltype(f_m2(N::X{}));
+using R_m3 = decltype(f_m3(N::X{}));
+#ifdef WITH_BAR
+static_assert(__is_same(R_n1, int) && __is_same(R_n2_b, int) && __is_same(R_n2_a, int));
+static_assert(__is_same(R_n3, int) && __is_same(R_n4, int) && __is_same(R_n5_v, int) && __is_same(R_n5_f, int));
+static_assert(__is_same(R_m1_a, int) && __is_same(R_m1_b, int) && __is_same(R_m2, int) && __is_same(R_m3, int));
+#else
+static_assert(__is_same(R_n1, long) && __is_same(R_n2_b, long) && __is_same(R_n2_a, long));
+static_assert(__is_same(R_n3, long) && __is_same(R_n4, long) && __is_same(R_n5_v, long) && __is_same(R_n5_f, long));
+static_assert(__is_same(R_m1_a, long) && __is_same(R_m1_b, long) && __is_same(R_m2, long) && __is_same(R_m3, long));
+#endif
+";
+    let src = format!("{WP4654_PRELUDE}{body}");
+    let _ = parse_written_refs_keys_parity("wp4654-nm.cpp", &format!("#define WITH_BAR\n{src}"));
+
+    let cases: &[(&str, &str)] = &[
+        ("f_n1", "impl"),
+        ("f_n2_before", "impl"),
+        ("f_n2_after", "impl"),
+        ("f_n3", "sel"),
+        ("f_n4", "impl"),
+        ("f_n5_var", "impl"),
+        ("f_n5_fn", "impl"),
+        ("m1", "impl"),
+        ("m2", "sel"),
+        ("f_m2", "impl"),
+        ("f_m3", "impl"),
+    ];
+
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            let want_pm = if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+            let mut cold_m2: Option<Vec<(String, SubstOutcome)>> = None;
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    for &(fname, pname) in cases {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("missing sat:{fname} c{compat} bar={with_bar} warm={warm}")
+                            });
+                        wp4654_assert_reaches_partial(
+                            ast,
+                            fid,
+                            pname,
+                            want_pm,
+                            &format!("{fname} c{compat} bar={with_bar} warm={warm}"),
+                        );
+                    }
+                    // History independence for M2.
+                    let (m2_id, _) = refs
+                        .subst_keys()
+                        .find(|(_, k)| {
+                            k.kind == SubstKind::Satisfaction
+                                && wp4654_decl_name(ast, k.template) == Some("f_m2")
+                        })
+                        .unwrap();
+                    let edges = wp4654_direct_partial_edges(ast, m2_id);
+                    assert!(!edges.is_empty(), "f_m2 direct edges empty");
+                    if warm {
+                        assert_eq!(
+                            cold_m2.as_ref(),
+                            Some(&edges),
+                            "history independence violated for f_m2 c{compat} bar={with_bar}"
+                        );
+                    } else {
+                        cold_m2 = Some(edges);
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// `[temp.spec.partial.match]` (WP-4654, doc §6 rows K1–K4, F1–F4 +
+/// Triviality structural test `concept Tr = true` vs `concept K0`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers doc §6 K1-K4, F1-F4, and triviality matrix")]
+fn wp4654_ledger_matrix_keys_and_functions() {
+    use kiln_ast::written_refs::{SubstDelegation, SubstKind, SubstOutcome};
+
+    let body = r"
+// K1: alias keys (direct + lambda twin)
+template<class T> using AK = int[sizeof(typename T::tag) + sizeof(outer2<N::Tag>)];
+template<class T> using AKL = int[sizeof(typename T::tag) + ([]{ return impl<N::Tag>; }() ? 2 : 1)];
+// K2: default arg key
+template<class T, class U = int[sizeof(typename T::tag) + sizeof(outer2<N::Tag>)]> struct DK {};
+// K3 + Triviality: K0 must commit with edge; Tr stays linked-trivial
+template<class T> concept Tr = true;
+template<class T> concept K0 = impl<N::Tag>;
+// K4: alias whose expansion consumes a selection
+template<class T> using AL = decltype(sel<T>);
+// F1: function template default arg (failed AND succeeded via R5)
+template<class T, int = sizeof(int[impl<T> ? 1 : -1])> void fdef(T);
+template<class T> concept CD = requires(T t) { fdef(t); };
+// F2: function template non-dependent default type + dependent check
+template<class T, class U = decltype(sel<N::Tag>), int = sizeof(int[sizeof(U) == sizeof(long) ? 1 : -1])>
+void fdt(T);
+template<class T> concept CDT = requires(T t) { fdt(t); };
+// F3: ADL function template whose return type consumes selection
+namespace N { template<class U> decltype(sel<U>) adl(U); }
+template<class T> concept CADL = requires(T t) { requires sizeof(adl(t)) == sizeof(long); };
+// F4: non-dependent return type on function template
+template<class U> decltype(sel<N::Tag>) ndr(U);
+
+#ifdef WARM
+constexpr auto warm_ndr = sizeof(ndr(N::X{}));
+constexpr auto warm_al = sizeof(AL<N::Tag>);
+#endif
+
+template<class T> requires (G Tr<T>) int f_tr(T);
+long f_tr(...);
+template<class T> requires (G K0<T>) int f_k3(T);
+long f_k3(...);
+template<class T> requires (G sizeof(AL<N::Tag>) == sizeof(long)) int f_k4(T);
+long f_k4(...);
+template<class T> requires (G sizeof(ndr(T{})) == sizeof(long)) int f_f4(T);
+long f_f4(...);
+
+AK<N::X> ak_obj;
+AKL<N::X> akl_obj;
+DK<N::X> dk_obj;
+using R_tr = decltype(f_tr(N::X{}));
+using R_k3 = decltype(f_k3(N::X{}));
+using R_k4 = decltype(f_k4(N::X{}));
+using R_f4 = decltype(f_f4(N::X{}));
+constexpr bool r_f1 = CD<N::Tag>;
+constexpr bool r_f2 = CDT<N::X>;
+constexpr bool r_f3 = CADL<N::Tag>;
+static_assert(__is_same(R_tr, int));
+#ifdef WITH_BAR
+static_assert(__is_same(R_k3, int) && __is_same(R_k4, int) && __is_same(R_f4, int));
+static_assert(r_f1 && r_f2 && r_f3);
+#else
+static_assert(__is_same(R_k3, long) && __is_same(R_k4, long) && __is_same(R_f4, long));
+static_assert(!r_f1 && !r_f2 && !r_f3);
+#endif
+";
+    let src = format!("{WP4654_PRELUDE}{body}");
+    let _ = parse_written_refs_keys_parity("wp4654-kf.cpp", &format!("#define WITH_BAR\n{src}"));
+
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            let want_pm = if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let find_key = |kind: SubstKind, tname: &str| {
+                        refs.subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == kind && wp4654_decl_name(ast, k.template) == Some(tname)
+                            })
+                            .unwrap_or_else(|| {
+                                panic!(
+                                    "missing {kind:?}:{tname} c{compat} bar={with_bar} warm={warm}"
+                                )
+                            })
+                    };
+                    // K1: AK and AKL
+                    let (ak_id, _) = find_key(SubstKind::Alias, "AK");
+                    wp4654_assert_reaches_partial(ast, ak_id, "sel", want_pm, "K1:AK");
+                    let (lambda_alias_id, _) = find_key(SubstKind::Alias, "AKL");
+                    wp4654_assert_reaches_partial(ast, lambda_alias_id, "impl", want_pm, "K1:AKL");
+                    // K2: DK default arg
+                    let (dk_id, _) = find_key(SubstKind::DefaultArg, "DK");
+                    wp4654_assert_reaches_partial(ast, dk_id, "sel", want_pm, "K2:DK");
+                    // K3: K0 commits with edge AND f_k3 delegates to K0; Tr stays linked-trivial.
+                    let (k0_id, _) = find_key(SubstKind::Satisfaction, "K0");
+                    wp4654_assert_reaches_partial(ast, k0_id, "impl", want_pm, "K3:K0");
+                    let (fk3_id, _) = find_key(SubstKind::Satisfaction, "f_k3");
+                    assert!(
+                        refs.subst_delegations(fk3_id).iter().any(|d| {
+                            d.kind == SubstKind::Satisfaction
+                                && wp4654_decl_name(ast, d.template) == Some("K0")
+                        }),
+                        "f_k3 must delegate to K0"
+                    );
+                    let (ftr_id, ftr_key) = find_key(SubstKind::Satisfaction, "f_tr");
+                    assert_eq!(ftr_key.unaccounted(), Some(0));
+                    let tr_decl = refs
+                        .subst_delegations(ftr_id)
+                        .iter()
+                        .find(|d| {
+                            d.kind == SubstKind::Satisfaction
+                                && wp4654_decl_name(ast, d.template) == Some("Tr")
+                        })
+                        .copied()
+                        .expect("f_tr must delegate to Tr");
+                    assert!(
+                        refs.is_delegation_trivial(ast, tr_decl),
+                        "Tr must stay linked-trivial"
+                    );
+                    let k0_deleg = SubstDelegation {
+                        kind: SubstKind::Satisfaction,
+                        template: refs.subst_key(k0_id).template,
+                        args: refs.subst_key(k0_id).args,
+                        extra: 0,
+                    };
+                    assert!(
+                        !refs.is_delegation_trivial(ast, k0_deleg),
+                        "K0 must NOT be linked-trivial"
+                    );
+                    // K4
+                    let (k4_id, _) = find_key(SubstKind::Satisfaction, "f_k4");
+                    wp4654_assert_reaches_partial(ast, k4_id, "sel", want_pm, "K4:f_k4");
+                    // F1: both failed (through Deduction key) and succeeded (direct on CD via R5)
+                    let (cd_id, _) = find_key(SubstKind::Satisfaction, "CD");
+                    wp4654_assert_reaches_partial(
+                        ast,
+                        cd_id,
+                        "impl",
+                        want_pm,
+                        &format!("F1:CD bar={with_bar}"),
+                    );
+                    if with_bar {
+                        let direct = wp4654_direct_partial_edges(ast, cd_id);
+                        assert!(
+                            direct.iter().any(|(n, o)| n == "impl" && *o == want_pm),
+                            "F1 succeeded must carry PartialMatch directly on CD via R5: {direct:?}"
+                        );
+                    }
+                    // F2, F3, F4
+                    let (fdt_concept_id, _) = find_key(SubstKind::Satisfaction, "CDT");
+                    wp4654_assert_reaches_partial(ast, fdt_concept_id, "sel", want_pm, "F2:CDT");
+                    let (cadl_id, _) = find_key(SubstKind::Satisfaction, "CADL");
+                    wp4654_assert_reaches_partial(ast, cadl_id, "sel", want_pm, "F3:CADL");
+                    let (f4_id, _) = find_key(SubstKind::Satisfaction, "f_f4");
+                    wp4654_assert_reaches_partial(ast, f4_id, "sel", want_pm, "F4:f_f4");
+                });
+            }
+        }
+    }
+}
+
+/// `[temp.spec.partial.match]` (WP-4654, doc §6 rows A1 ambiguity and A2
+/// SFINAE-selected partial in D1, L1, T1 shapes).
+#[test]
+fn wp4654_ledger_matrix_ambiguity_and_sfinae() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let body = r"
+template<class T> concept TagA = requires(T t) { bar(t); };
+template<class T> concept TagB = requires(T t) { bar(t); } && sizeof(T) > 0;
+template<class T> constexpr bool amb = false;
+template<class T> requires TagA<T> constexpr bool amb<T> = true;
+template<class T> requires TagB<T> constexpr bool amb<T> = true;
+
+template<class T, class = void> constexpr char sel2 = 0;
+template<class T> constexpr long sel2<T, decltype(bar(T{}))> = 0;
+template<class T> constexpr auto outer_s2 = sel2<T>;
+
+#ifdef WARM
+constexpr auto warm_s2 = sizeof(outer_s2<N::Tag>);
+#endif
+
+// A1: ambiguity read in an unevaluated requirement
+template<class T> concept CAmb = requires { sizeof(amb<T>); };
+// A2: SFINAE-selected partial in D1, L1, T1 shapes
+template<class T> requires (G sizeof(sel2<N::Tag>) == sizeof(long)) int f_a2_d1(T);
+long f_a2_d1(...);
+template<class T> requires (G sizeof([]{ return sel2<N::Tag>; }()) == sizeof(long)) int f_a2_l1(T);
+long f_a2_l1(...);
+template<class T> requires (G sizeof(outer_s2<N::Tag>) == sizeof(long)) int f_a2_t1(T);
+long f_a2_t1(...);
+
+constexpr bool r_amb = CAmb<N::Tag>;
+using R_a2_d1 = decltype(f_a2_d1(N::X{}));
+using R_a2_l1 = decltype(f_a2_l1(N::X{}));
+using R_a2_t1 = decltype(f_a2_t1(N::X{}));
+#ifdef WITH_BAR
+static_assert(__is_same(R_a2_d1, int) && __is_same(R_a2_l1, int) && __is_same(R_a2_t1, int));
+#else
+static_assert(__is_same(R_a2_d1, long) && __is_same(R_a2_l1, long) && __is_same(R_a2_t1, long));
+#endif
+";
+    let src = format!("{WP4654_PRELUDE}{body}");
+    let _ = parse_written_refs_keys_parity("wp4654-a12.cpp", &format!("#define WITH_BAR\n{src}"));
+
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            let want_pm = if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    // A1: edges to both partials or a miss.
+                    let (camb_id, camb_key) = refs
+                        .subst_keys()
+                        .find(|(_, k)| {
+                            k.kind == SubstKind::Satisfaction
+                                && wp4654_decl_name(ast, k.template) == Some("CAmb")
+                        })
+                        .expect("missing sat:CAmb");
+                    let amb_edges: Vec<_> = refs
+                        .subst_delegations(camb_id)
+                        .iter()
+                        .filter(|d| {
+                            d.kind == SubstKind::PartialMatch
+                                && wp4654_decl_name(ast, d.template) == Some("amb")
+                        })
+                        .collect();
+                    assert!(
+                        amb_edges.len() == 2 || camb_key.unaccounted() != Some(0),
+                        "A1 must have edges to both amb partials or a miss: edges={}, unacc={:?}",
+                        amb_edges.len(),
+                        camb_key.unaccounted()
+                    );
+                    // A2: D1, L1, T1 shapes reach sel2 partial.
+                    for fname in ["f_a2_d1", "f_a2_l1", "f_a2_t1"] {
+                        let (fid, _) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction
+                                    && wp4654_decl_name(ast, k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| panic!("missing sat:{fname}"));
+                        wp4654_assert_reaches_partial(
+                            ast,
+                            fid,
+                            "sel2",
+                            want_pm,
+                            &format!("A2:{fname} c{compat} bar={with_bar} warm={warm}"),
+                        );
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-4654 structural tests (doc §6):
+/// - **Off**: with keys off the ledger tables are empty and reported memory is
+///   `None` (zero).
+/// - **Rollback**: a tentative parse that instantiates a specialization and is
+///   rolled back leaves a monotone consumption log and no lexical unit for any
+///   dropped declaration.
+#[test]
+fn wp4654_ledger_structural_off_and_rollback() {
+    let src = format!(
+        "#define WITH_BAR\n{WP4654_PRELUDE}\
+         template<class T> struct Box {{ static constexpr int v = sizeof(sel<T>); }};\n\
+         int probe_disambig(int x) {{\n\
+           // Tentative declaration-vs-expression disambiguation parses Box<N::Tag>::v\n\
+           // as a declaration head, instantiating Box<N::Tag>, before rolling back\n\
+           // to an expression statement.\n\
+           int y = int(Box<N::Tag>::v) + x;\n\
+           return y;\n\
+         }}\n\
+         template<class T> requires (G impl<N::Tag>) int f_off(T);\n\
+         long f_off(...);\n\
+         using R = decltype(f_off(N::X{{}}));\n"
+    );
+
+    // Keys off (table on): ledger tables empty and no memory row.
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.clone()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { clang_compat: 22, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: false,
+        clang_compat: 22,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0);
+    assert!(tu.ast.written_refs.sel_is_empty(), "ledger must be empty with keys off");
+    assert!(tu.ast.written_refs.sel_mem_row().is_none(), "no mem row with keys off");
+
+    // Keys on: log must be monotone in `stamp` and every lexical unit must
+    // belong to a live declaration in `ast.decls`.
+    with_keys_in_compat(&src, 22, |ast, _| {
+        let log = ast.written_refs.sel_log();
+        assert!(!log.is_empty(), "expected consumption events");
+        for pair in log.windows(2) {
+            assert!(
+                pair[0].stamp <= pair[1].stamp,
+                "consumption log must remain monotone after rollback: {:?} > {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+        let decl_count = ast.decls.len() as u32;
+        for &d in ast.written_refs.sel_lexical_map().keys() {
+            assert!(
+                d.index() <= decl_count,
+                "lexical unit references dropped declaration {d:?} > {decl_count}"
+            );
+        }
+        assert!(ast.written_refs.sel_mem_row().is_some());
+    });
+}
