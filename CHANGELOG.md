@@ -22,13 +22,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Stop setting `ExprDeps::INSTANTIATION` on references to non-dependent
   template-local variables, parameters, structured bindings, and contract
   result bindings (`AstBuilder::decl_deps`), using spare bit
-  `ExprDeps::LOCAL` instead (`Substituter::needs_rebuild` and BMI body
-  serialization/validation preserve `ExprDeps::LOCAL` so specializations
-  continue to remap locals and re-check expressions; `spec/ast.md` §5.1).
+  `ExprDeps::LOCAL` (bit 5, value 32) instead (`Substituter::needs_rebuild`,
+  PCH snapshots, and BMI body serialization/validation preserve
+  `ExprDeps::LOCAL` so specializations continue to remap locals and re-check
+  expressions; `spec/ast.md` §5.1, `spec/modules.md` §11.11, `spec/pch.md`).
   Non-dependent unqualified calls inside member templates of non-template
   classes (such as `h(*this, radix, v)`) and non-dependent array `new`
   expressions with template-local bounds (`new char[n + 1]`) are no longer
-  spuriously marked instantiation-dependent.
+  spuriously marked instantiation-dependent. Bumps BMI `IMAGE_VERSION`
+  (174 -> 175) and PCH snapshot `FORMAT_VERSION` (266 -> 267).
+- Align Itanium mangling of `sizeof`, `noexcept`, and `decltype` expressions
+  over non-dependent function parameters in function template signatures
+  with clang 19 and clang 22 (`A<sizeof(n)>` -> `ILm4E`,
+  `decltype(t + sizeof(n))` -> `plfp0_Lm4E`, `A<noexcept(h(n))>` -> `ILm0E`;
+  `spec/abi.md` §8.15, `tests/mangle/template_local_fold.cpp`).
 
 ### Added (WP-4731)
 

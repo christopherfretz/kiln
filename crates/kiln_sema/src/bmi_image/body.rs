@@ -123,8 +123,9 @@ pub(super) struct ExprRec {
     pub(super) aux: u8,
     /// Which cold annotations follow the slots ([`COLD_END`] ...).
     pub(super) cold: u32,
-    /// `ExprDeps` bits: type, value and instantiation dependence (S4: a
-    /// pattern's body; 0 elsewhere).
+    /// `ExprDeps` bits: type (1), value (2), instantiation (4), unexpanded
+    /// pack (8), and template-local reference (32) (S4: a pattern's body;
+    /// 0 elsewhere).
     pub(super) deps: u8,
     pub(super) ty: QRef,
     pub(super) loc: u32,
@@ -4458,6 +4459,30 @@ mod tests {
             let mut bad = img.clone();
             mutate(&mut bad, body_idx, rf_idx);
             assert!(decode(&encode(&bad)).is_err(), "{what}");
+        }
+    }
+
+    /// WP-4734: `ExprDeps::LOCAL` (bit 5, value 32) round-trips in expression
+    /// records while disallowed bits (`ExprDeps::ERROR`, unknown high bits)
+    /// are rejected by validation.
+    #[test]
+    fn expr_deps_local_round_trips() {
+        use kiln_ast::expr::ExprDeps;
+
+        let mut img = sample();
+        assert!(!img.bodies.exprs.is_empty());
+        let allowed =
+            ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK).with(ExprDeps::LOCAL).bits();
+        for deps in [ExprDeps::LOCAL.bits(), allowed] {
+            img.bodies.exprs[0].deps = deps;
+            let bytes = encode(&img);
+            let decoded = decode(&bytes).expect("valid ExprDeps bits must decode");
+            assert_eq!(decoded.bodies.exprs[0].deps, deps);
+        }
+        for bad_deps in [ExprDeps::ERROR.bits(), 64, 128] {
+            img.bodies.exprs[0].deps = bad_deps;
+            let bytes = encode(&img);
+            assert!(decode(&bytes).is_err(), "disallowed deps bit {bad_deps} must fail validation");
         }
     }
 }

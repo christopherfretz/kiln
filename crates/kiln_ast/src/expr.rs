@@ -359,8 +359,33 @@ impl ExprFlags {
 
 /// Expression dependence (spec/ast.md §5.1; [temp.dep.expr],
 /// [temp.dep.constexpr]).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct ExprDeps(u8);
+
+impl kiln_snap::Snap for ExprDeps {
+    fn put(&self, w: &mut kiln_snap::Writer) {
+        self.0.put(w);
+    }
+
+    fn get(r: &mut kiln_snap::Reader<'_>) -> Result<Self, kiln_snap::SnapError> {
+        Ok(ExprDeps(r.get()?))
+    }
+
+    const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("struct", "ExprDeps")
+        .note("ExprDeps: LOCAL bit 5 for template-local refs")
+        .field::<u8>("0")
+        .finish();
+
+    fn schema(s: &mut kiln_snap::Schema) {
+        let d = kiln_snap::Desc::new("struct")
+            .hash(Self::SCHEMA_HASH)
+            .note("ExprDeps: LOCAL bit 5 for template-local refs")
+            .field::<u8>("0");
+        if s.register::<Self>(d) {
+            u8::schema(s);
+        }
+    }
+}
 
 impl ExprDeps {
     /// No dependence.

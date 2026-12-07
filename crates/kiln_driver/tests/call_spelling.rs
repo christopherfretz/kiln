@@ -1650,3 +1650,246 @@ int use(S s) { return s.bad<int>(3); }
         );
     }
 }
+
+/// WP-4734: `ExprDeps::LOCAL`, `ExprNode::is_instantiation_dependent`, and
+/// `Ast::call_lookup_deferred_to_instantiation` round-trip faithfully across
+/// both a native BMI declaration image (`-fkiln-bmi-image`) and a PCH snapshot
+/// (`-include-pch`), keeping `ExprDeps::INSTANTIATION` clear on non-dependent
+/// local/parameter references while still remapping locals on instantiation.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks both BMI declaration image and PCH snapshot round trips at compat 19 and 22"
+)]
+fn wp4734_expr_deps_local_round_trips_bmi_and_pch() {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run_cli = |dir: &Path, args: &[&str]| -> (i32, String) {
+        let out = Command::new(&kilnpp)
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        (out.status.code().unwrap_or(-1), stderr)
+    };
+
+    let body_decls = r"
+namespace wp4734_carry {
+struct S;
+inline int h(const S &, int a, int b) { return a + b; }
+template <class T> inline int dep_h(T t, int b) { return static_cast<int>(t) + b; }
+struct S {
+  template <class T> int g(int radix) const {
+    int v = radix + 1;
+    return h(*this, radix, v);
+  }
+  template <class T> int g_dep(T t, int radix) const {
+    int v = radix + 1;
+    return dep_h(t, v);
+  }
+};
+} // namespace wp4734_carry
+";
+
+    let verify_ast = |ast: &Ast, tag: &str| {
+        let ns_sym = ast.symbols().get("wp4734_carry").unwrap();
+        let ns = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Namespace
+                    && ast.decls.get(d).name().as_ident() == Some(ns_sym)
+            })
+            .unwrap_or_else(|| panic!("{tag}: missing Namespace wp4734_carry"));
+        let rec_s =
+            ast.members(ns)
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast.decls.get(d).name().as_ident() == ast.symbols().get("S")
+                        && ast.decls.record(d).is_some_and(|r| {
+                            r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
+                        })
+                })
+                .unwrap();
+
+        let g_pat = find_fn_in(ast, rec_s, "g", false);
+        let g_inst = find_fn_in(ast, rec_s, "g", true);
+        let pat_call = find_first_call_in_body(ast, g_pat);
+        let inst_call = find_first_call_in_body(ast, g_inst);
+
+        let pat_deps = ast.exprs.get(pat_call).deps();
+        assert!(
+            pat_deps.contains(ExprDeps::LOCAL),
+            "{tag}: pattern call must preserve ExprDeps::LOCAL, got {pat_deps:?}"
+        );
+        assert!(
+            !pat_deps.contains(ExprDeps::INSTANTIATION),
+            "{tag}: pattern call must not set ExprDeps::INSTANTIATION, got {pat_deps:?}"
+        );
+        assert!(!ast.exprs.get(pat_call).is_instantiation_dependent(), "{tag}");
+        assert!(!ast.call_lookup_deferred_to_instantiation(pat_call), "{tag}");
+
+        // Instantiated call remaps the local variable `v` to `g_inst`.
+        assert_eq!(ast.exprs.get(inst_call).deps(), ExprDeps::NONE, "{tag}");
+        let pat_args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(pat_call)).collect();
+        let inst_args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(inst_call)).collect();
+        assert_eq!(pat_args.len(), 3, "{tag}");
+        assert_eq!(inst_args.len(), 3, "{tag}");
+        let unwrap_casts = |mut e: ExprId| {
+            while ast.exprs.get(e).kind() == ExprKind::ImplicitCastExpr {
+                e = ast.exprs.operand(e);
+            }
+            e
+        };
+        let pat_v_ref = unwrap_casts(pat_args[2]);
+        let inst_v_ref = unwrap_casts(inst_args[2]);
+        assert!(
+            ast.exprs.get(pat_v_ref).deps().contains(ExprDeps::LOCAL)
+                && !ast.exprs.get(pat_v_ref).deps().contains(ExprDeps::INSTANTIATION),
+            "{tag}: local DeclRefExpr deps = {:?}",
+            ast.exprs.get(pat_v_ref).deps()
+        );
+        let pat_v = ast.exprs.decl(pat_v_ref);
+        let inst_v = ast.exprs.decl(inst_v_ref);
+        assert_ne!(pat_v, inst_v, "{tag}: local v must remap across instantiation");
+        assert_eq!(ast.decls.get(inst_v).ctx(), Some(g_inst), "{tag}");
+
+        // Dependent call in `g_dep` remains instantiation-dependent & deferred.
+        let g_dep_pat = find_fn_in(ast, rec_s, "g_dep", false);
+        let dep_call = find_first_call_in_body(ast, g_dep_pat);
+        let dep_deps = ast.exprs.get(dep_call).deps();
+        assert!(dep_deps.contains(ExprDeps::INSTANTIATION), "{tag}: {dep_deps:?}");
+        assert!(dep_deps.contains(ExprDeps::LOCAL), "{tag}: {dep_deps:?}");
+        assert!(ast.exprs.get(dep_call).is_instantiation_dependent(), "{tag}");
+        assert!(ast.call_lookup_deferred_to_instantiation(dep_call), "{tag}");
+    };
+
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+
+        // 1. BMI declaration image round-trip.
+        let bmi_dir = scratch::scratch(&format!("wp4734-bmi-c{compat}"));
+        let mod_src = format!("export module m_wp4734;\nexport {{\n{body_decls}\n}}\n");
+        let use_mod_src = "import m_wp4734;\n\
+int use_mod(wp4734_carry::S s) { return s.g<int>(5) + s.g_dep(3, 5); }\n";
+        std::fs::write(bmi_dir.join("m.cppm"), &mod_src).unwrap();
+        std::fs::write(bmi_dir.join("use.cpp"), use_mod_src).unwrap();
+        let pcm = bmi_dir.join("m_wp4734.pcm");
+        let pcm_s = pcm.to_str().unwrap();
+
+        let (code, err) = run_cli(
+            &bmi_dir,
+            &[
+                "-v",
+                "-std=c++23",
+                &compat_flag,
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_s,
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} bmi precompile:\n{err}");
+        assert!(
+            err.contains("with a declaration image of "),
+            "compat={compat} expected declaration image:\n{err}"
+        );
+
+        let mfile = format!("-fmodule-file=m_wp4734={pcm_s}");
+        let (code, err) = run_cli(
+            &bmi_dir,
+            &[
+                "-v",
+                "-std=c++23",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                &mfile,
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} bmi import:\n{err}");
+        assert!(
+            err.contains("imported 'm_wp4734' from its declaration image"),
+            "compat={compat} expected declaration image import:\n{err}"
+        );
+
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(bmi_dir.clone());
+        let args = vec![
+            "-std=c++23".to_owned(),
+            compat_flag.clone(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            mfile,
+            "use.cpp".to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |unit| {
+            verify_ast(unit.ast, &format!("bmi c{compat}"));
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat} bmi front_end: {:?}", report.first_error);
+
+        // 2. PCH snapshot round-trip.
+        let pch_dir = scratch::scratch(&format!("wp4734-pch-c{compat}"));
+        let use_pch_src =
+            "int use_pch(wp4734_carry::S s) { return s.g<int>(5) + s.g_dep(3, 5); }\n";
+        std::fs::write(pch_dir.join("h.hpp"), body_decls).unwrap();
+        std::fs::write(pch_dir.join("use.cpp"), use_pch_src).unwrap();
+
+        let (code, err) = run_cli(
+            &pch_dir,
+            &["-std=c++23", &compat_flag, "-x", "c++-header", "h.hpp", "-o", "h.pch"],
+        );
+        assert_eq!(code, 0, "compat={compat} pch build:\n{err}");
+
+        let (code, err) = run_cli(
+            &pch_dir,
+            &[
+                "-std=c++23",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot=check",
+                "-include-pch",
+                "h.pch",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} pch check:\n{err}");
+        assert!(
+            err.contains("snapshot-timing: restore"),
+            "compat={compat} expected PCH snapshot restore:\n{err}"
+        );
+
+        // Verify full `Ast` snapshot round-trip (the exact wire encoding
+        // carried inside the `.pch` snapshot section) preserves `ExprDeps::LOCAL`,
+        // `!is_instantiation_dependent()`, and `call_lookup_deferred_to_instantiation`.
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(pch_dir.clone());
+        let args = vec![
+            "-std=c++23".to_owned(),
+            compat_flag,
+            "-fsyntax-only".to_owned(),
+            "-include".to_owned(),
+            "h.hpp".to_owned(),
+            "use.cpp".to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |unit| {
+            verify_ast(unit.ast, &format!("pch-direct c{compat}"));
+            let ast_bytes = kiln_snap::to_bytes(unit.ast);
+            let restored: Ast = kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+            verify_ast(&restored, &format!("pch-snap c{compat}"));
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat} pch front_end: {:?}", report.first_error);
+    }
+}

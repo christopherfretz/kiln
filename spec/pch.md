@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 266)
+u32 FORMAT_VERSION                      little-endian (now 267)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -283,6 +283,12 @@ text-owning declaration (spec/ast.md §18.3.2), validated on restore.
 Version 266 (WP-4721) carries `WrittenRefsSection::dtor_companions`,
 linking each companion destructor `RefRole::Type` row to its primary
 `Member`/`Expr` destructor row (spec/ast.md §18.4), validated on restore.
+
+Version 267 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) on
+template-local references instead of `ExprDeps::INSTANTIATION`
+(spec/ast.md §5.1); `ExprDeps`'s schema hash carries a note so pre-267
+snapshots carrying the old `INSTANTIATION`-on-locals meaning are refused
+and replayed.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

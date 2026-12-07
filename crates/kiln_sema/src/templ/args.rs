@@ -1363,10 +1363,10 @@ impl Sema<'_, '_> {
     /// qualifier (`is_same<void, void_t<decltype(x)>>::value`), whose
     /// substitution can fail; a type operand counts
     /// (`sizeof(void_t<decltype(x)>*)`, `__is_same(U, first_t<int,
-    /// decltype(x)>)`; WP-465). A reference to a local declaration of a
-    /// template (`constexpr int N = 3; TC<N>`) is instantiation-dependent
-    /// in kiln only so that it is remapped; clang folds it, and so does
-    /// kiln.
+    /// decltype(x)>)`; WP-465). References to non-dependent locals of a
+    /// template (`constexpr int N = 3; TC<N>`) carry `ExprDeps::LOCAL`
+    /// rather than `ExprDeps::INSTANTIATION`, so clang and kiln both fold
+    /// them here.
     fn type_instantiation_dependent(&self, e: ExprId) -> bool {
         use kiln_ast::expr::{ExprDeps, ExprKind};
         let (x, t) = (&self.ast.exprs, &self.ast.types);
