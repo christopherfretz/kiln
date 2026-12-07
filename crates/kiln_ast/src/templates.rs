@@ -1001,6 +1001,11 @@ impl TemplateTables {
         self.partials.get(i as usize)
     }
 
+    /// Number of recorded partial specializations in the unit.
+    pub fn partial_count(&self) -> usize {
+        self.partials.len()
+    }
+
     /// The prefilter shapes of partial `p`'s arguments.
     pub fn partial_shapes(&self, p: &PartialSpecInfo) -> &[ArgShape] {
         &self.shapes[p.shapes as usize..(p.shapes + p.shapes_len) as usize]

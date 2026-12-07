@@ -1,0 +1,18 @@
+12:28-12:29  nns  'T' -> T@12:16 in=pick@12:36
+12:31-12:35  type  'type' -> (dependent) q=12:28 in=pick@12:36 dep-lookup=type-member
+12:31-12:35  type  'type' -> HasType::type@9:9 spec=pick<HasType>@12:36
+12:31-12:35  type  'type' -> (unresolved) key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 naming=Empty@7:8 failed
+12:41-12:42  type  'T' -> T@12:16 in=(anonymous)@12:42
+15:20-15:24  expr  'pick' -> pick@13:6 in=use@15:5 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@13:6),adl-ns(::->pick@13:6)
+15:25-15:30  type  'Empty' -> Empty@7:8 in=use@15:5
+15:36-15:40  expr  'pick' -> pick<HasType>@12:36 found=pick@12:36 in=use@15:5 how=both adl-ns=:: adl-cls=HasType@8:8 adl-bring=::<-HasType@8:8 routes=ord(::->pick@12:36),adl-ns(::->pick@12:36)
+15:41-15:48  type  'HasType' -> HasType@8:8 in=use@15:5
+16:34-16:38  expr  'pick' -> pick@13:6 in=static_assert@16:1 how=both adl-ns=:: adl-cls=Empty@7:8 adl-bring=::<-Empty@7:8 routes=ord(::->pick@13:6),adl-ns(::->pick@13:6)
+16:39-16:44  type  'Empty' -> Empty@7:8 in=static_assert@16:1
+17:34-17:38  expr  'pick' -> pick<HasType>@12:36 found=pick@12:36 in=static_assert@17:1 how=both adl-ns=:: adl-cls=HasType@8:8 adl-bring=::<-HasType@8:8 routes=ord(::->pick@12:36),adl-ns(::->pick@12:36)
+17:39-17:46  type  'HasType' -> HasType@8:8 in=static_assert@17:1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=12:31
+token-less  13:25  builtin-conversion -> (builtin) in=pick@13:6 how=builtin
+token-less  15:34  builtin-conversion -> (builtin) in=use@15:5 how=builtin
+token-less  15:40  builtin-conversion -> (builtin) in=use@15:5 how=builtin

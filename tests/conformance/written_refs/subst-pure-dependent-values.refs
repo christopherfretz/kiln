@@ -1,0 +1,538 @@
+11:49-11:50  type  'T' -> T@11:16 in=PureDerived@11:26
+11:40-11:48  base  'PureBase' -> PureBase@10:26 in=PureDerived@11:26
+15:40-15:41  type  'T' -> T@15:16 in=MatchPureBase@15:26
+15:64-15:65  type  'T' -> T@15:16 in=MatchPureBase@15:26
+15:52-15:63  nns  'PureDerived' -> PureDerived@11:26 in=MatchPureBase@15:26
+15:68-15:69  type  'X' -> (dependent) q=15:52 in=MatchPureBase@15:26 dep-lookup=type-member
+15:68-15:69  type  'X' -> PureBase<int>::X@10:43 key=partial:MatchPureBase@15:26<int, void> naming=PureDerived<int>@11:26
+15:26-15:39  spec-target  'MatchPureBase' -> MatchPureBase@12:40 in=MatchPureBase@15:26
+18:15-18:28  nns  'MatchPureBase' -> MatchPureBase@12:40 in=static_assert@18:1
+18:35-18:36  expr  'v' -> MatchPureBase<int>::v@16:24 q=18:15 in=static_assert@18:1
+22:19-22:20  type  'T' -> T@22:16 in=traits::integral_constant@22:31
+23:20-23:21  type  'T' -> T@22:16 in=traits::integral_constant::value@23:22
+23:30-23:31  expr  'V' -> V@22:21 in=traits::integral_constant::value@23:22
+24:34-24:35  type  'T' -> T@22:16 in=traits::integral_constant::type@24:9
+24:37-24:38  expr  'V' -> V@22:21 in=traits::integral_constant::type@24:9
+24:16-24:33  template  'integral_constant' -> traits::integral_constant@22:31 in=traits::integral_constant::type@24:9 how=injected
+26:19-26:36  template  'integral_constant' -> traits::integral_constant@22:31 in=traits::true_type@26:7
+27:20-27:37  template  'integral_constant' -> traits::integral_constant@22:31 in=traits::false_type@27:7
+29:37-29:47  base  'false_type' -> traits::false_type@27:7 in=traits::is_const@29:26
+30:41-30:42  type  'T' -> T@30:16 in=traits::is_const@30:26
+30:26-30:34  spec-target  'is_const' -> traits::is_const@29:26 in=traits::is_const@30:26
+30:46-30:55  base  'true_type' -> traits::true_type@26:7 in=traits::is_const@30:26
+31:40-31:50  base  'false_type' -> traits::false_type@27:7 in=traits::is_volatile@31:26
+32:47-32:48  type  'T' -> T@32:16 in=traits::is_volatile@32:26
+32:26-32:37  spec-target  'is_volatile' -> traits::is_volatile@31:26 in=traits::is_volatile@32:26
+32:52-32:61  base  'true_type' -> traits::true_type@26:7 in=traits::is_volatile@32:26
+34:51-34:52  type  'T' -> T@34:16 in=traits::remove_cv::type@34:44
+35:42-35:43  type  'T' -> T@35:16 in=traits::remove_cv@35:26
+35:26-35:35  spec-target  'remove_cv' -> traits::remove_cv@34:26 in=traits::remove_cv@35:26
+35:60-35:61  type  'T' -> T@35:16 in=traits::remove_cv::type@35:53
+36:45-36:46  type  'T' -> T@36:16 in=traits::remove_cv@36:26
+36:26-36:35  spec-target  'remove_cv' -> traits::remove_cv@34:26 in=traits::remove_cv@36:26
+36:63-36:64  type  'T' -> T@36:16 in=traits::remove_cv::type@36:56
+37:51-37:52  type  'T' -> T@37:16 in=traits::remove_cv@37:26
+37:26-37:35  spec-target  'remove_cv' -> traits::remove_cv@34:26 in=traits::remove_cv@37:26
+37:69-37:70  type  'T' -> T@37:16 in=traits::remove_cv::type@37:62
+38:58-38:59  type  'T' -> T@38:16 in=traits::remove_cv_t@38:25
+38:48-38:57  nns  'remove_cv' -> traits::remove_cv@34:26 in=traits::remove_cv_t@38:25
+38:62-38:66  type  'type' -> (dependent) q=38:48 in=traits::remove_cv_t@38:25 dep-lookup=type-member
+38:62-38:66  type  'type' -> traits::remove_cv<const int>::type@35:53 spec=traits::remove_cv_t@38:25
+38:62-38:66  type  'type' -> traits::remove_cv<const int>::type@35:53 key=alias:traits::remove_cv_t@38:25<const int>
+40:42-40:52  base  'false_type' -> traits::false_type@27:7 in=traits::is_int_helper@40:26
+41:19-41:32  spec-target  'is_int_helper' -> traits::is_int_helper@40:26 in=traits::is_int_helper@41:19
+41:40-41:49  base  'true_type' -> traits::true_type@26:7 in=traits::is_int_helper@41:19
+42:66-42:67  type  'T' -> T@42:16 in=traits::is_integral@42:26
+42:54-42:65  template  'remove_cv_t' -> traits::remove_cv_t@38:25 in=traits::is_integral@42:26
+42:40-42:53  nns  'is_int_helper' -> traits::is_int_helper@40:26 in=traits::is_integral@42:26
+42:71-42:75  base  'type' -> (dependent) q=42:40 in=traits::is_integral@42:26 dep-lookup=type-member
+42:71-42:75  base  'type' -> traits::integral_constant<bool, true>::type@24:9 spec=traits::is_integral<const int>@42:26 naming=traits::is_int_helper<int>@41:19
+44:44-44:45  type  'Q' -> Q@44:16 in=traits::match_cv@45:8
+44:35-44:43  nns  'is_const' -> traits::is_const@29:26 in=traits::match_cv@45:8
+44:48-44:53  expr  'value' -> (dependent) q=44:35 in=traits::match_cv@45:8 dep-lookup=type-member
+44:48-44:53  expr  'value' -> traits::integral_constant<bool, true>::value@23:22 spec=traits::match_cv@45:8 naming=traits::is_const<void *const>@30:26
+44:48-44:53  expr  'value' -> traits::integral_constant<bool, true>::value@23:22 key=default:traits::match_cv@45:8<void *const, void *>#2 naming=traits::is_const<void *const>@30:26
+44:74-44:75  type  'Q' -> Q@44:16 in=traits::match_cv@45:8
+44:62-44:73  nns  'is_volatile' -> traits::is_volatile@31:26 in=traits::match_cv@45:8
+44:78-44:83  expr  'value' -> (dependent) q=44:62 in=traits::match_cv@45:8 dep-lookup=type-member
+44:78-44:83  expr  'value' -> traits::integral_constant<bool, false>::value@23:22 spec=traits::match_cv@45:8 naming=traits::is_volatile<void *const>@31:26
+44:78-44:83  expr  'value' -> traits::integral_constant<bool, false>::value@23:22 key=default:traits::match_cv@45:8<void *const, void *, true>#3 naming=traits::is_volatile<void *const>@31:26
+45:32-45:33  type  'U' -> U@44:25 in=traits::match_cv::type@45:25
+46:38-46:39  type  'T' -> T@46:16 in=traits::selector@47:8
+46:26-46:37  nns  'is_integral' -> traits::is_integral@42:26 in=traits::selector@47:8
+46:42-46:47  expr  'value' -> (dependent) q=46:26 in=traits::selector@47:8 dep-lookup=type-member
+46:42-46:47  expr  'value' -> traits::integral_constant<bool, true>::value@23:22 spec=traits::selector@47:8 naming=traits::is_integral<const int>@42:26
+46:42-46:47  expr  'value' -> traits::integral_constant<bool, true>::value@23:22 key=default:traits::selector@47:8<const int>#1 naming=traits::is_integral<const int>@42:26
+47:32-47:33  type  'T' -> T@46:16 in=traits::selector::type@47:25
+50:43-50:44  type  'T' -> T@50:16 in=traits::list@50:38
+50:46-50:47  type  'U' -> U@50:28 in=traits::list@50:38
+50:38-50:42  spec-target  'list' -> traits::list@49:27 in=traits::list@50:38
+50:59-50:60  type  'U' -> U@50:28 in=traits::list@50:38
+50:54-50:58  base  'list' -> traits::list@49:27 in=traits::list@50:38
+51:48-51:49  type  'T' -> T@50:16 in=traits::list::size@51:34
+53:45-53:47  expr  'Sz' -> Sz@53:24 in=traits::pick@53:68
+53:51-53:52  nns  'L' -> L@53:34 in=traits::pick@53:68
+53:54-53:58  expr  'size' -> (dependent) q=53:51 in=traits::pick@53:68 dep-lookup=type-member
+53:54-53:58  expr  'size' -> traits::list<unsigned char, unsigned short, unsigned int>::size@51:34 spec=traits::pick@53:68
+53:54-53:58  expr  'size' -> traits::list<unsigned int>::size@51:34 spec=traits::pick@53:68
+53:54-53:58  expr  'size' -> traits::list<unsigned short, unsigned int>::size@51:34 spec=traits::pick@53:68
+53:54-53:58  expr  'size' -> traits::list<unsigned char, unsigned short, unsigned int>::size@51:34 key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
+53:54-53:58  expr  'size' -> traits::list<unsigned int>::size@51:34 key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2
+53:54-53:58  expr  'size' -> traits::list<unsigned short, unsigned int>::size@51:34 key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2
+53:48-53:50  operator  '<=' -> (dependent) in=traits::pick@53:68 search=operator<=:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+53:48-53:50  operator  '<=' -> (builtin) spec=traits::pick@53:68 how=builtin names=operator<=,operator<=> routes=none
+53:48-53:50  operator  '<=' -> (builtin) key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 how=builtin names=operator<=,operator<=> routes=none
+53:48-53:50  operator  '<=' -> (builtin) key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 how=builtin names=operator<=,operator<=> routes=none
+53:48-53:50  operator  '<=' -> (builtin) key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 how=builtin names=operator<=,operator<=> routes=none
+55:13-55:15  expr  'Sz' -> Sz@54:24 in=traits::pick@55:8
+55:22-55:23  type  'U' -> U@54:34 in=traits::pick@55:8
+55:25-55:27  type  'Us' -> Us@54:46 in=traits::pick@55:8
+55:17-55:21  template  'list' -> traits::list@49:27 in=traits::pick@55:8
+55:8-55:12  spec-target  'pick' -> traits::pick@53:68 in=traits::pick@55:8
+55:54-55:55  type  'U' -> U@54:34 in=traits::pick::type@55:47
+57:13-57:15  expr  'Sz' -> Sz@56:24 in=traits::pick@57:8
+57:22-57:23  type  'U' -> U@56:34 in=traits::pick@57:8
+57:25-57:27  type  'Us' -> Us@56:46 in=traits::pick@57:8
+57:17-57:21  template  'list' -> traits::list@49:27 in=traits::pick@57:8
+57:8-57:12  spec-target  'pick' -> traits::pick@53:68 in=traits::pick@57:8
+57:47-57:49  expr  'Sz' -> Sz@56:24 in=traits::pick@57:8
+57:56-57:58  type  'Us' -> Us@56:46 in=traits::pick@57:8
+57:51-57:55  template  'list' -> traits::list@49:27 in=traits::pick@57:8
+57:42-57:46  base  'pick' -> traits::pick@53:68 in=traits::pick@57:8
+59:23-59:31  nns  'match_cv' -> traits::match_cv@45:8 in=traits::cv_t@59:7
+59:53-59:57  type  'type' -> traits::match_cv<void *const, void *>::type@45:25 q=59:23 in=traits::cv_t@59:7
+60:26-60:34  nns  'selector' -> traits::selector@47:8 in=traits::sel_int@60:7
+60:47-60:51  type  'type' -> traits::selector<const int>::type@47:25 q=60:26 in=traits::sel_int@60:7
+61:35-61:39  template  'list' -> traits::list@49:27 in=traits::picked@61:7
+61:25-61:29  nns  'pick' -> traits::pick@53:68 in=traits::picked@61:7
+61:87-61:91  type  'type' -> traits::pick<4, traits::list<unsigned int>>::type@55:47 q=61:25 in=traits::picked@61:7
+62:25-62:31  type  'picked' -> traits::picked@61:7 in=static_assert@62:1
+66:52-66:53  type  'T' -> T@66:16 in=is_size4@66:34
+67:52-67:53  type  'T' -> T@67:16 in=is_size8@67:34
+68:65-68:66  type  'T' -> T@68:16 in=DtorSat::~DtorSat<T>@68:36
+68:56-68:64  expr  'is_size4' -> is_size4@66:34 in=DtorSat::~DtorSat<T>@68:36
+69:69-69:70  type  'T' -> T@69:16 in=DtorUnsat::~DtorUnsat<T>@69:38
+69:60-69:68  expr  'is_size8' -> is_size8@67:34 in=DtorUnsat::~DtorUnsat<T>@69:38
+70:22-70:29  template  'DtorSat' -> DtorSat@68:26 in=static_assert@70:1
+71:22-71:31  template  'DtorUnsat' -> DtorUnsat@69:26 in=static_assert@71:1
+75:66-75:67  expr  'B' -> B@75:15 in=legacy::constant::value@75:58
+77:42-77:43  type  'T' -> T@77:16 in=legacy::enable_if@77:26
+77:26-77:35  spec-target  'enable_if' -> legacy::enable_if@76:39 in=legacy::enable_if@77:26
+77:60-77:61  type  'T' -> T@77:16 in=legacy::enable_if::type@77:53
+78:73-78:74  expr  'B' -> B@78:15 in=legacy::enable_if_t@78:40
+78:76-78:77  type  'T' -> T@78:24 in=legacy::enable_if_t@78:40
+78:63-78:72  nns  'enable_if' -> legacy::enable_if@76:39 in=legacy::enable_if_t@78:40
+78:80-78:84  type  'type' -> (dependent) q=78:63 in=legacy::enable_if_t@78:40 dep-lookup=type-member
+78:80-78:84  type  'type' -> legacy::enable_if<true>::type@77:53 spec=legacy::enable_if_t@78:40
+78:80-78:84  type  'type' -> legacy::enable_if<true>::type@77:53 key=alias:legacy::enable_if_t@78:40<true, void>
+79:50-79:58  base  'constant' -> legacy::constant@75:25 in=legacy::is_mask@79:40
+80:34-80:35  type  'E' -> E@80:16 in=legacy::is_mask@80:26
+80:57-80:58  nns  'E' -> E@80:16 in=legacy::is_mask@80:26
+80:60-80:64  expr  'last' -> (dependent) q=80:57 in=legacy::is_mask@80:26 dep-lookup=type-member
+80:60-80:64  expr  'last' -> legacy::Flags::last@81:31 key=partial:legacy::is_mask@80:26<legacy::Flags, void>
+80:37-80:48  template  'enable_if_t' -> legacy::enable_if_t@78:40 in=legacy::is_mask@80:26
+80:26-80:33  spec-target  'is_mask' -> legacy::is_mask@79:40 in=legacy::is_mask@80:26
+80:76-80:84  base  'constant' -> legacy::constant@75:25 in=legacy::is_mask@80:26
+82:47-82:48  type  'E' -> E@82:16 in=legacy::BitWidth@83:20
+82:39-82:46  nns  'is_mask' -> legacy::is_mask@79:40 in=legacy::BitWidth@83:20
+82:51-82:56  expr  'value' -> (dependent) q=82:39 in=legacy::BitWidth@83:20 dep-lookup=type-member
+82:51-82:56  expr  'value' -> legacy::constant<true>::value@75:58 spec=legacy::BitWidth@83:20 naming=legacy::is_mask<legacy::Flags>@80:26
+82:51-82:56  expr  'value' -> legacy::constant<true>::value@75:58 key=default:legacy::BitWidth@83:20<legacy::Flags>#1 naming=legacy::is_mask<legacy::Flags>@80:26
+82:27-82:38  template  'enable_if_t' -> legacy::enable_if_t@78:40 in=legacy::BitWidth@83:20
+83:53-83:54  nns  'E' -> E@82:16 in=legacy::BitWidth@83:20
+83:56-83:60  expr  'last' -> (dependent) q=83:53 in=legacy::BitWidth@83:20 dep-lookup=type-member
+83:56-83:60  expr  'last' -> legacy::Flags::last@81:31 spec=legacy::BitWidth<legacy::Flags>@83:20
+84:24-84:29  type  'Flags' -> legacy::Flags@81:12 in=static_assert@84:1
+84:15-84:23  expr  'BitWidth' -> legacy::BitWidth@83:20 found=legacy::BitWidth@83:20 in=static_assert@84:1
+88:19-88:20  type  'T' -> T@88:16 in=CondOp@88:31
+88:69-88:70  expr  'V' -> V@88:21 in=CondOp::value@88:61
+89:32-89:33  type  'T' -> T@89:16 in=UseCond@89:53
+89:25-89:31  nns  'CondOp' -> CondOp@88:31 in=UseCond@89:53
+89:39-89:44  expr  'value' -> (dependent) q=89:25 in=UseCond@89:53 dep-lookup=type-member
+89:39-89:44  expr  'value' -> CondOp<int, 3>::value@88:61 spec=UseCond@89:53
+89:39-89:44  expr  'value' -> CondOp<int, 3>::value@88:61 key=default:UseCond@89:53<int>#1
+90:15-90:22  nns  'UseCond' -> UseCond@89:53 in=static_assert@90:1
+90:29-90:30  expr  'v' -> UseCond<int>::v@89:84 q=90:15 in=static_assert@90:1
+96:16-96:31  type  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::less@96:32 shared=std::strong_ordering::equal@96:38,std::strong_ordering::greater@96:45 how=injected
+97:36-97:51  type  'strong_ordering' -> std::strong_ordering@94:8 in=a@97:52 how=injected
+97:69-97:70  expr  'a' -> a@97:52 in=std::operator==@97:25
+97:71-97:72  member  'v' -> std::strong_ordering::v@95:15 in=std::operator==@97:25
+99:18-99:33  type  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::less@99:51
+99:34-99:49  nns  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::less@99:51
+99:51-99:55  redecl  'less' -> std::strong_ordering::less@96:32 q=99:34 in=std::strong_ordering::less@99:51
+100:18-100:33  type  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::equal@100:51
+100:34-100:49  nns  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::equal@100:51
+100:51-100:56  redecl  'equal' -> std::strong_ordering::equal@96:38 q=100:34 in=std::strong_ordering::equal@100:51
+101:18-101:33  type  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::greater@101:51
+101:34-101:49  nns  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::greater@101:51
+101:51-101:58  redecl  'greater' -> std::strong_ordering::greater@96:45 q=101:34 in=std::strong_ordering::greater@101:51
+112:45-112:46  type  'T' -> T@112:16 in=soundness::HasBar@112:27
+112:52-112:55  expr  'bar' -> (dependent) in=soundness::HasBar@112:27 def=0+adl
+112:52-112:55  expr  'bar' -> (unresolved) key=sat:soundness::HasBar@112:27<soundness::N::X> unsatisfied
+112:56-112:57  expr  't' -> t@112:47 in=soundness::HasBar@112:27
+113:46-113:47  type  'T' -> T@113:16 in=soundness::Box::a@113:37
+113:39-113:45  concept  'HasBar' -> soundness::HasBar@112:27 in=soundness::Box::a@113:37
+114:76-114:77  type  'T' -> T@114:16 in=soundness::SizeOf::value@114:61
+115:48-115:49  type  'T' -> T@115:16 in=soundness::BoxFour@115:27
+115:44-115:47  template  'Box' -> soundness::Box@113:26 in=soundness::BoxFour@115:27
+115:37-115:43  nns  'SizeOf' -> soundness::SizeOf@114:26 in=soundness::BoxFour@115:27
+115:53-115:58  expr  'value' -> (dependent) q=115:37 in=soundness::BoxFour@115:27 dep-lookup=type-member
+115:53-115:58  expr  'value' -> soundness::SizeOf<soundness::Box<soundness::N::X>>::value@114:61 spec=soundness::BoxFour@115:27
+115:53-115:58  expr  'value' -> soundness::SizeOf<soundness::Box<soundness::N::X>>::value@114:61 key=sat:soundness::BoxFour@115:27<soundness::N::X> unsatisfied
+115:59-115:61  operator  '==' -> (dependent) in=soundness::BoxFour@115:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+115:59-115:61  operator  '==' -> (builtin) spec=soundness::BoxFour@115:27 how=builtin routes=none
+115:59-115:61  operator  '==' -> (builtin) key=sat:soundness::BoxFour@115:27<soundness::N::X> how=builtin routes=none unsatisfied
+116:65-116:66  type  'T' -> T@116:16 in=soundness::DtorBox::~DtorBox<T>@116:36
+116:56-116:64  expr  'is_size4' -> is_size4@66:34 in=soundness::DtorBox::~DtorBox<T>@116:36
+118:64-118:66  type  'No' -> No@118:33 in=soundness::Cond::type@118:57
+119:49-119:52  type  'Yes' -> Yes@119:16 in=soundness::Cond@119:38
+119:54-119:56  type  'No' -> No@119:27 in=soundness::Cond@119:38
+119:38-119:42  spec-target  'Cond' -> soundness::Cond@118:44 in=soundness::Cond@119:38
+119:73-119:76  type  'Yes' -> Yes@119:16 in=soundness::Cond::type@119:66
+122:50-122:51  type  'T' -> T@122:16 in=soundness::BaseTrait@122:26
+122:43-122:49  concept  'HasBar' -> soundness::HasBar@112:27 in=soundness::BaseTrait@122:26
+122:54-122:57  type  'Yes' -> soundness::Yes@120:8 in=soundness::BaseTrait@122:26
+122:59-122:61  type  'No' -> soundness::No@121:8 in=soundness::BaseTrait@122:26
+122:38-122:42  nns  'Cond' -> soundness::Cond@118:44 in=soundness::BaseTrait@122:26
+122:64-122:68  base  'type' -> (dependent) q=122:38 in=soundness::BaseTrait@122:26 dep-lookup=type-member
+122:64-122:68  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 spec=soundness::BaseTrait<soundness::N::X>@122:26
+123:36-123:37  base  'T' -> T@123:16 in=soundness::Wrapper@123:26
+124:58-124:59  type  'T' -> T@124:16 in=soundness::ViaWrapper@124:27
+124:48-124:57  template  'BaseTrait' -> soundness::BaseTrait@122:26 in=soundness::ViaWrapper@124:27
+124:40-124:47  nns  'Wrapper' -> soundness::Wrapper@123:26 in=soundness::ViaWrapper@124:27
+124:63-124:68  expr  'value' -> (dependent) q=124:40 in=soundness::ViaWrapper@124:27 dep-lookup=type-member
+124:63-124:68  expr  'value' -> soundness::No::value@121:35 spec=soundness::ViaWrapper@124:27 naming=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26
+124:63-124:68  expr  'value' -> soundness::No::value@121:35 key=sat:soundness::ViaWrapper@124:27<soundness::N::X> naming=soundness::Wrapper<soundness::BaseTrait<soundness::N::X>>@123:26 unsatisfied
+125:51-125:52  type  'T' -> T@125:16 in=soundness::SiblingImpure@125:26
+125:42-125:50  base  'PureBase' -> PureBase@10:26 in=soundness::SiblingImpure@125:26
+125:67-125:68  type  'T' -> T@125:16 in=soundness::SiblingImpure@125:26
+125:60-125:66  concept  'HasBar' -> soundness::HasBar@112:27 in=soundness::SiblingImpure@125:26
+125:71-125:74  type  'Yes' -> soundness::Yes@120:8 in=soundness::SiblingImpure@125:26
+125:76-125:78  type  'No' -> soundness::No@121:8 in=soundness::SiblingImpure@125:26
+125:55-125:59  nns  'Cond' -> soundness::Cond@118:44 in=soundness::SiblingImpure@125:26
+125:81-125:85  base  'type' -> (dependent) q=125:55 in=soundness::SiblingImpure@125:26 dep-lookup=type-member
+125:81-125:85  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 spec=soundness::SiblingImpure<soundness::N::X>@125:26
+127:39-127:40  type  'T' -> T@127:16 in=soundness::MatchSibling@127:26
+127:65-127:66  type  'T' -> T@127:16 in=soundness::MatchSibling@127:26
+127:51-127:64  nns  'SiblingImpure' -> soundness::SiblingImpure@125:26 in=soundness::MatchSibling@127:26
+127:69-127:70  type  'X' -> (dependent) q=127:51 in=soundness::MatchSibling@127:26 dep-lookup=type-member
+127:69-127:70  type  'X' -> PureBase<soundness::N::X>::X@10:43 key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> naming=soundness::SiblingImpure<soundness::N::X>@125:26
+127:26-127:38  spec-target  'MatchSibling' -> soundness::MatchSibling@126:40 in=soundness::MatchSibling@127:26
+133:19-133:20  type  'T' -> T@133:16 in=soundness::OrV@133:31
+133:66-133:67  expr  'V' -> V@133:21 in=soundness::OrV::value@133:58
+133:70-133:71  expr  'V' -> V@133:21 in=soundness::OrV::value@133:58
+133:68-133:69  operator  '|' -> (dependent) in=soundness::OrV::value@133:58 search=operator|:unqualified+per-instantiation(member,adl) def=0+adl
+133:68-133:69  operator  '|' -> (builtin) spec=soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator|:unqualified+adl()
+134:29-134:30  type  'T' -> T@134:16 in=soundness::UseOr@134:53
+134:32-134:33  nns  'T' -> T@134:16 in=soundness::UseOr@134:53
+134:35-134:36  expr  'a' -> (dependent) q=134:32 in=soundness::UseOr@134:53 dep-lookup=type-member
+134:35-134:36  expr  'a' -> soundness::N::a@107:10 spec=soundness::UseOr@134:53
+134:35-134:36  expr  'a' -> soundness::N::a@107:10 key=default:soundness::UseOr@134:53<soundness::N::E>#1
+134:25-134:28  nns  'OrV' -> soundness::OrV@133:31 in=soundness::UseOr@134:53
+134:39-134:44  expr  'value' -> (dependent) q=134:25 in=soundness::UseOr@134:53 dep-lookup=type-member
+134:39-134:44  expr  'value' -> soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 spec=soundness::UseOr@134:53
+134:39-134:44  expr  'value' -> soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 key=default:soundness::UseOr@134:53<soundness::N::E>#1
+135:19-135:20  type  'T' -> T@135:16 in=soundness::NegV@135:31
+135:68-135:69  expr  'V' -> V@135:21 in=soundness::NegV::value@135:59
+135:67-135:68  operator  '-' -> (dependent) in=soundness::NegV::value@135:59 search=operator-:unqualified+per-instantiation(member,adl) def=0+adl
+135:67-135:68  operator  '-' -> (builtin) spec=soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator-:unqualified+adl()
+136:30-136:31  type  'T' -> T@136:16 in=soundness::UseNeg@136:54
+136:33-136:34  nns  'T' -> T@136:16 in=soundness::UseNeg@136:54
+136:36-136:37  expr  'a' -> (dependent) q=136:33 in=soundness::UseNeg@136:54 dep-lookup=type-member
+136:36-136:37  expr  'a' -> soundness::N::a@107:10 spec=soundness::UseNeg@136:54
+136:36-136:37  expr  'a' -> soundness::N::a@107:10 key=default:soundness::UseNeg@136:54<soundness::N::E>#1
+136:25-136:29  nns  'NegV' -> soundness::NegV@135:31 in=soundness::UseNeg@136:54
+136:40-136:45  expr  'value' -> (dependent) q=136:25 in=soundness::UseNeg@136:54 dep-lookup=type-member
+136:40-136:45  expr  'value' -> soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 spec=soundness::UseNeg@136:54
+136:40-136:45  expr  'value' -> soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 key=default:soundness::UseNeg@136:54<soundness::N::E>#1
+137:19-137:20  type  'T' -> T@137:16 in=soundness::EqV@137:31
+137:67-137:68  expr  'V' -> V@137:21 in=soundness::EqV::value@137:59
+137:72-137:73  expr  'V' -> V@137:21 in=soundness::EqV::value@137:59
+137:69-137:71  operator  '==' -> (dependent) in=soundness::EqV::value@137:59 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+137:69-137:71  operator  '==' -> (builtin) spec=soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator==:unqualified+adl()
+138:30-138:31  type  'T' -> T@138:16 in=soundness::UseEq@138:54
+138:33-138:34  nns  'T' -> T@138:16 in=soundness::UseEq@138:54
+138:36-138:37  expr  'a' -> (dependent) q=138:33 in=soundness::UseEq@138:54 dep-lookup=type-member
+138:36-138:37  expr  'a' -> soundness::N::a@107:10 spec=soundness::UseEq@138:54
+138:36-138:37  expr  'a' -> soundness::N::a@107:10 key=default:soundness::UseEq@138:54<soundness::N::E>#1
+138:26-138:29  nns  'EqV' -> soundness::EqV@137:31 in=soundness::UseEq@138:54
+138:40-138:45  expr  'value' -> (dependent) q=138:26 in=soundness::UseEq@138:54 dep-lookup=type-member
+138:40-138:45  expr  'value' -> soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 spec=soundness::UseEq@138:54
+138:40-138:45  expr  'value' -> soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 key=default:soundness::UseEq@138:54<soundness::N::E>#1
+139:19-139:20  type  'T' -> T@139:16 in=soundness::CmpV@139:31
+139:69-139:70  expr  'V' -> V@139:21 in=soundness::CmpV::value@139:60
+139:75-139:76  expr  'V' -> V@139:21 in=soundness::CmpV::value@139:60
+139:71-139:74  operator  '<=>' -> (dependent) in=soundness::CmpV::value@139:60 search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+139:71-139:74  operator  '<=>' -> (builtin) spec=soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator<=>:unqualified+adl()
+139:78-139:80  operator  '==' -> (dependent) in=soundness::CmpV::value@139:60 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+139:78-139:80  operator  '==' -> std::operator==@97:25 spec=soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 how=adl adl-ns=std@93:11 adl-cls=std::strong_ordering@94:8 adl-bring=std@93:11<-std::strong_ordering@94:8 routes=adl-friend(std::strong_ordering@94:8->std::operator==@97:25) search=operator==:member+unqualified+adl(std::operator==@97:25) ne-search=std@93:11:()
+140:31-140:32  type  'T' -> T@140:16 in=soundness::UseCmp@140:55
+140:34-140:35  nns  'T' -> T@140:16 in=soundness::UseCmp@140:55
+140:37-140:38  expr  'a' -> (dependent) q=140:34 in=soundness::UseCmp@140:55 dep-lookup=type-member
+140:37-140:38  expr  'a' -> soundness::N::a@107:10 spec=soundness::UseCmp@140:55
+140:37-140:38  expr  'a' -> soundness::N::a@107:10 key=default:soundness::UseCmp@140:55<soundness::N::E>#1
+140:26-140:30  nns  'CmpV' -> soundness::CmpV@139:31 in=soundness::UseCmp@140:55
+140:41-140:46  expr  'value' -> (dependent) q=140:26 in=soundness::UseCmp@140:55 dep-lookup=type-member
+140:41-140:46  expr  'value' -> soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 spec=soundness::UseCmp@140:55
+140:41-140:46  expr  'value' -> soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 key=default:soundness::UseCmp@140:55<soundness::N::E>#1
+141:19-141:20  type  'T' -> T@141:16 in=soundness::orv@141:38
+141:44-141:45  expr  'V' -> V@141:21 in=soundness::orv@141:38
+141:48-141:49  expr  'V' -> V@141:21 in=soundness::orv@141:38
+141:46-141:47  operator  '|' -> (dependent) in=soundness::orv@141:38 search=operator|:unqualified+per-instantiation(member,adl) def=0+adl
+141:46-141:47  operator  '|' -> (builtin) spec=soundness::orv<soundness::N::E, soundness::N::a>@141:38 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator|:unqualified+adl()
+142:55-142:56  type  'T' -> T@142:16 in=soundness::DtOr::~DtOr<T>@142:33
+142:58-142:59  nns  'T' -> T@142:16 in=soundness::DtOr::~DtOr<T>@142:33
+142:61-142:62  expr  'a' -> (dependent) q=142:58 in=soundness::DtOr::~DtOr<T>@142:33 dep-lookup=type-member
+142:61-142:62  expr  'a' -> soundness::N::a@107:10 spec=soundness::DtOr<soundness::N::E>::~DtOr@142:33
+142:61-142:62  expr  'a' -> soundness::N::a@107:10 key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E>
+142:51-142:54  expr  'orv' -> soundness::orv@141:38 in=soundness::DtOr::~DtOr<T>@142:33
+142:64-142:66  operator  '==' -> (dependent) in=soundness::DtOr::~DtOr<T>@142:33 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+142:64-142:66  operator  '==' -> (builtin) spec=soundness::DtOr<soundness::N::E>::~DtOr@142:33 how=builtin routes=none
+142:64-142:66  operator  '==' -> (builtin) key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> how=builtin routes=none
+143:19-143:20  type  'T' -> T@143:16 in=soundness::negv@143:38
+143:46-143:47  expr  'V' -> V@143:21 in=soundness::negv@143:38
+143:45-143:46  operator  '-' -> (dependent) in=soundness::negv@143:38 search=operator-:unqualified+per-instantiation(member,adl) def=0+adl
+143:45-143:46  operator  '-' -> (builtin) spec=soundness::negv<soundness::N::E, soundness::N::a>@143:38 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator-:unqualified+adl()
+144:58-144:59  type  'T' -> T@144:16 in=soundness::DtNeg::~DtNeg<T>@144:34
+144:61-144:62  nns  'T' -> T@144:16 in=soundness::DtNeg::~DtNeg<T>@144:34
+144:64-144:65  expr  'a' -> (dependent) q=144:61 in=soundness::DtNeg::~DtNeg<T>@144:34 dep-lookup=type-member
+144:64-144:65  expr  'a' -> soundness::N::a@107:10 spec=soundness::DtNeg<soundness::N::E>::~DtNeg@144:34
+144:64-144:65  expr  'a' -> soundness::N::a@107:10 key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E>
+144:53-144:57  expr  'negv' -> soundness::negv@143:38 in=soundness::DtNeg::~DtNeg<T>@144:34
+144:67-144:69  operator  '==' -> (dependent) in=soundness::DtNeg::~DtNeg<T>@144:34 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+144:67-144:69  operator  '==' -> (builtin) spec=soundness::DtNeg<soundness::N::E>::~DtNeg@144:34 how=builtin routes=none
+144:67-144:69  operator  '==' -> (builtin) key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> how=builtin routes=none
+145:19-145:20  type  'T' -> T@145:16 in=soundness::eqv@145:39
+145:45-145:46  expr  'V' -> V@145:21 in=soundness::eqv@145:39
+145:50-145:51  expr  'V' -> V@145:21 in=soundness::eqv@145:39
+145:47-145:49  operator  '==' -> (dependent) in=soundness::eqv@145:39 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+145:47-145:49  operator  '==' -> (builtin) spec=soundness::eqv<soundness::N::E, soundness::N::a>@145:39 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator==:unqualified+adl()
+146:55-146:56  type  'T' -> T@146:16 in=soundness::DtEq::~DtEq<T>@146:33
+146:58-146:59  nns  'T' -> T@146:16 in=soundness::DtEq::~DtEq<T>@146:33
+146:61-146:62  expr  'a' -> (dependent) q=146:58 in=soundness::DtEq::~DtEq<T>@146:33 dep-lookup=type-member
+146:61-146:62  expr  'a' -> soundness::N::a@107:10 spec=soundness::DtEq<soundness::N::E>::~DtEq@146:33
+146:61-146:62  expr  'a' -> soundness::N::a@107:10 key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E>
+146:51-146:54  expr  'eqv' -> soundness::eqv@145:39 in=soundness::DtEq::~DtEq<T>@146:33
+147:19-147:20  type  'T' -> T@147:16 in=soundness::cmpv@147:39
+147:47-147:48  expr  'V' -> V@147:21 in=soundness::cmpv@147:39
+147:53-147:54  expr  'V' -> V@147:21 in=soundness::cmpv@147:39
+147:49-147:52  operator  '<=>' -> (dependent) in=soundness::cmpv@147:39 search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+147:49-147:52  operator  '<=>' -> (builtin) spec=soundness::cmpv<soundness::N::E, soundness::N::a>@147:39 how=builtin adl-ns=soundness::N@105:11 adl-enum=soundness::N::E@107:6 adl-bring=soundness::N@105:11<-soundness::N::E@107:6 routes=none search=operator<=>:unqualified+adl()
+147:56-147:58  operator  '==' -> (dependent) in=soundness::cmpv@147:39 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+147:56-147:58  operator  '==' -> std::operator==@97:25 spec=soundness::cmpv<soundness::N::E, soundness::N::a>@147:39 how=adl adl-ns=std@93:11 adl-cls=std::strong_ordering@94:8 adl-bring=std@93:11<-std::strong_ordering@94:8 routes=adl-friend(std::strong_ordering@94:8->std::operator==@97:25) search=operator==:member+unqualified+adl(std::operator==@97:25) ne-search=std@93:11:()
+148:58-148:59  type  'T' -> T@148:16 in=soundness::DtCmp::~DtCmp<T>@148:34
+148:61-148:62  nns  'T' -> T@148:16 in=soundness::DtCmp::~DtCmp<T>@148:34
+148:64-148:65  expr  'a' -> (dependent) q=148:61 in=soundness::DtCmp::~DtCmp<T>@148:34 dep-lookup=type-member
+148:64-148:65  expr  'a' -> soundness::N::a@107:10 spec=soundness::DtCmp<soundness::N::E>::~DtCmp@148:34
+148:64-148:65  expr  'a' -> soundness::N::a@107:10 key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E>
+148:53-148:57  expr  'cmpv' -> soundness::cmpv@147:39 in=soundness::DtCmp::~DtCmp<T>@148:34
+149:32-149:33  type  'T' -> T@149:16 in=soundness::UseCondEnum@149:56
+149:35-149:36  nns  'T' -> T@149:16 in=soundness::UseCondEnum@149:56
+149:38-149:39  expr  'a' -> (dependent) q=149:35 in=soundness::UseCondEnum@149:56 dep-lookup=type-member
+149:38-149:39  expr  'a' -> soundness::N::a@107:10 spec=soundness::UseCondEnum@149:56
+149:38-149:39  expr  'a' -> soundness::N::a@107:10 key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1
+149:25-149:31  nns  'CondOp' -> CondOp@88:31 in=soundness::UseCondEnum@149:56
+149:42-149:47  expr  'value' -> (dependent) q=149:25 in=soundness::UseCondEnum@149:56 dep-lookup=type-member
+149:42-149:47  expr  'value' -> CondOp<soundness::N::E, soundness::N::a>::value@88:61 spec=soundness::UseCondEnum@149:56
+149:42-149:47  expr  'value' -> CondOp<soundness::N::E, soundness::N::a>::value@88:61 key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1
+150:19-150:20  type  'T' -> T@150:16 in=soundness::CondConv@150:31
+150:71-150:72  expr  'V' -> V@150:21 in=soundness::CondConv::value@150:63
+150:75-150:76  nns  'N' -> soundness::N@105:11 in=soundness::CondConv::value@150:63 routes=ord(soundness@104:11->soundness::N@105:11)
+150:78-150:85  type  'ConvInt' -> soundness::N::ConvInt@108:8 q=150:75 in=soundness::CondConv::value@150:63 routes=qual(soundness::N@105:11->soundness::N::ConvInt@108:8)
+151:34-151:35  type  'T' -> T@151:16 in=soundness::UseCondConv@151:55
+151:25-151:33  nns  'CondConv' -> soundness::CondConv@150:31 in=soundness::UseCondConv@151:55
+151:41-151:46  expr  'value' -> (dependent) q=151:25 in=soundness::UseCondConv@151:55 dep-lookup=type-member
+151:41-151:46  expr  'value' -> soundness::CondConv<int, 1>::value@150:63 spec=soundness::UseCondConv@151:55
+151:41-151:46  expr  'value' -> soundness::CondConv<int, 1>::value@150:63 key=default:soundness::UseCondConv@151:55<int>#1
+153:24-153:25  nns  'N' -> soundness::N@105:11 in=static_assert@153:1 routes=ord(soundness@104:11->soundness::N@105:11)
+153:27-153:28  type  'X' -> soundness::N::X@106:8 q=153:24 in=static_assert@153:1 routes=qual(soundness::N@105:11->soundness::N::X@106:8)
+153:16-153:23  concept  'BoxFour' -> soundness::BoxFour@115:27 in=static_assert@153:1
+154:27-154:28  nns  'N' -> soundness::N@105:11 in=static_assert@154:1 routes=ord(soundness@104:11->soundness::N@105:11)
+154:30-154:31  type  'X' -> soundness::N::X@106:8 q=154:27 in=static_assert@154:1 routes=qual(soundness::N@105:11->soundness::N::X@106:8)
+154:16-154:26  concept  'ViaWrapper' -> soundness::ViaWrapper@124:27 in=static_assert@154:1
+155:28-155:29  nns  'N' -> soundness::N@105:11 in=static_assert@155:1 routes=ord(soundness@104:11->soundness::N@105:11)
+155:31-155:32  type  'X' -> soundness::N::X@106:8 q=155:28 in=static_assert@155:1 routes=qual(soundness::N@105:11->soundness::N::X@106:8)
+155:15-155:27  nns  'MatchSibling' -> soundness::MatchSibling@126:40 in=static_assert@155:1
+155:35-155:36  expr  'v' -> soundness::MatchSibling<soundness::N::X>::v@128:24 q=155:15 in=static_assert@155:1
+156:34-156:35  nns  'N' -> soundness::N@105:11 in=static_assert@156:1 routes=ord(soundness@104:11->soundness::N@105:11)
+156:37-156:38  type  'X' -> soundness::N::X@106:8 q=156:34 in=static_assert@156:1 routes=qual(soundness::N@105:11->soundness::N::X@106:8)
+156:30-156:33  template  'Box' -> soundness::Box@113:26 in=static_assert@156:1
+156:22-156:29  template  'DtorBox' -> soundness::DtorBox@116:26 in=static_assert@156:1
+157:21-157:22  nns  'N' -> soundness::N@105:11 in=static_assert@157:1 routes=ord(soundness@104:11->soundness::N@105:11)
+157:24-157:25  type  'E' -> soundness::N::E@107:6 q=157:21 in=static_assert@157:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+157:15-157:20  nns  'UseOr' -> soundness::UseOr@134:53 in=static_assert@157:1
+157:28-157:29  expr  'v' -> soundness::UseOr<soundness::N::E>::v@134:82 q=157:15 in=static_assert@157:1
+158:22-158:23  nns  'N' -> soundness::N@105:11 in=static_assert@158:1 routes=ord(soundness@104:11->soundness::N@105:11)
+158:25-158:26  type  'E' -> soundness::N::E@107:6 q=158:22 in=static_assert@158:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+158:15-158:21  nns  'UseNeg' -> soundness::UseNeg@136:54 in=static_assert@158:1
+158:29-158:30  expr  'v' -> soundness::UseNeg<soundness::N::E>::v@136:84 q=158:15 in=static_assert@158:1
+159:21-159:22  nns  'N' -> soundness::N@105:11 in=static_assert@159:1 routes=ord(soundness@104:11->soundness::N@105:11)
+159:24-159:25  type  'E' -> soundness::N::E@107:6 q=159:21 in=static_assert@159:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+159:15-159:20  nns  'UseEq' -> soundness::UseEq@138:54 in=static_assert@159:1
+159:28-159:29  expr  'v' -> soundness::UseEq<soundness::N::E>::v@138:83 q=159:15 in=static_assert@159:1
+160:22-160:23  nns  'N' -> soundness::N@105:11 in=static_assert@160:1 routes=ord(soundness@104:11->soundness::N@105:11)
+160:25-160:26  type  'E' -> soundness::N::E@107:6 q=160:22 in=static_assert@160:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+160:15-160:21  nns  'UseCmp' -> soundness::UseCmp@140:55 in=static_assert@160:1
+160:29-160:30  expr  'v' -> soundness::UseCmp<soundness::N::E>::v@140:85 q=160:15 in=static_assert@160:1
+161:27-161:28  nns  'N' -> soundness::N@105:11 in=static_assert@161:1 routes=ord(soundness@104:11->soundness::N@105:11)
+161:30-161:31  type  'E' -> soundness::N::E@107:6 q=161:27 in=static_assert@161:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+161:22-161:26  template  'DtOr' -> soundness::DtOr@142:26 in=static_assert@161:1
+162:28-162:29  nns  'N' -> soundness::N@105:11 in=static_assert@162:1 routes=ord(soundness@104:11->soundness::N@105:11)
+162:31-162:32  type  'E' -> soundness::N::E@107:6 q=162:28 in=static_assert@162:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+162:22-162:27  template  'DtNeg' -> soundness::DtNeg@144:26 in=static_assert@162:1
+163:27-163:28  nns  'N' -> soundness::N@105:11 in=static_assert@163:1 routes=ord(soundness@104:11->soundness::N@105:11)
+163:30-163:31  type  'E' -> soundness::N::E@107:6 q=163:27 in=static_assert@163:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+163:22-163:26  template  'DtEq' -> soundness::DtEq@146:26 in=static_assert@163:1
+164:28-164:29  nns  'N' -> soundness::N@105:11 in=static_assert@164:1 routes=ord(soundness@104:11->soundness::N@105:11)
+164:31-164:32  type  'E' -> soundness::N::E@107:6 q=164:28 in=static_assert@164:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+164:22-164:27  template  'DtCmp' -> soundness::DtCmp@148:26 in=static_assert@164:1
+165:27-165:28  nns  'N' -> soundness::N@105:11 in=static_assert@165:1 routes=ord(soundness@104:11->soundness::N@105:11)
+165:30-165:31  type  'E' -> soundness::N::E@107:6 q=165:27 in=static_assert@165:1 routes=qual(soundness::N@105:11->soundness::N::E@107:6)
+165:15-165:26  nns  'UseCondEnum' -> soundness::UseCondEnum@149:56 in=static_assert@165:1
+165:34-165:35  expr  'v' -> soundness::UseCondEnum<soundness::N::E>::v@149:91 q=165:15 in=static_assert@165:1
+166:15-166:26  nns  'UseCondConv' -> soundness::UseCondConv@151:55 in=static_assert@166:1
+166:33-166:34  expr  'v' -> soundness::UseCondConv<int>::v@151:90 q=166:15 in=static_assert@166:1
+keys  key=alias:legacy::enable_if_t@78:40<true, void> rows=1 unaccounted=0
+keys  key=alias:legacy::enable_if_t@78:40<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:traits::remove_cv_t@38:25<const int> rows=1 unaccounted=0
+keys  key=alias:traits::remove_cv_t@38:25<const int> root[0]=typename remove_cv<const int>::type
+keys  key=default:UseCond@89:53<int>#1 rows=1 unaccounted=0
+keys  key=default:UseCond@89:53<int>#1 root[0]=1
+keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 rows=1 unaccounted=0
+keys  key=default:legacy::BitWidth@83:20<legacy::Flags>#1 root[0]=legacy::enable_if_t<is_mask<legacy::Flags>::value>
+keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 rows=2 unaccounted=1
+keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 root[0]=true
+keys  key=default:soundness::UseCmp@140:55<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondConv@151:55<int>#1 rows=1 unaccounted=1
+keys  key=default:soundness::UseCondConv@151:55<int>#1 root[0]=1
+keys  key=default:soundness::UseCondConv@151:55<int>#1 unaccounted-misses=1
+keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 rows=2 unaccounted=1
+keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 root[0]=1
+keys  key=default:soundness::UseCondEnum@149:56<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 rows=2 unaccounted=1
+keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 root[0]=true
+keys  key=default:soundness::UseEq@138:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 rows=2 unaccounted=1
+keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 root[0]=-1
+keys  key=default:soundness::UseNeg@136:54<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 rows=2 unaccounted=1
+keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 root[0]=1
+keys  key=default:soundness::UseOr@134:53<soundness::N::E>#1 unaccounted-misses=1
+keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 rows=1 unaccounted=0
+keys  key=default:traits::match_cv@45:8<void *const, void *, true>#3 root[0]=false
+keys  key=default:traits::match_cv@45:8<void *const, void *>#2 rows=1 unaccounted=0
+keys  key=default:traits::match_cv@45:8<void *const, void *>#2 root[0]=true
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 rows=2 unaccounted=0
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 root[0]=false
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 rows=2 unaccounted=0
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 root[0]=true
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 rows=2 unaccounted=0
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 root[0]=false
+keys  key=default:traits::selector@47:8<const int>#1 rows=1 unaccounted=0
+keys  key=default:traits::selector@47:8<const int>#1 root[0]=true
+keys  key=partial:MatchPureBase@15:26<int, void> rows=1 unaccounted=0
+keys  key=partial:MatchPureBase@15:26<int, void> root[0]=int
+keys  key=partial:MatchPureBase@15:26<int, void> root[1]=typename PureDerived<int>::X
+keys  key=partial:legacy::enable_if@77:26<true, void> rows=0 unaccounted=0
+keys  key=partial:legacy::enable_if@77:26<true, void> root[0]=true
+keys  key=partial:legacy::enable_if@77:26<true, void> root[1]=void
+keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> rows=1 unaccounted=0
+keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[0]=legacy::Flags
+keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[1]=legacy::enable_if_t<(sizeof (Flags::last) >= 0)>
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> rows=1 unaccounted=1
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[0]=soundness::N::X
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[1]=typename SiblingImpure<soundness::N::X>::X
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> unaccounted-misses=1
+keys  key=partial:traits::is_const@30:26<void *const> rows=0 unaccounted=0
+keys  key=partial:traits::is_const@30:26<void *const> root[0]=void *const
+keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> rows=0 unaccounted=0
+keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> root[0]=unsigned char
+keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> root[1]=unsigned short, unsigned int
+keys  key=partial:traits::list@50:38<pack<unsigned int>...> rows=0 unaccounted=0
+keys  key=partial:traits::list@50:38<pack<unsigned int>...> root[0]=unsigned int
+keys  key=partial:traits::list@50:38<pack<unsigned int>...> root[1]=<empty>
+keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> rows=0 unaccounted=0
+keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root[0]=unsigned short
+keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root[1]=unsigned int
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> rows=0 unaccounted=0
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[0]=4
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[1]=traits::list<unsigned int>
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[2]=true
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[3]=-
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[0]=4
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[1]=traits::list<unsigned char, unsigned short, unsigned int>
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[2]=false
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[3]=-
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[0]=4
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[1]=traits::list<unsigned short, unsigned int>
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[2]=false
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[3]=-
+keys  key=partial:traits::remove_cv@35:26<const int> rows=0 unaccounted=0
+keys  key=partial:traits::remove_cv@35:26<const int> root[0]=const int
+keys  key=sat:DtorSat<int>::~DtorSat@68:36<int> rows=0 unaccounted=0
+keys  key=sat:DtorSat<int>::~DtorSat@68:36<int> root[0]=is_size4
+keys  key=sat:DtorUnsat<int>::~DtorUnsat@69:38<int> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:DtorUnsat<int>::~DtorUnsat@69:38<int> root[0]=is_size8
+keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> root[0]=SizeOf<Box<X>>::value == 4
+keys  key=sat:soundness::BoxFour@115:27<soundness::N::X> unaccounted-misses=1
+keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> rows=1 unaccounted=1
+keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> root[0]=cmpv
+keys  key=sat:soundness::DtCmp<soundness::N::E>::~DtCmp@148:34<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> rows=1 unaccounted=1
+keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> root[0]=eqv
+keys  key=sat:soundness::DtEq<soundness::N::E>::~DtEq@146:33<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> rows=2 unaccounted=1
+keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> root[0]=negv<soundness::N::E, E::a> == -1
+keys  key=sat:soundness::DtNeg<soundness::N::E>::~DtNeg@144:34<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> rows=2 unaccounted=1
+keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> root[0]=orv<soundness::N::E, E::a> == 1
+keys  key=sat:soundness::DtOr<soundness::N::E>::~DtOr@142:33<soundness::N::E> unaccounted-misses=1
+keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> root[0]=is_size4
+keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> unaccounted-misses=1
+keys  key=sat:soundness::HasBar@112:27<soundness::N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:soundness::HasBar@112:27<soundness::N::X> root[0]=requires (soundness::N::X t) { }
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> root[0]=Wrapper<BaseTrait<soundness::N::X>>::value
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> unaccounted-misses=1
+token-less  66:58  builtin-conversion -> (builtin) in=is_size4@66:34 how=builtin
+token-less  67:58  builtin-conversion -> (builtin) in=is_size8@67:34 how=builtin
+token-less  70:39  builtin-conversion -> (builtin) in=static_assert@70:1 how=builtin
+token-less  71:41  builtin-conversion -> (builtin) in=static_assert@71:1 how=builtin
+token-less  80:69  builtin-conversion -> (builtin) in=legacy::is_mask@80:26 how=builtin
+token-less  81:38  builtin-conversion -> (builtin) in=legacy::Flags::last@81:31 how=builtin
+token-less  84:34  builtin-conversion -> (builtin) in=static_assert@84:1 how=builtin
+token-less  88:69  builtin-conversion -> (builtin) in=CondOp::value@88:61 spec=CondOp<int, 3>::value@88:61 how=builtin
+token-less  88:69  builtin-conversion -> (builtin) in=CondOp::value@88:61 spec=CondOp<soundness::N::E, soundness::N::a>::value@88:61 how=builtin
+token-less  97:71  builtin-conversion -> (builtin) in=std::operator==@97:25 how=builtin
+token-less  99:56  builtin-conversion -> (builtin) in=std::strong_ordering::less@99:51 how=builtin
+token-less  100:57  builtin-conversion -> (builtin) in=std::strong_ordering::equal@100:51 how=builtin
+token-less  101:59  builtin-conversion -> (builtin) in=std::strong_ordering::greater@101:51 how=builtin
+token-less  107:14  builtin-conversion -> (builtin) in=soundness::N@105:11 how=builtin
+token-less  107:21  builtin-conversion -> (builtin) in=soundness::N@105:11 how=builtin
+token-less  114:69  builtin-conversion -> (builtin) in=soundness::SizeOf::value@114:61 how=builtin
+token-less  115:62  builtin-conversion -> (builtin) in=soundness::BoxFour@115:27 spec=soundness::BoxFour@115:27 how=builtin
+token-less  133:66  builtin-conversion -> (builtin) in=soundness::OrV::value@133:58 spec=soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 how=builtin
+token-less  133:70  builtin-conversion -> (builtin) in=soundness::OrV::value@133:58 spec=soundness::OrV<soundness::N::E, soundness::N::a>::value@133:58 how=builtin
+token-less  135:68  builtin-conversion -> (builtin) in=soundness::NegV::value@135:59 spec=soundness::NegV<soundness::N::E, soundness::N::a>::value@135:59 how=builtin
+token-less  137:67  builtin-conversion -> (builtin) in=soundness::EqV::value@137:59 spec=soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 how=builtin
+token-less  137:72  builtin-conversion -> (builtin) in=soundness::EqV::value@137:59 spec=soundness::EqV<soundness::N::E, soundness::N::a>::value@137:59 how=builtin
+token-less  139:69  builtin-conversion -> (builtin) in=soundness::CmpV::value@139:60 spec=soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 how=builtin
+token-less  139:75  builtin-conversion -> (builtin) in=soundness::CmpV::value@139:60 spec=soundness::CmpV<soundness::N::E, soundness::N::a>::value@139:60 how=builtin
+token-less  141:44  builtin-conversion -> (builtin) in=soundness::orv@141:38 spec=soundness::orv<soundness::N::E, soundness::N::a>@141:38 how=builtin
+token-less  141:48  builtin-conversion -> (builtin) in=soundness::orv@141:38 spec=soundness::orv<soundness::N::E, soundness::N::a>@141:38 how=builtin
+token-less  143:46  builtin-conversion -> (builtin) in=soundness::negv@143:38 spec=soundness::negv<soundness::N::E, soundness::N::a>@143:38 how=builtin
+token-less  145:45  builtin-conversion -> (builtin) in=soundness::eqv@145:39 spec=soundness::eqv<soundness::N::E, soundness::N::a>@145:39 how=builtin
+token-less  145:50  builtin-conversion -> (builtin) in=soundness::eqv@145:39 spec=soundness::eqv<soundness::N::E, soundness::N::a>@145:39 how=builtin
+token-less  147:47  builtin-conversion -> (builtin) in=soundness::cmpv@147:39 spec=soundness::cmpv<soundness::N::E, soundness::N::a>@147:39 how=builtin
+token-less  147:53  builtin-conversion -> (builtin) in=soundness::cmpv@147:39 spec=soundness::cmpv<soundness::N::E, soundness::N::a>@147:39 how=builtin
+token-less  150:71  builtin-conversion -> (builtin) in=soundness::CondConv::value@150:63 spec=soundness::CondConv<int, 1>::value@150:63 how=builtin
+token-less  150:75  conversion-function -> soundness::N::ConvInt::operator int@109:13 in=soundness::CondConv::value@150:63 spec=soundness::CondConv<int, 1>::value@150:63 how=member
+token-less  156:45  builtin-conversion -> (builtin) in=static_assert@156:1 how=builtin
+token-less  161:37  builtin-conversion -> (builtin) in=static_assert@161:1 how=builtin
+token-less  162:38  builtin-conversion -> (builtin) in=static_assert@162:1 how=builtin
+token-less  163:37  builtin-conversion -> (builtin) in=static_assert@163:1 how=builtin
+token-less  164:38  builtin-conversion -> (builtin) in=static_assert@164:1 how=builtin

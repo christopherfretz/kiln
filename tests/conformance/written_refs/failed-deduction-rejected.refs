@@ -1,0 +1,31 @@
+9:16-9:17  type  'T' -> T@8:16 in=remove_ref::type@9:9
+11:37-11:38  type  'T' -> T@11:16 in=remove_ref@11:26
+11:26-11:36  spec-target  'remove_ref' -> remove_ref@8:26 in=remove_ref@11:26
+12:16-12:17  type  'T' -> T@11:16 in=remove_ref::type@12:9
+15:19-15:20  type  'T' -> T@15:16 in=forward_val@15:23
+15:55-15:56  type  'T' -> T@15:16 in=t@15:65
+15:44-15:54  nns  'remove_ref' -> remove_ref@8:26 in=t@15:65
+15:59-15:63  type  'type' -> (dependent) q=15:44 in=t@15:65 dep-lookup=type-member
+15:59-15:63  type  'type' -> remove_ref<Item &>::type@12:9 spec=forward_val<Item &>@15:23
+16:22-16:23  type  'T' -> T@15:16 in=forward_val@15:23
+16:28-16:29  expr  't' -> t@15:65 in=forward_val@15:23
+18:19-18:20  type  'T' -> T@18:16 in=forward_val@18:23
+18:55-18:56  type  'T' -> T@18:16 in=t@18:66
+18:44-18:54  nns  'remove_ref' -> remove_ref@8:26 in=t@18:66
+18:59-18:63  type  'type' -> (dependent) q=18:44 in=t@18:66 dep-lookup=type-member
+18:59-18:63  type  'type' -> remove_ref<Item &>::type@12:9 key=deduce:forward_val(typename remove_ref<type-parameter-0-0>::type &&) -> type-parameter-0-0 && template<type-parameter-0-0><Item &>#deduce/e1 rejected
+19:22-19:23  type  'T' -> T@18:16 in=forward_val@18:23
+19:28-19:29  expr  't' -> t@18:66 in=forward_val@18:23
+24:1-24:5  type  'Item' -> Item@22:8 in=use@24:7
+24:11-24:15  type  'Item' -> Item@22:8 in=x@24:17
+24:41-24:45  type  'Item' -> Item@22:8 in=use@24:7
+24:29-24:40  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=use@24:7 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23)
+24:49-24:50  expr  'x' -> x@24:17 in=use@24:7
+25:46-25:50  type  'Item' -> Item@22:8 in=static_assert@25:1
+25:34-25:45  expr  'forward_val' -> forward_val<Item &>@15:23 found=forward_val@15:23 in=static_assert@25:1 how=both adl-ns=:: adl-cls=Item@22:8 adl-bring=::<-Item@22:8 routes=ord(::->forward_val@15:23),adl-ns(::->forward_val@15:23)
+25:56-25:60  type  'Item' -> Item@22:8 in=static_assert@25:1
+25:68-25:72  type  'Item' -> Item@22:8 in=static_assert@25:1
+keys  key=deduce:forward_val(typename remove_ref<type-parameter-0-0>::type &&) -> type-parameter-0-0 && template<type-parameter-0-0><Item &>#deduce/e1 rows=1 unaccounted=0 rejected
+keys  key=partial:remove_ref@11:26<Item &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@11:26<Item &> root[0]=Item &
+token-less  25:63  builtin-conversion -> (builtin) in=static_assert@25:1 how=builtin

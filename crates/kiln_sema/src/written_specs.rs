@@ -544,6 +544,8 @@ impl Sema<'_, '_> {
                             qualifier,
                         );
                     }
+                } else {
+                    self.note_skip_failed_lookup(w);
                 }
                 return;
             }
@@ -771,6 +773,8 @@ impl Sema<'_, '_> {
                 RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 nns,
             );
+        } else if keys.key.is_none() {
+            self.note_skip_failed_lookup(w);
         }
     }
 
@@ -848,6 +852,8 @@ impl Sema<'_, '_> {
                 RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 prefix,
             );
+        } else if keys.key.is_none() && mark_unresolved {
+            self.note_skip_failed_lookup(qid);
         }
     }
 
@@ -932,7 +938,7 @@ impl Sema<'_, '_> {
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
         let key = concrete.then(|| self.note_key_scope_miss()).flatten();
-        if concrete && key.is_none() {
+        if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
             self.note_deduced_default_miss();
         }
         let partial_match = key == Some(SubstKind::PartialMatch);
@@ -1051,10 +1057,6 @@ impl Sema<'_, '_> {
         active.then(|| self.key_scopes.substitution_attempts.pop()).flatten()
     }
 
-    pub(crate) fn record_rejected_substitution(&mut self, attempt: Option<WrittenLookupAttempt>) {
-        self.record_discarded_partial(attempt, None, None);
-    }
-
     /// Replace the caller's miss with an edge to an actual key and keep the
     /// per-occurrence misses for any lookup that key does not cover.
     pub(crate) fn record_discarded_partial(
@@ -1063,9 +1065,22 @@ impl Sema<'_, '_> {
         key: Option<SubstKeyId>,
         caller: Option<crate::written_keys::KeyScopeMark>,
     ) {
+        self.record_discarded_attempt(attempt, key, caller, false);
+    }
+
+    /// Replace the caller's miss with an edge to an actual attempt key
+    /// (`PartialMatch` or `Deduction`, `Failed` or `Rejected`) and keep
+    /// per-occurrence misses for any lookup that key does not cover.
+    pub(crate) fn record_discarded_attempt(
+        &mut self,
+        attempt: Option<WrittenLookupAttempt>,
+        key: Option<SubstKeyId>,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+        memo_hit: bool,
+    ) {
         if let Some(key) = key {
             let k = *self.ast.written_refs.subst_key(key);
-            self.note_partial_attempt_edge(caller, k.template, k.args);
+            self.note_attempt_edge(caller, k.kind, k.template, k.args, k.extra);
         }
         let Some(WrittenLookupAttempt {
             owner: spec, occurrences, caller, has_child_attempt, ..
@@ -1073,13 +1088,16 @@ impl Sema<'_, '_> {
         else {
             return;
         };
-        if key.is_none() && (!occurrences.is_empty() || has_child_attempt) {
+        let memo_missed = memo_hit
+            && key.is_none()
+            && self.ast.redecls_of(spec).any(|d| self.ast.written_refs.has_spec_miss_for(d));
+        if key.is_none() && (!occurrences.is_empty() || has_child_attempt || memo_missed) {
             self.note_rejected_deduction_miss(caller);
         }
         let refs = &mut self.ast.written_refs;
         for w in occurrences {
             if key.is_some_and(|k| {
-                refs.subst_key(k).outcome == SubstOutcome::Failed
+                matches!(refs.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
                     && attempt_rows_cover(refs.subst_rows(k), w)
             }) {
                 continue;
@@ -1359,6 +1377,8 @@ impl Sema<'_, '_> {
                         nns,
                     );
                 }
+            } else {
+                self.note_skip_failed_lookup(w);
             }
             return;
         }
@@ -1531,7 +1551,7 @@ impl Sema<'_, '_> {
         x: ExprId,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
-        let _ = self.ast.written_refs.take_spec_outcome(x);
+        let spec_outcome = self.ast.written_refs.take_spec_outcome(x);
         if let Some((w, k)) = self.ast.written_refs.take_subst_pending(x) {
             // The overload resolver can already have consumed the live set.
             let naming =
@@ -1548,6 +1568,8 @@ impl Sema<'_, '_> {
                     row.how = RefLookup::Adl;
                 });
             }
+        } else if let Some((w, _)) = spec_outcome {
+            self.note_skip_failed_lookup(w);
         }
     }
 
@@ -1897,7 +1919,7 @@ impl Sema<'_, '_> {
                 && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
-                row.unkeyed = kind as u8;
+                row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
             if let Some(kind) = keys.template_kind
