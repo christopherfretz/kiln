@@ -1901,17 +1901,35 @@ impl SpecUnkeyedKind {
 
     /// Dense `0..Self::ALL.len()` index of this kind in [`Self::ALL`].
     pub const fn index(self) -> usize {
-        // Each arm checks at compile time that `Self::ALL` has a slot at its
-        // index, so adding a variant requires updating both `index` and `ALL`.
-        const fn slot<const I: usize>() -> usize {
-            const { assert!(I < SpecUnkeyedKind::ALL.len()) };
-            I
+        // Each arm emits a non-generic `const` item asserting both that
+        // `$slot` is in bounds of `Self::ALL` and that `Self::ALL[$slot]` is
+        // this exact variant. Because the `const` item is non-generic, rustc
+        // checks it unconditionally (including under `cargo check`, `clippy`,
+        // and optimized profiles), so adding a variant without updating `ALL`
+        // fails to compile whether the new arm reuses an existing slot or
+        // picks a new one.
+        macro_rules! index_match {
+            ($($variant:ident => $slot:literal,)+) => {
+                match self {
+                    $(
+                        Self::$variant => {
+                            const _: () = assert!(
+                                $slot < SpecUnkeyedKind::ALL.len()
+                                    && SpecUnkeyedKind::ALL[$slot].bit()
+                                        == SpecUnkeyedKind::$variant.bit(),
+                                "SpecUnkeyedKind::ALL must list every variant at its SpecUnkeyedKind::index slot",
+                            );
+                            $slot
+                        }
+                    )+
+                }
+            };
         }
-        match self {
-            Self::Alias => slot::<0>(),
-            Self::DefaultArg => slot::<1>(),
-            Self::Satisfaction => slot::<2>(),
-            Self::NttpType => slot::<3>(),
+        index_match! {
+            Alias => 0,
+            DefaultArg => 1,
+            Satisfaction => 2,
+            NttpType => 3,
         }
     }
 
