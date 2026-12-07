@@ -1377,7 +1377,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     grown since they stood together; another added using-declaration
     counts by its set recomputed there, and always when the declaration
     checked is a using-declaration too or two using-declarations of the
-    name are added there), or a friend an added class carries there. Two
+    name are added there), or a friend an added class carries there. In
+    addition, for every function or function template touched by `add` or
+    `remove` (including reorders, moves, copies, and removals within or out of
+    its own home namespace), `check_added_conflicts` (and `added_entries`)
+    verifies `[dcl.fct.default]/4` default-argument accumulation, redefinition,
+    and ordering across all kept and added redeclarations of that entity in
+    each affected namespace using each redeclaration's own written default
+    arguments (WP-4775): no parameter may have its default argument written on
+    two redeclarations, every redeclaration in edited translation-unit order
+    must have a trailing suffix of accumulated default arguments (ignoring
+    function parameter packs), a function template may carry written default
+    arguments only on its first declaration, and when relative placement order
+    is unknown (unplaced views, same paste offset, imported declarations, or
+    layout edits) any non-suffix written default argument, duplicate default
+    argument, or multi-declaration function template default argument is
+    refused. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the

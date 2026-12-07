@@ -3794,3 +3794,5 @@ mod member_declarators;
 mod wp4726;
 #[path = "ns_requal/wp4770.rs"]
 mod wp4770;
+#[path = "ns_requal/wp4775.rs"]
+mod wp4775;

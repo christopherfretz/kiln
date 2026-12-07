@@ -7257,6 +7257,8 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if self.dest_conflict(t, name, d, &[d], Side::Decl) => {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
+                _ if matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+                    && !self.check_entity_default_args(t, ast.first(d)) => {}
                 _ if !self.added_before(d, limit) => {}
                 _ if self.partial_move_with_owner(d, friends, member_owner, false) => {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -7464,81 +7466,290 @@ impl<'a, 'c> View<'a, 'c> {
         saw_kept
     }
 
-    /// Checks every added declaration and carried friend in this view for
-    /// destination conflicts or regrouping hazards across the entire
-    /// translation unit, so a conflict with a later kept definition is refused
-    /// at earlier sites as well (WP-4726).
+    /// Checks every added declaration, carried friend, and touched function /
+    /// function-template default-argument chain in this view for destination
+    /// conflicts, regrouping hazards, or `[dcl.fct.default]/4` violations
+    /// across the entire translation unit, so a conflict with a later kept
+    /// declaration or an ill-formed default-argument reordering is refused at
+    /// earlier sites as well (WP-4726, WP-4775).
     pub(crate) fn check_added_conflicts(&self) -> Result<(), NsViewError> {
-        if self.cf.add.is_empty() {
+        if self.cf.add.is_empty() && self.cf.remove.is_empty() {
             return Ok(());
         }
         let ast = self.ast;
         let saved = self.fail.take();
-        let mut uds: HashSet<(NsRef, DeclId)> = HashSet::new();
-        for &(raw_t, d) in self.cf.add {
-            let t = self.norm(raw_t);
-            let kind = ast.decls.get(d).kind();
-            let using = match kind {
-                DeclKind::Using | DeclKind::UsingEnum => Some(d),
-                DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
-                _ => None,
-            };
-            let spec_of = self.specialized_template(d);
-            match (kind, using) {
-                (DeclKind::UsingDirective, _) => {}
-                (_, None) if let Some(tp) = spec_of => {
-                    if !self.added_to(t, tp) {
-                        self.refuse(NsViewError::Unanswerable(d));
+        if !self.cf.add.is_empty() {
+            let mut uds: HashSet<(NsRef, DeclId)> = HashSet::new();
+            for &(raw_t, d) in self.cf.add {
+                let t = self.norm(raw_t);
+                let kind = ast.decls.get(d).kind();
+                let using = match kind {
+                    DeclKind::Using | DeclKind::UsingEnum => Some(d),
+                    DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
+                    _ => None,
+                };
+                let spec_of = self.specialized_template(d);
+                match (kind, using) {
+                    (DeclKind::UsingDirective, _) => {}
+                    (_, None) if let Some(tp) = spec_of => {
+                        if !self.added_to(t, tp) {
+                            self.refuse(NsViewError::Unanswerable(d));
+                        }
                     }
-                }
-                (_, Some(ud)) => {
-                    if uds.insert((t, ud)) {
-                        let mut names = vec![ast.decls.get(ud).name()];
-                        names.extend(ast.using_shadows(ud).map(|s| ast.decls.get(s).name()));
-                        names.sort_unstable();
-                        names.dedup();
-                        for name in names {
-                            self.check_added_using_conflict(ud, name, t);
+                    (_, Some(ud)) => {
+                        if uds.insert((t, ud)) {
+                            let mut names = vec![ast.decls.get(ud).name()];
+                            names.extend(ast.using_shadows(ud).map(|s| ast.decls.get(s).name()));
+                            names.sort_unstable();
+                            names.dedup();
+                            for name in names {
+                                self.check_added_using_conflict(ud, name, t);
+                            }
+                        }
+                    }
+                    _ if self.is_holding(d) => {}
+                    _ => {
+                        let name = ast.decls.get(d).name();
+                        if let Some(r) = self.added_regroup(d, t) {
+                            self.refuse(NsViewError::Unanswerable(r));
+                        } else if self.dest_conflict(t, name, d, &[d], Side::Decl) {
+                            self.refuse(NsViewError::Unanswerable(d));
                         }
                     }
                 }
-                _ if self.is_holding(d) => {}
-                _ => {
-                    let name = ast.decls.get(d).name();
-                    if let Some(r) = self.added_regroup(d, t) {
-                        self.refuse(NsViewError::Unanswerable(r));
-                    } else if self.dest_conflict(t, name, d, &[d], Side::Decl) {
-                        self.refuse(NsViewError::Unanswerable(d));
-                    }
+                if self.fail.borrow().is_some() {
+                    break;
                 }
             }
-            if self.fail.borrow().is_some() {
-                break;
+            if self.fail.borrow().is_none() {
+                let friends = self.friends();
+                if let Some(&c) = friends.unread.values().next() {
+                    self.refuse(NsViewError::Unanswerable(c));
+                } else {
+                    'friends: for (&(holder, name), list) in &friends.by_name {
+                        for &fr in list {
+                            if fr.side == Side::Specialization
+                                || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
+                                    && !self.harmless_friend_redecl(holder, name, fr))
+                            {
+                                self.refuse(NsViewError::Unanswerable(fr.decl));
+                                break 'friends;
+                            }
+                        }
+                    }
+                }
             }
         }
         if self.fail.borrow().is_none() {
-            let friends = self.friends();
-            if let Some(&c) = friends.unread.values().next() {
-                self.refuse(NsViewError::Unanswerable(c));
-            } else {
-                'friends: for (&(holder, name), list) in &friends.by_name {
-                    for &fr in list {
-                        if fr.side == Side::Specialization
-                            || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
-                                && !self.harmless_friend_redecl(holder, name, fr))
-                        {
-                            self.refuse(NsViewError::Unanswerable(fr.decl));
-                            break 'friends;
-                        }
-                    }
-                }
-            }
+            self.check_default_arg_edits();
         }
         let inner = self.fail.replace(saved);
         match inner {
             Some(err) => Err(err),
             None => Ok(()),
         }
+    }
+
+    /// Checks `[dcl.fct.default]/4` default-argument accumulation,
+    /// redefinition, and ordering for every function or function template
+    /// touched by `cf.add` or `cf.remove` (WP-4775).
+    fn check_default_arg_edits(&self) {
+        let ast = self.ast;
+        let mut seen: HashSet<(NsRef, DeclId)> = HashSet::new();
+        for &(raw_t, d) in self.cf.add.iter().chain(self.cf.remove) {
+            if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+                || self.is_holding(d)
+                || self.using_of(d).is_some()
+                || ast.spec_info(d).is_some()
+            {
+                continue;
+            }
+            let ent = ast.first(d);
+            let t = self.norm(raw_t);
+            if seen.insert((t, ent)) && !self.check_entity_default_args(t, ent) {
+                return;
+            }
+            let home = self.norm(NsRef::Real(semantic_namespace(ast, d)));
+            if home != t && seen.insert((home, ent)) && !self.check_entity_default_args(home, ent) {
+                return;
+            }
+        }
+    }
+
+    /// Validates `[dcl.fct.default]/4` across all kept and added
+    /// redeclarations of function or function-template `ent` standing in
+    /// namespace `t` in the view (WP-4775). Returns `false` after refusing
+    /// when the resulting sequence is ill-formed or has ambiguous hazardous
+    /// ordering.
+    fn check_entity_default_args(&self, t: NsRef, ent: DeclId) -> bool {
+        let ast = self.ast;
+        let kind = ast.decls.get(ent).kind();
+        if !matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+            || ast.spec_info(ent).is_some()
+        {
+            return true;
+        }
+        let is_template = kind == DeclKind::FunctionTemplate;
+        let mut occs: Vec<DefaultArgOcc> = Vec::new();
+        let mut any_default = false;
+        if matches!(t, NsRef::Real(_)) {
+            for r in ast.redecls_of(ent) {
+                step(1);
+                if ast.decls.get(r).misc().local_extern()
+                    || ast.spec_info(r).is_some()
+                    || self.norm(NsRef::Real(semantic_namespace(ast, r))) != t
+                {
+                    continue;
+                }
+                if self.in_remove(r) || (is_friend_decl(ast, r) && self.in_remove(self.anchor(r))) {
+                    continue;
+                }
+                let Some(info) = written_default_info(ast, ent, r) else { continue };
+                any_default |= info.any_default;
+                occs.push(DefaultArgOcc { decl: r, added: false, loc: None, info });
+            }
+        }
+        for &(raw_t, a) in self.cf.add {
+            if self.norm(raw_t) != t
+                || ast.first(a) != ent
+                || self.is_holding(a)
+                || self.using_of(a).is_some()
+                || ast.spec_info(a).is_some()
+            {
+                continue;
+            }
+            let Some(info) = written_default_info(ast, ent, a) else { continue };
+            any_default |= info.any_default;
+            occs.push(DefaultArgOcc { decl: a, added: true, loc: None, info });
+        }
+        if occs.is_empty() || !any_default {
+            return true;
+        }
+        if let Some(o) = occs.iter().find(|o| o.info.unknown_pending) {
+            self.refuse(NsViewError::Unanswerable(o.decl));
+            return false;
+        }
+        if !occs.iter().any(|o| o.info.has_written()) {
+            return true;
+        }
+        if occs.len() > 1
+            && let Some(o) =
+                occs.iter().find(|o| is_friend_decl(ast, o.decl) && o.info.has_written())
+        {
+            self.refuse(NsViewError::Unanswerable(o.decl));
+            return false;
+        }
+        let order_known = self.populate_default_arg_locs(&mut occs);
+        if occs.len() == 1 || order_known {
+            if occs.len() > 1
+                && let Some(exact) = self.exact.as_ref()
+            {
+                let sm = exact.sm;
+                occs.sort_by(|a, b| compare_default_arg_occs(sm, a, b));
+            }
+            return self.validate_ordered_default_args(&occs, is_template);
+        }
+        self.validate_unordered_default_args(&occs, is_template)
+    }
+
+    fn populate_default_arg_locs(&self, occs: &mut [DefaultArgOcc]) -> bool {
+        if occs.len() <= 1 {
+            return true;
+        }
+        if self.layout || self.rename_layout.is_some() {
+            return false;
+        }
+        let Some(exact) = self.exact.as_ref() else { return false };
+        let ast = self.ast;
+        let sm = exact.sm;
+        for occ in occs.iter_mut() {
+            if ast.modules.owner(occ.decl).unit != 0 {
+                return false;
+            }
+            let loc = if occ.added {
+                match exact.placement(occ.decl) {
+                    Some(p) => p,
+                    None => return false,
+                }
+            } else {
+                ast.decls.get(occ.decl).loc()
+            };
+            if !loc.is_valid() || sm.entry_bounds(loc).is_none() {
+                return false;
+            }
+            occ.loc = Some(loc);
+        }
+        // Two added declarations at the exact same paste location have unknown
+        // relative order.
+        for i in 0..occs.len() {
+            if !occs[i].added {
+                continue;
+            }
+            let li = sm.expansion_loc(occs[i].loc.unwrap());
+            for occ_j in &occs[i + 1..] {
+                if occ_j.added && sm.expansion_loc(occ_j.loc.unwrap()) == li {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn validate_ordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
+        let n_params = occs[0].info.written.len();
+        let mut acc = vec![false; n_params];
+        for (idx, occ) in occs.iter().enumerate() {
+            if occ.info.written.len() != n_params {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            if is_template && idx > 0 && occ.info.has_written() {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            for (i, &w) in occ.info.written.iter().enumerate() {
+                if w {
+                    if acc[i] {
+                        self.refuse(NsViewError::Unanswerable(occ.decl));
+                        return false;
+                    }
+                    acc[i] = true;
+                }
+            }
+            if !is_default_suffix(&acc, &occ.info.is_pack) {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+        }
+        true
+    }
+
+    fn validate_unordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
+        if is_template {
+            let blame = occs.iter().find(|o| o.info.has_written()).unwrap_or(&occs[0]).decl;
+            self.refuse(NsViewError::Unanswerable(blame));
+            return false;
+        }
+        let n_params = occs[0].info.written.len();
+        let mut seen = vec![false; n_params];
+        for occ in occs {
+            if occ.info.written.len() != n_params
+                || !is_default_suffix(&occ.info.written, &occ.info.is_pack)
+            {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            for (i, &w) in occ.info.written.iter().enumerate() {
+                if w {
+                    if seen[i] {
+                        self.refuse(NsViewError::Unanswerable(occ.decl));
+                        return false;
+                    }
+                    seen[i] = true;
+                }
+            }
+        }
+        true
     }
 
     /// [`View::check_regrouping`] for the declarations a view adds to
@@ -8722,6 +8933,101 @@ pub(crate) fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bo
             pd.default_arg.is_some() || pd.flags & ParamData::DEFAULT_ARG_PENDING != 0
         })
     })
+}
+
+struct WrittenDefaults {
+    written: Vec<bool>,
+    is_pack: Vec<bool>,
+    any_default: bool,
+    unknown_pending: bool,
+}
+
+impl WrittenDefaults {
+    fn has_written(&self) -> bool {
+        self.written.iter().any(|&b| b)
+    }
+}
+
+struct DefaultArgOcc {
+    decl: DeclId,
+    added: bool,
+    loc: Option<Loc>,
+    info: WrittenDefaults,
+}
+
+fn fn_decl_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    match ast.decls.get(d).kind() {
+        DeclKind::Function => Some(d),
+        DeclKind::FunctionTemplate => ast.template_info(d).and_then(|i| i.pattern),
+        _ => None,
+    }
+}
+
+/// Computes which parameters of function or function-template declaration `r`
+/// (part of entity `ent`) have default arguments *written* on `r` itself,
+/// rather than inherited from an earlier redeclaration in the same namespace
+/// (`[dcl.fct.default]/4`, WP-4775).
+fn written_default_info(ast: &Ast, ent: DeclId, r: DeclId) -> Option<WrittenDefaults> {
+    let f = fn_decl_of(ast, r)?;
+    let fd = ast.decls.function(f)?;
+    let r_home = semantic_namespace(ast, r);
+    let params: Vec<DeclId> = ast.lists.iter::<DeclId>(fd.params).collect();
+    let mut written = vec![false; params.len()];
+    let mut is_pack = vec![false; params.len()];
+    let mut any_default = false;
+    let mut unknown_pending = false;
+    for (i, &p) in params.iter().enumerate() {
+        let pd = ast.decls.param(p)?;
+        is_pack[i] = pd.flags & ParamData::PACK != 0;
+        if let Some(e) = pd.default_arg {
+            any_default = true;
+            let inherited = ast.redecls_of(ent).any(|prev| {
+                prev.index() < r.index()
+                    && !ast.decls.get(prev).misc().local_extern()
+                    && semantic_namespace(ast, prev) == r_home
+                    && fn_decl_of(ast, prev)
+                        .and_then(|pf| ast.decls.function(pf))
+                        .and_then(|pfd| ast.lists.at::<DeclId>(pfd.params, i))
+                        .and_then(|pp| ast.decls.param(pp))
+                        .is_some_and(|ppd| ppd.default_arg == Some(e))
+            });
+            if !inherited {
+                written[i] = true;
+            }
+        } else if pd.flags & ParamData::DEFAULT_ARG_PENDING != 0 {
+            any_default = true;
+            unknown_pending = true;
+            written[i] = true;
+        }
+    }
+    Some(WrittenDefaults { written, is_pack, any_default, unknown_pending })
+}
+
+fn is_default_suffix(acc: &[bool], is_pack: &[bool]) -> bool {
+    let Some(first) = acc.iter().position(|&b| b) else {
+        return true;
+    };
+    acc.iter().zip(is_pack).skip(first + 1).all(|(&has, &pack)| has || pack)
+}
+
+fn compare_default_arg_occs(
+    sm: &kiln_source::SourceManager,
+    a: &DefaultArgOcc,
+    b: &DefaultArgOcc,
+) -> std::cmp::Ordering {
+    let la = a.loc.unwrap();
+    let lb = b.loc.unwrap();
+    if crate::exact_map::is_before_in_tu(sm, la, lb) {
+        std::cmp::Ordering::Less
+    } else if crate::exact_map::is_before_in_tu(sm, lb, la) {
+        std::cmp::Ordering::Greater
+    } else {
+        match (a.added, b.added) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.decl.index().cmp(&b.decl.index()),
+        }
+    }
 }
 
 /// The namespace (primary) declaration `d` is a member of, past
