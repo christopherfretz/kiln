@@ -17762,3 +17762,486 @@ S<int> s;
         }
     }
 }
+
+const WP4669_CASES: &[(&str, &str)] = &[
+    (
+        "basic",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+Zip<int*, int*> z(1);
+",
+    ),
+    (
+        "template_ctor_and_alias_and_ns",
+        "\
+namespace adt {
+template<class... Xs> struct tuple {
+  tuple() = default;
+  template<class... Us> tuple(Us&&...) {}
+};
+template<class T> T& declval();
+template<class... T>
+struct ZipTupleType {
+  using type = tuple<decltype(*declval<T>())...>;
+};
+template<class DerivedT, class ValueT>
+struct iterator_facade_base {};
+template<class DerivedT, class ValueT, class... Iters>
+struct zip_common : iterator_facade_base<DerivedT, ValueT> {
+  tuple<Iters...> iterators;
+  zip_common(tuple<Iters...> &&ts) : iterators(ts) {}
+  template<class... Args> zip_common(int, Args&&...) {}
+};
+template<class... Iters>
+struct zip_shortest
+    : zip_common<zip_shortest<Iters...>, typename ZipTupleType<Iters...>::type, Iters...> {
+  using zip_common<zip_shortest, typename ZipTupleType<Iters...>::type, Iters...>::zip_common;
+};
+}
+void f() {
+  adt::zip_shortest<int*, int*> z1(adt::tuple<int*, int*>{});
+  adt::zip_shortest<int*, int*> z2(1, 2, 3);
+  (void)z1;
+  (void)z2;
+}
+",
+    ),
+    (
+        "alias_and_pack_base_and_nested_typename",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> using TypesAlias = Tuple<decltype(*value<T>())...>;
+template<class... T> struct Types {
+  struct Inner { using type = Tuple<decltype(*value<T>())...>; };
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base() = default;
+  template<class U> Base(U = 0) {}
+};
+template<class... T>
+struct ZipAlias : Base<ZipAlias<T...>, TypesAlias<T...>, T...> {
+  using Base<ZipAlias, TypesAlias<T...>, T...>::Base;
+};
+template<class... T>
+struct ZipNested : Base<ZipNested<T...>, typename Types<T...>::Inner::type, T...> {
+  using Base<ZipNested, typename Types<T...>::Inner::type, T...>::Base;
+};
+template<class... Bs>
+struct Multi : Bs... {
+  using Bs::Bs...;
+};
+struct B1 { B1() = default; B1(int) {} };
+struct B2 { B2() = default; B2(double) {} };
+ZipAlias<int*, int*> za(1);
+ZipNested<int*, int*> zn(1);
+Multi<B1, B2> m1(1);
+Multi<B1, B2> m2(2.0);
+",
+    ),
+    (
+        "direct_decltype_and_adl_in_using_base",
+        "\
+namespace adl {
+struct Iter { int x; };
+int& operator*(Iter& i) { return i.x; }
+}
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, Tuple<decltype(*value<T>())...>, T...> {
+  using Base<Zip, Tuple<decltype(*value<T>())...>, T...>::Base;
+};
+template<class... T>
+struct ZipAdl : Base<ZipAdl<T...>, typename Types<T...>::type, T...> {
+  using Base<ZipAdl, typename Types<T...>::type, T...>::Base;
+};
+Zip<int*, adl::Iter> z1(1);
+ZipAdl<int*, adl::Iter> z2(1);
+",
+    ),
+    (
+        "dependent_member_base_partial_typedef_and_two_level",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class Derived, class Tup, class... T>
+struct Mid : Base<Derived, Tup, T...> {
+  using Base<Derived, Tup, T...>::Base;
+};
+struct Holder {
+  template<class Tup> struct DepBase {
+    DepBase(int) {}
+  };
+};
+template<class H, class... T>
+struct DepZip : H::template DepBase<typename Types<T...>::type> {
+  using H::template DepBase<typename Types<T...>::type>::DepBase;
+};
+template<class... T>
+struct AliasZip : Base<AliasZip<T...>, typename Types<T...>::type, T...> {
+  using Super = Base<AliasZip, typename Types<T...>::type, T...>;
+  using Super::Super;
+};
+template<class T> struct PartZip;
+template<class... T>
+struct PartZip<Tuple<T...>> : Base<PartZip<Tuple<T...>>, typename Types<T...>::type, T...> {
+  using Base<PartZip, typename Types<T...>::type, T...>::Base;
+};
+template<class... T>
+struct TwoLevel : Mid<TwoLevel<T...>, typename Types<T...>::type, T...> {
+  using Mid<TwoLevel, typename Types<T...>::type, T...>::Mid;
+};
+DepZip<Holder, int*, double*> dz(1);
+AliasZip<int*, double*> az(1);
+PartZip<Tuple<int*, double*>> pz(1);
+TwoLevel<int*, int*> tl(1);
+",
+    ),
+    (
+        "macro_empty_pack_qualified_multi_sfinae_and_pack_expansion",
+        "\
+namespace ns {
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base() = default;
+  Base(int) {}
+};
+template<class Tup>
+struct Base2 {
+  Base2() = default;
+  Base2(double) {}
+};
+template<class Derived, class Tup, class... T>
+using BaseAlias = Base<Derived, Tup, T...>;
+template<class T, class R = typename Types<T>::type>
+using DefAlias = R;
+}
+#define INHERIT_BASE(D, ... ) using ns::Base<D, typename ns::Types<__VA_ARGS__>::type, __VA_ARGS__>::Base
+template<class... T>
+struct ZipMacro : ns::Base<ZipMacro<T...>, typename ns::Types<T...>::type, T...> {
+  INHERIT_BASE(ZipMacro, T...);
+};
+template<class... T>
+struct ZipEmpty : ns::Base<ZipEmpty<T...>, typename ns::Types<T...>::type, T...> {
+  using ns::Base<ZipEmpty, typename ns::Types<T...>::type, T...>::Base;
+};
+template<class... T>
+struct ZipMulti
+    : ::ns::Base<ZipMulti<T...>, typename ::ns::Types<T...>::type, T...>,
+      ::ns::Base2<typename ::ns::Types<T...>::type> {
+  using ::ns::Base<ZipMulti, typename ::ns::Types<T...>::type, T...>::Base,
+        ::ns::Base2<typename ::ns::Types<T...>::type>::Base2;
+};
+template<class... T>
+struct ZipAlias : ns::BaseAlias<ZipAlias<T...>, typename ns::Types<T...>::type, T...> {
+  using ns::BaseAlias<ZipAlias, typename ns::Types<T...>::type, T...>::BaseAlias;
+};
+template<class... T>
+struct PackCtor : ns::Base<PackCtor<T...>, typename ns::Types<T>::type, T>... {
+  using ns::Base<PackCtor, typename ns::Types<T>::type, T>::Base...;
+};
+template<class... T>
+struct DefAliasZip : ns::Base<DefAliasZip<T...>, ns::DefAlias<T>..., T...> {
+  using ns::Base<DefAliasZip, ns::DefAlias<T>..., T...>::Base;
+};
+template<class OuterT>
+struct Outer {
+  template<class... T>
+  struct NestedZip : ns::Base<NestedZip<T...>, typename ns::Types<OuterT, T...>::type, T...> {
+    using ns::Base<NestedZip, typename ns::Types<OuterT, T...>::type, T...>::Base;
+  };
+};
+template<class... T>
+auto make_zip(int n) -> decltype(ZipEmpty<T...>(n)) { return ZipEmpty<T...>(n); }
+ZipMacro<int*, int*> zmac(1);
+ZipEmpty<> ze(1);
+ZipMulti<int*, int*> zm1(1);
+ZipMulti<int*, int*> zm2(2.0);
+ZipAlias<int*, int*> za(1);
+PackCtor<int*, double*> pc;
+PackCtor<> pc0;
+DefAliasZip<int*> daz(1);
+Outer<char*>::NestedZip<int*> nz(1);
+auto zs = make_zip<int*, int*>(1);
+",
+    ),
+];
+
+fn check_wp4669_case(name: &str, src: &str, std: kiln_lex::Std, compat: u32, keys: bool) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("zip.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: keys,
+        clang_compat: compat,
+        ..ParseOptions::default()
+    };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let errs: Vec<String> = sink
+        .diagnostics()
+        .iter()
+        .map(|d| {
+            let lc = sm.line_col(d.span.lo).map_or((0, 0), |l| (l.line, l.col));
+            format!("{}:{} {:?} {}", lc.0, lc.1, d.level, d.message)
+        })
+        .collect();
+    assert_eq!(
+        engine.error_count(),
+        0,
+        "case={name} std={std:?} compat={compat} keys={keys} diags:\n{}",
+        errs.join("\n")
+    );
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        tu.ast.written_refs.spec_misses().is_empty(),
+        "case={name} std={std:?} compat={compat} keys={keys} unexpected spec_misses:\n{dump}"
+    );
+    if keys {
+        for (kid, key) in tu.ast.written_refs.subst_keys() {
+            assert_eq!(
+                key.unaccounted(),
+                Some(0),
+                "case={name} std={std:?} compat={compat}: key {kid:?} non-zero unaccounted:\n{dump}"
+            );
+            assert!(
+                !tu.ast.written_refs.subst_diverged(kid),
+                "case={name} std={std:?} compat={compat}: key {kid:?} diverged:\n{dump}"
+            );
+        }
+    }
+    let refs = &tu.ast.written_refs;
+    for (wid, r) in refs.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else { continue };
+        let line_text = src.lines().nth((lc.line - 1) as usize).unwrap_or("");
+        if !line_text.trim_start().starts_with("using ") || line_text.contains(" = ") {
+            continue;
+        }
+        let has_spec = refs.specs().any(|(_, s)| {
+            s.entry == wid
+                && (s.entity.is_some() || s.flags & kiln_ast::written_refs::SPEC_BUILTIN != 0)
+        });
+        assert!(
+            has_spec,
+            "case={name} std={std:?} compat={compat} keys={keys}: \
+             dependent entry at {}:{} ({line_text:?}) has NO concrete spec= row!\n{dump}",
+            lc.line, lc.col
+        );
+    }
+    if name == "basic" {
+        for expected in [
+            "11:52-11:56  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:41-12:45  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@8:3 spec=Zip<int *, int *>@11:8",
+        ] {
+            assert!(
+                dump.lines().any(|l| l == expected),
+                "basic std={std:?} compat={compat} keys={keys}: missing `{expected}`:\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_no_spec_miss() {
+    for (name, src) in WP4669_CASES {
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20] {
+            for compat in [19, 22] {
+                for keys in [false, true] {
+                    check_wp4669_case(name, src, std, compat, keys);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_concept_and_explicit_inst() {
+    let concept_src = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+template<class... T>
+concept ZipConstructible = requires(int n) { Zip<T...>(n); };
+template<class Arg, class... T>
+concept ZipFrom = requires(Arg a) { Zip<T...>(a); };
+static_assert(ZipConstructible<int*, int*>);
+static_assert(ZipFrom<int, int*, int*>);
+static_assert(!ZipFrom<const char*, int*, int*>);
+template struct Zip<double*, double*>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("concept_zip.cpp", concept_src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "compat={compat} unexpected spec_misses:\n{dump}"
+        );
+        let keys: Vec<_> = tu.ast.written_refs.subst_keys().collect();
+        assert!(!keys.is_empty(), "compat={compat}: expected Satisfaction key\n{dump}");
+        for (kid, key) in keys {
+            assert_eq!(
+                key.unaccounted(),
+                Some(0),
+                "compat={compat} key {kid:?} non-zero unaccounted:\n{dump}"
+            );
+            assert!(!tu.ast.written_refs.subst_diverged(kid), "compat={compat}:\n{dump}");
+        }
+        for needle in [
+            "11:52-11:56  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:41-12:45  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@8:3 spec=Zip<int *, int *>@11:8",
+            "11:52-11:56  type  'type' -> Types<double *, double *>::type@4:9 spec=Zip<double *, double *>@21:17",
+            "12:41-12:45  type  'type' -> Types<double *, double *>::type@4:9 spec=Zip<double *, double *>@21:17",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<double *, double *>, Tuple<double &, double &>, double *, double *>::Base@8:3 spec=Zip<double *, double *>@21:17",
+        ] {
+            assert!(
+                dump.lines().any(|l| l == needle),
+                "compat={compat}: missing `{needle}`:\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_cold_warm_parity() {
+    let base_src = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+";
+    let cold_src = format!("{base_src}Zip<int*, int*> z(1);\n");
+    let warm_src = format!(
+        "{base_src}using Warm = typename Types<int*, int*>::type;\nZip<int*, int*> z(1);\n"
+    );
+    for compat in [19, 22] {
+        let zip_rows = |src: &str| -> Vec<String> {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("parity.cpp", src.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(tu.ast.written_refs.spec_misses().is_empty(), "compat={compat}:\n{dump}");
+            dump.lines()
+                .filter(|l| l.contains("spec=Zip<int *, int *>"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let cold = zip_rows(&cold_src);
+        let warm = zip_rows(&warm_src);
+        assert_eq!(cold.len(), 3, "compat={compat}: cold={cold:#?}");
+        assert_eq!(cold, warm, "compat={compat}: cold vs warm Zip<int*, int*> rows diverged");
+    }
+}

@@ -7089,3 +7089,158 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
         }
     }
 }
+
+const WP4669_ZIP_BODY: &str = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+";
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_pch() {
+    let dir = scratch("wp4669-zip-pch");
+    let hdr = dir.join("zip.h");
+    let pch = dir.join("zip.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4669_ZIP_BODY}")).unwrap();
+    std::fs::write(&tu, "Zip<int*, int*> z(1);\n").unwrap();
+
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+
+        let direct = Command::new(kilnpp())
+            .args(&direct_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            direct.status.success(),
+            "direct (keys={keys}):\n{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let snap = Command::new(kilnpp())
+            .args(&snap_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            snap.status.success(),
+            "pch snap (keys={keys}):\n{}",
+            String::from_utf8_lossy(&snap.stderr)
+        );
+        let direct_out = String::from_utf8_lossy(&direct.stdout);
+        let snap_out = String::from_utf8_lossy(&snap.stdout);
+        assert!(!direct_out.contains("spec-miss"), "direct spec-miss:\n{direct_out}");
+        assert!(!snap_out.contains("spec-miss"), "pch spec-miss:\n{snap_out}");
+        assert_eq!(direct_out, snap_out, "PCH dump mismatch (keys={keys})");
+        for needle in [
+            "zip.h:12:52-12:56  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:41-13:45  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:54-13:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                snap_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through PCH (keys={keys}):\n{snap_out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_bmi() {
+    let dir = scratch("wp4669-zip-bmi");
+    let module = "wp4669_zip";
+    std::fs::write(
+        dir.join("wp4669_zip.cppm"),
+        format!("export module {module};\nexport {{\n{WP4669_ZIP_BODY}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import {module};\nZip<int*, int*> z(1);\n"))
+        .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4669_zip.cppm",
+            "-o",
+            "wp4669_zip.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+
+    for keys in [false, true] {
+        let mut imp_args = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4669_zip=wp4669_zip.pcm",
+        ];
+        if keys {
+            imp_args.push("-fkiln-written-ref-keys");
+        }
+        imp_args.push("imp.cpp");
+        let via_bmi = Command::new(kilnpp())
+            .args(&imp_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            via_bmi.status.success(),
+            "bmi import (keys={keys}):\n{}",
+            String::from_utf8_lossy(&via_bmi.stderr)
+        );
+        let bmi_out = String::from_utf8_lossy(&via_bmi.stdout);
+        assert!(!bmi_out.contains("spec-miss"), "bmi spec-miss (keys={keys}):\n{bmi_out}");
+        for needle in [
+            "wp4669_zip.cppm:13:52-13:56  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:41-14:45  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:54-14:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                bmi_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through BMI (keys={keys}):\n{bmi_out}"
+            );
+        }
+    }
+}
