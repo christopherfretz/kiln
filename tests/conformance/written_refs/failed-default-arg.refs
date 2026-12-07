@@ -13,6 +13,9 @@
 24:16-24:20  concept  'HasW' -> HasW@17:27 in=static_assert@24:1
 25:34-25:35  expr  'f' -> f@15:6 in=static_assert@25:1 how=both adl-ns=:: adl-cls=X@7:8 adl-bring=::<-X@7:8 routes=ord(::->f@15:6),adl-ns(::->f@15:6)
 25:36-25:37  type  'X' -> X@7:8 in=static_assert@25:1
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 rows=0 unaccounted=0 failed
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 fail=child child=default:W@13:54<X>#1
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 delegation=default:W@13:54<X>#1
 keys  key=default:W@13:54<X>#1 rows=1 unaccounted=0 failed
 keys  key=default:W@13:54<X>#1 fail=sema_typename_nested_not_found at=13:41
 keys  key=sat:HasW@17:27<X> rows=0 unaccounted=0 unsatisfied

@@ -1017,6 +1017,16 @@ The program's basename, as invoked, prefixes the driver diagnostics
 `clang++-19: error:`; `--driver-mode=` does not change it. `--version`
 prints the same text under both names.
 
+The binary reads the process command line through `std::env::args_os()`
+(WP-4728). `argv[0]` is decoded lossily (`to_string_lossy`) before
+basename extraction, driver-mode selection, scanner detection, default
+`-fclang-compat` inference, and diagnostic or crash-report prefixing, so
+invoking kiln through a symlink or directory containing non-UTF-8 bytes
+never panics or aborts. Any later command-line argument that is not valid
+UTF-8 is rejected before compilation with
+`<program>: error: command-line argument '<lossy>' is not valid UTF-8`
+and exit status 1.
+
 The mode also picks the link (WP-1282), as clang's driver name does:
 `kiln` mode passes `--driver-mode=gcc` first to the linking `clang++`,
 which then links as `clang` (no `-lstdc++ -lm`, so a C program does not
