@@ -1,0 +1,21 @@
+13:15-13:20  base  'BaseA' -> BaseA@7:8 in=Both@13:8
+13:22-13:27  base  'BaseB' -> BaseB@10:8 in=Both@13:8
+14:17-14:22  base  'BaseA' -> BaseA@7:8 in=Single@14:8
+16:28-16:29  nns  'T' -> T@16:16 in=pick@16:36
+16:31-16:35  type  'type' -> (dependent) q=16:28 in=pick@16:36 dep-lookup=type-member
+16:31-16:35  type  'type' -> BaseA::type@8:9 spec=pick<Single>@16:36 naming=Single@14:8
+16:31-16:35  type  'type' -> (unresolved) key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 naming=Both@13:8 failed
+16:41-16:42  type  'T' -> T@16:16 in=(anonymous)@16:42
+19:20-19:24  expr  'pick' -> pick@17:6 in=use@19:5 how=both adl-ns=:: adl-cls=Both@13:8,BaseA@7:8,BaseB@10:8 adl-bring=::<-Both@13:8,BaseA@7:8,BaseB@10:8 routes=ord(::->pick@17:6),adl-ns(::->pick@17:6)
+19:25-19:29  type  'Both' -> Both@13:8 in=use@19:5
+19:35-19:39  expr  'pick' -> pick<Single>@16:36 found=pick@16:36 in=use@19:5 how=both adl-ns=:: adl-cls=Single@14:8,BaseA@7:8 adl-bring=::<-Single@14:8,BaseA@7:8 routes=ord(::->pick@16:36),adl-ns(::->pick@16:36)
+19:40-19:46  type  'Single' -> Single@14:8 in=use@19:5
+20:34-20:38  expr  'pick' -> pick@17:6 in=static_assert@20:1 how=both adl-ns=:: adl-cls=Both@13:8,BaseA@7:8,BaseB@10:8 adl-bring=::<-Both@13:8,BaseA@7:8,BaseB@10:8 routes=ord(::->pick@17:6),adl-ns(::->pick@17:6)
+20:39-20:43  type  'Both' -> Both@13:8 in=static_assert@20:1
+21:34-21:38  expr  'pick' -> pick<Single>@16:36 found=pick@16:36 in=static_assert@21:1 how=both adl-ns=:: adl-cls=Single@14:8,BaseA@7:8 adl-bring=::<-Single@14:8,BaseA@7:8 routes=ord(::->pick@16:36),adl-ns(::->pick@16:36)
+21:39-21:45  type  'Single' -> Single@14:8 in=static_assert@21:1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 fail=sema_ambiguous_member_types at=16:31
+token-less  17:25  builtin-conversion -> (builtin) in=pick@17:6 how=builtin
+token-less  19:33  builtin-conversion -> (builtin) in=use@19:5 how=builtin
+token-less  19:39  builtin-conversion -> (builtin) in=use@19:5 how=builtin
