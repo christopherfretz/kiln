@@ -3719,14 +3719,17 @@ position.
   their declarations (locals, using-directives, lambdas' locals, a class
   an elaborated-type-specifier in a late-parsed default argument
   declares at namespace scope) follow members written after them. Every
-  declaration written in a class body is exempt: `DeclOrder` exempts
-  both any declaration lexically enclosed by a non-lambda class
-  (`DeclArena::lexical_ctx` chain, so out-of-line member definitions
-  and lambdas outside classes remain ordered while local classes' and
-  macro-spelled classes' bodies stay exempt; WP-4756) and any
-  declaration whose token expansion-order position lies inside a class
-  body's brace interval (catching namespace-scoped declarations written
-  in a class body even when both braces come from one macro expansion).
+  declaration written in a class body is exempt: `DeclOrder` checks both
+  enclosing non-lambda class ancestors in `DeclArena::lexical_ctx`
+  (stopping at lambda closures and counting a class only when the
+  declaration's anchor lies within that class's body extent in token
+  expansion order; WP-4756) and exempt-region intervals `[body.lo,
+  body.hi)` in token expansion order (so macro-spelled class bodies,
+  lambdas inside class bodies, and namespace-scoped declarations written
+  inside class bodies are exempt even when both braces come from one
+  macro expansion, while base-clause lambdas, out-of-line member
+  definitions and initializers, and explicit-instantiation declarator
+  parameters remain ordered).
 - *Trailing requires-clauses.* A function's trailing requires-clause is
   parsed before sema makes the function, since it takes part in
   matching redeclarations ([basic.scope.scope]/4), so the declarations

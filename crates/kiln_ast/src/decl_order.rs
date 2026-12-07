@@ -155,9 +155,12 @@ impl<'a> DeclOrder<'a> {
         token_position(self.sm, l)
     }
 
-    /// True when `d` is lexically enclosed by any non-lambda class body
-    /// (spec/ast.md §4.6 "Class bodies", WP-4756).
-    fn in_class_body_lexically(&self, d: DeclId) -> bool {
+    /// True when `d` is lexically enclosed by a non-lambda class whose body
+    /// extent contains `at_pos` in token expansion order (spec/ast.md §4.6
+    /// "Class bodies", WP-4756). Stops at lambda closures (their body
+    /// containment is decided by the exempt-region check, so lambdas in
+    /// base-clauses or out-of-line member initializers stay ordered).
+    fn in_class_body_lexically(&self, d: DeclId, at_pos: &TokenPos) -> bool {
         let ast = self.ast;
         let mut cur = ast.decls.lexical_ctx(d);
         while let Some(c) = cur {
@@ -167,9 +170,18 @@ impl<'a> DeclOrder<'a> {
                 DeclKind::CXXRecord
                     | DeclKind::ClassTemplateSpecialization
                     | DeclKind::ClassTemplatePartialSpecialization
-            ) && ast.decls.record(c).is_none_or(|r| r.lambda.is_none())
-            {
-                return true;
+            ) {
+                if ast.decls.record(c).is_some_and(|r| r.lambda.is_some()) {
+                    return false;
+                }
+                if let Some(ext) = ast.decl_extents.get(c)
+                    && ext.body.lo.is_valid()
+                    && ext.body.hi.is_valid()
+                    && self.token_pos(ext.body.lo) <= *at_pos
+                    && *at_pos < self.token_pos(ext.body.hi)
+                {
+                    return true;
+                }
             }
             let next = ast.decls.lexical_ctx(c);
             if next == Some(c) {
@@ -231,7 +243,8 @@ impl<'a> DeclOrder<'a> {
     /// Whether `d` (anchored at `at`) is exempt by lexical class-body
     /// containment or by lying inside an exempt region.
     fn is_exempt(&self, d: DeclId, at: Loc) -> bool {
-        self.in_class_body_lexically(d) || self.exempt_pos(&self.token_pos(at))
+        let at_pos = self.token_pos(at);
+        self.in_class_body_lexically(d, &at_pos) || self.exempt_pos(&at_pos)
     }
 
     /// Whether `d` may be in the ordered class whatever its position.

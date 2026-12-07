@@ -477,3 +477,42 @@ MAC_REQ
     })
     .expect("matrix.cpp compiles");
 }
+
+/// WP-4756 (`[basic.scope.pdecl]`): declarations written outside class bodies
+/// whose `lexical_ctx` still chains to a class (base-clause lambdas, out-of-line
+/// static data member initializer lambdas, out-of-line member declarator
+/// parameters, and explicit-instantiation declarator parameters) must remain in
+/// the ordered class (`contains == true`), while a class body passed via a macro
+/// argument into macro-spelled braces stays exempt.
+#[test]
+fn out_of_line_and_base_clause_decls_stay_ordered() {
+    let src = "\
+namespace legacy::detail {}
+struct W { static int s; };
+int W::s = [] { int k_init = 0; return k_init; }();
+struct B0 {};
+struct D : decltype([] { int k_base = 0; (void)k_base; return B0{}; }()) {};
+template <class T> struct S { void g(T); };
+template <class T> void S<T>::g(T) {}
+template void S<int>::g(int p_inst);
+struct C { static int (*sfp)(int); static int id(int); };
+int C::id(int) { return 0; }
+int (*C::sfp)(int p_sfp) = &C::id;
+#define DEF_BODY(body) struct ArgBody { body };
+DEF_BODY(void run_arg() { using namespace legacy::detail; })
+";
+    with_tu_names("out_of_line_and_base.cpp", src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        assert!(order.contains(find(DeclKind::Var, "k_init")));
+        assert!(order.contains(find(DeclKind::Var, "k_base")));
+        assert!(order.contains(find(DeclKind::ParmVar, "p_inst")));
+        assert!(order.contains(find(DeclKind::ParmVar, "p_sfp")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "ArgBody")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run_arg")));
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 1);
+        assert!(!order.contains(udirs[0]));
+    })
+    .expect("out_of_line_and_base.cpp compiles");
+}
