@@ -254,7 +254,7 @@ fn check_declared(
         }
         MemberInstantiation(kind) => {
             assert_eq!(node.kind(), kind, "{label}");
-            assert_eq!(row.entity, Some(declared), "{label}");
+            assert_eq!(row.entity, Some(ast.first(declared)), "{label}");
             let (_, spec) = ast.member_spec_info(declared).expect("member specialization");
             if kind == CXXRecord {
                 assert_eq!(row.enclosing, Some(declared), "{label}");
@@ -304,13 +304,25 @@ fn check_cases(ast: &Ast, sm: &SourceManager, file: FileId) {
         assert!(owners.insert(label, declared).is_none(), "{label}: repeated expectation");
     }
 
-    // Both written directives have rows, even when they name one specialization.
-    assert_eq!(owners["function-instantiation-id"], owners["extern-function-instantiation-id"]);
+    // Both written directives have distinct redeclarations sharing one canonical specialization.
+    assert_ne!(owners["function-instantiation-id"], owners["extern-function-instantiation-id"]);
     assert_eq!(
+        ast.first(owners["function-instantiation-id"]),
+        ast.first(owners["extern-function-instantiation-id"])
+    );
+    assert_ne!(
         owners["function-instantiation-deduced"],
         owners["extern-function-instantiation-deduced"]
     );
-    assert_eq!(owners["member-class-instantiation"], owners["extern-member-class-instantiation"]);
+    assert_eq!(
+        ast.first(owners["function-instantiation-deduced"]),
+        ast.first(owners["extern-function-instantiation-deduced"])
+    );
+    assert_ne!(owners["member-class-instantiation"], owners["extern-member-class-instantiation"]);
+    assert_eq!(
+        ast.first(owners["member-class-instantiation"]),
+        ast.first(owners["extern-member-class-instantiation"])
+    );
     let fresh = at(sm, file, marked_offset("/*no-ref*/"));
     assert!(refs.iter().all(|(_, row)| row.range.lo != fresh));
     let return_type = at(sm, file, marked_offset("/*return-use*/"));

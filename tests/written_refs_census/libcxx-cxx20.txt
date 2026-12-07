@@ -1,6 +1,6 @@
 files=1
 spec-misses=0
-kind=alias keys=594 complete=593 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
+kind=alias keys=595 complete=594 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
   unaccounted by role:   operator 1
   unaccounted by reason: silent 1  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 4

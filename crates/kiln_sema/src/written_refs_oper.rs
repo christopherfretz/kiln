@@ -712,9 +712,10 @@ impl Sema<'_, '_> {
         pattern: ExprId,
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
-    ) {
+        carry_mark: crate::written_specs::CarryLookupMark,
+    ) -> bool {
         if rebuilt == pattern {
-            return;
+            return false;
         }
         let kind = self.ast.exprs.get(pattern).kind();
         let arrow = match kind {
@@ -729,26 +730,36 @@ impl Sema<'_, '_> {
             | ExprKind::CXXDeleteExpr
             | ExprKind::DependentCoawaitExpr
             | ExprKind::CoawaitExpr => false,
-            ExprKind::CXXDependentScopeMemberExpr | ExprKind::MemberExpr => true,
-            _ => return,
+            ExprKind::CXXDependentScopeMemberExpr
+            | ExprKind::MemberExpr
+            | ExprKind::CXXPseudoDestructorExpr => true,
+            _ => return false,
         };
         let ws = self.written_oper_entries(pattern);
         let Some(w) = ws[0] else {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
-            return;
+            return false;
         };
-        let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
         } else {
             self.written_oper_sels(w, pattern, rebuilt, operands)
         };
+        let node = Some(PatternNode::Oper(pattern, 0));
+        let all_dependent =
+            !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent));
+        let keys = if all_dependent {
+            self.written_row_keys_still_dependent(w, node)
+        } else {
+            self.written_row_keys(w, node)
+        };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
             }
         }
+        if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
     /// One application `r` of the expansion of the fold-expression
@@ -761,23 +772,32 @@ impl Sema<'_, '_> {
         pattern: ExprId,
         r: ExprId,
         operands: Option<&[ExprId]>,
-    ) {
+        carry_mark: crate::written_specs::CarryLookupMark,
+    ) -> bool {
         let ws = self.written_oper_entries(pattern);
         let Some(w0) = ws[0] else {
             self.maybe_note_oper_spec_miss(pattern, Some(r));
-            return;
+            return false;
         };
-        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
             self.written_oper_sels(w0, pattern, r, operands)
+        };
+        let node = Some(PatternNode::Oper(pattern, 0));
+        let all_dependent =
+            !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent));
+        let keys = if all_dependent {
+            self.written_row_keys_still_dependent(w0, node)
+        } else {
+            self.written_row_keys(w0, node)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, r, &picks);
             }
         }
+        if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 
     /// The expansion of the fold-expression `pattern` applied no operator
@@ -824,6 +844,10 @@ impl Sema<'_, '_> {
                     n.aux() & 1 != 0
                         && <ExprId as RawId>::from_raw(n.a())
                             .is_some_and(|b| self.could_overload_operand(b))
+                }
+                ExprKind::CXXPseudoDestructorExpr => {
+                    let (b, arrow, _) = ex.pseudo_destructor(pattern);
+                    arrow && self.could_overload_operand(b)
                 }
                 ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
                     self.written_alloc_dependent(pattern)
@@ -1471,7 +1495,14 @@ impl Sema<'_, '_> {
             return Vec::new();
         }
         if self.ast.exprs.get(x).is_type_dependent()
-            && matches!(self.ast.exprs.get(x).kind(), ExprKind::CXXDependentScopeMemberExpr)
+            && match self.ast.exprs.get(x).kind() {
+                ExprKind::CXXDependentScopeMemberExpr => true,
+                ExprKind::CXXPseudoDestructorExpr => {
+                    let (b, _, _) = self.ast.exprs.pseudo_destructor(x);
+                    self.ast.exprs.get(b).is_type_dependent()
+                }
+                _ => false,
+            }
         {
             return vec![OperSel::Dependent];
         }
@@ -2188,16 +2219,18 @@ impl Sema<'_, '_> {
             }
             let Some(c) = self.ast.types.as_record(self.ety(o)) else { continue };
             let c1 = self.ast.first(c);
-            if classes.contains(&c1)
-                || self
-                    .lookup_in_class_dn(c, eq, crate::lookup::LookupKind::Ordinary)
-                    .decls
-                    .is_empty()
-            {
+            self.suspend_attempt_lookup_count(true);
+            let eq_empty = self
+                .lookup_in_class_dn(c, eq, crate::lookup::LookupKind::Ordinary)
+                .decls
+                .is_empty();
+            if classes.contains(&c1) || eq_empty {
+                self.suspend_attempt_lookup_count(false);
                 continue;
             }
             classes.push(c1);
             let r = self.lookup_in_class_dn(c, ne, crate::lookup::LookupKind::Ordinary);
+            self.suspend_attempt_lookup_count(false);
             for (&d, &raw) in r.decls.iter().zip(&r.found) {
                 push(&mut found, self.ast.first(d), raw);
             }

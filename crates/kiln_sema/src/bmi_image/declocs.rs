@@ -15,13 +15,14 @@
 use super::{Image, Payload, Rd, Res, W, Wr, Writer, bad, fn_spec};
 use crate::Sema;
 use kiln_ast::DeclId;
-use kiln_ast::decl::Defaulted;
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_source::Loc;
 
 const TYPE_SPEC: u8 = 0;
 const REF: u8 = 1;
 const CHUNK: u8 = 2;
 const DEFAULTED_END: u8 = 3;
+const USING_BEGIN: u8 = 4;
 
 /// The section: (record, kind, location), ascending by record and kind.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -63,11 +64,21 @@ impl Writer<'_, '_, '_> {
         let end = s.ast.decls.cold.declarator_end.get(d).filter(|_| {
             s.ast.decls.function(d).is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit)
         });
+        let using_begin = s.ast.decls.cold.begin_loc.get(d).filter(|_| {
+            matches!(
+                s.ast.decls.get(d).kind(),
+                DeclKind::Using
+                    | DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+                    | DeclKind::UsingEnum
+            )
+        });
         for (kind, loc) in [
             (TYPE_SPEC, s.type_spec_locs.get(&d)),
             (REF, s.ref_locs.get(&d)),
             (CHUNK, s.inner_chunk_locs.get(&d)),
             (DEFAULTED_END, end),
+            (USING_BEGIN, using_begin),
         ] {
             let Some(&loc) = loc else { continue };
             match self.loc(loc) {
@@ -108,6 +119,10 @@ pub(super) fn validate_decl_locs(img: &Image) -> Res<()> {
                 Payload::Function { spec, .. }
                     if fn_spec(spec).is_some_and(|s| s.defaulted() == Defaulted::Explicit)
             ),
+            USING_BEGIN => matches!(
+                decl.payload,
+                Payload::Using { .. } | Payload::DepUsing { .. } | Payload::UsingEnum { .. }
+            ),
             _ => false,
         })
     }) && e.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1));
@@ -126,6 +141,10 @@ impl Sema<'_, '_> {
             let Some(&d) = ids.get(i as usize) else { continue };
             if k == DEFAULTED_END {
                 let _ = self.ast.decls.cold.declarator_end.insert(d, at(o));
+                continue;
+            }
+            if k == USING_BEGIN {
+                let _ = self.ast.decls.cold.begin_loc.insert(d, at(o));
                 continue;
             }
             let m = match k {

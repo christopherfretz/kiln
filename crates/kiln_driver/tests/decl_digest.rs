@@ -60,6 +60,30 @@ const STD_HEADERS: &str = r"
 #include <functional>
 ";
 
+const CONCRETE_UNKEYED_ALIAS: &str = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+struct true_type { static constexpr bool value = true; };
+struct false_type { static constexpr bool value = false; };
+template<class...> using expand_to_true = true_type;
+template<class... P> expand_to_true<enable_if_t<P::value>...> and_helper(int);
+template<class...> false_type and_helper(...);
+template<class... P> using And = decltype(and_helper<P...>(0));
+template<class T> struct is_class : false_type {};
+template<class T> struct Fancy { static constexpr bool value = T::nope; };
+template<class P, enable_if_t<And<is_class<P>, Fancy<P>>::value, int> = 0>
+void to_address(const P&);
+template<class P> void to_address(P*);
+typedef char *CharPtr;
+void use(char *p, const char *q, CharPtr r) {
+  to_address(p);
+  to_address(p);
+  to_address(q);
+  to_address(r);
+}
+";
+
 const DESTRUCTOR_WRITTEN_TYPES: &str = r"
 struct Impl {
   using self_type = Impl;
@@ -266,11 +290,11 @@ fn decl_digest(fe: &FrontEnd<'_, '_>) -> DeclDigest {
     digest
 }
 
-fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
+fn observe_with(path: &Path, std: &str, stdlib: &str, compat: u32, mode: &str) -> DeclDigest {
     let mut args = vec![
         "-fsyntax-only".to_owned(),
-        "-std=c++20".to_owned(),
-        "-stdlib=libstdc++".to_owned(),
+        format!("-std={std}"),
+        format!("-stdlib={stdlib}"),
         "-fkiln-decl-extents".to_owned(),
         format!("-fclang-compat={compat}"),
         path.to_str().unwrap().to_owned(),
@@ -288,6 +312,30 @@ fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
     report.value.unwrap()
 }
 
+fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
+    observe_with(path, "c++20", "libstdc++", compat, mode)
+}
+
+fn assert_digest_matches(file: &str, label: &str, baseline: &DeclDigest, observed: &DeclDigest) {
+    let mut diffs = Vec::new();
+    for (key, expected) in baseline {
+        let actual = observed.get(key);
+        if actual != Some(expected) {
+            let act_len = actual.map_or(0, Vec::len);
+            diffs.push(format!(
+                "  MISMATCH {key:?}: observed={act_len} vs baseline={}",
+                expected.len()
+            ));
+        }
+    }
+    for (key, actual) in observed {
+        if !baseline.contains_key(key) {
+            diffs.push(format!("  EXTRA {key:?}: observed={}", actual.len()));
+        }
+    }
+    assert!(diffs.is_empty(), "{file} {label}: {} diffs:\n{}", diffs.len(), diffs.join("\n"));
+}
+
 #[test]
 fn declaration_digest_is_independent_of_written_reference_recording() {
     let dir = scratch::scratch("decl-digest");
@@ -295,6 +343,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
         ("templates.cpp", TEMPLATES),
         ("partial-argument-range.cpp", PARTIAL_ARGUMENT_RANGE),
         ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
+        ("concrete-unkeyed-alias.cpp", CONCRETE_UNKEYED_ALIAS),
         ("destructor-written-types.cpp", DESTRUCTOR_WRITTEN_TYPES),
         ("replay-failed-deduction.cpp", REPLAY_FAILED_DEDUCTION),
         ("std-headers.cpp", STD_HEADERS),
@@ -305,12 +354,49 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
             let baseline = observe(&path, compat, "");
             for mode in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
                 let observed = observe(&path, compat, mode);
-                for (key, expected) in &baseline {
-                    let actual = observed.get(key);
-                    assert_eq!(actual, Some(expected), "{file} compat {compat} {mode}: {key:?}");
-                }
-                assert_eq!(baseline.len(), observed.len(), "{file} compat {compat} {mode}");
+                assert_digest_matches(
+                    file,
+                    &format!("compat {compat} {mode}"),
+                    &baseline,
+                    &observed,
+                );
             }
+        }
+    }
+}
+
+#[test]
+fn declaration_digest_is_independent_of_written_reference_recording_libcxx() {
+    let dir = scratch::scratch("decl-digest-libcxx");
+    let probe = dir.join("probe.cpp");
+    std::fs::write(&probe, "#include <type_traits>\n").unwrap();
+    let probe_ok = run_front_end(
+        "kiln++",
+        &[
+            "-fsyntax-only".to_owned(),
+            "-std=c++20".to_owned(),
+            "-stdlib=libc++".to_owned(),
+            probe.to_str().unwrap().to_owned(),
+        ],
+        FrontEndOptions::default(),
+        |_| (),
+    )
+    .is_ok_and(|r| r.errors == 0);
+    if !probe_ok {
+        return;
+    }
+    let path = dir.join("std-headers.cpp");
+    std::fs::write(&path, STD_HEADERS).unwrap();
+    for std in ["c++20", "c++23"] {
+        let baseline = observe_with(&path, std, "libc++", 22, "");
+        for mode in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let observed = observe_with(&path, std, "libc++", 22, mode);
+            assert_digest_matches(
+                "std-headers.cpp",
+                &format!("libc++ {std} compat 22 {mode}"),
+                &baseline,
+                &observed,
+            );
         }
     }
 }
