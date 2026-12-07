@@ -12191,7 +12191,9 @@ template head and constraints, followed by the key arguments and
 Under `KILN_VERIFY_WRITTEN_REFS=1` the verifier additionally checks every
 key's failure-point presence, reason, child delegation bounds, and
 `after_failure` ordering; verifies that every reached occurrence of a
-discarded attempt has either a covering keyed row or a `SpecMiss`; rejects
+discarded attempt (and every dependent qualifier component bound during a
+still-dependent carry) has either a covering keyed row or a `SpecMiss` (never
+`unaccounted=0` without a covering row for a bound qualifier); rejects
 spurious `SpecMiss` rows at occurrences covered by failed keys when no
 uncovered attempt or non-attempt miss justifies them; and shadow-compares
 `Skip` repeats of committed failed `PartialMatch`, `Alias`, `DefaultArg`, and

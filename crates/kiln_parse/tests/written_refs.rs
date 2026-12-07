@@ -15617,6 +15617,7 @@ char* use_copy(char* a, char* b, char* out) { return copy_impl<false>(a, b, out)
         };
         let target = Target::for_arch(Arch::X86_64);
         let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        drop(engine);
         let diags = sink.take();
         let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
         assert!(diags.is_empty(), "compat {clang_compat} unexpected diags: {diags:?}\n{dump}");
@@ -15641,6 +15642,165 @@ char* use_copy(char* a, char* b, char* out) { return copy_impl<false>(a, b, out)
             }
         }
         assert!(deduce_count >= 3, "compat {clang_compat} expected >= 3 deduce keys:\n{dump}");
+    }
+}
+
+/// WP-4670 PR 5 (F6): when an explicit-argument deduction step carries a
+/// still-dependent tail (`::type`, `::val`) whose qualifier prefix already
+/// bound during that step (`Sel<0>::Inner`, `Sel<0>::Mem::Tm`), every bound
+/// qualifier component MUST get a concrete row under the `Deduction` key
+/// (never `unaccounted=0` without those rows), and a bound qualifier hidden
+/// inside an unkeyed dependent alias must fail closed (`unaccounted >= 1` and
+/// a `SpecMiss`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers carry_qual_lookup2, carry_qual_member, and hidden-alias fail-closed cases"
+)]
+fn carry_qual_lookup2_and_carry_qual_member_record_bound_qualifier_rows() {
+    use kiln_ast::written_refs::{SUBST_DEPENDENT, SubstKind, SubstOutcome};
+
+    // Repro 1: `carry_qual_lookup2` (`Sel<I>::template Inner<U>::type`)
+    const CARRY_QUAL_LOOKUP2: &str = r"
+template<int I> struct Sel { template<class U> struct Inner { using type = U; }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> typename Sel<I>::template Inner<U>::type& h(pr<U>&);
+template<int I, class... T> int& h(tup<T...>&);
+int& f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    // Repro 2: `carry_qual_member` (`Sel<I>::Mem::template Tm<U>::type`) + expr carry
+    const CARRY_QUAL_MEMBER: &str = r"
+template<int I> struct Sel {
+    struct Mem {
+        template<class U> struct Tm {
+            using type = U;
+            static constexpr int val = 1;
+        };
+    };
+};
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> typename Sel<I>::Mem::template Tm<U>::type& hm(pr<U>&);
+template<int I, class... T> int& hm(tup<T...>&);
+template<int I, class U> decltype(Sel<I>::Mem::template Tm<U>::val) he(pr<U>&);
+template<int I, class... T> int he(tup<T...>&);
+int& fm(tup<int, long>& t) { return hm<0>(t); }
+int fe(tup<int, long>& t) { return he<0>(t); }
+";
+
+    // Dependent alias hiding a bound qualifier during explicit-arg carry -> fail closed!
+    const HIDDEN_ALIAS_QUAL: &str = r"
+template<int I> struct Sel { template<class U> struct Inner { using type = U; }; };
+template<int I, class U> using Helper = typename Sel<I>::template Inner<U>::type;
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> Helper<I, U>& ha(pr<U>&);
+template<int I, class... T> int& ha(tup<T...>&);
+int& fa(tup<int, long>& t) { return ha<0>(t); }
+";
+
+    let run = |name: &str, src: &str, clang_compat: u32, verify_written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        drop(engine);
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            diags.is_empty(),
+            "{name} compat {clang_compat} verify={verify_written_refs} diags: {diags:?}\n{dump}"
+        );
+        assert!(
+            tu.shadow_failed_repeat_mismatches.is_empty(),
+            "{name} compat {clang_compat} shadow mismatches: {:?}",
+            tu.shadow_failed_repeat_mismatches
+        );
+        (tu, sm, dump)
+    };
+
+    for clang_compat in [19, 22] {
+        // 1. carry_qual_lookup2: `'Inner'` gets a concrete row under the rejected Deduction key.
+        let (_, _, dump_off) =
+            run("carry_qual_lookup2.cpp", CARRY_QUAL_LOOKUP2, clang_compat, false);
+        let (tu, sm, dump_on) =
+            run("carry_qual_lookup2.cpp", CARRY_QUAL_LOOKUP2, clang_compat, true);
+        assert_eq!(dump_off, dump_on, "carry_qual_lookup2 compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "compat {clang_compat}:\n{dump_on}");
+        let deduce_keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(deduce_keys.len(), 1, "compat {clang_compat}:\n{dump_on}");
+        let (kid, key) = deduce_keys[0];
+        assert_eq!(key.unaccounted(), Some(0), "compat {clang_compat}:\n{dump_on}");
+        let rows = refs.subst_rows(kid);
+        assert!(
+            rows.iter().any(|r| {
+                r.entity.is_some()
+                    && r.flags & SUBST_DEPENDENT == 0
+                    && sm.span_text(refs.get(r.entry).range) == Some("Inner")
+            }),
+            "carry_qual_lookup2 must record concrete row for 'Inner' (compat {clang_compat}):\n{dump_on}"
+        );
+
+        // 2. carry_qual_member: BOTH `'Mem'` and `'Tm'` get concrete rows (type & expr).
+        let (_, _, dump_off) = run("carry_qual_member.cpp", CARRY_QUAL_MEMBER, clang_compat, false);
+        let (tu, sm, dump_on) = run("carry_qual_member.cpp", CARRY_QUAL_MEMBER, clang_compat, true);
+        assert_eq!(dump_off, dump_on, "carry_qual_member compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "compat {clang_compat}:\n{dump_on}");
+        let deduce_keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(deduce_keys.len(), 2, "compat {clang_compat}:\n{dump_on}");
+        for (kid, key) in deduce_keys {
+            assert_eq!(key.unaccounted(), Some(0), "compat {clang_compat}:\n{dump_on}");
+            let rows = refs.subst_rows(kid);
+            for expected in ["Mem", "Tm"] {
+                assert!(
+                    rows.iter().any(|r| {
+                        r.entity.is_some()
+                            && r.flags & SUBST_DEPENDENT == 0
+                            && sm.span_text(refs.get(r.entry).range) == Some(expected)
+                    }),
+                    "carry_qual_member missing concrete row for '{expected}' (compat {clang_compat}):\n{dump_on}"
+                );
+            }
+        }
+
+        // 3. Dependent alias hiding a bound qualifier fails closed (never unaccounted=0 without row).
+        let (_, _, dump_off) = run("hidden_alias_qual.cpp", HIDDEN_ALIAS_QUAL, clang_compat, false);
+        let (tu, _, dump_on) = run("hidden_alias_qual.cpp", HIDDEN_ALIAS_QUAL, clang_compat, true);
+        assert_eq!(dump_off, dump_on, "hidden_alias_qual compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        assert!(
+            !refs.spec_misses().is_empty(),
+            "hidden bound qualifier inside dependent alias must fail closed with SpecMiss (compat {clang_compat}):\n{dump_on}"
+        );
+        for (_, k) in refs.subst_keys() {
+            if k.kind == SubstKind::Deduction {
+                assert!(
+                    k.unaccounted().is_none_or(|n| n > 0),
+                    "deduce key without bound-qualifier row must not claim unaccounted=0:\n{dump_on}"
+                );
+            }
+        }
     }
 }
 

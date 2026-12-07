@@ -2385,6 +2385,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+            self.verify_carried_bound_quals(attempt, owner_first);
             if attempt.key.is_none() && attempt.occurrences.is_empty() {
                 for &at in &attempt.missed_locs {
                     needs_spec_miss.insert((owner_first, at));
@@ -2407,6 +2408,74 @@ impl Sema<'_, '_> {
                     "spurious SpecMiss for '{name}' remains at occurrence already covered by a failed key"
                 );
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(miss.at))
+                    .arg(msg)
+                    .emit(self.diags);
+            }
+        }
+    }
+
+    /// WP-4670 PR 5 (F6): verifies that every dependent qualifier component
+    /// bound during a still-dependent carry in a discarded attempt either has
+    /// a concrete covering row under the attempt's key (or a child key) or
+    /// fails closed with a `SpecMiss` (and never leaves `unaccounted=0` on the
+    /// attempt key without a covering row).
+    fn verify_carried_bound_quals(
+        &self,
+        attempt: &crate::written_keys::FailedAttemptCheck,
+        owner_first: DeclId,
+    ) {
+        use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+        if attempt.carried_bound_quals.is_empty() {
+            return;
+        }
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        for &qid in &attempt.carried_bound_quals {
+            let at = wr.get(qid).range.lo;
+            let covered_by_child = attempt.covered.iter().any(|&(ck, w)| {
+                w == qid && crate::written_keys::attempt_rows_cover(wr.subst_rows(ck), qid)
+            });
+            let covered_by_key = covered_by_child
+                || attempt.key.is_some_and(|k| {
+                    let sk = wr.subst_key(k);
+                    matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                        && if sk.kind == SubstKind::Deduction {
+                            crate::written_keys::deduction_key_covers_occurrence(
+                                wr,
+                                sk.template,
+                                sk.args,
+                                wr.subst_rows(k),
+                                wr.subst_delegations(k),
+                                qid,
+                            )
+                        } else {
+                            crate::written_keys::attempt_rows_cover(wr.subst_rows(k), qid)
+                        }
+                });
+            if covered_by_key {
+                continue;
+            }
+            let name = self.decl_name(attempt.owner);
+            let key_claims_complete =
+                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let has_miss = wr
+                .spec_misses()
+                .iter()
+                .any(|m| m.at == at && self.ast.first(m.spec) == owner_first);
+            if key_claims_complete || !has_miss {
+                let msg = if key_claims_complete {
+                    format!(
+                        "failed attempt bound qualifier {} of '{name}' has no covering row under complete key",
+                        qid.index()
+                    )
+                } else {
+                    format!(
+                        "failed attempt bound qualifier {} of '{name}' has neither a covering keyed row nor a SpecMiss",
+                        qid.index()
+                    )
+                };
+                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                     .arg(msg)
                     .emit(self.diags);
             }

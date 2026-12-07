@@ -712,7 +712,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// arguments): `r` is written where `n` was and its node stands for
     /// `n`'s entry ([`Self::rebuilt_still_dependent`]'s for a template
     /// name).
-    fn rebuilt_template_name(&mut self, n: TemplateNameId, loc: Loc, r: TemplateNameId) {
+    fn rebuilt_template_name(
+        &mut self,
+        n: TemplateNameId,
+        loc: Loc,
+        r: TemplateNameId,
+        nns: NnsId,
+    ) {
         if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
             return;
         }
@@ -727,10 +733,15 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if self.guessed(at) {
             return;
         }
-        let refs = &mut self.sema.ast.written_refs;
-        if let Some(w) = refs.pattern_entry(PatternNode::Template(n, at)) {
-            refs.note_pattern_node(PatternNode::Template(r, at), w);
-        }
+        let old = PatternNode::Template(n, at);
+        let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
+            return;
+        };
+        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
+        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
+            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
+        });
+        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
     }
 
     /// Whether the dependent type `q` substituted at anchor `loc` has a
@@ -832,11 +843,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             .unwrap_or_else(|| self.pattern_loc(r, self.written_peek(WrittenKey::Type(r), loc)));
         let new = PatternNode::Type(r.without_quals(), at);
         self.sema.ast.written_refs.note_pattern_node(new, w);
-        // Its keyed row and expanded mark (spec/ast.md §18.14.2).
-        if self.sema.ast.written_refs.subst_keys_on() {
+        // Its keyed row and expanded mark (spec/ast.md §18.14.2), plus any
+        // bound qualifier components resolved during this step (WP-4670 PR 5 F6).
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
             let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
             self.sema.note_keyed_still_dependent(w, key, old, new);
-        }
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_qualifiers(w, key, r);
     }
 
     /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
@@ -1606,7 +1622,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .ast
                 .types
                 .template_name(TemplateName::DependentIdentifier { nns: q, name });
-            self.rebuilt_template_name(n, loc, r);
+            self.rebuilt_template_name(n, loc, r, q);
             return Ok(r);
         }
         let trapped = self.sema.sfinae_errors();

@@ -328,6 +328,7 @@ pub(crate) struct FailedAttemptCheck {
     pub(crate) occurrences: Vec<WrittenRefId>,
     pub(crate) covered: Vec<(SubstKeyId, WrittenRefId)>,
     pub(crate) missed_locs: Vec<Loc>,
+    pub(crate) carried_bound_quals: Vec<WrittenRefId>,
 }
 
 /// One substitution in progress (§18.14.3).
@@ -3181,9 +3182,21 @@ impl Sema<'_, '_> {
                     account.silent || unsettled
                 };
                 // An unrecorded child can be omitted only when every lookup
-                // is accounted for. A silent child must keep the caller
-                // incomplete too.
-                omit_parent_edge = withheld && account.unaccounted == 0;
+                // is accounted for and every concrete bound row has a `SpecRef`
+                // twin in `specs()` (which gets marked `unkeyed.<kind>` below).
+                // A silent child or a bound row without a `specs()` twin must
+                // keep the caller incomplete too.
+                let drops_unmirrored_bound = s.rows.iter().any(|r| {
+                    (r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+                        && !s.events.iter().any(|e| {
+                            matches!(
+                                *e,
+                                ScopeEvent::Twin(id, _)
+                                    if self.ast.written_refs.spec(id).entry == r.entry
+                            )
+                        })
+                });
+                omit_parent_edge = withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
             }
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
@@ -7463,6 +7476,7 @@ mod tests {
                 occurrences: vec![w0, w1],
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
+                carried_bound_quals: Vec::new(),
             });
             s.report_written_ref_faults();
             let diags = sink.take();
@@ -7484,9 +7498,60 @@ mod tests {
                 occurrences: vec![w0],
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
+                carried_bound_quals: Vec::new(),
             });
             s.report_written_ref_faults();
             assert!(sink.take().is_empty(), "justified SpecMiss must pass");
+        });
+
+        // Check 4 (F6): a bound qualifier carried during a still-dependent step
+        // must be covered by a concrete row if the key claims unaccounted=0.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("f6.cpp", "a b c".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let span = |a, b| Span::new(lo(a), lo(b));
+            let tu = s.ast.tu;
+            let w0 = add_dep(s, span(0, 1));
+            let w1 = add_dep(s, span(2, 3));
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            s.set_verify_written_substitutions(true);
+
+            let k_dep = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    a_int,
+                    DeductionExtra::try_new(DeductionStep::Deduce, 1, 0).unwrap().encode(),
+                    &[SubstRef {
+                        entry: w1,
+                        entity: None,
+                        found: None,
+                        adl: None,
+                        routes: None,
+                        udir: None,
+                        naming_class: None,
+                        flags: kiln_ast::written_refs::SUBST_DEPENDENT,
+                        how: RefLookup::None,
+                    }],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .unwrap();
+            s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
+                owner: tu,
+                key: Some(k_dep),
+                occurrences: Vec::new(),
+                covered: Vec::new(),
+                missed_locs: Vec::new(),
+                carried_bound_quals: vec![w0],
+            });
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 1, "expected F6 bound-qualifier fault: {diags:?}");
+            assert!(diags[0].message.contains("has no covering row under complete key"));
         });
     }
 
