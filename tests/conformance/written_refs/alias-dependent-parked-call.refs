@@ -1,0 +1,93 @@
+14:1-14:2  type  'T' -> T@13:17 in=declval@14:5
+17:1-17:2  type  'T' -> T@16:17 in=forward_ref@17:5
+17:17-17:18  type  'T' -> T@16:17 in=x@17:20
+28:12-28:13  type  'T' -> T@27:17 in=(anonymous)@28:14
+34:11-34:12  type  'T' -> T@33:17 in=(anonymous)@34:13
+49:22-49:23  type  'S' -> S@47:17 in=GenerateCheck@48:7
+49:14-49:21  expr  'declval' -> (dependent) in=GenerateCheck@48:7 def=1+adl
+49:14-49:21  expr  'declval' def=declval@14:5
+49:14-49:21  expr  'declval' -> declval<ConcreteSeq &>@14:5 found=declval@14:5 spec=GenerateCheck@48:7 adl-ns= routes=ord(::->declval@14:5)
+49:14-49:21  expr  'declval' -> declval<ConcreteSeq &>@14:5 found=declval@14:5 key=alias:GenerateCheck@48:7<ConcreteSeq> adl-ns= routes=ord(::->declval@14:5)
+49:28-49:36  member  'generate' -> (dependent) in=GenerateCheck@48:7
+49:28-49:36  member  'generate' -> ConcreteSeq::generate@44:8 spec=GenerateCheck@48:7
+49:28-49:36  member  'generate' -> ConcreteSeq::generate@44:8 key=alias:GenerateCheck@48:7<ConcreteSeq>
+49:37-49:44  expr  'declval' -> declval<int *>@14:5 found=declval@14:5 in=GenerateCheck@48:7 adl-ns= routes=ord(::->declval@14:5)
+49:54-49:61  expr  'declval' -> declval<int *>@14:5 found=declval@14:5 in=GenerateCheck@48:7 adl-ns= routes=ord(::->declval@14:5)
+51:57-51:58  type  'S' -> S@51:17 in=IfSeedSeq@52:7
+51:43-51:56  template  'GenerateCheck' -> GenerateCheck@48:7 in=IfSeedSeq@52:7
+52:19-52:20  type  'R' -> R@51:26 in=IfSeedSeq@52:7
+56:13-56:14  type  'S' -> S@54:17 in=MixedCheck@55:7
+56:5-56:12  expr  'declval' -> (dependent) in=MixedCheck@55:7 def=1+adl
+56:5-56:12  expr  'declval' def=declval@14:5
+56:19-56:27  member  'generate' -> (dependent) in=MixedCheck@55:7
+56:28-56:35  expr  'declval' -> declval<int *>@14:5 found=declval@14:5 in=MixedCheck@55:7 adl-ns= routes=ord(::->declval@14:5)
+56:45-56:52  expr  'declval' -> declval<int *>@14:5 found=declval@14:5 in=MixedCheck@55:7 adl-ns= routes=ord(::->declval@14:5)
+57:5-57:11  expr  'tag_of' -> (dependent) in=MixedCheck@55:7 def=1+adl
+57:5-57:11  expr  'tag_of' def=tag_of@28:5
+57:5-57:11  expr  'tag_of' -> tag_of<int>@28:5 found=tag_of@28:5 spec=MixedCheck@55:7 adl-ns= routes=ord(::->tag_of@28:5)
+57:29-57:30  nns  'R' -> R@54:26 in=MixedCheck@55:7
+57:32-57:36  type  'type' -> (dependent) q=57:29 in=MixedCheck@55:7 dep-lookup=type-member
+57:32-57:36  type  'type' -> Fixed::type@23:9 spec=MixedCheck@55:7
+57:12-57:19  expr  'declval' -> (dependent) in=MixedCheck@55:7 def=1+adl
+57:12-57:19  expr  'declval' def=declval@14:5
+57:12-57:19  expr  'declval' -> declval<int *>@14:5 found=declval@14:5 spec=MixedCheck@55:7 adl-ns= routes=ord(::->declval@14:5)
+56:61-56:62  operator  ',' -> (dependent) in=MixedCheck@55:7 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+59:54-59:55  type  'S' -> S@59:17 in=IfMixed@60:7
+59:57-59:58  type  'R' -> R@59:26 in=IfMixed@60:7
+59:43-59:53  template  'MixedCheck' -> MixedCheck@55:7 in=IfMixed@60:7
+60:17-60:18  type  'R' -> R@59:26 in=IfMixed@60:7
+63:41-63:42  type  'T' -> T@62:17 in=ForwardRef@63:7
+63:29-63:40  expr  'forward_ref' -> (dependent) in=ForwardRef@63:7 def=1+adl
+63:29-63:40  expr  'forward_ref' def=forward_ref@17:5
+63:52-63:53  type  'T' -> T@62:17 in=ForwardRef@63:7
+63:44-63:51  expr  'declval' -> (dependent) in=ForwardRef@63:7 def=1+adl
+63:44-63:51  expr  'declval' def=declval@14:5
+65:43-65:44  type  'T' -> T@65:17 in=Wrapper@66:8
+65:32-65:42  template  'ForwardRef' -> ForwardRef@63:7 in=Wrapper@66:8
+69:27-69:32  expr  'probe' -> (dependent) in=AdlCheck@69:7 def=1+adl
+69:27-69:32  expr  'probe' def=probe@34:5
+69:27-69:32  expr  'probe' -> probe<ns::Item>@34:5 found=probe@34:5 spec=AdlCheck@69:7 adl-ns=ns@36:11 adl-cls=ns::Item@37:8 adl-bring=ns@36:11<-ns::Item@37:8 routes=ord(::->probe@34:5)
+69:27-69:32  expr  'probe' -> probe<ns::Item>@34:5 found=probe@34:5 key=alias:AdlCheck@69:7<ns::Item> adl-ns=ns@36:11 adl-cls=ns::Item@37:8 adl-bring=ns@36:11<-ns::Item@37:8 routes=ord(::->probe@34:5)
+69:41-69:42  type  'S' -> S@68:17 in=AdlCheck@69:7
+69:33-69:40  expr  'declval' -> (dependent) in=AdlCheck@69:7 def=1+adl
+69:33-69:40  expr  'declval' def=declval@14:5
+69:33-69:40  expr  'declval' -> declval<ns::Item &>@14:5 found=declval@14:5 spec=AdlCheck@69:7 adl-ns= routes=ord(::->declval@14:5)
+69:33-69:40  expr  'declval' -> declval<ns::Item &>@14:5 found=declval@14:5 key=alias:AdlCheck@69:7<ns::Item> adl-ns= routes=ord(::->declval@14:5)
+79:38-79:43  type  'Owner' -> Owner@72:8 in=Owner::PickCheck@79:9 how=injected
+79:30-79:37  expr  'declval' -> (dependent) in=Owner::PickCheck@79:9 def=1+adl
+79:30-79:37  expr  'declval' def=declval@14:5
+79:62-79:63  type  'U' -> U@78:19 in=Owner::PickCheck@79:9
+79:57-79:61  template  'pick' -> (dependent) in=Owner::PickCheck@79:9
+81:42-81:43  type  'U' -> U@81:19 in=Owner::Holder@82:10
+81:32-81:41  template  'PickCheck' -> Owner::PickCheck@79:9 in=Owner::Holder@82:10
+85:21-85:22  type  'U' -> U@84:19 in=(anonymous)@85:23
+85:14-85:20  template  'Holder' -> Owner::Holder@82:10 in=(anonymous)@85:23
+90:13-90:14  type  'T' -> T@88:17 in=UseDependent::seed@90:21
+90:3-90:12  template  'IfSeedSeq' -> IfSeedSeq@52:7 in=UseDependent::seed@90:21
+91:11-91:12  type  'T' -> T@88:17 in=UseDependent::mixed@91:21
+91:14-91:19  type  'Fixed' -> Fixed@19:8 in=UseDependent::mixed@91:21
+91:3-91:10  template  'IfMixed' -> IfMixed@60:7 in=UseDependent::mixed@91:21
+92:11-92:12  type  'T' -> T@88:17 in=UseDependent::wrap@92:14
+92:3-92:10  template  'Wrapper' -> Wrapper@66:8 in=UseDependent::wrap@92:14
+97:22-97:23  type  'T' -> T@95:17 in=UseAdl::R@97:9
+97:13-97:21  template  'AdlCheck' -> AdlCheck@69:7 in=UseAdl::R@97:9
+100:32-100:43  type  'ConcreteSeq' -> ConcreteSeq@43:8 in=ConcreteSeed@100:7
+100:22-100:31  template  'IfSeedSeq' -> IfSeedSeq@52:7 in=ConcreteSeed@100:7
+101:28-101:30  nns  'ns' -> ns@36:11 in=ConcreteAdl@101:7 routes=ord(::->ns@36:11)
+101:32-101:36  type  'Item' -> ns::Item@37:8 q=101:28 in=ConcreteAdl@101:7 routes=qual(ns@36:11->ns::Item@37:8)
+101:21-101:27  nns  'UseAdl' -> UseAdl@96:8 in=ConcreteAdl@101:7
+101:39-101:40  type  'R' -> UseAdl<ns::Item>::R@97:9 q=101:21 in=ConcreteAdl@101:7
+keys  key=alias:AdlCheck@69:7<ns::Item> rows=2 unaccounted=0
+keys  key=alias:AdlCheck@69:7<ns::Item> root[0]=decltype(probe(declval<ns::Item &>()))
+keys  key=alias:GenerateCheck@48:7<ConcreteSeq> rows=2 unaccounted=0
+keys  key=alias:GenerateCheck@48:7<ConcreteSeq> root[0]=decltype(declval<ConcreteSeq &>().generate(declval<int *>(), declval<int *>()))
+keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 rows=0 unaccounted=0
+keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 root[0]=MixedCheck<T, Fixed>
+keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 rows=0 unaccounted=0
+keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 root[0]=GenerateCheck<ConcreteSeq>
+keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 rows=0 unaccounted=0
+keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 root[0]=GenerateCheck<T>
+keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 rows=0 unaccounted=0
+keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 root[0]=Owner::PickCheck<U>
+keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 root[0]=ForwardRef<T>

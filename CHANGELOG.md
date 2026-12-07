@@ -8,6 +8,66 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4742)
+
+- Expose stable pattern-relative coordinates for `SubstKind::Deduction` keys
+  through `WrittenRefs::subst_region(ast, id)` by adding `RegionPart` variants
+  `ReturnType`, `ParamType`, `Noexcept`, and `Explicit` and recording function
+  template declaration regions across return types (leading, declarator-wrapped,
+  conversion-type-id, trailing), parameter types (indexed, excluding default
+  function arguments), template-head parameters and default template arguments
+  (including redeclared defaults), trailing `requires` clauses, conditional
+  `explicit(...)` specifiers, and `noexcept(...)` specifications (including
+  late-parsed member `noexcept`). Scope region presence checks by kind
+  (`has_subst_region_for`) so existing `Alias`, `DefaultArg`, `PartialMatch`,
+  and `Satisfaction` regions remain isolated (with `libcxx-cxx23` gaining one
+  complete `Satisfaction` key on recursive `std::byteswap<unsigned long>`,
+  `576 -> 577`, `no-account: 1 -> 0`, because function-template regions attach
+  before parsing the body; abbreviated/mixed-head function templates omit
+  `Constraint` spans to fail closed, and regions past `u16::MAX` spans or
+  parameters are withheld cleanly without panicking); verify Deduction
+  row and failure-entry region membership under `KILN_VERIFY_WRITTEN_REFS=1`;
+  bump PCH `FORMAT_VERSION` to 270 and BMI `IMAGE_VERSION` to 178
+  (`spec/ast.md` §18.14.11–12, `spec/pch.md`, `spec/modules.md`).
+
+### Added (WP-4734)
+
+- Add `Ast::call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool`
+  (and `ExprNode::is_instantiation_dependent(&self) -> bool`) to report
+  whether an ordinary unqualified `CallExpr` defers lookup and
+  argument-dependent lookup to template instantiation (`[temp.dep]/2`,
+  `[temp.dep.candidate]`, `spec/ast.md` §20.1). Operator-syntax calls and
+  member calls are explicitly out of scope and return `false`.
+
+### Fixed (WP-4734)
+
+- Stop setting `ExprDeps::INSTANTIATION` on references to non-dependent
+  template-local variables, parameters, structured bindings, and contract
+  result bindings (`AstBuilder::decl_deps`), using spare bit
+  `ExprDeps::LOCAL` (bit 5, value 32) instead (`Substituter::needs_rebuild`,
+  PCH snapshots, and BMI body serialization/validation preserve
+  `ExprDeps::LOCAL` so specializations continue to remap locals and re-check
+  expressions; `spec/ast.md` §5.1, `spec/modules.md` §11.11, `spec/pch.md`).
+  Non-dependent unqualified calls inside member templates of non-template
+  classes (such as `h(*this, radix, v)`) and non-dependent array `new`
+  expressions with template-local bounds (`new char[n + 1]`) are no longer
+  spuriously marked instantiation-dependent. Bumps BMI `IMAGE_VERSION`
+  (176 -> 177) and PCH snapshot `FORMAT_VERSION` (268 -> 269).
+- Align Itanium mangling of `sizeof`, `noexcept`, and `decltype` expressions
+  over non-dependent function parameters in function template signatures
+  with clang 19 and clang 22 (`A<sizeof(n)>` -> `ILm4E`,
+  `decltype(t + sizeof(n))` -> `plfp0_Lm4E`, `A<noexcept(h(n))>` -> `ILm0E`;
+  `spec/abi.md` §8.15, `tests/mangle/template_local_fold.cpp`).
+
+### Changed (WP-4733)
+
+- Serialize heavy `std.cppm` / `std.compat.cppm` tests in `cargo xtask test`
+  via a two-phase exclusive scheduler (`runner::WorkQueue`) so all normal tests
+  run at full `-j` parallelism first and heavy standard-module tests then run
+  strictly one at a time with zero concurrent normal-test contention (holding
+  no jobserver token while waiting), and add per-test slow-duration summary
+  reporting (`--slow-threshold <secs>`, default `30` s; `spec/harness.md`).
+
 ### Added (WP-4730)
 
 - Record route sets (`RouteState::Complete` empty or populated with all
@@ -120,6 +180,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   marks where keys commit (spec/ast.md §18.14). Carried across PCH snapshots
   (`FORMAT_VERSION` 268) and C++20 module declaration images
   (`IMAGE_VERSION` 176).
+
+### Fixed (WP-4738)
+
+- Record the enclosing written namespace opening in both `DeclArena::lexical_ctx`
+  and `DeclArena::written_ns` for every explicit instantiation declaration and
+  definition (`[temp.explicit]`, `[namespace.def]`) — class templates, function
+  templates, variable templates, member functions, static data members, and
+  member classes (including repeated `extern template` and no-effect explicit
+  instantiations following an explicit specialization) — as well as explicit and
+  partial specializations (`[temp.expl.spec]`, including member class explicit
+  specializations in reopened namespaces) across reopened namespaces, header +
+  translation-unit boundaries, inline namespaces, and out-of-line qualified
+  forms. Per-directive redeclaration `DeclId`s (`class_inst_redecl`,
+  `function_inst_redecl`, `var_inst_redecl`) keep each earlier `extern template`
+  declaration's opening unclobbered while giving each directive its own opening,
+  extent, `written_refs` owner, and `members(opening)` entry (including function
+  and member function `extern template` declarations); kiln-only non-class
+  directive redeclarations carry `DeclMisc::expl_inst_directive` so `-fdump-ast`
+  stays aligned with the clang oracle and variable/static-member definitions do
+  not carry `VarStorage::Extern` or count as variable definitions. Visibility
+  walks in `kiln_ast::visibility` continue to follow clang's `getDeclContext()`
+  rule (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module
+  BMI declaration images without schema version bumps (`PCH 266`, `IMAGE 174`
+  unchanged; `spec/ast.md` §4.1/§4.3); module interfaces containing out-of-line
+  explicit specializations of members of class templates (member functions,
+  static data members, member classes — fixing a pre-existing native-image bug
+  that silently dropped member explicit specializations so importers saw the
+  unspecialized generic member), no-effect class or function explicit
+  instantiations after an explicit specialization, or repeated function
+  `extern template` declarations across reopened namespace openings fail closed
+  out of the native image and replay from source so specialized definitions and
+  per-opening metadata are preserved.
 
 ### Fixed (WP-4708)
 

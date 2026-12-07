@@ -1,0 +1,54 @@
+TranslationUnitDecl
+|-NamespaceDecl n
+| |-ClassTemplateDecl B
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | |-CXXRecordDecl struct B definition
+| | | |-CXXRecordDecl struct In definition
+| | | |-CXXMethodDecl get 'int ()' implicit-inline
+| | | | `-CompoundStmt
+| | | |   `-ReturnStmt
+| | | |     `-IntegerLiteral 'int' 1
+| | | `-VarDecl s 'long' static
+| | |-ClassTemplateSpecializationDecl struct B definition implicit_instantiation
+| | | |-TemplateArgument type 'char'
+| | | |-CXXRecordDecl struct In
+| | | |-CXXMethodDecl get 'int ()' implicit-inline
+| | | `-VarDecl s 'long' static
+| | |-ClassTemplateSpecializationDecl struct B definition implicit_instantiation
+| | | |-TemplateArgument type 'long'
+| | | |-CXXRecordDecl struct In
+| | | |-CXXMethodDecl get 'int ()' implicit-inline
+| | | | `-CompoundStmt
+| | | |   `-ReturnStmt
+| | | |     `-IntegerLiteral 'int' 1
+| | | `-VarDecl used s 'long' static
+| | `-ClassTemplateSpecializationDecl struct B definition implicit_instantiation
+| |   |-TemplateArgument type 'short'
+| |   |-CXXRecordDecl struct In definition
+| |   |-CXXMethodDecl get 'int ()' implicit-inline
+| |   `-VarDecl s 'long' static
+| |-VarDecl parent s 'long' cinit
+| | `-ImplicitCastExpr 'long' <IntegralCast>
+| |   `-IntegerLiteral 'int' 7
+| |-VarTemplateDecl v
+| | |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| | |-VarDecl v 'T' cinit
+| | | `-IntegerLiteral 'int' 1
+| | `-VarTemplateSpecialization 'v' 'int'
+| |-CXXRecordDecl parent struct In definition
+| |-VarTemplateSpecializationDecl used v 'int' explicit_instantiation_definition cinit
+| | |-TemplateArgument type 'int'
+| | `-IntegerLiteral 'int' 1
+| `-VarDecl parent used s 'long' cinit
+|   `-ImplicitCastExpr 'long' <IntegralCast>
+|     `-IntegerLiteral 'int' 7
+|-NamespaceDecl n original Namespace 'n'
+`-FunctionDecl use 'long ()'
+  `-CompoundStmt
+    `-ReturnStmt
+      `-BinaryOperator 'long' '+'
+        |-ImplicitCastExpr 'long' <IntegralCast>
+        | `-ImplicitCastExpr 'int' <LValueToRValue>
+        |   `-DeclRefExpr 'int' lvalue VarTemplateSpecialization 'v' 'int' (VarTemplate 'v')
+        `-ImplicitCastExpr 'long' <LValueToRValue>
+          `-DeclRefExpr 'long' lvalue Var 's' 'long'

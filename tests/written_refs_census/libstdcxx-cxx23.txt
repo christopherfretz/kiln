@@ -1,6 +1,6 @@
 files=1
 spec-misses=1
-kind=alias keys=2264 complete=2264 no-account=0 rows=1889 unkeyed=36 failed=148 rejected=0 diverged=0
+kind=alias keys=2266 complete=2266 no-account=0 rows=1889 unkeyed=36 failed=148 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -10,9 +10,9 @@ kind=deduce keys=369 complete=368 no-account=0 rows=269 unkeyed=0 failed=291 rej
   unaccounted by reason: silent 0  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=678 complete=564 no-account=0 rows=456 unkeyed=40
+kind=default keys=678 complete=574 no-account=0 rows=456 unkeyed=40
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 154  delegation:alias 10  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 154  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0

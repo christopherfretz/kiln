@@ -2308,6 +2308,17 @@ pub enum RegionPart {
     /// A concept's constraint-expression, or a declaration's head/trailing
     /// requires-clause or type-constraint.
     Constraint = 5,
+    /// A function template's return type (leading, declarator-wrapped,
+    /// conversion-type-id, or trailing return type; WP-4742).
+    ReturnType = 6,
+    /// A function template's parameter type (`index` = zero-based parameter
+    /// position; WP-4742).
+    ParamType = 7,
+    /// A function template's exception specification (`noexcept(...)` or
+    /// dynamic `throw(...)`; WP-4742).
+    Noexcept = 8,
+    /// A function template's conditional `explicit(...)` specifier (WP-4742).
+    Explicit = 9,
 }
 
 impl RegionPart {
@@ -2320,6 +2331,10 @@ impl RegionPart {
             3 => Some(RegionPart::AliasType),
             4 => Some(RegionPart::DefaultArg),
             5 => Some(RegionPart::Constraint),
+            6 => Some(RegionPart::ReturnType),
+            7 => Some(RegionPart::ParamType),
+            8 => Some(RegionPart::Noexcept),
+            9 => Some(RegionPart::Explicit),
             _ => None,
         }
     }
@@ -2333,7 +2348,17 @@ impl RegionPart {
             SubstKind::Alias => matches!(self, RegionPart::AliasType | RegionPart::TtpParams),
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
-            SubstKind::Deduction => false,
+            SubstKind::Deduction => matches!(
+                self,
+                RegionPart::NttpType
+                    | RegionPart::TtpParams
+                    | RegionPart::DefaultArg
+                    | RegionPart::Constraint
+                    | RegionPart::ReturnType
+                    | RegionPart::ParamType
+                    | RegionPart::Noexcept
+                    | RegionPart::Explicit
+            ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
         }
     }
@@ -2349,7 +2374,8 @@ pub struct RegionSpan {
     pub hi: u32,
     /// Which syntactic part of the pattern this span covers.
     pub part: RegionPart,
-    /// Parameter position for `NttpType`/`TtpParams`, or 0 for `Args`/others.
+    /// Parameter position for `NttpType`/`TtpParams`/`DefaultArg`/`ParamType`,
+    /// or 0 for `Args`/others.
     pub index: u16,
 }
 
@@ -2875,10 +2901,13 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
-    /// The redeclaration, specialization or Friend declaration written at
-    /// `id`. An explicit instantiation gives the first declaration of the
-    /// specialization or member it instantiates. No link is inferred from
-    /// the referenced entity or lexical holder.
+    /// The redeclaration, specialization, explicit-instantiation directive, or
+    /// `Friend` declaration written at `id`. For an explicit instantiation,
+    /// this names the directive's own written declaration or redeclaration
+    /// (carrying its enclosing `lexical_ctx`, `written_ns`, and extent;
+    /// `ast.first(d)` gives the canonical specialization or member that keys
+    /// `explicit_inst_qualifiers`). No link is inferred from the referenced
+    /// entity or lexical holder.
     pub fn declared(&self, id: WrittenRefId) -> Option<DeclId> {
         self.declared.get(&id).copied()
     }

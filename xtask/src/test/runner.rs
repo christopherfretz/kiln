@@ -1,9 +1,11 @@
 //! Executing one test (`spec/harness.md` "Test kinds").
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Condvar;
 use std::time::{Duration, Instant};
 
 use super::compare::{line_diff, pp_diff};
@@ -206,6 +208,186 @@ impl Problem {
 }
 
 type Check = Result<(), Problem>;
+
+/// Returns whether a `//@ module:` directive value (`<name>=<path>`) references
+/// libc++'s `std.cppm` or `std.compat.cppm` module source.
+fn is_std_module_directive(value: &str) -> bool {
+    let Some((name, path)) = value.split_once('=') else {
+        return false;
+    };
+    let name = name.trim();
+    let path = path.trim();
+    let file = path.rsplit('/').next().unwrap_or(path);
+    matches!(file, "std.cppm" | "std.compat.cppm")
+        && (path.contains("%{libcxx_modules}") || matches!(name, "std" | "std.compat"))
+}
+
+/// Returns whether `source` is a heavy standard-module test that compiles
+/// libc++'s `std.cppm` or `std.compat.cppm` (either via a `//@ module:`
+/// directive or via an implicit `import std;` / `import std.compat;` statement
+/// without an overriding `//@ module:` line for `std`/`std.compat`).
+///
+/// The runner serializes such tests so at most one runs at a time without
+/// blocking other workers (`spec/harness.md` "Heavy test serialization").
+pub fn is_heavy_std_module_source(source: &str) -> bool {
+    let mut in_header = true;
+    let mut defines_std = false;
+    for raw in source.lines() {
+        let line = raw.trim();
+        if in_header {
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(comment) = line.strip_prefix("//") {
+                if let Some(dir) = comment.strip_prefix('@')
+                    && let Some(rest) = dir.trim().strip_prefix("module:")
+                {
+                    let val = rest.trim();
+                    if is_std_module_directive(val) {
+                        return true;
+                    }
+                    if let Some((name, _)) = val.split_once('=')
+                        && matches!(name.trim(), "std" | "std.compat")
+                    {
+                        defines_std = true;
+                    }
+                }
+                continue;
+            }
+            in_header = false;
+        }
+        if !defines_std {
+            let stmt = line.strip_prefix("export ").map_or(line, str::trim_start);
+            if matches!(stmt, "import std;" | "import std.compat;") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Reads `path` and returns whether [`is_heavy_std_module_source`] classifies
+/// it as a heavy standard-module test. Unreadable or non-UTF-8 files return
+/// `false` so the normal runner path reports any error.
+pub fn is_heavy_std_module_test(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|s| is_heavy_std_module_source(&s))
+}
+
+#[derive(Debug)]
+struct QueueState {
+    heavy: VecDeque<usize>,
+    normal: VecDeque<usize>,
+    active_normal: usize,
+    heavy_running: bool,
+}
+
+/// Two-phase exclusive heavy-test scheduler (`spec/harness.md` "Heavy test
+/// serialization"):
+///
+/// - **Phase 1 (normal tests):** all normal tests run concurrently across the
+///   full `-j` worker pool without contention from heavy `std.cppm` compiles.
+/// - **Phase 2 (heavy tests):** once every normal test has completed
+///   (`normal.is_empty() && active_normal == 0`), heavy tests run strictly one
+///   at a time (`heavy_running`), with zero concurrent normal or heavy tests.
+/// - Workers waiting for the phase boundary or for an in-flight heavy test
+///   hold no jobserver token.
+#[derive(Debug)]
+pub struct WorkQueue {
+    state: std::sync::Mutex<QueueState>,
+    done: Condvar,
+}
+
+/// One claimed test index; releases its normal or heavy slot when dropped.
+#[derive(Debug)]
+pub struct WorkItem<'a> {
+    index: usize,
+    #[allow(dead_code, reason = "held for its Drop impl")]
+    guard: SlotGuard<'a>,
+}
+
+impl WorkItem<'_> {
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    #[cfg(test)]
+    pub fn is_heavy(&self) -> bool {
+        matches!(self.guard, SlotGuard::Heavy { .. })
+    }
+}
+
+#[derive(Debug)]
+enum SlotGuard<'a> {
+    Normal { queue: &'a WorkQueue },
+    Heavy { queue: &'a WorkQueue },
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        match *self {
+            SlotGuard::Normal { queue } => {
+                let mut state =
+                    queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.active_normal = state.active_normal.saturating_sub(1);
+                if state.active_normal == 0 && state.normal.is_empty() {
+                    queue.done.notify_all();
+                }
+            }
+            SlotGuard::Heavy { queue } => {
+                let mut state =
+                    queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.heavy_running = false;
+                queue.done.notify_all();
+            }
+        }
+    }
+}
+
+impl WorkQueue {
+    /// Partitions test indices `0..count` into heavy and normal queues, keeping
+    /// each queue in original index order.
+    pub fn new(count: usize, mut is_heavy: impl FnMut(usize) -> bool) -> Self {
+        let mut heavy = VecDeque::new();
+        let mut normal = VecDeque::new();
+        for i in 0..count {
+            if is_heavy(i) {
+                heavy.push_back(i);
+            } else {
+                normal.push_back(i);
+            }
+        }
+        Self {
+            state: std::sync::Mutex::new(QueueState {
+                heavy,
+                normal,
+                active_normal: 0,
+                heavy_running: false,
+            }),
+            done: Condvar::new(),
+        }
+    }
+
+    /// Claims the next test index for a worker, or returns `None` once no work
+    /// remains to dispatch.
+    pub fn next(&self) -> Option<WorkItem<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some(index) = state.normal.pop_front() {
+                state.active_normal += 1;
+                return Some(WorkItem { index, guard: SlotGuard::Normal { queue: self } });
+            }
+            if state.heavy.is_empty() {
+                return None;
+            }
+            if state.active_normal == 0 && !state.heavy_running {
+                let index = state.heavy.pop_front().expect("checked non-empty");
+                state.heavy_running = true;
+                return Some(WorkItem { index, guard: SlotGuard::Heavy { queue: self } });
+            }
+            state = self.done.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
 
 /// Runs one test. `index` names its scratch subdirectory.
 pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {

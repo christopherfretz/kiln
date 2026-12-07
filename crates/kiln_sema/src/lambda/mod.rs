@@ -799,13 +799,12 @@ impl Sema<'_, '_> {
         }
         let f = self.builder().function(h, DeclKind::CXXMethod, ty, spec, None);
         if d.trailing_constraint.is_valid() {
-            self.inst
-                .concepts
-                .placeholder_locs
-                .insert(f, (d.trailing_constraint, d.trailing_constraint));
+            let loc = d.trailing_constraint;
+            self.inst.concepts.placeholder_locs.insert(f, (loc, loc));
         }
         let call_template = self.finish_template_pattern(f);
         if let Some(t) = call_template {
+            self.note_function_template_region(t, None, &d);
             self.ast.decls.set_access(t, Access::Public);
         }
         if let Some(top) = self.lambdas.last_mut() {

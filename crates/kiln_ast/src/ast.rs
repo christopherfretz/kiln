@@ -164,6 +164,9 @@ pub struct Ast {
     /// Transient generation counter bumped on every change to
     /// `eval_rejected.exprs` (never serialized; WP-3772).
     pub(crate) eval_rejected_gen: u64,
+    /// Number of declarations restored from a PCH snapshot prefix (0 for a
+    /// fresh source unit; never serialized; WP-4534).
+    pub(crate) restored_decls: u32,
     symbols: Arc<Interner>,
     inst: InstantiationMeter,
 }
@@ -450,6 +453,91 @@ impl Ast {
         false
     }
 
+    /// Whether `expr` is an ordinary unqualified function call whose lookup
+    /// (including argument-dependent lookup) is deferred to template
+    /// instantiation (`[temp.dep]/2`, `[temp.dep.candidate]`, WP-4734).
+    ///
+    /// Pass the **template-definition (pattern) `CallExpr`** to evaluate a
+    /// source spelling across all instantiations; an instantiated `CallExpr`
+    /// has no dependent callee or arguments and returns `false`.
+    ///
+    /// Returns `true` only when all of the following hold:
+    /// 1. `expr` is a `CallExpr` without [`crate::expr::ExprFlags::MEMBER_SYNTAX`]
+    ///    and is not a user-defined literal call (`is_udl_call`).
+    ///    Operator-syntax calls (`CXXOperatorCallExpr`, `BinaryOperator`,
+    ///    `UnaryOperator`, `ArraySubscriptExpr`, etc.) and member calls
+    ///    (`CXXMemberCallExpr`) are out of scope and return `false`.
+    /// 2. The callee, after peeling only `ImplicitCastExpr` (never
+    ///    `ParenExpr`, because parenthesizing `(h)(args)` suppresses ADL per
+    ///    `[basic.lookup.argdep]/1`), is an unqualified name eligible for ADL
+    ///    (`[basic.lookup.argdep]/3`):
+    ///    - an `UnresolvedLookupExpr` with no nested-name-specifier whose
+    ///      recorded ADL flag is set (`aux != 0`), or
+    ///    - an unqualified `DeclRefExpr` naming a non-member, non-builtin,
+    ///      non-block-scope function or function template (after stripping
+    ///      using-shadows).
+    /// 3. Either at least one written (non-`CXXDefaultArgExpr`) argument is
+    ///    type-dependent (`ExprDeps::TYPE` — including pack expansions
+    ///    `args...`, `*this` in a class template, and braced-init-list
+    ///    arguments containing a type-dependent initializer, while excluding
+    ///    value-dependent-only arguments such as a non-type template parameter
+    ///    `N` of non-dependent type), or the unqualified
+    ///    `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
+    ///    function template-id `h<T>(x)` or `h<N>(x)` with a dependent
+    ///    explicit template argument, whose overload resolution and ADL run at
+    ///    instantiation).
+    #[must_use]
+    pub fn call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool {
+        let node = self.exprs.get(expr);
+        if node.kind() != ExprKind::CallExpr
+            || node.has(crate::expr::ExprFlags::MEMBER_SYNTAX)
+            || self.is_udl_call(expr)
+        {
+            return false;
+        }
+        let mut callee = self.exprs.callee(expr);
+        while self.exprs.get(callee).kind() == ExprKind::ImplicitCastExpr {
+            callee = self.exprs.operand(callee);
+        }
+        let callee_node = self.exprs.get(callee);
+        let any_type_dep_arg = self.lists.iter::<ExprId>(self.exprs.call_args(expr)).any(|arg| {
+            let arg_node = self.exprs.get(arg);
+            arg_node.kind() != ExprKind::CXXDefaultArgExpr
+                && arg_node.deps().contains(crate::expr::ExprDeps::TYPE)
+        });
+        match callee_node.kind() {
+            ExprKind::UnresolvedLookupExpr => {
+                callee_node.aux() != 0
+                    && !self.templates.expr_nns.contains(callee)
+                    && (callee_node.deps().contains(crate::expr::ExprDeps::TYPE)
+                        || any_type_dep_arg)
+            }
+            ExprKind::DeclRefExpr => {
+                if self.exprs.decl_ref_extra(callee).is_some_and(|x| x.qualifier.is_some()) {
+                    return false;
+                }
+                let target = self.strip_shadow(self.exprs.decl(callee));
+                self.decl_allows_adl(target) && any_type_dep_arg
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether ordinary lookup finding `target` (after stripping using-shadows)
+    /// permits argument-dependent lookup (`[basic.lookup.argdep]/3`): a
+    /// non-member, non-builtin function or function template not declared at
+    /// block scope.
+    fn decl_allows_adl(&self, target: DeclId) -> bool {
+        let n = self.decls.get(target);
+        matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            && self.decls.builtin_id(target).is_none()
+            && !self
+                .decls
+                .lexical_ctx(target)
+                .is_some_and(|l| self.decls.get(l).kind().is_function())
+            && !n.ctx().is_some_and(|c| crate::assoc::is_class_kind(self.decls.get(c).kind()))
+    }
+
     /// One step of [`Ast::begin_loc`]: the operand `e` begins where (`Ok`),
     /// or where `e` itself begins (`Err`).
     fn begin_step(&self, e: ExprId) -> Result<ExprId, kiln_source::Loc> {
@@ -599,6 +687,7 @@ impl Ast {
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
+            restored_decls: 0,
             symbols,
             inst: InstantiationMeter::default(),
         }
@@ -1797,6 +1886,13 @@ impl Ast {
     /// All declarations of `d`'s entity, latest first.
     pub fn redecls_of(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
         std::iter::successors(Some(self.latest(d)), move |&x| self.prev(x))
+    }
+
+    /// The latest declaration in `d`'s redeclaration chain that is not an
+    /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
+    #[must_use]
+    pub fn latest_non_directive(&self, d: DeclId) -> DeclId {
+        self.redecls_of(d).find(|&r| !self.decls.get(r).misc().expl_inst_directive()).unwrap_or(d)
     }
 
     /// `d` and the declarations of its entity before it, `d` first: the

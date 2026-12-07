@@ -11,7 +11,9 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::macro_history::{MacroHazard, MacroHistory, MacroState, PositionUse};
 use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{FileId, Loc, SourceManager, Span};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::written_ref_coverage::{TuLocOrder, WrittenRefCoverage};
 
 /// A compiler position-sensitive builtin site in a physical buffer (WP-4176).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +121,11 @@ pub(crate) struct NsLayout {
     /// True if any compiler position site could not be mapped to a single
     /// physical file range (e.g. a macro invocation spanning file instances).
     pub compiler_positions_unknown: bool,
+    /// TU-order and macro-expansion snapshot for expansion-mapped coverage
+    /// queries (`WrittenRefCoverage`) when `View` has no `&SourceManager`.
+    pub loc_order: TuLocOrder,
+    /// Lazily-built shared [`WrittenRefCoverage`] index over `written_refs`.
+    pub coverage: Arc<OnceLock<WrittenRefCoverage>>,
 }
 
 impl NsLayout {
@@ -349,6 +356,10 @@ impl crate::Ast {
         }
         table.ready = true;
         self.written_refs.ns_layout = Some(table);
+        let loc_order = TuLocOrder::build(self, sm);
+        if let Some(table) = self.written_refs.ns_layout.as_mut() {
+            table.loc_order = loc_order;
+        }
     }
 }
 
