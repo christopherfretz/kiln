@@ -11135,14 +11135,16 @@ trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
 aliases. When instantiating the enclosing class already resolved a
 dependent name in a member alias's type-id, the concrete alias key
-records that binding from the exact enclosing specialization. It preserves
-the written qualifier link and the substituted naming class and route.
+records that binding from the exact enclosing specialization, preserving
+the written qualifier link, substituted naming class, and routes
+(including member routes, ADL/operator routes, and built-in or direct
+enumerator bindings without a naming class or using-shadow declaration).
 An uncovered dependent type-member lookup with no outer binding, or an
-outer binding whose route cannot be recorded, adds a key-scoped miss
-(WP-4657). Other occurrences without an outer binding use the ordinary
-region account. The specialization table indexes these rows by written
-occurrence and exact specialization, so each key visits only the rows
-relevant to its class.
+outer binding whose required route cannot be recorded, adds a key-scoped
+miss (WP-4657, WP-4765). Other occurrences without an outer binding use
+the ordinary region account. The specialization table indexes these rows
+by written occurrence and exact specialization, so each key visits only
+the rows relevant to its class.
 A cache entry without a key does not stand in for a key. An alias is
 trivial for this purpose when its recorded region proves it requires
 neither a dependent lookup nor a nested substitution (§18.14.11). The
@@ -11187,9 +11189,10 @@ argument (across one or more enclosing class levels), the `DefaultArg`
 key records that binding from the exact enclosing specialization,
 preserving the written qualifier link, substituted naming class, and
 routes (including member routes, ADL/operator routes, and
-built-in/enumerator bindings). An uncovered dependent type-member lookup
+built-in or direct enumerator bindings without a naming class or
+using-shadow declaration). An uncovered dependent type-member lookup
 with no outer binding, or an outer binding whose required route cannot
-be recorded, adds a key-scoped miss (WP-4659).
+be recorded, adds a key-scoped miss (WP-4659, WP-4765).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key

@@ -3312,6 +3312,207 @@ fn member_alias_key_keeps_outer_lookup_routes() {
     }
 }
 
+/// [temp.mem], [temp.alias]/2, [enum.udecl] (WP-4765). Member alias keys
+/// reading direct enumerators (`E::V`) through an enclosing template parameter
+/// complete with `unaccounted=0` and no member route, while class-member,
+/// inherited, virtual-diamond, dependent-base, `using enum`, and `using`-decl
+/// enumerators require and record complete `RouteKind::Member` routes.
+#[test]
+fn member_alias_key_enclosing_enumerators_and_using_routes() {
+    use kiln_ast::written_refs::{Route, RouteKind, SubstKind};
+
+    const SRC: &str = "\
+template<class, int> struct P {};
+enum class ScopedE { V = 2 };
+enum UnscopedE { V = 3 };
+struct ClsUnscoped { enum { V = 4 }; };
+struct ClsScoped { enum class EC { V = 5 }; };
+struct AliasHolder { using E = ScopedE; };
+struct Base { enum { V = 6 }; };
+struct Derived : Base {};
+struct VBase { enum { V = 7 }; };
+struct L : virtual VBase {};
+struct R : virtual VBase {};
+struct Diamond : L, R {};
+struct UseEnum { using enum ScopedE; };
+struct UseDecl { using ScopedE::V; };
+struct SelfUsingEnum { enum class EC { V = 8 }; using enum EC; };
+struct BaseUE { using enum ScopedE; };
+struct DerUE : BaseUE {};
+struct DerUsingBase : Base { using Base::V; };
+template<class B> struct DepDer : B {};
+template<class B> struct DepUsingDecl : B { using B::V; };
+
+template<class T> struct O { template<class U> using AliasV = P<U, (int)T::V>; };
+template<class T> struct OScoped { template<class U> using AliasECV = P<U, (int)T::EC::V>; };
+template<class T> struct OAlias { template<class U> using AliasEV = P<U, (int)T::E::V>; };
+
+O<ScopedE>::AliasV<int> a1;
+O<UnscopedE>::AliasV<int> a2;
+O<ClsUnscoped>::AliasV<int> a3;
+OScoped<ClsScoped>::AliasECV<int> a4;
+OAlias<AliasHolder>::AliasEV<int> a5;
+O<Derived>::AliasV<int> a6;
+O<Diamond>::AliasV<int> a7;
+O<UseEnum>::AliasV<int> a8;
+O<UseDecl>::AliasV<int> a9;
+O<SelfUsingEnum>::AliasV<int> a10;
+O<DerUE>::AliasV<int> a11;
+O<DerUsingBase>::AliasV<int> a12;
+O<DepDer<Base>>::AliasV<int> a13;
+O<DepDer<UseEnum>>::AliasV<int> a14;
+O<DepUsingDecl<Base>>::AliasV<int> a15;
+O<DepUsingDecl<UseEnum>>::AliasV<int> a16;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let tok = |r: &kiln_ast::written_refs::SubstRef| sm.span_text(refs.get(r.entry).range);
+            let (mut nested, mut member, mut shadow, mut direct) = (0, 0, 0, 0);
+            for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias) {
+                assert_eq!((key.unaccounted(), refs.subst_misses(id)), (Some(0), 0));
+                let alias = name(key.template).unwrap();
+                let rows = refs.subst_rows(id);
+                if matches!(alias, "AliasECV" | "AliasEV") {
+                    assert_eq!(rows.len(), 2, "{alias}");
+                    let want = if alias == "AliasECV" { "EC" } else { "E" };
+                    let outer = rows.iter().find(|r| tok(r) == Some(want)).unwrap();
+                    let inner = rows.iter().find(|r| tok(r) == Some("V")).unwrap();
+                    assert!(refs.subst_routes_complete(outer), "{alias}");
+                    assert!(matches!(
+                        refs.subst_routes(outer),
+                        [Route { kind: RouteKind::Member { .. }, .. }]
+                    ));
+                    assert_eq!((inner.naming_class, inner.found), (None, None));
+                    nested += 1;
+                } else {
+                    let [row] = rows else { panic!("expected 1 row for {alias}") };
+                    assert_eq!(tok(row), Some("V"));
+                    if let Some(class) = row.naming_class {
+                        let found = row.found.unwrap_or_else(|| row.entity.unwrap());
+                        assert!(refs.subst_routes_complete(row), "class={:?}", name(class));
+                        assert_eq!(
+                            refs.subst_routes(row),
+                            &[Route { kind: RouteKind::Member { class }, found }]
+                        );
+                        member += 1;
+                        shadow += usize::from(row.found.is_some());
+                    } else {
+                        assert_eq!(row.found, None);
+                        assert_eq!(refs.subst_routes(row), &[]);
+                        direct += 1;
+                    }
+                }
+            }
+            assert_eq!((nested, member, shadow, direct), (2, 12, 8, 2));
+        });
+    }
+}
+
+/// [temp.mem], [temp.alias]/2, [over.built] (WP-4765). Member alias keys
+/// reading enclosing built-in operators, ADL operators, member operators, and
+/// SFINAE failures after an enclosing scoped-enum lookup complete with
+/// `unaccounted=0` and preserve ADL sets and routes.
+#[test]
+fn member_alias_key_enclosing_builtins_adl_and_sfinae() {
+    use kiln_ast::written_refs::{Route, RouteKind, SPEC_BUILTIN, SubstKind};
+
+    let src = "\
+template<class, int> struct P {};
+template<class...> using void_t = void;
+enum class ScopedE { V = 2 };
+namespace N {
+  enum E { V = 3 };
+  constexpr int operator+(E, E) { return 42; }
+  enum Plain { W = 4 };
+}
+struct MemOp { constexpr int operator+(MemOp) const { return 11; } };
+namespace AdlCls {
+  struct S {};
+  constexpr int operator+(S, S) { return 13; }
+}
+template<class T> struct OBuiltin {
+  template<class U> using AliasOp = P<U, (int)(T(1) + T(2)) + (int)sizeof(U)>;
+};
+template<class T> struct OAdl {
+  template<class U> using AliasAddV = P<U, (int)(T::V + T::V) + (int)sizeof(U)>;
+};
+template<class T> struct OPlain {
+  template<class U> using AliasAddW = P<U, (int)(T::W + T::W) + (int)sizeof(U)>;
+};
+template<class T> struct OObj {
+  template<class U> using AliasAddObj = P<U, (int)(T{} + T{}) + (int)sizeof(U)>;
+};
+template<class T> struct OFail {
+  template<class U> using FailAfterEnum = P<typename U::missing, (int)T::V>;
+};
+template<class T, class U, class = void> struct Probe { static constexpr int ok = 0; };
+template<class T, class U>
+struct Probe<T, U, void_t<typename OFail<T>::template FailAfterEnum<U>>> {
+  static constexpr int ok = 1;
+};
+struct Empty {};
+
+OBuiltin<int>::AliasOp<char> b1;
+OAdl<N::E>::AliasAddV<char> b2;
+OPlain<N::Plain>::AliasAddW<char> b3;
+OObj<MemOp>::AliasAddObj<char> b4;
+OObj<AdlCls::S>::AliasAddObj<char> b5;
+static_assert(Probe<ScopedE, Empty>::ok == 0);
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut seen = 0;
+            for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias) {
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}");
+                assert_eq!(refs.subst_misses(id), 0, "compat={compat}");
+                let rows = refs.subst_rows(id);
+                match name(key.template).unwrap() {
+                    "AliasOp" => {
+                        assert_eq!(rows.len(), 1);
+                        assert_ne!(rows[0].flags & SPEC_BUILTIN, 0);
+                    }
+                    "AliasAddV" => {
+                        assert_eq!(rows.len(), 3);
+                        let op = rows
+                            .iter()
+                            .find(|r| sm.span_text(refs.get(r.entry).range) == Some("+"))
+                            .unwrap();
+                        assert!(refs.subst_routes_complete(op));
+                        assert!(matches!(
+                            refs.subst_routes(op),
+                            [Route { kind: RouteKind::AdlNamespace { .. }, .. }]
+                        ));
+                    }
+                    "AliasAddW" => {
+                        assert_eq!(rows.len(), 3);
+                        let op = rows
+                            .iter()
+                            .find(|r| sm.span_text(refs.get(r.entry).range) == Some("+"))
+                            .unwrap();
+                        assert_ne!(op.flags & SPEC_BUILTIN, 0);
+                        assert!(op.adl.is_some());
+                    }
+                    "AliasAddObj" => {
+                        assert_eq!(rows.len(), 1);
+                        assert!(refs.subst_routes_complete(&rows[0]));
+                    }
+                    "FailAfterEnum" => {
+                        assert!(refs.subst_fail(id).is_some());
+                        assert_eq!(rows.len(), 2);
+                    }
+                    other => panic!("unexpected alias key {other}"),
+                }
+                seen += 1;
+            }
+            assert_eq!(seen, 6);
+        });
+    }
+}
+
 /// [temp.mem], [temp.alias]/2. Looking up one binding on each distinct
 /// enclosing specialization takes linear work in the number of aliases.
 #[test]

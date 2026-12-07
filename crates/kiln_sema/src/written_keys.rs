@@ -3373,10 +3373,11 @@ impl Sema<'_, '_> {
         outer.sort_unstable_by_key(|&(id, _)| id);
         let mut routed = FxHashSet::default();
         for (_, mut row) in outer {
-            let is_enum_const =
+            let is_direct_enum_const =
                 row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
-                    && row.naming_class.is_none();
-            let requires_route = !is_enum_const && row.flags & SPEC_BUILTIN == 0;
+                    && row.naming_class.is_none()
+                    && row.found.is_none();
+            let requires_route = !is_direct_enum_const && row.flags & SPEC_BUILTIN == 0;
             if requires_route {
                 needs_route.insert(row.entry);
             }

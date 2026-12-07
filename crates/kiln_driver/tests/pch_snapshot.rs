@@ -638,7 +638,7 @@ static_assert(alignof(typename [: saved :]) == 16);
         let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
         let restored = ok(&d, &args);
         assert_eq!(note(&restored), USED);
-        for policy in [None, Some("1")] {
+        for policy in [None, Some("1"), Some("2")] {
             let old = with_identity_component(&pch, "written-reference member alias keys", policy);
             std::fs::write(d.join("h.pch"), old).unwrap();
             let replayed = ok(&d, &args);
