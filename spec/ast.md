@@ -11901,23 +11901,31 @@ slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
 carry an empty root. `subst_after_failure` gives the suffix of
 `subst_not_reached` skipped after the failure. A failed attempt accounts
 the reached prefix of its region (or, for `Deduction`, its reached
-occurrences and delegations). Uncovered reached occurrences, unlinked
-delegations and pending lookups still count against the key. An attempt
+occurrences and delegations). Ordinarily a reached occurrence is covered
+only by a qualifying non-`SUBST_DEPENDENT` row in the attempt's own rows;
+for a `Failed` or `Rejected` `Deduction` key, an occurrence that has a
+`SUBST_DEPENDENT` row in that key (from an explicit-argument step before
+hitting a cached specialization) is also covered if a delegated `Failed`
+or `Rejected` `Deduction` key with the exact same `(template, canonical
+args)` — followed transitively through at most 4 delegation hops — covers
+that occurrence with a concrete qualifying row. Uncovered reached
+occurrences, unlinked delegations and pending lookups still count against
+the key (and retain per-occurrence `SpecMiss` records when discarded). An attempt
 discarded before reaching any evidence needs no key. An unattributed SFINAE
 lookup failure (such as a missing pattern node or a distance-guessed
 occurrence) records a miss on the active key scope and marks the active
 deduction attempt, and a poisoned partial match marks the active deduction
 attempt, so the caller never reports `unaccounted=0` without evidence
-(WP-4704). A repeat of the same `PartialMatch`, `Alias`, `DefaultArg`, or
-`Deduction` identity compares its outcome class and failure point (`entry`,
-`reason`, and child delegation target; `Skip` repeats track their first
-failed lookup entry and child delegation, and `Deduction` repeats also
-compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged. When a replayed written-lookup memo carries a
-miss covered by the committed `Failed` `Alias` key matching the exact
-`(template, canonical args)` identity, the replay records a delegation to
-that failed key in place of the miss; absent or non-matching identities
-retain the ordinary miss.
+(WP-4704). A repeat of the same
+`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+outcome class and failure point (`entry`, `reason`, and child delegation
+target; `Skip` repeats track their first failed lookup entry and child
+delegation, and `Deduction` repeats also compare buffered rows and
+delegations). Any disagreement marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss covered by the committed
+`Failed` `Alias` key matching the exact `(template, canonical args)`
+identity, the replay records a delegation to that failed key in place of
+the miss; absent or non-matching identities retain the ordinary miss.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope
@@ -11938,15 +11946,36 @@ has an empty root, zero foreign rows, and a numeric completeness account
 (`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
 `Deduction` key records its failure point (including `FailReason::CONSTRAINT`
 with a `Satisfaction` delegation when associated constraints fail after
-earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
-`FailReason::MEMO` for a memoized failure). Replaying a memoized signature
-failure from `fn_spec_failures`, or a cached specialization rejected at
-`Post` without re-substituting its signature or `explicit`-specifier,
-delegates to the already committed matching `Deduction` key without
-marking divergence when every buffered row and delegation from the
-replay's explicit-argument and default-argument steps already appears in
-that committed key; any buffered row or delegation absent from the
-committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
+earlier evidence, `FailReason::CHILD` when a child attempt key failed or
+when a cached replay commits its own key delegating to an earlier
+`Deduction` key, and `FailReason::MEMO` for a memoized failure). Replaying
+a memoized signature failure from `fn_spec_failures`, a cached
+specialization rejected at `Post` without re-substituting its signature or
+`explicit`-specifier, or a cached specialization failing post-substitution
+associated constraints in `-fclang-compat=19` delegates to the already
+committed matching `Deduction` key (preferring the exact `(template, args,
+extra)` identity, then `Post` with the same `explicit_count` for
+`Signature` replays, and otherwise falling back to another `explicit_count`
+up to the flattened canonical argument count). If a committed key with the
+exact `(template, args, extra)` identity already exists with a different
+outcome, lookup never falls back to another `explicit_count`; the replay
+falls through to the exact-identity repeat check and marks that committed
+key `diverged`. When the matched key has the same `explicit_count`, every
+buffered row and delegation from the replay's explicit-argument and
+default-argument steps must already appear in that committed key, the
+replay's buffered miss count must not exceed the committed key's
+`subst_misses`, and the scope must remain valid (stable, non-dependent,
+unpoisoned, non-fatal, with no new diagnostics), or else the committed key
+is marked `diverged`; if `extra` differs and the replay buffered no
+evidence, an invalid scope yields no key (`None`). When the matched key has
+a different `explicit_count`, the replay has a distinct key identity and
+does not mark the earlier key `diverged`: if the replay buffered no
+evidence, it returns the matched key when the scope is valid and yields no
+key (`None`) when the scope is invalid; if the replay buffered evidence, it
+commits its own `Deduction` key delegating to the matched key (for `Failed`
+replays — including `-fclang-compat=19` cached post-substitution constraint
+failures alongside their `Satisfaction` delegation — recording
+`FailReason::CHILD` linked to that delegation). A `Rejected` key records the substituted evidence up
 to rejection (arity, deduction mismatch, conversion, or incomplete
 deduction) with no failure point. Call resolution decides whether a
 candidate is viable.
