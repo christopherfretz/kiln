@@ -88,6 +88,9 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
+        if self.key_scopes.replaying_alias_root {
+            return Some(Err(()));
+        }
         if self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen()) {
             self.retire_failed_function_spec(tmpl, canonical, s);
             return None;
@@ -2270,12 +2273,26 @@ impl Sema<'_, '_> {
             let mut d = self
                 .diag(DiagId::sema_template_kw_refers_to_non_template, loc)
                 .arg(self.decl_name_str(name));
-            if self.ast.exprs.get(e).kind() == kiln_ast::expr::ExprKind::MemberExpr {
-                let at = self.ast.decls.get(self.ast.exprs.decl(e)).loc();
+            let found_member = if self.ast.exprs.get(e).kind()
+                == kiln_ast::expr::ExprKind::MemberExpr
+            {
+                let decl = self.ast.exprs.decl(e);
+                let at = self.ast.decls.get(decl).loc();
                 d = d.with_note(self.diag(DiagId::note_declared_non_template, at));
-            }
+                Some(self.ast.exprs.decl_ref_extra(e).and_then(|x| x.found_decl).unwrap_or(decl))
+            } else {
+                None
+            };
             self.emit(d);
-            return self.recover_err(&[e], loc);
+            let naming = self.ast.written_refs.take_last_naming(e, e);
+            let r = match found_member {
+                Some(f) => self.recover_unusable_decl(&[e], loc, f),
+                None => self.recover_err(&[e], loc),
+            };
+            if let Some(naming) = naming {
+                self.note_last_naming(r, naming);
+            }
+            return r;
         }
         if no_args {
             self.diag_missing_template_arg_list(loc);

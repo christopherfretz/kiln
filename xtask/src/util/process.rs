@@ -789,6 +789,7 @@ struct LiveState {
     pids: Vec<(u32, Stop)>,
     spawning: usize,
     shutdown: bool,
+    stopped: usize,
 }
 
 static LIVE: LiveChildren = LiveChildren::new();
@@ -824,7 +825,12 @@ struct LiveChild<'a> {
 impl LiveChildren {
     const fn new() -> Self {
         Self {
-            state: Mutex::new(LiveState { pids: Vec::new(), spawning: 0, shutdown: false }),
+            state: Mutex::new(LiveState {
+                pids: Vec::new(),
+                spawning: 0,
+                shutdown: false,
+                stopped: 0,
+            }),
             changed: Condvar::new(),
         }
     }
@@ -856,8 +862,10 @@ impl LiveChildren {
         let mut st = self.lock();
         st.shutdown = true;
         // Signalled under the lock: a pid leaves the table only once reaped,
-        // so none of these can have been reused.
-        let stopped = st.pids.len();
+        // so none of these can have been reused. In-flight spawns that finish
+        // during the wait below are killed in `Spawning::spawned` and added to
+        // `st.stopped` there (WP-4740).
+        st.stopped += st.pids.len();
         for &(pid, stop) in &st.pids {
             signal_group(pid, if stop == Stop::Term { "TERM" } else { "KILL" });
         }
@@ -877,7 +885,7 @@ impl LiveChildren {
             }
             st = self.changed.wait_timeout(st, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        stopped
+        st.stopped
     }
 }
 
@@ -892,6 +900,7 @@ impl<'a> Spawning<'a> {
         if let Some(pid) = pid {
             st.pids.push((pid, stop));
             if st.shutdown {
+                st.stopped += 1;
                 kill_group(pid);
             }
         }
@@ -1081,7 +1090,10 @@ mod tests {
             start(late).join().unwrap()
         });
         let t = Instant::now();
-        assert_eq!(TABLE.shutdown(Duration::from_secs(20), TERM_GRACE), 1);
+        // Both `first` (already registered) and `late` (in flight when
+        // shutdown started and killed on registration in `Spawning::spawned`)
+        // are counted in the returned stopped count (WP-4740).
+        assert_eq!(TABLE.shutdown(Duration::from_secs(20), TERM_GRACE), 2);
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert_eq!(first.join().unwrap().signal(), Some(9));
         assert_eq!(late.join().unwrap().signal(), Some(9));

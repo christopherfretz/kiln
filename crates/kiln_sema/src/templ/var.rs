@@ -53,7 +53,8 @@ impl Sema<'_, '_> {
                 }
                 // An ambiguity only a trap saw: reported by this use, the
                 // first that must (as `instantiate_class_as`; WP-3283).
-                if self.take_silent_failure(s, &[SubstFailedKind::VariablePartialAmbiguity])
+                if !self.key_scopes.replaying_alias_root
+                    && self.take_silent_failure(s, &[SubstFailedKind::VariablePartialAmbiguity])
                     && let Some((_, info)) = self.ast.spec_info(s)
                 {
                     let _ = self.match_partial_args(tmpl, info.args, tmpl, loc);

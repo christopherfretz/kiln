@@ -1385,6 +1385,11 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Monotone generation bumped whenever `truncate` drops entries from
+    /// `entries` (transient, never serialized). Lets external incremental
+    /// indices detect truncate-then-grow rollbacks even when `entries.len()`
+    /// grows back past their cursor.
+    entries_truncation_gen: u64,
     /// Declarative names' written declarations, or the specialization an
     /// explicit instantiation targets. Independent of lexical claims.
     declared: HashMap<WrittenRefId, DeclId>,
@@ -2303,6 +2308,17 @@ pub enum RegionPart {
     /// A concept's constraint-expression, or a declaration's head/trailing
     /// requires-clause or type-constraint.
     Constraint = 5,
+    /// A function template's return type (leading, declarator-wrapped,
+    /// conversion-type-id, or trailing return type; WP-4742).
+    ReturnType = 6,
+    /// A function template's parameter type (`index` = zero-based parameter
+    /// position; WP-4742).
+    ParamType = 7,
+    /// A function template's exception specification (`noexcept(...)` or
+    /// dynamic `throw(...)`; WP-4742).
+    Noexcept = 8,
+    /// A function template's conditional `explicit(...)` specifier (WP-4742).
+    Explicit = 9,
 }
 
 impl RegionPart {
@@ -2315,6 +2331,10 @@ impl RegionPart {
             3 => Some(RegionPart::AliasType),
             4 => Some(RegionPart::DefaultArg),
             5 => Some(RegionPart::Constraint),
+            6 => Some(RegionPart::ReturnType),
+            7 => Some(RegionPart::ParamType),
+            8 => Some(RegionPart::Noexcept),
+            9 => Some(RegionPart::Explicit),
             _ => None,
         }
     }
@@ -2328,7 +2348,17 @@ impl RegionPart {
             SubstKind::Alias => matches!(self, RegionPart::AliasType | RegionPart::TtpParams),
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
-            SubstKind::Deduction => false,
+            SubstKind::Deduction => matches!(
+                self,
+                RegionPart::NttpType
+                    | RegionPart::TtpParams
+                    | RegionPart::DefaultArg
+                    | RegionPart::Constraint
+                    | RegionPart::ReturnType
+                    | RegionPart::ParamType
+                    | RegionPart::Noexcept
+                    | RegionPart::Explicit
+            ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
         }
     }
@@ -2344,7 +2374,8 @@ pub struct RegionSpan {
     pub hi: u32,
     /// Which syntactic part of the pattern this span covers.
     pub part: RegionPart,
-    /// Parameter position for `NttpType`/`TtpParams`, or 0 for `Args`/others.
+    /// Parameter position for `NttpType`/`TtpParams`/`DefaultArg`/`ParamType`,
+    /// or 0 for `Args`/others.
     pub index: u16,
 }
 
@@ -2797,6 +2828,23 @@ impl WrittenRefs {
         let hi = range.end.min(self.entries.len());
         let lo = range.start.min(hi);
         &self.entries[lo..hi]
+    }
+
+    /// Iterates `(WrittenRefId, &WrittenRef)` for entries from `start` to the
+    /// end of the table in O(1) setup time (direct slice indexing, no
+    /// `Iterator::skip` walk).
+    pub fn iter_from(&self, start: usize) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> {
+        let lo = start.min(self.entries.len());
+        self.entries[lo..]
+            .iter()
+            .enumerate()
+            .map(move |(offset, r)| (WrittenRefId::from_index(lo + offset), r))
+    }
+
+    /// Monotone counter incremented whenever [`Self::truncate`] drops entries
+    /// from the main table (transient).
+    pub fn entries_truncation_gen(&self) -> u64 {
+        self.entries_truncation_gen
     }
 
     /// Records the half-open range `start..end` of `entries` belonging to
@@ -5026,6 +5074,7 @@ impl WrittenRefs {
             }
         }
         self.entries.truncate(n);
+        self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);

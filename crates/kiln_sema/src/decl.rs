@@ -5166,6 +5166,7 @@ impl Sema<'_, '_> {
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
         if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
             self.set_member_access(t);
             if d.qualifier.is_some() && self.templ.member_spec.is_some() {
                 self.specialize_member_template(t);
@@ -5256,6 +5257,9 @@ impl Sema<'_, '_> {
         self.act_on_written_trailing_requires(decl, d);
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
+        if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
+        }
         if templ.is_some()
             && let Some((SpecialName::Conversion(ct), _)) = d.special
             && let Some(kw) = self.placeholder_keyword(ct)
@@ -18217,6 +18221,10 @@ impl Sema<'_, '_> {
                 None => self.lookup_name(name, LookupKind::Ordinary),
             };
             if !ordinary.decls.is_empty() {
+                if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
+                    let f = ordinary.found.first().or(ordinary.decls.first()).copied();
+                    self.key_scopes.last_failed_nns_found = f;
+                }
                 self.not_a_nested_name(name, &ordinary.decls, loc);
                 return None;
             }
@@ -18308,6 +18316,8 @@ impl Sema<'_, '_> {
         // access-checked like any other name.
         if ctx.is_some() {
             self.check_found_access(found, loc);
+        } else if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
+            self.key_scopes.last_failed_nns_found = found.found.first().copied().or(Some(d));
         }
         ctx.map(|c| (c, d))
     }
