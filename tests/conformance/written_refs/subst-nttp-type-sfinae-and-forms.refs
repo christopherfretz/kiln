@@ -9,7 +9,7 @@
 24:13-24:18  type  'Base0' -> Base0@9:8 in=(anonymous)@24:18
 29:29-29:30  expr  'f' -> (dependent) in=NT@30:8 def=0+adl
 29:29-29:30  expr  'f' -> n1::f@18:6 spec=NT@30:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
-29:29-29:30  expr  'f' -> (unresolved) key=nttp-type:NT@30:8<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 failed
+29:29-29:30  expr  'f' -> (unresolved) key=nttp-type:NT@30:8<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 routes=none failed
 29:29-29:30  expr  'f' -> n1::f@18:6 key=nttp-type:NT@30:8<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
 29:34-29:35  type  'T' -> T@29:17 in=NT@30:8
 29:31-29:33  expr  'mk' -> (dependent) in=NT@30:8 def=1+adl
@@ -58,7 +58,7 @@
 79:15-79:26  expr  'via_default' -> via_default<Bad>@75:15 found=via_default@75:15 in=static_assert@79:1 adl-ns= routes=ord(::->via_default@75:15)
 82:29-82:30  expr  'f' -> (dependent) in=fn_explicit@83:15 def=0+adl
 82:29-82:30  expr  'f' -> n1::f@18:6 spec=fn_explicit<n1::A, '\x00'>@83:15 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
-82:29-82:30  expr  'f' -> (unresolved) key=nttp-type:fn_explicit@83:15<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 failed
+82:29-82:30  expr  'f' -> (unresolved) key=nttp-type:fn_explicit@83:15<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 routes=none failed
 82:29-82:30  expr  'f' -> n1::f@18:6 key=nttp-type:fn_explicit@83:15<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
 82:34-82:35  type  'T' -> T@82:17 in=fn_explicit@83:15
 82:31-82:33  expr  'mk' -> (dependent) in=fn_explicit@83:15 def=1+adl
