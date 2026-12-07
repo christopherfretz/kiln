@@ -2927,6 +2927,11 @@ desugared to its canonical type and every class or enumeration in it
 must have its definition before the edit front and untouched by the
 counterfactual (`SignatureUnstable` otherwise); identity-only parameter
 and return-type positions (`W`, `W*`, `Box<W>`) retain the identity rule.
+The differential harness in `crates/kiln_driver/tests/requal_diff.rs`
+(WP-4744) checks `certified => same entity` across the generated matrix
+(indirection kind × written form × counterfactual paste × declarator
+form) against Kiln re-elaboration and `clang++-19`/`clang++-22` and
+gates any future addition to the `check_sig_expr` safe list.
 
 **Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
 Because a function or variable with C language linkage names the same entity

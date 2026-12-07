@@ -1785,6 +1785,12 @@ fn is_safe_implicit_cast(kind: CastKind) -> bool {
 /// Every other expression kind refuses with `SignatureUnstable` (including
 /// enum/class operator operands, concept-ids, explicit casts, calls,
 /// `decltype`, and pack/fold expressions).
+///
+/// Gate (WP-4744): before admitting any additional `ExprKind` in this safe
+/// list, add the corresponding matrix rows (plain, macro, included, benign,
+/// and rebinding) to the differential harness in
+/// `crates/kiln_driver/tests/requal_diff.rs` and verify `certified => same entity`
+/// against both Kiln re-elaboration and `clang++-19`/`clang++-22`.
 fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(), RequalReason> {
     use RequalReason as R;
     if depth >= SIG_DEPTH_LIMIT {
