@@ -140,6 +140,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `RequalSession::with_retained_openings` delegates to the same segmented
   projection as the single-segment case.
 
+### Fixed (WP-4696, WP-4712)
+
+- Exempt pure dependent value initializers (such as bare non-type template
+  parameters like `integral_constant<T, V>::value`, fixed-layout `sizeof(T)`,
+  and pure builtin expressions over a variable template's own parameters)
+  and pure dependent base-specifier chains (such as `D<T> : B<T>` and
+  `is_integral<T>`) from charging dependent-value misses on written-reference
+  substitution keys, while keeping impure bases, constrained or non-structural
+  partials, and template-instantiated layout checks fail-closed.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

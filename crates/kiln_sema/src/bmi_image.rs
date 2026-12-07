@@ -166,7 +166,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 171 (WP-4670) records failed alias and default-argument attempts.
 /// Version 172 (WP-4721) carries typed destructor-companion links (`dtor_companions`) in `refs`.
 /// Version 173 (WP-4670) records failed and rejected function template deductions.
-pub(crate) const IMAGE_VERSION: u32 = 173;
+/// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
+/// pure dependent base specifiers from dependent-value misses.
+pub(crate) const IMAGE_VERSION: u32 = 174;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

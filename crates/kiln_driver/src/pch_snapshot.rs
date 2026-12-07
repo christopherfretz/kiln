@@ -521,7 +521,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "11";
+const SATISFACTION_KEY_POLICY: &str = "12";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
@@ -1205,6 +1205,9 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, SATISFACTION_KEYS) != Some(SATISFACTION_KEY_POLICY) {
+        return Err((Refusal::configuration("written-reference satisfaction keys differ"), false));
     }
     if component(&id, PARTIAL_NTTP_TYPES) != Some(PARTIAL_NTTP_TYPES_POLICY) {
         return Err((

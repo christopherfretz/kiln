@@ -670,6 +670,44 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
+    /// WP-4696, WP-4712: an older satisfaction-key policy can carry misses
+    /// that policy 12 exempts (pure dependent values and bases) even when
+    /// the layout and schema match.
+    #[test]
+    fn old_satisfaction_key_policy_replays() {
+        let d = scratch("old-satisfaction-key-policy");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let current =
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("12"));
+        let old_versions = [None, Some("11")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", policy)
+        });
+        for flags in [
+            [keys, "-fkiln-dump-written-refs"].as_slice(),
+            &["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"],
+        ] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &current).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replayed = ok(&d, &args);
+                assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
+                assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                assert_eq!(restored.stdout, replayed.stdout);
+            }
+        }
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]
