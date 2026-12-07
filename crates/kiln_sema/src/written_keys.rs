@@ -394,6 +394,13 @@ pub(crate) struct KeyScopes {
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
     /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
     dep_loc_indexed: usize,
+    /// `WrittenRefs::entries_truncation_gen` observed when `dep_loc_indexed`
+    /// was populated, so truncate-then-grow rollbacks invalidate the cache.
+    dep_loc_truncation_gen: u64,
+    /// Total entries visited by `dependent_entry_at_loc`'s catch-up loop (test
+    /// step-budget hook to guard against O(N^2) regressions).
+    #[cfg(test)]
+    dep_loc_scan_steps: usize,
     /// Incremental index of dependent `WrittenRefs` entries keyed by `range.lo`
     /// (first entry per location), populated lazily on demand so `Deduction`
     /// failure-site lookups run in amortized O(1).
@@ -3986,14 +3993,20 @@ impl Sema<'_, '_> {
         region_decl: DeclId,
     ) -> Option<WrittenRefId> {
         let len = self.ast.written_refs.len();
-        if len < self.key_scopes.dep_loc_indexed {
+        let tgen = self.ast.written_refs.entries_truncation_gen();
+        if len < self.key_scopes.dep_loc_indexed || tgen != self.key_scopes.dep_loc_truncation_gen {
             self.key_scopes.dep_loc_indexed = 0;
+            self.key_scopes.dep_loc_truncation_gen = tgen;
             self.key_scopes.dep_entry_by_loc.clear();
             self.key_scopes.dep_entry_by_loc_extra.clear();
         }
         let start = self.key_scopes.dep_loc_indexed;
         if start < len {
-            for (w, r) in self.ast.written_refs.iter().skip(start) {
+            for (w, r) in self.ast.written_refs.iter_from(start) {
+                #[cfg(test)]
+                {
+                    self.key_scopes.dep_loc_scan_steps += 1;
+                }
                 if r.flags & REF_DEPENDENT != 0 {
                     match self.key_scopes.dep_entry_by_loc.entry(r.range.lo) {
                         std::collections::hash_map::Entry::Vacant(v) => {
@@ -4035,19 +4048,9 @@ impl Sema<'_, '_> {
                 c_first == first_ft || first_pat == Some(c_first)
             })
         };
-        let mut fallback = None;
-        for w in std::iter::once(first).chain(extra.into_iter().flatten().copied()) {
-            if !is_dep(w) {
-                continue;
-            }
-            if matches_owner(w) {
-                return Some(w);
-            }
-            if fallback.is_none() {
-                fallback = Some(w);
-            }
-        }
-        fallback
+        std::iter::once(first)
+            .chain(extra.into_iter().flatten().copied())
+            .find(|&w| is_dep(w) && matches_owner(w))
     }
 
     /// Records the first failing entry observed during a `Skip` repeat
@@ -5885,6 +5888,7 @@ mod tests {
     /// and prefers an entry enclosed in the deduced template when multiple
     /// dependent entries share a location.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn deduction_failure_at_loc_uses_incremental_index() {
         use kiln_ast::types::TemplateArg;
         use kiln_ast::written_refs::{DeductionStep, FailReason, RefMark};
@@ -5969,12 +5973,42 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_fail(k2).and_then(|f| f.entry), Some(w2_shared));
             assert_eq!(s.key_scopes.dep_loc_indexed, s.ast.written_refs.len());
 
-            // Truncating `written_refs` resets the incremental cursor cleanly.
+            // Shared-location fallback: when multiple dependent entries share a
+            // location and none is owned by the queried template, return `None`
+            // rather than an unrelated template's entry (WP-4705 F1).
+            let ft3 = dummy_fn_template(s, 1);
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(100), ft3), None);
+
+            // Truncating `written_refs` and growing back PAST the old cursor
+            // (len 4 > old cursor 3) must still invalidate via `entries_truncation_gen`
+            // and index the newly pushed entries at indices 1 and 2 (WP-4705 F3).
+            let old_cursor = s.key_scopes.dep_loc_indexed;
+            assert_eq!(old_cursor, 3);
             let decls = s.ast.decls.len() as u32;
             s.ast.written_refs.truncate(RefMark { entries: 1, decls, token_less: 0 });
             let w3 = push_dep(s, 300, Some(ft2));
+            let w4 = push_dep(s, 400, Some(ft2));
+            let w5 = push_dep(s, 500, Some(ft2));
+            assert!(s.ast.written_refs.len() > old_cursor);
             assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(300), ft2), Some(w3));
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(400), ft2), Some(w4));
+            assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(500), ft2), Some(w5));
             assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(200), ft2), None);
+
+            // Step-budget linearity guard (WP-4705 F1): 1,000 interleaved appends
+            // and lookups must visit only the 1,000 new tail entries (O(N), never
+            // O(N^2) via `Iterator::skip` on a `Map` adapter).
+            let steps_before = s.key_scopes.dep_loc_scan_steps;
+            for i in 0..1000u32 {
+                let raw = 10_000 + i;
+                let wi = push_dep(s, raw, Some(ft1));
+                assert_eq!(s.dependent_entry_at_loc(Loc::from_raw(raw), ft1), Some(wi));
+            }
+            assert_eq!(
+                s.key_scopes.dep_loc_scan_steps - steps_before,
+                1000,
+                "catch-up loop must visit strictly the new tail (O(1) per append)"
+            );
         });
     }
 }

@@ -1385,6 +1385,11 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Monotone generation bumped whenever `truncate` drops entries from
+    /// `entries` (transient, never serialized). Lets external incremental
+    /// indices detect truncate-then-grow rollbacks even when `entries.len()`
+    /// grows back past their cursor.
+    entries_truncation_gen: u64,
     /// Declarative names' written declarations, or the specialization an
     /// explicit instantiation targets. Independent of lexical claims.
     declared: HashMap<WrittenRefId, DeclId>,
@@ -2778,6 +2783,23 @@ impl WrittenRefs {
         let hi = range.end.min(self.entries.len());
         let lo = range.start.min(hi);
         &self.entries[lo..hi]
+    }
+
+    /// Iterates `(WrittenRefId, &WrittenRef)` for entries from `start` to the
+    /// end of the table in O(1) setup time (direct slice indexing, no
+    /// `Iterator::skip` walk).
+    pub fn iter_from(&self, start: usize) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> {
+        let lo = start.min(self.entries.len());
+        self.entries[lo..]
+            .iter()
+            .enumerate()
+            .map(move |(offset, r)| (WrittenRefId::from_index(lo + offset), r))
+    }
+
+    /// Monotone counter incremented whenever [`Self::truncate`] drops entries
+    /// from the main table (transient).
+    pub fn entries_truncation_gen(&self) -> u64 {
+        self.entries_truncation_gen
     }
 
     /// Records the half-open range `start..end` of `entries` belonging to
@@ -4972,6 +4994,7 @@ impl WrittenRefs {
             }
         }
         self.entries.truncate(n);
+        self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
