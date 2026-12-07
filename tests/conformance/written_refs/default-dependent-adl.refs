@@ -18,5 +18,5 @@
 21:38-21:39  nns  'n' -> n@7:11 in=(anonymous)@21:46 routes=ord(::->n@17:11)
 21:41-21:45  type  'List' -> n::List@8:8 q=21:38 in=(anonymous)@21:46 routes=qual(n@7:11->n::List@8:8)
 21:31-21:34  template  'Sel' -> Sel@14:8 in=(anonymous)@21:46
-keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 rows=2 unaccounted=0
+keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 rows=2 unaccounted=1 diverged
 keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 root[0]=Pair<decltype(f(n::List{})), decltype(g(n::List{}))>

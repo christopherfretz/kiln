@@ -171,6 +171,13 @@ impl Sema<'_, '_> {
         first
     }
 
+    /// Records the exact written declaration `d` (including a redeclaration
+    /// created for a subsequent explicit instantiation) as the target of
+    /// the directive being parsed (WP-4738).
+    pub(crate) fn note_explicit_inst_decl(&mut self, d: DeclId) {
+        self.templ.explicit_inst_named = Some(d);
+    }
+
     /// [temp.explicit]/3: an explicit instantiation of a function or
     /// variable has no definition. The parser met declarator `d` of one
     /// (`function`: a function declarator) followed by `at`, which is not
@@ -353,7 +360,9 @@ impl Sema<'_, '_> {
         }
         match form {
             TagForm::Partial => {
-                let r = self.act_on_partial_spec(keyword, tmpl, args, &locs, use_, range, arg_refs);
+                let r = self.act_on_partial_spec(
+                    keyword, tmpl, qualifier, args, &locs, use_, range, arg_refs,
+                );
                 self.templ.cur = None;
                 let p = r?;
                 if let Some(nns) = qual_nns {
@@ -372,8 +381,9 @@ impl Sema<'_, '_> {
                 {
                     self.check_qualified_member_tag(q, name, name_loc);
                 }
-                let spec =
-                    self.act_on_explicit_class_spec(keyword, tmpl, args, &locs, use_, range)?;
+                let spec = self.act_on_explicit_class_spec(
+                    keyword, tmpl, qualifier, args, &locs, use_, range,
+                )?;
                 if let Some(nns) = qual_nns {
                     self.builder().set_decl_qualifier(spec, nns);
                 }
@@ -391,7 +401,9 @@ impl Sema<'_, '_> {
                     name_loc,
                 );
                 let spec = self.act_on_explicit_class_inst(
+                    keyword,
                     tmpl,
+                    qualifier,
                     args,
                     &locs,
                     declaration,
@@ -735,6 +747,7 @@ impl Sema<'_, '_> {
         &mut self,
         keyword: TagKeyword,
         tmpl: DeclId,
+        qualifier: Option<DeclId>,
         args: &[TemplateArg],
         locs: &[Loc],
         use_: TagUse,
@@ -805,6 +818,7 @@ impl Sema<'_, '_> {
             ),
             None => self.builder().class_partial_spec(h, tmpl, head, conv.sugared, tag),
         };
+        self.note_spec_written_ns(p, qualifier, self.ctx);
         // The arguments as written (`f(1)`, not its value), beside the
         // converted ones matching and ordering use (spec/ast.md §8.3,
         // WP-3016, WP-3740).
@@ -1076,10 +1090,12 @@ impl Sema<'_, '_> {
     /// `template<> class X<args>` ([temp.expl.spec]): the specialization,
     /// checked against its previous state (clang's
     /// `CheckSpecializationInstantiationRedecl`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn act_on_explicit_class_spec(
         &mut self,
         keyword: TagKeyword,
         tmpl: DeclId,
+        qualifier: Option<DeclId>,
         args: &[TemplateArg],
         locs: &[Loc],
         use_: TagUse,
@@ -1166,6 +1182,7 @@ impl Sema<'_, '_> {
                 self.take_spec_class_key(spec, keyword);
                 let lexical = self.ctx;
                 let d = self.builder().class_spec_redecl(spec, lexical, name_loc, tag);
+                self.note_spec_written_ns(d, qualifier, lexical);
                 self.ast.templates.set_args_as_written(d, w, true);
                 if self.kind_of(lexical) == DeclKind::CXXRecord {
                     self.set_member_access(d);
@@ -1197,6 +1214,7 @@ impl Sema<'_, '_> {
         self.take_spec_class_key(spec, keyword);
         let lexical = self.ctx;
         self.builder().declare_spec_in(spec, lexical, name_loc);
+        self.note_spec_written_ns(spec, qualifier, lexical);
         if self.kind_of(lexical) == DeclKind::CXXRecord {
             self.set_member_access(spec);
         }
@@ -1248,13 +1266,83 @@ impl Sema<'_, '_> {
 
     // -- explicit instantiations -----------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
+    fn add_explicit_class_inst_redecl(
+        &mut self,
+        spec: DeclId,
+        keyword: TagKeyword,
+        qualifier: Option<DeclId>,
+        lexical: DeclId,
+        name_loc: Loc,
+        record_written_inst: bool,
+        dump_kind: Option<bool>,
+    ) -> DeclId {
+        let tag = self.spec_redecl_tag(spec, keyword);
+        let redecl =
+            self.builder().class_inst_redecl(spec, lexical, name_loc, tag, false, dump_kind);
+        self.note_spec_written_ns(redecl, qualifier, lexical);
+        if record_written_inst {
+            self.note_explicit_inst_decl(redecl);
+        }
+        redecl
+    }
+
+    fn diagnose_explicit_class_inst_conflict(
+        &mut self,
+        spec: DeclId,
+        prev_kind: SpecKind,
+        poi: Loc,
+        declaration: bool,
+        name_loc: Loc,
+    ) -> Result<bool, ()> {
+        let t = self.tag_type(spec);
+        match (prev_kind, declaration) {
+            (SpecKind::ExplicitSpecialization, false) => {
+                // [temp.explicit]/8 (clang: no effect, a warning).
+                let note = self.diag(
+                    DiagId::note_previous_template_specialization,
+                    self.ast.decls.get(spec).loc(),
+                );
+                let d = self
+                    .diag(DiagId::sema_explicit_inst_after_spec_ignored, name_loc)
+                    .arg(self.ty_str(t))
+                    .with_note(note);
+                self.emit(d);
+                Ok(true)
+            }
+            (SpecKind::ExplicitInstantiationDefinition, false) => {
+                // [temp.spec.general]/5: at most once.
+                let note = self.diag(DiagId::note_previous_explicit_instantiation, poi);
+                let d = self
+                    .diag(DiagId::sema_explicit_inst_duplicate, name_loc)
+                    .arg(self.ty_str(t))
+                    .with_note(note);
+                self.emit(d);
+                Err(())
+            }
+            (SpecKind::ExplicitInstantiationDefinition, true) => {
+                // [temp.explicit]/11.
+                let note = self.diag(DiagId::note_explicit_instantiation_definition_here, poi);
+                let d = self
+                    .diag(DiagId::sema_explicit_inst_declaration_after_definition, name_loc)
+                    .with_note(note);
+                self.emit(d);
+                Err(())
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// `[extern] template class X<args>;` ([temp.explicit]): the
     /// specialization's definition is instantiated, and (an explicit
     /// instantiation definition, [temp.explicit]/10) the definitions of
     /// its members.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn act_on_explicit_class_inst(
         &mut self,
+        keyword: TagKeyword,
         tmpl: DeclId,
+        qualifier: Option<DeclId>,
         args: &[TemplateArg],
         locs: &[Loc],
         declaration: bool,
@@ -1277,53 +1365,37 @@ impl Sema<'_, '_> {
         {
             self.record_extra_spec_written_args(spec, name_loc, written_list);
         }
-        let t = self.tag_type(spec);
+        let lexical = self.ctx;
+        let has_qual = qual_record.is_some();
         match (info.kind, declaration) {
             (
                 SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
                 true,
             ) => {
-                return Ok(spec);
+                let dump_kind = (info.kind == SpecKind::ExplicitSpecialization).then_some(true);
+                return Ok(self.add_explicit_class_inst_redecl(
+                    spec, keyword, qualifier, lexical, name_loc, has_qual, dump_kind,
+                ));
             }
-            (SpecKind::ExplicitSpecialization, false) => {
-                // [temp.explicit]/8 (clang: no effect, a warning).
-                let note = self.diag(
-                    DiagId::note_previous_template_specialization,
-                    self.ast.decls.get(spec).loc(),
-                );
-                let d = self
-                    .diag(DiagId::sema_explicit_inst_after_spec_ignored, name_loc)
-                    .arg(self.ty_str(t))
-                    .with_note(note);
-                self.emit(d);
-                return Ok(spec);
-            }
-            (SpecKind::ExplicitInstantiationDefinition, false) => {
-                // [temp.spec.general]/5: at most once.
-                let note = self.diag(
-                    DiagId::note_previous_explicit_instantiation,
+            _ => {
+                if self.diagnose_explicit_class_inst_conflict(
+                    spec,
+                    info.kind,
                     info.point_of_instantiation,
-                );
-                let d = self
-                    .diag(DiagId::sema_explicit_inst_duplicate, name_loc)
-                    .arg(self.ty_str(t))
-                    .with_note(note);
-                self.emit(d);
-                return Err(());
+                    declaration,
+                    name_loc,
+                )? {
+                    return Ok(self.add_explicit_class_inst_redecl(
+                        spec,
+                        keyword,
+                        qualifier,
+                        lexical,
+                        name_loc,
+                        has_qual,
+                        Some(false),
+                    ));
+                }
             }
-            (SpecKind::ExplicitInstantiationDefinition, true) => {
-                // [temp.explicit]/11.
-                let note = self.diag(
-                    DiagId::note_explicit_instantiation_definition_here,
-                    info.point_of_instantiation,
-                );
-                let d = self
-                    .diag(DiagId::sema_explicit_inst_declaration_after_definition, name_loc)
-                    .with_note(note);
-                self.emit(d);
-                return Err(());
-            }
-            _ => {}
         }
         if first_explicit {
             self.builder().relocate_spec(spec, name_loc);
@@ -1348,14 +1420,30 @@ impl Sema<'_, '_> {
         if !declaration {
             self.module_note_explicit_inst_def(spec);
         }
-        let lexical = self.ctx;
-        if first_explicit {
+        let written_decl = if first_explicit {
             self.builder().declare_spec_in(spec, lexical, name_loc);
-        } else if !declaration && let Some(after) = self.explicit_inst_anchor() {
-            // After an explicit instantiation declaration, clang hands
-            // the members to codegen here, not at the declaration.
-            self.ast.templates.add_moved_class_inst(after, spec);
-        }
+            self.note_spec_written_ns(spec, qualifier, lexical);
+            spec
+        } else {
+            if !declaration && let Some(after) = self.explicit_inst_anchor() {
+                // After an explicit instantiation declaration, clang hands
+                // the members to codegen here, not at the declaration.
+                self.ast.templates.add_moved_class_inst(after, spec);
+            }
+            // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a
+            // redeclaration in `lexical` so this explicit instantiation
+            // definition owns its enclosing namespace opening while the
+            // earlier `extern template` keeps its own opening.
+            self.add_explicit_class_inst_redecl(
+                spec,
+                keyword,
+                qualifier,
+                lexical,
+                name_loc,
+                qual_record.is_some(),
+                None,
+            )
+        };
         self.instantiate_members_of(spec, name_loc, declaration, 0);
         // The vtable of an explicit instantiation definition is emitted
         // with it, so its virtual members are odr-used: an implicit
@@ -1365,7 +1453,7 @@ impl Sema<'_, '_> {
         if !declaration {
             self.mark_vtable_used(spec, name_loc);
         }
-        Ok(spec)
+        Ok(written_decl)
     }
 
     /// `template<> struct C<args>::I` / `template<> enum class
@@ -1485,17 +1573,18 @@ impl Sema<'_, '_> {
     /// `[extern] template struct C<args>::I;`, the qualified class `p`
     /// declared after an explicit instantiation's `template`: when `p` is
     /// a member class of a class template specialization
-    /// ([temp.explicit]/3), it is explicitly instantiated (true).
+    /// ([temp.explicit]/3), it is explicitly instantiated and its written
+    /// declaration (a redeclaration in the current lexical context when
+    /// accepted) is returned.
     pub(crate) fn act_on_explicit_member_class_inst(
         &mut self,
         p: DeclId,
+        keyword: TagKeyword,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
-    ) -> bool {
+    ) -> Option<DeclId> {
         let m = self.ast.first(p);
-        let Some((_, info)) = self.ast.member_spec_info(m) else {
-            return false;
-        };
+        let (_, info) = self.ast.member_spec_info(m)?;
         // A member class of a class-scope explicit specialization that was
         // defined out-of-line at namespace scope (`struct O<char>::I<int>::OutN
         // { ... };`) is a non-templated type in clang, not an instantiation
@@ -1509,42 +1598,69 @@ impl Sema<'_, '_> {
                 .ctx()
                 .is_some_and(|c| self.ast.class_scope_specialization_pattern(c).is_some());
         if !self.at_explicit_head() || written_direct {
-            return false;
+            return None;
         }
-        let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return false };
+        let (ext, template_loc) = self.templ.explicit_inst.take()?;
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
-        self.note_explicit_inst_named(m);
-        true
+        let written = self
+            .explicit_member_class_inst(m, keyword, ext, template_loc, qual_nns, name_loc)
+            .unwrap_or(m);
+        if written == m {
+            self.note_explicit_inst_named(m);
+        } else {
+            self.note_explicit_inst_decl(written);
+        }
+        Some(written)
     }
 
     /// `[extern] template struct C<args>::I;` for member class `m` of a
     /// class template specialization ([temp.explicit]/3, /10): its
     /// definition is instantiated and, for a definition, the definitions
     /// of its members, handed to codegen here (clang
-    /// `ActOnExplicitInstantiation` for a member class).
+    /// `ActOnExplicitInstantiation` for a member class). Returns the
+    /// written redeclaration created in the enclosing lexical context
+    /// (WP-4738), or `None` when ignored or rejected.
     fn explicit_member_class_inst(
         &mut self,
         m: DeclId,
+        keyword: TagKeyword,
         ext: Option<Loc>,
         template_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
-    ) {
+    ) -> Option<DeclId> {
         let declaration = ext.is_some();
         let inst_loc = ext.unwrap_or(template_loc);
-        let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
+        let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
         self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
+        let lexical = self.ctx;
+        if info.kind == SpecKind::ExplicitSpecialization {
+            // [temp.explicit]/8 (WP-4738): a no-effect explicit instantiation
+            // of an explicitly specialized member class still creates a
+            // directive-only redeclaration in its enclosing opening so its
+            // written-ref / lexical_ctx / written_ns point to this opening
+            // (checked before `has_written_out_of_class_member_def`, which is
+            // true once the explicit specialization is defined).
+            let tag = self.spec_redecl_tag(m, keyword);
+            let redecl = self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
+            self.note_spec_written_ns(redecl, None, lexical);
+            return Some(redecl);
+        }
         if self.ast.has_written_out_of_class_member_def(m) {
-            return;
+            return None;
         }
         match (info.kind, declaration) {
-            // [temp.explicit]/8 (clang: no effect); a repeated
-            // declaration is harmless.
-            (SpecKind::ExplicitSpecialization, _)
-            | (SpecKind::ExplicitInstantiationDeclaration, true) => return,
+            // A repeated declaration is harmless and still keeps its own
+            // lexical opening (WP-4738).
+            (SpecKind::ExplicitInstantiationDeclaration, true) => {
+                let tag = self.spec_redecl_tag(m, keyword);
+                let redecl =
+                    self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
+                self.note_spec_written_ns(redecl, None, lexical);
+                return Some(redecl);
+            }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
                 // [temp.spec.general]/5: at most once.
                 let note = self.diag(
@@ -1557,7 +1673,7 @@ impl Sema<'_, '_> {
                     .arg(self.ty_str(t))
                     .with_note(note);
                 self.emit(d);
-                return;
+                return None;
             }
             (SpecKind::ExplicitInstantiationDefinition, true) => {
                 // [temp.explicit]/11.
@@ -1569,7 +1685,7 @@ impl Sema<'_, '_> {
                     .diag(DiagId::sema_explicit_inst_declaration_after_definition, name_loc)
                     .with_note(note);
                 self.emit(d);
-                return;
+                return None;
             }
             _ => {}
         }
@@ -1593,7 +1709,7 @@ impl Sema<'_, '_> {
                     .with_note(note);
                 self.emit(d);
             }
-            return;
+            return None;
         }
         // Clang's direct member-class path sets the class's instantiation
         // kind only when it supplies the class definition. A later
@@ -1608,11 +1724,15 @@ impl Sema<'_, '_> {
                 x.point_of_instantiation = name_loc;
             });
         }
+        let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
+        let tag = self.spec_redecl_tag(m, keyword);
+        let redecl = self.builder().class_inst_redecl(m, lexical, name_loc, tag, true, None);
+        self.note_spec_written_ns(redecl, None, lexical);
         if !declaration {
             if fresh {
                 self.module_note_explicit_inst_def(m);
             }
-            if let Some(after) = self.explicit_inst_anchor() {
+            if let Some(after) = anchor {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
         }
@@ -1620,6 +1740,7 @@ impl Sema<'_, '_> {
         if !declaration {
             self.mark_vtable_used(m, name_loc);
         }
+        Some(redecl)
     }
 
     /// Instantiates the definition of `spec` for an explicit

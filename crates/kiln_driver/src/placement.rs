@@ -63,6 +63,18 @@ pub fn placement_admissible(
     file: FileId,
     offset: u32,
 ) -> Result<Placement, PlacementReason> {
+    placement_admissible_with_base(ast, sm, pp, file, offset).map(|(p, _)| p)
+}
+
+/// Like [`placement_admissible`], also returning the base `Loc` of the unique
+/// live entered source instance for `(file, offset)` (WP-4726).
+pub(crate) fn placement_admissible_with_base(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -129,7 +141,7 @@ pub fn placement_admissible(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    Ok(Placement { opening, prev, next })
+    Ok((Placement { opening, prev, next }, base))
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {

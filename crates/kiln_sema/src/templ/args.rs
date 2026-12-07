@@ -1510,27 +1510,31 @@ impl Sema<'_, '_> {
             let sfinae_trapped =
                 (nttp_key.is_some() || expected_key.is_some()) && self.sfinae_errors() > trapped;
             if let Some(key) = nttp_key
-                && self.key_scope_records(key)
                 && let Ok(t) = r
                 && !sfinae_trapped
-                && let Some(d) = nttp_deleg
             {
-                let dependent_args = self.default_arg_prior_is_dependent(d.args);
-                let root = if dependent_args {
-                    Some(self.ast.types.canonical(t))
-                } else if prior_list == d.args {
-                    Some(t)
+                if self.key_scope_records(key)
+                    && let Some(d) = nttp_deleg
+                {
+                    let dependent_args = self.default_arg_prior_is_dependent(d.args);
+                    let root = if dependent_args {
+                        Some(self.ast.types.canonical(t))
+                    } else if prior_list == d.args {
+                        Some(t)
+                    } else {
+                        let canon_prior = self.ast.types.args(d.args).to_vec();
+                        self.replay_alias_key_root(|s| {
+                            s.nttp_type(tmpl, depth, p, &canon_prior, at)
+                                .map_err(|()| crate::templ::subst::SubstFail)
+                        })
+                    };
+                    if let Some(root_ty) = root {
+                        self.key_scope_set_root(key, &[RootSlot::ty(root_ty)]);
+                    } else {
+                        self.key_scope_poison_missing_root(key);
+                    }
                 } else {
-                    let canon_prior = self.ast.types.args(d.args).to_vec();
-                    self.replay_alias_key_root(|s| {
-                        s.nttp_type(tmpl, depth, p, &canon_prior, at)
-                            .map_err(|()| crate::templ::subst::SubstFail)
-                    })
-                };
-                if let Some(root_ty) = root {
-                    self.key_scope_set_root(key, &[RootSlot::ty(root_ty)]);
-                } else {
-                    self.key_scope_poison_missing_root(key);
+                    self.check_skip_root_type(key, t);
                 }
             }
             self.pop_inst_frame();
@@ -2984,6 +2988,12 @@ impl Sema<'_, '_> {
                 } else if subst_failed && self.inst.stack.is_sfinae() {
                     self.replay_member_default_arg_rows(key, &pairs, true);
                 }
+            } else if !aborted
+                && let Ok(arg) = result
+                && !sfinae_trapped
+            {
+                let args = self.ast.types.arg_list(&[arg]);
+                self.check_skip_root_args(key, args);
             }
             let close = if aborted {
                 crate::written_keys::CloseKind::Aborted

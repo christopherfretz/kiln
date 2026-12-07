@@ -2906,10 +2906,13 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
-    /// The redeclaration, specialization or Friend declaration written at
-    /// `id`. An explicit instantiation gives the first declaration of the
-    /// specialization or member it instantiates. No link is inferred from
-    /// the referenced entity or lexical holder.
+    /// The redeclaration, specialization, explicit-instantiation directive, or
+    /// `Friend` declaration written at `id`. For an explicit instantiation,
+    /// this names the directive's own written declaration or redeclaration
+    /// (carrying its enclosing `lexical_ctx`, `written_ns`, and extent;
+    /// `ast.first(d)` gives the canonical specialization or member that keys
+    /// `explicit_inst_qualifiers`). No link is inferred from the referenced
+    /// entity or lexical holder.
     pub fn declared(&self, id: WrittenRefId) -> Option<DeclId> {
         self.declared.get(&id).copied()
     }

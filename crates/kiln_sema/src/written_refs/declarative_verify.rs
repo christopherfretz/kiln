@@ -198,11 +198,13 @@ impl Sema<'_, '_> {
                 if self.unrecorded_declarative_site(directive) {
                     continue;
                 }
-                let mut extents = ast
-                    .decl_extents
-                    .rows_of(d)
-                    .filter(|e| self.at_instantiation_extent(directive, e));
-                let Some(extent) = extents.next() else {
+                let mut extents = ast.redecls_of(d).flat_map(|r| {
+                    ast.decl_extents
+                        .rows_of(r)
+                        .filter(|e| self.at_instantiation_extent(directive, e))
+                        .map(move |e| (r, e))
+                });
+                let Some((owner, extent)) = extents.next() else {
                     let decl = ast.decls.get(d);
                     // Recovery can attach a directive to an implicitly
                     // declared special member while rejecting its declarator.
@@ -221,14 +223,14 @@ impl Sema<'_, '_> {
                 if extents.next().is_some() {
                     self.declarative_ref_fault(
                         directive,
-                        d,
+                        owner,
                         "multiple explicit-instantiation extents",
                     );
                     continue;
                 }
                 self.check_declarative_ref(
                     by_name,
-                    d,
+                    owner,
                     extent.name.lo,
                     Some(extent.qual),
                     nns,
@@ -334,7 +336,7 @@ impl Sema<'_, '_> {
         let correct_owner = owner.is_some_and(|d| match site {
             DeclarativeSite::Redeclaration => d == decl,
             DeclarativeSite::Instantiation => {
-                r.role == RefRole::SpecTarget && ast.first(self.written_declarative_decl(d)) == decl
+                r.role == RefRole::SpecTarget && self.written_declarative_decl(d) == decl
             }
             DeclarativeSite::Qualified => {
                 let d = self.written_declarative_decl(d);

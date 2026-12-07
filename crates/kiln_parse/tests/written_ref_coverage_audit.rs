@@ -98,16 +98,21 @@ fn is_namespace_member(ast: &Ast, d: DeclId) -> bool {
     }
     // Explicit instantiations declare nothing (`spec/ast.md` §18.3), and
     // implicit/undeclared specializations are not written namespace-member
-    // declarations of their own.
-    if ast.spec_info(d).is_some_and(|(_, info)| {
+    // declarations of their own. A member of a class template specialization
+    // carries its kind in `member_spec_info`; its explicit instantiation
+    // directive is a redeclaration whose lexical context is the namespace.
+    let not_declared = |kind: SpecKind| {
         matches!(
-            info.kind,
+            kind,
             SpecKind::ExplicitInstantiationDeclaration
                 | SpecKind::ExplicitInstantiationDefinition
                 | SpecKind::ImplicitInstantiation
                 | SpecKind::Undeclared
         )
-    }) {
+    };
+    if ast.spec_info(d).is_some_and(|(_, info)| not_declared(info.kind))
+        || ast.member_spec_info(d).is_some_and(|(_, info)| not_declared(info.kind))
+    {
         return false;
     }
     if matches!(
