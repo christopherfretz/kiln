@@ -18181,6 +18181,10 @@ impl Sema<'_, '_> {
                 None => self.lookup_name(name, LookupKind::Ordinary),
             };
             if !ordinary.decls.is_empty() {
+                if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
+                    let f = ordinary.found.first().or(ordinary.decls.first()).copied();
+                    self.key_scopes.last_failed_nns_found = f;
+                }
                 self.not_a_nested_name(name, &ordinary.decls, loc);
                 return None;
             }
@@ -18272,6 +18276,8 @@ impl Sema<'_, '_> {
         // access-checked like any other name.
         if ctx.is_some() {
             self.check_found_access(found, loc);
+        } else if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
+            self.key_scopes.last_failed_nns_found = found.found.first().copied().or(Some(d));
         }
         ctx.map(|c| (c, d))
     }

@@ -1385,6 +1385,11 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Monotone generation bumped whenever `truncate` drops entries from
+    /// `entries` (transient, never serialized). Lets external incremental
+    /// indices detect truncate-then-grow rollbacks even when `entries.len()`
+    /// grows back past their cursor.
+    entries_truncation_gen: u64,
     /// Declarative names' written declarations, or the specialization an
     /// explicit instantiation targets. Independent of lexical claims.
     declared: HashMap<WrittenRefId, DeclId>,
@@ -1901,7 +1906,7 @@ pub enum SpecUnkeyedKind {
     /// An associated constraint.
     Satisfaction = 1 << (SubstKind::Satisfaction as u8),
     /// A non-type template parameter's type.
-    NttpType = 1 << 5,
+    NttpType = 1 << (SubstKind::NttpType as u8),
 }
 
 impl SpecUnkeyedKind {
@@ -2035,16 +2040,20 @@ pub enum SubstKind {
     Alias = 4,
     /// An attempt to deduce and substitute a function template.
     Deduction = 5,
+    /// A non-type template parameter's type was substituted from prior arguments
+    /// ([temp.param]/6, [temp.arg.nontype]/1).
+    NttpType = 6,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 5] = [
+    pub const ALL: [SubstKind; 6] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
         SubstKind::Alias,
         SubstKind::Deduction,
+        SubstKind::NttpType,
     ];
 
     /// The kind of discriminant `b`.
@@ -2060,6 +2069,7 @@ impl SubstKind {
             SubstKind::DefaultArg => "default",
             SubstKind::Alias => "alias",
             SubstKind::Deduction => "deduce",
+            SubstKind::NttpType => "nttp-type",
         }
     }
 }
@@ -2320,12 +2330,11 @@ impl RegionPart {
             SubstKind::PartialMatch => {
                 matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
             }
-            SubstKind::Alias => {
-                matches!(self, RegionPart::AliasType | RegionPart::NttpType | RegionPart::TtpParams)
-            }
+            SubstKind::Alias => matches!(self, RegionPart::AliasType | RegionPart::TtpParams),
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
             SubstKind::Deduction => false,
+            SubstKind::NttpType => matches!(self, RegionPart::NttpType),
         }
     }
 }
@@ -2372,9 +2381,13 @@ impl SubstDelegation {
         if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
-    /// A `DefaultArg` delegation's template parameter.
+    /// A `DefaultArg` or `NttpType` delegation's template parameter.
     pub fn parameter(&self) -> Option<DeclId> {
-        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+        if matches!(self.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+            DeclId::try_new(self.extra)
+        } else {
+            None
+        }
     }
 }
 
@@ -2498,24 +2511,31 @@ impl SubstKey {
         if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
-    /// A `DefaultArg`'s template parameter (the one whose default was
-    /// substituted).
+    /// A `DefaultArg` or `NttpType` key's template parameter.
     pub fn parameter(&self) -> Option<DeclId> {
-        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+        if matches!(self.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+            DeclId::try_new(self.extra)
+        } else {
+            None
+        }
     }
 }
 
 /// The identity of a substitution key: (kind, template, canonical
-/// arguments, the `DefaultArg` parameter, `Deduction` payload, or 0).
+/// arguments, the `DefaultArg`/`NttpType` parameter, `Deduction` payload, or 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SubstIdentity(u8, DeclId, ArgListId, u32);
 
 impl SubstIdentity {
     /// The identity of a key of `kind` with these fields (`extra` kept
-    /// for a `DefaultArg` or `Deduction`).
+    /// for a `DefaultArg`, `NttpType`, or `Deduction`).
     pub fn new(kind: SubstKind, template: DeclId, args: ArgListId, extra: u32) -> Self {
         let extra =
-            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType) {
+                extra
+            } else {
+                0
+            };
         SubstIdentity(kind as u8, template, args, extra)
     }
 }
@@ -2782,6 +2802,23 @@ impl WrittenRefs {
         let hi = range.end.min(self.entries.len());
         let lo = range.start.min(hi);
         &self.entries[lo..hi]
+    }
+
+    /// Iterates `(WrittenRefId, &WrittenRef)` for entries from `start` to the
+    /// end of the table in O(1) setup time (direct slice indexing, no
+    /// `Iterator::skip` walk).
+    pub fn iter_from(&self, start: usize) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> {
+        let lo = start.min(self.entries.len());
+        self.entries[lo..]
+            .iter()
+            .enumerate()
+            .map(move |(offset, r)| (WrittenRefId::from_index(lo + offset), r))
+    }
+
+    /// Monotone counter incremented whenever [`Self::truncate`] drops entries
+    /// from the main table (transient).
+    pub fn entries_truncation_gen(&self) -> u64 {
+        self.entries_truncation_gen
     }
 
     /// Records the half-open range `start..end` of `entries` belonging to
@@ -5008,6 +5045,7 @@ impl WrittenRefs {
             }
         }
         self.entries.truncate(n);
+        self.entries_truncation_gen = self.entries_truncation_gen.wrapping_add(1);
         self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);

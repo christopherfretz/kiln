@@ -169,7 +169,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
 /// pure dependent base specifiers from dependent-value misses.
 /// Version 175 (WP-4704) adds `COLD_CONV_WRITTEN` carrying `ColdExprData::conv_written_type`.
-pub(crate) const IMAGE_VERSION: u32 = 175;
+/// Version 176 (WP-4720) carries `SubstKind::NttpType` keys and delegations.
+pub(crate) const IMAGE_VERSION: u32 = 176;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
