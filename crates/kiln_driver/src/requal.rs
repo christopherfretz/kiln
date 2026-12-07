@@ -46,6 +46,8 @@ pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
 };
+#[doc(hidden)]
+pub use namespace_declarator::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
