@@ -2598,7 +2598,9 @@ impl AstBuilder<'_> {
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), loc);
         h.misc = n.misc();
-        h.lexical = Some(lexical);
+        if lexical != ctx {
+            h.lexical = Some(lexical);
+        }
         let redecl = self.redecl_link(Some(spec));
         let payload = Payload::Function(crate::decl::FunctionData {
             redecl,
@@ -2612,6 +2614,49 @@ impl AstBuilder<'_> {
         let d = self.add_pattern(h, n.kind(), Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         if self.ast.decls.member_list(lexical).is_some() {
+            self.ast.decls.append_member(lexical, d);
+        }
+        d
+    }
+
+    /// A written explicit instantiation directive (`[extern] template R f<args>(params);`
+    /// or `[extern] template R C<args>::f(params);`, `[temp.explicit]`; WP-4738)
+    /// targeting function specialization or member function `spec` in lexical context
+    /// `lexical` at `loc`: joins `spec`'s redeclaration chain, shares `spec`'s
+    /// [`TemplLink`], records `lexical` as its own lexical context without clobbering
+    /// any earlier declaration, and optionally lists the declaration in `lexical`'s
+    /// member list.
+    pub fn function_inst_redecl(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        ty: QualType,
+        fspec: crate::decl::FnSpec,
+        list_in_lexical: bool,
+    ) -> DeclId {
+        let first = self.ast.first(spec);
+        let n = *self.ast.decls.get(first);
+        let templ = self.ast.decls.function(first).map_or(TemplLink::NONE, |f| f.templ);
+        let ctx = n.ctx().unwrap_or(self.ast.tu);
+        let mut h = DeclHead::new(ctx, n.name(), loc);
+        h.misc = n.misc();
+        if lexical != ctx {
+            h.lexical = Some(lexical);
+        }
+        let redecl = self.redecl_link(Some(first));
+        let payload = Payload::Function(crate::decl::FunctionData {
+            redecl,
+            params: ListId::EMPTY,
+            body: None,
+            spec: fspec,
+            templ,
+        });
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
+        let d = self.add_pattern(h, n.kind(), Some(ty), payload);
+        self.ast.templates.dependent_depth = depth;
+        if list_in_lexical && self.ast.decls.member_list(lexical).is_some() {
             self.ast.decls.append_member(lexical, d);
         }
         d

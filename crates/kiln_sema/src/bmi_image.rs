@@ -3030,12 +3030,19 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
         // the unit: it has no name or context and may lie anywhere after
         // what it names (inside a class definition too).
         if matches!(d.payload, Payload::Spec { .. } | Payload::Member { .. }) {
+            let lex_ok = d.lexical == NONE
+                || (matches!(d.payload, Payload::Spec { .. })
+                    && img.fexpl.contains(i as u32)
+                    && (d.lexical == LEX_TU
+                        || kind_of(d.lexical).is_some_and(|r| {
+                            matches!(r.payload, Payload::Namespace | Payload::Export)
+                        })));
             if d.flags & !DECL_FLAGS != 0
                 || d.owner > 3
                 || d.access != 0
                 || d.name != NONE
                 || d.ctx != NONE
-                || d.lexical != NONE
+                || !lex_ok
                 || d.prev != NONE
             {
                 return bad("bad specialization reference");
@@ -7017,7 +7024,7 @@ impl Sema<'_, '_> {
                     let s = self
                         .image_spec(img, &mut tys, &ids, (i as u32, r), loc)
                         .unwrap_or(self.ast.tu);
-                    self.image_fn_expl_decl(img, i as u32, s, loc);
+                    self.image_fn_expl_decl(img, i as u32, s, loc, h.lexical);
                     s
                 }
                 Payload::Member { .. } => {

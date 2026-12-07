@@ -922,6 +922,8 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().class_partial_spec(h, tmpl, list, al, tag),
             };
+            let lexical = self.ast.decls.lexical_ctx(p).unwrap_or(self.ast.tu);
+            self.note_spec_written_ns(p, None, lexical);
             self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return p;
@@ -943,6 +945,7 @@ impl Sema<'_, '_> {
                 .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
         if already {
             let d = self.builder().class_spec_redecl(spec, lexical, h.loc, tag);
+            self.note_spec_written_ns(d, None, lexical);
             self.image_set_written(img, tys, ids, c, w, d);
             if h.misc.access() != kiln_ast::decl::Access::None {
                 self.ast.decls.set_access(d, h.misc.access());
@@ -964,6 +967,7 @@ impl Sema<'_, '_> {
             self.ast.decls.set_definition_tag(spec, tag);
         }
         self.builder().declare_spec_in(spec, lexical, h.loc);
+        self.note_spec_written_ns(spec, None, lexical);
         if h.misc.access() != kiln_ast::decl::Access::None {
             self.ast.decls.set_access(spec, h.misc.access());
         }
@@ -999,6 +1003,8 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().var_partial_spec(h, tmpl, list, al, ty, vspec),
             };
+            let lexical = self.ast.decls.lexical_ctx(p).unwrap_or(self.ast.tu);
+            self.note_spec_written_ns(p, None, lexical);
             self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return Some(p);
@@ -1015,6 +1021,7 @@ impl Sema<'_, '_> {
                 .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
         if already {
             let d = self.builder().var_spec_redecl(spec, lexical, h.loc, ty, vspec);
+            self.note_spec_written_ns(d, None, lexical);
             self.image_set_written(img, tys, ids, c, al, d);
             if h.misc.access() != kiln_ast::decl::Access::None {
                 self.ast.decls.set_access(d, h.misc.access());
@@ -1029,6 +1036,7 @@ impl Sema<'_, '_> {
             });
         }
         self.builder().declare_spec_in(spec, lexical, h.loc);
+        self.note_spec_written_ns(spec, None, lexical);
         Some(spec)
     }
 

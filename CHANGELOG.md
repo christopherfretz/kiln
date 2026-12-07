@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4738)
+
+- Record the enclosing written namespace opening in both `DeclArena::lexical_ctx`
+  and `DeclArena::written_ns` for every explicit instantiation declaration and
+  definition (`[temp.explicit]`, `[namespace.def]`) — class templates, function
+  templates, variable templates, member functions, static data members, and
+  member classes — as well as explicit and partial specializations
+  (`[temp.expl.spec]`) across reopened namespaces, header + translation-unit
+  boundaries, inline namespaces, and out-of-line qualified forms. Subsequent
+  explicit instantiation directives (e.g., an explicit instantiation definition
+  following an `extern template` declaration) now create their own redeclaration
+  `DeclId` in their enclosing lexical opening (`class_spec_redecl`,
+  `function_inst_redecl`, `var_spec_redecl`), keeping each earlier `extern
+  template` declaration's opening unclobbered while giving the definition its
+  own opening, extent, and `written_refs` owner. Visibility walks in
+  `kiln_ast::visibility` continue to follow clang's `getDeclContext()` rule
+  (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module BMI
+  declaration images without schema version bumps (`PCH 266`, `IMAGE 172`
+  unchanged; `spec/ast.md` §4.1/§4.3).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names

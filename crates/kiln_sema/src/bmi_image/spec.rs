@@ -198,6 +198,18 @@ impl Writer<'_, '_, '_> {
         }
     }
 
+    fn spec_rec_lexical(&self, d: DeclId, explicit_inst: bool, class: bool) -> W<u32> {
+        let ast = &self.s.ast;
+        if !explicit_inst || class || !ast.decls.get(d).has(DeclFlags::HAS_LEXICAL_CTX) {
+            return Ok(NONE);
+        }
+        match ast.decls.lexical_ctx(d) {
+            Some(c) if c == ast.tu => Ok(super::LEX_TU),
+            Some(c) => self.class_rec(c).ok_or("an unsupported lexical context"),
+            None => Err("an unsupported lexical context"),
+        }
+    }
+
     /// The specialization reference record of `d`, an implicit
     /// instantiation of a carried function or class template, written
     /// on first use; `None` when `d` is no specialization.
@@ -305,6 +317,7 @@ impl Writer<'_, '_, '_> {
         let ast = &self.s.ast;
         let loc = self.loc(si.point_of_instantiation)?;
         let o = ast.modules.owner(d);
+        let lexical = self.spec_rec_lexical(d, explicit_inst, class)?;
         let i = self.img.decls.len() as u32;
         self.img.decls.push(DeclRec {
             flags: ast.decls.get(d).flags().bits() & DECL_FLAGS,
@@ -312,7 +325,7 @@ impl Writer<'_, '_, '_> {
             access: 0,
             name: NONE,
             ctx: NONE,
-            lexical: NONE,
+            lexical,
             loc,
             prev: NONE,
             payload: Payload::Spec { template, complete, args },

@@ -5571,3 +5571,289 @@ fn libstdcxx_node_handles_record_member_alias_pointer() {
         }
     }
 }
+
+fn check_explicit_inst_repro_front_end(args: &[String], main_line: u32, label: &str) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::RefRole;
+
+    let r = run_front_end("kiln++", args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let cls: Vec<_> = ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::Namespace
+                    && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "cl")
+            })
+            .collect();
+        assert_eq!(cls.len(), 2, "{label}: two cl openings");
+        let (cl_h, cl_main) = (cls[0], cls[1]);
+        let box_refs: Vec<_> = ast
+            .written_refs
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::SpecTarget && sm.span_text(r.range) == Some("Box"))
+            .map(|(id, r)| {
+                let lc = sm.line_col(r.range.lo).unwrap();
+                (
+                    sm.file_name(lc.file).to_owned(),
+                    lc.line,
+                    ast.written_refs.declared(id).expect("declared"),
+                )
+            })
+            .collect();
+        let ext = box_refs
+            .iter()
+            .find(|(f, l, _)| f.ends_with("h.h") && *l == 5)
+            .expect("header extern template")
+            .2;
+        let def = box_refs
+            .iter()
+            .find(|(f, l, _)| f.ends_with("main_direct.cpp") && *l == main_line)
+            .expect("main explicit inst def")
+            .2;
+        assert_ne!(ext, def, "{label}");
+        assert_eq!(ast.first(def), ext, "{label}");
+        assert_eq!(ast.decls.lexical_ctx(ext), Some(cl_h), "{label} ext lex");
+        assert_eq!(ast.decls.written_ns(ext), Some(cl_h), "{label} ext wns");
+        assert_eq!(ast.decls.lexical_ctx(def), Some(cl_main), "{label} def lex");
+        assert_eq!(ast.decls.written_ns(def), Some(cl_main), "{label} def wns");
+    })
+    .unwrap();
+    assert_eq!((r.errors, r.value), (0, Some(())), "{label}: {:?}", r.first_error);
+}
+
+fn check_explicit_inst_repro_pch_compat(dir: &Path, compat: &str) {
+    let pch_file = dir.join(format!("h_{compat}.pch"));
+    let pch_arg = pch_file.to_str().unwrap().to_owned();
+    let made = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            compat,
+            "-x",
+            "c++-header",
+            "-fkiln-written-refs",
+            "-fkiln-decl-extents",
+            "h.h",
+            "-o",
+            &pch_arg,
+        ],
+    );
+    assert_eq!(made.code, 0, "compat={compat}: {}", made.stderr);
+
+    check_explicit_inst_repro_front_end(
+        &[
+            "-std=c++20".into(),
+            compat.into(),
+            "-fsyntax-only".into(),
+            "-fkiln-written-refs".into(),
+            "-fkiln-decl-extents".into(),
+            dir.join("main_direct.cpp").to_str().unwrap().into(),
+        ],
+        2,
+        &format!("direct {compat}"),
+    );
+
+    // Compare `-include h.h` vs `-include-pch` on both written-refs and AST dumps.
+    let direct_refs = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fkiln-decl-extents",
+            "-include",
+            "h.h",
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(direct_refs.code, 0, "direct refs {compat}: {}", direct_refs.stderr);
+    let pch_refs = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fkiln-decl-extents",
+            "-include-pch",
+            &pch_arg,
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(pch_refs.code, 0, "pch refs {compat}: {}", pch_refs.stderr);
+    assert_eq!(pch_refs.stdout, direct_refs.stdout, "pch written-refs parity {compat}");
+    assert!(
+        pch_refs.stdout.contains(
+            "1:50-1:53  spec-target  'Box' -> legacy::cl::Box@h.h:4:30 in=legacy::cl::Box@1:50"
+        ),
+        "pch {compat} written-refs must point to main's opening:\n{}",
+        pch_refs.stdout
+    );
+
+    let direct_ast = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fdump-ast=all-files",
+            "-include",
+            "h.h",
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(direct_ast.code, 0, "direct ast {compat}: {}", direct_ast.stderr);
+    let pch_ast = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fdump-ast=all-files",
+            "-include-pch",
+            &pch_arg,
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(pch_ast.code, 0, "pch ast {compat}: {}", pch_ast.stderr);
+    assert_eq!(pch_ast.stdout, direct_ast.stdout, "pch AST parity {compat}");
+    assert!(
+        pch_ast.stdout.contains(
+            "ClassTemplateSpecializationDecl parent class Box explicit_instantiation_definition"
+        ),
+        "pch {compat} AST must list redeclaration under main's namespace cl:\n{}",
+        pch_ast.stdout
+    );
+}
+
+/// WP-4738 ([temp.explicit]/2, [namespace.def], spec/ast.md §4.1):
+/// an explicit instantiation definition in `main.cpp` following an `extern template`
+/// in a precompiled header (`h.h`) keeps its own enclosing namespace opening in
+/// both `lexical_ctx` and `written_ns`, while the earlier `extern template` keeps
+/// its own header opening.
+#[test]
+fn explicit_inst_reopened_namespace_survives_pch() {
+    const H_H: &str = "\
+namespace legacy {
+  namespace cl {
+    int before() { return 0; }
+    template<class T> struct Box { T value; };
+    extern template class Box<int>;
+    int after() { return 0; }
+    int sibling() { return 0; }
+  }
+  int unrelated() { return 0; }
+}
+";
+    const MAIN_DIRECT: &str = "\
+#include \"h.h\"
+namespace legacy { namespace cl { template class Box<int>; } }
+int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value; }
+";
+    const MAIN_PCH: &str = "\
+namespace legacy { namespace cl { template class Box<int>; } }
+int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value; }
+";
+
+    let dir = scratch("explicit-inst-reopened-ns-pch");
+    std::fs::write(dir.join("h.h"), H_H).unwrap();
+    std::fs::write(dir.join("main_direct.cpp"), MAIN_DIRECT).unwrap();
+    std::fs::write(dir.join("main_pch.cpp"), MAIN_PCH).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        check_explicit_inst_repro_pch_compat(&dir, compat);
+    }
+}
+
+/// WP-4738 ([temp.explicit]/2, [namespace.def], spec/ast.md §4.1):
+/// C++20 module BMI native image (`-fkiln-bmi-image`) preserves separate
+/// `lexical_ctx` / `written_ns` openings for an `extern template` and a later
+/// explicit instantiation definition in a reopened namespace.
+#[test]
+fn explicit_inst_reopened_namespace_survives_bmi() {
+    use kiln_ast::decl::DeclKind;
+
+    let dir = scratch("explicit-inst-reopened-ns-bmi");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "\
+export module m;
+export namespace legacy {
+  namespace cl {
+    template<class T> struct Box { T value; };
+    extern template class Box<int>;
+  }
+}
+export namespace legacy {
+  namespace cl {
+    template class Box<int>;
+  }
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import m;\nint main() { return legacy::cl::Box<int>{7}.value; }\n",
+    )
+    .unwrap();
+    let made =
+        kiln(&dir, &["-std=c++20", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let imported = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-v",
+            "-fsyntax-only",
+            "-fmodule-file=m=m.pcm",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let r = run_front_end(
+        "kiln++",
+        &[
+            "-std=c++20".into(),
+            "-fkiln-bmi-image".into(),
+            "-fsyntax-only".into(),
+            format!("-fmodule-file=m={}", dir.join("m.pcm").display()),
+            dir.join("use.cpp").to_str().unwrap().into(),
+        ],
+        FrontEndOptions::default(),
+        |fe| {
+            let ast = fe.ast;
+            let cls: Vec<_> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == DeclKind::Namespace
+                        && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "cl")
+                })
+                .collect();
+            assert_eq!(cls.len(), 2, "bmi: two cl openings");
+            let (cl1, cl2) = (cls[0], cls[1]);
+            let ext = ast.decls.members(cl1).nth(1).expect("extern Box<int>");
+            let def = ast.decls.members(cl2).next().expect("def Box<int>");
+            assert_ne!(ext, def);
+            assert_eq!(ast.first(def), ext);
+            assert_eq!(ast.decls.lexical_ctx(ext), Some(cl1));
+            assert_eq!(ast.decls.written_ns(ext), Some(cl1));
+            assert_eq!(ast.decls.lexical_ctx(def), Some(cl2));
+            assert_eq!(ast.decls.written_ns(def), Some(cl2));
+        },
+    )
+    .unwrap();
+    assert_eq!((r.errors, r.value), (0, Some(())), "{:?}", r.first_error);
+}
