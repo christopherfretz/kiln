@@ -85,6 +85,9 @@ impl Sema<'_, '_> {
         let canonical = self.ast.types.canonical_args(args);
         let as_: Vec<TemplateArg> = self.ast.types.args(canonical).to_vec();
         let mut matched: Vec<PartialMatch> = Vec::new();
+        let mut admitted = false;
+        let mut sel_partials: Vec<DeclId> = Vec::new();
+        let mut sel_gap = false;
         for i in candidates {
             let Some(p) = self.ast.templates.partial(i).copied() else { continue };
             // The prefilter (§7.1): the argument shapes reject most
@@ -95,22 +98,33 @@ impl Sema<'_, '_> {
             {
                 continue;
             }
+            admitted = true;
             // [temp.spec.partial.match]/2, [temp.deduct.general]/8: the
             // access checks of matching are part of the substitution, made
             // from the partial specialization (a member of a class sees
             // its private names; a friend of the class naming the
             // specialization gives nothing).
             let saved = self.access_ctx.replace(p.partial);
-            let deduced = self.deduce_partial(p.partial, i, &as_, canonical, who, poi);
+            let deduced = self.deduce_partial(
+                p.partial,
+                i,
+                &as_,
+                canonical,
+                who,
+                poi,
+                &mut sel_partials,
+                &mut sel_gap,
+            );
             self.access_ctx = saved;
             if let Some(args) = deduced {
                 matched.push(PartialMatch { partial: p.partial, index: i, args });
             }
             if self.inst.fatal {
+                self.ast.written_refs.sel_set_record(tmpl, canonical, sel_partials, true);
                 return Err(());
             }
         }
-        match matched.len() {
+        let result = match matched.len() {
             0 => Ok(None),
             1 => Ok(Some(matched[0])),
             _ => {
@@ -119,16 +133,27 @@ impl Sema<'_, '_> {
                 self.key_scope_suspend();
                 let r = self.most_specialized_partial(who, args, &matched, poi);
                 self.key_scope_resume();
+                if r.is_err() {
+                    sel_gap = true;
+                }
                 r.map(Some)
             }
+        };
+        if admitted {
+            self.ast.written_refs.sel_set_record(tmpl, canonical, sel_partials, sel_gap);
         }
+        result
     }
 
     /// Deduces the arguments of partial specialization `partial` (row
     /// `index`) from specialization arguments `as_` (canonical list
     /// `canonical`) in a SFINAE context ([temp.spec.partial.match]/2,
     /// [temp.deduct.type]): `None` when it does not match.
-    #[allow(clippy::too_many_lines, reason = "one partial deduction and its evidence scope")]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "one partial deduction and its evidence scope"
+    )]
     fn deduce_partial(
         &mut self,
         partial: DeclId,
@@ -137,6 +162,8 @@ impl Sema<'_, '_> {
         canonical: ArgListId,
         who: DeclId,
         poi: Loc,
+        sel_partials: &mut Vec<DeclId>,
+        sel_gap: &mut bool,
     ) -> Option<ArgListId> {
         let p = *self.ast.templates.partial(index)?;
         let tmpl = p.template;
@@ -145,6 +172,9 @@ impl Sema<'_, '_> {
         let ps: Vec<TemplateArg> = self.ast.types.args(p.canonical).to_vec();
         let caller = self.deduction_caller_mark();
         if !self.push_inst_frame(FrameKind::PartialSpecDeduction, partial, tmpl, poi) {
+            if self.ast.written_refs.subst_keys_on() {
+                *sel_gap = true;
+            }
             return None;
         }
         if let Some(f) = self.inst.stack.frames.last_mut() {
@@ -243,6 +273,7 @@ impl Sema<'_, '_> {
             Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
+        let opened_key_scope = key.is_some();
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -263,6 +294,25 @@ impl Sema<'_, '_> {
             });
             self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
         });
+        if opened_key_scope {
+            let first_partial = self.ast.first(partial);
+            let committed = key.is_some()
+                || self
+                    .ast
+                    .written_refs
+                    .subst_key_of(
+                        kiln_ast::written_refs::SubstKind::PartialMatch,
+                        first_partial,
+                        canonical,
+                        0,
+                    )
+                    .is_some();
+            if committed {
+                sel_partials.push(first_partial);
+            } else {
+                *sel_gap = true;
+            }
+        }
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             self.record_discarded_partial(lookup, key, caller);

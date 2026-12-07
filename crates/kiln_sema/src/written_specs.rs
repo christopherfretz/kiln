@@ -1197,6 +1197,37 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Specialization waist (E1, `docs/design/partial-selection-charging.md`
+    /// §2.2, I1): the sole query site for `TemplateTables::find_spec` in
+    /// sema. Appends a consumption event when a specialization is found.
+    pub(crate) fn spec_lookup(
+        &mut self,
+        tmpl: DeclId,
+        canonical: kiln_ast::ids::ArgListId,
+    ) -> Option<DeclId> {
+        let tmpl = self.ast.first(tmpl);
+        let s = self.ast.templates.find_spec(tmpl, canonical)?;
+        self.sel_consume(s);
+        Some(s)
+    }
+
+    /// Specialization waist creation event (E1): called whenever a new
+    /// specialization is formed so fresh and warm acquisitions produce the
+    /// same consumption event.
+    #[inline]
+    pub(crate) fn spec_created(&mut self, spec: DeclId) {
+        self.sel_consume(spec);
+    }
+
+    /// Records a consumption event (E1/E2) in the selection ledger (O(1)).
+    #[inline]
+    pub(crate) fn sel_consume(&mut self, decl: DeclId) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        self.ast.written_refs.sel_note(decl);
+    }
+
     /// Reusing a completed selection bypasses deduction of its partials. A
     /// compatible, unselected partial with an ordinary miss can affect this
     /// choice. A selection completed in unrecorded source can have lost
@@ -2487,5 +2518,60 @@ impl Sema<'_, '_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod waist_tests {
+    use std::path::Path;
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Structural test (doc §6 "Waist", invariant I1): no code in `kiln_sema`
+    /// may query `TemplateTables::find_spec(` outside `Sema::spec_lookup`.
+    #[test]
+    fn find_spec_only_called_in_spec_lookup_waist() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&root, &mut files);
+        assert!(!files.is_empty());
+        let needle = concat!("find_", "spec(");
+        let mut hits = Vec::new();
+        for file in files {
+            let rel = file.strip_prefix(&root).unwrap_or(&file);
+            let text = std::fs::read_to_string(&file).expect("read source");
+            let mut in_spec_lookup = false;
+            for (idx, line) in text.lines().enumerate() {
+                let trimmed = line.trim();
+                if rel == Path::new("written_specs.rs") {
+                    if trimmed.starts_with("pub(crate) fn spec_lookup(") {
+                        in_spec_lookup = true;
+                    } else if in_spec_lookup && trimmed == "}" {
+                        in_spec_lookup = false;
+                    }
+                }
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if line.contains(needle) && !in_spec_lookup {
+                    hits.push(format!("{}:{}: {}", rel.display(), idx + 1, trimmed));
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "TemplateTables::find_spec called outside Sema::spec_lookup:\n{}",
+            hits.join("\n")
+        );
     }
 }

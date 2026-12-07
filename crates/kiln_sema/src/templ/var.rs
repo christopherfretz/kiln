@@ -41,7 +41,7 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
-        if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
+        if let Some(s) = self.spec_lookup(tmpl, conv.canonical) {
             if self.ast.decls.get(s).has(DeclFlags::INVALID) {
                 // One an earlier unit of an evaluation session (an
                 // on-demand read's instantiation) left invalid: the
@@ -94,8 +94,9 @@ impl Sema<'_, '_> {
                 // any lambda inside it takes its mangling number here.
                 self.instantiate_var_spec_init(v, loc);
             }
-        }
-        if s.is_err() {
+            self.spec_created(v);
+        } else {
+            let _ = self.spec_lookup(tmpl, conv.canonical);
             self.discard_resolved_nttp_exprs(written);
         }
         s
@@ -126,7 +127,7 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
-        if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
+        if let Some(s) = self.spec_lookup(tmpl, conv.canonical) {
             return Ok(s);
         }
         let spec = self.builder().var_spec(tmpl, conv.sugared, conv.canonical, ty, vspec);
@@ -137,6 +138,7 @@ impl Sema<'_, '_> {
                 s.defaulted = defaulted;
             });
         }
+        self.spec_created(spec);
         Ok(spec)
     }
 

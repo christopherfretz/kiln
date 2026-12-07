@@ -1950,6 +1950,20 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// pattern, a member of an instantiated class, or `d` itself when it
     /// is not in a dependent context.
     pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let r = self.find_instantiated_decl_inner(d, loc)?;
+        if r != d && self.sema.ast.written_refs.subst_keys_on() {
+            let k = self.sema.kind_of(r);
+            if k == DeclKind::Var
+                || k.is_function()
+                || matches!(k, DeclKind::CXXRecord | DeclKind::Enum)
+            {
+                self.sema.sel_consume(r);
+            }
+        }
+        Ok(r)
+    }
+
+    fn find_instantiated_decl_inner(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
         let mapped = match self.locals.get(&d).copied() {
             Some(x) => Some(x),
             None if !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty() => {

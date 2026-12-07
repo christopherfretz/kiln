@@ -53,9 +53,8 @@ impl Sema<'_, '_> {
     /// permanently invalid (e.g. invalidated by its body or parameter ABI),
     /// or a signature/explicit-specifier failure recorded at the current
     /// declaration generation (WP-3697).
-    pub(crate) fn has_live_function_spec(&self, tmpl: DeclId, canonical: ArgListId) -> bool {
-        let tmpl = self.ast.first(tmpl);
-        let Some(s) = self.ast.templates.find_spec(tmpl, canonical) else {
+    pub(crate) fn has_live_function_spec(&mut self, tmpl: DeclId, canonical: ArgListId) -> bool {
+        let Some(s) = self.spec_lookup(tmpl, canonical) else {
             return false;
         };
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
@@ -84,7 +83,7 @@ impl Sema<'_, '_> {
         tmpl: DeclId,
         canonical: ArgListId,
     ) -> Option<Result<DeclId, ()>> {
-        let s = self.ast.templates.find_spec(tmpl, canonical)?;
+        let s = self.spec_lookup(tmpl, canonical)?;
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
@@ -159,7 +158,10 @@ impl Sema<'_, '_> {
                 s.point_of_instantiation = poi;
             });
         }
-        let Some((_, margs)) = self.spec_args(spec) else { return Err(()) };
+        let Some((_, margs)) = self.spec_args(spec) else {
+            self.spec_created(spec);
+            return Err(());
+        };
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(spec, tmpl));
         // An error the enclosing SFINAE frame captures while the signature
@@ -186,6 +188,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let sig_sel_mark = self.ast.written_refs.sel_mark();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -199,6 +202,10 @@ impl Sema<'_, '_> {
             }
             r
         });
+        if self.ast.written_refs.subst_keys_on() {
+            let first_spec = self.ast.first(spec);
+            self.ast.written_refs.sel_close_elaboration(first_spec, sig_sel_mark);
+        }
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
@@ -219,6 +226,7 @@ impl Sema<'_, '_> {
             self.claim_failed_locals(after as usize);
             self.note_failed_formation(spec, after as usize);
             let _ = self.templ.fn_spec_failed_gen.insert(spec, self.decl_gen());
+            self.spec_created(spec);
             return Err(());
         }
         if self.ast.decls.cold.explicit_expr.get(pattern).is_some_and(|&e| self.expr_needs_subst(e))
@@ -226,6 +234,7 @@ impl Sema<'_, '_> {
             let _ = self.templ.explicit_pending.insert(spec);
         }
         self.ast.decls.bump_decl_gen();
+        self.spec_created(spec);
         Ok(spec)
     }
 

@@ -2027,7 +2027,7 @@ impl Sema<'_, '_> {
             }
             Some((_, failed)) => {
                 let mut diag = failed.err().flatten();
-                let spec = self.ast.templates.find_spec(ft, canonical);
+                let spec = self.spec_lookup(ft, canonical);
                 let mut memo = false;
                 if let Some(spec) = spec {
                     if let Some(x) = &diag {

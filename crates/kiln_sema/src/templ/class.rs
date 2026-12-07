@@ -245,7 +245,7 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
-        if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
+        if let Some(s) = self.spec_lookup(tmpl, conv.canonical) {
             if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
@@ -272,6 +272,7 @@ impl Sema<'_, '_> {
         // in), only the written ones otherwise.
         let n = if self.subst_template_id { u32::MAX } else { written.len() as u32 };
         self.ast.templates.set_written_args(spec, n);
+        self.spec_created(spec);
         Ok(spec)
     }
 

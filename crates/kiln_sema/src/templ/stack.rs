@@ -248,6 +248,9 @@ pub struct InstFrame {
     /// The key scope the frame owns or borrows, as its index + 1
     /// (0: none; spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
+    /// Selection-ledger consumption log position when the frame was pushed
+    /// (E3 elaboration-unit bracket, spec/ast.md §18.14.13, WP-4654).
+    pub(crate) sel_mark: u32,
     /// Local declarations instantiated so far while this frame's function
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
     /// before the body is attached to the declaration; WP-3953).
@@ -283,6 +286,7 @@ impl InstFrame {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            sel_mark: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -521,6 +525,26 @@ impl InstantiationStack {
     }
 }
 
+/// Whether a frame kind is an elaboration unit whose consumption log interval
+/// is stored for its entity (E3, `docs/design/partial-selection-charging.md`
+/// §2.1, WP-4654).
+fn is_elaboration_unit_frame(kind: FrameKind) -> bool {
+    matches!(
+        kind,
+        FrameKind::ClassInstantiation
+            | FrameKind::MemberClass
+            | FrameKind::MemberFunction
+            | FrameKind::FunctionSpec
+            | FrameKind::VarTemplateInstantiation
+            | FrameKind::VarTemplateInit
+            | FrameKind::StaticDataMember
+            | FrameKind::Nsdmi
+            | FrameKind::Enum
+            | FrameKind::ExceptionSpec
+            | FrameKind::DefaultFunctionArg
+    )
+}
+
 impl Sema<'_, '_> {
     /// Whether instantiation has stopped for the rest of the translation
     /// unit: a fatal error was emitted, by the depth limit or by anything
@@ -606,6 +630,7 @@ impl Sema<'_, '_> {
         }
         let start_bytes = self.ast.node_live_bytes();
         let start_nodes = self.ast.node_count();
+        let sel_mark = self.ast.written_refs.sel_mark();
         self.ast.begin_instantiation();
         crate::designator::note_designator_expansion(kind);
         self.inst.stack.push(InstFrame {
@@ -620,6 +645,7 @@ impl Sema<'_, '_> {
             start_nodes,
             child_ns: 0,
             key_scope: 0,
+            sel_mark,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -645,6 +671,16 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        if is_elaboration_unit_frame(f.kind) && self.ast.written_refs.subst_keys_on() {
+            let entity = self.ast.first(f.entity);
+            self.ast.written_refs.sel_close_elaboration(entity, f.sel_mark);
+            if f.kind == FrameKind::Nsdmi
+                && let Some(owner) = self.ast.decls.get(f.entity).ctx()
+            {
+                let owner = self.ast.first(owner);
+                self.ast.written_refs.sel_close_elaboration(owner, f.sel_mark);
+            }
+        }
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)
             && !self.inst.anon_window.open_windows.is_empty()
         {
@@ -1052,6 +1088,7 @@ mod tests {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            sel_mark: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
