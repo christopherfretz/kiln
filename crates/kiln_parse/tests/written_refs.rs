@@ -11700,8 +11700,9 @@ static_assert(Enclosing<int>::MP<S, IntHolder<nullptr>>::v == 1);
 /// matching and non-matching partials, and identical `specs()` with keys on
 /// and keys off (under both clang-22 and clang-19 compatibility).
 #[test]
+#[allow(clippy::too_many_lines)]
 fn partial_ttp_params_keyed_and_keys_parity() {
-    use kiln_ast::written_refs::SubstOutcome;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
     for compat in [22u32, 19u32] {
         let run = |keys: bool| {
@@ -11771,7 +11772,11 @@ fn partial_ttp_params_keyed_and_keys_parity() {
             );
         }
         let keys: Vec<_> = t.subst_keys().collect();
-        assert_eq!(keys.len(), 10, "compat={compat}: expected 6 matches and 4 failures\n{dump_on}");
+        assert_eq!(
+            keys.len(),
+            11,
+            "compat={compat}: expected 6 partial matches, 4 partial failures, and 1 Foo NttpType key\n{dump_on}"
+        );
         for (kid, k) in keys {
             assert_eq!(
                 k.unaccounted(),
@@ -11792,7 +11797,18 @@ fn partial_ttp_params_keyed_and_keys_parity() {
                     assert_eq!(n_rows, 3, "compat={compat} line {tpl_line}\n{dump_on}");
                 }
                 26 => assert_eq!(n_rows, 6, "compat={compat} PPair\n{dump_on}"),
-                31 => assert_eq!(n_rows, 0, "compat={compat} PForeign\n{dump_on}"),
+                29 => {
+                    assert_eq!(k.kind, SubstKind::NttpType, "compat={compat} Foo\n{dump_on}");
+                    assert_eq!(n_rows, 3, "compat={compat} Foo\n{dump_on}");
+                }
+                31 => {
+                    assert_eq!(n_rows, 0, "compat={compat} PForeign\n{dump_on}");
+                    assert!(
+                        t.subst_delegations(kid).iter().any(|d| d.kind == SubstKind::NttpType
+                            && line_col(&sm_on, ast_on.decls.get(d.template).loc()).0 == 29),
+                        "compat={compat}: PForeign must delegate to Foo's NttpType key\n{dump_on}"
+                    );
+                }
                 other => panic!("compat={compat}: unexpected key template line {other}\n{dump_on}"),
             }
         }
@@ -16682,6 +16698,459 @@ S<int> s;
                 "compat={compat} written_refs={written_refs}: expected error at 9:53 (X), got:\n{}",
                 rendered.join("\n")
             );
+        }
+    }
+}
+
+/// WP-4588: class, variable, alias, member, nested-TTP, and function template
+/// argument checks inside `requires`-expressions (and SFINAE) must account for
+/// dependent lookups in both NTTP types and template-template parameter heads,
+/// on both conversion failure (unsatisfied) and success (satisfied), in compat
+/// 19 and compat 22 with `verify_written_refs: true`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4588_requires_template_arg_checks_delegate_nttp_and_ttp_both_outcomes() {
+    use kiln_ast::DeclId;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let make_src = |flip: bool| {
+        let overload_block = if flip {
+            "long *renamed_gq(int);\nlong *renamed_gn(int);\nnamespace adl_ns { struct Tag {}; int *adl_q(...); }\n"
+        } else {
+            "long *gq(int);\nlong *gn(int);\nnamespace adl_ns { struct Tag {}; int *adl_q(...); long *adl_q(Tag); }\n"
+        };
+        let asserts = if flip {
+            "\
+static_assert(KC<int> && KV<int> && KA<int> && KNC<int> && KNV<int> && KNA<int>);
+static_assert(KCE<int> && KVE<int> && KNVE<int> && KNCP<int> && KNVP<int>);
+static_assert(KMCP<int> && KMVP<int> && KMCN<int> && KMVN<int>);
+static_assert(KComp<int> && KNest<int> && KAtom<int> && KAdl<adl_ns::Tag> && KTwo<int> && KFT<int>);
+"
+        } else {
+            "\
+static_assert(!KC<int> && !KV<int> && !KA<int> && !KNC<int> && !KNV<int> && !KNA<int>);
+static_assert(!KCE<int> && !KVE<int> && !KNVE<int> && !KNCP<int> && !KNVP<int>);
+static_assert(!KMCP<int> && !KMVP<int> && !KMCN<int> && !KMVN<int>);
+static_assert(!KComp<int> && !KNest<int> && !KAtom<int> && !KAdl<adl_ns::Tag> && !KTwo<int> && !KFT<int>);
+"
+        };
+        format!(
+            "\
+template<class T> T mk();
+int *gq(...);
+int gn(...);
+{overload_block}
+template<int *> struct XP {{}};
+template<int> struct XI {{}};
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> struct CP {{}};
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> constexpr int vp = 0;
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> using AP = int;
+template<class T, decltype(gn(mk<T>())) N = 1> struct CN {{}};
+template<class T, decltype(gn(mk<T>())) N = 1> constexpr int vn = 0;
+template<class T, decltype(gn(mk<T>())) N = 1> using AN = int;
+template<class T, template<decltype(adl_q(mk<T>()))> class TT = XP> struct AdlCP {{}};
+template<class T, template<decltype(gq(mk<T>()))> class TT1 = XP, template<decltype(gn(mk<T>()))> class TT2 = XI> struct TwoTtp {{}};
+
+template<template<int *> class> struct XXP {{}};
+template<class T, template<template<decltype(gq(mk<T>()))> class> class TT = XXP> struct NCP {{}};
+template<class T, template<template<decltype(gq(mk<T>()))> class> class TT = XXP> constexpr int nvp = 0;
+
+template<class T> struct S {{
+    template<class U, template<decltype(gq(mk<U>()))> class TT = XP> struct MCP {{}};
+    template<class U, template<decltype(gq(mk<U>()))> class TT = XP> static constexpr int mvp = 0;
+    template<class U, decltype(gn(mk<U>())) N = 1> struct MCN {{}};
+    template<class U, decltype(gn(mk<U>())) N = 1> static constexpr int mvn = 0;
+}};
+
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> int ft();
+template<class T> concept SameInt = __is_same(T, const int&);
+
+template<class T> concept KC = requires {{ typename CP<T>; }};
+template<class T> concept KV = requires {{ vp<T>; }};
+template<class T> concept KA = requires {{ typename AP<T>; }};
+template<class T> concept KNC = requires {{ typename CN<T>; }};
+template<class T> concept KNV = requires {{ vn<T>; }};
+template<class T> concept KNA = requires {{ typename AN<T>; }};
+template<class T> concept KCE = requires {{ typename CP<T, XP>; }};
+template<class T> concept KVE = requires {{ vp<T, XP>; }};
+template<class T> concept KNVE = requires {{ vn<T, 1>; }};
+template<class T> concept KNCP = requires {{ typename NCP<T>; }};
+template<class T> concept KNVP = requires {{ nvp<T>; }};
+template<class T> concept KMCP = requires {{ typename S<int>::template MCP<T>; }};
+template<class T> concept KMVP = requires {{ S<int>::template mvp<T>; }};
+template<class T> concept KMCN = requires {{ typename S<int>::template MCN<T>; }};
+template<class T> concept KMVN = requires {{ S<int>::template mvn<T>; }};
+template<class T> concept KComp = requires {{ {{ vp<T> }} -> SameInt; }};
+template<class T> concept KNest = requires {{ requires (sizeof(CP<T>) > 0); }};
+template<class T> concept KAtom = (sizeof(CP<T>) > 0);
+template<class T> concept KAdl = requires {{ typename AdlCP<T>; }};
+template<class T> concept KTwo = requires {{ typename TwoTtp<T>; }};
+template<class T> concept KFT = requires {{ ft<T>(); }};
+
+template<class T, template<int *> class TT = XP> struct CleanC {{}};
+template<class T, int N = 1> constexpr int clean_v = 0;
+template<class T, T N = 1> struct PlainFailure {{}};
+template<class T> concept CC = requires {{ typename CleanC<T>; }};
+template<class T> concept CV = requires {{ clean_v<T>; }};
+template<class T> concept CF = requires {{ typename PlainFailure<T>; }};
+
+template<class T> auto sfinae_cp(T) -> decltype((void)sizeof(CP<T>), 1);
+int sfinae_cp(...);
+template<class T> auto sfinae_vp(T) -> decltype((void)vp<T>, 1);
+int sfinae_vp(...);
+
+{asserts}
+static_assert(CC<int> && CV<int> && !CF<int *>);
+int r1 = sfinae_cp(0);
+int r2 = sfinae_vp(0);
+"
+        )
+    };
+
+    for compat in [19u32, 22u32] {
+        for flip in [false, true] {
+            let src = make_src(flip);
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4588.cpp", src).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(
+                &sm,
+                &DiagOptions { clang_compat: compat, ..DiagOptions::default() },
+                sink.clone(),
+            );
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                clang_compat: compat,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(
+                engine.error_count(),
+                0,
+                "compat={compat} flip={flip}: unexpected diagnostics: {:?}",
+                sink.diagnostics()
+            );
+            drop(engine);
+
+            let ast = &tu.ast;
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, &sm, Some(file));
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat={compat} flip={flip}: unexpected spec_misses:\n{dump}"
+            );
+
+            let decl_name = |d: DeclId| -> String {
+                ast.decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .map_or_else(String::new, |s| interner.as_str(s).to_owned())
+            };
+            let sat_key = |name: &str| {
+                refs.subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::Satisfaction && decl_name(k.template) == name
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("missing sat:{name} (compat={compat} flip={flip})\n{dump}")
+                    })
+            };
+            let expected_outcome =
+                if flip { SubstOutcome::Substituted } else { SubstOutcome::Unsatisfied };
+
+            // Every concept with a dependent NTTP or TTP head must delegate to a
+            // complete `NttpType` key carrying the `gq`/`gn`/`adl_q` and `mk` rows.
+            for (concept_name, target_tmpl, target_fn) in [
+                ("KC", "CP", "gq"),
+                ("KV", "vp", "gq"),
+                ("KA", "AP", "gq"),
+                ("KNC", "CN", "gn"),
+                ("KNV", "vn", "gn"),
+                ("KNA", "AN", "gn"),
+                ("KCE", "CP", "gq"),
+                ("KVE", "vp", "gq"),
+                ("KNVE", "vn", "gn"),
+                ("KNCP", "NCP", "gq"),
+                ("KNVP", "nvp", "gq"),
+                ("KMCP", "MCP", "gq"),
+                ("KMVP", "mvp", "gq"),
+                ("KMCN", "MCN", "gn"),
+                ("KMVN", "mvn", "gn"),
+                ("KComp", "vp", "gq"),
+                ("KNest", "CP", "gq"),
+                ("KAtom", "CP", "gq"),
+                ("KAdl", "AdlCP", "adl_q"),
+                ("KTwo", "TwoTtp", "gq"),
+            ] {
+                let (sid, skey) = sat_key(concept_name);
+                assert_eq!(
+                    skey.outcome, expected_outcome,
+                    "compat={compat} flip={flip} {concept_name}\n{dump}"
+                );
+                assert_eq!(
+                    skey.unaccounted(),
+                    Some(0),
+                    "compat={compat} flip={flip} {concept_name}\n{dump}"
+                );
+                let nttp_kid = refs
+                    .subst_delegations(sid)
+                    .iter()
+                    .filter(|d| d.kind == SubstKind::NttpType && decl_name(d.template) == target_tmpl)
+                    .find_map(|&d| refs.subst_delegation_key(d))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "compat={compat} flip={flip}: sat:{concept_name} must delegate to NttpType({target_tmpl})\n{dump}"
+                        )
+                    });
+                let nttp_k = refs.subst_key(nttp_kid);
+                assert_eq!(
+                    nttp_k.unaccounted(),
+                    Some(0),
+                    "compat={compat} flip={flip}: NttpType({target_tmpl}) must be complete\n{dump}"
+                );
+                let row_names: Vec<String> = refs
+                    .subst_rows(nttp_kid)
+                    .iter()
+                    .map(|r| sm.span_text(refs.get(r.entry).range).unwrap_or("?").to_owned())
+                    .collect();
+                assert!(
+                    row_names.iter().any(|n| n == target_fn) && row_names.iter().any(|n| n == "mk"),
+                    "compat={compat} flip={flip}: NttpType({target_tmpl}) rows {row_names:?} missing {target_fn}/mk\n{dump}"
+                );
+            }
+
+            // `KFT` delegates to `ft`'s `Deduction` key when unsatisfied, and records
+            // `gq`/`mk` directly on `ft`'s `Deduction` key when failing.
+            let (kft_id, kft_key) = sat_key("KFT");
+            assert_eq!(kft_key.outcome, expected_outcome, "compat={compat} flip={flip}\n{dump}");
+            assert_eq!(kft_key.unaccounted(), Some(0), "compat={compat} flip={flip}\n{dump}");
+            if !flip {
+                let ft_ded = refs
+                    .subst_delegations(kft_id)
+                    .iter()
+                    .filter(|d| d.kind == SubstKind::Deduction && decl_name(d.template) == "ft")
+                    .find_map(|&d| refs.subst_delegation_key(d))
+                    .unwrap_or_else(|| {
+                        panic!("compat={compat}: sat:KFT must delegate to deduce:ft\n{dump}")
+                    });
+                assert_eq!(refs.subst_key(ft_ded).unaccounted(), Some(0), "{dump}");
+                assert_eq!(refs.subst_rows(ft_ded).len(), 2, "{dump}");
+            }
+
+            // Function template SFINAE with `CP<T>` / `vp<T>` delegates to `NttpType`.
+            if !flip {
+                for (fn_name, tmpl_name) in [("sfinae_cp", "CP"), ("sfinae_vp", "vp")] {
+                    let (did, dkey) = refs
+                        .subst_keys()
+                        .find(|(_, k)| {
+                            k.kind == SubstKind::Deduction && decl_name(k.template) == fn_name
+                        })
+                        .unwrap_or_else(|| {
+                            panic!("compat={compat}: missing deduce:{fn_name}\n{dump}")
+                        });
+                    assert_eq!(dkey.outcome, SubstOutcome::Failed, "{dump}");
+                    assert_eq!(dkey.unaccounted(), Some(0), "{dump}");
+                    assert!(
+                        refs.subst_delegations(did).iter().any(|&d| {
+                            d.kind == SubstKind::NttpType
+                                && decl_name(d.template) == tmpl_name
+                                && refs.subst_delegation_key(d).is_some()
+                        }),
+                        "compat={compat}: deduce:{fn_name} must delegate to NttpType({tmpl_name})\n{dump}"
+                    );
+                }
+            }
+
+            // Clean controls stay complete with no spurious keys or unaccounted items.
+            for (cname, want) in [
+                ("CC", SubstOutcome::Substituted),
+                ("CV", SubstOutcome::Substituted),
+                ("CF", SubstOutcome::Unsatisfied),
+            ] {
+                let (_, k) = sat_key(cname);
+                assert_eq!(k.outcome, want, "compat={compat} flip={flip} {cname}\n{dump}");
+                assert_eq!(k.unaccounted(), Some(0), "compat={compat} flip={flip} {cname}\n{dump}");
+            }
+
+            // Nested TTP paths `#1.0.0` and distinct `#1.0` / `#2.0` paths must appear cleanly.
+            assert!(dump.contains("#1.0.0 "), "expected #1.0.0 nested TTP path:\n{dump}");
+            assert!(dump.contains("nttp-type:CP@"), "expected CP NttpType key:\n{dump}");
+            assert!(dump.contains("nttp-type:vp@"), "expected vp NttpType key:\n{dump}");
+            assert!(dump.contains("nttp-type:AP@"), "expected AP NttpType key:\n{dump}");
+            if flip {
+                assert!(dump.contains("#2.0 "), "expected #2.0 second TTP path:\n{dump}");
+            }
+        }
+    }
+}
+
+/// WP-4588: cold vs warm cache history independence for TTP `NttpType`
+/// delegations in compat 19 and compat 22.
+#[test]
+fn wp4588_cold_vs_warm_ttp_delegation() {
+    use kiln_ast::DeclId;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let warm_src = "\
+template<class T> T mk();
+int *gq(...);
+long *gq(int);
+template<int *> struct XP {};
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> struct CP {};
+template<class T> concept KC1 = requires { typename CP<T>; };
+template<class T> concept KC2 = requires { typename CP<T>; };
+static_assert(!KC1<int>);
+static_assert(!KC2<int>);
+
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> struct CPW {};
+template<class T> concept KPre = requires { typename CPW<T, XP>; };
+static_assert(!KPre<int>);
+template<class T> concept KPost = requires { typename CPW<T>; };
+static_assert(!KPost<int>);
+";
+    for compat in [19u32, 22u32] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4588_warm.cpp", warm_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(
+            &sm,
+            &DiagOptions { clang_compat: compat, ..DiagOptions::default() },
+            sink.clone(),
+        );
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0, "compat={compat}: {:?}", sink.diagnostics());
+        drop(engine);
+
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, &sm, Some(file));
+        let decl_name = |d: DeclId| -> String {
+            ast.decls
+                .get(d)
+                .name()
+                .as_ident()
+                .map_or_else(String::new, |s| interner.as_str(s).to_owned())
+        };
+        for (cname, tname) in [("KC1", "CP"), ("KC2", "CP"), ("KPre", "CPW"), ("KPost", "CPW")] {
+            let (sid, skey) = refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Satisfaction && decl_name(k.template) == cname)
+                .unwrap_or_else(|| panic!("missing sat:{cname}\n{dump}"));
+            assert_eq!(skey.outcome, SubstOutcome::Unsatisfied, "{dump}");
+            assert_eq!(skey.unaccounted(), Some(0), "{dump}");
+            assert!(
+                refs.subst_delegations(sid).iter().any(|&d| {
+                    d.kind == SubstKind::NttpType
+                        && decl_name(d.template) == tname
+                        && refs.subst_delegation_key(d).is_some()
+                }),
+                "compat={compat}: sat:{cname} missing warm/cold delegation to NttpType({tname})\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-4588: scope-less `DefaultArgChecking` transparency for defaulted
+/// structural class NTTP conversions with constrained non-template constructors.
+#[test]
+fn wp4588_default_arg_checking_transparency() {
+    use kiln_ast::DeclId;
+    use kiln_ast::written_refs::SubstKind;
+    for flip in [false, true] {
+        let overload = if flip { "long *renamed_gn(int);" } else { "long *gn(int);" };
+        let assert_line = if flip {
+            "static_assert(KS<int> && KSE<int>);"
+        } else {
+            "static_assert(!KS<int> && !KSE<int>);"
+        };
+        let src = format!(
+            "\
+template<class T> T mk();
+int gn(...);
+{overload}
+template<class T> concept Good = __is_same(decltype(gn(mk<T>())), int);
+struct From {{}};
+template<class T> struct To {{
+    int x = 0;
+    constexpr To(From) requires Good<T> : x(1) {{}}
+}};
+template<class T, To<T> N = From{{}}> struct S {{}};
+template<class T> concept KS = requires {{ typename S<T>; }};
+template<class T> concept KSE = requires {{ typename S<T, From{{}}>; }};
+{assert_line}
+"
+        );
+        for compat in [19u32, 22u32] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4588_ctor.cpp", src.clone()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(
+                &sm,
+                &DiagOptions { clang_compat: compat, ..DiagOptions::default() },
+                sink.clone(),
+            );
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                clang_compat: compat,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(
+                engine.error_count(),
+                0,
+                "compat={compat} flip={flip}: {:?}",
+                sink.diagnostics()
+            );
+            drop(engine);
+
+            let ast = &tu.ast;
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, &sm, Some(file));
+            let decl_name = |d: DeclId| -> String {
+                ast.decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .map_or_else(String::new, |s| interner.as_str(s).to_owned())
+            };
+            for cname in ["KS", "KSE"] {
+                let (sid, skey) = refs
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::Satisfaction && decl_name(k.template) == cname
+                    })
+                    .unwrap_or_else(|| panic!("missing sat:{cname}\n{dump}"));
+                assert_eq!(skey.unaccounted(), Some(0), "compat={compat} flip={flip}\n{dump}");
+                assert!(
+                    refs.subst_delegations(sid).iter().any(|&d| {
+                        d.kind == SubstKind::Satisfaction && refs.subst_delegation_key(d).is_some()
+                    }),
+                    "compat={compat} flip={flip}: sat:{cname} must delegate to To<int>::To constraint satisfaction\n{dump}"
+                );
+            }
         }
     }
 }

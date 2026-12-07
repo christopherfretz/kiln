@@ -22,7 +22,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::TypeView;
-use kiln_ast::{DeclId, QualType, TemplateParamListId};
+use kiln_ast::{DeclId, TemplateParamListId};
 use kiln_diag::DiagId;
 use kiln_source::{Loc, Span};
 
@@ -37,6 +37,8 @@ use crate::templ::stack::FrameKind;
 pub(super) struct Priors<'m> {
     pub(super) p: &'m MultiLevelArgs,
     pub(super) a: &'m MultiLevelArgs,
+    pub(super) p_param: Option<DeclId>,
+    pub(super) a_param: Option<DeclId>,
 }
 
 impl Sema<'_, '_> {
@@ -170,7 +172,7 @@ impl Sema<'_, '_> {
                     x,
                     (yl, xll),
                     xl,
-                    Priors { p: pr.a, a: pr.p },
+                    Priors { p: pr.a, a: pr.p, p_param: pr.a_param, a_param: pr.p_param },
                 )
             }
             _ => true,
@@ -183,8 +185,8 @@ impl Sema<'_, '_> {
     /// argument): only the conversion is checked. A dependent type on
     /// either side, or one clang would check by value, passes.
     fn ttp22_nttp_fits(&mut self, x: DeclId, y: DeclId, pr: Priors<'_>) -> bool {
-        let tx = self.ttp22_nttp_type(x, pr.p);
-        let ty = self.ttp22_nttp_type(y, pr.a);
+        let tx = self.substitute_ttp_nttp_type(x, pr.p_param, pr.p);
+        let ty = self.substitute_ttp_nttp_type(y, pr.a_param, pr.a);
         let (Some(tx), Some(ty)) = (tx, ty) else { return true };
         if self.is_dependent_type(tx) || self.contains_undeduced_auto(tx) {
             return true;
@@ -232,50 +234,6 @@ impl Sema<'_, '_> {
             .note(DiagId::note_template_param_here, yl);
         self.emit(d);
         false
-    }
-
-    /// `P`'s non-type parameter `x`'s type with the enclosing template's
-    /// prior arguments substituted (clang matches the substituted `P`).
-    fn ttp22_nttp_type(&mut self, x: DeclId, prior: &MultiLevelArgs) -> Option<QualType> {
-        let ty = self.ast.decls.get(x).ty()?;
-        if prior.substituted() == 0 || !self.is_instantiation_dependent_type(ty) {
-            return Some(ty);
-        }
-        let at = self.ast.decls.get(x).loc();
-        let assoc = prior
-            .levels
-            .iter()
-            .rev()
-            .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
-            .map(|l| l.assoc);
-        let in_own_partial = assoc.is_some_and(|a| self.is_active_partial_deduction(a));
-        let wkey = (self.records_written_refs() && !in_own_partial).then(|| {
-            let depth = self.inst.stack.len() as u32;
-            let key = assoc.map(|a| self.prior_arg_spec_key(x, a));
-            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
-        });
-        let scope = crate::templ::written::WrittenScope {
-            side: crate::templ::written::WrittenSide::Before,
-            bound: at,
-            ..crate::templ::written::WrittenScope::after(at)
-        };
-        let r = if let (true, Some(partial)) = (in_own_partial, assoc) {
-            self.in_template_context(partial, |s| {
-                s.access_ctx = Some(partial);
-                let mut sub = crate::templ::subst::Substituter::new(s, prior);
-                sub.final_subst = true;
-                sub.with_written_scope(scope, |sub| sub.ty(ty, at))
-            })
-            .unwrap_or(ty)
-        } else {
-            crate::templ::subst::Substituter::new(self, prior)
-                .with_written_scope(scope, |sub| sub.ty(ty, at))
-                .unwrap_or(ty)
-        };
-        if let Some(prev) = wkey {
-            self.ast.written_refs.set_spec_key(prev);
-        }
-        Some(r)
     }
 
     /// The deduction of `A`'s parameters from `P`'s

@@ -7089,3 +7089,190 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
         }
     }
 }
+
+/// WP-4588: dependent template-template parameter `NttpType` keys (`#1.0`) and
+/// their caller delegations from `Satisfaction` keys round-trip identically
+/// through PCH snapshots in compat 19 and compat 22.
+#[test]
+fn wp4588_ttp_nttp_keys_round_trip_through_pch() {
+    let decls = "\
+template<class T> T mk();
+int *gq(...);
+long *gq(int);
+template<int *> struct XP {};
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> struct CP {};
+template<class T, template<decltype(gq(mk<T>()))> class TT = XP> constexpr int vp = 0;
+template<class T> concept KC = requires { typename CP<T>; };
+template<class T> concept KV = requires { vp<T>; };
+template<KC T> char select_c(T);
+long select_c(...);
+inline constexpr decltype(sizeof(char)) pre_c = sizeof(select_c(0));
+";
+    let user = "\
+static_assert(pre_c == sizeof(long));
+static_assert(!KC<int> && !KV<int>);
+";
+
+    for compat in ["19", "22"] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        let pch_dir = scratch(&format!("wp4588-pch-{compat}"));
+        std::fs::write(pch_dir.join("h.h"), decls).unwrap();
+        std::fs::write(pch_dir.join("main.cpp"), user).unwrap();
+        let pch = kiln(
+            &pch_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-x",
+                "c++-header",
+                "-fkiln-written-ref-keys",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(pch.code, 0, "compat={compat} pch:\n{}", pch.stderr);
+        let via_pch = kiln(
+            &pch_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "compat={compat} via_pch:\n{}", via_pch.stderr);
+        let via_direct = kiln(
+            &pch_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_direct.code, 0, "compat={compat} via_direct:\n{}", via_direct.stderr);
+        assert_eq!(via_pch.stdout, via_direct.stdout, "compat={compat} PCH vs direct parity");
+        for needle in [
+            "key=nttp-type:CP@h.h:5:73<int>#1.0 rows=2 unaccounted=0",
+            "key=nttp-type:vp@h.h:6:80<int>#1.0 rows=2 unaccounted=0",
+            "key=sat:KC@h.h:7:27<int> rows=0 unaccounted=0 unsatisfied",
+            "key=sat:KV@h.h:8:27<int> rows=0 unaccounted=0 unsatisfied",
+        ] {
+            assert!(
+                via_pch.stdout.contains(needle),
+                "compat={compat} PCH missing `{needle}`:\n{}",
+                via_pch.stdout
+            );
+        }
+    }
+}
+
+/// WP-4588: dependent template-template parameter `NttpType` keys (`#1.0`) and
+/// their caller delegations round-trip identically through native C++20 module
+/// declaration images in compat 19 and compat 22.
+#[test]
+fn wp4588_ttp_nttp_keys_round_trip_through_bmi() {
+    let bmi_decls = "\
+struct Token { using Type = long *; };
+template<class...> using void_t = void;
+template<int *> struct XP {};
+template<class T, template<typename T::Type> class TT = XP> struct CP {};
+template<class T, template<typename T::Type> class TT = XP> constexpr int vp = 0;
+template<class T, class = void> struct Probe { static constexpr int v = 0; };
+template<class T> struct Probe<T, void_t<CP<T>>> { static constexpr int v = 1; };
+template<class T> concept KC = (sizeof(CP<T>) > 0);
+template<class T> concept KV = (sizeof(vp<T>) > 0);
+inline constexpr int pre_c = Probe<Token>::v;
+";
+    for compat in ["19", "22"] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        let bmi_dir = scratch(&format!("wp4588-bmi-{compat}"));
+        std::fs::write(
+            bmi_dir.join("wp4588_m.cppm"),
+            format!("export module wp4588_m;\nexport {{\n{bmi_decls}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            bmi_dir.join("imp.cpp"),
+            "import wp4588_m;\nstatic_assert(pre_c == 0);\nstatic_assert(!KC<Token> && !KV<Token>);\n",
+        )
+        .unwrap();
+        let made = kiln(
+            &bmi_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-module",
+                "wp4588_m.cppm",
+                "-o",
+                "wp4588_m.pcm",
+            ],
+        );
+        assert_eq!(made.code, 0, "compat={compat} bmi build:\n{}", made.stderr);
+        let via_img = kiln(
+            &bmi_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4588_m=wp4588_m.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_img.code, 0, "compat={compat} bmi import:\n{}", via_img.stderr);
+        assert!(
+            via_img.stderr.contains("imported 'wp4588_m' from its declaration image"),
+            "compat={compat} expected native BMI image load:\n{}",
+            via_img.stderr
+        );
+        let via_replay = kiln(
+            &bmi_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fno-kiln-bmi-image",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4588_m=wp4588_m.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_replay.code, 0, "compat={compat} bmi replay:\n{}", via_replay.stderr);
+        assert_eq!(via_img.stdout, via_replay.stdout, "compat={compat} BMI image vs replay parity");
+        assert!(
+            !via_img.stdout.contains("spec-miss"),
+            "compat={compat} unexpected spec-miss:\n{}",
+            via_img.stdout
+        );
+        for needle in [
+            "key=nttp-type:CP@wp4588_m.cppm:6:68<Token>#1.0 rows=1 unaccounted=0",
+            "key=nttp-type:vp@wp4588_m.cppm:7:75<Token>#1.0 rows=1 unaccounted=0",
+            "key=sat:KC@wp4588_m.cppm:10:27<Token> rows=0 unaccounted=0 unsatisfied",
+            "key=sat:KV@wp4588_m.cppm:11:27<Token> rows=0 unaccounted=0 unsatisfied",
+        ] {
+            assert!(
+                via_img.stdout.contains(needle),
+                "compat={compat} BMI missing `{needle}`:\n{}",
+                via_img.stdout
+            );
+        }
+    }
+}

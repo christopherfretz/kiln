@@ -1436,6 +1436,7 @@ impl Sema<'_, '_> {
             if self.ast.written_refs.subst_keys_on() {
                 param_source =
                     kiln_ast::written_refs::WrittenRefs::subst_written_decl(&self.ast, p);
+                let in_own_deduction = self.in_own_function_deduction(tmpl);
                 let owns_key = depth == 0
                     && (matches!(
                         self.kind_of(tmpl),
@@ -1444,7 +1445,7 @@ impl Sema<'_, '_> {
                             | DeclKind::TypeAliasTemplate
                             | DeclKind::Concept
                     ) || (self.kind_of(tmpl) == DeclKind::FunctionTemplate
-                        && !self.in_own_function_deduction(tmpl)));
+                        && !in_own_deduction));
                 let delegation =
                     self.nttp_type_delegation(tmpl, param_source, prior_list, owns_key);
                 parent_owner = delegation.and_then(|_| self.written_key_owner_for_nttp(p));
@@ -1459,6 +1460,17 @@ impl Sema<'_, '_> {
                         None
                     }
                 });
+                if delegation.is_none()
+                    && !in_own_deduction
+                    && let Some(scope) = self.written_key_scope_for_nttp(p)
+                    && self
+                        .ast
+                        .written_refs
+                        .nttp_type_region(param_source)
+                        .is_none_or(|mut region| region.next().is_some())
+                {
+                    self.note_key_scope_miss_on(scope);
+                }
                 if owns_key {
                     expected_key = delegation;
                 }
@@ -1549,6 +1561,193 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Substitutes the enclosing template's prior arguments (`prior`) into the
+    /// type of non-type template parameter `param` declared inside template
+    /// template parameter `outer_ttp`'s parameter list (shared by compat 19
+    /// and compat 22 TTP matching; WP-4588).
+    ///
+    /// Keeps an active partial specialization's own TTP head inside its
+    /// `PartialMatch` key scope and a function template's own TTP head inside
+    /// its `Deduction` key scope; everywhere else, opens and delegates a
+    /// `SubstKind::NttpType` key (or charges a caller miss when unkeyable) so
+    /// neither a failing nor a succeeding argument check drops its lookups.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "mirrors nttp_arg_param_type for template-template parameter NTTPs"
+    )]
+    pub(super) fn substitute_ttp_nttp_type(
+        &mut self,
+        param: DeclId,
+        outer_ttp: Option<DeclId>,
+        prior: &MultiLevelArgs,
+    ) -> Option<QualType> {
+        let ty = self.ast.decls.get(param).ty()?;
+        if prior.substituted() == 0 || !self.is_instantiation_dependent_type(ty) {
+            return Some(ty);
+        }
+        let at = self.ast.decls.get(param).loc();
+        let sub_level = prior.levels.iter().rev().find(|l| l.mode == LevelMode::Substitute);
+        let assoc = sub_level.map(|l| l.assoc);
+        let prior_list = sub_level.map_or(ArgListId::EMPTY, |l| l.args);
+        let scope = WrittenScope {
+            side: crate::templ::written::WrittenSide::Before,
+            bound: at,
+            ..WrittenScope::after(at)
+        };
+        if let Some(partial) = assoc.filter(|&a| self.is_active_partial_deduction(a)) {
+            let r = self
+                .in_template_context(partial, |s| {
+                    s.access_ctx = Some(partial);
+                    let mut sub = Substituter::new(s, prior);
+                    sub.final_subst = true;
+                    sub.with_written_scope(scope, |sub| sub.ty(ty, at))
+                })
+                .unwrap_or(ty);
+            return Some(r);
+        }
+        let in_own_deduction = assoc.is_some_and(|a| self.in_own_function_deduction(a));
+        let owner_param = outer_ttp.unwrap_or(param);
+        let mut nttp_key = None;
+        let mut expected_key = None;
+        let mut nttp_deleg = None;
+        let mut parent_owner = None;
+        let mut trapped = 0;
+        let mut saved_first = None;
+        let mut attempt_mark = None;
+        let mut lambdas = 0;
+        let mut param_source = param;
+        let mut parent = None;
+        if self.ast.written_refs.subst_keys_on()
+            && let Some(tmpl) = assoc
+        {
+            param_source =
+                kiln_ast::written_refs::WrittenRefs::subst_written_decl(&self.ast, param);
+            let depth = self.template_param_depth(self.head_template(tmpl));
+            let owns_key = depth == 0
+                && (matches!(
+                    self.kind_of(tmpl),
+                    DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                ) || (self.kind_of(tmpl) == DeclKind::FunctionTemplate && !in_own_deduction));
+            let delegation = self.nttp_type_delegation(tmpl, param_source, prior_list, owns_key);
+            parent_owner = delegation.and_then(|_| self.written_key_owner_for_nttp(owner_param));
+            nttp_deleg = delegation;
+            parent = delegation.and_then(|d| {
+                if self.default_arg_prior_is_dependent(d.args) {
+                    self.written_key_scope_for_nttp(owner_param)
+                } else {
+                    if let Some(key_scope) = self.written_key_scope_for_nttp(owner_param) {
+                        self.key_scope_delegate_to(key_scope, d.kind, d.template, d.args, d.extra);
+                    }
+                    None
+                }
+            });
+            if delegation.is_none()
+                && !in_own_deduction
+                && let Some(key_scope) = self.written_key_scope_for_nttp(owner_param)
+                && self
+                    .ast
+                    .written_refs
+                    .nttp_type_region(param_source)
+                    .is_none_or(|mut region| region.next().is_some())
+            {
+                self.note_key_scope_miss_on(key_scope);
+            }
+            if owns_key {
+                expected_key = delegation;
+            }
+        }
+        let poi = self.inst.template_id_loc.unwrap_or(at);
+        let frame_tmpl = assoc.unwrap_or(param);
+        let pushed =
+            self.push_inst_frame(FrameKind::PriorArgSubstitution, owner_param, frame_tmpl, poi);
+        if pushed {
+            if let Some(d) = nttp_deleg {
+                let refs = &self.ast.written_refs;
+                let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
+                if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                    nttp_key = self.key_scope_open_with_region(
+                        d.kind,
+                        d.template,
+                        param_source,
+                        d.args,
+                        d.extra,
+                        None,
+                    );
+                    if let Some(key) = nttp_key {
+                        self.key_scope_defer_parent(key, parent);
+                    }
+                }
+            }
+            if nttp_key.is_some() || expected_key.is_some() {
+                trapped = self.sfinae_errors();
+                if nttp_key.is_some() {
+                    if self.inst.stack.is_sfinae() {
+                        saved_first = self.save_outer_sfinae_first(trapped);
+                    }
+                    attempt_mark = self.written_substitution_attempt_mark();
+                    lambdas = self.ast.exprs.lambdas.len();
+                }
+            }
+            self.set_frame_args(prior_list);
+        }
+        let r = Substituter::new(self, prior)
+            .with_written_scope(scope, |sub| sub.ty(ty, at))
+            .map_err(|_| ())
+            .and_then(|t| if self.is_error_type(t) { Err(()) } else { Ok(t) });
+        if pushed {
+            let sfinae_trapped =
+                (nttp_key.is_some() || expected_key.is_some()) && self.sfinae_errors() > trapped;
+            if let Some(key) = nttp_key
+                && self.key_scope_records(key)
+                && let Ok(t) = r
+                && !sfinae_trapped
+                && let Some(d) = nttp_deleg
+            {
+                let dependent_args = self.default_arg_prior_is_dependent(d.args);
+                let root = if dependent_args {
+                    Some(self.ast.types.canonical(t))
+                } else if prior_list == d.args {
+                    Some(t)
+                } else {
+                    let mut canon_levels = prior.clone();
+                    if let Some(l) = canon_levels
+                        .levels
+                        .iter_mut()
+                        .rev()
+                        .find(|l| l.mode == LevelMode::Substitute)
+                    {
+                        l.args = d.args;
+                    }
+                    self.replay_alias_key_root(|s| {
+                        Substituter::new(s, &canon_levels)
+                            .with_written_scope(scope, |sub| sub.ty(ty, at))
+                    })
+                };
+                if let Some(root_ty) = root {
+                    self.key_scope_set_root(key, &[RootSlot::ty(root_ty)]);
+                } else {
+                    self.key_scope_poison_missing_root(key);
+                }
+            }
+            self.pop_inst_frame();
+            self.finish_nttp_type_key(
+                nttp_key,
+                expected_key,
+                nttp_deleg,
+                parent_owner,
+                r,
+                sfinae_trapped,
+                saved_first,
+                attempt_mark,
+                lambdas,
+            );
+        }
+        Some(r.unwrap_or(ty))
+    }
+
     /// Whether `nttp_arg_param_type` is running for function template `tmpl`'s
     /// own parameter during `tmpl`'s own deduction (stays transparent inside
     /// `tmpl`'s `Deduction` key scope; WP-4720).
@@ -1566,7 +1765,8 @@ impl Sema<'_, '_> {
                     if self.ast.first(f.template) == ft_first && f.sfinae != Some(true) => {}
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
-                | FrameKind::RequirementInstantiation => {}
+                | FrameKind::RequirementInstantiation
+                | FrameKind::PartialOrderingTtp => {}
                 _ => return false,
             }
         }

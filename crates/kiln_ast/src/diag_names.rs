@@ -165,14 +165,21 @@ impl<'s> DiagNames<'s> {
     pub(crate) fn key_decl_origin(&self, decl: DeclId, parameter: Option<DeclId>) -> DeclId {
         let ast = self.ast;
         if let Some(parameter) = parameter {
+            fn list_has_param(ast: &Ast, list: crate::TemplateParamListId, target: DeclId) -> bool {
+                let params = ast.templates.param_list(list).params;
+                ast.lists.iter::<DeclId>(params).any(|p| {
+                    p == target
+                        || ast
+                            .template_parm(p)
+                            .and_then(|i| i.params)
+                            .is_some_and(|inner| list_has_param(ast, inner, target))
+                })
+            }
             let written = crate::written_refs::WrittenRefs::subst_written_decl(ast, decl);
             return ast
                 .redecls_of(written)
                 .find(|&r| {
-                    ast.template_info(r).is_some_and(|t| {
-                        let head = ast.templates.param_list(t.params);
-                        ast.lists.iter::<DeclId>(head.params).any(|p| p == parameter)
-                    })
+                    ast.template_info(r).is_some_and(|t| list_has_param(ast, t.params, parameter))
                 })
                 .unwrap_or(parameter);
         }

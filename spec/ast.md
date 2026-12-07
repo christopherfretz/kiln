@@ -11346,30 +11346,43 @@ produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
 differential verifier checks completed answers for keys and atomic roots.
 
-For `NttpType` (WP-4720), every completed substitution of a non-trivial
+For `NttpType` (WP-4720, WP-4588), every completed substitution of a non-trivial
 dependent non-type template parameter type at `PriorArgSubstitution`
-(`nttp_arg_param_type`, `templ/args.rs`) for a depth-0 class, variable,
-alias, concept, or function template outside its own `Deduction` scope
-(including calls with explicitly specified template arguments, not only
-`template<>` explicit specializations) commits an `NttpType` key with identity
-`(template, canonical prior args, written parameter)` and a single `Type`
-root slot holding the substituted type. Holes in `args` are permitted for
-partial concept-id mappings (`sat_concept_id_partial`). Enclosing key
-scopes (including `Alias`, `DefaultArg`, `Satisfaction`, `PartialMatch`,
-`Deduction`, and outer `NttpType` scopes) delegate to the child `NttpType`
-key instead of absorbing its lookups as foreign rows; `RegionPart::NttpType`
-belongs to `SubstKind::NttpType` (and `PartialMatch`), no longer to
-`SubstKind::Alias`. When a key commits, `SpecUnkeyedKind::NttpType` marks
-are retired on the covered template-keyed rows; withheld or unkeyed
-substitutions retain the mark. Function template deduction keeps its own
-deduced/defaulted NTTP-type substitutions transparent to its enclosing
-`Deduction` key scope (recording them under the formed specialization on
-success, or under the failed `Deduction` key on SFINAE failure). Member
-template `NonTypeTemplateParm` declarations preserve `instantiated_from`
-links to their written pattern parameter so member-template `NttpType`
-keys locate their written region. Dependent-value evaluations inside an
-NTTP type are accounted under `accounts_for_dependent_values` (fail-closed
-on dependent constexpr bodies and value-dependent bindings); argument-conversion
+(`nttp_arg_param_type` and `substitute_ttp_nttp_type`, `templ/args.rs`) for a
+depth-0 class, variable, alias, concept, or function template outside its own
+`Deduction` scope (including calls with explicitly specified template arguments,
+not only `template<>` explicit specializations, and including dependent NTTPs
+nested inside template-template parameter lists at any depth) commits an
+`NttpType` key with identity `(template, canonical prior args, written parameter)`
+and a single `Type` root slot holding the substituted type; nested TTP
+parameters print their dotted parameter index path (e.g. `#1.0`, `#1.0.0`).
+Holes in `args` are permitted for partial concept-id mappings
+(`sat_concept_id_partial`). Enclosing key scopes (including `Alias`,
+`DefaultArg`, `Satisfaction`, `PartialMatch`, `Deduction`, and outer `NttpType`
+scopes) delegate to the child `NttpType` key instead of absorbing its lookups as
+foreign rows, on both conversion failure and success; both
+`RegionPart::NttpType` and `RegionPart::TtpParams` are no longer owned by
+`SubstKind::Alias` (`RegionPart::NttpType` belongs to `SubstKind::NttpType` and
+`PartialMatch`; `RegionPart::TtpParams` stays on `PartialMatch` and
+`Deduction`). When an `NttpType` substitution cannot be keyed (e.g. `depth > 0`
+or dependent TTP prior arguments) inside an active enclosing key scope, it fails
+closed by charging an unaccounted miss on the caller. When a key commits,
+`SpecUnkeyedKind::NttpType` marks are retired on the covered template-keyed
+rows; withheld or unkeyed substitutions retain the mark. Active partial
+specializations keep their own TTP-head substitutions inside their
+`PartialMatch` scope, and function template deduction keeps its own
+deduced/defaulted NTTP-type and TTP-head substitutions transparent to its
+enclosing `Deduction` key scope (recording them under the formed specialization
+on success, or under the failed `Deduction` key on SFINAE failure). Scope-less
+`DefaultArgChecking` frames (non-dependent or trivial dependent default template
+arguments, excluding `arg_equals_default` SFINAE printing frames) are
+transparent to enclosing key scopes so defaulted argument conversions, TTP
+checks, and constrained-constructor checks delegate identically to explicit
+template arguments. Member template `NonTypeTemplateParm` declarations preserve
+`instantiated_from` links to their written pattern parameter so member-template
+`NttpType` keys locate their written region. Dependent-value evaluations inside
+an NTTP type are accounted under `accounts_for_dependent_values` (fail-closed on
+dependent constexpr bodies and value-dependent bindings); argument-conversion
 lookups for the NTTP argument run after the `NttpType` key closes and are
 charged to the enclosing key or specialization.
 

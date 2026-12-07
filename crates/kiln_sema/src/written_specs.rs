@@ -421,20 +421,18 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The key of a name resolved while substituting prior template
-    /// arguments into non-type parameter `parm`'s type for `template`
+    /// The key and unkeyed kind of a name resolved while substituting prior
+    /// template arguments into non-type parameter `parm`'s type for `template`
     /// (§18.9.2): a constrained placeholder parameter's type-constraint is
     /// an associated constraint of `template`, so it uses the constraint
     /// key (matching `ConstraintsCheck`); any other non-type parameter's
     /// type uses `template` (re-keyed to the formed specialization by
     /// `deduce_spec` for a function template, as for a default template
     /// argument).
-    pub(crate) fn prior_arg_spec_key(&self, parm: DeclId, template: DeclId) -> DeclId {
-        self.prior_arg_spec_row(parm, template).0
-    }
-
     fn prior_arg_spec_row(&self, parm: DeclId, template: DeclId) -> (DeclId, SpecUnkeyedKind) {
-        if self.ast.template_parm(parm).is_some_and(|i| i.constraint.is_some()) {
+        if self.kind_of(parm) == DeclKind::NonTypeTemplateParm
+            && self.ast.template_parm(parm).is_some_and(|i| i.constraint.is_some())
+        {
             (self.constraint_spec_key(template), SpecUnkeyedKind::Satisfaction)
         } else {
             (template, SpecUnkeyedKind::NttpType)

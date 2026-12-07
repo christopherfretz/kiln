@@ -821,10 +821,15 @@ impl Sema<'_, '_> {
             FrameKind::PriorArgSubstitution => {
                 // clang: `%select{non-type|template}0 template
                 // parameter%1 %2`, the name as ` 'V'` when there is one.
+                let kind = if self.kind_of(f.entity) == DeclKind::TemplateTemplateParm {
+                    "template"
+                } else {
+                    "non-type"
+                };
                 let name = self.decl_name(f.entity);
                 let name = if name.is_empty() { String::new() } else { format!(" '{name}'") };
                 let with = f.args.map(|l| self.template_args_desc(f.template, l));
-                format!("non-type template parameter{name} {}", with.unwrap_or_default())
+                format!("{kind} template parameter{name} {}", with.unwrap_or_default())
             }
             FrameKind::ConstraintsCheck if self.constrains_plain_function(f) => {
                 self.decl_name(f.entity)

@@ -3476,6 +3476,14 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Charges one unaccounted miss directly to recording key scope `id`.
+    pub(crate) fn note_key_scope_miss_on(&mut self, id: KeyScopeId) {
+        if self.key_scope_records(id) {
+            let scope = &mut self.key_scopes.scopes[id.0 as usize];
+            scope.misses = scope.misses.saturating_add(1);
+        }
+    }
+
     /// Accounts for a concrete resolution miss and returns the owning key kind.
     /// A recording scope stages the miss for commit. An already committed key
     /// keeps the account from its first completed run (§18.14.3).
@@ -4488,7 +4496,12 @@ impl Sema<'_, '_> {
                 | FrameKind::PartialOrderingTtp => {}
                 // The SFINAE checking frame used by arg_equals_default
                 // only compares an already converted argument for printing.
-                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                // A scope-less `DefaultArgChecking` frame runs the same
+                // argument conversion and parameter checks as an explicit
+                // template argument (a dependent non-trivial default already
+                // transferred its `DefaultArg` key scope to this frame above).
+                FrameKind::DefaultArgChecking if f.sfinae != Some(true) => {}
+                FrameKind::DefaultTemplateArg
                     if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
                 // A function template's own default template argument and
                 // prior-arg substitution frames are transparent to its

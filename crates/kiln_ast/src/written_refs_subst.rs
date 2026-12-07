@@ -1258,8 +1258,7 @@ impl WrittenRefs {
         }
         crate::types::write_arg_list_scoped_of(&ast.types, &names, shown, args, out);
         if let Some(p) = parameter {
-            let i = ast.template_parm(p).map_or(0, |i| i.index);
-            let _ = write!(out, "#{i}");
+            Self::write_param_path(ast, template, p, out);
         } else if kind == SubstKind::Deduction
             && let Some(d) = DeductionExtra::decode(extra)
         {
@@ -1268,6 +1267,63 @@ impl WrittenRefs {
                 let _ = write!(out, "{}", d.index);
             }
             let _ = write!(out, "/e{}", d.explicit_count);
+        }
+    }
+
+    /// Formats a `DefaultArg` / `NttpType` parameter suffix: `#<i>` for a
+    /// direct template parameter, or `#<outer>.<inner>...` when `p` is nested
+    /// inside a template-template parameter list of `template`.
+    fn write_param_path(ast: &crate::Ast, template: DeclId, p: DeclId, out: &mut String) {
+        fn find_in_list(
+            ast: &crate::Ast,
+            list: crate::TemplateParamListId,
+            target: DeclId,
+            path: &mut Vec<u16>,
+        ) -> bool {
+            let params = ast.templates.param_list(list).params;
+            for q in ast.lists.iter::<DeclId>(params) {
+                let idx = ast.template_parm(q).map_or(0, |i| i.index);
+                if q == target {
+                    path.push(idx);
+                    return true;
+                }
+                if let Some(inner) = ast.template_parm(q).and_then(|i| i.params) {
+                    path.push(idx);
+                    if find_in_list(ast, inner, target, path) {
+                        return true;
+                    }
+                    path.pop();
+                }
+            }
+            false
+        }
+
+        let mut path = Vec::new();
+        let written = Self::subst_written_decl(ast, template);
+        let mut found =
+            ast.template_info(written).is_some_and(|ti| find_in_list(ast, ti.params, p, &mut path));
+        if !found && let Some(pat) = ast.template_info(written).and_then(|ti| ti.pattern) {
+            for r in ast.redecls_of(pat) {
+                if let Some(t) = ast.described_template(r)
+                    && let Some(ti) = ast.template_info(t)
+                    && find_in_list(ast, ti.params, p, &mut path)
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if found {
+            out.push('#');
+            for (k, idx) in path.iter().enumerate() {
+                if k != 0 {
+                    out.push('.');
+                }
+                let _ = write!(out, "{idx}");
+            }
+        } else {
+            let i = ast.template_parm(p).map_or(0, |i| i.index);
+            let _ = write!(out, "#{i}");
         }
     }
 

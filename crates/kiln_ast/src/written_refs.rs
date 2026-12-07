@@ -2345,7 +2345,7 @@ impl RegionPart {
             SubstKind::PartialMatch => {
                 matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
             }
-            SubstKind::Alias => matches!(self, RegionPart::AliasType | RegionPart::TtpParams),
+            SubstKind::Alias => matches!(self, RegionPart::AliasType),
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
             SubstKind::Deduction => matches!(

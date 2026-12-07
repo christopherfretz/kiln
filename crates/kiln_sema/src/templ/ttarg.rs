@@ -28,7 +28,6 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::templ::args::MultiLevelArgs;
-use crate::templ::subst::Substituter;
 
 /// The substitutions for the two parameter lists being matched: `P`'s
 /// (the enclosing template's prior arguments) and `A`'s (none). Swapped
@@ -38,11 +37,13 @@ use crate::templ::subst::Substituter;
 struct Sides<'m> {
     p: Option<&'m MultiLevelArgs>,
     a: Option<&'m MultiLevelArgs>,
+    p_param: Option<DeclId>,
+    a_param: Option<DeclId>,
 }
 
 impl Sides<'_> {
     fn swap(self) -> Self {
-        Sides { p: self.a, a: self.p }
+        Sides { p: self.a, a: self.p, p_param: self.a_param, a_param: self.p_param }
     }
 }
 
@@ -71,10 +72,10 @@ impl Sema<'_, '_> {
         let (Some(pl), Some(al)) = (pl, al) else { return true };
         if self.clang_compat >= 22 {
             let none = MultiLevelArgs::new();
-            let pr = super::ttarg22::Priors { p: prior, a: &none };
+            let pr = super::ttarg22::Priors { p: prior, a: &none, p_param: Some(p), a_param: None };
             return self.check_template_template_arg_22(p, a, (pl, al), at, pr);
         }
-        let sides = Sides { p: Some(prior), a: None };
+        let sides = Sides { p: Some(prior), a: None, p_param: Some(p), a_param: None };
         self.ttp_at_least_as_specialized(al, pl, sides) || self.ttp_lists_equal(al, pl, at, sides)
     }
 
@@ -132,45 +133,14 @@ impl Sema<'_, '_> {
 
     /// The type of non-type parameter `d`, with `subst` applied when it
     /// is dependent (unchanged if substitution fails).
-    fn ttp_nttp_type(&mut self, d: DeclId, subst: Option<&MultiLevelArgs>) -> Option<QualType> {
-        let ty = self.ast.decls.get(d).ty()?;
-        let Some(m) = subst.filter(|m| m.substituted() > 0) else { return Some(ty) };
-        if !self.is_instantiation_dependent_type(ty) {
-            return Some(ty);
-        }
-        let at = self.ast.decls.get(d).loc();
-        let assoc = m
-            .levels
-            .iter()
-            .rev()
-            .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
-            .map(|l| l.assoc);
-        let in_own_partial = assoc.is_some_and(|a| self.is_active_partial_deduction(a));
-        let wkey = (self.records_written_refs() && !in_own_partial).then(|| {
-            let depth = self.inst.stack.len() as u32;
-            let key = assoc.map(|a| self.prior_arg_spec_key(d, a));
-            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
-        });
-        let scope = crate::templ::written::WrittenScope {
-            side: crate::templ::written::WrittenSide::Before,
-            bound: at,
-            ..crate::templ::written::WrittenScope::after(at)
-        };
-        let r = if let (true, Some(partial)) = (in_own_partial, assoc) {
-            self.in_template_context(partial, |s| {
-                s.access_ctx = Some(partial);
-                let mut sub = Substituter::new(s, m);
-                sub.final_subst = true;
-                sub.with_written_scope(scope, |sub| sub.ty(ty, at))
-            })
-            .unwrap_or(ty)
-        } else {
-            Substituter::new(self, m).with_written_scope(scope, |sub| sub.ty(ty, at)).unwrap_or(ty)
-        };
-        if let Some(prev) = wkey {
-            self.ast.written_refs.set_spec_key(prev);
-        }
-        Some(r)
+    fn ttp_nttp_type(
+        &mut self,
+        d: DeclId,
+        outer_ttp: Option<DeclId>,
+        subst: Option<&MultiLevelArgs>,
+    ) -> Option<QualType> {
+        let Some(m) = subst else { return self.ast.decls.get(d).ty() };
+        self.substitute_ttp_nttp_type(d, outer_ttp, m)
     }
 
     fn list_params(&self, l: TemplateParamListId) -> Vec<DeclId> {
@@ -221,9 +191,10 @@ impl Sema<'_, '_> {
         }
         match kx {
             DeclKind::NonTypeTemplateParm => {
-                let (Some(tx), Some(ty)) =
-                    (self.ttp_nttp_type(x, sides.p), self.ttp_nttp_type(y, sides.a))
-                else {
+                let (Some(tx), Some(ty)) = (
+                    self.ttp_nttp_type(x, sides.p_param, sides.p),
+                    self.ttp_nttp_type(y, sides.a_param, sides.a),
+                ) else {
                     return true;
                 };
                 // A placeholder type takes any argument's type.
@@ -335,9 +306,10 @@ impl Sema<'_, '_> {
         }
         match ky {
             DeclKind::NonTypeTemplateParm => {
-                if let (Some(ty), Some(tx)) =
-                    (self.ttp_nttp_type(y, sides.a), self.ttp_nttp_type(x, sides.p))
-                    && !self.is_dependent_type(ty)
+                if let (Some(ty), Some(tx)) = (
+                    self.ttp_nttp_type(y, sides.a_param, sides.a),
+                    self.ttp_nttp_type(x, sides.p_param, sides.p),
+                ) && !self.is_dependent_type(ty)
                     && !self.is_dependent_type(tx)
                     && !self.ast.types.same_type(ty, tx)
                 {

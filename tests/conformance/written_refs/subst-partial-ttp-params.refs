@@ -58,10 +58,13 @@
 62:39-62:40  nns  'U' -> U@62:17 in=Foo@63:8
 62:42-62:43  nns  'X' -> (dependent) q=62:39 in=Foo@63:8 dep-lookup=type-member
 62:42-62:43  nns  'X' -> S::X@10:10 spec=Foo@63:8
+62:42-62:43  nns  'X' -> S::X@10:10 key=nttp-type:Foo@63:8<S>#1.0
 62:54-62:55  nns  'Z' -> (dependent) q=62:42 in=Foo@63:8 dep-lookup=type-member
 62:54-62:55  nns  'Z' -> S::X::Z@11:31 spec=Foo@63:8
+62:54-62:55  nns  'Z' -> S::X::Z@11:31 key=nttp-type:Foo@63:8<S>#1.0
 62:62-62:66  type  'type' -> (dependent) q=62:54 in=Foo@63:8 dep-lookup=type-member
 62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 spec=Foo@63:8
+62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 key=nttp-type:Foo@63:8<S>#1.0
 67:36-67:37  type  'T' -> T@67:17 in=PForeign@67:27
 67:43-67:44  type  'T' -> T@67:17 in=PForeign@67:27
 67:46-67:55  template  'IntHolder' -> IntHolder@18:25 in=PForeign@67:27
@@ -118,6 +121,8 @@
 93:37-93:46  template  'IntHolder' -> IntHolder@18:25 in=static_assert@93:1
 93:31-93:33  nns  'MP' -> Enclosing<int>::MP@73:38 q=93:15 in=static_assert@93:1
 93:58-93:59  expr  'v' -> Enclosing<int>::MP<S, IntHolder<nullptr>>::v@78:26 q=93:31 in=static_assert@93:1
+keys  key=nttp-type:Foo@63:8<S>#1.0 rows=3 unaccounted=0
+keys  key=nttp-type:Foo@63:8<S>#1.0 root[0]=typename S::X::template S::X::template Z<int>::type *
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> rows=3 unaccounted=0
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> root[0]=S
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
