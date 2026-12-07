@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, LinkageLang, NamespaceData};
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::NsRef;
@@ -248,7 +248,10 @@ impl<'a> NamespaceDefinition<'a> {
             rooted,
             boundary,
         )?;
-        if !scopes.is_only(lexical) && !scopes.is_only(ast.primary_context(lexical)) {
+        let Some(scope) = scopes.single().map(|s| skip_cxx_linkage(ast, s)) else {
+            return Err(R::NoEvidence);
+        };
+        if scope != lexical && scope != ast.primary_context(lexical) {
             return Err(R::NoEvidence);
         }
         if lexical != ast.tu
@@ -467,15 +470,34 @@ pub(super) fn selected_openings(
     Ok(selected)
 }
 
+/// Unwraps enclosing `extern "C++"` linkage specifications (`[dcl.link]/4`).
+/// Stops at `extern "C"`, `export`, namespaces, classes, and the translation
+/// unit so C-linkage and module-export blocks are never traversed.
+pub(super) fn skip_cxx_linkage(ast: &Ast, mut d: DeclId) -> DeclId {
+    while ast.decls.get(d).kind() == DeclKind::LinkageSpec
+        && ast.decls.scope(d).is_some_and(|s| s.linkage_lang() == Some(LinkageLang::Cxx))
+    {
+        let Some(parent) = ast.decls.lexical_ctx(d) else { break };
+        if parent == d {
+            break;
+        }
+        d = parent;
+    }
+    d
+}
+
 pub(super) fn outer_opening(
     ast: &Ast,
     opening: DeclId,
 ) -> Result<kiln_ast::decl_extents::NamespaceDef, RequalReason> {
     let mut root = ast.namespace_def(opening).ok_or(RequalReason::UnsupportedForm)?;
-    while root.parent != ast.tu {
-        root = ast.namespace_def(root.parent).ok_or(RequalReason::UnsupportedForm)?;
+    loop {
+        let parent = skip_cxx_linkage(ast, root.parent);
+        if parent == ast.tu {
+            return Ok(root);
+        }
+        root = ast.namespace_def(parent).ok_or(RequalReason::UnsupportedForm)?;
     }
-    Ok(root)
 }
 
 /// The innermost namespace on the declaration's ownership or lexical path.
@@ -544,13 +566,14 @@ fn encloses(ast: &Ast, lexical: DeclId, mut owner: DeclId) -> bool {
 }
 
 fn under_opening(ast: &Ast, mut at: DeclId, selected: &HashSet<DeclId>) -> bool {
-    while let Some(opening) = ast.namespace_def(at) {
+    loop {
+        at = skip_cxx_linkage(ast, at);
+        let Some(opening) = ast.namespace_def(at) else { return false };
         if selected.contains(&opening.decl) || selected.contains(&opening.first_decl) {
             return true;
         }
         at = opening.parent;
     }
-    false
 }
 
 #[derive(Clone, Copy)]
@@ -767,20 +790,27 @@ impl OpeningLookup<'_, '_, '_> {
                 return Err(R::NoEvidence);
             }
             let mut earlier = Vec::new();
+            let mut carried_any = false;
             let mut kept = false;
             for raw in ast.redecls_of(entry) {
                 let decl = ast.decls.get(raw);
-                let carried = raw == self.definition
-                    || namespace_parent(ast, raw, true).is_some_and(|ns| {
+                let is_friend = decl.misc().friend() != FriendKind::None;
+                let carried = if raw == self.definition {
+                    true
+                } else if is_friend {
+                    self.carried_friend(raw, owner)?
+                } else {
+                    namespace_parent(ast, raw, true).is_some_and(|ns| {
                         ast.primary_context(ns) == owner && under_opening(ast, ns, self.selected)
-                    });
+                    })
+                };
                 if !carried {
                     kept = true;
                     continue;
                 }
+                carried_any = true;
                 if ast.modules.owner(raw).unit != 0
                     || decl.has(DeclFlags::INVALID)
-                    || decl.misc().friend() != FriendKind::None
                     || decl.misc().local_extern()
                     || self
                         .session
@@ -790,11 +820,16 @@ impl OpeningLookup<'_, '_, '_> {
                 {
                     return Err(R::NoEvidence);
                 }
-                if raw != self.definition && is_before_in_tu(self.session.sm, decl.loc(), self.at) {
+                // [namespace.memdef]/3: a friend declaration does not make
+                // the function visible to ordinary qualified lookup.
+                if !is_friend
+                    && raw != self.definition
+                    && is_before_in_tu(self.session.sm, decl.loc(), self.at)
+                {
                     earlier.push(raw);
                 }
             }
-            if !earlier.is_empty() && kept {
+            if carried_any && kept {
                 return Err(R::QualifierUnstable);
             }
             direct.extend(earlier);
@@ -809,6 +844,139 @@ impl OpeningLookup<'_, '_, '_> {
             &mut |d| ast.module_visible_redecl(d, &vis),
         );
         Ok(ast.classify_ns_lookup(&filtered, kind))
+    }
+
+    /// Whether a friend declaration in `owner`'s redeclaration chain moves
+    /// intact with `self.selected` and still names the same function in the
+    /// projected namespace ([class.friend], [namespace.memdef]/3).
+    fn carried_friend(&self, raw: DeclId, owner: DeclId) -> Result<bool, RequalReason> {
+        let ast = self.session.ast;
+        let decl = ast.decls.get(raw);
+        if decl.kind() != DeclKind::Function
+            || decl.misc().local_extern()
+            || ast.described_template(raw).is_some()
+            || ast.spec_info(raw).is_some()
+        {
+            return Ok(false);
+        }
+        let mut written = raw;
+        while let Some(pat) = ast.instantiated_from(written) {
+            if pat == written {
+                break;
+            }
+            written = pat;
+        }
+        if ast.decl_qualifier(raw).is_some() || ast.decl_qualifier(written).is_some() {
+            return Ok(false);
+        }
+        if !self.friend_class_carried(raw, owner)? {
+            return Ok(false);
+        }
+        if written != raw && !self.friend_class_carried(written, owner)? {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn friend_class_carried(
+        &self,
+        friend_decl: DeclId,
+        owner: DeclId,
+    ) -> Result<bool, RequalReason> {
+        let ast = self.session.ast;
+        let mut scope = ast.decls.lexical_ctx(friend_decl);
+        let mut saw_class = false;
+        while let Some(c) = scope {
+            let c = skip_cxx_linkage(ast, c);
+            if ast.decls.record(c).is_some() {
+                saw_class = true;
+                let (record, primary_template) = match ast.spec_info(c) {
+                    None => {
+                        let mut pat = c;
+                        while let Some(from) = ast.instantiated_from(pat) {
+                            if from == pat {
+                                break;
+                            }
+                            pat = from;
+                        }
+                        let tmpl = ast.partial_spec_info(pat).map(|(_, p)| p.template);
+                        (pat, tmpl)
+                    }
+                    Some((_, s))
+                        if matches!(
+                            s.kind,
+                            SpecKind::Undeclared | SpecKind::ImplicitInstantiation
+                        ) =>
+                    {
+                        let pat = if s.from_args.is_some() {
+                            s.from
+                        } else {
+                            let Some(pat) = ast.template_info(s.template).and_then(|t| t.pattern)
+                            else {
+                                return Ok(false);
+                            };
+                            pat
+                        };
+                        (pat, Some(s.template))
+                    }
+                    Some((_, s)) if s.kind == SpecKind::ExplicitSpecialization => {
+                        (c, Some(s.template))
+                    }
+                    Some(_) => return Ok(false),
+                };
+                let class_decl = ast.described_template(record).unwrap_or(record);
+                if !self.carries_class(class_decl)? {
+                    return Ok(false);
+                }
+                if let Some(tmpl) = primary_template
+                    && ast.first(tmpl) != ast.first(class_decl)
+                    && !self.carries_class(tmpl)?
+                {
+                    return Ok(false);
+                }
+                scope = ast.decls.lexical_ctx(record);
+                continue;
+            }
+            if saw_class && ast.decls.get(c).kind() == DeclKind::Namespace {
+                return Ok(ast.primary_context(c) == owner && under_opening(ast, c, self.selected));
+            }
+            return Ok(false);
+        }
+        Ok(false)
+    }
+
+    fn carries_class(&self, class_decl: DeclId) -> Result<bool, RequalReason> {
+        let ast = self.session.ast;
+        if !ast.redecls_of(class_decl).all(|d| self.carries_without_c_linkage(d)) {
+            return Ok(false);
+        }
+        if self
+            .session
+            .original_lookup()?
+            .keeps_template_move_declaration(class_decl, |d| self.carries_without_c_linkage(d))
+            .map_err(|_| RequalReason::NoEvidence)?
+        {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn carries_without_c_linkage(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        let mut scope = ast.decls.lexical_ctx(d);
+        while let Some(c) = scope {
+            let c = skip_cxx_linkage(ast, c);
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => return under_opening(ast, c, self.selected),
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => {
+                    scope = ast.decls.lexical_ctx(c);
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn has_using(&self, owner: DeclId, name: DeclName, directives: bool) -> bool {
