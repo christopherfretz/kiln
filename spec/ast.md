@@ -1338,7 +1338,17 @@ pub enum MacroState { Undefined, Defined(u32) }
     from a module image, whose written form is not carried, too). A
     lookup of a friend's name in the class's new namespace is
     `Unanswerable(friend's declaration or class)` when the friend may
-    conflict with, or redeclare, a declaration there (the test below): a
+    conflict with, or redeclare, a declaration there (the test below),
+    except when an unqualified non-defining, non-template, non-`extern "C"`,
+    non-`inline`, non-`static`, attribute-free, default-argument-free friend
+    function declaration carried into a real namespace redeclares a single
+    kept external-linkage non-`extern "C"`, non-deleted, attribute-free
+    function entity of that namespace with identical canonical
+    parameter-type-list, return type, exception specification,
+    `constexpr`/`consteval` kind, and function-type flags, with both the
+    friend and every kept redeclaration *stable* in the destination (return
+    type included) and no conflicting `using`-declarations, block-scope
+    `extern`s, or same-signature additions there (WP-4726): a
     friend of a templated class (a class template, a partial
     specialization, or a class nested in one) may have dependent types
     and conflicts with any declaration of another entity; a friend
@@ -1355,7 +1365,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     (the view cannot move a class member), where the move makes them
     ill-formed. An added
     declaration that may conflict with, or redeclare, a declaration of its
-    name in its new namespace is `Unanswerable(declaration)` too: an own
+    name in its new namespace is `Unanswerable(declaration)` too—checked
+    across the whole translation unit even when the added declaration is
+    placed after the queried site (`NamespaceLookupAt::check_added_conflicts`,
+    WP-4726): an own
     entry there (hidden friends included, a using-declaration's shadows as
     its set in the view), a namespace the view puts there, another
     `add` there, from any namespace (a using-declaration's set may have
@@ -1371,8 +1384,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     variable, function, function template or enumerator (the type is
     hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
     template and the rest are refused. A function is compared by its
-    parameter-type-list only when it is *stable* where it stands in the
-    view, both functions of a pair; otherwise it may conflict with any
+    parameter-type-list only when it is *stable* at its destination
+    namespace in the view (including add-only counterfactual declarations
+    whose donor stays in its original namespace, WP-4726), both functions
+    of a pair; otherwise it may conflict with any
     other entity of its name. Stability is decided by default denial
     (`View::stable`). The *edit front* is the first declaration (in
     declaration order) the view removes or the first opening of a
@@ -2820,7 +2835,16 @@ independently (WP-4671).
 
 `respell_namespace_declarator_admissible(&session, terminal, replaced,
 target, form)` checks a kept qualified namespace function or variable
-declarator under the supplied view (WP-4694). It uses the same
+declarator under the supplied view (WP-4694). For a kept non-friend,
+non-specialization, non-`extern "C"` namespace function or function-template
+declarator, both `respell_admissible` and
+`respell_namespace_declarator_admissible` certify when the edited found set
+retains every original entry and differs only by directly-added non-`extern "C"`
+functions whose stable parameter-type-list differs (or, for a non-template
+declarator, directly-added function templates), since none of those can match
+the declarator (`[dcl.meaning.general]`, `[over.load]`, `[temp.fct]`;
+WP-4726); non-declarator sites (such as calls) still require the exact found
+set. It uses the same
 `MemberDeclaratorForm` and edit record. The requested forms are
 independent. Unrooted lookup begins at the exact original lexical
 site, with the normal shadowing and ambiguity checks. A parenthesized
@@ -3005,7 +3029,12 @@ rejects the rooted form and accepts `struct N::S {}`.
 
 For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
-`placement_admissible` against the destination opening. A query refuses
+`placement_admissible` against the destination opening. For a paste inside a
+uniquely-entered included header, `with_placements` accepts either the live
+entered inclusion instance `Loc` or the header buffer's own
+`SourceManager::loc(file, offset)`, rejecting dead or skipped inclusion
+instances and canonicalizing to the unique live instance so translation-unit
+order and macro history resolve through the `#include` stack (WP-4726). A query refuses
 if the relative order of an addition and the use can affect its answer
 and the session has no exact position for that addition. When every edit
 in the view has a known file position, the frozen prefix (R0) extends to

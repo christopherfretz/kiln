@@ -3790,3 +3790,5 @@ fn dtor_companion_rows_do_not_fork_requal_qualifier_chains() {
 
 #[path = "ns_requal/member_declarators.rs"]
 mod member_declarators;
+#[path = "ns_requal/wp4726.rs"]
+mod wp4726;
