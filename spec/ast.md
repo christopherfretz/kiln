@@ -1975,8 +1975,12 @@ descendant paths, including `mason::yaml` and `llvm::yaml` when `llvm`
 is renamed to `mason`. Lookup through either original namespace ID
 uses that scope. A plain opening can extend an inline namespace when
 the inline namespace's first opening precedes it, including when the
-plain opening is an implied wrapper. The layout name checks still reject
-conflicts between namespace openings and incompatible declarations.
+plain opening is an implied wrapper. The layout name checks reject
+conflicts between namespace openings and incompatible declarations
+symmetrically (`[basic.scope.scope]/4`), whether a moved opening meets
+an existing non-namespace declaration or an existing namespace opening in
+a merged scope meets a non-namespace declaration carried in by the
+renamed subtree.
 Namespace additions and re-homes that do not participate in the rename
 retain their existing layout checks.
 

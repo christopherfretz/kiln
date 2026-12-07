@@ -13,13 +13,23 @@ fn merges_descendants_and_preserves_positioned_lookup_order() {
          namespace mason { int select(int); }
          namespace mason::yaml {
            long choose(long);
+           int duplicate(int);
+           int x = 1;
            auto earlier = choose(0);
          }
          namespace llvm::yaml {
            int choose(int);
+           long duplicate(int);
+           int x = 2;
            auto inner = choose(0);
            auto parent = select(0);
-         }",
+         }
+         auto outer = ::mason::yaml::choose(0);
+         namespace client {
+           using namespace ::mason::yaml;
+           auto nominated = choose(0);
+         }
+         auto stale = ::llvm::yaml::choose(0);",
     );
     let llvm = u.ns("llvm");
     let mason = u.ns("mason");
@@ -44,6 +54,13 @@ fn merges_descendants_and_preserves_positioned_lookup_order() {
     let int = u.ast.first(u.decl("llvm::yaml", "choose"));
     assert_eq!(own(yaml, "choose"), [long, int]);
     assert_eq!(own(old_yaml, "choose"), [long, int]);
+    let dup_mason = u.ast.first(u.decl("mason::yaml", "duplicate"));
+    let dup_llvm = u.ast.first(u.decl("llvm::yaml", "duplicate"));
+    assert_eq!(own(yaml, "duplicate"), [dup_mason, dup_llvm]);
+    let x_mason = u.ast.first(u.decl("mason::yaml", "x"));
+    let x_llvm = u.ast.first(u.decl("llvm::yaml", "x"));
+    assert_eq!(own(yaml, "x"), [x_mason, x_llvm]);
+    assert_eq!(own(old_yaml, "x"), [x_mason, x_llvm]);
 
     let exact = NamespaceLookupAt::new(&u.ast, &u.sm, &cf).unwrap();
     assert_eq!(
@@ -73,6 +90,119 @@ fn merges_descendants_and_preserves_positioned_lookup_order() {
     assert_eq!(merges.len(), 2, "{merges:?}");
     assert!(merges.iter().any(|m| m.namespace == NsRef::Real(mason)));
     assert!(merges.iter().any(|m| m.namespace == NsRef::Real(yaml)));
+    assert_original_cross_kind_fixture_refused();
+}
+
+/// With the original `namespace CrossKind {}` vs `struct CrossKind {};` pair
+/// present across the merged `mason::yaml` / `llvm::yaml` scopes, the symmetric
+/// layout name check refuses the cross-kind conflict (`[basic.scope.scope]/4`).
+fn assert_original_cross_kind_fixture_refused() {
+    let with_cross_kind = parse(
+        "long select(long);
+         namespace mason { int select(int); }
+         namespace mason::yaml {
+           long choose(long);
+           int duplicate(int);
+           int x = 1;
+           namespace CrossKind {}
+           auto earlier = choose(0);
+         }
+         namespace llvm::yaml {
+           int choose(int);
+           long duplicate(int);
+           int x = 2;
+           struct CrossKind {};
+           auto inner = choose(0);
+           auto parent = select(0);
+         }",
+    );
+    let ck_llvm = with_cross_kind.ns("llvm");
+    let ck_struct = with_cross_kind.ast.first(with_cross_kind.decl("llvm::yaml", "CrossKind"));
+    let ck_path = [with_cross_kind.sym("mason")];
+    let ck_edits = [(ck_llvm, ck_path.as_slice())];
+    let ck_cf = NsCounterfactual { rename_ns: &ck_edits, ..Default::default() };
+    let ck_root = NsRef::Real(with_cross_kind.ast.tu);
+    assert_eq!(
+        resolve_ns_path(&with_cross_kind.ast, &ck_cf, ck_root, &[with_cross_kind.sym("mason")]),
+        Err(NsViewError::Unanswerable(ck_struct))
+    );
+    assert_eq!(
+        NamespaceLookupAt::new(&with_cross_kind.ast, &with_cross_kind.sm, &ck_cf).unwrap_err(),
+        NsViewError::Unanswerable(ck_struct)
+    );
+    assert_eq!(
+        ns_rename_merges(&with_cross_kind.ast, &ck_cf),
+        Err(NsViewError::Unanswerable(ck_struct))
+    );
+}
+
+/// `[basic.scope.scope]/4`: namespace vs non-namespace layout conflicts refuse
+/// symmetrically (`NsViewError::Unanswerable`) in both directions: whether a
+/// moved namespace meets a destination variable/class or an existing
+/// destination namespace in a merged parent meets a variable/class carried in by
+/// the renamed subtree.
+#[test]
+fn rejects_namespace_vs_non_namespace_conflicts_symmetrically() {
+    let cases = [
+        (
+            "existing-ns-vs-moved-var",
+            "namespace mason::yaml { int y; }
+             namespace llvm { int yaml; }",
+            "llvm",
+            "yaml",
+        ),
+        (
+            "moved-ns-vs-existing-var",
+            "namespace mason { int yaml; }
+             namespace llvm::yaml { int y; }",
+            "mason",
+            "yaml",
+        ),
+        (
+            "existing-nested-ns-vs-moved-struct",
+            "namespace mason::yaml { namespace CrossKind {} }
+             namespace llvm::yaml { struct CrossKind {}; }",
+            "llvm::yaml",
+            "CrossKind",
+        ),
+        (
+            "moved-nested-ns-vs-existing-struct",
+            "namespace mason::yaml { struct CrossKind {}; }
+             namespace llvm::yaml { namespace CrossKind {} }",
+            "mason::yaml",
+            "CrossKind",
+        ),
+    ];
+    for (label, src, blame_scope, blame_name) in cases {
+        let u = parse(src);
+        let llvm = u.ns("llvm");
+        let blame = u.ast.first(u.decl(blame_scope, blame_name));
+        let path = [u.sym("mason")];
+        let edits = [(llvm, path.as_slice())];
+        let cf = NsCounterfactual { rename_ns: &edits, ..Default::default() };
+        let root = NsRef::Real(u.ast.tu);
+        assert_eq!(
+            resolve_ns_path(&u.ast, &cf, root, &[u.sym("mason")]),
+            Err(NsViewError::Unanswerable(blame)),
+            "{label}: resolve_ns_path"
+        );
+        assert_eq!(
+            lookup_in_namespace(&u.ast, NsRef::Real(u.ns("mason")), u.id(blame_name), &cf)
+                .unwrap_err(),
+            NsViewError::Unanswerable(blame),
+            "{label}: lookup_in_namespace"
+        );
+        assert_eq!(
+            NamespaceLookupAt::new(&u.ast, &u.sm, &cf).unwrap_err(),
+            NsViewError::Unanswerable(blame),
+            "{label}: NamespaceLookupAt::new"
+        );
+        assert_eq!(
+            ns_rename_merges(&u.ast, &cf),
+            Err(NsViewError::Unanswerable(blame)),
+            "{label}: ns_rename_merges"
+        );
+    }
 }
 
 #[test]

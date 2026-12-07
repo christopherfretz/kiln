@@ -401,7 +401,16 @@ impl View<'_, '_> {
         let mut ordered: Vec<_> = layout.groups.iter().collect();
         ordered.sort_unstable_by_key(|&(&ns, _)| ns);
         for (&ns, group) in ordered {
-            let Some(parent) = group.parent.filter(|_| group.placed) else { continue };
+            let Some(parent) = group.parent else { continue };
+            let scope_merged = std::iter::once(parent).chain(self.inline_set(parent)).any(|h| {
+                layout
+                    .groups
+                    .get(&h)
+                    .is_some_and(|g| g.members.len() > 1 || !g.wrappers.is_empty())
+            });
+            if !group.placed && !scope_merged {
+                continue;
+            }
             let name = group.name;
             for holder in std::iter::once(parent).chain(self.inline_set(parent)) {
                 if let Some(other) = layout.child(holder, name).filter(|&other| other != ns) {
