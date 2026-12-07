@@ -164,6 +164,9 @@ pub struct Ast {
     /// Transient generation counter bumped on every change to
     /// `eval_rejected.exprs` (never serialized; WP-3772).
     pub(crate) eval_rejected_gen: u64,
+    /// Number of declarations restored from a PCH snapshot prefix (0 for a
+    /// fresh source unit; never serialized; WP-4534).
+    pub(crate) restored_decls: u32,
     symbols: Arc<Interner>,
     inst: InstantiationMeter,
 }
@@ -599,6 +602,7 @@ impl Ast {
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
+            restored_decls: 0,
             symbols,
             inst: InstantiationMeter::default(),
         }

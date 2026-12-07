@@ -51,8 +51,8 @@ use exact::{ExactPositions, LookupLimit};
 
 #[path = "ns_rename.rs"]
 mod rename;
-pub use rename::NsMerge;
 use rename::RenameLayout;
+pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -554,6 +554,25 @@ pub enum NsViewError {
         /// The raw location of its name token.
         at: Loc,
     },
+    /// A renamed reference token comes from a macro expansion whose spelled
+    /// token also expands to another token not receiving the same rewrite.
+    SharedMacroToken {
+        /// Raw location of the rewritten token.
+        at: Loc,
+        /// Raw location of another expansion of the same spelled token that
+        /// does not receive the same rewrite.
+        other: Loc,
+    },
+    /// A renamed token is produced by or also an operand of `#` or `##`,
+    /// comes from a predefined/scratch buffer, or lies in a preprocessing
+    /// directive.
+    MacroOperatorOrDirective(Loc),
+    /// A rename root or merged destination is declared in an imported module
+    /// or a precompiled header consumed by this unit.
+    ImportedOrPchNamespace(DeclId),
+    /// An in-place token rewrite cannot be composed with `new_ns`,
+    /// `rehome_ns`, `add`, or `remove`.
+    RenameComposedWithEdit,
     /// An `add` or `remove` of a `Namespace` declaration (namespaces move
     /// with `rehome_ns`), or of an `extern "C"` or `export` block (a
     /// `LinkageSpec` or `Export` declaration: list its members instead).
@@ -627,6 +646,28 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::MacroNamespaceName { decl, at } => {
                 write!(f, "macro namespace name at {at:?} for declaration {}", decl.index())
+            }
+            NsViewError::SharedMacroToken { at, other } => {
+                write!(
+                    f,
+                    "macro token at {at:?} shares spelling with unrewritten expansion {other:?}"
+                )
+            }
+            NsViewError::MacroOperatorOrDirective(at) => {
+                write!(f, "renamed token at {at:?} is an operand of #/## or lies in a directive")
+            }
+            NsViewError::ImportedOrPchNamespace(d) => {
+                write!(
+                    f,
+                    "renamed or merged namespace {} is declared in an import or PCH",
+                    d.index()
+                )
+            }
+            NsViewError::RenameComposedWithEdit => {
+                write!(
+                    f,
+                    "in-place namespace token rewrite cannot be composed with cut/paste edits"
+                )
             }
             NsViewError::NamespaceInAddRemove(d) => write!(
                 f,

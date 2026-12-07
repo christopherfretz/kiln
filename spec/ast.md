@@ -2000,9 +2000,74 @@ merged scopes and wrapper roots directly from the layout. Path
 queries index namespace children by name and visit only the inline
 children needed for lookup.
 
+The rename layout also rejects a destination path through an unnamed
+namespace, a root named top-level `::std`, or a target that merges into
+or wraps under `::std` (`InvalidRename`), because implicit lookups into
+`std` (`initializer_list`, `tuple_size`, comparison categories,
+`coroutine_traits`) and internal linkage change meaning in ways an
+in-place rewrite set does not describe.
+
+**Token rewrite set (`rename_rewrites`, WP-4534 step 2).**
+`rename_rewrites(ast, sm, cf) -> Result<NsTokenRewrites, NsViewError>`
+computes the canonical token-level rewrite set `R` for re-elaborating the
+renamed translation unit over the same preprocessed token stream
+(`ParseOptions::ns_token_rewrites`, spec/parse.md §2.7). `NsTokenRewrites`
+maps raw token locations (`Loc`) to `NsTokenAction` values storing string
+spellings so the set applies cleanly to a fresh elaboration with its own
+`Interner`:
+
+- **Openings** (from `NamespaceHead` / `NamespaceDef`, §19.4): every
+  non-implicit opening of every rename root replaces its name token by
+  the new path's suffix after the kept lexical parent prefix (`llvm` →
+  `mason`, `llvm` → `mason :: llvm`, nested `llvm::yaml` →
+  `llvm::mason::yaml`). Wrapping an `inline` opening drops its original
+  `inline` keyword token (`NsTokenAction::Drop`) and emits `inline`
+  immediately before the final component (`mason :: inline llvm`) so
+  `[namespace.def.general]/1` is preserved; wrapping an attributed
+  single-component opening emits `namespace w0 :: ... {` before the
+  opening and `}` after its closing brace (`WrapOpen` / `WrapClose`) to
+  avoid ill-formed attributes on nested namespace definitions.
+- **Reference tokens** (from `ast.written_refs` and C++26
+  `CXXReflectExpr` `Reflectee::Namespace` operands): every identifier
+  token whose entity is a rename root (qualified and unqualified
+  nested-name-specifier components, namespace alias targets,
+  using-directive targets, using-declaration qualifiers, out-of-line
+  definitions, friend declarations, explicit specializations and
+  instantiations, base specifiers, mem-initializers, and C++26 `^^ns` /
+  `[:^^ns:]` reflection operands) is replaced by the same suffix.
+  Namespace alias uses (`namespace L = llvm; L::x; using namespace L;
+  ^^L`) name the alias rather than the root namespace and are not
+  rewritten.
+- **Closed refusal rules:**
+  - `MacroNamespaceName`: an opening's name token (or a moved `inline`
+    keyword or wrapper boundary on a wrapped opening) comes from a macro
+    expansion.
+  - `SharedMacroToken`: a reference token in `R` comes from a macro
+    expansion whose physical spelling also produces another leaf
+    expansion not receiving the exact same rewrite action (e.g., shadowed
+    by another declaration, used as a declarator, consumed in `#if`,
+    re-expanded as a macro, or double-substituted inconsistently). Macro
+    body tokens whose expansions all receive the same rewrite and macro
+    argument pass-throughs are accepted.
+  - `MacroOperatorOrDirective`: a token in `R` is produced by token
+    pasting (`##`) or a predefined/scratch buffer (`<scratch space>`,
+    `<built-in>`, `<command line>`), is an argument to a macro parameter
+    also used with `#` or `##` (including `#__VA_OPT__`), or lies in a
+    preprocessing directive (such as `#pragma clang attribute`).
+  - `ImportedOrPchNamespace`: a rename root, a merged destination (or
+    existing wrapper parent), or a rewritten reference belongs to an
+    imported module/header unit or a restored PCH snapshot prefix.
+  - `RenameComposedWithEdit`: `rename_ns` is combined with `new_ns`,
+    `rehome_ns`, `add`, or `remove` (cut-and-paste edits have no in-place
+    token form).
+  - `InvalidRename`: invalid root or target path, dropped lexical parent
+    prefix, unnamed-namespace path, or `::std` root/destination.
+  - `Unanswerable`: the AST was parsed without both `written_refs` and
+    `decl_extents` enabled.
+
 The rename impact report (`NsRenameReport` / `rename_exact`, comparing
 the original and re-elaborated translation units for collisions, lookup
-changes and cross-unit exports) is planned for WP-4534 steps 2 and 3
+changes and cross-unit exports) is planned for WP-4534 step 3
 (see `docs/design/ns-rename-reelaboration.md`) and is not shipped yet.
 
 ##### Designator lookup on the finished unit (WP-3872)
