@@ -66,7 +66,12 @@ WithFriend<FriendCandidate> with_friend;
         let [left, right] = same_directive_key.as_slice() else {
             panic!("two distinct directives on line {line}: {same_directive_key:?}");
         };
-        assert_eq!(left.0, right.0, "line {line}");
+        assert_ne!(left.0, right.0, "line {line}: each directive owns its own DeclId");
+        assert_eq!(
+            tu.ast.first(left.0),
+            tu.ast.first(right.0),
+            "line {line}: both directives target the same specialization"
+        );
     }
     assert!(rows.iter().any(|(_, line, q)| *line == 15 && *q == QualLink::Global));
     assert!(rows.iter().any(|(_, line, q)| *line == 15 && *q == QualLink::None));

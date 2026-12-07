@@ -200,7 +200,11 @@ impl Sema<'_, '_> {
     ) -> Option<AdlFacts> {
         let assoc = self.adl_associated_set_with(args, loc, explain);
         let decls = self.ast.decls.len();
+        let before = out.len();
         let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
+        if out.len() > before {
+            self.note_attempt_bound_lookup();
+        }
         explain.then_some(AdlFacts { assoc, also, only, decls })
     }
 

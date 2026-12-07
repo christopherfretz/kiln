@@ -1416,7 +1416,7 @@ impl Sema<'_, '_> {
             .name()
             .as_ident()
             .map_or_else(String::new, |n| self.ast.symbols().as_str(n).to_owned());
-        let decl = self.ast.decls.get(self.ast.latest(f)).loc();
+        let decl = self.ast.decls.get(self.latest_non_directive(f)).loc();
         Value::Fails(EvalFailure {
             kind: FailKind::NotConstant,
             notes: vec![

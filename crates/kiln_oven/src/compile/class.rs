@@ -1132,7 +1132,7 @@ impl Compiler<'_> {
         let loc = self.ctor_loc(e);
         let t = if year >= 2011 {
             let name = crate::notes::name_of(ast, ctor);
-            let at = ast.decls.get(ast.latest(ctor)).loc();
+            let at = ast.decls.get(ast.latest_non_directive(ctor)).loc();
             let msg = format!(
                 "non-constexpr constructor '{name}' cannot be used in a constant expression"
             );

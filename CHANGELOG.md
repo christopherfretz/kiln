@@ -181,6 +181,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`FORMAT_VERSION` 268) and C++20 module declaration images
   (`IMAGE_VERSION` 176).
 
+### Fixed (WP-4738)
+
+- Record the enclosing written namespace opening in both `DeclArena::lexical_ctx`
+  and `DeclArena::written_ns` for every explicit instantiation declaration and
+  definition (`[temp.explicit]`, `[namespace.def]`) — class templates, function
+  templates, variable templates, member functions, static data members, and
+  member classes (including repeated `extern template` and no-effect explicit
+  instantiations following an explicit specialization) — as well as explicit and
+  partial specializations (`[temp.expl.spec]`, including member class explicit
+  specializations in reopened namespaces) across reopened namespaces, header +
+  translation-unit boundaries, inline namespaces, and out-of-line qualified
+  forms. Per-directive redeclaration `DeclId`s (`class_inst_redecl`,
+  `function_inst_redecl`, `var_inst_redecl`) keep each earlier `extern template`
+  declaration's opening unclobbered while giving each directive its own opening,
+  extent, `written_refs` owner, and `members(opening)` entry (including function
+  and member function `extern template` declarations); kiln-only non-class
+  directive redeclarations carry `DeclMisc::expl_inst_directive` so `-fdump-ast`
+  stays aligned with the clang oracle and variable/static-member definitions do
+  not carry `VarStorage::Extern` or count as variable definitions. Visibility
+  walks in `kiln_ast::visibility` continue to follow clang's `getDeclContext()`
+  rule (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module
+  BMI declaration images without schema version bumps (`PCH 266`, `IMAGE 174`
+  unchanged; `spec/ast.md` §4.1/§4.3); module interfaces containing out-of-line
+  explicit specializations of members of class templates (member functions,
+  static data members, member classes — fixing a pre-existing native-image bug
+  that silently dropped member explicit specializations so importers saw the
+  unspecialized generic member), no-effect class or function explicit
+  instantiations after an explicit specialization, or repeated function
+  `extern template` declarations across reopened namespace openings fail closed
+  out of the native image and replay from source so specialized definitions and
+  per-opening metadata are preserved.
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced

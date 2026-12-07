@@ -363,7 +363,9 @@ impl Substituter<'_, '_, '_> {
                         // A pack expansion may declare nothing.
                         DeclKind::Using | DeclKind::UnresolvedUsingValue => {
                             let at = self.sema.ast.decls.get(d).loc();
-                            self.local_using_decl(d, at)
+                            let prev_loc =
+                                (i > 0).then(|| self.sema.ast.decls.get(ds[i - 1]).loc());
+                            self.local_using_decl(d, at, prev_loc)
                         }
                         _ => self.local_decl(d).map(Some),
                     };
@@ -927,14 +929,24 @@ impl Substituter<'_, '_, '_> {
     /// `TemplateDeclInstantiator::VisitUsingDecl`): the qualifier is
     /// substituted and the declarator is redone in the instantiation's
     /// block scope, introducing its shadows there.
-    fn local_using_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<Option<DeclId>> {
+    fn local_using_decl(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        prev_loc: Option<Loc>,
+    ) -> SubstResult<Option<DeclId>> {
         let dname = self.sema.ast.decls.get(d).name();
         let pnns = self.sema.ast.using_qualifier(d).ok_or(SubstFail)?;
-        // Qualifier errors and the qualifier's notes are located where
-        // the nested-name-specifier begins, not at the name.
-        let qloc = self.qualifier_begin(pnns, loc);
         // The `using` keyword, where the declaration's notes point.
-        let using_loc = self.sema.ast.decls.cold.begin_loc.get(d).copied().unwrap_or(loc);
+        let begin_loc = self.sema.ast.decls.cold.begin_loc.get(d).copied();
+        let using_loc = begin_loc.unwrap_or(loc);
+        // Qualifier errors and the qualifier's notes are located where
+        // the nested-name-specifier begins, not at the name. For a
+        // subsequent declarator in a multi-declarator `using A::x, B::y;`,
+        // bound after the previous declarator's name.
+        let decl_begin = prev_loc.or(begin_loc);
+        let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+        let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         let nns = match self.sema.ast.decls.cold.declarator_end.get(d).copied() {
             // A pack expansion (`using E<Ts>::A...;`, [temp.variadic]/5):
             // at block scope it may produce at most one declarator, as a
@@ -942,8 +954,13 @@ impl Substituter<'_, '_, '_> {
             // clang's `instantiateUnresolvedUsingDecl`); none declares
             // nothing.
             Some(ellipsis) => {
-                let pats = [crate::templ::pack_empty::PackPattern::Nns(pnns, qloc)];
-                match self.expand_patterns(&pats, Some(ellipsis), false, |s| s.nns(pnns, qloc))? {
+                let pats = [nns_scope
+                    .map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                        crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                    })];
+                match self.expand_patterns(&pats, Some(ellipsis), false, |s| {
+                    s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+                })? {
                     crate::templ::pack::Expansion::Elements(v) => match v.as_slice() {
                         [] => return Ok(None),
                         &[one] => one,
@@ -956,10 +973,13 @@ impl Substituter<'_, '_, '_> {
                     crate::templ::pack::Expansion::Unexpanded(x) => x,
                 }
             }
-            None => self.nns(pnns, qloc)?,
+            None => self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?,
         };
         // `using T::operator U;`: the conversion's type substituted.
-        let dname = self.member_name(dname, loc)?;
+        let dname = self
+            .with_written_scope(crate::templ::written::WrittenScope::after(loc), |s| {
+                s.member_name(dname, loc)
+            })?;
         if self.nns_still_dependent(nns) {
             // Still dependent (a generic lambda's body inside a function
             // template specialization): the local stays unresolved, its
@@ -1065,7 +1085,7 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.act_on_local_label(name, at))
             }
             DeclKind::Using | DeclKind::UnresolvedUsingValue => {
-                self.local_using_decl(d, loc)?.ok_or(SubstFail)
+                self.local_using_decl(d, loc, None)?.ok_or(SubstFail)
             }
             // A block-scope using-directive ([namespace.udir]): the
             // nominated namespace is never dependent; redone in the
@@ -1086,10 +1106,13 @@ impl Substituter<'_, '_, '_> {
                 let e = self.find_instantiated_decl(e, loc)?;
                 let written = self.sema.decl_name(e);
                 let ud = self.sema.using_enum_of(e, &written, loc);
-                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(d)
-                    && let Ok(nns) = self.nns(pnns, loc)
-                {
-                    self.sema.builder().set_decl_qualifier(ud, nns);
+                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(d) {
+                    let decl_begin = self.sema.ast.decls.cold.begin_loc.get(d).copied();
+                    let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+                    let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
+                    if let Ok(nns) = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc)) {
+                        self.sema.builder().set_decl_qualifier(ud, nns);
+                    }
                 }
                 Ok(ud)
             }
