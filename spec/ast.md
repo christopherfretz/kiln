@@ -3051,7 +3051,20 @@ overload or a destination root already present in the unit gives
 `QualifierUnstable`. The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
-using-directive.
+using-directive. When the outermost namespace being renamed also has
+retained (unselected) openings, all three in-place declarator queries
+(`respell_out_of_line_in_place`, `respell_namespace_declarator_in_place`,
+and `respell_member_declarator_in_place`) additionally verify that
+renaming the selected openings does not break or silently change
+recorded uses in retained openings or split ADL / overloaded-operator
+lookups (WP-4653): a qualified old-path use or unqualified use inside a
+retained opening that resolves to a moved entity refuses with
+`QualifierUnstable` (or `DependentName` for a dependent use naming a
+moved declaration), and an ADL call, overloaded operator, or token-less
+selection whose associated namespaces/types and selected callee/candidates
+span opposite sides of the split refuses with `HiddenEntity`. When
+moved types and their ADL callees move together and retained openings
+reference only retained entities, in-place admission still certifies.
 
 Whole-opening in-place renames and out-of-line definitions may sit
 inside braced `extern "C++" { }` linkage-specification blocks (including
@@ -3326,7 +3339,12 @@ Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
 The ordinary insertion and replacement queries and the declarator form queries
-use this projected lookup for a retained declaration. Unrooted and rooted
+use this projected lookup for a retained declaration. When `respell_admissible`
+is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
+split session (`with_retained_openings` / `with_split_segments`), it also
+verifies the first non-namespace member component (or terminal) in that
+qualified name so a retained namespace prefix cannot certify a spelling whose
+qualified member moved to the renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must still enclose the declarator's owner, and an earlier owning
 declaration must remain in the retained namespace ([namespace.memdef]/2,

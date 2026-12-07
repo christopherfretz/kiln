@@ -7,7 +7,10 @@ use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::written_refs::WrittenRefId;
+use kiln_ast::written_refs::{
+    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED,
+    REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
+};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
@@ -59,6 +62,7 @@ pub fn respell_out_of_line_in_place(
             }
         })?;
     definition.verify_spelling(session, id, true, true)?;
+    verify_retained_use_sites(session, &definition.selected)?;
     Ok(definition.path)
 }
 
@@ -103,6 +107,7 @@ pub fn respell_namespace_declarator_in_place(
         },
     )?;
     let replace_namespace = Span::new(definition.original.start, extent.name.lo);
+    verify_retained_use_sites(session, &definition.selected)?;
     Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
 }
 
@@ -151,6 +156,7 @@ fn try_unchanged_c_language_linkage_in_place(
     if !conflict_free {
         return Err(R::QualifierUnstable);
     }
+    verify_retained_use_sites(session, &selected)?;
     let declarator = MemberDeclaratorEdit {
         namespace_prefix: Vec::new(),
         declarator_id: info.extent.name,
@@ -365,6 +371,7 @@ pub fn respell_member_declarator_in_place(
         },
     )?;
     let replace_namespace = Span::new(original.start, class_row.range.lo);
+    verify_retained_use_sites(session, &selected)?;
     Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
 }
 
@@ -1020,4 +1027,420 @@ impl OpeningLookup<'_, '_, '_> {
         }
         false
     }
+}
+
+/// Checks that renaming `selected` openings of the split root in place does
+/// not silently break or alter uses in retained openings (qualified old-path
+/// uses, unqualified uses of moved entities, or dependent uses) or ADL /
+/// operator lookups whose associated namespaces or types span the split
+/// (WP-4653).
+fn verify_retained_use_sites(
+    session: &RequalSession<'_, '_>,
+    selected: &HashSet<DeclId>,
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let Some(&first_sel) = selected.iter().next() else {
+        return Ok(());
+    };
+    let old_root = ast.primary_context(first_sel);
+    let has_retained = ast.namespace_defs().any(|def| {
+        skip_cxx_linkage(ast, def.parent) == ast.tu
+            && ast.primary_context(def.decl) == old_root
+            && !selected.contains(&def.decl)
+    });
+    if !has_retained {
+        return Ok(());
+    }
+    let checker = RetainedUseChecker { session, old_root, selected };
+    checker.check_all()
+}
+
+struct RetainedUseChecker<'a, 'b, 'c> {
+    session: &'a RequalSession<'b, 'c>,
+    old_root: DeclId,
+    selected: &'a HashSet<DeclId>,
+}
+
+impl RetainedUseChecker<'_, '_, '_> {
+    fn check_all(&self) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        let mut selected_names: Option<HashSet<DeclName>> = None;
+        for (id, row) in refs.iter() {
+            if row.flags & REF_BUILTIN != 0 {
+                continue;
+            }
+            if self.in_retained_opening(row.enclosing) {
+                self.check_row_in_retained(id, row, &mut selected_names)?;
+            }
+            if let Some(adl) = refs.adl_set(id).filter(|s| adl_non_empty(s)) {
+                let routes = if refs.route_state(id) == RouteState::Complete {
+                    Some(refs.routes(id))
+                } else {
+                    None
+                };
+                self.check_adl_use(adl, row.entity, routes)?;
+            }
+        }
+        for sel in refs.token_less_selections() {
+            if let Some(adl) = refs.token_less_adl_set(sel).filter(|s| adl_non_empty(s)) {
+                let routes = refs.token_less_routes(sel);
+                self.check_adl_use(adl, sel.entity, Some(routes))?;
+            }
+            if self.in_retained_opening(sel.holder)
+                && sel.entity.is_some_and(|e| self.entity_moved_away(e))
+            {
+                return Err(RequalReason::HiddenEntity);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_row_in_retained(
+        &self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+        selected_names: &mut Option<HashSet<DeclName>>,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if matches!(row.how, RefLookup::Member | RefLookup::Injected) {
+            return Ok(());
+        }
+        if row.role == RefRole::UsingDirective {
+            if row.entity.is_some_and(|ns| {
+                let (moved, retained) = self.ns_sides(ns);
+                moved && !retained
+            }) {
+                return Err(R::QualifierUnstable);
+            }
+            return Ok(());
+        }
+        if row.role == RefRole::Nns
+            && row
+                .entity
+                .is_some_and(|e| ast.decls.get(ast.strip_shadow(e)).kind() == DeclKind::Namespace)
+        {
+            return Ok(());
+        }
+        if row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
+            || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        {
+            return self.check_dependent_in_retained(id, row, selected_names);
+        }
+        let is_adl_or_op = matches!(row.how, RefLookup::Adl | RefLookup::Both)
+            || row.role == RefRole::Operator
+            || refs.adl_set(id).is_some_and(adl_non_empty);
+        let refusal = if is_adl_or_op { R::HiddenEntity } else { R::QualifierUnstable };
+        if let Some(entity) = row.entity
+            && self.entity_moved_away(entity)
+        {
+            return Err(refusal);
+        }
+        if refs.route_state(id) == RouteState::Complete {
+            for route in refs.routes(id) {
+                if self.entity_moved_away(route.found) {
+                    return Err(refusal);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_dependent_in_retained(
+        &self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+        selected_names: &mut Option<HashSet<DeclName>>,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if self.qualifier_touches_moved_ns(id) {
+            return Err(R::QualifierUnstable);
+        }
+        if row.role == RefRole::Operator {
+            return Err(R::DependentName);
+        }
+        if !matches!(
+            row.role,
+            RefRole::Expr | RefRole::Type | RefRole::Template | RefRole::Concept | RefRole::Base
+        ) {
+            return Ok(());
+        }
+        let names = selected_names.get_or_insert_with(|| self.collect_selected_names());
+        if let Some(name) = self.written_ident_name(row)
+            && names.contains(&name)
+        {
+            return Err(R::DependentName);
+        }
+        if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0
+            && row.entity.is_some_and(|e| self.entity_moved_away(e))
+        {
+            return Err(R::QualifierUnstable);
+        }
+        if refs.route_state(id) == RouteState::Complete
+            && refs.routes(id).iter().any(|r| self.entity_moved_away(r.found))
+        {
+            return Err(R::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_adl_use(
+        &self,
+        adl: &AdlSet,
+        entity: Option<DeclId>,
+        routes: Option<&[kiln_ast::written_refs::Route]>,
+    ) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let mut touches_old_root = false;
+        let mut assoc_moved = false;
+        let mut assoc_retained = false;
+        for &d in adl.classes().iter().chain(adl.enums()) {
+            let (m, r) = self.decl_sides(d);
+            if m || r {
+                touches_old_root = true;
+                assoc_moved |= m;
+                assoc_retained |= r;
+            }
+        }
+        for &ns in adl.namespaces() {
+            if self.ns_under_old_root(ns) {
+                touches_old_root = true;
+                if !assoc_moved && !assoc_retained {
+                    let (m, r) = self.ns_sides(ns);
+                    assoc_moved |= m;
+                    assoc_retained |= r;
+                }
+            }
+        }
+        if !touches_old_root {
+            return Ok(());
+        }
+        if let Some(e) = entity {
+            let (em, er) = self.decl_sides(e);
+            if (assoc_retained && em) || (assoc_moved && er) {
+                return Err(RequalReason::HiddenEntity);
+            }
+        } else if assoc_moved || assoc_retained {
+            return Err(RequalReason::HiddenEntity);
+        }
+        if let Some(routes) = routes {
+            for route in routes {
+                let (rm, rr) = self.decl_sides(route.found);
+                if (assoc_retained && rm) || (assoc_moved && rr) {
+                    return Err(RequalReason::HiddenEntity);
+                }
+            }
+        }
+        if let Some(e) = entity {
+            let callee_name = ast.decls.get(ast.strip_shadow(e)).name();
+            for &ns in adl.namespaces() {
+                if !self.ns_under_old_root(ns) {
+                    continue;
+                }
+                let (nm, nr) = self.ns_sides(ns);
+                if !(nm && nr) {
+                    continue;
+                }
+                for (cand, _) in
+                    ast.lookup_local(ast.primary_context(ns), callee_name).iter_with_flags()
+                {
+                    let (cm, cr) = self.decl_sides(cand);
+                    if (assoc_retained && cm) || (assoc_moved && cr) {
+                        return Err(RequalReason::HiddenEntity);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn in_retained_opening(&self, enclosing: Option<DeclId>) -> bool {
+        let ast = self.session.ast;
+        let mut cur = enclosing;
+        while let Some(c) = cur {
+            let c = skip_cxx_linkage(ast, c);
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => {
+                    return self.ns_under_old_root(c) && !under_opening(ast, c, self.selected);
+                }
+                DeclKind::TranslationUnit => return false,
+                _ => cur = ast.decls.lexical_ctx(c),
+            }
+        }
+        false
+    }
+
+    fn ns_under_old_root(&self, ns: DeclId) -> bool {
+        let ast = self.session.ast;
+        let mut cur = ast.primary_context(ns);
+        loop {
+            if cur == self.old_root {
+                return true;
+            }
+            if cur == ast.tu {
+                return false;
+            }
+            let Some(parent) = namespace_parent(ast, cur, false) else {
+                return false;
+            };
+            cur = parent;
+        }
+    }
+
+    fn ns_sides(&self, ns: DeclId) -> (bool, bool) {
+        let ast = self.session.ast;
+        let primary = ast.primary_context(ns);
+        if !self.ns_under_old_root(primary) {
+            return (false, false);
+        }
+        let mut moved = false;
+        let mut retained = false;
+        for op in ast.redecls_of(primary) {
+            if under_opening(ast, op, self.selected) {
+                moved = true;
+            } else {
+                retained = true;
+            }
+        }
+        (moved, retained)
+    }
+
+    fn decl_sides(&self, d: DeclId) -> (bool, bool) {
+        let ast = self.session.ast;
+        let d = ast.strip_shadow(d);
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            return self.ns_sides(d);
+        }
+        let target = match ast.spec_info(d) {
+            Some((_, s))
+                if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation) =>
+            {
+                ast.first(s.template)
+            }
+            _ => ast.first(d),
+        };
+        let mut moved = false;
+        let mut retained = false;
+        for r in ast.redecls_of(target) {
+            let decl = ast.decls.get(r);
+            if decl.has(DeclFlags::INVALID) || decl.misc().local_extern() {
+                continue;
+            }
+            if let Some(lex) = enclosing_lexical_namespace(ast, r)
+                && self.ns_under_old_root(lex)
+            {
+                if under_opening(ast, lex, self.selected) {
+                    moved = true;
+                } else {
+                    retained = true;
+                }
+            }
+        }
+        (moved, retained)
+    }
+
+    fn entity_moved_away(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        let d = ast.strip_shadow(d);
+        let (moved, retained) = self.decl_sides(d);
+        if !moved {
+            return false;
+        }
+        if retained && ast.all_redecls_c_language_linkage(d) {
+            return false;
+        }
+        true
+    }
+
+    fn qualifier_touches_moved_ns(&self, mut id: WrittenRefId) -> bool {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        while let QualLink::Entry(q) = refs.get(id).qualifier.link() {
+            if q.index() >= id.index() {
+                break;
+            }
+            if let Some(e) = refs.get(q).entity
+                && self.decl_sides(e).0
+            {
+                return true;
+            }
+            id = q;
+        }
+        false
+    }
+
+    fn collect_selected_names(&self) -> HashSet<DeclName> {
+        let ast = self.session.ast;
+        let mut names = HashSet::new();
+        let mut stack: Vec<DeclId> = ast
+            .namespace_defs()
+            .filter(|def| under_opening(ast, def.decl, self.selected))
+            .map(|def| def.decl)
+            .collect();
+        while let Some(ctx) = stack.pop() {
+            for m in ast.members(ctx) {
+                let d = ast.decls.get(m);
+                match d.kind() {
+                    DeclKind::LinkageSpec | DeclKind::Export => stack.push(m),
+                    DeclKind::Namespace => {}
+                    DeclKind::Enum => {
+                        names.insert(d.name());
+                        if ast.decls.enumeration(m).is_some_and(|e| !e.is_scoped()) {
+                            stack.push(m);
+                        }
+                    }
+                    DeclKind::CXXRecord => {
+                        names.insert(d.name());
+                        for cm in ast.members(m) {
+                            if ast.decls.get(cm).kind() == DeclKind::Friend
+                                && let kiln_ast::decl::FriendTarget::Decl(fd) =
+                                    ast.decls.friend_target(cm)
+                            {
+                                names.insert(ast.decls.get(fd).name());
+                            }
+                        }
+                    }
+                    DeclKind::Friend => {
+                        if let kiln_ast::decl::FriendTarget::Decl(fd) = ast.decls.friend_target(m) {
+                            names.insert(ast.decls.get(fd).name());
+                        }
+                    }
+                    _ => {
+                        names.insert(d.name());
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    fn written_ident_name(&self, row: &WrittenRef) -> Option<DeclName> {
+        let ast = self.session.ast;
+        let span = row.range;
+        let (file, lo, hi) = self.session.sm.editable_file_range(span)?;
+        let text = self.session.sm.text(file).get(lo as usize..hi as usize)?;
+        let sym = ast.symbols().get(text)?;
+        Some(DeclName::ident(sym))
+    }
+}
+
+fn adl_non_empty(set: &AdlSet) -> bool {
+    !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
+}
+
+fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = ast.decls.lexical_ctx(d);
+    while let Some(c) = cur {
+        let c = skip_cxx_linkage(ast, c);
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => return Some(c),
+            DeclKind::TranslationUnit => return None,
+            _ => cur = ast.decls.lexical_ctx(c),
+        }
+    }
+    None
 }
