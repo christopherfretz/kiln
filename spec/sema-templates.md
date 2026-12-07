@@ -2469,7 +2469,14 @@ silently (`diag = None`) at those sites. S3O lists them.
    specializations of 'X<int *>'", with a note "partial specialization
    matches [with T = int]" for each candidate.
 6. Record the choice in `SpecInfo.from` and `SpecInfo.from_args` (the
-   deduced args of the partial).
+   deduced args of the partial). When `-fkiln-written-ref-keys` is on,
+   selection also reports its selection record (the candidate partials
+   that opened a `PartialMatch` scope and whether any candidate withheld
+   its key or selection was ambiguous) to the selection ledger (E4,
+   `spec/ast.md` §18.14.13, WP-4654). Every query of `TemplateTables::specs`
+   passes through the single waist `Sema::spec_lookup` (`templ/mod.rs`) so
+   the ledger records every cold or warm specialization consumption (E1,
+   invariant I1).
 
 Explicit specializations never reach this step: they are found by the
 probe in §4.2.

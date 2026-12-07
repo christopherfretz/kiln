@@ -1,6 +1,34 @@
 //! Written lookup facts that travel with the semantic alias and
 //! constraint caches (WP-4189). The cache key describes the substitution;
 //! the caller supplies the owner of its copy of the recorded rows.
+//!
+//! ## Selection-ledger cache audit (`spec/ast.md` §18.14.13, WP-4654)
+//!
+//! Every semantic cache in `kiln_sema` / `kiln_oven` is audited so warm cache
+//! hits preserve the selection ledger's consumption log and scope roots:
+//! 1. `explicit_memo` (`templ/explicit_memo.rs`): disabled while
+//!    `subst_keys_on()` is true.
+//! 2. `alias_cache` (`templ/class.rs`, this module): keyed (`SubstKind::Alias`
+//!    delegation when committed) and replays `Lookup::SelInterval` on hits.
+//! 3. `ctad_alias_cache` (`templ/ctad.rs`, `templ/ctad/inherit.rs`): caches
+//!    synthesized guides; the alias is named by the entry (R2/R4) and any
+//!    specialization of the returned guide goes through E1 (`spec_lookup`).
+//! 4. `sat_cache` (`templ/concepts/sat_cache.rs`, this module): keyed
+//!    (`SubstKind::Satisfaction` delegation) and replays `Lookup::SelInterval`
+//!    on parse-time hits.
+//! 5. `atom_cache` (`templ/concepts/sat.rs`, `written_keys.rs:KeyedAtom`):
+//!    captures and replays `sel_roots` on hit (R6).
+//! 6. `subsume_cache` (`templ/concepts/subsume.rs`): pure structural
+//!    comparison over normalized `NormId` trees; never queries or instantiates
+//!    specializations.
+//! 7. Function-spec deduction memo (`templ/funcs.rs`, `written_keys.rs`):
+//!    keyed (`SubstKind::Deduction` delegation on failed/rejected hits) and
+//!    queries `TemplateTables::specs` via E1 (`spec_lookup`).
+//! 8. `layout_cache` (`layout.rs`): pure ABI layout over already-completed
+//!    records; completion runs through E1 and E3 (`FrameKind::ClassBody`).
+//! 9. Oven evaluator `Memo` (`kiln_oven/src/memo.rs`): caches pure calls to
+//!    already-instantiated `constexpr` functions whose callee declaration is
+//!    already a root with its elaboration/lexical units recorded on first run.
 
 use std::sync::Arc;
 

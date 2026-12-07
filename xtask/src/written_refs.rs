@@ -79,9 +79,52 @@ pub(crate) struct KindStats {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SelGapStats {
+    pub record_gap: u64,
+    pub unrecorded: u64,
+    pub unknown_unit: u64,
+    pub walk_budget: u64,
+    pub edge_budget: u64,
+}
+
+impl SelGapStats {
+    fn ingest_tokens(&mut self, rest: &str) {
+        for tok in rest.split_whitespace() {
+            let Some((k, v)) = tok.split_once('=') else { continue };
+            let n = v.parse::<u64>().unwrap_or(0);
+            match k {
+                "record_gap" => self.record_gap += n,
+                "unrecorded" => self.unrecorded += n,
+                "unknown_unit" => self.unknown_unit += n,
+                "walk_budget" => self.walk_budget += n,
+                "edge_budget" => self.edge_budget += n,
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_text(&mut self, rest: &str) -> Result<(), String> {
+        for tok in rest.split_whitespace() {
+            let Some((k, v)) = tok.split_once(':') else { continue };
+            let n = v.parse().map_err(|e| format!("bad sel-gaps `{k}` `{v}`: {e}"))?;
+            match k {
+                "record_gap" => self.record_gap = n,
+                "unrecorded" => self.unrecorded = n,
+                "unknown_unit" => self.unknown_unit = n,
+                "walk_budget" => self.walk_budget = n,
+                "edge_budget" => self.edge_budget = n,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CensusReport {
     pub files: u64,
     pub spec_misses: u64,
+    pub sel_gaps: SelGapStats,
     pub kinds: BTreeMap<String, KindStats>,
 }
 
@@ -92,103 +135,106 @@ impl CensusReport {
         for line in output.lines() {
             if let Some(count) = line.strip_prefix("census-spec-misses ") {
                 self.spec_misses += count.parse::<u64>().unwrap_or(0);
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("census-unkeyed ")
+            } else if let Some(rest) = line.strip_prefix("census-sel-gaps ") {
+                self.sel_gaps.ingest_tokens(rest);
+            } else if let Some(rest) = line.strip_prefix("census-unkeyed ")
                 && let Some((kind, count)) = rest.split_once(' ')
             {
                 self.kinds.entry(kind.to_owned()).or_default().unkeyed +=
                     count.parse().unwrap_or(0);
-                continue;
+            } else if let Some(rest) = line.strip_prefix("census ") {
+                self.ingest_census_row(rest);
             }
-            let Some(rest) = line.strip_prefix("census ") else { continue };
-            let mut kind = String::new();
-            let mut rows = 0u64;
-            let mut complete = 0u64;
-            let mut no_account = 0u64;
-            let mut foreign = 0u64;
-            let mut expanded = 0u64;
-            let mut not_reached = 0u64;
-            let mut short_circuited = 0u64;
-            let mut misses = 0u64;
-            let mut reach_short = 0u64;
-            let mut unlinked_alias = 0u64;
-            let mut unlinked_sat = 0u64;
-            let mut unlinked_default = 0u64;
-            let mut unlinked_nttp = 0u64;
-            let mut attempt = KindStats::default();
-            let mut silent = Vec::new();
-            let mut ttp_head = Vec::new();
-            let mut nttp_type = Vec::new();
-            let mut reach_roles = Vec::new();
+        }
+    }
 
-            for tok in rest.split_whitespace() {
-                let Some((k, v)) = tok.split_once('=') else { continue };
-                match k {
-                    "kind" => v.clone_into(&mut kind),
-                    "rows" => rows = v.parse().unwrap_or(0),
-                    "complete" => complete = v.parse().unwrap_or(0),
-                    "no_account" => no_account = v.parse().unwrap_or(0),
-                    "foreign" => foreign = v.parse().unwrap_or(0),
-                    "expanded" => expanded = v.parse().unwrap_or(0),
-                    "not_reached" => not_reached = v.parse().unwrap_or(0),
-                    "short_circuited" => short_circuited = v.parse().unwrap_or(0),
-                    "misses" => misses = v.parse().unwrap_or(0),
-                    "reach_short" => reach_short = v.parse().unwrap_or(0),
-                    "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
-                    "unlinked_sat" => unlinked_sat = v.parse().unwrap_or(0),
-                    "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
-                    "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
-                    "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
-                    "failed" => attempt.failed = v.parse().unwrap_or(0),
-                    "rejected" => attempt.rejected = v.parse().unwrap_or(0),
-                    "diverged" => attempt.diverged = v.parse().unwrap_or(0),
-                    "after_failure" => attempt.not_reached_after_failure = v.parse().unwrap_or(0),
-                    "silent" => parse_role_counts(v, &mut silent),
-                    "ttp_head" => parse_role_counts(v, &mut ttp_head),
-                    "nttp_type" => parse_role_counts(v, &mut nttp_type),
-                    "reach_short_roles" => parse_role_counts(v, &mut reach_roles),
-                    _ => {}
-                }
+    fn ingest_census_row(&mut self, rest: &str) {
+        let mut kind = String::new();
+        let mut rows = 0u64;
+        let mut complete = 0u64;
+        let mut no_account = 0u64;
+        let mut foreign = 0u64;
+        let mut expanded = 0u64;
+        let mut not_reached = 0u64;
+        let mut short_circuited = 0u64;
+        let mut misses = 0u64;
+        let mut reach_short = 0u64;
+        let mut unlinked_alias = 0u64;
+        let mut unlinked_sat = 0u64;
+        let mut unlinked_default = 0u64;
+        let mut unlinked_nttp = 0u64;
+        let mut attempt = KindStats::default();
+        let mut silent = Vec::new();
+        let mut ttp_head = Vec::new();
+        let mut nttp_type = Vec::new();
+        let mut reach_roles = Vec::new();
+
+        for tok in rest.split_whitespace() {
+            let Some((k, v)) = tok.split_once('=') else { continue };
+            match k {
+                "kind" => v.clone_into(&mut kind),
+                "rows" => rows = v.parse().unwrap_or(0),
+                "complete" => complete = v.parse().unwrap_or(0),
+                "no_account" => no_account = v.parse().unwrap_or(0),
+                "foreign" => foreign = v.parse().unwrap_or(0),
+                "expanded" => expanded = v.parse().unwrap_or(0),
+                "not_reached" => not_reached = v.parse().unwrap_or(0),
+                "short_circuited" => short_circuited = v.parse().unwrap_or(0),
+                "misses" => misses = v.parse().unwrap_or(0),
+                "reach_short" => reach_short = v.parse().unwrap_or(0),
+                "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
+                "unlinked_sat" => unlinked_sat = v.parse().unwrap_or(0),
+                "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
+                "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
+                "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
+                "failed" => attempt.failed = v.parse().unwrap_or(0),
+                "rejected" => attempt.rejected = v.parse().unwrap_or(0),
+                "diverged" => attempt.diverged = v.parse().unwrap_or(0),
+                "after_failure" => attempt.not_reached_after_failure = v.parse().unwrap_or(0),
+                "silent" => parse_role_counts(v, &mut silent),
+                "ttp_head" => parse_role_counts(v, &mut ttp_head),
+                "nttp_type" => parse_role_counts(v, &mut nttp_type),
+                "reach_short_roles" => parse_role_counts(v, &mut reach_roles),
+                _ => {}
             }
-            if kind.is_empty() {
-                continue;
-            }
-            let st = self.kinds.entry(kind).or_default();
-            st.keys += 1;
-            st.rows += rows;
-            st.complete += complete;
-            st.no_account += no_account;
-            st.foreign += foreign;
-            st.expanded += expanded;
-            st.not_reached_empty += not_reached;
-            st.not_reached_short_circuit += short_circuited;
-            st.reason_miss += misses;
-            st.reason_reach_short += reach_short;
-            st.reason_deleg_alias += unlinked_alias;
-            st.reason_deleg_sat += unlinked_sat;
-            st.reason_deleg_default += unlinked_default;
-            st.reason_deleg_nttp += unlinked_nttp;
-            st.reason_deleg_attempt += attempt.reason_deleg_attempt;
-            st.failed += attempt.failed;
-            st.rejected += attempt.rejected;
-            st.diverged += attempt.diverged;
-            st.not_reached_after_failure += attempt.not_reached_after_failure;
-            for (role, n) in silent {
-                st.reason_silent += n;
-                *st.unacc_by_role.entry(role).or_default() += n;
-            }
-            for (role, n) in ttp_head {
-                st.reason_ttp_head += n;
-                *st.unacc_by_role.entry(role).or_default() += n;
-            }
-            for (role, n) in nttp_type {
-                st.reason_nttp_type += n;
-                *st.unacc_by_role.entry(role).or_default() += n;
-            }
-            for (role, n) in reach_roles {
-                *st.unacc_by_role.entry(role).or_default() += n;
-            }
+        }
+        if kind.is_empty() {
+            return;
+        }
+        let st = self.kinds.entry(kind).or_default();
+        st.keys += 1;
+        st.rows += rows;
+        st.complete += complete;
+        st.no_account += no_account;
+        st.foreign += foreign;
+        st.expanded += expanded;
+        st.not_reached_empty += not_reached;
+        st.not_reached_short_circuit += short_circuited;
+        st.reason_miss += misses;
+        st.reason_reach_short += reach_short;
+        st.reason_deleg_alias += unlinked_alias;
+        st.reason_deleg_sat += unlinked_sat;
+        st.reason_deleg_default += unlinked_default;
+        st.reason_deleg_nttp += unlinked_nttp;
+        st.reason_deleg_attempt += attempt.reason_deleg_attempt;
+        st.failed += attempt.failed;
+        st.rejected += attempt.rejected;
+        st.diverged += attempt.diverged;
+        st.not_reached_after_failure += attempt.not_reached_after_failure;
+        for (role, n) in silent {
+            st.reason_silent += n;
+            *st.unacc_by_role.entry(role).or_default() += n;
+        }
+        for (role, n) in ttp_head {
+            st.reason_ttp_head += n;
+            *st.unacc_by_role.entry(role).or_default() += n;
+        }
+        for (role, n) in nttp_type {
+            st.reason_nttp_type += n;
+            *st.unacc_by_role.entry(role).or_default() += n;
+        }
+        for (role, n) in reach_roles {
+            *st.unacc_by_role.entry(role).or_default() += n;
         }
     }
 
@@ -196,6 +242,15 @@ impl CensusReport {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
         let _ = writeln!(out, "spec-misses={}", self.spec_misses);
+        let _ = writeln!(
+            out,
+            "sel-gaps=record_gap:{} unrecorded:{} unknown_unit:{} walk_budget:{} edge_budget:{}",
+            self.sel_gaps.record_gap,
+            self.sel_gaps.unrecorded,
+            self.sel_gaps.unknown_unit,
+            self.sel_gaps.walk_budget,
+            self.sel_gaps.edge_budget,
+        );
         for (kind, st) in &self.kinds {
             let _ = write!(
                 out,
@@ -266,6 +321,8 @@ impl CensusReport {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
             } else if let Some(v) = line.strip_prefix("spec-misses=") {
                 rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
+            } else if let Some(rest) = line.strip_prefix("sel-gaps=") {
+                rep.sel_gaps.parse_text(rest)?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -348,6 +405,17 @@ impl CensusReport {
     /// Checks that no unaccounted count rose relative to `baseline`.
     pub(crate) fn check_regressions(&self, baseline: &Self, name: &str) -> Vec<String> {
         let mut errs = Vec::new();
+        for (field, g, b) in [
+            ("sel-gaps:record_gap", self.sel_gaps.record_gap, baseline.sel_gaps.record_gap),
+            ("sel-gaps:unrecorded", self.sel_gaps.unrecorded, baseline.sel_gaps.unrecorded),
+            ("sel-gaps:unknown_unit", self.sel_gaps.unknown_unit, baseline.sel_gaps.unknown_unit),
+            ("sel-gaps:walk_budget", self.sel_gaps.walk_budget, baseline.sel_gaps.walk_budget),
+            ("sel-gaps:edge_budget", self.sel_gaps.edge_budget, baseline.sel_gaps.edge_budget),
+        ] {
+            if g > b {
+                errs.push(format!("{name}: {field} rose from {b} to {g}"));
+            }
+        }
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
             let pairs = [
@@ -796,10 +864,13 @@ census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked
 census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
 census-spec-misses 3
 census-spec-misses 2
+census-sel-gaps record_gap=1 unrecorded=2 unknown_unit=0 walk_budget=0 edge_budget=0
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
         assert_eq!(rep.spec_misses, 5);
+        assert_eq!(rep.sel_gaps.record_gap, 1);
+        assert_eq!(rep.sel_gaps.unrecorded, 2);
         assert_eq!(rep.kinds["alias"].failed, 1);
         assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);

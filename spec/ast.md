@@ -7947,8 +7947,13 @@ Nothing is silently omitted, **except**:
   (§18.17, WP-3932).
 - **Substitution-key completeness gaps (keyed mode).** With
   `-fkiln-written-ref-keys`, typedef/alias dependence on a partial
-  specialization's value (WP-4649) and remaining silent / miss counts tracked
-  in `tests/written_refs_census/` remain open (§18.14.11).
+  specialization's value (WP-4649), the stated limits of the selection
+  ledger (§18.14.13: calls through function pointers or virtual dispatch,
+  cached outcomes outside the audited memo replays, and selections inside
+  units compiled without keys or imported with unmappable footprints,
+  which fail closed via misses), and remaining silent / miss counts
+  tracked in `tests/written_refs_census/` remain open (§18.14.11,
+  §18.14.13).
 - **Accounting-harness scope and limitations (what the test actually
   checks).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
   (1) **File and macro scope (`Scope`):** directory runs
@@ -11341,7 +11346,8 @@ still commit their keys with complete rows.
 
 The substituter keeps a stack of **key scopes** (`Sema::key_scopes`,
 transient, empty at rest and at a snapshot point), one per keyed
-substitution in progress, each with a private row buffer
+substitution in progress, each with a private row buffer and a private
+selection-root buffer (`sel_roots`, §18.14.13)
 (`kiln_sema::written_keys`):
 
 - **Opening** (`key_scope_open(kind, template, args, extra, payload)`), where
@@ -11387,7 +11393,13 @@ substitution in progress, each with a private row buffer
   §18.14.12); failing sites that cannot record their failing name or
   qualifier prefix still poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
-  the outcome is known. The buffer is committed as the key's run, also
+  the outcome is known. Before the buffer is committed or discarded, rule
+  R5 of the selection ledger (§18.14.13) runs: a committed key resolves its
+  accumulated roots (`sel_roots`, rows, pattern region) into `PartialMatch`
+  delegations (or a miss on a ledger gap), whereas a `Record` scope that
+  closes without committing — including a `Deduction` scope that succeeds
+  — transfers its `sel_roots` to the enclosing active `Record` scope, and a
+  `Skip` scope drops its buffer. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
   `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, or `NttpType`
@@ -11525,13 +11537,21 @@ keys keep their order and are found again by identity. Their rows,
 root spans and slots, and account data are compacted. Expanded nodes
 of dropped entries also go. An edge to a removed attempt stays in
 its caller and charges one if it was previously accounted (§18.14.12).
+In the selection ledger (§18.14.13), truncation clamps the `stamp` of
+every later consumption event to the new entry count (preserving log
+monotonicity and elaboration-interval positions) and drops lexical units
+and cached range extractions of declarations created after the mark.
 No key is committed inside a tentative parse that is then rolled back
 past its template (debug-asserted).
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
 span per key and the slots; whole arenas are carried, so a root's nodes
-are there), account and attempt fields, and the expanded nodes
+are there), account and attempt fields, the selection ledger tables
+(consumption log, elaboration intervals, lexical ranges, selection
+records, imported roots, unknown-unit marks, and pattern-region log
+bounds verbatim, since entry and declaration ids are stable across a
+snapshot; `FORMAT_VERSION` 271, WP-4654), and the expanded nodes
 (sorted). The identity index is rebuilt. An invalid restore includes
 key runs that fail to tile the rows in order, a repeated identity, an
 outcome incompatible with its kind (§18.14 and §18.14.12), a row with
@@ -11556,7 +11576,14 @@ with earlier partial match roots is replayed with the NTTP type slots.
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
 `extra`, root slots, account and attempt fields) and their rows, under the
-rules of `specs`, and the counts of the keys it left out. A key is
+rules of `specs`, the counts of the keys it left out, and the selection
+ledger's resolved selection records (`SelRecordRec`) and unit footprints
+(`SelUnitRec`, `IMAGE_VERSION` 179, WP-4654; §18.14.13). Each exported
+declaration or pattern region carries its resolved selection-point
+footprint as a list of declaration references, and each selection record
+carries its `(first(template), canonical_args)` key, candidate partial
+declarations, and `gap` flag; any declaration reference that cannot be
+mapped on import marks that unit unknown (§18.14.13). A key is
 carried with its rows and its root, or not at all: one whose template,
 parameter, arguments, a row's entry, entity, set or using-directive, or
 a root slot the image cannot carry is left out and counted. A root's
@@ -11666,7 +11693,17 @@ memory report's `written_refs.subst` row (count: keyed rows; bytes: keys,
 rows, the identity index, the expanded nodes and the pending overload
 sets) is shown only with keys on, and its bytes are not in the
 `written_refs` row. Every stage that opens a kind's scopes reports that
-row on `<bits/stdc++.h>`.
+row on `<bits/stdc++.h>`. The selection ledger (§18.14.13) adds one
+8-byte consumption-log entry per consumption event, elaboration intervals
+and lexical entry ranges per unit, and one record per selected
+`(template, args)` pair; its memory is reported separately in
+`written_refs.sel` (count: log events; bytes: log, elaboration intervals,
+lexical ranges, selection records, imported footprints, unknown-unit
+marks, region log bounds, and transient range cache) only when keys are
+on, and allocates nothing when keys are off. Each consumption event is
+O(1) (`Vec::push` and, when a recording scope is open, appending to
+`sel_roots`), and closure resolution runs only at key close with
+memoized per-range extraction and per-key walk/edge budgets.
 
 Roots (§18.14.10) are recorded exactly when keys are. On, a root is
 one 8-byte span per key plus 12 bytes per slot; the memory report's
@@ -12053,20 +12090,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__is_member_object_pointer`, `__is_enum`, `__is_union`, `__is_class`,
   `__is_function`, `__is_fundamental`, `__is_compound`, `__is_object`,
   `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
-  `__is_unsigned`. Selecting a variable template partial specialization
-  (whether constrained or SFINAE-selected, including member variable templates)
-  delegates each matched candidate's `PartialMatch` key to the active recording
-  caller key on both fresh selection (`deduce_partial`) and cached reuse
-  (`note_reused_partial_selection`, including cached ambiguity, evaluated
-  constant references, unevaluated expression operands such as `sizeof`,
-  `alignof`, `noexcept`, and `requires`, and type/root-slot operands such as
-  `decltype` and type-trait arguments), charging a miss on the caller if a
-  matched variable partial has no committed `PartialMatch` key (WP-4654).
-  `is_delegation_trivial` treats any region naming a variable-template
-  specialization (via `entity` or `found`) as non-trivial so non-dependent
-  reads inside concepts, aliases, and defaults open and delegate their
-  `PartialMatch` keys. Each constrained partial's `PartialMatch` key in turn
-  delegates to its `Satisfaction` key.
+  `__is_unsigned`. Partial-specialization selections (class and variable
+  templates alike, whether constrained or SFINAE-selected, direct or
+  reached transitively through templates, lambdas, functions, variables,
+  aliases, or cached specializations) are charged to every depending key
+  by the event-based selection ledger (§18.14.13, WP-4654).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
@@ -12079,7 +12107,8 @@ Over-reporting is acceptable; under-reporting is a defect.
     so visited recording sites positively mark entries not-reached on the
     owning recording scope (`subst_not_reached(K)`). When a pack probe in
     `expand_pattern_impl` finds a pack (`found.is_some()`), the active
-    recording scope's rows, events, delegations, pending overload sets, and
+    recording scope's rows, events, delegations, selection roots
+    (`sel_roots`, §18.14.13), pending overload sets, and
     misses are truncated back to their pre-probe state so empty expansions
     keep no probe rows and row sets do not depend on operand order.
   - **Key-scoped misses.** Concrete resolution misses while a recording key
@@ -12102,8 +12131,13 @@ Over-reporting is acceptable; under-reporting is a defect.
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`). A `Constraint` region containing a would-be-dependent
-    entry cannot establish triviality. An unlinked delegation counts as
+    `concept = true`): the region has no entry needing an account (a
+    `Constraint` region containing a would-be-dependent entry is not
+    trivial), no entry in the region names any declaration (template,
+    specialization, or non-template declaration) that can carry a
+    selection footprint, its consumption-log slice is empty, and the
+    pattern has no imported selection roots or unknown-unit mark
+    (§18.14.13). An unlinked delegation counts as
     unaccounted.
     A consumer certifying completeness must follow the delegation records
     recursively, requiring `unaccounted() == Some(0)` on every reached key.
@@ -12355,6 +12389,177 @@ and `delegation=<header>` for a linked edge to or from a committed attempt.
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.
+
+#### 18.14.13 Selection ledger (WP-4654)
+
+A substitution key can depend on a class- or variable-template partial
+specialization selection not only directly through its own dependent
+names, but also non-dependently at definition time, inside lambdas,
+alias templates, default template arguments, non-template variables,
+functions, classes, or through already-cached specializations
+instantiated earlier in the translation unit. Rather than inspecting
+syntax or walking expression and root-slot ASTs, kiln maintains an
+event-based **selection ledger** (`crates/kiln_ast/src/written_refs_sel.rs`,
+design in `docs/design/partial-selection-charging.md`) that records
+semantic consumption and selection events and resolves each key's
+transitive selection dependencies at key close.
+
+**Terms and tables.** Empty and unallocated unless `-fkiln-written-ref-keys`
+is enabled:
+
+- **Selection point.** A `(first(template), canonical_args)` pair for a
+  class- or variable-template specialization whose pattern can be chosen
+  among partial specializations.
+- **Selection record (`SelRecord`).** Stored per selection point in
+  `sel.records`: the ordered list of candidate partial specializations
+  (`first(partial)`) whose match opened a `PartialMatch` key scope
+  (matched or discarded) plus a `gap` flag set when any candidate opened
+  a scope without committing a key, when selection was ambiguous, or when
+  an unrecorded selection could not be reconstructed completely.
+- **Consumption event (`SelEvent`, 8 bytes).** `{ stamp: u32, decl: DeclId }`
+  appended to `sel.log` whenever sema obtains a template specialization
+  or reads a written declaration, where `stamp` is the current
+  `WrittenRefs::entries.len()` (monotone non-decreasing).
+- **Elaboration unit (`SelInterval`).** Half-open `[lo, hi)` slice of
+  `sel.log` recorded in `sel.elab[first(entity)]` for each instantiation
+  frame that elaborates a specialization (class body, variable
+  initializer, function declaration or body, default member initializer,
+  member-template declaration).
+- **Lexical unit (`SelRange`).** Half-open `[lo, hi)` slice of
+  `WrittenRefs::entries` paired with exact log bounds `[log_lo, log_hi)`
+  (or `log_lo == u32::MAX` with upper cap `log_hi` for lookahead claims)
+  recorded in `sel.lexical[decl]` whenever a declaration claims its
+  parse-time written-reference range (`claim`, `claim_range`, or
+  `set_subst_region` with `region_log_hi`).
+- **Root.** Any declaration obtained by a key's own substitution, named
+  by its committed rows (including `entity`, `found`, and `naming_class`),
+  or named in its pattern region (`subst_region`).
+
+**Event sites (E1–E4).**
+
+- **E1 (Specialization waist).** Every lookup into `TemplateTables::specs`
+  passes through `Sema::spec_lookup` (`templ/mod.rs`), which is the single
+  waist for querying or reusing class, variable, and function
+  specializations. When keys are on and a specialization `D` is obtained
+  (cold or warm), `sel_note(D)` appends `{ stamp, decl: D }` to `sel.log`
+  and appends `D` to the active recording key scope's `sel_roots` (if any).
+- **E2 (Non-template consumption).** Reading or resolving a declaration
+  (through lookup, overload/operator/member resolution, constant
+  evaluation, or type construction) records its written declaration in
+  `WrittenRefs` (with `sel_note` where needed) so lexical units and
+  non-template chains (`constexpr` variables, functions, aliases,
+  aggregates) enter the graph.
+- **E3 (Unit brackets).** Pushing and popping an elaboration
+  `InstFrame` records its `[lo, hi)` slice of `sel.log` in
+  `sel.elab[first(entity)]`. Claiming a declaration's parsed references
+  (`WrittenRefs::claim` / `claim_range`) records its `SelRange` in
+  `sel.lexical[decl]`. Recording a pattern region (`set_subst_region`)
+  records `region_log_hi[decl]` so later declarations cannot bleed across
+  a shared entry boundary.
+- **E4 (Partial selection).** `select_class_spec_partial` and
+  `select_var_spec_partial` (`templ/order.rs`, `templ/class.rs`,
+  `templ/var.rs`) report the selection record (`sel_set_record`) for
+  `(first(template), canonical_args)` covering every candidate partial
+  that opened a `PartialMatch` scope, setting `gap = true` if any
+  candidate withheld its key or selection was ambiguous.
+
+**Rules (R1–R6).**
+
+- **R1 (Recording on consumption).** Every E1/E2 consumption appends to
+  `sel.log` (and to the innermost active recording key scope's
+  `sel_roots`, if any) in O(1) time without walking any AST or table.
+- **R2 (Unit expansion).** For a declaration `D`, its direct dependencies
+  are: (a) every event in `sel.elab[first(D)]`; (b) every declaration
+  named (`entity`, `found`, `naming_class`) in `entries[lo..hi]` and
+  every event in the matching `sel.log` slice for every `SelRange` of
+  `sel.lexical[D]` (across `D`'s redeclaration chain, excluding namespace /
+  translation-unit / linkage-spec / export scope containers); (c) if `D`
+  is a specialization of a pattern `P`, `P` itself (so definition-time
+  selections in `P` are reached); and (d) any imported footprint in
+  `sel.imported_roots[D]`.
+- **R3 (Scope roots).** At key close, the key's initial root set is the
+  union of: its `sel_roots` buffer; `entity`, `found`, and `naming_class`
+  of every buffered row; and the entries and capped consumption-log slice
+  of the key's written pattern region (`subst_region`).
+- **R4 (Closure at key close).** `Ast::sel_resolve` runs a BFS/DFS worklist
+  from the key's roots through R2 (memoizing per-`SelRange` extraction in
+  `sel.range_cache`). Whenever a visited declaration `D` is a class or
+  variable template specialization `(T, A)` (or a member of one, walking
+  enclosing specializations), the walk consults `sel.records[(first(T), A)]`:
+  every recorded candidate partial `P` emits a `PartialMatch` delegation
+  `(P, A)` (deduplicated, in discovery order), and `record.gap == true`
+  sets `SelGapReasons::RECORD_GAP` (charging one miss on the key).
+- **R5 (Conservation across unkeyed scopes).** When a `Record` scope
+  closes without committing a key — including a `Deduction` scope that
+  succeeds (`Succeeded`) — its `sel_roots` are transferred to the
+  enclosing active `Record` scope so selections inside successful
+  deductions or withheld child substitutions are not lost. A `Skip` scope
+  discards its `sel_roots`.
+- **R6 (Memoized atoms and semantic caches).** `KeyedAtom` (`atom_cache`)
+  captures the `sel_roots` added while evaluating the atom and replays
+  them into the caller's scope on cache hit. `alias_cache` and
+  `sat_cache` (`written_memos.rs`) store the `[lo, hi)` consumption-log
+  interval of a parse-time evaluation (`Lookup::SelInterval`) and replay
+  its events on cache hit so non-keyed parse-time cache hits preserve
+  the exact same consumption log as a cold evaluation.
+
+**Invariants (I1–I6).**
+
+- **I1 (Single waist).** `TemplateTables::specs` is queried only through
+  `Sema::spec_lookup`; no caller bypasses E1.
+- **I2 (History independence).** Resolving a key's closure produces the
+  same set of `PartialMatch` edges regardless of whether a reached
+  specialization was instantiated cold during the key or warm earlier in
+  the TU.
+- **I3 (Monotone log).** `sel.log` stamps are non-decreasing, preserved
+  across rollback by clamping post-mark stamps.
+- **I4 (Conservation).** No `Record` scope drops roots without either
+  committing a key or transferring them to an enclosing active `Record`
+  scope (R5).
+- **I5 (Fail-closed fallbacks).** Any missing record, unrecorded
+  selection, unknown imported unit, or budget exhaustion sets `gap` and
+  charges a miss on the closing key; it never silently reports
+  `unaccounted = 0`.
+- **I6 (Zero cost when keys off).** When `-fkiln-written-ref-keys` is
+  off, all ledger tables remain empty (`sel_mem() == (0, 0)`), no memory
+  row is reported, and E1/E3/E4 pay only a single boolean check.
+
+**Fallbacks and triviality.**
+
+- **Record gap (`RECORD_GAP`).** A matched or ambiguous candidate partial
+  withheld its `PartialMatch` key -> `record.gap = true` -> charges one
+  miss on every key reaching that selection point.
+- **Unrecorded selection (`UNRECORDED_SELECTION`).** A specialization was
+  selected without keys on (e.g. inside a keys-off PCH prefix) and has no
+  `SelRecord`: if the primary template has partial specializations and
+  matching cannot be proven trivial, charges one miss.
+- **Unknown unit (`UNKNOWN_UNIT`).** A declaration imported from a module
+  image without a footprint or with an unmappable reference is recorded
+  in `sel.unknown_units`; visiting it charges one miss.
+- **Budget (`WALK_BUDGET` / `EDGE_BUDGET`).** Each key's closure walk is
+  bounded by `SEL_WALK_MAX` (8,192 distinct declarations) and
+  `SEL_EDGE_MAX` (2,048 distinct edges). Exceeding either stops the walk
+  and charges one miss.
+- **Triviality.** `WrittenRefs::is_delegation_trivial` returns `true`
+  only when the delegated pattern region has no entry needing an account,
+  no entry naming any declaration that could carry a selection footprint,
+  an empty consumption-log slice, and no imported roots or unknown-unit
+  mark.
+- **Census.** `-fkiln-dump-written-ref-census` emits a `census-sel-gaps`
+  line totaling ledger misses by reason (`record_gap`, `unrecorded`,
+  `unknown_unit`, `walk_budget`, `edge_budget`), tracked in
+  `tests/written_refs_census/*.txt`.
+
+**Stated limits.** Indirect calls whose target is not statically known
+(calls through function pointers or virtual dispatch) do not link the
+callee's unit to the caller; cached semantic outcomes outside the audited
+memo tables (`explicit_memo` disabled when keys are on, `alias_cache`,
+`ctad_alias_cache`, `sat_cache`, `atom_cache`, `subsume_cache`,
+function-spec memo, `layout_cache`, and Oven pure-call `Memo`) would need
+explicit interval replay or delegation if new caches are added; and
+selections performed in a unit compiled without keys or carrying
+unmappable module references fail closed via misses rather than
+re-running selection.
 
 ### 18.15 Token-less selections (WP-3706)
 

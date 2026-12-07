@@ -1659,7 +1659,17 @@ impl WrittenRefs {
         }
         self.dump_unkeyed_census(&mut out);
         let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        self.dump_sel_gap_census(&mut out);
         out
+    }
+
+    fn dump_sel_gap_census(&self, out: &mut String) {
+        let g = self.sel_gap_counts();
+        let _ = writeln!(
+            out,
+            "census-sel-gaps record_gap={} unrecorded={} unknown_unit={} walk_budget={} edge_budget={}",
+            g.record_gap, g.unrecorded_selection, g.unknown_unit, g.walk_budget, g.edge_budget,
+        );
     }
 
     fn dump_unkeyed_census(&self, out: &mut String) {

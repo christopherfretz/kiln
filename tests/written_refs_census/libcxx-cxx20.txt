@@ -1,13 +1,14 @@
 files=1
 spec-misses=1
+sel-gaps=record_gap:4 unrecorded:0 unknown_unit:0 walk_budget:0 edge_budget:0
 kind=alias keys=594 complete=593 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
   unaccounted by role:   operator 1
   unaccounted by reason: silent 1  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 4
   foreign: 0  expanded: 0
-kind=deduce keys=166 complete=158 no-account=0 rows=230 unkeyed=0 failed=124 rejected=42 diverged=0
+kind=deduce keys=170 complete=158 no-account=0 rows=230 unkeyed=0 failed=124 rejected=46 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 8  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 12  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=422 complete=382 no-account=0 rows=187 unkeyed=0 failed=22 rejected=0 diverged=0
