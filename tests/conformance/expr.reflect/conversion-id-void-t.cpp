@@ -5,6 +5,7 @@
 //@ std: c++26
 //@ args: -freflection
 //@ oracle: gcc
+//@ skip(clang): clang does not implement P2996 reflection
 template<class...> using void_t = void;
 struct S { operator void*() const { return nullptr; } };
 template<class T> consteval auto r() { return ^^S::operator void_t<T>*; }
