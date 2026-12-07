@@ -7946,11 +7946,9 @@ Nothing is silently omitted, **except**:
   (`p->~_Rb_tree_node<_Val>()`) currently lacks a lookup-time mark
   (§18.17, WP-3932).
 - **Substitution-key completeness gaps (keyed mode).** With
-  `-fkiln-written-ref-keys`, constrained variable template
-  partial-specialization selection (WP-4654), typedef/alias dependence
-  on a partial specialization's value (WP-4649), and remaining silent /
-  miss counts tracked in `tests/written_refs_census/` remain open
-  (§18.14.11).
+  `-fkiln-written-ref-keys`, typedef/alias dependence on a partial
+  specialization's value (WP-4649) and remaining silent / miss counts tracked
+  in `tests/written_refs_census/` remain open (§18.14.11).
 - **Accounting-harness scope and limitations (what the test actually
   checks).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
   (1) **File and macro scope (`Scope`):** directory runs
@@ -12055,9 +12053,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__is_member_object_pointer`, `__is_enum`, `__is_union`, `__is_class`,
   `__is_function`, `__is_fundamental`, `__is_compound`, `__is_object`,
   `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
-  `__is_unsigned`. WP-4654 tracks the missing account for selecting a
-  constrained variable template partial specialization. A key whose
-  evaluation depends only on that selection can report complete.
+  `__is_unsigned`. Selecting a variable template partial specialization
+  (whether constrained or SFINAE-selected, including member variable templates)
+  delegates each matched candidate's `PartialMatch` key to the active caller
+  key on both fresh selection (`deduce_partial`) and cached reuse
+  (`note_reused_partial_selection`, including cached ambiguity and evaluated
+  constant references), charging a miss on the caller if a matched variable
+  partial has no committed `PartialMatch` key (WP-4654). Each constrained
+  partial's `PartialMatch` key in turn delegates to its `Satisfaction` key.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

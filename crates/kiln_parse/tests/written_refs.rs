@@ -3016,15 +3016,19 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
-                                if name == "LocalDestructible"
-                                    && key.outcome == SubstOutcome::Unsatisfied
-                                {
+                                if name == "LocalDestructible" {
                                     let [edge] = refs.subst_delegations(id) else {
-                                        panic!("failed partial edge")
+                                        panic!("can_end_impl partial edge")
                                     };
                                     let child = refs.subst_delegation_key(*edge).unwrap();
                                     assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
-                                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
+                                    let expected_child = if key.outcome == SubstOutcome::Unsatisfied
+                                    {
+                                        SubstOutcome::Failed
+                                    } else {
+                                        SubstOutcome::Substituted
+                                    };
+                                    assert_eq!(refs.subst_key(child).outcome, expected_child);
                                 } else {
                                     assert!(refs.subst_delegations(id).is_empty(), "{name}");
                                 }
@@ -3084,13 +3088,28 @@ static_assert(__is_same(decltype(f(N::X{})), long));
                     })
                     .expect("f has a Satisfaction key");
                 assert_eq!(key.outcome, outcome);
+                let [edge] = refs.subst_delegations(id) else { panic!("flag partial edge") };
+                let child = refs.subst_delegation_key(*edge).unwrap();
+                assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
                 if outcome == SubstOutcome::Unsatisfied {
                     assert_eq!(refs.subst_misses(id), 1);
                     assert_eq!(key.unaccounted(), Some(1));
-                    let [edge] = refs.subst_delegations(id) else { panic!("flag partial edge") };
-                    let child = refs.subst_delegation_key(*edge).unwrap();
-                    assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
                     assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
+                } else {
+                    assert_eq!(refs.subst_misses(id), 0);
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Substituted);
+                    let [sat_edge] = refs.subst_delegations(child) else {
+                        panic!("flag partial satisfaction edge")
+                    };
+                    let sat_id = refs.subst_delegation_key(*sat_edge).unwrap();
+                    assert_eq!(refs.subst_key(sat_id).kind, SubstKind::Satisfaction);
+                    assert_eq!(refs.subst_key(sat_id).unaccounted(), Some(0));
+                    let [concept_edge] = refs.subst_delegations(sat_id) else {
+                        panic!("HasBar concept edge")
+                    };
+                    let concept_id = refs.subst_delegation_key(*concept_edge).unwrap();
+                    assert_eq!(refs.subst_rows(concept_id).len(), 1);
                 }
             });
         }
@@ -16119,5 +16138,497 @@ DefConvNttp<n1::A> dc;
             }
             assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
+    }
+}
+
+/// WP-4654: constrained and SFINAE variable-template partial specialization
+/// selection delegates each matched candidate's `PartialMatch` key to its
+/// caller key on both cold selection and warm reuse, including subsumption,
+/// type-constraints, alias/member lookups inside constraints, fail-closed
+/// constexpr helpers, and non-dependent specialization reads.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "multi-world matrix for constrained var-template partials"
+)]
+fn wp4654_constrained_var_template_partials_delegate_across_worlds_and_warm_reuse() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = r"
+namespace N {
+struct X { using tag = int; };
+struct Tag {};
+#ifdef HAS_FOO
+void foo(X);
+#endif
+#ifdef HAS_BAR
+void bar(X);
+void bar(Tag);
+#endif
+}
+
+template<class T> concept HasFoo = requires(T t) { foo(t); };
+template<class T> concept HasBar = HasFoo<T> && requires(T t) { bar(t); };
+template<class T> concept JustBar = requires(T t) { bar(t); };
+template<class T> using TagOf = typename T::tag;
+template<class...> using void_t = void;
+template<class T> constexpr bool helper() { return requires(T t) { bar(t); }; }
+
+// 1. Direct constrained partial
+template<class T> constexpr bool impl = false;
+template<class T> requires JustBar<T> constexpr bool impl<T> = true;
+
+// 2. Competing constrained partials with subsumption (P2 subsumes P1)
+template<class T> constexpr int pick = 0;
+template<class T> requires HasFoo<T> constexpr int pick<T> = 1;
+template<class T> requires HasBar<T> constexpr int pick<T> = 2;
+
+// 3. Type-constraint on partial parameter and pointer partial
+template<class T> constexpr bool tc = false;
+template<JustBar T> constexpr bool tc<T> = true;
+template<class T> constexpr bool tcp = false;
+template<JustBar T> constexpr bool tcp<T*> = true;
+
+// 4. Dependent member / alias / ADL inside partial constraint
+template<class T> constexpr bool al = false;
+template<class T> requires requires(T t) { typename TagOf<T>; bar(t); }
+constexpr bool al<T> = true;
+
+// 5. Constexpr helper inside partial constraint (must fail closed on sat key)
+template<class T> constexpr bool hlp = false;
+template<class T> requires (helper<T>()) constexpr bool hlp<T> = true;
+
+// 6. SFINAE variable-template partial specialization
+template<class T, class = void> constexpr bool sfinae_v = false;
+template<class T> constexpr bool sfinae_v<T, void_t<decltype(bar(T{}))>> = true;
+
+#ifdef WARM
+inline constexpr bool w_impl = impl<N::X>;
+inline constexpr int w_pick = pick<N::X>;
+inline constexpr bool w_tc = tc<N::X>;
+inline constexpr bool w_tcp = tcp<N::X*>;
+inline constexpr bool w_al = al<N::X>;
+inline constexpr bool w_hlp = hlp<N::X>;
+inline constexpr bool w_sfinae = sfinae_v<N::X>;
+#endif
+
+template<class T> requires (impl<T>) int f_impl(T);
+long f_impl(...);
+template<class T> requires (pick<T> == 1) int f_pick1(T);
+long f_pick1(...);
+template<class T> requires (pick<T> == 2) int f_pick2(T);
+long f_pick2(...);
+template<class T> requires (tc<T>) int f_tc(T);
+long f_tc(...);
+template<class T> requires (tcp<T>) int f_tcp(T);
+long f_tcp(...);
+template<class T> requires (al<T>) int f_al(T);
+long f_al(...);
+template<class T> requires (hlp<T>) int f_hlp(T);
+long f_hlp(...);
+template<class T> requires (sfinae_v<T>) int f_sfinae(T);
+long f_sfinae(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && impl<N::Tag>) int f_nondep(T);
+long f_nondep(...);
+
+#ifdef HAS_BAR
+static_assert(__is_same(decltype(f_impl(N::X{})), int));
+static_assert(__is_same(decltype(f_tc(N::X{})), int));
+static_assert(__is_same(decltype(f_tcp((N::X*)nullptr)), int));
+static_assert(__is_same(decltype(f_al(N::X{})), int));
+static_assert(__is_same(decltype(f_hlp(N::X{})), int));
+static_assert(__is_same(decltype(f_sfinae(N::X{})), int));
+static_assert(__is_same(decltype(f_nondep(N::X{})), int));
+#else
+static_assert(__is_same(decltype(f_impl(N::X{})), long));
+static_assert(__is_same(decltype(f_tc(N::X{})), long));
+static_assert(__is_same(decltype(f_tcp((N::X*)nullptr)), long));
+static_assert(__is_same(decltype(f_al(N::X{})), long));
+static_assert(__is_same(decltype(f_hlp(N::X{})), long));
+static_assert(__is_same(decltype(f_sfinae(N::X{})), long));
+static_assert(__is_same(decltype(f_nondep(N::X{})), long));
+#endif
+#if defined(HAS_FOO) && defined(HAS_BAR)
+static_assert(__is_same(decltype(f_pick1(N::X{})), long));
+static_assert(__is_same(decltype(f_pick2(N::X{})), int));
+#elif defined(HAS_FOO)
+static_assert(__is_same(decltype(f_pick1(N::X{})), int));
+static_assert(__is_same(decltype(f_pick2(N::X{})), long));
+#else
+static_assert(__is_same(decltype(f_pick1(N::X{})), long));
+static_assert(__is_same(decltype(f_pick2(N::X{})), long));
+#endif
+";
+    // Check verifier parity on the fully active world (both cold and warm).
+    for warm in ["", "#define WARM\n"] {
+        let full = format!("#define HAS_FOO\n#define HAS_BAR\n{warm}{src}");
+        let _ = parse_written_refs_keys_parity("wp4654-var-partials.cpp", &full);
+    }
+
+    for compat in [19, 22] {
+        for (has_foo, has_bar) in [(false, false), (true, false), (true, true)] {
+            for warm in [false, true] {
+                let mut prefix = String::new();
+                if has_foo {
+                    prefix.push_str("#define HAS_FOO\n");
+                }
+                if has_bar {
+                    prefix.push_str("#define HAS_BAR\n");
+                }
+                if warm {
+                    prefix.push_str("#define WARM\n");
+                }
+                let full = format!("{prefix}{src}");
+                with_keys_in_compat(&full, compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let name =
+                        |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                    let find_sat = |fname: &str| {
+                        refs.subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction && name(k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("missing sat key for {fname} (foo={has_foo} bar={has_bar} warm={warm})")
+                            })
+                    };
+                    let bar_outcome =
+                        if has_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+
+                    // Direct constrained partial, type-constraint, pointer partial, alias/member,
+                    // SFINAE partial, and non-dependent specialization read.
+                    for (fname, pname, has_sat_child) in [
+                        ("f_impl", "impl", true),
+                        ("f_tc", "tc", true),
+                        ("f_tcp", "tcp", true),
+                        ("f_al", "al", true),
+                        ("f_sfinae", "sfinae_v", false),
+                        ("f_nondep", "impl", true),
+                    ] {
+                        let (sid, skey) = find_sat(fname);
+                        assert_eq!(skey.unaccounted(), Some(0), "{fname}");
+                        let [edge] = refs.subst_delegations(sid) else {
+                            panic!(
+                                "{fname} expected 1 partial delegation (foo={has_foo} bar={has_bar} warm={warm}), got {:?}",
+                                refs.subst_delegations(sid)
+                            );
+                        };
+                        let pid = refs.subst_delegation_key(*edge).expect("linked partial");
+                        let pkey = refs.subst_key(pid);
+                        assert_eq!(pkey.kind, SubstKind::PartialMatch, "{fname}");
+                        assert_eq!(name(pkey.template), Some(pname), "{fname}");
+                        assert_eq!(pkey.outcome, bar_outcome, "{fname}");
+                        assert_eq!(pkey.unaccounted(), Some(0), "{fname}");
+                        if has_sat_child {
+                            let [sat_edge] = refs.subst_delegations(pid) else {
+                                panic!("{fname} partial expected 1 sat delegation");
+                            };
+                            let psat = refs.subst_delegation_key(*sat_edge).expect("partial sat");
+                            assert_eq!(refs.subst_key(psat).kind, SubstKind::Satisfaction);
+                            assert_eq!(refs.subst_key(psat).unaccounted(), Some(0), "{fname}");
+                        } else {
+                            assert_eq!(refs.subst_rows(pid).len(), 1, "{fname} SFINAE row");
+                        }
+                    }
+
+                    // Fail-closed constexpr helper inside partial constraint:
+                    // f_hlp -> partial:hlp -> sat:hlp (unaccounted == 1).
+                    let (hlp_sat_id, hlp_sat_key) = find_sat("f_hlp");
+                    assert_eq!(hlp_sat_key.unaccounted(), Some(0));
+                    let [hlp_edge] = refs.subst_delegations(hlp_sat_id) else {
+                        panic!("f_hlp expected 1 partial delegation");
+                    };
+                    let hlp_partial = refs.subst_delegation_key(*hlp_edge).unwrap();
+                    let [hlp_sat_edge] = refs.subst_delegations(hlp_partial) else {
+                        panic!("partial:hlp expected 1 sat delegation");
+                    };
+                    let hlp_inner_sat = refs.subst_delegation_key(*hlp_sat_edge).unwrap();
+                    assert_eq!(refs.subst_key(hlp_inner_sat).unaccounted(), Some(1));
+                    assert_eq!(refs.subst_misses(hlp_inner_sat), 1);
+
+                    // Competing constrained partials (P1 HasFoo, P2 HasBar subsuming P1):
+                    // BOTH partials must be delegated in ALL 3 worlds, cold AND warm.
+                    for fname in ["f_pick1", "f_pick2"] {
+                        let (sid, skey) = find_sat(fname);
+                        assert_eq!(skey.unaccounted(), Some(0), "{fname}");
+                        let edges = refs.subst_delegations(sid);
+                        assert_eq!(
+                            edges.len(),
+                            2,
+                            "{fname} must delegate to both competing partials (foo={has_foo} bar={has_bar} warm={warm})"
+                        );
+                        let mut outcomes: Vec<SubstOutcome> = edges
+                            .iter()
+                            .map(|&e| {
+                                let cid =
+                                    refs.subst_delegation_key(e).expect("linked pick partial");
+                                let ck = refs.subst_key(cid);
+                                assert_eq!(ck.kind, SubstKind::PartialMatch);
+                                assert_eq!(name(ck.template), Some("pick"));
+                                assert_eq!(ck.unaccounted(), Some(0));
+                                ck.outcome
+                            })
+                            .collect();
+                        outcomes.sort_by_key(|o| *o as u8);
+                        let mut expected = vec![
+                            if has_foo { SubstOutcome::Substituted } else { SubstOutcome::Failed },
+                            if has_foo && has_bar {
+                                SubstOutcome::Substituted
+                            } else {
+                                SubstOutcome::Failed
+                            },
+                        ];
+                        expected.sort_by_key(|o| *o as u8);
+                        assert_eq!(
+                            outcomes, expected,
+                            "{fname} (foo={has_foo} bar={has_bar} warm={warm})"
+                        );
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-4654: member variable templates with constrained partial specializations
+/// and cached ambiguous variable-template partial selections delegate their
+/// `PartialMatch` keys on both cold and warm evaluations.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "multi-world matrix for member var-template partials and ambiguity"
+)]
+fn wp4654_member_var_template_and_warm_ambiguity_delegate_partials() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = r"
+namespace N {
+struct X {};
+#ifdef PROOF
+void foo(X);
+void bar(X);
+#endif
+}
+template<class T> concept HasFoo = requires(T t) { foo(t); };
+template<class T> concept HasBar = requires(T t) { bar(t); };
+
+template<class U> struct Box {
+    template<class T> static constexpr bool impl = false;
+    template<class T> requires HasBar<T> static constexpr bool impl<T> = true;
+    template<class T> static constexpr bool impl_u = false;
+    template<class T> requires requires(U u, T t) { bar(u); bar(t); }
+    static constexpr bool impl_u<T> = true;
+};
+
+// Independent constraints -> ambiguous when both foo(X) and bar(X) exist.
+template<class T> constexpr bool amb = false;
+template<class T> requires HasFoo<T> constexpr bool amb<T> = true;
+template<class T> requires HasBar<T> constexpr bool amb<T> = true;
+
+#ifdef WARM
+inline constexpr bool w1 = Box<int>::impl<N::X>;
+inline constexpr bool w2 = Box<N::X>::impl_u<N::X>;
+#endif
+
+template<class T> requires (Box<int>::impl<T>) int f_mem(T);
+long f_mem(...);
+template<class T> requires (Box<T>::template impl_u<T>) int f_dep_mem(T);
+long f_dep_mem(...);
+template<class T> concept AmbFirst = requires { amb<T>; };
+template<class T> concept AmbSecond = requires { amb<T>; };
+
+#ifdef PROOF
+static_assert(__is_same(decltype(f_mem(N::X{})), int));
+static_assert(__is_same(decltype(f_dep_mem(N::X{})), int));
+static_assert(!AmbFirst<N::X>);
+static_assert(!AmbSecond<N::X>);
+#else
+static_assert(__is_same(decltype(f_mem(N::X{})), long));
+static_assert(__is_same(decltype(f_dep_mem(N::X{})), long));
+static_assert(AmbFirst<N::X>);
+static_assert(AmbSecond<N::X>);
+#endif
+";
+    let _ =
+        parse_written_refs_keys_parity("wp4654-member-amb.cpp", &format!("#define PROOF\n{src}"));
+
+    for compat in [19, 22] {
+        for proof in [false, true] {
+            for warm in [false, true] {
+                let prefix = format!(
+                    "{}{}",
+                    if proof { "#define PROOF\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{prefix}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let name =
+                        |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                    let find_sat = |fname: &str| {
+                        refs.subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction && name(k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| panic!("missing sat key {fname}"))
+                    };
+                    let expected_partial =
+                        if proof { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+                    for (fname, pname) in [("f_mem", "impl"), ("f_dep_mem", "impl_u")] {
+                        let (sid, skey) = find_sat(fname);
+                        assert_eq!(skey.unaccounted(), Some(0), "{fname}");
+                        let [edge] = refs.subst_delegations(sid) else {
+                            panic!(
+                                "{fname} expected 1 partial delegation (proof={proof} warm={warm})"
+                            );
+                        };
+                        let pid = refs.subst_delegation_key(*edge).expect("linked member partial");
+                        let pkey = refs.subst_key(pid);
+                        assert_eq!(pkey.kind, SubstKind::PartialMatch);
+                        assert_eq!(name(pkey.template), Some(pname));
+                        assert_eq!(pkey.outcome, expected_partial);
+                        assert_eq!(pkey.unaccounted(), Some(0));
+                    }
+                    // Both AmbFirst (cold) and AmbSecond (warm cached INVALID ambiguity)
+                    // must delegate to BOTH competing `amb` partial keys.
+                    for cname in ["AmbFirst", "AmbSecond"] {
+                        let (sid, skey) = find_sat(cname);
+                        assert_eq!(skey.unaccounted(), Some(0), "{cname}");
+                        let edges = refs.subst_delegations(sid);
+                        assert_eq!(
+                            edges.len(),
+                            2,
+                            "{cname} must delegate to both competing amb partials (proof={proof} warm={warm})"
+                        );
+                        for &e in edges {
+                            let pid = refs.subst_delegation_key(e).expect("linked amb partial");
+                            let pk = refs.subst_key(pid);
+                            assert_eq!(pk.kind, SubstKind::PartialMatch);
+                            assert_eq!(name(pk.template), Some("amb"));
+                            assert_eq!(pk.outcome, expected_partial);
+                            assert_eq!(pk.unaccounted(), Some(0));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-4654: variable-template partial selection delegates to `PartialMatch`
+/// across all six caller key kinds (`Satisfaction`, `DefaultArg`, `Alias`,
+/// `PartialMatch`, `Deduction`, and `NttpType`) on both cold and warm runs.
+#[test]
+fn wp4654_var_template_partial_selection_delegates_into_all_caller_key_kinds() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = r"
+namespace N {
+struct X {};
+#ifdef PROOF
+void bar(X);
+#endif
+}
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> constexpr bool impl = false;
+template<class T> requires HasBar<T> constexpr bool impl<T> = true;
+
+template<bool> struct Tag {};
+template<bool> struct En {};
+template<> struct En<true> { using type = int; };
+template<bool> struct EnVoid {};
+template<> struct EnVoid<true> { using type = void; };
+
+#ifdef WARM
+inline constexpr bool warm_impl = impl<N::X>;
+#endif
+
+// 1. Satisfaction
+template<class T> concept SatCaller = impl<T>;
+// 2. DefaultArg
+template<class T, bool B = impl<T>> struct DefCaller { static constexpr bool v = B; };
+// 3. Alias
+template<class T> using AliCaller = Tag<impl<T>>;
+// 4. PartialMatch
+template<class T, class = void> struct PmCaller { static constexpr int v = 0; };
+template<class T> struct PmCaller<T, typename EnVoid<impl<T>>::type> { static constexpr int v = 1; };
+// 5. Deduction (fails in PROOF when !impl<T> is false, fails in !PROOF when impl<T> is false)
+template<class T> auto ded_pos(T) -> typename En<impl<T>>::type;
+long ded_pos(...);
+template<class T> auto ded_neg(T) -> typename En<!impl<T>>::type;
+long ded_neg(...);
+// 6. NttpType
+template<class T, typename En<impl<T>>::type N = 0> struct NttpPos { static constexpr int v = N; };
+template<class T, typename En<!impl<T>>::type N = 0> struct NttpNeg { static constexpr int v = N; };
+
+using UseAli = AliCaller<N::X>;
+#ifdef PROOF
+static_assert(SatCaller<N::X>);
+static_assert(DefCaller<N::X>::v);
+static_assert(PmCaller<N::X>::v == 1);
+static_assert(__is_same(decltype(ded_pos(N::X{})), int));
+static_assert(__is_same(decltype(ded_neg(N::X{})), long));
+static_assert(NttpPos<N::X>::v == 0);
+#else
+static_assert(!SatCaller<N::X>);
+static_assert(!DefCaller<N::X>::v);
+static_assert(PmCaller<N::X>::v == 0);
+static_assert(__is_same(decltype(ded_pos(N::X{})), long));
+static_assert(__is_same(decltype(ded_neg(N::X{})), int));
+static_assert(NttpNeg<N::X>::v == 0);
+#endif
+";
+    for compat in [19, 22] {
+        for proof in [false, true] {
+            for warm in [false, true] {
+                let prefix = format!(
+                    "{}{}",
+                    if proof { "#define PROOF\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{prefix}{src}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let name =
+                        |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                    let expected_partial =
+                        if proof { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+                    let expected_ded = if proof { "ded_neg" } else { "ded_pos" };
+                    let expected_nttp = if proof { "NttpPos" } else { "NttpNeg" };
+
+                    for (kind, caller_name) in [
+                        (SubstKind::Satisfaction, "SatCaller"),
+                        (SubstKind::DefaultArg, "DefCaller"),
+                        (SubstKind::Alias, "AliCaller"),
+                        (SubstKind::PartialMatch, "PmCaller"),
+                        (SubstKind::Deduction, expected_ded),
+                        (SubstKind::NttpType, expected_nttp),
+                    ] {
+                        let (cid, ckey) = refs
+                            .subst_keys()
+                            .find(|(_, k)| k.kind == kind && name(k.template) == Some(caller_name))
+                            .unwrap_or_else(|| {
+                                panic!("missing {kind:?} key for {caller_name} (proof={proof} warm={warm})")
+                            });
+                        assert_eq!(ckey.unaccounted(), Some(0), "{kind:?} {caller_name}");
+                        let edge = refs
+                            .subst_delegations(cid)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::PartialMatch
+                                    && name(d.template) == Some("impl")
+                            })
+                            .unwrap_or_else(|| {
+                                panic!(
+                                    "{kind:?} {caller_name} missing partial:impl delegation (proof={proof} warm={warm}): {:?}",
+                                    refs.subst_delegations(cid)
+                                )
+                            });
+                        let pid = refs.subst_delegation_key(edge).expect("linked partial:impl");
+                        assert_eq!(refs.subst_key(pid).outcome, expected_partial);
+                        assert_eq!(refs.subst_key(pid).unaccounted(), Some(0));
+                    }
+                });
+            }
+        }
     }
 }

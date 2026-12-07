@@ -1109,6 +1109,29 @@ impl Sema<'_, '_> {
         self.record_discarded_attempt(attempt, key, caller, false);
     }
 
+    /// Link a caller key to a matched variable-template partial specialization
+    /// (WP-4654), or charge a miss on the caller when no committed
+    /// `PartialMatch` key is available so the account fails closed.
+    pub(crate) fn record_matched_var_partial(
+        &mut self,
+        partial: DeclId,
+        canonical: kiln_ast::ids::ArgListId,
+        key: Option<SubstKeyId>,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+    ) {
+        let Some(caller) = caller else { return };
+        let template = self.ast.first(partial);
+        let key = key.or_else(|| {
+            self.ast.written_refs.subst_key_of(SubstKind::PartialMatch, template, canonical, 0)
+        });
+        if let Some(key) = key {
+            let k = *self.ast.written_refs.subst_key(key);
+            self.note_partial_attempt_edge(Some(caller), k.template, k.args);
+        } else {
+            self.note_rejected_deduction_miss(Some(caller));
+        }
+    }
+
     /// Replace the caller's miss with an edge to an actual attempt key
     /// (`PartialMatch` or `Deduction`, `Failed` or `Rejected`) and keep
     /// per-occurrence misses for any lookup that key does not cover.
@@ -1214,6 +1237,7 @@ impl Sema<'_, '_> {
                 Unrecorded::ModuleKeysLeftOut { .. } => false,
             })
         });
+        let is_var_template = self.kind_of(info.template) == DeclKind::VarTemplate;
         let selected = self.written_partial_pattern(info.from).map(|p| ast.first(p));
         let canonical = ast.types.canonical_args(info.args);
         let args = ast.types.args(canonical);
@@ -1222,12 +1246,15 @@ impl Sema<'_, '_> {
         for &id in candidates {
             let Some(p) = ast.templates.partial(id) else { continue };
             let owner = self.written_partial_pattern(p.partial).unwrap_or(p.partial);
-            if selected == Some(ast.first(owner)) {
+            let is_selected = selected == Some(ast.first(owner));
+            if is_selected && !is_var_template {
                 continue;
             }
             let partial = ast.first(p.partial);
             let keyed = refs.subst_key_of(SubstKind::PartialMatch, partial, canonical, 0).is_some();
-            let missed = unrecorded || ast.redecls_of(owner).any(|d| refs.has_spec_miss_for(d));
+            let missed = (is_selected && refs.subst_keys_on())
+                || unrecorded
+                || ast.redecls_of(owner).any(|d| refs.has_spec_miss_for(d));
             if !keyed && !missed {
                 continue;
             }

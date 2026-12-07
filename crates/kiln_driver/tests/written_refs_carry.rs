@@ -6596,3 +6596,213 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
         }
     }
 }
+
+/// WP-4654: `Satisfaction` keys delegating to matched constrained variable-
+/// template `PartialMatch` keys round-trip cleanly across both PCH snapshots
+/// and native BMI declaration images, including warm reuse in the consumer TU.
+#[test]
+#[allow(clippy::too_many_lines, reason = "PCH snapshot and BMI image parity test")]
+fn wp4654_var_template_partial_selection_round_trips_pch_and_bmi() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let shared_pch = "\
+namespace N { struct X {}; struct Y {}; void bar(X); }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> constexpr bool impl = false;
+template<class T> requires HasBar<T> constexpr bool impl<T> = true;
+template<class T> requires (impl<T>) int f_pre(T);
+long f_pre(...);
+inline constexpr bool pre_x = impl<N::X>;
+inline constexpr bool pre_ok = __is_same(decltype(f_pre(N::X{})), int);
+inline constexpr bool pre_no = __is_same(decltype(f_pre(N::Y{})), long);
+";
+    let shared_bmi = "\
+namespace N { struct X { using tag = int; }; struct Y {}; }
+template<class...> using void_t = void;
+template<class T, class = void> constexpr bool impl = false;
+template<class T> constexpr bool impl<T, void_t<typename T::tag>> = true;
+inline constexpr bool pre_x = impl<N::X>;
+inline constexpr bool pre_y = impl<N::Y>;
+";
+    let consumer_pch = "\
+static_assert(pre_x && pre_ok && pre_no);
+template<class T> requires (impl<T>) int f_post(T);
+long f_post(...);
+static_assert(__is_same(decltype(f_post(N::X{})), int));
+static_assert(__is_same(decltype(f_post(N::Y{})), long));
+";
+    let consumer_bmi = "\
+static_assert(pre_x && !pre_y);
+template<class T> requires (impl<T>) int f_post(T);
+long f_post(...);
+static_assert(__is_same(decltype(f_post(N::X{})), int));
+static_assert(__is_same(decltype(f_post(N::Y{})), long));
+";
+
+    let check_ast = |ast: &kiln_ast::Ast, fnames: &[&str]| {
+        let refs = &ast.written_refs;
+        let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+        for &fname in fnames {
+            let mut matched = 0;
+            let mut failed = 0;
+            for (sid, skey) in refs.subst_keys().filter(|(_, k)| {
+                k.kind == SubstKind::Satisfaction && name(k.template) == Some(fname)
+            }) {
+                assert_eq!(skey.unaccounted(), Some(0), "{fname}");
+                let [edge] = refs.subst_delegations(sid) else {
+                    panic!("{fname} expected 1 partial delegation");
+                };
+                let pid = refs.subst_delegation_key(*edge).expect("linked partial:impl");
+                assert_eq!(refs.subst_key(pid).kind, SubstKind::PartialMatch);
+                assert_eq!(name(refs.subst_key(pid).template), Some("impl"));
+                match refs.subst_key(pid).outcome {
+                    SubstOutcome::Substituted => matched += 1,
+                    SubstOutcome::Failed => failed += 1,
+                    other => panic!("unexpected outcome {other:?}"),
+                }
+            }
+            assert_eq!((matched, failed), (1, 1), "{fname}");
+        }
+    };
+
+    // 1. PCH snapshot parity + carried delegations
+    let pch_dir = scratch("wp4654-pch");
+    std::fs::write(pch_dir.join("h.h"), shared_pch).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), consumer_pch).unwrap();
+    let made = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+
+    let direct_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-include",
+        pch_dir.join("h.h").to_str().unwrap(),
+        pch_dir.join("main.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, &["f_pre", "f_post"]);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+
+    // 2. Native BMI declaration image parity + carried delegations
+    let bmi_dir = scratch("wp4654-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4654_m.cppm"),
+        format!("export module wp4654_m;\nexport {{\n{shared_bmi}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), format!("import wp4654_m;\n{consumer_bmi}"))
+        .unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4654_m.cppm",
+            "-o",
+            "wp4654_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fmodule-file=wp4654_m=wp4654_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4654_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fmodule-file=wp4654_m=wp4654_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+
+    let bmi_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        &format!("-fmodule-file=wp4654_m={}", bmi_dir.join("wp4654_m.pcm").display()),
+        bmi_dir.join("main_mod.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, &["f_post"]);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+}

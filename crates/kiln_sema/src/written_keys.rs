@@ -1571,6 +1571,13 @@ impl Sema<'_, '_> {
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    if owner.is_some() {
+                        let decl = self.ast.exprs.decl(e);
+                        if self.kind_of(decl) == DeclKind::Var && self.ast.spec_info(decl).is_some()
+                        {
+                            self.note_reused_partial_selection(decl);
+                        }
+                    }
                     if let Some(owner) = satisfaction {
                         self.note_satisfaction_var_template_init(owner, e);
                     }
@@ -7188,6 +7195,31 @@ mod tests {
                 Some(k1)
             );
             assert!(s.ast.written_refs.subst_diverged(k1), "1 -> 2 miss must mark diverged");
+        });
+    }
+
+    /// WP-4654: when a matched variable-template partial has no committed
+    /// `PartialMatch` key, `record_matched_var_partial` charges a miss on the
+    /// active caller key scope so the caller fails closed.
+    #[test]
+    fn record_matched_var_partial_charges_caller_miss_when_partial_key_missing() {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let args = s.ast.types.arg_list(&[]);
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 0, part: RegionPart::Constraint, index: 0 }],
+            );
+            let caller_id = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
+            let mark = s.key_scope_mark_for(caller_id);
+
+            // Missing PartialMatch key -> charges 1 miss on the caller.
+            s.record_matched_var_partial(t, args, None, Some(mark));
+            let k = s.key_scope_close(caller_id, true).expect("caller key commits");
+            assert_eq!(s.ast.written_refs.subst_misses(k), 1);
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+            assert!(s.ast.written_refs.subst_delegations(k).is_empty());
         });
     }
 }
