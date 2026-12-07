@@ -6092,11 +6092,16 @@ static_assert(Hole<n1::A>);
     }
 }
 
-/// WP-4720: real libstdc++ `<utility>` `std::pair` constructors produce zero
-/// `SpecUnkeyedKind::NttpType` marks across both compat 19 and 22.
+/// WP-4720: libstdc++ `<utility>` `std::pair` constructors and `std::enable_if`
+/// NTTP gates produce zero `SpecUnkeyedKind::NttpType` marks across C++11/14/17/20
+/// and compat 19/22. In libstdc++ 14, `std::pair`'s C++11/14/17 `enable_if<...,
+/// bool>::type` constraints live on member constructor templates (covered by
+/// specialization rekeying on success and `SubstKind::Deduction` keys on SFINAE
+/// failure), while `PairGate` exercises a class-template `std::enable_if` NTTP
+/// gate that commits `SubstKind::NttpType` keys on head.
 #[test]
 fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
-    use kiln_ast::written_refs::SpecUnkeyedKind;
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
 
     let dir = scratch("wp4720-libstdcxx-pair");
     let path = dir.join("pair_probe.cpp");
@@ -6109,22 +6114,29 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
          int libstdcxx_14_present = 1;\n\
          struct NoDef { int v; constexpr NoDef(int x) : v(x) {} };\n\
          struct ExpDef { explicit constexpr ExpDef() = default; };\n\
+         template <class T,\n\
+                   typename std::enable_if<\n\
+                       std::is_constructible<std::pair<T, int>, int, int>::value,\n\
+                       bool>::type = true>\n\
+         struct PairGate { static constexpr int ok = 1; };\n\
          void use_pairs() {\n\
              std::pair<int, int> p0;\n\
              std::pair<int, int> p1(1, 2);\n\
              std::pair<int, double> p2(p1);\n\
              std::pair<int, NoDef> p3(1, NoDef(3));\n\
              std::pair<int, ExpDef> p4;\n\
-             (void)p0; (void)p2; (void)p3; (void)p4;\n\
+             PairGate<int> g1;\n\
+             PairGate<NoDef> g2;\n\
+             (void)p0; (void)p2; (void)p3; (void)p4; (void)g1; (void)g2;\n\
          }\n\
-         static_assert(std::is_default_constructible_v<std::pair<int, int>>);\n\
-         static_assert(!std::is_default_constructible_v<std::pair<int, NoDef>>);\n\
-         static_assert(std::is_constructible_v<std::pair<int, NoDef>, int, int>);\n\
+         static_assert(std::is_default_constructible<std::pair<int, int>>::value, \"\");\n\
+         static_assert(!std::is_default_constructible<std::pair<int, NoDef>>::value, \"\");\n\
+         static_assert(std::is_constructible<std::pair<int, NoDef>, int, int>::value, \"\");\n\
          #endif\n#endif\n",
     )
     .unwrap();
 
-    for std_flag in ["-std=c++17", "-std=c++20"] {
+    for std_flag in ["-std=c++11", "-std=c++14", "-std=c++17", "-std=c++20"] {
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
             let args = [
                 std_flag,
@@ -6150,6 +6162,33 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
                     unkeyed_nttp, 0,
                     "{std_flag} {compat}: expected 0 unkeyed nttp-type rows on libstdc++ std::pair"
                 );
+                let gate_keys = ast
+                    .written_refs
+                    .subst_keys()
+                    .filter(|(_, k)| {
+                        k.kind == SubstKind::NttpType && name(k.template) == Some("PairGate")
+                    })
+                    .count();
+                assert_eq!(
+                    gate_keys, 2,
+                    "{std_flag} {compat}: expected 2 NttpType keys for PairGate<int/NoDef>"
+                );
+                if std_flag != "-std=c++20" {
+                    let pair_deduce = ast
+                        .written_refs
+                        .subst_keys()
+                        .filter(|(_, k)| {
+                            k.kind == SubstKind::Deduction
+                                && ast.decls.get(k.template).name().kind()
+                                    == kiln_ast::names::DeclNameKind::Constructor
+                                && ast.semantic_parent(k.template).and_then(name) == Some("pair")
+                        })
+                        .count();
+                    assert!(
+                        pair_deduce > 0,
+                        "{std_flag} {compat}: expected failed std::pair constructor Deduction keys"
+                    );
+                }
             })
             .unwrap();
             assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);

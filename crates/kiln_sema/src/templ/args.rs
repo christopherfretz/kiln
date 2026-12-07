@@ -1431,38 +1431,43 @@ impl Sema<'_, '_> {
         let mut prior_list = ArgListId::EMPTY;
         if substituted {
             prior_list = self.ast.types.arg_list(prior);
-            let param_source =
-                kiln_ast::written_refs::WrittenRefs::subst_written_decl(&self.ast, p);
-            let owns_key = depth == 0
-                && (matches!(
-                    self.kind_of(tmpl),
-                    DeclKind::ClassTemplate
-                        | DeclKind::VarTemplate
-                        | DeclKind::TypeAliasTemplate
-                        | DeclKind::Concept
-                ) || (self.kind_of(tmpl) == DeclKind::FunctionTemplate
-                    && !self.in_own_function_deduction(tmpl)));
-            let delegation = self.nttp_type_delegation(tmpl, param_source, prior_list, owns_key);
-            parent_owner = delegation.and_then(|_| self.written_key_owner_for_nttp(p));
-            nttp_deleg = delegation;
-            let parent = delegation.and_then(|d| {
-                if self.default_arg_prior_is_dependent(d.args) {
-                    self.written_key_scope_for_nttp(p)
-                } else {
-                    if let Some(scope) = self.written_key_scope_for_nttp(p) {
-                        self.key_scope_delegate_to(scope, d.kind, d.template, d.args, d.extra);
+            let mut param_source = p;
+            let mut parent = None;
+            if self.ast.written_refs.subst_keys_on() {
+                param_source =
+                    kiln_ast::written_refs::WrittenRefs::subst_written_decl(&self.ast, p);
+                let owns_key = depth == 0
+                    && (matches!(
+                        self.kind_of(tmpl),
+                        DeclKind::ClassTemplate
+                            | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
+                            | DeclKind::Concept
+                    ) || (self.kind_of(tmpl) == DeclKind::FunctionTemplate
+                        && !self.in_own_function_deduction(tmpl)));
+                let delegation =
+                    self.nttp_type_delegation(tmpl, param_source, prior_list, owns_key);
+                parent_owner = delegation.and_then(|_| self.written_key_owner_for_nttp(p));
+                nttp_deleg = delegation;
+                parent = delegation.and_then(|d| {
+                    if self.default_arg_prior_is_dependent(d.args) {
+                        self.written_key_scope_for_nttp(p)
+                    } else {
+                        if let Some(scope) = self.written_key_scope_for_nttp(p) {
+                            self.key_scope_delegate_to(scope, d.kind, d.template, d.args, d.extra);
+                        }
+                        None
                     }
-                    None
+                });
+                if owns_key {
+                    expected_key = delegation;
                 }
-            });
-            if owns_key {
-                expected_key = delegation;
             }
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
                 return Err(());
             }
-            if let Some(d) = delegation {
+            if let Some(d) = nttp_deleg {
                 let refs = &self.ast.written_refs;
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
                 if committed || !refs.is_delegation_trivial(&self.ast, d) {

@@ -1,5 +1,8 @@
-// [temp.param]/6, [temp.arg.nontype]/1, WP-4720: minimal header-free
-// std::pair-style SFINAE-constrained constructors using enable_if<..., bool>::type.
+// [temp.param]/6, [temp.arg.nontype]/1, WP-4720: header-free enable_if<...,
+// bool>::type NTTP constraints on both member constructor templates (transparent
+// inside Deduction: rekeyed to the specialization on success, Deduction key on
+// SFINAE failure) and class-template gates (committing Substituted and Failed
+// NttpType keys, retiring unkeyed.nttp-type marks).
 //@ expect: compile-ok
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -36,6 +39,26 @@ struct PairLike {
     constexpr PairLike(U1 a, U2 b) : first(a), second(b) {}
 };
 
+template <
+    class T1,
+    class T2,
+    typename EnableIf<__is_constructible(T1) && __is_constructible(T2), bool>::type = true>
+struct PairGate {
+    static constexpr int ok = 1;
+};
+
+template <class...>
+using VoidT = void;
+
+template <class T1, class T2, class = void>
+struct HasPairGate {
+    static constexpr bool value = false;
+};
+template <class T1, class T2>
+struct HasPairGate<T1, T2, VoidT<PairGate<T1, T2>>> {
+    static constexpr bool value = true;
+};
+
 struct NoDef {
     int v;
     constexpr NoDef(int x) : v(x) {}
@@ -47,4 +70,7 @@ constexpr PairLike<int, NoDef> p2(1, NoDef(3));
 
 static_assert(__is_constructible(PairLike<int, int>));
 static_assert(!__is_constructible(PairLike<int, NoDef>));
+static_assert(HasPairGate<int, int>::value);
+static_assert(!HasPairGate<int, NoDef>::value);
+static_assert(PairGate<int, int>::ok == 1);
 static_assert(p0.first == 0 && p1.second == 2 && p2.second.v == 3);

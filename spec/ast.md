@@ -10647,8 +10647,9 @@ differential verifier checks completed answers for keys and atomic roots.
 For `NttpType` (WP-4720), every completed substitution of a non-trivial
 dependent non-type template parameter type at `PriorArgSubstitution`
 (`nttp_arg_param_type`, `templ/args.rs`) for a depth-0 class, variable,
-alias, concept, or explicitly-specialized function template (outside its
-own `Deduction` scope) commits an `NttpType` key with identity
+alias, concept, or function template outside its own `Deduction` scope
+(including calls with explicitly specified template arguments, not only
+`template<>` explicit specializations) commits an `NttpType` key with identity
 `(template, canonical prior args, written parameter)` and a single `Type`
 root slot holding the substituted type. Holes in `args` are permitted for
 partial concept-id mappings (`sat_concept_id_partial`). Enclosing key
@@ -10664,10 +10665,11 @@ deduced/defaulted NTTP-type substitutions transparent to its enclosing
 success, or under the failed `Deduction` key on SFINAE failure). Member
 template `NonTypeTemplateParm` declarations preserve `instantiated_from`
 links to their written pattern parameter so member-template `NttpType`
-keys locate their written region. Argument-conversion lookups and
-dependent-value evaluations inside an NTTP type are accounted under
-`accounts_for_dependent_values` (fail-closed on dependent constexpr
-bodies and value-dependent bindings).
+keys locate their written region. Dependent-value evaluations inside an
+NTTP type are accounted under `accounts_for_dependent_values` (fail-closed
+on dependent constexpr bodies and value-dependent bindings); argument-conversion
+lookups for the NTTP argument run after the `NttpType` key closes and are
+charged to the enclosing key or specialization.
 
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
@@ -10911,7 +10913,7 @@ Where each kind's scope opens and closes:
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 | `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
-| `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or explicitly-specialized function template | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
+| `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or function template outside its own `Deduction` scope (including calls with explicitly specified template arguments) | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
 
 #### 18.14.4 Row order
 
