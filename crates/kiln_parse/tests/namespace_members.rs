@@ -810,3 +810,970 @@ static_assert(legacy::var<int> == 6);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn parse_with_opts(src: &str, clang_compat: u32) -> (SourceManager, Ast) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("main.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let tu = {
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            decl_extents: true,
+            written_refs: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "unexpected parse/sema errors (compat {clang_compat}):\n{src}"
+        );
+        tu
+    };
+    (sm, tu.ast)
+}
+
+fn parse_header_and_main(
+    header_name: &str,
+    header_src: &str,
+    main_src: &str,
+    clang_compat: u32,
+) -> (SourceManager, Ast) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir()
+        .join(format!("kiln-wp4738-hdr-{}-{clang_compat}-{seq}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(header_name), header_src).unwrap();
+    let main_path = dir.join("main.cpp");
+    std::fs::write(&main_path, main_src).unwrap();
+
+    let sm = SourceManager::new();
+    let file = sm.load_file(&main_path).expect("load main.cpp");
+    let interner = Arc::new(Interner::new());
+    let tu = {
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            decl_extents: true,
+            written_refs: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut ppo = kiln_pp::PpOptions::new(opts.std);
+        ppo.parser_pragmas = true;
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+        let mut fs = kiln_pp::RealFs::new();
+        let dirs =
+            vec![kiln_pp::SearchDirSpec::new(dir.display().to_string(), kiln_pp::DirGroup::Quoted)];
+        let list = kiln_pp::SearchList::build(&dirs, true, &mut fs);
+        pp.set_include_resolver(Box::new(kiln_pp::HeaderSearch::new(fs, list)));
+        pp.enter_main_file(file);
+        let target = Target::for_arch(Arch::X86_64);
+        let (tu, _) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            target,
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "unexpected errors (compat {clang_compat})");
+        tu
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    (sm, tu.ast)
+}
+
+fn spec_target_declared_on_line(
+    ast: &Ast,
+    sm: &SourceManager,
+    file_suffix: &str,
+    line: u32,
+    name: &str,
+) -> DeclId {
+    let matches: Vec<DeclId> = ast
+        .written_refs
+        .iter()
+        .filter(|(_, r)| r.role == kiln_ast::written_refs::RefRole::SpecTarget)
+        .filter(|(_, r)| {
+            sm.line_col(r.range.lo)
+                .is_some_and(|lc| sm.file_name(lc.file).ends_with(file_suffix) && lc.line == line)
+                && sm.span_text(r.range) == Some(name)
+        })
+        .map(|(id, _)| {
+            ast.written_refs
+                .declared(id)
+                .unwrap_or_else(|| panic!("missing declared on {file_suffix}:{line} '{name}'"))
+        })
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected exactly one spec-target '{name}' on {file_suffix}:{line}, got {matches:?}"
+    );
+    matches[0]
+}
+
+/// Primary repro (WP-4738, [temp.explicit]/2, [namespace.def], spec/ast.md §4.1):
+/// an explicit instantiation definition in `main.cpp` following an `extern template`
+/// in `h.h` records `main.cpp`'s `namespace cl` opening in both `lexical_ctx` and
+/// `written_ns`, while `h.h`'s `extern template` keeps `h.h`'s `namespace cl` opening.
+#[test]
+fn explicit_inst_primary_repro_header_and_main() {
+    const H_H: &str = "\
+namespace legacy {
+  namespace cl {
+    int before() { return 0; }
+    template<class T> struct Box { T value; };
+    extern template class Box<int>;
+    int after() { return 0; }
+    int sibling() { return 0; }
+  }
+  int unrelated() { return 0; }
+}
+";
+    const MAIN_CPP: &str = "\
+#include \"h.h\"
+namespace legacy { namespace cl { template class Box<int>; } }
+int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value; }
+";
+    for compat in [19, 22] {
+        let (sm, ast) = parse_header_and_main("h.h", H_H, MAIN_CPP, compat);
+        let cls = find_namespaces(&ast, "cl");
+        assert_eq!(cls.len(), 2, "compat {compat}: two cl openings");
+        let (cl_h, cl_main) = (cls[0], cls[1]);
+        assert!(
+            sm.file_name(sm.line_col(ast.decls.get(cl_h).loc()).unwrap().file).ends_with("h.h")
+        );
+        assert!(
+            sm.file_name(sm.line_col(ast.decls.get(cl_main).loc()).unwrap().file)
+                .ends_with("main.cpp")
+        );
+
+        let ext_decl = spec_target_declared_on_line(&ast, &sm, "h.h", 5, "Box");
+        let def_decl = spec_target_declared_on_line(&ast, &sm, "main.cpp", 2, "Box");
+        assert_ne!(ext_decl, def_decl, "compat {compat}: distinct DeclIds for extern vs def");
+        assert_eq!(ast.first(def_decl), ext_decl);
+        assert_eq!(ast.prev(def_decl), Some(ext_decl));
+        assert_eq!(ast.definition(def_decl), Some(ext_decl));
+
+        // `extern template` keeps `h.h`'s opening (unclobbered by `main.cpp`).
+        assert_eq!(ast.decls.lexical_ctx(ext_decl), Some(cl_h), "compat {compat}");
+        assert_eq!(ast.decls.written_ns(ext_decl), Some(cl_h), "compat {compat}");
+        // Explicit instantiation definition owns `main.cpp`'s opening.
+        assert_eq!(ast.decls.lexical_ctx(def_decl), Some(cl_main), "compat {compat}");
+        assert_eq!(ast.decls.written_ns(def_decl), Some(cl_main), "compat {compat}");
+
+        assert_all_members_have_lexical_ctx(&ast, cl_h);
+        assert_all_members_have_lexical_ctx(&ast, cl_main);
+        assert_eq!(member_summary(&ast, cl_main), vec![(DeclKind::CXXRecord, "Box".into())]);
+        assert!(
+            sm.file_name(sm.line_col(ast.decl_extent(ext_decl).unwrap().full.lo).unwrap().file)
+                .ends_with("h.h")
+        );
+        assert!(
+            sm.file_name(sm.line_col(ast.decl_extent(def_decl).unwrap().full.lo).unwrap().file)
+                .ends_with("main.cpp")
+        );
+    }
+}
+
+/// Comprehensive audit of every explicit-instantiation form ([temp.explicit],
+/// [namespace.def], WP-4738): class templates (`class` / `struct`), function
+/// templates (explicit & deduced args), member functions, constructors, static
+/// data members, member classes, and variable templates — covering `extern
+/// template` plus definition, standalone definitions, standalone/repeated
+/// `extern template`, same-file reopened namespaces, and qualified out-of-line
+/// directives at TU scope.
+#[test]
+fn explicit_inst_all_forms_reopened_namespace() {
+    const SRC: &str = "\
+namespace legacy {
+  namespace cl {
+    template<class T> struct Box {
+      T value;
+      Box() : value(0) {}
+      explicit Box(T v) : value(v) {}
+      T get() { return value; }
+      static T s;
+      struct Inner { T x; };
+    };
+    template<class T> T Box<T>::s = 1;
+    template<class T> T fn(T x) { return x; }
+    template<class T> T var = 7;
+    template<class T> constexpr T cvar = 42;
+
+    extern template class Box<int>;
+    extern template class Box<char>;
+    extern template int fn<int>(int);
+    extern template long Box<long>::get();
+    extern template Box<long>::Box(long);
+    extern template long Box<long>::s;
+    extern template struct Box<short>::Inner;
+    extern template int var<int>;
+  }
+}
+namespace legacy {
+  namespace cl {
+    template class Box<int>;
+    extern template class Box<char>;
+    template struct Box<double>;
+    template int fn<int>(int);
+    template double fn<double>(double);
+    template short fn(short);
+    extern template float fn<float>(float);
+    template long Box<long>::get();
+    template Box<long>::Box(long);
+    template float Box<float>::get();
+    template long Box<long>::s;
+    template float Box<float>::s;
+    template struct Box<short>::Inner;
+    template struct Box<float>::Inner;
+    template int var<int>;
+    template double var<double>;
+    template const int cvar<int>;
+  }
+}
+static_assert(legacy::cl::cvar<int> == 42);
+template class legacy::cl::Box<unsigned>;
+template unsigned legacy::cl::fn<unsigned>(unsigned);
+template unsigned legacy::cl::var<unsigned>;
+";
+    for compat in [19, 22] {
+        let (sm, ast) = parse_with_opts(SRC, compat);
+        let cls = find_namespaces(&ast, "cl");
+        assert_eq!(cls.len(), 2);
+        let (n1, n2) = (cls[0], cls[1]);
+
+        let check_pair = |l1: u32, l2: u32, name: &str| {
+            let d1 = spec_target_declared_on_line(&ast, &sm, "main.cpp", l1, name);
+            let d2 = spec_target_declared_on_line(&ast, &sm, "main.cpp", l2, name);
+            assert_ne!(d1, d2, "compat {compat}: {name} L{l1} vs L{l2} must be distinct");
+            assert_eq!(ast.first(d1), ast.first(d2), "compat {compat}: {name} same canonical");
+            assert_eq!(ast.decls.lexical_ctx(d1), Some(n1), "compat {compat}: {name} L{l1} lex");
+            assert_eq!(ast.decls.written_ns(d1), Some(n1), "compat {compat}: {name} L{l1} wns");
+            assert_eq!(ast.decls.lexical_ctx(d2), Some(n2), "compat {compat}: {name} L{l2} lex");
+            assert_eq!(ast.decls.written_ns(d2), Some(n2), "compat {compat}: {name} L{l2} wns");
+        };
+        let check_single = |line: u32, name: &str, lex: DeclId, wns: DeclId| {
+            let d = spec_target_declared_on_line(&ast, &sm, "main.cpp", line, name);
+            assert_eq!(ast.decls.lexical_ctx(d), Some(lex), "compat {compat}: {name} L{line} lex");
+            assert_eq!(ast.decls.written_ns(d), Some(wns), "compat {compat}: {name} L{line} wns");
+        };
+
+        // extern template in N1 + definition (or repeated extern) in N2
+        check_pair(16, 28, "Box"); // Box<int>: extern + def
+        check_pair(17, 29, "Box"); // Box<char>: extern + repeated extern
+        check_pair(18, 31, "fn"); // fn<int>: extern + def
+        check_pair(19, 35, "get"); // Box<long>::get(): extern + def
+        check_pair(20, 36, "Box"); // Box<long>::Box(long): extern + def
+        check_pair(21, 38, "s"); // Box<long>::s: extern + def
+        check_pair(22, 40, "Inner"); // Box<short>::Inner: extern + def
+        check_pair(23, 42, "var"); // var<int>: extern + def
+
+        // Standalone definitions & standalone extern template in N2
+        check_single(30, "Box", n2, n2); // template struct Box<double>;
+        check_single(32, "fn", n2, n2); // template double fn<double>(double);
+        check_single(33, "fn", n2, n2); // template short fn(short);
+        check_single(34, "fn", n2, n2); // extern template float fn<float>(float);
+        check_single(37, "get", n2, n2); // template float Box<float>::get();
+        check_single(39, "s", n2, n2); // template float Box<float>::s;
+        check_single(41, "Inner", n2, n2); // template struct Box<float>::Inner;
+        check_single(43, "var", n2, n2); // template double var<double>;
+        check_single(44, "cvar", n2, n2); // template const int cvar<int>;
+
+        // Qualified out-of-line explicit instantiations at TU scope:
+        // lexical_ctx is TU, written_ns is the latest opening of `cl` (n2).
+        check_single(48, "Box", ast.tu, n2);
+        check_single(49, "fn", ast.tu, n2);
+        check_single(50, "var", ast.tu, n2);
+
+        assert_all_members_have_lexical_ctx(&ast, n1);
+        assert_all_members_have_lexical_ctx(&ast, n2);
+    }
+}
+
+/// Comprehensive audit of every explicit-specialization form ([temp.expl.spec],
+/// [namespace.def], WP-4738): class, function, member function, static data
+/// member, and variable templates — both forward-declared + defined across
+/// reopened namespaces and out-of-line qualified at TU scope.
+#[test]
+fn explicit_spec_all_forms_written_ns_and_lexical_ctx() {
+    const SRC: &str = "\
+namespace legacy {
+  namespace cl {
+    template<class T> struct Box {
+      T get();
+      static T s;
+    };
+    template<class T> T fn(T x);
+    template<class T> extern T var;
+
+    template<> struct Box<int>;
+    template<> int fn<int>(int);
+    template<> extern int var<int>;
+  }
+}
+namespace legacy {
+  namespace cl {
+    template<> struct Box<int> { int v; };
+    template<> int fn<int>(int x) { return x + 1; }
+    template<> int var<int> = 11;
+    template<> long Box<long>::get() { return 22; }
+    template<> long Box<long>::s = 33;
+  }
+}
+template<> struct legacy::cl::Box<short> { short v; };
+template<> short legacy::cl::fn<short>(short x) { return x; }
+template<> short legacy::cl::var<short> = 44;
+template<> double legacy::cl::Box<double>::get() { return 55.0; }
+template<> double legacy::cl::Box<double>::s = 66.0;
+";
+    let (sm, ast) = parse_with_opts(SRC, 22);
+    let cls = find_namespaces(&ast, "cl");
+    assert_eq!(cls.len(), 2);
+    let (n1, n2) = (cls[0], cls[1]);
+
+    let check = |line: u32, name: &str, lex: DeclId, wns: DeclId| {
+        let d = spec_target_declared_on_line(&ast, &sm, "main.cpp", line, name);
+        assert_eq!(ast.decls.lexical_ctx(d), Some(lex), "{name} L{line} lexical_ctx");
+        assert_eq!(ast.decls.written_ns(d), Some(wns), "{name} L{line} written_ns");
+    };
+    let find_redecl_on_line = |line: u32, name: &str| -> DeclId {
+        (1..=ast.decls.len() as u32)
+            .map(DeclId::new)
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+                    && sm.line_col(n.loc()).is_some_and(|lc| lc.line == line)
+            })
+            .unwrap_or_else(|| panic!("missing decl '{name}' on line {line}"))
+    };
+
+    // Forward declarations in N1
+    check(10, "Box", n1, n1);
+    check(11, "fn", n1, n1);
+    check(12, "var", n1, n1);
+
+    // Definitions in reopened N2
+    check(17, "Box", n2, n2);
+    check(18, "fn", n2, n2);
+    check(19, "var", n2, n2);
+    let m_get_n2 = find_redecl_on_line(20, "get");
+    assert_eq!(ast.decls.lexical_ctx(m_get_n2), Some(n2));
+    assert_eq!(ast.decls.written_ns(m_get_n2), Some(n2));
+    let m_s_n2 = find_redecl_on_line(21, "s");
+    assert_eq!(ast.decls.lexical_ctx(m_s_n2), Some(n2));
+    assert_eq!(ast.decls.written_ns(m_s_n2), Some(n2));
+
+    // Out-of-line qualified specializations at TU scope
+    check(24, "Box", ast.tu, n2);
+    check(25, "fn", ast.tu, n2);
+    check(26, "var", ast.tu, n2);
+    let m_get_tu = find_redecl_on_line(27, "get");
+    assert_eq!(ast.decls.lexical_ctx(m_get_tu), Some(ast.tu));
+    let m_s_tu = find_redecl_on_line(28, "s");
+    assert_eq!(ast.decls.lexical_ctx(m_s_tu), Some(ast.tu));
+
+    assert_all_members_have_lexical_ctx(&ast, n1);
+    assert_all_members_have_lexical_ctx(&ast, n2);
+}
+
+/// Inline namespaces ([namespace.def], [temp.explicit]/2, [temp.expl.spec]):
+/// reopened inline namespace openings (header + main and same-file) as well as
+/// an explicit instantiation written directly in the enclosing non-inline
+/// namespace of an inline namespace.
+#[test]
+fn explicit_inst_and_spec_inline_namespaces() {
+    const H_H: &str = "\
+namespace legacy {
+  inline namespace v1 {
+    template<class T> struct Box {
+      T value;
+      T get() { return value; }
+      static T s;
+    };
+    template<class T> T Box<T>::s = 1;
+    template<class T> T fn(T x) { return x; }
+    template<class T> T var = 2;
+
+    extern template class Box<int>;
+    extern template int fn<int>(int);
+    extern template long Box<long>::get();
+    extern template long Box<long>::s;
+    extern template int var<int>;
+    template<> struct Box<short>;
+  }
+}
+";
+    const MAIN_CPP: &str = "\
+#include \"h_inline.h\"
+namespace legacy {
+  inline namespace v1 {
+    template class Box<int>;
+    template int fn<int>(int);
+    template long Box<long>::get();
+    template long Box<long>::s;
+    template int var<int>;
+    template<> struct Box<short> { short v; };
+  }
+}
+namespace legacy {
+  template class Box<double>;
+}
+";
+    let (sm, ast) = parse_header_and_main("h_inline.h", H_H, MAIN_CPP, 22);
+    let v1s = find_namespaces(&ast, "v1");
+    assert_eq!(v1s.len(), 2);
+    let (v1_h, v1_main) = (v1s[0], v1s[1]);
+    let legs = find_namespaces(&ast, "legacy");
+    assert_eq!(legs.len(), 3);
+    let leg_outer = legs[2];
+
+    for (h_line, m_line, name) in [
+        (12, 4, "Box"),
+        (13, 5, "fn"),
+        (14, 6, "get"),
+        (15, 7, "s"),
+        (16, 8, "var"),
+        (17, 9, "Box"),
+    ] {
+        let d_h = spec_target_declared_on_line(&ast, &sm, "h_inline.h", h_line, name);
+        let d_m = spec_target_declared_on_line(&ast, &sm, "main.cpp", m_line, name);
+        assert_ne!(d_h, d_m, "{name}");
+        assert_eq!(ast.decls.lexical_ctx(d_h), Some(v1_h), "{name} header lex");
+        assert_eq!(ast.decls.written_ns(d_h), Some(v1_h), "{name} header wns");
+        assert_eq!(ast.decls.lexical_ctx(d_m), Some(v1_main), "{name} main lex");
+        assert_eq!(ast.decls.written_ns(d_m), Some(v1_main), "{name} main wns");
+    }
+
+    // Explicit instantiation in enclosing `namespace legacy` of template in `inline namespace v1`.
+    let d_outer = spec_target_declared_on_line(&ast, &sm, "main.cpp", 13, "Box");
+    assert_eq!(ast.decls.lexical_ctx(d_outer), Some(leg_outer));
+    assert_eq!(ast.decls.written_ns(d_outer), Some(leg_outer));
+
+    assert_all_members_have_lexical_ctx(&ast, v1_h);
+    assert_all_members_have_lexical_ctx(&ast, v1_main);
+    assert_all_members_have_lexical_ctx(&ast, leg_outer);
+}
+
+/// Visibility of explicit instantiations in reopened namespaces stays aligned
+/// with clang (`spec/codegen.md` §8): visibility walks from the template's
+/// namespace opening (`ctx`), while `lexical_ctx` and `written_ns` name the
+/// written opening.
+#[test]
+fn explicit_inst_hidden_namespace_visibility_preserved() {
+    use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
+
+    const SRC: &str = "\
+namespace cl1 {
+  template<class T> struct Box { T f() { return 0; } };
+}
+namespace __attribute__((visibility(\"hidden\"))) cl1 {
+  template class Box<int>;
+}
+namespace __attribute__((visibility(\"hidden\"))) cl2 {
+  template<class T> struct Box2 { T f() { return 0; } };
+  extern template class Box2<int>;
+}
+namespace cl2 {
+  template class Box2<int>;
+}
+";
+    let (sm, ast) = parse_with_opts(SRC, 22);
+    let cl1s = find_namespaces(&ast, "cl1");
+    let cl2s = find_namespaces(&ast, "cl2");
+    let box1 = spec_target_declared_on_line(&ast, &sm, "main.cpp", 5, "Box");
+    let box2_ext = spec_target_declared_on_line(&ast, &sm, "main.cpp", 9, "Box2");
+    let box2_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 12, "Box2");
+
+    assert_eq!(ast.decls.lexical_ctx(box1), Some(cl1s[1]));
+    assert_eq!(ast.decls.written_ns(box1), Some(cl1s[1]));
+    assert_eq!(ast.decls.lexical_ctx(box2_ext), Some(cl2s[0]));
+    assert_eq!(ast.decls.written_ns(box2_ext), Some(cl2s[0]));
+    assert_eq!(ast.decls.lexical_ctx(box2_def), Some(cl2s[1]));
+    assert_eq!(ast.decls.written_ns(box2_def), Some(cl2s[1]));
+
+    let opts = VisibilityOptions::default();
+    assert_eq!(visibility(&ast, box1, &opts), Visibility::Default);
+    assert_eq!(visibility(&ast, box2_def, &opts), Visibility::Hidden);
+}
+
+fn check_round_trip_reopened_explicit_inst_ast(ast: &Ast, tag: &str) {
+    let cls = find_namespaces(ast, "cl");
+    assert_eq!(cls.len(), 2, "{tag}: two cl openings");
+    let (cl1, cl2) = (cls[0], cls[1]);
+    assert_all_members_have_lexical_ctx(ast, cl1);
+    assert_all_members_have_lexical_ctx(ast, cl2);
+
+    let find_named = |ns: DeclId, kind: DeclKind, name: &str| -> DeclId {
+        ast.decls
+            .members(ns)
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == kind
+                    && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+            })
+            .unwrap_or_else(|| panic!("{tag}: missing {kind:?} '{name}' in {ns:?}"))
+    };
+
+    let box_ext = find_named(cl1, DeclKind::CXXRecord, "Box");
+    let box_def = find_named(cl2, DeclKind::CXXRecord, "Box");
+    assert_ne!(box_ext, box_def, "{tag}: Box<int> extern vs def distinct");
+    assert_eq!(ast.first(box_def), box_ext, "{tag}");
+    assert_eq!(ast.decls.lexical_ctx(box_ext), Some(cl1), "{tag}: Box<int> extern lex");
+    assert_eq!(ast.decls.written_ns(box_ext), Some(cl1), "{tag}: Box<int> extern wns");
+    assert_eq!(ast.decls.lexical_ctx(box_def), Some(cl2), "{tag}: Box<int> def lex");
+    assert_eq!(ast.decls.written_ns(box_def), Some(cl2), "{tag}: Box<int> def wns");
+
+    // Explicit specializations in cl2 keep cl2 as both lexical_ctx and written_ns.
+    for (kind, name) in
+        [(DeclKind::CXXRecord, "Spec"), (DeclKind::Function, "fn"), (DeclKind::Var, "var")]
+    {
+        let d = find_named(cl2, kind, name);
+        assert_eq!(ast.decls.lexical_ctx(d), Some(cl2), "{tag}: spec {name} lex");
+        assert_eq!(ast.decls.written_ns(d), Some(cl2), "{tag}: spec {name} wns");
+    }
+
+    // Inline namespace v1 openings.
+    let v1s = find_namespaces(ast, "v1");
+    assert_eq!(v1s.len(), 2, "{tag}: two v1 openings");
+    let (v1_1, v1_2) = (v1s[0], v1s[1]);
+    assert_all_members_have_lexical_ctx(ast, v1_1);
+    assert_all_members_have_lexical_ctx(ast, v1_2);
+    let inl_ext = find_named(v1_1, DeclKind::CXXRecord, "InlBox");
+    let inl_def = find_named(v1_2, DeclKind::CXXRecord, "InlBox");
+    assert_ne!(inl_ext, inl_def, "{tag}: InlBox<int> extern vs def distinct");
+    assert_eq!(ast.first(inl_def), inl_ext, "{tag}");
+    assert_eq!(ast.decls.lexical_ctx(inl_ext), Some(v1_1), "{tag}: InlBox extern lex");
+    assert_eq!(ast.decls.written_ns(inl_ext), Some(v1_1), "{tag}: InlBox extern wns");
+    assert_eq!(ast.decls.lexical_ctx(inl_def), Some(v1_2), "{tag}: InlBox def lex");
+    assert_eq!(ast.decls.written_ns(inl_def), Some(v1_2), "{tag}: InlBox def wns");
+}
+
+/// PCH snapshot and C++20 module BMI native image round-trips ([temp.explicit],
+/// [temp.expl.spec], [namespace.def], WP-4738): `lexical_ctx`, `written_ns`,
+/// and per-opening namespace membership survive both `kiln_snap` and BMI
+/// declaration image export/import without fallback.
+#[test]
+fn explicit_inst_reopened_namespace_round_trip_pch_and_bmi() {
+    const BODY: &str = "\
+export namespace legacy {
+  namespace cl {
+    template<class T> struct Box { T value; };
+    extern template class Box<int>;
+    template<class T> struct Spec;
+    template<> struct Spec<int>;
+    template<class T> int fn(T);
+    template<class T> extern const int var;
+    template<> extern const int var<int>;
+  }
+  inline namespace v1 {
+    template<class T> struct InlBox { T value; };
+    extern template class InlBox<int>;
+  }
+}
+export namespace legacy {
+  namespace cl {
+    template class Box<int>;
+    template<> struct Spec<int> { static constexpr int get() { return 1; } };
+    template<> inline constexpr int fn<int>(int x) { return x + 2; }
+    template<> const int var<int> = 3;
+  }
+  inline namespace v1 {
+    template class InlBox<int>;
+  }
+}
+";
+    // 1. Direct parse + PCH snapshot round-trip.
+    let plain = BODY.replace("export ", "");
+    let ast = parse(&plain);
+    check_round_trip_reopened_explicit_inst_ast(&ast, "direct");
+    let bytes = kiln_snap::to_bytes(&ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("PCH snapshot decodes");
+    check_round_trip_reopened_explicit_inst_ast(&restored, "pch-snapshot");
+
+    // 2. C++20 module BMI native declaration image round-trip.
+    let dir = std::env::temp_dir().join(format!("kiln-wp4738-bmi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bmi = dir.join("m.kbm");
+
+    let iface = format!("export module m;\n{BODY}");
+    let (tu, cap, _) = parse_module(&iface, true, Vec::new());
+    let image = tu.image.expect("declaration image");
+    assert_eq!(image.fallback, None, "WP-4738 explicit insts must be carried in BMI image");
+    let mut cap = cap.expect("capsule");
+    cap.sections
+        .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    std::fs::write(&bmi, kiln_pp::bmi::write(&cap)).unwrap();
+
+    let user = "\
+import m;
+static_assert(legacy::cl::Spec<int>::get() == 1);
+static_assert(legacy::cl::fn<int>(1) == 3);
+static_assert(legacy::cl::var<int> == 3);
+int use() { return legacy::cl::Box<int>{4}.value + legacy::InlBox<int>{5}.value; }
+";
+    let (imported, _, imports) = parse_module(user, false, vec![("m".to_owned(), bmi)]);
+    assert_eq!(imports, vec![None], "module import must use declaration image without replay");
+    check_round_trip_reopened_explicit_inst_ast(&imported.ast, "bmi-image");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-4738 r2 (F1, F2, F3, F4):
+/// - F1: no-effect explicit instantiations after an explicit specialization
+///   (class and member class) create redeclarations in their own opening.
+/// - F2: member class explicit specialization forward-declared and defined in a
+///   reopened namespace records the enclosing opening in `written_ns` (and
+///   survives PCH + BMI carry).
+/// - F3: variable and static data member explicit instantiation definitions do
+///   not carry `VarStorage::Extern` and are not `is_var_definition`, and
+///   kiln-only non-class directive redecls are hidden from `-fdump-ast`.
+/// - F4: `members(opening)` includes `extern template` declarations for
+///   functions and member functions (first and repeated).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4738_r2_no_effect_member_class_spec_storage_and_members() {
+    use kiln_ast::decl::VarStorage;
+
+    // F1 + F2 + F3 + F4 in one clean unit (zero errors; tested at compat 19 & 22).
+    const SRC: &str = "\
+namespace n {
+  template<class T> struct B {
+    struct In {};
+    int get() { return 1; }
+    static long s;
+  };
+  template<class T> long B<T>::s = 7;
+  template<class T> T fn(T x) { return x; }
+  template<class T> T v = 1;
+
+  template<> struct B<int> {};
+  template<> struct B<char>::In;
+  template<> struct B<double>::In {};
+
+  extern template int fn<int>(int);
+  extern template int B<long>::get();
+  extern template int v<int>;
+  extern template long B<long>::s;
+  extern template struct B<short>::In;
+}
+namespace n {
+  template<> struct B<char>::In { int z; };
+
+  extern template struct B<int>;
+  extern template struct B<double>::In;
+  extern template int fn<int>(int);
+  extern template int B<long>::get();
+
+  template int fn<int>(int);
+  template int B<long>::get();
+  template int v<int>;
+  template long B<long>::s;
+  template struct B<short>::In;
+}
+";
+    for compat in [19, 22] {
+        let (sm, ast) = parse_with_opts(SRC, compat);
+        let ns = find_namespaces(&ast, "n");
+        assert_eq!(ns.len(), 2);
+        let (n1, n2) = (ns[0], ns[1]);
+        let m1: Vec<DeclId> = ast.members(n1).collect();
+        let m2: Vec<DeclId> = ast.members(n2).collect();
+
+        // F1: no-effect `extern template struct B<int>;` (line 24) and
+        // `extern template struct B<double>::In;` (line 25) own opening 2.
+        let no_eff_cls = spec_target_declared_on_line(&ast, &sm, "main.cpp", 24, "B");
+        assert_eq!(ast.decls.lexical_ctx(no_eff_cls), Some(n2));
+        assert_eq!(ast.decls.written_ns(no_eff_cls), Some(n2));
+        assert!(m2.contains(&no_eff_cls), "compat {compat}: no-effect class in members(n2)");
+
+        let no_eff_mem = spec_target_declared_on_line(&ast, &sm, "main.cpp", 25, "In");
+        assert_eq!(ast.decls.lexical_ctx(no_eff_mem), Some(n2));
+        assert_eq!(ast.decls.written_ns(no_eff_mem), Some(n2));
+        assert!(m2.contains(&no_eff_mem), "compat {compat}: no-effect member class in members(n2)");
+        assert!(ast.decls.get(no_eff_mem).misc().expl_inst_directive());
+
+        // F2: member class explicit specialization `B<char>::In` forward-declared in n1
+        // (line 12) and defined in n2 (line 22) has `written_ns == n1` / `n2`.
+        let record_on_line = |members: &[DeclId], line: u32, want: &str| -> DeclId {
+            members
+                .iter()
+                .copied()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == want)
+                        && sm.line_col(ast.decls.get(d).loc()).is_some_and(|lc| lc.line == line)
+                })
+                .unwrap_or_else(|| panic!("compat {compat}: missing record {want} at line {line}"))
+        };
+        let mem_spec_1 = record_on_line(&m1, 12, "In");
+        let mem_spec_2 = record_on_line(&m2, 22, "In");
+        assert_ne!(mem_spec_1, mem_spec_2);
+        assert_eq!(ast.decls.lexical_ctx(mem_spec_1), Some(n1));
+        assert_eq!(ast.decls.written_ns(mem_spec_1), Some(n1));
+        assert_eq!(ast.decls.lexical_ctx(mem_spec_2), Some(n2));
+        assert_eq!(ast.decls.written_ns(mem_spec_2), Some(n2));
+
+        // F4: `extern template` for fn and member fn (first in n1, repeated in n2)
+        // are listed in `members(opening)`.
+        let fn_ext_1 = spec_target_declared_on_line(&ast, &sm, "main.cpp", 15, "fn");
+        let mfn_ext_1 = spec_target_declared_on_line(&ast, &sm, "main.cpp", 16, "get");
+        let fn_ext_2 = spec_target_declared_on_line(&ast, &sm, "main.cpp", 26, "fn");
+        let mfn_ext_2 = spec_target_declared_on_line(&ast, &sm, "main.cpp", 27, "get");
+        assert!(m1.contains(&fn_ext_1), "compat {compat}: first extern fn in members(n1)");
+        assert!(m1.contains(&mfn_ext_1), "compat {compat}: first extern member fn in members(n1)");
+        assert!(m2.contains(&fn_ext_2), "compat {compat}: repeated extern fn in members(n2)");
+        assert!(
+            m2.contains(&mfn_ext_2),
+            "compat {compat}: repeated extern member fn in members(n2)"
+        );
+
+        // F3: var and static-member explicit instantiation DEFINITIONS do not have
+        // `VarStorage::Extern` and are not `is_var_definition`, whereas `extern template`
+        // keeps `VarStorage::Extern`.
+        let v_ext = spec_target_declared_on_line(&ast, &sm, "main.cpp", 17, "v");
+        let s_ext = spec_target_declared_on_line(&ast, &sm, "main.cpp", 18, "s");
+        let v_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 31, "v");
+        let s_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 32, "s");
+        assert_eq!(ast.decls.var(v_ext).unwrap().spec.storage(), VarStorage::Extern);
+        assert_eq!(ast.decls.var(s_ext).unwrap().spec.storage(), VarStorage::Extern);
+        assert_eq!(ast.decls.var(v_def).unwrap().spec.storage(), VarStorage::None);
+        assert_eq!(ast.decls.var(s_def).unwrap().spec.storage(), VarStorage::None);
+        assert!(!ast.is_var_definition(v_def));
+        assert!(!ast.is_var_definition(s_def));
+
+        // F3: AST dump hides all kiln-only non-class explicit instantiation directive
+        // redecls (opening 2 dumps only the member class spec `B<char>::In` and the
+        // clang-matching `ClassTemplateSpecializationDecl explicit_instantiation_declaration`).
+        let mut buf = Vec::new();
+        kiln_ast::dump::dump(&ast, &kiln_ast::dump::DumpOptions::default(), &mut buf).unwrap();
+        let dump = String::from_utf8(buf).unwrap();
+        let n2_pos = dump.find("NamespaceDecl n original Namespace 'n'").expect("n2 in dump");
+        let n2_dump = &dump[n2_pos..];
+        assert!(
+            n2_dump.contains(
+                "ClassTemplateSpecializationDecl parent struct B explicit_instantiation_declaration"
+            ),
+            "compat {compat}: opening 2 must dump no-effect class inst matching clang:\n{n2_dump}"
+        );
+        assert!(
+            !n2_dump.contains("VarTemplateSpecializationDecl")
+                && !n2_dump.contains("VarDecl")
+                && !n2_dump.contains("FunctionDecl")
+                && !n2_dump.contains("CXXMethodDecl"),
+            "compat {compat}: opening 2 must hide kiln-only fn/var/member directive redecls:\n{n2_dump}"
+        );
+
+        assert_all_members_have_lexical_ctx(&ast, n1);
+        assert_all_members_have_lexical_ctx(&ast, n2);
+    }
+}
+
+/// WP-4738 r2 (F1 warning case): `template struct B<int>;` and
+/// `template struct B<double>::In;` after explicit specialization create
+/// redeclarations in opening 2 with `explicit_instantiation_definition` dump
+/// kind for the class form.
+#[test]
+fn wp4738_r2_no_effect_class_and_member_def_warning_case() {
+    const WARN_SRC: &str = "\
+namespace n {
+  template<class T> struct B { struct In {}; };
+  template<> struct B<int> {};
+  template<> struct B<double>::In {};
+}
+namespace n {
+  template struct B<int>;
+  template struct B<double>::In;
+}
+";
+    let (sm, ast) = parse_with_opts(WARN_SRC, 19);
+    let ns = find_namespaces(&ast, "n");
+    let n2 = ns[1];
+    let cls_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 7, "B");
+    let mem_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 8, "In");
+    assert_eq!(ast.decls.lexical_ctx(cls_def), Some(n2));
+    assert_eq!(ast.decls.written_ns(cls_def), Some(n2));
+    assert_eq!(ast.decls.lexical_ctx(mem_def), Some(n2));
+    assert_eq!(ast.decls.written_ns(mem_def), Some(n2));
+    let mut buf = Vec::new();
+    kiln_ast::dump::dump(&ast, &kiln_ast::dump::DumpOptions::default(), &mut buf).unwrap();
+    let dump = String::from_utf8(buf).unwrap();
+    assert!(
+        dump.contains(
+            "ClassTemplateSpecializationDecl parent struct B explicit_instantiation_definition"
+        ),
+        "expected explicit_instantiation_definition on no-effect class def:\n{dump}"
+    );
+}
+
+/// WP-4738 r2 (F2 PCH & BMI carry): member class explicit specialization in a
+/// reopened namespace keeps `written_ns == n2` across PCH snapshot and C++20
+/// module BMI import.
+#[test]
+fn wp4738_r2_member_class_explicit_spec_pch_and_bmi() {
+    const F2_BODY: &str = "\
+export namespace legacy {
+  namespace cl {
+    template<class T> struct Box { struct In; };
+    template<> struct Box<char>::In;
+  }
+}
+export namespace legacy {
+  namespace cl {
+    template<> struct Box<char>::In { int z; };
+  }
+}
+";
+    let check_f2 = |ast: &Ast, tag: &str| {
+        let cls = find_namespaces(ast, "cl");
+        assert_eq!(cls.len(), 2, "{tag}: two openings of cl");
+        let (n1, n2) = (cls[0], cls[1]);
+        let is_in = |d: DeclId| {
+            ast.decls.get(d).kind() == DeclKind::CXXRecord
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == "In")
+        };
+        let in1 = ast
+            .members(n1)
+            .find(|&d| is_in(d))
+            .unwrap_or_else(|| panic!("{tag}: Box<char>::In fwd in n1"));
+        let in2 = ast
+            .members(n2)
+            .find(|&d| is_in(d))
+            .unwrap_or_else(|| panic!("{tag}: Box<char>::In def in n2"));
+        assert_eq!(ast.decls.lexical_ctx(in1), Some(n1), "{tag}: in1 lex");
+        assert_eq!(ast.decls.written_ns(in1), Some(n1), "{tag}: in1 wns");
+        assert_eq!(ast.decls.lexical_ctx(in2), Some(n2), "{tag}: in2 lex");
+        assert_eq!(ast.decls.written_ns(in2), Some(n2), "{tag}: in2 wns");
+    };
+    let plain = F2_BODY.replace("export ", "");
+    let ast = parse(&plain);
+    check_f2(&ast, "direct");
+    let bytes = kiln_snap::to_bytes(&ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("PCH snapshot");
+    check_f2(&restored, "pch");
+
+    let dir = std::env::temp_dir().join(format!("kiln-wp4738-f2-bmi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bmi = dir.join("m.kbm");
+    let iface = format!("export module m;\n{F2_BODY}");
+    let (tu, cap, _) = parse_module(&iface, true, Vec::new());
+    let mut cap = cap.expect("capsule");
+    if let Some(image) = tu.image
+        && image.fallback.is_none()
+    {
+        cap.sections
+            .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    }
+    std::fs::write(&bmi, kiln_pp::bmi::write(&cap)).unwrap();
+    let (imported, _, _) = parse_module(
+        "import m;\nint f(legacy::cl::Box<char>::In x) { return x.z; }\n",
+        false,
+        vec![("m".to_owned(), bmi)],
+    );
+    check_f2(&imported.ast, "bmi");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-4738 r3 (F10; [temp.explicit]/8, [temp.expl.spec], [namespace.def]):
+/// no-effect explicit instantiation declarations (`extern template` in opening 2)
+/// and definitions (`template` in opening 3) following explicit specializations
+/// (opening 1) for function templates, member functions, and variable templates
+/// record their own enclosing opening in `lexical_ctx`, `written_ns`,
+/// `members(opening)`, and `written_refs` owner, while staying hidden from
+/// `-fdump-ast`.
+#[test]
+fn wp4738_r3_no_effect_fn_member_fn_and_var_after_explicit_spec() {
+    use kiln_ast::decl::VarStorage;
+
+    const SRC: &str = "\
+namespace n {
+  template<class T> struct B { void m() {} };
+  template<class T> int f(T x) { return x; }
+  template<class T> int v = 1;
+
+  template<> void B<char>::m() {}
+  template<> int f<int>(int x) { return x + 1; }
+  template<> int v<int> = 2;
+}
+namespace n {
+  extern template void B<char>::m();
+  extern template int f<int>(int);
+  extern template int v<int>;
+}
+namespace n {
+  template void B<char>::m();
+  template int f<int>(int);
+  template int v<int>;
+}
+";
+    for compat in [19, 22] {
+        let (sm, ast) = parse_with_opts(SRC, compat);
+        let ns = find_namespaces(&ast, "n");
+        assert_eq!(ns.len(), 3, "compat {compat}: three openings of n");
+        let (n1, n2, n3) = (ns[0], ns[1], ns[2]);
+        let m2: Vec<DeclId> = ast.members(n2).collect();
+        let m3: Vec<DeclId> = ast.members(n3).collect();
+
+        for (line, name, opening, members, label) in [
+            (11, "m", n2, &m2, "extern member fn after explicit spec"),
+            (12, "f", n2, &m2, "extern fn template after explicit spec"),
+            (13, "v", n2, &m2, "extern var template after explicit spec"),
+            (16, "m", n3, &m3, "def member fn after explicit spec"),
+            (17, "f", n3, &m3, "def fn template after explicit spec"),
+            (18, "v", n3, &m3, "def var template after explicit spec"),
+        ] {
+            let d = spec_target_declared_on_line(&ast, &sm, "main.cpp", line, name);
+            assert_eq!(ast.decls.lexical_ctx(d), Some(opening), "compat {compat}: {label} lex");
+            assert_eq!(ast.decls.written_ns(d), Some(opening), "compat {compat}: {label} wns");
+            assert!(members.contains(&d), "compat {compat}: {label} in members(opening)");
+            assert!(
+                ast.decls.get(d).misc().expl_inst_directive(),
+                "compat {compat}: {label} carries expl_inst_directive"
+            );
+        }
+
+        let v_ext = spec_target_declared_on_line(&ast, &sm, "main.cpp", 13, "v");
+        let v_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 18, "v");
+        assert_eq!(ast.decls.var(v_ext).unwrap().spec.storage(), VarStorage::Extern);
+        assert_eq!(ast.decls.var(v_def).unwrap().spec.storage(), VarStorage::None);
+        assert!(!ast.is_var_definition(v_def));
+
+        let mut buf = Vec::new();
+        kiln_ast::dump::dump(&ast, &kiln_ast::dump::DumpOptions::default(), &mut buf).unwrap();
+        let dump = String::from_utf8(buf).unwrap();
+        let n2_pos = dump.find("NamespaceDecl n original Namespace 'n'").expect("n2 in dump");
+        let tail = &dump[n2_pos..];
+        assert!(
+            !tail.contains("FunctionDecl")
+                && !tail.contains("CXXMethodDecl")
+                && !tail.contains("VarTemplateSpecializationDecl"),
+            "compat {compat}: openings 2 and 3 must hide no-effect fn/member-fn/var redecls:\n{tail}"
+        );
+
+        assert_all_members_have_lexical_ctx(&ast, n1);
+        assert_all_members_have_lexical_ctx(&ast, n2);
+        assert_all_members_have_lexical_ctx(&ast, n3);
+    }
+}

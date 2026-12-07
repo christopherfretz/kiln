@@ -12236,12 +12236,20 @@ not thrash one another at the same point in the unit). Each failed function
 template specialization (`get_function_spec_signature` /
 `finish_function_spec_explicit`) records `decl_gen` in
 `TemplState.fn_spec_failed_gen`; a later lookup reuses the failure only while
-`decl_gen` is unchanged. Once `decl_gen` advances, `TemplateTables::retire_spec`
-removes the stale invalid declaration from `specializations` and `spec_order`
-(so it is neither reachable from `find_spec` nor emitted, while staying in the
-arena with its `SubstFailedKind` mark) and substitution runs afresh, reporting
-its own first error if it fails again outside a trap. A class template
-specialization marked silently with `SubstFailedKind::ClassPartialAmbiguity`
+`decl_gen` is unchanged. Once `decl_gen` advances, `TemplateTables::retire_spec` removes the stale invalid declaration from
+`specializations` and `spec_order` (so it is neither reachable from `find_spec`
+nor emitted, while staying in the arena with its `SubstFailedKind` mark) and
+substitution runs afresh, reporting its own first error if it fails again
+outside a trap. *Canonical-root replay exception (WP-4663):* during
+`replay_alias_key_root` (written-reference keys mode, `-fkiln-written-ref-keys`
+only), `probe_function_spec_memo` reuses failed function template
+specializations across a `decl_gen` advance instead of retiring and recreating
+them. This is sound because the canonical-root replay runs immediately after
+the ordinary sugared substitution with no new user declarations parsed in
+between, so any `decl_gen` advance since the failure came solely from
+specializations materialized during that ordinary run itself (never from new
+declarations that could turn the failure into a valid specialization). A class
+template specialization marked silently with `SubstFailedKind::ClassPartialAmbiguity`
 clears `INVALID` and its kind-4 mark when a later explicit specialization
 declares it (`act_on_explicit_class_spec`) or when a later `decl_gen` retry of
 `select_partial_spec` succeeds (`instantiate_class_as`). Carried in PCH

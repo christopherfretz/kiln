@@ -176,6 +176,7 @@ impl Sema<'_, '_> {
         } else {
             (s, self.declare_first_function_spec(s, lexical, h.loc, ty, fspec))
         };
+        self.note_spec_written_ns(f, None, lexical);
         self.image_set_written(img, tys, ids, c, sugared, f);
         Some((f, matched_params))
     }

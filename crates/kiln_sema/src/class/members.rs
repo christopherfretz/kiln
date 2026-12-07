@@ -398,6 +398,9 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
+        if explicit_member_spec {
+            self.note_spec_written_ns(v, d.qualifier, lexical);
+        }
         if let Some(p) = attr_prev {
             self.after_def_prev = Some((v, Some(p)));
         }

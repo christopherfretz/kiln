@@ -35,8 +35,8 @@ use crate::friend_form::{FriendBindingRule, FriendFormAnswer, FriendFormFlags, F
 use crate::ids::DeclId;
 use crate::names::DeclName;
 use crate::ns_lookup::{
-    Friends, NsCounterfactual, NsHow, NsRef, NsViewError, StableOpts, View, is_friend_decl,
-    rule as ns_rule, semantic_namespace, step, tally,
+    Friends, NsCounterfactual, NsHow, NsRef, NsViewError, StableOpts, View, fn_has_default_arg,
+    is_friend_decl, rule as ns_rule, semantic_namespace, step, tally,
 };
 use crate::types::Nns;
 
@@ -484,6 +484,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
                     continue;
                 }
                 self.check_same_return(fd, r)?;
+                self.check_friend_default_arg_redecl(fd, r)?;
                 matches.push(r);
             }
         }
@@ -644,6 +645,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
                         continue;
                     }
                     self.check_same_return(fd, r)?;
+                    self.check_friend_default_arg_redecl(fd, r)?;
                     match matched_ns {
                         None => {
                             matched_ns = Some(h);
@@ -969,6 +971,23 @@ impl<'a, 'c> FriendView<'a, 'c> {
             (Some(a), Some(b)) if a == b => Ok(()),
             _ => Err(refuse(why::RETURN_TYPE, r)),
         }
+    }
+
+    /// Refuses when `fd` and matching candidate `r` cannot legally redeclare
+    /// each other under `[dcl.fct.default]/4` (WP-4770): a friend declaration
+    /// specifying a default argument must be the only declaration of its
+    /// function.
+    fn check_friend_default_arg_redecl(&self, fd: DeclId, r: DeclId) -> Result<(), FriendRefusal> {
+        let ast = self.view.ast;
+        if ast.decls.function(fd).is_some_and(|f| fn_has_default_arg(ast, f)) {
+            return Err(refuse(why::CANDIDATE, fd));
+        }
+        if is_friend_decl(ast, r)
+            && ast.decls.function(r).is_some_and(|rf| fn_has_default_arg(ast, rf))
+        {
+            return Err(refuse(why::CANDIDATE, r));
+        }
+        Ok(())
     }
 }
 

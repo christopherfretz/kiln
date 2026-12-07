@@ -1160,7 +1160,7 @@ const ADDED_OVERLOAD_SRC: &str = concat!(
     "namespace N { /* late-n */ }\n",
     "int main() {\n",
     "  N::f();\n",
-    "  N::ft(1);\n",
+    "  N::ft<int>(1);\n",
     "  return N::v != 42;\n",
     "}\n",
 );
@@ -1192,14 +1192,29 @@ fn namespace_declarator_counterfactual_added_overload() {
             let mut outputs = Vec::new();
 
             for (from, decl, id, expected) in [
-                (extra, overload_fn, fn_id, RequalReason::QualifierUnstable),
                 (dup, lookup(ast, dup, "f"), fn_id, RequalReason::NoEvidence),
                 (conflict, lookup(ast, conflict, "f"), fn_id, RequalReason::NoEvidence),
-                (extra, overload_plain_ft, tmpl_id, RequalReason::QualifierUnstable),
                 (extra_tmpl, extra_tmpl_decl, tmpl_id, RequalReason::NoEvidence),
             ] {
                 check_added_overload_refusal(fe, from, decl, owner, early_loc, id, expected);
+                // WP-4726 (c): conflicting additions also refuse at earlier sites.
+                check_added_overload_refusal(fe, from, decl, owner, late_loc, id, expected);
             }
+            // WP-4726 (a): non-matching added functions certify even before the declarator.
+            check_late_overload_certifies(
+                fe,
+                source,
+                (extra, overload_fn, owner, early, early_loc),
+                (fn_id, "N::f", "void f(int);", "early-f-int"),
+                &mut outputs,
+            );
+            check_late_overload_certifies(
+                fe,
+                source,
+                (extra, overload_plain_ft, owner, early, early_loc),
+                (tmpl_id, "N::ft", "void ft(int);", "early-ft-int"),
+                &mut outputs,
+            );
             let cf = NsCounterfactual {
                 remove: &[(NsRef::Real(extra), overload_fn)],
                 add: &[(owner, overload_fn)],
@@ -1217,13 +1232,6 @@ fn namespace_declarator_counterfactual_added_overload() {
                 source,
                 (extra, overload_fn, owner, late, late_loc),
                 (fn_id, "N::f", "void f(int);", "late-f-int"),
-                &mut outputs,
-            );
-            check_late_overload_certifies(
-                fe,
-                source,
-                (extra_tmpl, extra_tmpl_decl, owner, late, late_loc),
-                (tmpl_id, "N::ft", "template<class T> void ft(T, int);", "late-ft-tmpl"),
                 &mut outputs,
             );
             outputs
