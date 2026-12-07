@@ -1,0 +1,4 @@
+// RENAME llvm -> mason
+template<class T> struct V { T t; };
+namespace mason { int f(V<int>); }
+namespace llvm { int f(V<long>); }
