@@ -1,0 +1,71 @@
+13:9-13:13  type  'List' -> n::List@11:8 in=(anonymous)@13:13
+16:43-16:44  expr  'f' -> (dependent) in=Sel@17:8 def=0+adl
+16:43-16:44  expr  'f' -> n::f@12:5 spec=Sel@17:8 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+16:43-16:44  expr  'f' -> n::f@28:6 spec=Sel@17:8 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@28:6)
+16:43-16:44  expr  'f' -> n::f@12:5 key=default:Sel@17:8<n::List>#1 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+16:45-16:46  type  'L' -> L@16:16 in=Sel@17:8
+16:61-16:62  expr  'g' -> (dependent) in=Sel@17:8 def=0+adl
+16:61-16:62  expr  'g' -> n::g@13:7 spec=Sel@17:8 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::g@13:7)
+16:61-16:62  expr  'g' -> n::g@13:7 key=default:Sel@17:8<n::List>#1 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::g@13:7)
+16:63-16:64  type  'L' -> L@16:16 in=Sel@17:8
+16:29-16:33  template  'Pair' -> Pair@15:31 in=Sel@17:8
+17:27-17:28  type  'D' -> D@16:25 in=Sel::type@17:20
+18:28-18:29  expr  'f' -> (dependent) in=Nt@19:8 def=0+adl
+18:28-18:29  expr  'f' -> n::f@12:5 spec=Nt@19:8 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+18:28-18:29  expr  'f' -> n::f@28:6 spec=Nt@19:8 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@28:6)
+18:28-18:29  expr  'f' -> n::f@12:5 key=nttp-type:Nt@19:8<n::List>#1 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+18:30-18:31  type  'L' -> L@18:16 in=Nt@19:8
+19:43-19:44  expr  'V' -> V@18:36 in=Nt::value@19:35
+20:39-20:40  expr  'f' -> (dependent) in=Al@20:25 def=0+adl
+20:39-20:40  expr  'f' -> n::f@12:5 spec=Al@20:25 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+20:39-20:40  expr  'f' -> n::f@28:6 spec=Al@20:25 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@28:6)
+20:39-20:40  expr  'f' -> n::f@12:5 key=alias:Al@20:25<n::List> how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+20:41-20:42  type  'L' -> L@20:16 in=Al@20:25
+22:12-22:13  nns  'n' -> n@10:11 in=L1@22:7 routes=ord(::->n@10:11)
+22:15-22:19  type  'List' -> n::List@11:8 q=22:12 in=L1@22:7 routes=qual(n@10:11->n::List@11:8)
+23:16-23:17  nns  'n' -> n@10:11 in=S1@23:7 routes=ord(::->n@10:11)
+23:19-23:23  type  'List' -> n::List@11:8 q=23:16 in=S1@23:7 routes=qual(n@10:11->n::List@11:8)
+23:12-23:15  nns  'Sel' -> Sel@17:8 in=S1@23:7
+23:26-23:30  type  'type' -> Sel<n::List>::type@17:20 q=23:12 in=S1@23:7
+24:24-24:25  nns  'n' -> n@10:11 in=N1@24:7 routes=ord(::->n@10:11)
+24:27-24:31  type  'List' -> n::List@11:8 q=24:24 in=N1@24:7 routes=qual(n@10:11->n::List@11:8)
+24:21-24:23  nns  'Nt' -> Nt@19:8 in=N1@24:7
+24:34-24:39  expr  'value' -> Nt<n::List>::value@19:35 q=24:21 in=N1@24:7
+25:15-25:16  nns  'n' -> n@10:11 in=A1@25:7 routes=ord(::->n@10:11)
+25:18-25:22  type  'List' -> n::List@11:8 q=25:15 in=A1@25:7 routes=qual(n@10:11->n::List@11:8)
+25:12-25:14  template  'Al' -> Al@20:25 in=A1@25:7
+28:8-28:12  type  'List' -> n::List@11:8 in=(anonymous)@28:12
+31:16-31:17  nns  'n' -> n@10:11 in=S2@31:7 routes=ord(::->n@27:11)
+31:19-31:23  type  'List' -> n::List@11:8 q=31:16 in=S2@31:7 routes=qual(n@10:11->n::List@11:8)
+31:12-31:15  nns  'Sel' -> Sel@17:8 in=S2@31:7
+31:26-31:30  type  'type' -> Sel<n::List>::type@17:20 q=31:12 in=S2@31:7
+32:24-32:25  nns  'n' -> n@10:11 in=N2@32:7 routes=ord(::->n@27:11)
+32:27-32:31  type  'List' -> n::List@11:8 q=32:24 in=N2@32:7 routes=qual(n@10:11->n::List@11:8)
+32:21-32:23  nns  'Nt' -> Nt@19:8 in=N2@32:7
+32:34-32:39  expr  'value' -> Nt<n::List>::value@19:35 q=32:21 in=N2@32:7
+33:15-33:17  type  'L1' -> L1@22:7 in=A2@33:7
+33:12-33:14  template  'Al' -> Al@20:25 in=A2@33:7
+36:45-36:46  type  'T' -> T@36:16 in=Tag::type@36:38
+37:49-37:50  type  'T' -> T@37:16 in=HasSize@38:8
+37:45-37:48  nns  'Tag' -> Tag@36:26 in=HasSize@38:8
+37:53-37:57  type  'type' -> (dependent) q=37:45 in=HasSize@38:8 dep-lookup=type-member
+37:53-37:57  type  'type' -> Tag<Incomplete>::type@36:38 spec=HasSize@38:8
+37:53-37:57  type  'type' -> Tag<Incomplete>::type@36:38 key=default:HasSize@38:8<Incomplete>#1
+37:86-37:87  type  'T' -> T@37:16 in=HasSize@38:8
+38:48-38:49  expr  'B' -> B@37:24 in=HasSize::value@38:40
+39:24-39:34  type  'Incomplete' -> Incomplete@35:8 in=static_assert@39:1
+39:16-39:23  nns  'HasSize' -> HasSize@38:8 in=static_assert@39:1
+39:37-39:42  expr  'value' -> HasSize<Incomplete>::value@38:40 q=39:16 in=static_assert@39:1
+40:8-40:18  redecl  'Incomplete' -> Incomplete@35:8 in=Incomplete@40:8
+41:23-41:33  type  'Incomplete' -> Incomplete@35:8 in=static_assert@41:1
+41:15-41:22  nns  'HasSize' -> HasSize@38:8 in=static_assert@41:1
+41:36-41:41  expr  'value' -> HasSize<Incomplete>::value@38:40 q=41:15 in=static_assert@41:1
+keys  key=alias:Al@20:25<n::List> rows=1 unaccounted=1 diverged
+keys  key=alias:Al@20:25<n::List> root[0]=decltype(f(n::List{}))
+keys  key=default:HasSize@38:8<Incomplete>#1 rows=1 unaccounted=1 diverged
+keys  key=default:HasSize@38:8<Incomplete>#1 root[0]=false
+keys  key=default:Sel@17:8<n::List>#1 rows=2 unaccounted=1 diverged
+keys  key=default:Sel@17:8<n::List>#1 root[0]=Pair<decltype(f(n::List{})), decltype(g(n::List{}))>
+keys  key=nttp-type:Nt@19:8<n::List>#1 rows=1 unaccounted=1 diverged
+keys  key=nttp-type:Nt@19:8<n::List>#1 root[0]=decltype(f(List{}))
+token-less  37:62  builtin-conversion -> (builtin) in=HasSize@38:8 how=builtin

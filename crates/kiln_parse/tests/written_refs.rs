@@ -1949,7 +1949,9 @@ fn repeated_dependent_defaults_mark_only_uncovered_adl_bindings() {
                         refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg);
                     let (id, key) = keys.next().expect("the first dependent default commits");
                     assert!(keys.next().is_none());
-                    assert_eq!(key.unaccounted(), Some(0));
+                    let expected_diverged = expected_marked != 0;
+                    assert_eq!(refs.subst_diverged(id), expected_diverged);
+                    assert_eq!(key.unaccounted(), Some(u16::from(expected_diverged)));
                     let rows = refs.subst_rows(id);
                     assert_eq!(rows.len(), 2);
                     assert!(rows.iter().all(|row| row.how == RefLookup::Adl));
@@ -16119,5 +16121,241 @@ DefConvNttp<n1::A> dc;
             }
             assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
+    }
+}
+
+/// §18.14.1 / §18.14.3 (WP-4665): key identity is not pure under point-of-use
+/// ADL or class completion. Repeated concrete `DefaultArg`, `NttpType`,
+/// `Alias`, and `Satisfaction` substitutions with the same canonical arguments
+/// before and after a better ADL candidate (or type completion) mark the
+/// committed key `diverged`, mark uncovered ordinary rows (or record a
+/// `SpecMiss` when no ordinary specialization row exists), and produce
+/// byte-identical dumps with `verify_written_refs` off vs on.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers concrete DefaultArg/NttpType/Alias/Satisfaction/root ADL matrix"
+)]
+fn wp4665_concrete_keys_diverge_and_remark_under_point_of_use_adl() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind, SubstOutcome};
+
+    const ADL_SOURCE: &str = r"
+namespace n {
+struct List {};
+int f(...);
+short g(List);
+}
+template<class, class> struct Pair {};
+template<class L, class D = Pair<decltype(f(L{})), decltype(g(L{}))>>
+struct Sel { using type = D; };
+template<class L> using Wrap = Sel<L>;
+template<class L, decltype(f(L{})) V = 0>
+struct Nt { static constexpr auto value = V; };
+template<class L> using Al = decltype(f(L{}));
+template<class T> struct Box {
+  template<class L> static int m(L) requires (sizeof(f(L{})) >= 1) { return 1; }
+  template<class L> static int eq1(L) requires (sizeof(f(L{})) == 1) { return 1; }
+  template<class L> static int eq1(L) { return 2; }
+};
+
+using L1 = n::List;
+using S1 = Sel<n::List>::type;
+using N1 = decltype(Nt<n::List>::value);
+using A1 = Al<n::List>;
+int b1 = Box<int>::m(n::List{});
+int e1 = Box<int>::eq1(n::List{});
+
+#ifndef CONTROL
+namespace n {
+char f(List);
+}
+#endif
+
+using S2 = Wrap<n::List>::type;
+using N2 = decltype(Nt<n::List>::value);
+using A2 = Al<L1>;
+int b2 = Box<int>::m(n::List{});
+int e2 = Box<int>::eq1(n::List{});
+";
+
+    const ROOT_ONLY_SOURCE: &str = r"
+struct Incomplete;
+template<class T> struct Tag { using type = T; };
+template<class T, bool B = (sizeof(typename Tag<T>::type*) > 0) && requires { sizeof(T); }>
+struct HasSize { static constexpr bool value = B; };
+static_assert(!HasSize<Incomplete>::value);
+struct Incomplete {};
+static_assert(HasSize<Incomplete>::value);
+";
+
+    let control_src = format!("#define CONTROL 1\n{ADL_SOURCE}");
+    for clang_compat in [19, 22] {
+        for (label, source, diverge) in
+            [("adl-rebind", ADL_SOURCE, true), ("control", control_src.as_str(), false)]
+        {
+            let mut dumps = Vec::new();
+            for verify_written_refs in [false, true] {
+                let opts = ParseOptions {
+                    written_refs: true,
+                    written_ref_keys: true,
+                    verify_written_refs,
+                    clang_compat,
+                    ..ParseOptions::default()
+                };
+                with_ast_options(source, &opts, 0, |ast, sm| {
+                    let refs = &ast.written_refs;
+                    dumps.push(refs.dump(ast, sm, None));
+
+                    let decl_name =
+                        |d| ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s));
+                    let mut saw_default = false;
+                    let mut saw_nttp = false;
+                    let mut saw_alias_al = false;
+                    let mut saw_alias_wrap = false;
+                    let mut saw_sat_m = false;
+                    let mut saw_sat_eq1 = false;
+                    let mut default_id = None;
+
+                    for (id, key) in refs.subst_keys() {
+                        match (key.kind, decl_name(key.template)) {
+                            (SubstKind::DefaultArg, Some("Sel")) => {
+                                saw_default = true;
+                                default_id = Some(id);
+                                assert_eq!(
+                                    refs.subst_diverged(id),
+                                    diverge,
+                                    "DefaultArg Sel ({label}, compat={clang_compat}, verify={verify_written_refs})"
+                                );
+                                assert_eq!(key.unaccounted(), Some(u16::from(diverge)));
+                            }
+                            (SubstKind::NttpType, Some("Nt")) => {
+                                saw_nttp = true;
+                                assert_eq!(
+                                    refs.subst_diverged(id),
+                                    diverge,
+                                    "NttpType Nt ({label}, compat={clang_compat}, verify={verify_written_refs})"
+                                );
+                                assert_eq!(key.unaccounted(), Some(u16::from(diverge)));
+                            }
+                            (SubstKind::Alias, Some("Al")) => {
+                                saw_alias_al = true;
+                                // Compat 22 misses sugared `alias_cache` on `Al<L1>` and
+                                // re-substitutes with the same canonical `<n::List>`; compat 19
+                                // hits canonical `alias_cache` so no second substitution runs.
+                                let expect_alias_div = diverge && clang_compat >= 22;
+                                assert_eq!(
+                                    refs.subst_diverged(id),
+                                    expect_alias_div,
+                                    "Alias Al ({label}, compat={clang_compat}, verify={verify_written_refs})"
+                                );
+                                assert_eq!(key.unaccounted(), Some(u16::from(expect_alias_div)));
+                            }
+                            (SubstKind::Alias, Some("Wrap")) => {
+                                saw_alias_wrap = true;
+                                let delegs = refs.subst_delegations(id);
+                                assert!(
+                                    delegs
+                                        .iter()
+                                        .any(|&d| refs.subst_delegation_key(d) == default_id
+                                            || (d.kind == SubstKind::DefaultArg
+                                                && decl_name(d.template) == Some("Sel"))),
+                                    "Wrap must delegate to Sel's DefaultArg key"
+                                );
+                            }
+                            (SubstKind::Satisfaction, Some("m")) => {
+                                saw_sat_m = true;
+                                assert_eq!(key.outcome, SubstOutcome::Substituted);
+                                // Atomic constraint satisfaction is cached per (atom, mapping),
+                                // so the second call reuses the first run's answer without
+                                // rebinding `f`.
+                                assert!(!refs.subst_diverged(id));
+                                assert_eq!(key.unaccounted(), Some(0));
+                            }
+                            (SubstKind::Satisfaction, Some("eq1")) => {
+                                saw_sat_eq1 = true;
+                                assert_eq!(key.outcome, SubstOutcome::Unsatisfied);
+                                assert!(!refs.subst_diverged(id));
+                                assert_eq!(key.unaccounted(), Some(0));
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert!(
+                        saw_default
+                            && saw_nttp
+                            && saw_alias_al
+                            && saw_alias_wrap
+                            && saw_sat_m
+                            && saw_sat_eq1,
+                        "missing expected concrete keys ({label}, compat={clang_compat})"
+                    );
+
+                    // Unkeyed ordinary row marks: only the uncovered `n::f(List)` rows are marked.
+                    let count_marked = |kind: SpecUnkeyedKind| {
+                        refs.specs()
+                            .filter(|(_, r)| r.was_unkeyed(kind))
+                            .map(|(_, r)| sm.span_text(refs.get(r.entry).range).unwrap_or("?"))
+                            .collect::<Vec<_>>()
+                    };
+                    if diverge {
+                        assert_eq!(count_marked(SpecUnkeyedKind::DefaultArg), vec!["f"]);
+                        assert_eq!(count_marked(SpecUnkeyedKind::NttpType), vec!["f"]);
+                        if clang_compat >= 22 {
+                            assert_eq!(count_marked(SpecUnkeyedKind::Alias), vec!["f"]);
+                        } else {
+                            assert!(count_marked(SpecUnkeyedKind::Alias).is_empty());
+                        }
+                        assert!(refs.spec_misses().is_empty());
+                    } else {
+                        assert!(count_marked(SpecUnkeyedKind::DefaultArg).is_empty());
+                        assert!(count_marked(SpecUnkeyedKind::NttpType).is_empty());
+                        assert!(count_marked(SpecUnkeyedKind::Alias).is_empty());
+                        assert!(refs.spec_misses().is_empty());
+                    }
+                });
+            }
+            assert_eq!(
+                dumps[0], dumps[1],
+                "verify=false vs verify=true dumps must be byte-identical ({label}, compat={clang_compat})"
+            );
+        }
+
+        // Root-only divergence (class completion flips `requires { sizeof(T); }` from false to
+        // true without changing any name lookup): must mark the committed DefaultArg key diverged.
+        let mut root_dumps = Vec::new();
+        for verify_written_refs in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(ROOT_ONLY_SOURCE, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                root_dumps.push(refs.dump(ast, sm, None));
+                let mut saw_has_size = false;
+                for (id, key) in refs.subst_keys() {
+                    if key.kind == SubstKind::DefaultArg
+                        && ast
+                            .decls
+                            .get(key.template)
+                            .name()
+                            .as_ident()
+                            .map(|s| ast.symbols().as_str(s))
+                            == Some("HasSize")
+                    {
+                        saw_has_size = true;
+                        assert!(
+                            refs.subst_diverged(id),
+                            "root-only completion divergence must mark DefaultArg key diverged"
+                        );
+                        assert_eq!(key.unaccounted(), Some(1));
+                    }
+                }
+                assert!(saw_has_size);
+            });
+        }
+        assert_eq!(root_dumps[0], root_dumps[1]);
     }
 }

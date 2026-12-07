@@ -10991,7 +10991,13 @@ sorted):
 
 A key's **identity** is (kind, template, arguments, and the parameter of
 a `DefaultArg` or `NttpType`, or the `extra` of a `Deduction`). The outcome and a
-`PartialMatch`'s deduced list are payload. One identity has one key.
+`PartialMatch`'s deduced list are payload. One identity has one key, recording
+the outcome, rows, and root of its first completed run. Equal canonical
+arguments do **not** guarantee the same substitution run: point-of-use lookup
+(such as ADL finding a better overload declared between two uses), class
+completion, or fresh closure creation can change bindings, outcomes, or roots
+across repeated runs of the same concrete or dependent identity (§18.14.3,
+§18.14.12, WP-4665).
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
 arguments; a later concrete substitution records its own key. The rules
@@ -11300,12 +11306,23 @@ substitution in progress, each with a private row buffer
   template-template parameter leaves the mark on its bound rows.
   The same re-marking applies to concrete scopes that complete and
   discard their rows. A committed identity is kept once: later runs
-  open `Skip`. Equal canonical prior arguments can yield different
-  bindings in a repeated dependent default, for example when
-  point-of-use ADL finds a better candidate. The verifier shadows
-  these runs and compares their buffered bindings against the committed
-  rows. In either mode, a bound ordinary row that the committed key
-  does not cover receives the `DefaultArg` mark.
+  open `Skip` (or, for dependent keys under the verifier, shadow-record
+  and reconcile against the committed key without emitting a verifier
+  error or incrementing `not_completed`). Equal canonical arguments do
+  not imply the same substitution run for either concrete or dependent
+  keys — for example when point-of-use ADL finds a better candidate or a
+  type completes between uses (WP-4665). On any repeated run (`Skip` or
+  shadow) of `PartialMatch`, `Satisfaction`, `Alias`, `DefaultArg`, or
+  `NttpType`, a disagreement in outcome, failure point, concrete binding
+  coverage, requirement failure, canonical root, or `PartialMatch`
+  canonical deduced arguments marks the committed key `diverged`
+  (§18.14.12, adding one to its numeric account when first set). In
+  both normal and verifier modes, any bound ordinary row not covered by
+  the committed key receives its `SpecUnkeyedKind` mark (`DefaultArg`,
+  `Alias`, or `NttpType`), and a repeat with no ordinary specialization
+  row (`Satisfaction` or `PartialMatch`) records a `SpecMiss` at the
+  uncovered lookup. Both modes produce identical written-reference
+  tables.
 - **Suspended** (`key_scope_suspend`/`resume`): a check run inside a
   substitution that is not part of it records into no scope. A
   suspension is a depth: it silences the scopes open when it began (the
@@ -12129,11 +12146,14 @@ occurrence) records a miss on the active key scope and marks the active
 deduction attempt, and a poisoned partial match marks the active deduction
 attempt, so the caller never reports `unaccounted=0` without evidence
 (WP-4704). A repeat of the same
-`PartialMatch`, `Alias`, `DefaultArg`, `NttpType`, or `Deduction` identity compares its
-outcome class and failure point (`entry`, `reason`, and child delegation
-target; `Skip` repeats track their first failed lookup entry and child
-delegation, and `Deduction` repeats also compare buffered rows and
-delegations). Any disagreement marks the committed key as diverged. When a
+`PartialMatch`, `Satisfaction`, `Alias`, `DefaultArg`, `NttpType`, or `Deduction` identity compares its
+outcome class, concrete binding coverage, requirement failures, canonical
+root (or `PartialMatch` canonical deduced arguments), and failure point
+(`entry`, `reason`, and child delegation target; `Skip` repeats track
+uncovered bindings, canonical root mismatches, and their first failed
+lookup entry and child delegation, and shadow / `Deduction` repeats
+compare buffered rows and delegations). Any disagreement marks the
+committed key as diverged (WP-4665). When a
 replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of

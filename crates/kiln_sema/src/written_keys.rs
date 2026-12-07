@@ -351,6 +351,10 @@ pub(crate) struct KeyScope {
     /// In `Skip` mode, the first failed lookup entry observed during this run
     /// so repeat checks can match `SubstFail::entry`.
     skip_failed_entry: Option<WrittenRefId>,
+    /// In `Skip` mode, set when a concrete lookup binding, requirement failure,
+    /// or canonical root observed during this repeat disagrees with the
+    /// committed key (WP-4665).
+    skip_binding_diverged: bool,
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -735,6 +739,7 @@ impl Sema<'_, '_> {
             pending_exprs,
             skip_failed_child: None,
             skip_failed_entry: None,
+            skip_binding_diverged: false,
         });
         Some(KeyScopeId(id))
     }
@@ -793,6 +798,7 @@ impl Sema<'_, '_> {
             pending_exprs,
             skip_failed_child: None,
             skip_failed_entry: None,
+            skip_binding_diverged: false,
         });
         Some(KeyScopeId(id))
     }
@@ -2830,6 +2836,7 @@ impl Sema<'_, '_> {
         if !matches!(
             s.kind,
             SubstKind::PartialMatch
+                | SubstKind::Satisfaction
                 | SubstKind::Alias
                 | SubstKind::DefaultArg
                 | SubstKind::NttpType
@@ -2837,13 +2844,20 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        let key = self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)?;
+        let previous = *self.ast.written_refs.subst_key(key);
+        let partial_deduced_differs = s.kind == SubstKind::PartialMatch
+            && matches!(
+                (s.payload, previous.deduced()),
+                (Some(cur), Some(prev))
+                    if self.ast.types.canonical_args(cur) != self.ast.types.canonical_args(prev)
+            );
         let refs = &mut self.ast.written_refs;
-        let key = refs.subst_key_of(s.kind, s.template, s.args, s.extra)?;
-        let previous = *refs.subst_key(key);
         match close {
             CloseKind::Aborted => None,
             CloseKind::Completed(outcome) => {
-                if previous.outcome != outcome {
+                if previous.outcome != outcome || s.skip_binding_diverged || partial_deduced_differs
+                {
                     refs.mark_subst_diverged(key);
                 }
                 None
@@ -2851,7 +2865,8 @@ impl Sema<'_, '_> {
             CloseKind::Failed { reason, reached, stable } => {
                 let effective_reason =
                     if s.skip_failed_child.is_some() { FailReason::CHILD } else { reason };
-                let changed = previous.outcome != SubstOutcome::Failed
+                let changed = s.skip_binding_diverged
+                    || previous.outcome != SubstOutcome::Failed
                     || !stable
                     || refs.subst_fail(key).is_none_or(|f| {
                         f.reason != effective_reason
@@ -2891,10 +2906,27 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            if self.ast.written_refs.subst_key(existing).outcome != SubstOutcome::Failed {
-                self.ast.written_refs.mark_subst_diverged(existing);
+            let refs = &mut self.ast.written_refs;
+            let previous = *refs.subst_key(existing);
+            let binding_differs = s.rows.iter().any(|r| {
+                let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
+                concrete
+                    && !rows_cover_written_binding(
+                        refs.subst_rows(existing),
+                        r.entry,
+                        r.entity,
+                        r.found,
+                        r.flags & SPEC_BUILTIN != 0,
+                    )
+            });
+            if previous.outcome != SubstOutcome::Failed
+                || binding_differs
+                || (previous.unaccounted() == Some(0)
+                    && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
+            {
+                refs.mark_subst_diverged(existing);
             }
-            return None;
+            return (previous.outcome == SubstOutcome::Failed).then_some(existing);
         }
         if s.poisoned
             || self.inst.fatal
@@ -3000,6 +3032,14 @@ impl Sema<'_, '_> {
         let has_failed_lookup = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedLookup(_)));
         let complete =
             ok && !s.poisoned && !has_failed_lookup && self.diags.error_count() == s.errors;
+        if let Some(existing) =
+            self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        {
+            if ok {
+                self.mark_uncovered_repeated_rows(s, existing, outcome, complete);
+            }
+            return (None, false);
+        }
         let mut withheld = false;
         let mut omit_parent_edge = false;
         let mut key = None;
@@ -3027,13 +3067,6 @@ impl Sema<'_, '_> {
                 // is accounted for. A silent child must keep the caller
                 // incomplete too.
                 omit_parent_edge = withheld && account.unaccounted == 0;
-            }
-            if let Some(existing) =
-                self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
-            {
-                debug_assert!(s.dependent_args, "only dependent arguments shadow a committed run");
-                self.mark_uncovered_repeated_rows(s, existing, withheld);
-                return (None, false);
             }
             if !withheld {
                 key = self.commit_recorded_key(s, outcome, &account, None);
@@ -3089,14 +3122,55 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn mark_uncovered_repeated_rows(&mut self, s: &KeyScope, existing: SubstKeyId, withheld: bool) {
+    fn shadow_root_differs(&mut self, s: &KeyScope, existing: SubstKeyId) -> bool {
+        let prev = self.ast.written_refs.subst_root(existing);
+        match (s.root.as_slice(), prev) {
+            ([cur], [prev]) => match (cur.as_type(), prev.as_type()) {
+                (Some(a), Some(b)) => self.ast.types.canonical(a) != self.ast.types.canonical(b),
+                _ => match (cur.as_args(), prev.as_args()) {
+                    (Some(a), Some(b)) => {
+                        self.ast.types.canonical_args(a) != self.ast.types.canonical_args(b)
+                    }
+                    _ => false,
+                },
+            },
+            _ => false,
+        }
+    }
+
+    fn mark_uncovered_repeated_rows(
+        &mut self,
+        s: &KeyScope,
+        existing: SubstKeyId,
+        outcome: SubstOutcome,
+        complete: bool,
+    ) {
+        let root_differs = self.shadow_root_differs(s, existing);
         let refs = &mut self.ast.written_refs;
+        let previous_outcome = refs.subst_key(existing).outcome;
         let previous = refs.subst_rows(existing);
-        if !withheld
-            && s.rows.len() == previous.len()
-            && s.rows.iter().all(|r| previous.contains(r))
+        let binding_differs = s.rows.iter().any(|r| {
+            let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
+            concrete
+                && !rows_cover_written_binding(
+                    previous,
+                    r.entry,
+                    r.entity,
+                    r.found,
+                    r.flags & SPEC_BUILTIN != 0,
+                )
+        });
+        let unresolved_differs = s.rows.iter().any(|r| {
+            r.flags & REF_UNRESOLVED != 0
+                && !previous.iter().any(|p| p.entry == r.entry && p.flags & REF_UNRESOLVED != 0)
+        });
+        if previous_outcome != outcome
+            || !complete
+            || binding_differs
+            || unresolved_differs
+            || root_differs
         {
-            return;
+            refs.mark_subst_diverged(existing);
         }
         // Point-of-use ADL can select another binding for the same canonical
         // arguments. Match Skip-mode coverage against the first run's key.
@@ -4163,7 +4237,10 @@ impl Sema<'_, '_> {
     /// Records the first failing entry observed during a `Skip` repeat
     /// so `repeated_attempt_key` can detect failure-point divergence (L1).
     pub(crate) fn note_skip_failed_lookup(&mut self, w: WrittenRefId) {
-        if self.key_scopes.scopes.is_empty() || self.in_written_resolution_trial() {
+        if self.key_scopes.scopes.is_empty()
+            || self.key_scopes.image_builds != 0
+            || self.in_written_resolution_trial()
+        {
             return;
         }
         let Some(id) = self.written_key_owner() else { return };
@@ -4175,6 +4252,7 @@ impl Sema<'_, '_> {
             || !matches!(
                 s.kind,
                 SubstKind::PartialMatch
+                    | SubstKind::Satisfaction
                     | SubstKind::Alias
                     | SubstKind::DefaultArg
                     | SubstKind::NttpType
@@ -4184,9 +4262,108 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         if self.in_requirement_for_scope(scope_ref) {
+            if let Some(existing) =
+                self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+                && !self
+                    .ast
+                    .written_refs
+                    .subst_rows(existing)
+                    .iter()
+                    .any(|r| r.entry == w && r.flags & REF_UNRESOLVED != 0)
+            {
+                self.key_scopes.scopes[id.0 as usize].skip_binding_diverged = true;
+            }
             return;
         }
-        self.key_scopes.scopes[id.0 as usize].skip_failed_entry.get_or_insert(w);
+        if s.kind != SubstKind::Satisfaction {
+            self.key_scopes.scopes[id.0 as usize].skip_failed_entry.get_or_insert(w);
+        }
+    }
+
+    /// Flags a `Skip` repeat of an already-committed key when a concrete lookup
+    /// binding is not covered by the committed key's rows (WP-4665).
+    pub(crate) fn note_skip_uncovered_binding(
+        &mut self,
+        entry: WrittenRefId,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        builtin: bool,
+    ) {
+        if self.key_scopes.scopes.is_empty()
+            || self.key_scopes.image_builds != 0
+            || self.in_written_resolution_trial()
+        {
+            return;
+        }
+        let Some(owner) = self.written_key_owner() else { return };
+        if owner.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        if s.mode != KeyMode::Skip || s.skip_binding_diverged {
+            return;
+        }
+        let Some(existing) =
+            self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        else {
+            return;
+        };
+        if !rows_cover_written_binding(
+            self.ast.written_refs.subst_rows(existing),
+            entry,
+            entity,
+            found,
+            builtin,
+        ) {
+            self.key_scopes.scopes[owner.0 as usize].skip_binding_diverged = true;
+        }
+    }
+
+    /// Flags a `Skip` repeat of an already-committed key when its substituted
+    /// canonical type root disagrees with the committed key's root (WP-4665).
+    pub(crate) fn check_skip_root_type(&mut self, id: KeyScopeId, ty: QualType) {
+        if self.key_scopes.image_builds != 0 {
+            return;
+        }
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
+        if s.mode != KeyMode::Skip || s.skip_binding_diverged {
+            return;
+        }
+        let Some(existing) =
+            self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        else {
+            return;
+        };
+        if let [slot] = self.ast.written_refs.subst_root(existing)
+            && let Some(prev) = slot.as_type()
+            && self.ast.types.canonical(prev) != self.ast.types.canonical(ty)
+        {
+            self.key_scopes.scopes[id.0 as usize].skip_binding_diverged = true;
+        }
+    }
+
+    /// Flags a `Skip` repeat of an already-committed key when its substituted
+    /// canonical argument-list root disagrees with the committed key's root
+    /// (WP-4665).
+    pub(crate) fn check_skip_root_args(&mut self, id: KeyScopeId, args: ArgListId) {
+        if self.key_scopes.image_builds != 0 {
+            return;
+        }
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
+        if s.mode != KeyMode::Skip || s.skip_binding_diverged {
+            return;
+        }
+        let Some(existing) =
+            self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+        else {
+            return;
+        };
+        if let [slot] = self.ast.written_refs.subst_root(existing)
+            && let Some(prev) = slot.as_args()
+            && self.ast.types.canonical_args(prev) != self.ast.types.canonical_args(args)
+        {
+            self.key_scopes.scopes[id.0 as usize].skip_binding_diverged = true;
+        }
     }
 
     #[cfg(test)]
@@ -7188,6 +7365,186 @@ mod tests {
                 Some(k1)
             );
             assert!(s.ast.written_refs.subst_diverged(k1), "1 -> 2 miss must mark diverged");
+        });
+    }
+
+    /// WP-4665: `Skip` repeats across all non-deduction key kinds mark the
+    /// committed key `diverged` on uncovered bindings, canonical root changes,
+    /// `Satisfaction` outcome flips, or `PartialMatch` deduced-arg changes,
+    /// while matching repeats stay clean; shadow repeats in verify mode never
+    /// increment `not_completed` even if poisoned and mark both `diverged` and
+    /// uncovered `Twin` rows.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "covers all 5 concrete key kinds and shadow repeat")]
+    fn skip_binding_and_root_divergence_across_concrete_kinds() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            RegionPart, RegionSpan, RootSlot, SpecRef, SpecUnkeyedKind, SubstOutcome,
+        };
+
+        // 1. Concrete `Skip` repeat binding divergence for all 5 non-deduction kinds.
+        for (kind, part) in [
+            (SubstKind::Alias, RegionPart::AliasType),
+            (SubstKind::DefaultArg, RegionPart::DefaultArg),
+            (SubstKind::NttpType, RegionPart::NttpType),
+            (SubstKind::Satisfaction, RegionPart::Constraint),
+            (SubstKind::PartialMatch, RegionPart::Args),
+        ] {
+            with_sema(|s| {
+                let t = s.ast.tu;
+                let w = entry(s);
+                let lo = w.index() as u32;
+                s.ast
+                    .written_refs
+                    .set_subst_region(t, &[RegionSpan { lo, hi: lo + 1, part, index: 0 }]);
+                let args = s.ast.types.arg_list(&[]);
+                let extra = if matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+                    t.raw()
+                } else {
+                    0
+                };
+                let payload = (kind == SubstKind::PartialMatch).then_some(args);
+                let first = s.key_scope_open(kind, t, args, extra, payload).unwrap();
+                s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+                let key = s.key_scope_close(first, true).expect("first commits");
+                assert!(!s.ast.written_refs.subst_diverged(key));
+                assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(0));
+
+                // Matching binding on Skip repeat does NOT diverge.
+                assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+                let same = s.key_scope_open(kind, t, args, extra, payload).unwrap();
+                assert_eq!(s.key_scopes.scopes[same.0 as usize].mode, KeyMode::Skip);
+                s.note_skip_uncovered_binding(w, Some(t), None, false);
+                assert_eq!(s.key_scope_close(same, true), None);
+                s.pop_inst_frame();
+                assert!(!s.ast.written_refs.subst_diverged(key), "{kind:?} matching repeat");
+
+                // Uncovered binding on Skip repeat marks diverged.
+                assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+                let diff = s.key_scope_open(kind, t, args, extra, payload).unwrap();
+                s.note_skip_uncovered_binding(w, Some(t), Some(t), false);
+                assert_eq!(s.key_scope_close(diff, true), None);
+                s.pop_inst_frame();
+                assert!(s.ast.written_refs.subst_diverged(key), "{kind:?} differing repeat");
+                assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
+            });
+        }
+
+        // 2. Satisfaction outcome flip (Unsatisfied -> Substituted) marks diverged.
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let args = s.ast.types.arg_list(&[]);
+            let first = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
+            let key = s
+                .key_scope_close_as(first, true, SubstOutcome::Unsatisfied)
+                .expect("unsatisfied commits");
+            assert!(!s.ast.written_refs.subst_diverged(key));
+
+            let repeat = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
+            assert_eq!(s.key_scope_close_as(repeat, true, SubstOutcome::Substituted), None);
+            assert!(s.ast.written_refs.subst_diverged(key));
+        });
+
+        // 3. PartialMatch deduced-arg divergence & Alias/DefaultArg canonical root divergence.
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let int_ty = kiln_ast::QualType::unqual(kiln_ast::TypeId::INT);
+            let char_ty = kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR);
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(int_ty)]);
+            let a_char = s.ast.types.arg_list(&[TemplateArg::ty(char_ty)]);
+
+            // PartialMatch deduced payload change.
+            let p1 = s.key_scope_open(SubstKind::PartialMatch, t, a_int, 0, Some(a_int)).unwrap();
+            let pk = s.key_scope_close(p1, true).unwrap();
+            let p2 = s.key_scope_open(SubstKind::PartialMatch, t, a_int, 0, Some(a_char)).unwrap();
+            assert_eq!(s.key_scope_close(p2, true), None);
+            assert!(s.ast.written_refs.subst_diverged(pk));
+
+            // Alias canonical type root change.
+            let al1 = s.key_scope_open(SubstKind::Alias, t, a_int, 0, None).unwrap();
+            s.key_scope_set_root(al1, &[RootSlot::ty(int_ty)]);
+            let alk = s.key_scope_close(al1, true).unwrap();
+            let al2 = s.key_scope_open(SubstKind::Alias, t, a_int, 0, None).unwrap();
+            s.check_skip_root_type(al2, int_ty);
+            assert_eq!(s.key_scope_close(al2, true), None);
+            assert!(!s.ast.written_refs.subst_diverged(alk));
+            let al3 = s.key_scope_open(SubstKind::Alias, t, a_int, 0, None).unwrap();
+            s.check_skip_root_type(al3, char_ty);
+            assert_eq!(s.key_scope_close(al3, true), None);
+            assert!(s.ast.written_refs.subst_diverged(alk));
+
+            // DefaultArg canonical args root change.
+            let d1 = s.key_scope_open(SubstKind::DefaultArg, t, a_int, t.raw(), None).unwrap();
+            s.key_scope_set_root(d1, &[RootSlot::args(a_int)]);
+            let dk = s.key_scope_close(d1, true).unwrap();
+            let d2 = s.key_scope_open(SubstKind::DefaultArg, t, a_int, t.raw(), None).unwrap();
+            s.check_skip_root_args(d2, a_char);
+            assert_eq!(s.key_scope_close(d2, true), None);
+            assert!(s.ast.written_refs.subst_diverged(dk));
+        });
+
+        // 4. Shadow repeat in verify mode: marks both `diverged` and uncovered
+        //    ordinary `Twin`, and when poisoned does not increment `not_completed`.
+        with_sema(|s| {
+            s.set_verify_written_substitutions(true);
+            let t = s.ast.tu;
+            let w = entry(s);
+            let lo = w.index() as u32;
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo, hi: lo + 1, part: RegionPart::DefaultArg, index: 0 }],
+            );
+            let param = s.ast.types.canon_template_type_parm(0, 0, false);
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(param))]);
+            let first = s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
+            s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+            let key = s.key_scope_close(first, true).expect("first commits");
+            let nc_before = s.ast.written_refs.subst_not_completed(SubstKind::DefaultArg);
+
+            let repeat = s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
+            assert!(s.key_scope_records(repeat));
+            let binding = SubstRef { found: Some(t), ..row(w, t) };
+            s.key_scope_push(sref(s, repeat.0), binding).unwrap();
+            let covered_spec = s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: t,
+                entity: Some(t),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            let uncovered_spec = s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: t,
+                entity: Some(t),
+                found: Some(t),
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Adl,
+                unkeyed: 0,
+            });
+            s.key_scopes.scopes[repeat.0 as usize].events.extend([
+                super::ScopeEvent::Twin(covered_spec, SpecUnkeyedKind::DefaultArg),
+                super::ScopeEvent::Twin(uncovered_spec, SpecUnkeyedKind::DefaultArg),
+            ]);
+            s.key_scope_poison(sref(s, repeat.0));
+            assert_eq!(s.key_scope_close(repeat, true), None);
+            assert!(s.ast.written_refs.subst_diverged(key));
+            assert_eq!(s.ast.written_refs.subst_not_completed(SubstKind::DefaultArg), nc_before);
+            assert!(
+                !s.ast.written_refs.spec(covered_spec).was_unkeyed(SpecUnkeyedKind::DefaultArg)
+            );
+            assert!(
+                s.ast.written_refs.spec(uncovered_spec).was_unkeyed(SpecUnkeyedKind::DefaultArg)
+            );
         });
     }
 }

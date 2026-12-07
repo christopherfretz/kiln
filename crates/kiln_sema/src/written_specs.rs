@@ -2056,6 +2056,9 @@ impl Sema<'_, '_> {
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {
                 return WrittenPush::default();
             }
+            if concrete {
+                self.note_skip_uncovered_binding(w, entity, found, builtin);
+            }
             if concrete && let Some(owner) = keys.miss {
                 self.record_written_spec_miss(owner, r.range.lo);
             } else {
@@ -2124,6 +2127,9 @@ impl Sema<'_, '_> {
             }
             None => None,
         };
+        if key.is_none() && (entity.is_some() || builtin) {
+            self.note_skip_uncovered_binding(w, entity, found, builtin);
+        }
         let spec = keys.spec.map(|_| {
             if let Some(kind) = keys.template_kind
                 && key.is_none()

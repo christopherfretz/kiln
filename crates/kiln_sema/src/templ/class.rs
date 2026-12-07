@@ -749,38 +749,42 @@ impl Sema<'_, '_> {
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
             && self.ast.exprs.lambdas.len() == lambdas;
-        if let Some(k) = alias_key
-            && self.key_scope_records(k)
-        {
-            if let Ok(u) = r
+        if let Some(k) = alias_key {
+            if self.key_scope_records(k) {
+                if let Ok(u) = r
+                    && !sfinae_trapped
+                {
+                    let root = if dependent_args {
+                        // Replaying dependent arguments can substitute the same
+                        // requires-expression and change its declarations or
+                        // consult a different cache. Use the ordinary run's
+                        // canonical result for definition-time evidence.
+                        // A dependent class-value conversion can carry facts
+                        // outside the canonical argument profile. Keep the
+                        // bound rows marked when that conversion was needed.
+                        (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
+                    } else if subst_args == conv.canonical {
+                        Some(u)
+                    } else {
+                        self.replay_alias_key_root(|s| {
+                            let _ = args.levels.pop();
+                            args.push(conv.canonical, tmpl, LevelMode::Substitute);
+                            substitute(s, &args)
+                        })
+                    };
+                    if let Some(root) = root {
+                        self.replay_member_alias_type_rows(k, &pairs, false);
+                        self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
+                    } else {
+                        self.key_scope_poison_missing_root(k);
+                    }
+                } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
+                    self.replay_member_alias_type_rows(k, &pairs, true);
+                }
+            } else if let Ok(u) = r
                 && !sfinae_trapped
             {
-                let root = if dependent_args {
-                    // Replaying dependent arguments can substitute the same
-                    // requires-expression and change its declarations or
-                    // consult a different cache. Use the ordinary run's
-                    // canonical result for definition-time evidence.
-                    // A dependent class-value conversion can carry facts
-                    // outside the canonical argument profile. Keep the
-                    // bound rows marked when that conversion was needed.
-                    (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
-                } else if subst_args == conv.canonical {
-                    Some(u)
-                } else {
-                    self.replay_alias_key_root(|s| {
-                        let _ = args.levels.pop();
-                        args.push(conv.canonical, tmpl, LevelMode::Substitute);
-                        substitute(s, &args)
-                    })
-                };
-                if let Some(root) = root {
-                    self.replay_member_alias_type_rows(k, &pairs, false);
-                    self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
-                } else {
-                    self.key_scope_poison_missing_root(k);
-                }
-            } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
-                self.replay_member_alias_type_rows(k, &pairs, true);
+                self.check_skip_root_type(k, u);
             }
         }
         self.templ.dependent_subst_frame = saved_dep;
