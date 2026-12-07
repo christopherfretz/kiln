@@ -794,7 +794,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             Some(sc) => {
                 r != loc
                     && match sc.side {
-                        WrittenSide::Before | WrittenSide::Leading(_) => r > sc.bound,
+                        WrittenSide::Before | WrittenSide::Leading(_) => {
+                            if r.is_macro() || sc.bound.is_macro() {
+                                crate::templ::written::token_cmp(self.sema.diags.sm(), r, sc.bound)
+                                    .is_gt()
+                            } else {
+                                r > sc.bound
+                            }
+                        }
                         WrittenSide::After => r < sc.bound,
                         WrittenSide::Expansion { .. } => false,
                     }

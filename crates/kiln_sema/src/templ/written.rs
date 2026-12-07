@@ -80,6 +80,17 @@ impl WrittenScope {
     pub(crate) const fn after(at: Loc) -> Self {
         WrittenScope { anchor: at, side: WrittenSide::After, bound: at, limit: Loc::INVALID }
     }
+
+    /// The unbounded expansion-order scope anchored at `at`: the first
+    /// occurrence at or after `at` in token expansion order (WP-4477).
+    pub(crate) const fn expansion(at: Loc) -> Self {
+        WrittenScope {
+            anchor: at,
+            side: WrittenSide::Expansion { include_end: true },
+            bound: at,
+            limit: Loc::INVALID,
+        }
+    }
 }
 
 /// A dependent parameter of a function type written inside another
@@ -368,15 +379,26 @@ impl Sema<'_, '_> {
         let mut file = None;
         let mut candidates = v.as_slice();
         if start.is_file()
-            && limit.is_file()
-            && sm.entry_bounds(start).is_some_and(|(_, hi)| limit <= hi)
-            && !sm.has_inclusion_or_embed_in(start, limit)
+            && let Some((_, hi)) = sm.entry_bounds(start)
         {
-            file = v
-                .get(v.partition_point(|&at| at < start || (after.is_some() && at == start)))
-                .copied()
-                .filter(|&at| at < limit || include_end && at == limit);
-            candidates = &v[v.partition_point(|at| !at.is_macro())..];
+            if limit.is_file() && limit <= hi && !sm.has_inclusion_or_embed_in(start, limit) {
+                file = v
+                    .get(v.partition_point(|&at| at < start || (after.is_some() && at == start)))
+                    .copied()
+                    .filter(|&at| at < limit || include_end && at == limit);
+                candidates = &v[v.partition_point(|at| !at.is_macro())..];
+            } else if !limit.is_valid() {
+                let first = v
+                    .get(v.partition_point(|&at| at < start || (after.is_some() && at == start)))
+                    .copied()
+                    .filter(|&at| at <= hi);
+                if let Some(at) = first
+                    && !sm.has_inclusion_or_embed_in(start, at)
+                {
+                    file = Some(at);
+                    candidates = &v[v.partition_point(|l| !l.is_macro())..];
+                }
+            }
         }
         candidates
             .iter()
@@ -438,16 +460,28 @@ impl Sema<'_, '_> {
         {
             let found = match sc.side {
                 WrittenSide::Before | WrittenSide::Leading(_) => {
-                    v.partition_point(|&l| l <= sc.bound).checked_sub(1).and_then(|i| v.get(i))
+                    if v.last().is_some_and(|l| l.is_macro()) || sc.bound.is_macro() {
+                        let sm = self.diags.sm();
+                        v.iter()
+                            .copied()
+                            .filter(|&at| !token_cmp(sm, at, sc.bound).is_gt())
+                            .max_by(|&a, &b| token_cmp(sm, a, b))
+                    } else {
+                        v.partition_point(|&l| l <= sc.bound)
+                            .checked_sub(1)
+                            .and_then(|i| v.get(i))
+                            .copied()
+                    }
                 }
                 WrittenSide::After => v
                     .get(v.partition_point(|&l| l < sc.bound))
-                    .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit),
+                    .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit)
+                    .copied(),
                 WrittenSide::Expansion { .. } => {
                     return self.written_loc_in_expansion(key, sc, None);
                 }
             };
-            if let Some(&l) = found {
+            if let Some(l) = found {
                 return l;
             }
             if sc.limit.is_valid() {

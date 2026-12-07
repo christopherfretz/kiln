@@ -796,18 +796,23 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The occurrence rule of pattern declaration `d`'s type at `loc`
-    /// (§5.8): the first occurrence from its decl-specifiers when their
-    /// start is known (a parameter, a field), so a declarator such as
-    /// `int (*p)(T::type)` finds its own; else the last one before the
-    /// declarator-id, or where it would be.
+    /// (§5.8): the first occurrence from its decl-specifiers in token
+    /// expansion order when their start is known (a parameter, a field,
+    /// a typedef, a variable), so a declarator such as
+    /// `int (*p)(T::type)` or a macro-spelled dependent type finds its
+    /// own (WP-4477); else the last one before the declarator-id, or
+    /// where it would be.
     pub(crate) fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
+        let sm = self.sema.diags.sm();
         match self.sema.ast.decls.cold.begin_loc.get(d) {
-            Some(&begin) if begin < loc => WrittenScope {
-                anchor: loc,
-                side: WrittenSide::After,
-                bound: begin,
-                limit: Loc::INVALID,
-            },
+            Some(&begin) if crate::templ::written::token_cmp(sm, begin, loc).is_lt() => {
+                WrittenScope {
+                    anchor: loc,
+                    side: WrittenSide::Expansion { include_end: true },
+                    bound: begin,
+                    limit: Loc::INVALID,
+                }
+            }
             _ => WrittenScope {
                 anchor: loc,
                 side: WrittenSide::Before,
@@ -864,9 +869,24 @@ impl Substituter<'_, '_, '_> {
         let bound = match self.sema.templ.trailing_arrow.get(&source) {
             Some(&arrow) if trailing => arrow,
             _ if conversion => source_loc,
-            _ => last.map_or(source_loc, |p| ast.decls.get(p).loc().max(source_loc)),
+            _ => last.map_or(source_loc, |p| {
+                let pl = ast.decls.get(p).loc();
+                if crate::templ::written::token_cmp(self.sema.diags.sm(), pl, source_loc).is_gt() {
+                    pl
+                } else {
+                    source_loc
+                }
+            }),
         };
-        (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
+        (
+            WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Expansion { include_end: true },
+                bound,
+                limit: Loc::INVALID,
+            },
+            false,
+        )
     }
 
     /// The occurrence rule (§5.8) of pattern function `d`'s return type
@@ -2199,7 +2219,7 @@ impl Substituter<'_, '_, '_> {
         // `typedef T x;` names its type from its decl-specifiers (or
         // before `x`), `using x = T;` after `x`.
         let scope = if n.kind() == DeclKind::TypeAlias {
-            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc, limit: Loc::INVALID }
+            WrittenScope::expansion(loc)
         } else {
             self.decl_written_scope(d, loc)
         };
@@ -2372,12 +2392,11 @@ impl Substituter<'_, '_, '_> {
         let fixed = if data.is_fixed() {
             // Written after the enumeration's name (§5.8).
             data.int_type.map(|t| {
-                self.with_written_scope(WrittenScope::after(loc), |s| s.ty(t, loc)).unwrap_or_else(
-                    |_| {
+                self.with_written_scope(WrittenScope::expansion(loc), |s| s.ty(t, loc))
+                    .unwrap_or_else(|_| {
                         failed = true;
                         QualType::INT
-                    },
-                )
+                    })
             })
         } else {
             None
@@ -2604,7 +2623,7 @@ impl Substituter<'_, '_, '_> {
         // `friend Ts...;` ([class.friend]/3, P2893): one friend
         // per element of the expansion.
         // Written after `friend` (§5.8).
-        let tys = self.with_written_scope(WrittenScope::after(loc), |s| {
+        let tys = self.with_written_scope(WrittenScope::expansion(loc), |s| {
             if crate::templ::pack::type_pattern(s.sema, ty).is_some() {
                 s.expand_types(&[ty], loc)
             } else {

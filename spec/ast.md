@@ -11296,7 +11296,15 @@ interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
 (WP-4456). Each copy of a repeated macro argument has its own
 occurrence. A spelling in the body, base list or requires-clause cannot
-supply an argument's row. The scope leaves the key's argument roots and
+supply an argument's row. Declaration-level scopes (class members,
+parameters, typedefs, type aliases, variables, trailing return types,
+conversion functions, fixed enum bases, friends, base-specifiers, alias
+templates, default template arguments, and expression scopes) use the
+same token expansion order (`WrittenSide::Expansion`) so macro-spelled
+repeated dependent names in template bodies and partial specialization
+bodies each resolve to their own written occurrence rather than
+colliding with an earlier declaration or a partial specialization's
+argument list (WP-4477). The scope leaves the key's argument roots and
 the body's separate `specs()` rows intact. Substitution uses the same
 scope to select locations for implicit instantiation with or without
 written-reference recording (WP-4646). PCH snapshots and declaration

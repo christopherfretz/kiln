@@ -8786,12 +8786,15 @@ fn misses_are_local_to_the_substitution_key() {
 
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
-/// comes from a type written through a macro in the default's lambda body.
+/// comes from a repeated dependent type in a requires-expression parameter
+/// inside the default's lambda body.
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
 
-    let src = include_str!("../../../tests/conformance/written_refs/subst-default-macro-miss.cpp");
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/subst-default-requires-param-miss.cpp"
+    );
     for keys in [false, true] {
         let opts = ParseOptions {
             written_refs: true,
@@ -8804,8 +8807,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
             let [miss] = refs.spec_misses() else {
                 panic!("one ordinary miss: {:?}", refs.spec_misses())
             };
-            assert_eq!(line_col(sm, miss.at), (9, 24));
-            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (13, 8));
+            assert_eq!(line_col(sm, miss.at), (11, 78));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (12, 8));
             if keys {
                 let [(id, default), (_, partial)] = refs.subst_keys().collect::<Vec<_>>()[..]
                 else {
@@ -15496,5 +15499,208 @@ DefConvNttp<n1::A> dc;
             }
             assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
+    }
+}
+
+const WP4477_SRC: &str = r"
+template <class...> using Void = void;
+template <class A, class B> struct Pair { A first; B second; };
+namespace n {
+    struct Base {};
+    struct Base2 {};
+    struct S {
+        struct X {};
+        using I = int;
+        using B = Base;
+    };
+    struct S2 {
+        struct X {};
+        using I = long;
+        using B = Base2;
+    };
+}
+
+#define PASS(x) x
+#define PASS2(x) PASS(x)
+#define WHOLE typename T::X
+#define FIELD(name) typename T::X name;
+#define TWO_FIELDS typename T::X m1; typename T::X m2;
+#define PAIR(x) Pair<x, x>
+
+template <class T> struct Body {
+    PASS(typename T::X) f1;
+    PASS(typename T::X) f2;
+    PASS2(typename T::X) n1;
+    PASS2(typename T::X) n2;
+    WHOLE w1;
+    WHOLE w2;
+    typename T::X mix1;
+    PASS(typename T::X) mix2;
+    PASS(typename T::X) mix3;
+    typename T::X mix4;
+    FIELD(mf1)
+    FIELD(mf2)
+    TWO_FIELDS
+    const PASS(typename T::X) cf1{};
+    const PASS(typename T::X) cf2{};
+    PAIR(typename T::X) p1;
+    PAIR(typename T::X) p2;
+    PASS(typename T::X) md1, (*md2)(PASS(typename T::X));
+    static PASS(typename T::X) s1;
+    static PASS(typename T::X) s2;
+    typedef PASS(typename T::X) TD1;
+    typedef PASS(typename T::X) TD2;
+    using A1 = PASS(typename T::X);
+    using A2 = PASS(typename T::X);
+    PASS(typename T::X) r1();
+    PASS(typename T::X) r2();
+    auto tr1() -> PASS(typename T::X);
+    auto tr2() -> PASS(typename T::X);
+    operator PASS(typename T::X)();
+    void fn1(PASS(typename T::X) a, PASS(typename T::X) b);
+    void fn2(PASS(typename T::X), PASS(typename T::X));
+    enum E1 : PASS(typename T::I);
+    enum E2 : PASS(typename T::I);
+    friend PASS(typename T::X);
+    friend PASS(typename T::X);
+    int arr1[sizeof(PASS(typename T::X))];
+    int arr2[sizeof(PASS(typename T::X))];
+    template <PASS(typename T::I) V1, PASS(typename T::I) V2> struct MN {};
+    template <class U> using MA1 = PASS(typename T::X);
+    template <class U> using MA2 = PASS(typename T::X);
+    template <class U> static PASS(typename T::X) mt1;
+    template <class U> static PASS(typename T::X) mt2;
+};
+
+template <class T> PASS(typename T::X) Body<T>::s1{};
+template <class T> PASS(typename T::X) Body<T>::s2{};
+
+template <class T> struct Derived : PASS(T::B) {
+    PASS(typename T::B) b1;
+    PASS(typename T::B) b2;
+};
+
+template <class T, class = void> struct PartialPlainArg {};
+template <class T> struct PartialPlainArg<T, Void<typename T::X>> {
+    PASS(typename T::X) a;
+    PASS(typename T::X) b;
+};
+
+template <class T, class = void> struct PartialMacroArg {};
+template <class T> struct PartialMacroArg<T, Void<PASS(typename T::X)>> {
+    PASS(typename T::X) a;
+    PASS(typename T::X) b;
+};
+
+template <class T, class = void> PASS(typename T::X) vt{};
+template <class T> PASS(typename T::X) vt<T, Void<typename T::X>>{};
+
+Body<n::S> body_inst;
+Body<n::S2> body_inst2;
+auto *s1_ptr = &Body<n::S>::s1;
+auto *s2_ptr = &Body<n::S>::s2;
+auto *s1_ptr2 = &Body<n::S2>::s1;
+auto *s2_ptr2 = &Body<n::S2>::s2;
+Body<n::S>::MN<1, 2> mn_inst;
+Body<n::S2>::MN<1L, 2L> mn_inst2;
+Body<n::S>::MA1<int> ma1_inst;
+Body<n::S>::MA2<int> ma2_inst;
+Body<n::S2>::MA1<int> ma1_inst2;
+Body<n::S2>::MA2<int> ma2_inst2;
+auto *mt1_ptr = &Body<n::S>::mt1<int>;
+auto *mt2_ptr = &Body<n::S>::mt2<int>;
+auto *mt1_ptr2 = &Body<n::S2>::mt1<int>;
+auto *mt2_ptr2 = &Body<n::S2>::mt2<int>;
+Derived<n::S> derived_inst;
+Derived<n::S2> derived_inst2;
+PartialPlainArg<n::S> partial_plain_inst;
+PartialPlainArg<n::S2> partial_plain_inst2;
+PartialMacroArg<n::S> partial_macro_inst;
+PartialMacroArg<n::S2> partial_macro_inst2;
+auto *vt_ptr = &vt<n::S>;
+auto *vt_ptr2 = &vt<n::S2>;
+";
+
+#[test]
+fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
+    let src = WP4477_SRC;
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat {compat} keys={keys}: unexpected spec misses: {:?}",
+                    refs.spec_misses()
+                );
+
+                let src_lines: Vec<&str> = src.lines().collect();
+                let mut dep_entries = 0usize;
+                for (id, row) in refs.iter() {
+                    if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                        continue;
+                    }
+                    if !matches!(row.role, RefRole::Type | RefRole::Base) {
+                        continue;
+                    }
+                    let text = sm.span_text(row.range).unwrap_or("");
+                    if !matches!(text, "X" | "I" | "B") {
+                        continue;
+                    }
+                    dep_entries += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let keyed: Vec<_> = refs.subst_rows_of(id).collect();
+                    let exp_line = sm.line_col(sm.expansion_loc(row.range.lo)).unwrap().line;
+                    let line_text =
+                        src_lines.get(exp_line.saturating_sub(1) as usize).copied().unwrap_or("");
+                    if line_text.contains("template <class T, class = void> PASS(") {
+                        // Primary variable template never selected (partial wins).
+                        continue;
+                    }
+                    if line_text.contains("Void<") && !line_text.contains("vt<T,") {
+                        // Class partial-argument X entries must carry only the
+                        // partial-match keyed rows (never body spec rows).
+                        assert!(
+                            specs.is_empty(),
+                            "compat {compat} keys={keys}: partial-arg '{text}' at line {exp_line} ({line_text:?}) got body spec rows: {specs:?}"
+                        );
+                        if keys {
+                            assert_eq!(
+                                keyed.len(),
+                                2,
+                                "compat {compat} keys={keys}: partial-arg '{text}' at line {exp_line} ({line_text:?}) expected 2 partial keyed rows, got {keyed:?}"
+                            );
+                        }
+                    } else if line_text.contains("vt<T,") {
+                        // Variable template partial has its return type (2 specs)
+                        // and its Void<typename T::X> arg (2 partial keyed rows).
+                        if keys {
+                            assert_eq!(
+                                specs.len() + keyed.len(),
+                                2,
+                                "compat {compat} keys={keys}: var partial '{text}' at line {exp_line} expected 2 rows, got specs={specs:?} keyed={keyed:?}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(
+                            specs.len(),
+                            2,
+                            "compat {compat} keys={keys}: dependent '{text}' at exp line {exp_line} ({line_text:?}) expected 2 distinct specialization rows, got specs={specs:?} keyed={keyed:?}"
+                        );
+                    }
+                }
+                assert!(
+                    dep_entries >= 48,
+                    "compat {compat} keys={keys}: expected >= 48 dependent entries, got {dep_entries}"
+                );
+            });
+        }
     }
 }
