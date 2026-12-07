@@ -5571,3 +5571,95 @@ fn libstdcxx_node_handles_record_member_alias_pointer() {
         }
     }
 }
+
+/// WP-4705: failed attempt `found=` (unusable lookup) and `at=` (access,
+/// call-arity, and single-candidate overload failures) survive PCH snapshot
+/// and BMI native image carry without changing schema versions.
+#[test]
+fn failed_attempt_found_and_at_round_trip_through_pch_and_bmi() {
+    let dir = scratch("failed-attempt-found-at-carry");
+    let common = "\
+template<class...> using void_t = void;\n\
+namespace n {\n\
+struct Good {};\n\
+class X {\n\
+  using secret = int;\n\
+public:\n\
+  int type;\n\
+  static int arity(int);\n\
+};\n\
+int take(Good);\n\
+}\n\
+template<class T, class = void> struct Unusable { static constexpr bool v = false; };\n\
+template<class T> struct Unusable<T, void_t<typename T::type>> { static constexpr bool v = true; };\n\
+template<class T, class = void> struct Access { static constexpr bool v = false; };\n\
+template<class T> struct Access<T, void_t<typename T::secret>> { static constexpr bool v = true; };\n";
+    let calls = "\
+template<class T, class = void> struct Arity { static constexpr bool v = false; };\n\
+template<class T> struct Arity<T, void_t<decltype(T::arity(1, 2))>> { static constexpr bool v = true; };\n\
+template<class T, class = void> struct Single { static constexpr bool v = false; };\n\
+template<class T> struct Single<T, void_t<decltype(take(T{}))>> { static constexpr bool v = true; };\n\
+inline constexpr bool w3 = Arity<n::X>::v;\n\
+inline constexpr bool w4 = Single<n::X>::v;\n";
+    let warm = "inline constexpr bool w1 = Unusable<n::X>::v;\ninline constexpr bool w2 = Access<n::X>::v;\n";
+    std::fs::write(dir.join("defs.h"), format!("\n\n{common}{warm}{calls}")).unwrap();
+    std::fs::write(
+        dir.join("defs.cppm"),
+        format!("export module defs;\nexport {{\n{common}{warm}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("direct.cpp"), "\nstatic_assert(!w1 && !w2 && !w3 && !w4);\n").unwrap();
+    std::fs::write(dir.join("import.cpp"), "import defs;\nstatic_assert(!w1 && !w2);\n").unwrap();
+
+    let check = |out: &Out, src: &str, with_calls: bool| {
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let mut needles = vec![
+            format!(
+                "found=n::X::type@{src}:9:5 key=partial:Unusable@{src}:15:26<n::X, void> naming=n::X@{src}:6:7 failed"
+            ),
+            format!(
+                "keys  key=partial:Unusable@{src}:15:26<n::X, void> fail=sema_typename_nested_not_type at={src}:15:57"
+            ),
+            format!(
+                "keys  key=partial:Access@{src}:17:26<n::X, void> fail=sema_access_member at={src}:17:55"
+            ),
+        ];
+        if with_calls {
+            needles.push(format!("keys  key=partial:Arity@{src}:21:26<n::X, void> fail=sema_call_too_many_args at={src}:21:54"));
+            needles.push(format!("keys  key=partial:Single@{src}:23:26<n::X, void> fail=sema_ovl_no_viable_function_in_call at={src}:23:52"));
+        }
+        for needle in needles {
+            assert!(out.stdout.contains(&needle), "missing `{needle}` in:\n{}", out.stdout);
+        }
+    };
+
+    let dump =
+        ["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+    check(
+        &kiln(&dir, &[&dump[..], &["-include", "defs.h", "direct.cpp"]].concat()),
+        "defs.h",
+        true,
+    );
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-ref-keys", "-x", "c++-header", "defs.h", "-o", "defs.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let restored = kiln(&dir, &[&dump[..], &["-include-pch", "defs.pch", "direct.cpp"]].concat());
+    assert!(restored.stderr.contains("snapshot-timing: restore"), "{}", restored.stderr);
+    check(&restored, "defs.h", true);
+
+    let pre = ["-std=c++20", "-fkiln-written-ref-keys", "-fkiln-bmi-image", "--precompile"];
+    let bmi =
+        kiln(&dir, &[&pre[..], &["-x", "c++-module", "defs.cppm", "-o", "defs.pcm"]].concat());
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let imp = ["-v", "-fkiln-bmi-image", "-fmodule-file=defs=defs.pcm", "import.cpp"];
+    let imported = kiln(&dir, &[&dump[..], &imp[..]].concat());
+    assert!(
+        imported.stderr.contains("imported 'defs' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    check(&imported, "defs.cppm", false);
+}

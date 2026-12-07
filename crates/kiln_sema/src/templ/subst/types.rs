@@ -953,7 +953,8 @@ impl Substituter<'_, '_, '_> {
                     // only as a variable's whole declared type.
                     if self.ctad_typename != Some(q.without_quals()) {
                         if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
-                            self.note_spec_type(q, loc, None, None, Some(n), None);
+                            let f = found.found.first().copied().or(Some(d));
+                            self.note_spec_type(q, loc, None, f, Some(n), found.naming);
                         }
                         let at = self.sema.ast.decls.get(d).loc();
                         let note = self.sema.diag(DiagId::note_template_decl_here, at);
@@ -967,7 +968,9 @@ impl Substituter<'_, '_, '_> {
                         return Err(SubstFail);
                     }
                     self.sema.mark_type_referenced(d);
+                    let trapped = self.sema.sfinae_errors();
                     self.sema.check_found_access(&found, loc);
+                    let access_failed = self.sema.sfinae_errors() > trapped;
                     self.note_spec_type(
                         q,
                         loc,
@@ -976,6 +979,9 @@ impl Substituter<'_, '_, '_> {
                         Some(n),
                         found.naming,
                     );
+                    if access_failed {
+                        self.note_spec_type_failure(q, loc);
+                    }
                     return Ok(self.sema.ctad_placeholder(d, Some(n), (loc, loc)));
                 }
                 if !matches!(
@@ -983,7 +989,8 @@ impl Substituter<'_, '_, '_> {
                     DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::CXXRecord | DeclKind::Enum
                 ) {
                     if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
-                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                        let f = found.found.first().copied().or(Some(d));
+                        self.note_spec_type(q, loc, None, f, Some(n), found.naming);
                     }
                     let at = self.sema.ast.decls.get(d).loc();
                     let n = crate::decl::sym_str(self.sema, name);
@@ -1000,12 +1007,14 @@ impl Substituter<'_, '_, '_> {
                 self.sema.mark_type_referenced(d);
                 // [class.access]/4, [temp.deduct.general]/8: checked now,
                 // a substitution failure in a SFINAE context.
+                let trapped = self.sema.sfinae_errors();
                 self.sema.check_found_access(&found, loc);
                 if keyword == kiln_ast::types::TagKeyword::Typename
                     && self.sema.kind_of(d) == DeclKind::CXXRecord
                 {
                     self.ctor_name_despite_keyword(n, name, false, loc);
                 }
+                let failed = self.sema.sfinae_errors() > trapped;
                 // What the name resolved to in this specialization
                 // (spec/ast.md §18.9).
                 self.note_spec_type(
@@ -1016,6 +1025,9 @@ impl Substituter<'_, '_, '_> {
                     Some(n),
                     found.naming,
                 );
+                if failed {
+                    self.note_spec_type_failure(q, loc);
+                }
                 let t = self.decl_type(d);
                 // The keyword is kept as written (clang: `typename S::type`).
                 Ok(self.sema.ast.types.elaborated(keyword, Some(n), t))
@@ -1278,6 +1290,7 @@ impl Substituter<'_, '_, '_> {
                                         None,
                                         Some(n),
                                         false,
+                                        None,
                                     );
                                 }
                             } else {
@@ -1312,19 +1325,25 @@ impl Substituter<'_, '_, '_> {
                 };
                 let loc = self.written(WrittenKey::Type(q), loc);
                 self.dtor_template_name = no_kw;
-                let Ok(d) = self.member_template_named(n, name, loc) else {
-                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
-                        if !as_nns || self.has_spec_type_node(q, loc) {
-                            self.note_spec_type(q, loc, None, None, Some(n), None);
-                        } else {
-                            self.note_failed_nns(loc, Some(n));
+                let trapped = self.sema.sfinae_errors();
+                let d = match self.member_template_named_found(n, name, loc) {
+                    Ok(d) => d,
+                    Err(found_decl) => {
+                        if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
+                            if !as_nns || self.has_spec_type_node(q, loc) {
+                                self.note_spec_type(q, loc, None, found_decl, Some(n), None);
+                            } else {
+                                let pat_loc = self.pattern_loc(q, loc);
+                                self.note_failed_nns_found(pat_loc, Some(n), found_decl);
+                            }
                         }
+                        return Err(SubstFail);
                     }
-                    return Err(SubstFail);
                 };
                 if !as_nns {
                     self.ctor_name_despite_keyword(n, name, true, loc);
                 }
+                let failed = self.sema.sfinae_errors() > trapped;
                 let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
                 // `T::template X<U>` names the member template `d` in this
                 // specialization (spec/ast.md §18.9, WP-3731). As a
@@ -1332,6 +1351,14 @@ impl Substituter<'_, '_, '_> {
                 // (§18.9.4), so no type node is a miss there.
                 if !as_nns || self.has_spec_type_node(q, loc) {
                     self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
+                    if failed {
+                        self.note_spec_type_failure(q, loc);
+                    }
+                } else if failed {
+                    let pat_loc = self.pattern_loc(q, loc);
+                    if !self.guessed(pat_loc) {
+                        self.sema.note_written_attempt_failure_at_loc(pat_loc);
+                    }
                 }
                 let underlying = self.sema.template_name_for(d);
                 let tn = self.sema.ast.types.template_name(TemplateName::Qualified {
@@ -1508,19 +1535,31 @@ impl Substituter<'_, '_, '_> {
         name: kiln_source::symbol::Symbol,
         loc: Loc,
     ) -> SubstResult<DeclId> {
-        self.member_template_named_dn(n, kiln_ast::names::DeclName::ident(name), loc)
+        self.member_template_named_dn_found(n, kiln_ast::names::DeclName::ident(name), loc)
+            .map_err(|_| SubstFail)
+    }
+
+    pub(crate) fn member_template_named_found(
+        &mut self,
+        n: NnsId,
+        name: kiln_source::symbol::Symbol,
+        loc: Loc,
+    ) -> Result<DeclId, Option<DeclId>> {
+        self.member_template_named_dn_found(n, kiln_ast::names::DeclName::ident(name), loc)
     }
 
     /// [`Self::member_template_named`] for any name: `T::template
-    /// operator-<double>` names an operator function template.
-    pub(crate) fn member_template_named_dn(
+    /// operator-<double>` names an operator function template. On failure,
+    /// returns `Err(Some(found))` when lookup reached a non-template
+    /// declaration.
+    pub(crate) fn member_template_named_dn_found(
         &mut self,
         n: NnsId,
         name: kiln_ast::names::DeclName,
         loc: Loc,
-    ) -> SubstResult<DeclId> {
+    ) -> Result<DeclId, Option<DeclId>> {
         let no_kw = std::mem::take(&mut self.dtor_template_name);
-        let ctx = self.nns_context(n, loc)?;
+        let Ok(ctx) = self.nns_context(n, loc) else { return Err(None) };
         let found = self.sema.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
         let Some(&d) = found.decls.first() else {
             let d = self
@@ -1529,7 +1568,7 @@ impl Substituter<'_, '_, '_> {
                 .arg(self.sema.decl_name_str(name))
                 .arg(self.ctx_arg(ctx));
             self.sema.emit(d);
-            return Err(SubstFail);
+            return Err(None);
         };
         // An overload set that has a function template besides
         // non-template overloads names a template ([temp.names]/3): the
@@ -1564,9 +1603,9 @@ impl Substituter<'_, '_, '_> {
         } else {
             DiagId::sema_template_kw_refers_to_non_template
         };
-        let d = self.sema.diag(id, loc).arg(self.sema.decl_name_str(name)).with_note(note);
-        self.sema.emit(d);
-        Err(SubstFail)
+        let diag = self.sema.diag(id, loc).arg(self.sema.decl_name_str(name)).with_note(note);
+        self.sema.emit(diag);
+        Err(found.found.first().copied().or(Some(d)))
     }
 
     /// [class.qual]/2: in `typename C::C` and `typename C::template
@@ -1697,18 +1736,24 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         };
         if !self.sema.tag_matches(d, keyword) {
-            self.note_spec_type(q, loc, None, None, Some(nns), None);
+            let f = found.found.first().copied().or(Some(d));
+            self.note_spec_type(q, loc, None, f, Some(nns), found.naming);
             // At the class-key, as clang (the name is `loc`).
             let kw = self.sema.tag_keyword_loc(loc);
             self.sema.diag_wrong_tag(crate::decl::sym_str(self.sema, name), kw, d);
             return Err(SubstFail);
         }
         self.sema.mark_type_referenced(d);
+        let trapped = self.sema.sfinae_errors();
         self.sema.check_found_access(&found, loc);
+        let access_failed = self.sema.sfinae_errors() > trapped;
         // What the elaborated name resolved to in this specialization
         // (spec/ast.md §18.9.4).
         let first = found.found.first().copied();
         self.note_spec_type(q, loc, Some(d), first, Some(nns), found.naming);
+        if access_failed {
+            self.note_spec_type_failure(q, loc);
+        }
         let t = self.decl_type(d);
         Ok(self.sema.ast.types.elaborated(keyword, Some(nns), t))
     }

@@ -475,6 +475,7 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
+        let last_failed_found = self.ast.written_refs.take_last_failed_found(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match self.written_target(rebuilt) {
@@ -536,7 +537,7 @@ impl Sema<'_, '_> {
                     let qualifier = nns.or(fallback_nns);
                     let naming =
                         last_naming.or_else(|| qualifier.and_then(|n| self.written_nns_class(n)));
-                    let _ = self.key_scope_unresolved_lookup(w, k, naming, None);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming, last_failed_found);
                     if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
                             w,
@@ -746,6 +747,7 @@ impl Sema<'_, '_> {
         &mut self,
         pattern: ExprId,
         nns: Option<NnsId>,
+        found: Option<DeclId>,
     ) {
         if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
             return;
@@ -764,7 +766,7 @@ impl Sema<'_, '_> {
                 w,
                 k,
                 nns.and_then(|n| self.written_nns_class(n)),
-                None,
+                found,
             );
             self.note_written_spec_qualifiers(
                 w,
@@ -799,6 +801,7 @@ impl Sema<'_, '_> {
         stop_loc: Option<Loc>,
         prefix: Option<NnsId>,
         mark_unresolved: bool,
+        found_decl: Option<DeclId>,
     ) {
         if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
             return;
@@ -840,7 +843,7 @@ impl Sema<'_, '_> {
                     qid,
                     k,
                     prefix.and_then(|n| self.written_nns_class(n)),
-                    None,
+                    found_decl,
                 );
             }
             self.note_written_spec_qualifiers(
@@ -1538,7 +1541,8 @@ impl Sema<'_, '_> {
                 self.ast.exprs.member_overload(x).map(|m| m.naming_class).or_else(|| {
                     self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n))
                 });
-            if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None)
+            let found = self.ast.written_refs.take_last_failed_found(x, x);
+            if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, found)
                 && self.records_failed_attempt_lookup(k)
                 && let Some(facts) = facts
             {
@@ -1957,6 +1961,72 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.has_pattern_nodes() {
             let first = self.ast.first(naming);
             self.ast.written_refs.set_last_naming(e, first);
+        }
+    }
+
+    /// Remembers the unusable declaration `found` reached by expression `e` in
+    /// a failed attempt so its `(unresolved)` row records `found=`.
+    #[inline]
+    pub(crate) fn note_last_failed_found(&mut self, e: ExprId, found: DeclId) {
+        if self.ast.written_refs.has_pattern_nodes() {
+            let first = self.ast.first(found);
+            self.ast.written_refs.set_last_failed_found(e, first);
+        }
+    }
+
+    /// Builds a recovery expression and records `found` on it when inside a
+    /// failed-attempt key scope so its `(unresolved)` row carries `found=`.
+    pub(crate) fn recover_unusable_decl(
+        &mut self,
+        kids: &[ExprId],
+        loc: Loc,
+        found: DeclId,
+    ) -> ExprId {
+        let r = self.recover_err(kids, loc);
+        if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
+            self.note_last_failed_found(r, found);
+        }
+        r
+    }
+
+    /// Records a failure position on the active failed-attempt key scope for
+    /// pattern expression `pattern` (`PatternNode::Expr`).
+    #[inline]
+    pub(crate) fn note_written_expr_attempt_failure(&mut self, pattern: ExprId) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        if let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) {
+            self.note_written_attempt_failure(w);
+        }
+    }
+
+    /// Records a failure position on the active failed-attempt key scope for
+    /// pattern operator expression `pattern` (`PatternNode::Oper`).
+    #[inline]
+    pub(crate) fn note_written_oper_attempt_failure(&mut self, pattern: ExprId) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        if let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Oper(pattern, 0)) {
+            self.note_written_attempt_failure(w);
+        }
+    }
+
+    /// Records a failure position on the active failed-attempt key scope for
+    /// pattern call `call` with pattern callee `pat_callee`. Prefers the
+    /// callee's dependent entry (`f(...)`, `T::f(...)`, `t.f(...)`), falling
+    /// back to the call's dependent `operator()` entry (`t(...)`).
+    #[inline]
+    pub(crate) fn note_written_call_attempt_failure(&mut self, call: ExprId, pat_callee: ExprId) {
+        if !self.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let inner = self.ignore_parens(pat_callee);
+        if let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(inner)) {
+            self.note_written_attempt_failure(w);
+        } else if let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Oper(call, 0)) {
+            self.note_written_attempt_failure(w);
         }
     }
 

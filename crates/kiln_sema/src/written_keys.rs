@@ -90,6 +90,9 @@ pub(crate) enum ScopeEvent {
     ConstexprLookup(ExprId),
     /// The name whose lookup failed in a discarded substitution.
     FailedLookup(WrittenRefId),
+    /// A dependent entry whose lookup succeeded, then failed access, call
+    /// arity, or single-candidate overload checks in a discarded substitution.
+    FailedSite(WrittenRefId),
     /// A child substitution at this delegation index failed and committed or
     /// matched a failed attempt key.
     FailedChild(u32),
@@ -251,6 +254,9 @@ pub(crate) struct KeyScopes {
     pending_pool: Vec<Vec<ExprId>>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
+    /// Unusable declaration found by the most recent failed nested-name lookup
+    /// in a failed-attempt scope (transient scratch, cleared by its consumer).
+    pub(crate) last_failed_nns_found: Option<DeclId>,
 }
 
 impl KeyScopes {
@@ -1344,7 +1350,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let first_failure = s.events.iter().find_map(|event| match *event {
-            ScopeEvent::FailedLookup(w) => Some(FirstFailure::Lookup(w)),
+            ScopeEvent::FailedLookup(w) | ScopeEvent::FailedSite(w) => {
+                Some(FirstFailure::Lookup(w))
+            }
             ScopeEvent::FailedChild(index) => Some(FirstFailure::Child(index)),
             _ => None,
         });
@@ -1612,6 +1620,7 @@ impl Sema<'_, '_> {
                 ScopeEvent::Defer(_)
                 | ScopeEvent::ConstexprLookup(_)
                 | ScopeEvent::FailedLookup(_)
+                | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
                 | ScopeEvent::Twin(_, _) => {}
             }
@@ -2204,6 +2213,7 @@ impl Sema<'_, '_> {
             | ScopeEvent::ReachShort(_)
             | ScopeEvent::ConstexprLookup(_)
             | ScopeEvent::FailedLookup(_)
+            | ScopeEvent::FailedSite(_)
             | ScopeEvent::FailedChild(_)
             | ScopeEvent::Twin(_, _) => None,
         };
@@ -2428,6 +2438,71 @@ impl Sema<'_, '_> {
             st.first = Some(outer);
         }
         reason
+    }
+
+    /// Whether an open diagnostic capture is currently holding diagnostics
+    /// instead of routing them to the active SFINAE trap.
+    pub(crate) fn is_diag_capture_holding(&self) -> bool {
+        self.diag_capture.borrow().as_ref().is_some_and(|c| self.capture_holds(c))
+    }
+
+    /// Records the failing dependent entry `w` on the active failed-attempt
+    /// recording key scope when a SFINAE error occurred at `w` after lookup
+    /// succeeded (access failure, call-arity failure, or single-candidate
+    /// overload failure). Leaves the scope's rows unchanged.
+    pub(crate) fn note_written_attempt_failure(&mut self, w: WrittenRefId) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_sfinae()
+            || self.in_written_resolution_trial()
+            || self.is_diag_capture_holding()
+        {
+            return;
+        }
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        let serial = self.key_scopes.scopes[id.0 as usize].serial;
+        let scope = ScopeRef { index: id.0, serial, flags: 0 };
+        if !self.records_failed_attempt_lookup(scope) {
+            return;
+        }
+        self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+    }
+
+    /// Records the failing dependent entry at `loc` in the active
+    /// failed-attempt recording key scope's region (e.g. a
+    /// nested-name-specifier component whose access check failed after lookup
+    /// succeeded).
+    pub(crate) fn note_written_attempt_failure_at_loc(&mut self, loc: kiln_source::Loc) {
+        if !loc.is_valid()
+            || !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_sfinae()
+            || self.in_written_resolution_trial()
+            || self.is_diag_capture_holding()
+        {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        let (serial, region_decl, kind) = {
+            let s = &self.key_scopes.scopes[id.0 as usize];
+            (s.serial, s.region_decl, s.kind)
+        };
+        let scope = ScopeRef { index: id.0, serial, flags: 0 };
+        if !self.records_failed_attempt_lookup(scope) {
+            return;
+        }
+        let Some(region_key) = self.written_key_pattern_region(region_decl) else { return };
+        let entry =
+            self.ast.written_refs.subst_region_for(region_key, kind).map(|(w, _, _)| w).find(
+                |&w| {
+                    let r = self.ast.written_refs.get(w);
+                    r.flags & REF_DEPENDENT != 0 && r.range.lo == loc
+                },
+            );
+        if let Some(w) = entry {
+            self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+        }
     }
 
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {

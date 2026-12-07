@@ -1488,6 +1488,11 @@ pub struct WrittenRefs {
     /// matches `ExprId` and clears the slot so a stale value never attaches
     /// to another expression.
     last_naming: Option<(ExprId, DeclId)>,
+    /// The declaration lookup found when an expression lookup failed because
+    /// the declaration could not be used (e.g. a type or non-template found
+    /// in expression position), keyed by the recovery or overload-set
+    /// expression (transient, never carried).
+    last_failed_found: Option<(ExprId, DeclId)>,
     /// Stage 5 (§18.10): the sources whose names this table has no
     /// entries for although it is on.
     unrecorded: Vec<Unrecorded>,
@@ -4247,6 +4252,22 @@ impl WrittenRefs {
     #[inline]
     pub fn take_last_naming(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
         self.last_naming.take().and_then(|(id, naming)| (id == e || id == peeled).then_some(naming))
+    }
+
+    /// Remembers the declaration `found` that lookup reached for expression
+    /// `e` when that declaration could not be used in a failed attempt.
+    #[inline]
+    pub fn set_last_failed_found(&mut self, e: ExprId, found: DeclId) {
+        self.last_failed_found = Some((e, found));
+    }
+
+    /// Consumes the remembered unusable found declaration if it belongs to
+    /// `e` or `peeled`, clearing the slot unconditionally.
+    #[inline]
+    pub fn take_last_failed_found(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_failed_found
+            .take()
+            .and_then(|(id, found)| (id == e || id == peeled).then_some(found))
     }
 
     /// The specializations of the live entries recorded since `mark`.

@@ -28,6 +28,6 @@ keys  key=partial:can_swap@27:8<n::S, void> rows=3 unaccounted=0
 keys  key=partial:can_swap@27:8<n::S, void> root[0]=n::S
 keys  key=partial:can_swap@27:8<n::S, void> root[1]=decltype(swap(declval<n::S &>(), declval<n::S &>()))
 keys  key=partial:can_swap@27:8<n::U, void> rows=3 unaccounted=0 failed
-keys  key=partial:can_swap@27:8<n::U, void> fail=sema_ovl_no_viable_function_in_call
+keys  key=partial:can_swap@27:8<n::U, void> fail=sema_ovl_no_viable_function_in_call at=27:29
 keys  key=partial:can_swap@27:8<n::U, void> root[0]=n::U
 keys  key=partial:can_swap@27:8<n::U, void> root[1]=failed

@@ -2951,7 +2951,7 @@ impl Sema<'_, '_> {
                     _ => "template template parameter",
                 };
                 self.missing_template_args(d, what, extra.and_then(|x| x.qualifier), loc);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             // [expr.prim.id.unqual]/1: a namespace (or a namespace alias,
             // printed as the namespace it names) is no expression (clang's
@@ -2962,14 +2962,14 @@ impl Sema<'_, '_> {
                     .diag(DiagId::sema_unexpected_namespace_name, loc)
                     .arg(format!("'{}'", self.decl_name(ns)));
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             k if crate::lookup::is_type_kind(k) => {
                 let msg = self
                     .diag(DiagId::sema_ref_non_value, loc)
                     .arg(format!("'{}'", self.decl_name(d)));
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             // [expr.prim.id.unqual]/3: an id-expression names a value;
             // anything else lookup can find is not one (clang's
@@ -2981,7 +2981,7 @@ impl Sema<'_, '_> {
                     .arg(format!("'{}'", self.decl_name(d)))
                     .with_note(note);
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
         }
         // A reference to a function already invalid (its body failed to
