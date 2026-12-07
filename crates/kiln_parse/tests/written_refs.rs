@@ -15767,3 +15767,140 @@ int ml = ms.g() + mas.g() + ds.g() + local_fn<int>() + nested_lambda<int>();
         "generic lambda local class TupleOf<long>::type:\n{dump_ml}"
     );
 }
+
+#[test]
+fn wp4687_reappearing_leading_qualifier_per_occurrence_rows() {
+    // p15: leading `Base<typename TupleOf<T>::type>` reappears inside `X<...>`,
+    // plus multi-declarator `using` and `using typename` in the same shape.
+    let p15 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    using inner = B;
+    template <class U> struct X {
+        using t = U;
+        int f() { return 1; }
+        int g() { return 2; }
+    };
+};
+template <class T>
+struct S : Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner> {
+    using Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::f,
+          Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::g;
+    using typename Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::t;
+};
+S<int> s;
+int r = s.f() + s.g();
+S<int>::t v = nullptr;
+";
+    let (_, dump_p15, _) = run_src(p15, true, |_| {});
+    assert!(!dump_p15.contains("spec-miss"), "unexpected spec-miss in p15:\n{dump_p15}");
+    for expected in [
+        "11:38-11:42  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "11:91-11:95  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "11:98-11:103  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "11:54-11:55  base  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "12:37-12:41  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "12:90-12:94  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "12:97-12:102  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "12:53-12:54  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "12:105-12:106  using-decl  'f' -> Base<int *>::X<int *>::f@6:13 spec=S<int>@11:8",
+        "13:37-13:41  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "13:90-13:94  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "13:97-13:102  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "13:53-13:54  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "13:105-13:106  using-decl  'g' -> Base<int *>::X<int *>::g@7:13 spec=S<int>@11:8",
+        "14:46-14:50  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "14:99-14:103  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "14:106-14:111  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "14:62-14:63  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "14:114-14:115  using-decl  't' -> Base<int *>::X<int *>::t@5:15 spec=S<int>@11:8",
+    ] {
+        assert!(
+            dump_p15.lines().any(|l| l == expected),
+            "missing exact row `{expected}` in p15:\n{dump_p15}"
+        );
+    }
+
+    // p17: leading `A<T>` reappears inside `X<typename TupleOf<T>::type, typename A<T>::inner>`.
+    let p17 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class T> struct A {
+    using inner = T;
+    template <class U, class V> struct X { int g() { return 1; } };
+};
+template <class T>
+struct S : A<T>::template X<typename TupleOf<T>::type, typename A<T>::inner> {
+    using A<T>::template X<typename TupleOf<T>::type, typename A<T>::inner>::g;
+};
+S<int> s;
+int r = s.g();
+";
+    let (_, dump_p17, _) = run_src(p17, true, |_| {});
+    assert!(!dump_p17.contains("spec-miss"), "unexpected spec-miss in p17:\n{dump_p17}");
+    for expected in [
+        "7:50-7:54  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@7:8",
+        "7:71-7:76  type  'inner' -> A<int>::inner@3:11 spec=S<int>@7:8",
+        "7:27-7:28  base  'X' -> A<int>::X@4:40 spec=S<int>@7:8",
+        "8:49-8:53  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@7:8",
+        "8:70-8:75  type  'inner' -> A<int>::inner@3:11 spec=S<int>@7:8",
+        "8:26-8:27  nns  'X' -> A<int>::X@4:40 spec=S<int>@7:8",
+        "8:78-8:79  using-decl  'g' -> A<int>::X<int *, int>::g@4:48 spec=S<int>@7:8",
+    ] {
+        assert!(
+            dump_p17.lines().any(|l| l == expected),
+            "missing exact row `{expected}` in p17:\n{dump_p17}"
+        );
+    }
+}
+
+#[test]
+fn wp4687_reappearing_leading_qualifier_diag_loc() {
+    // p18: `Base<int*>` explicitly specialized without `X` reports the error
+    // at `X` (9:53, matching clang 19/22), not at the inner `Base` (9:64).
+    let p18 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    using inner = B;
+    template <class U> struct X { int g() { return 1; } };
+};
+template <> struct Base<int*> { using inner = int*; };
+template <class T>
+struct S {
+    using Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::g;
+};
+S<int> s;
+";
+    for compat in [19, 22] {
+        for written_refs in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("p18.cpp", p18.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(
+                &sm,
+                &DiagOptions { clang_compat: compat, ..DiagOptions::default() },
+                sink.clone(),
+            );
+            let opts =
+                ParseOptions { written_refs, clang_compat: compat, ..ParseOptions::default() };
+            let target = Target::for_arch(Arch::X86_64);
+            let _tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let rendered: Vec<String> = sink
+                .diagnostics()
+                .iter()
+                .map(|d| {
+                    let (line, col) = sm.line_col(d.span.lo).map_or((0, 0), |lc| (lc.line, lc.col));
+                    format!("{line}:{col} {:?} {}", d.level, d.message)
+                })
+                .collect();
+            assert!(
+                rendered
+                    .iter()
+                    .any(|m| m.starts_with("9:53 ") && m.contains("no member named 'X'")),
+                "compat={compat} written_refs={written_refs}: expected error at 9:53 (X), got:\n{}",
+                rendered.join("\n")
+            );
+        }
+    }
+}

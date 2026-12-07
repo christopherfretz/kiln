@@ -396,38 +396,6 @@ impl Sema<'_, '_> {
             .unwrap_or(anchor)
     }
 
-    /// The last written occurrence of `key` at or before `bound` in expansion
-    /// order (`token_cmp`), or `None` when none lies there.
-    pub(crate) fn written_loc_before(&self, key: WrittenKey, bound: Loc) -> Option<Loc> {
-        let v = self.templ.written_locs.get(&key)?;
-        if !bound.is_valid() {
-            return None;
-        }
-        let sm = self.diags.sm();
-        let mut file = None;
-        let mut candidates = v.as_slice();
-        if bound.is_file() {
-            let split = v.partition_point(|at| !at.is_macro());
-            let file_locs = &v[..split];
-            let i = file_locs.partition_point(|&at| at <= bound);
-            if let Some(j) = i.checked_sub(1) {
-                let cand = file_locs[j];
-                if sm.entry_bounds(bound).is_some_and(|(lo, _)| cand >= lo)
-                    && !sm.has_inclusion_or_embed_in(cand, bound)
-                {
-                    file = Some(cand);
-                    candidates = &v[split..];
-                }
-            }
-        }
-        candidates
-            .iter()
-            .copied()
-            .filter(|&at| !token_cmp(sm, at, bound).is_gt())
-            .chain(file)
-            .max_by(|&a, &b| token_cmp(sm, a, b))
-    }
-
     /// Occurrence scope for substituting non-type template parameter `pd`'s
     /// type: compares locations in expansion order (`WrittenSide::Expansion`)
     /// so macro-written occurrences across multiple parameters or within one

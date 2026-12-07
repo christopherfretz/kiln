@@ -8650,13 +8650,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   is the declaration). A pack of declarators (`using Ts::operator()...;`)
   gets one row per element. The qualifier's dependent components get
   rows as for any qualified name, and its substitution runs under an
-  expansion-order occurrence scope bounded to `[qloc, loc)` (from the
-  qualifier's start `qualifier_begin` up to the declarator's name `loc`;
+  expansion-order occurrence scope bounded to `[decl_begin, loc)` (from
+  the declarator's own qualifier start recorded in `ColdDeclData::begin_loc`
+  up to the declarator's name `loc`; `qualifier_begin_from` /
   `qualifier_written_scope`, WP-4687) so dependent types inside the
   qualifier (such as `typename TupleOf<T>::type` in an inheriting
-  constructor or member using-declaration) resolve to their own
-  occurrences rather than guessing across another declaration's
-  occurrences. A declarator that fails with an error
+  constructor or member using-declaration, including when the leading
+  qualifier component reappears inside its own template arguments)
+  resolve to their own occurrences rather than guessing across another
+  declaration's occurrences. A declarator that fails with an error
   gets a row with no entity (§18.9.3); one whose substituted qualifier
   is still dependent (a local class of a generic lambda) makes its new
   `UnresolvedUsing*` member a further pattern node of the entry. The

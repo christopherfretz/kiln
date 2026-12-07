@@ -3697,8 +3697,9 @@ impl Substituter<'_, '_, '_> {
         };
         // Qualifier errors and the qualifier's notes are located where
         // the nested-name-specifier begins, not at the name.
-        let qloc = self.qualifier_begin(pnns, loc);
-        let nns_scope = self.qualifier_written_scope(qloc, loc);
+        let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+        let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+        let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         let conv = match self.sema.ast.names.view(dn) {
             DeclNameView::Conversion(t) => Some(t),
             _ => None,
@@ -3760,7 +3761,13 @@ impl Substituter<'_, '_, '_> {
                 .has_pattern_nodes()
                 .then(|| self.sema.diags.error_count());
             if self.nns_still_dependent(nns) {
-                let r = self.sema.still_dependent_class_using(nns, name, loc, inheriting);
+                let r = self.sema.still_dependent_class_using(
+                    nns,
+                    name,
+                    loc,
+                    decl_begin.unwrap_or(qloc),
+                    inheriting,
+                );
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3794,15 +3801,21 @@ impl Substituter<'_, '_, '_> {
     fn member_using_typename(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let Some(pnns) = self.sema.ast.using_qualifier(m) else { return Ok(None) };
         let Some(name) = self.sema.ast.decls.get(m).name().as_ident() else { return Ok(None) };
-        let qloc = self.qualifier_begin(pnns, loc);
-        let nns_scope = self.qualifier_written_scope(qloc, loc);
+        let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+        let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+        let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         // What the declarator names in this specialization (stage 4,
         // spec/ast.md §18.9.4; one branch while nothing is recorded).
         let errors =
             self.sema.ast.written_refs.has_pattern_nodes().then(|| self.sema.diags.error_count());
         let nns = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
         if self.nns_still_dependent(nns) {
-            let r = self.sema.still_dependent_using_typename(nns, DeclName::ident(name), loc);
+            let r = self.sema.still_dependent_using_typename(
+                nns,
+                DeclName::ident(name),
+                loc,
+                decl_begin.unwrap_or(qloc),
+            );
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, Some(r), None, e);
             }
@@ -3935,8 +3948,9 @@ impl Substituter<'_, '_, '_> {
                 let written = self.sema.decl_name(e);
                 let ud = self.sema.using_enum_of(e, &written, loc);
                 if let Some(pnns) = self.sema.ast.decls.decl_qualifier(m) {
-                    let qloc = self.qualifier_begin(pnns, loc);
-                    let nns_scope = self.qualifier_written_scope(qloc, loc);
+                    let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+                    let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+                    let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
                     if let Ok(nns) = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc)) {
                         self.sema.builder().set_decl_qualifier(ud, nns);
                     }

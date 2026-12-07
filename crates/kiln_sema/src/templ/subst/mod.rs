@@ -1818,13 +1818,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Where the pattern's dependent qualifier `n` begins (§5.8): the
     /// written location of its first dependent component (`T` in
-    /// `T::B::`), at or before `loc` in expansion order (else nearest to
-    /// `loc`). A declaration keeps no location for its qualifier, so a
-    /// using-declaration reports a qualifier error here, at the start of
-    /// the nested-name-specifier as clang does
-    /// (`QualifierLoc.getBeginLoc()`). A non-dependent leading prefix
-    /// (`N::X<T>::`) is not recorded: the location is that of `X<T>::`.
-    pub(crate) fn qualifier_begin(&self, n: NnsId, loc: Loc) -> Loc {
+    /// `T::B::`). When `decl_begin` (this using-declarator's own qualifier
+    /// start, or the preceding declarator bound in a block-scope
+    /// using-declaration) precedes `loc` in expansion order, picks the
+    /// first occurrence in `[decl_begin, loc)` so an inner reappearance of
+    /// the leading component inside template arguments (e.g.
+    /// `using Base<...>::template X<typename Base<...>::inner>::g;`) cannot
+    /// pull `qloc` forward onto the inner occurrence (WP-4687). Without
+    /// `decl_begin`, falls back to the occurrence nearest `loc`.
+    pub(crate) fn qualifier_begin_from(&self, n: NnsId, decl_begin: Option<Loc>, loc: Loc) -> Loc {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
         if !self.written_locs {
             return loc;
         }
@@ -1842,27 +1845,40 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             cur = self.sema.ast.types.nns_prefix(c);
         }
-        self.sema
-            .written_loc_before(WrittenKey::Nns(first), loc)
-            .unwrap_or_else(|| self.written(WrittenKey::Nns(first), loc))
+        if let Some(begin) = decl_begin
+            && begin.is_valid()
+            && loc.is_valid()
+            && token_cmp(self.sema.diags.sm(), begin, loc).is_lt()
+        {
+            let scope = WrittenScope {
+                anchor: begin,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit: loc,
+            };
+            return self.sema.written_loc_in_expansion(WrittenKey::Nns(first), scope, None);
+        }
+        self.written(WrittenKey::Nns(first), loc)
     }
 
     /// Occurrence scope for substituting a using-declaration's qualifier
-    /// written from `qloc` up to its unqualified-id at `loc` (§5.8): bounded
-    /// to `[qloc, loc)` in expansion order when `qloc` precedes `loc`, else
-    /// `None` (fail-closed rather than matching another declaration's
-    /// occurrence).
+    /// written from `decl_begin` up to its unqualified-id at `loc` (§5.8):
+    /// anchored at `qloc` and bounded to `[decl_begin, loc)` in expansion
+    /// order when `decl_begin` precedes `loc`, else `None` (fail-closed
+    /// rather than matching another declaration's occurrence).
     pub(crate) fn qualifier_written_scope(
         &self,
+        decl_begin: Option<Loc>,
         qloc: Loc,
         loc: Loc,
     ) -> Option<crate::templ::written::WrittenScope> {
         use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
-        (qloc.is_valid() && loc.is_valid() && token_cmp(self.sema.diags.sm(), qloc, loc).is_lt())
+        let begin = decl_begin?;
+        (begin.is_valid() && loc.is_valid() && token_cmp(self.sema.diags.sm(), begin, loc).is_lt())
             .then_some(WrittenScope {
                 anchor: qloc,
                 side: WrittenSide::Expansion { include_end: false },
-                bound: qloc,
+                bound: begin,
                 limit: loc,
             })
     }

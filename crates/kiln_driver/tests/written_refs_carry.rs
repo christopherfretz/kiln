@@ -6396,32 +6396,39 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
     }
 }
 
-const WP4687_MEMBER_USING_BODY: &str = r"
+const WP4687_MEMBER_USING_BODY: &str = "\
 template <class T> struct TupleOf { using type = T*; };
 template <class A, class B> struct Common {
     Common() = default;
     Common(int) {}
 };
 template <class B> struct Base {
+    using inner = B;
     using inner_type = B;
     int g() { return 2; }
+    template <class U> struct X { int h() { return 3; } };
 };
 template <class T>
-struct S : Common<S, typename TupleOf<T>::type>, Base<typename TupleOf<T>::type> {
+struct S
+    : Common<S, typename TupleOf<T>::type>,
+      Base<typename TupleOf<T>::type>,
+      Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner> {
     using Common<S, typename TupleOf<T>::type>::Common;
     using Base<typename TupleOf<T>::type>::g;
     using typename Base<typename TupleOf<T>::type>::inner_type;
+    using Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::h;
 };
 ";
 
 #[test]
-fn wp4687_member_using_nns_spec_rows_carry_through_pch_and_bmi() {
-    let dir = scratch("wp4687-member-using-carry");
+fn wp4687_member_using_nns_spec_rows_carry_through_pch() {
+    let dir = scratch("wp4687-member-using-pch");
     let hdr = dir.join("hdr.h");
     let pch = dir.join("hdr.pch");
     let tu = dir.join("tu.cpp");
     std::fs::write(&hdr, format!("#pragma once\n{WP4687_MEMBER_USING_BODY}")).unwrap();
-    std::fs::write(&tu, "S<int> s(1);\nint r = s.g();\nS<int>::inner_type p = nullptr;\n").unwrap();
+    std::fs::write(&tu, "S<int> s(1);\nint r = s.g() + s.h();\nS<int>::inner_type p = nullptr;\n")
+        .unwrap();
 
     for keys in [false, true] {
         let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
@@ -6454,9 +6461,24 @@ fn wp4687_member_using_nns_spec_rows_carry_through_pch_and_bmi() {
                 l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>")
             })
             .count();
-        assert_eq!(rows, 5, "expected 5 spec rows through PCH (keys={keys}):\n{}", snap.stdout);
+        assert_eq!(rows, 9, "expected 9 spec rows through PCH (keys={keys}):\n{}", snap.stdout);
+        for needle in [
+            "hdr.h:21:37-21:41  type  'type' -> TupleOf<int>::type@",
+            "hdr.h:21:90-21:94  type  'type' -> TupleOf<int>::type@",
+            "hdr.h:21:97-21:102  type  'inner' -> Base<int *>::inner@",
+        ] {
+            assert!(
+                snap.stdout.lines().any(|l| l.starts_with(needle) && l.contains("spec=S<int>")),
+                "missing `{needle}` through PCH (keys={keys}):\n{}",
+                snap.stdout
+            );
+        }
     }
+}
 
+#[test]
+fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
+    let dir = scratch("wp4687-member-using-bmi");
     let module = "wp4687_using";
     std::fs::write(
         dir.join("wp4687_using.cppm"),
@@ -6467,7 +6489,7 @@ fn wp4687_member_using_nns_spec_rows_carry_through_pch_and_bmi() {
     std::fs::write(
         &imp,
         format!(
-            "import {module};\nS<int> s(1);\nint r = s.g();\nS<int>::inner_type p = nullptr;\n"
+            "import {module};\nS<int> s(1);\nint r = s.g() + s.h();\nS<int>::inner_type p = nullptr;\n"
         ),
     )
     .unwrap();
@@ -6512,6 +6534,17 @@ fn wp4687_member_using_nns_spec_rows_carry_through_pch_and_bmi() {
                 l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>")
             })
             .count();
-        assert_eq!(rows, 5, "expected 5 spec rows through BMI (keys={keys}):\n{}", via_bmi.stdout);
+        assert_eq!(rows, 9, "expected 9 spec rows through BMI (keys={keys}):\n{}", via_bmi.stdout);
+        for needle in [
+            "wp4687_using.cppm:22:37-22:41  type  'type' -> TupleOf<int>::type@",
+            "wp4687_using.cppm:22:90-22:94  type  'type' -> TupleOf<int>::type@",
+            "wp4687_using.cppm:22:97-22:102  type  'inner' -> Base<int *>::inner@",
+        ] {
+            assert!(
+                via_bmi.stdout.lines().any(|l| l.starts_with(needle) && l.contains("spec=S<int>")),
+                "missing `{needle}` through BMI (keys={keys}):\n{}",
+                via_bmi.stdout
+            );
+        }
     }
 }
