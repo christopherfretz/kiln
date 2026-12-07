@@ -1378,21 +1378,33 @@ pub enum MacroState { Undefined, Defined(u32) }
     counts by its set recomputed there, and always when the declaration
     checked is a using-declaration too or two using-declarations of the
     name are added there), or a friend an added class carries there. In
-    addition, for every function or function template touched by `add` or
-    `remove` (including reorders, moves, copies, and removals within or out of
-    its own home namespace), `check_added_conflicts` (and `added_entries`)
-    verifies `[dcl.fct.default]/4` default-argument accumulation, redefinition,
-    and ordering across all kept and added redeclarations of that entity in
-    each affected namespace using each redeclaration's own written default
-    arguments (WP-4775): no parameter may have its default argument written on
-    two redeclarations, every redeclaration in edited translation-unit order
-    must have a trailing suffix of accumulated default arguments (ignoring
-    function parameter packs), a function template may carry written default
-    arguments only on its first declaration, and when relative placement order
-    is unknown (unplaced views, same paste offset, imported declarations, or
-    layout edits) any non-suffix written default argument, duplicate default
-    argument, or multi-declaration function template default argument is
-    refused. Two
+    addition, for every function, template (`ClassTemplate`, `VarTemplate`,
+    `FunctionTemplate`, `TypeAliasTemplate`), or class carrying member or friend
+    declarations of those kinds touched by `add` or `remove` (including
+    reorders, moves, copies, and removals within or out of its own home scope),
+    `check_added_conflicts` (and `added_entries`) verifies
+    `[dcl.fct.default]/4` function-parameter defaults and
+    `[temp.param]/12,14` / `[temp.friend]/9` template-parameter defaults across
+    all kept and added redeclarations of that entity in each affected scope
+    using each redeclaration's own written default arguments (WP-4775,
+    WP-4776): no parameter may have its default argument written on two
+    redeclarations; every redeclaration in edited translation-unit order of a
+    function (function parameters) or a class, variable, or alias template
+    (template parameters) must have a trailing suffix of accumulated default
+    arguments (ignoring parameter packs); a function template may carry written
+    function-parameter default arguments only on its first declaration (while
+    its template-parameter defaults do not require a trailing suffix and may
+    accumulate across redeclarations); a friend declaration carrying a written
+    function-parameter or template-parameter default argument must be the sole
+    declaration of its entity; and when relative placement order is unknown
+    (unplaced views, same paste offset, imported declarations, or layout edits),
+    kept declarations remain in their original translation-unit order while
+    only added declarations have unknown insertion positions, so any
+    duplicate default, invalid kept prefix, non-suffix added written default
+    (for suffix-requiring rules), or multi-declaration unplaced add on a
+    function template with written function-parameter defaults is refused,
+    whereas unplaced moves of defaultless redeclarations certify whenever the
+    kept declarations' accumulated defaults remain valid. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
