@@ -3382,7 +3382,19 @@ impl Sema<'_, '_> {
                 needs_route.insert(row.entry);
             }
             if row.routes.is_none()
-                && let Some(class) = row.naming_class
+                && let Some(class) = row.naming_class.or_else(|| {
+                    row.found.and_then(|found| {
+                        (self.kind_of(found) == DeclKind::UsingShadow)
+                            .then(|| self.ast.decls.get(found).ctx())
+                            .flatten()
+                            .filter(|&ctx| {
+                                kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                                    && context_pairs
+                                        .iter()
+                                        .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
+                            })
+                    })
+                })
             {
                 let role = self.ast.written_refs.get(row.entry).role;
                 row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
@@ -7229,6 +7241,64 @@ mod tests {
                 Some(k1)
             );
             assert!(s.ast.written_refs.subst_diverged(k1), "1 -> 2 miss must mark diverged");
+        });
+    }
+
+    /// WP-4765 / WP-4767: a replayed enclosing enumerator row with
+    /// `naming_class == None` and `found == Some(UsingShadow)` whose shadow
+    /// does not belong to an enclosing class in `context_pairs` must NOT be
+    /// exempted as a direct enumerator and must fail closed with a key-scoped
+    /// miss (`unaccounted=1`, `subst_misses=1`).
+    #[test]
+    fn replay_member_enclosing_rows_fails_closed_when_using_shadow_unroutable() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::written_refs::{RefLookup, RegionPart, RegionSpan, SpecRef};
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let e_name = DeclName::ident(s.ast.symbols().intern("E"));
+            let v_name = DeclName::ident(s.ast.symbols().intern("V"));
+            let c_name = DeclName::ident(s.ast.symbols().intern("Enclosing"));
+            let enum_d =
+                s.builder().enumeration(DeclHead::new(tu, e_name, Loc::INVALID), 0, None, None);
+            let enum_const =
+                s.builder().enumerator(DeclHead::new(enum_d, v_name, Loc::INVALID), None);
+            // Shadow lives in `tu` (a namespace, NOT an enclosing class in `context_pairs`).
+            let shadow =
+                s.builder().using_shadow(DeclHead::new(tu, v_name, Loc::INVALID), enum_const, None);
+            let enclosing =
+                s.builder().record(DeclHead::new(tu, c_name, Loc::INVALID), TagKind::Struct, None);
+            let w = entry(s);
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[RegionSpan {
+                    lo: w.index() as u32,
+                    hi: (w.index() + 1) as u32,
+                    part: RegionPart::AliasType,
+                    index: 0,
+                }],
+            );
+            s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: enclosing,
+                entity: Some(enum_const),
+                found: Some(shadow),
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            let args = s.ast.types.arg_list(&[]);
+            let scope = s.key_scope_open(SubstKind::Alias, tu, args, 0, None).unwrap();
+            s.replay_member_alias_type_rows(scope, &[(enclosing, enclosing)], false);
+            let key = s.key_scope_close(scope, true).expect("alias key commits");
+            assert_eq!(s.ast.written_refs.subst_misses(key), 1);
+            assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
     }
 }

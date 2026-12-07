@@ -11142,13 +11142,16 @@ enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
 `naming_class == None` and `found == None`) have no route and require
 none because qualified lookup into an enumeration finds only its own
 enumerators (`[basic.lookup.qual]`). Every other replayed outer
-binding—including class-member enumerators (`naming_class.is_some()`)
-and using-shadowed enumerators without a naming class (such as
-unqualified lookup through `using T::V;` in the enclosing class, where
-`found.is_some()`)—requires a complete route and adds a key-scoped miss
-(`unaccounted += 1`) when none is recorded; an uncovered dependent
-type-member lookup with no outer binding likewise adds a key-scoped miss
-(WP-4657, WP-4765). Other occurrences without an outer binding use
+binding—including class-member bindings (`naming_class.is_some()`) and
+unqualified lookups through an enclosing class's dependent
+`using`-declaration (`naming_class == None` and `found` is an
+instantiated `DeclKind::UsingShadow` owned by an enclosing class
+specialization, for which a `RouteKind::Member { class }` route from
+that owning specialization to the using-shadow is recorded)—requires a
+complete route and adds a key-scoped miss (`unaccounted += 1`) when none
+is recorded; an uncovered dependent type-member lookup with no outer
+binding likewise adds a key-scoped miss (WP-4657, WP-4765, WP-4767).
+Other occurrences without an outer binding use
 the ordinary region account. The specialization table indexes these rows
 by written occurrence and exact specialization, so each key visits only
 the rows relevant to its class.
@@ -11200,13 +11203,15 @@ enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
 `naming_class == None` and `found == None`) have no route and require
 none because qualified lookup into an enumeration finds only its own
 enumerators (`[basic.lookup.qual]`). Every other replayed outer
-binding—including class-member enumerators (`naming_class.is_some()`)
-and using-shadowed enumerators without a naming class (such as
-unqualified lookup through `using T::V;` in the enclosing class, where
-`found.is_some()`)—requires a complete route and adds a key-scoped miss
-(`unaccounted += 1`) when none is recorded; an uncovered dependent
-type-member lookup with no outer binding likewise adds a key-scoped miss
-(WP-4659, WP-4765).
+binding—including class-member bindings (`naming_class.is_some()`) and
+unqualified lookups through an enclosing class's dependent
+`using`-declaration (`naming_class == None` and `found` is an
+instantiated `DeclKind::UsingShadow` owned by an enclosing class
+specialization, for which a `RouteKind::Member { class }` route from
+that owning specialization to the using-shadow is recorded)—requires a
+complete route and adds a key-scoped miss (`unaccounted += 1`) when none
+is recorded; an uncovered dependent type-member lookup with no outer
+binding likewise adds a key-scoped miss (WP-4659, WP-4765, WP-4767).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key

@@ -6793,3 +6793,231 @@ inline constexpr unsigned long sz = sizeof(O<A>);
         from_unrec_bmi.stdout
     );
 }
+
+/// WP-4767: member `Alias` and `DefaultArg` keys carrying `RouteKind::Member`
+/// routes for unqualified dependent `using`-declarations round-trip identically
+/// through both PCH snapshots and native BMI declaration images.
+#[test]
+#[allow(clippy::too_many_lines, reason = "PCH snapshot and BMI image parity test")]
+fn wp4767_member_using_decl_routes_round_trip_pch_and_bmi() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{Route, RouteKind, SubstKind};
+
+    let shared = "\
+struct Base { enum { V = 6 }; static constexpr int x = 7; using T_mem = int; };
+enum class SE { V = 2 };
+struct UseEnum { using enum SE; };
+template<class, int> struct P {};
+template<class T> struct O : T {
+  using T::V;
+  template<class U> using I = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct D {};
+};
+template<class T> struct O2 : T {
+  using T::x;
+  using typename T::T_mem;
+  template<class U> using Ix = P<U, x>;
+  template<class U, int N = x + (int)sizeof(U)> struct Dx {};
+  template<class U> using It = P<T_mem, (int)sizeof(U)>;
+  template<class U, class W = P<T_mem, (int)sizeof(U)>> struct Dt {};
+};
+O<Base>::I<int> pre_a;
+O<UseEnum>::D<int> pre_b;
+O2<Base>::It<int> pre_c;
+O2<Base>::Dt<int> pre_d;
+";
+    let consumer = "\
+O<UseEnum>::I<int> post_a;
+O<Base>::D<int> post_b;
+O2<Base>::Ix<int> post_c;
+O2<Base>::Dx<int> post_d;
+";
+
+    let check_ast = |ast: &kiln_ast::Ast, expected_aliases: usize, expected_defaults: usize| {
+        let refs = &ast.written_refs;
+        let mut aliases = 0;
+        let mut defaults = 0;
+        for (id, key) in refs.subst_keys() {
+            match key.kind {
+                SubstKind::Alias => aliases += 1,
+                SubstKind::DefaultArg => defaults += 1,
+                _ => continue,
+            }
+            assert_eq!(key.unaccounted(), Some(0));
+            assert_eq!(refs.subst_misses(id), 0);
+            let using_row = refs
+                .subst_rows(id)
+                .iter()
+                .find(|r| r.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow))
+                .expect("expected using-shadow row");
+            let shadow = using_row.found.unwrap();
+            let owner = ast.first(ast.decls.get(shadow).ctx().unwrap());
+            assert_eq!(using_row.naming_class, None);
+            assert!(refs.subst_routes_complete(using_row));
+            assert_eq!(
+                refs.subst_routes(using_row),
+                &[Route { kind: RouteKind::Member { class: owner }, found: shadow }]
+            );
+        }
+        assert_eq!((aliases, defaults), (expected_aliases, expected_defaults));
+    };
+
+    // 1. PCH snapshot parity
+    let pch_dir = scratch("wp4767-pch");
+    std::fs::write(pch_dir.join("h.h"), shared).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), consumer).unwrap();
+    let made = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+    assert!(via_pch.stdout.contains("routes=member(O<Base>@"), "{}", via_pch.stdout);
+    assert!(via_pch.stdout.contains("routes=member(O<UseEnum>@"), "{}", via_pch.stdout);
+    assert!(via_pch.stdout.contains("routes=member(O2<Base>@"), "{}", via_pch.stdout);
+
+    let direct_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-include",
+        pch_dir.join("h.h").to_str().unwrap(),
+        pch_dir.join("main.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, 4, 4);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+
+    // 2. Native BMI declaration image parity (template exported from module
+    // declaration image; enclosing specialization and member Alias/DefaultArg
+    // instantiated in consumer).
+    let bmi_shared = "\
+struct Base { using T_mem = int; };
+template<class, int> struct P {};
+template<class T> struct O2 : T {
+  using typename T::T_mem;
+  template<class U> using It = P<T_mem, (int)sizeof(U)>;
+  template<class U, class W = P<T_mem, (int)sizeof(U)>> struct Dt {};
+};
+";
+    let bmi_consumer = "\
+O2<Base>::It<int> post_t;
+O2<Base>::Dt<int> post_d;
+";
+    let bmi_dir = scratch("wp4767-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4767_m.cppm"),
+        format!("export module wp4767_m;\nexport {{\n{bmi_shared}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), format!("import wp4767_m;\n{bmi_consumer}"))
+        .unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4767_m.cppm",
+            "-o",
+            "wp4767_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fmodule-file=wp4767_m=wp4767_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4767_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fmodule-file=wp4767_m=wp4767_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+
+    let bmi_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        &format!("-fmodule-file=wp4767_m={}", bmi_dir.join("wp4767_m.pcm").display()),
+        bmi_dir.join("main_mod.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast, 1, 1);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+}
