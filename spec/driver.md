@@ -2589,6 +2589,102 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+#### Rename report (`rename_exact`, WP-4534)
+
+`kiln_driver::ns_rename_exact::rename_exact(old_ast, old_sm, old_config, argv0, command_line, options, cf) -> Result<NsRenameReport, RenameExactError>`
+reports the complete single-TU semantic impact of an in-place namespace rename
+(`NsCounterfactual::rename_ns`, spec/ast.md §4.3.1) by re-elaborating `P'`
+over the same preprocessed token stream with `ParseOptions::ns_token_rewrites`
+(spec/parse.md §2.7):
+
+- **Promise:** When `rename_exact` returns `Ok(report)` with `report.is_clean()`,
+  the canonically edited program `P'` is well-formed (no error diagnostics
+  absent from `P`), every merged-scope entity pair is either distinct or a
+  compatible redeclaration (`CompatibleRedeclaration`), every written
+  reference, specialization lookup, substitution-key lookup, and token-less
+  selection (`operator new`/`delete`, range-for `begin`/`end`, structured
+  bindings `get<I>`, coroutine `co_await`/promise/allocation hooks, defaulted
+  comparisons, CTAD) resolves to the corresponding entity under `DeclMap`, and
+  every declaration's signature, constant value, layout, and constraint
+  satisfaction answer is preserved.
+- **Same-stream `DeclMap` (`DeclMap::build_for_rename`):** Reuses the
+  propose-then-certify monotone fixed-point architecture of `DeclMap`
+  (spec/ast.md §4.3.3) with a same-stream proposer pairing source-anchored
+  declarations by `(raw Loc, DeclKind)` (matching wrapped namespace openings to
+  the innermost `Namespace` declaration at that `Loc`), TU-scope implicit
+  builtins and global `operator new`/`delete` overloads by `(kind,
+  portable_name, printed_type)`, and implicit template specializations and
+  members in Pass 2. Stage C applies exactly three rename exemptions:
+  1. **Exemption 1 (renamed/wrapped namespaces):** namespace declarations in a
+     rename root's subtree may change name or lexical owner when wrapped, and
+     a non-inline extension opening merged into an earlier `inline namespace`
+     may inherit `is_inline == true` (`[namespace.def.general]/7`; invalid
+     inline orderings emit a hard Sema diagnostic in `P'`).
+  2. **Exemption 2 (namespace group merges):** distinct original namespaces
+     mapped into the same `P'` namespace group by the rename layout are
+     admitted as a quotient.
+  3. **Exemption 3 (compatible redeclaration merges):** non-namespace entities
+     directly in one merged scope originating from pairwise distinct original
+     namespaces that merge cleanly in `P'` without diagnostics are admitted as
+     a quotient and recorded as `NsMergeConflictKind::CompatibleRedeclaration`
+     (including newly emitted `RefRole::Redecl`/`RefRole::Elaborated` rows at
+     their declaration locations, `T[] -> T[N]` array-bound completion on the
+     redeclared `Var`, and redecl-only Sema check answers while still checking
+     any `P`-side answers and stored constant values). Entity splits and
+     type-identity merges outside merged scopes are never exempt.
+- **Configuration equivalence, D1–D5 drift checks, and PCH refusal:** Before
+  building the report, `rename_exact` enforces the same configuration
+  equivalence, D1–D5 input-drift checks (with `P`'s captured `(__DATE__,
+  __TIME__)` fixed clock injected into `P'`), unedited base-overlay check, and
+  PCH refusal as `run_exact_path`.
+- **Caching (`RenameReportCache`):** Thread-safe cache keyed by
+  `(unit_digest, canonical_rename_key)` serving repeated queries for the same
+  `(unit, rename)` without re-elaborating `P'`, tracking `hits()` and
+  `misses()` (errors are never cached).
+- **Cross-TU exports (`NsRenameReport::exports`):** Emits every
+  external-linkage declaration/definition in merged scopes and renamed
+  namespace paths in `P'` (excluding `static` and anonymous-namespace
+  entities), with `namespace_path`, `name`, `kind`, `language_linkage`,
+  `is_definition`, Itanium ABI `mangled_name`, and canonical `signature` so a
+  multi-TU driver can detect cross-TU symbol collisions without confusing
+  distinct overloads (`f(int)` vs `f(long)`).
+- **Fixed corpus and standard-text adjudication (`tests/ns_rename_corpus/`):**
+  All 307 fixed corpus cases are verified by
+  `crates/kiln_driver/tests/ns_rename_exact.rs` (`fixed_corpus_307_cases`).
+  In 10 corpus rows, `clang++ 19`/`clang++ 22` reject `edited.cpp` while
+  `g++ 16` accepts it; every one of the 10 is ill-formed under the C++
+  standard text and is reported as a conflict by `rename_exact`:
+  1. `r2_q09_noexcept_mismatch`, `r3_s01_noexcept` (`void f() noexcept;` then
+     `void f();`): ill-formed per `[except.spec]/5` (incompatible
+     exception-specification on redeclaration).
+  2. `r2_q10_deleted_after` (`void f();` then `void f() = delete;`):
+     ill-formed per `[dcl.fct.def.delete]/4` (deleted definition must be the
+     first declaration of the function).
+  3. `r2_q11_inline_after_def` (`void f() {}` then `inline void f();`):
+     ill-formed per `[dcl.inline]/5` (a function definition before its first
+     `inline` declaration in the TU is ill-formed).
+  4. `r3_s09b_init_then_constinit`, `r4_w07b_def_then_constinit` (`int x = 1;`
+     then `extern constinit int x;`): ill-formed per `[dcl.constinit]/1`
+     (`constinit` must be applied to the initializing declaration).
+  5. `r3_s12_alignas` (`alignas(16) extern int x;` then `int x;`): ill-formed
+     per `[dcl.align]/6` (every defining declaration of an entity declared
+     with an `alignment-specifier` must specify an equivalent alignment).
+  6. `r4_w03b_def_then_inline_extern` (`int x = 1;` then `inline extern int
+     x;`): ill-formed per `[dcl.inline]/5` (variable definition before its
+     first `inline` declaration in the TU).
+  7. `r4_w06a_alignas_diff` (`alignas(8) extern int x;` then `alignas(16) int
+     x;`) and `r4_w06g_alignas_def_then_diff` (`alignas(16) int x;` then
+     `alignas(32) extern int x;`): ill-formed per `[dcl.align]/6` (differing
+     alignment-specifiers on declarations of the same entity in a TU).
+- **Differential matrix tests:**
+  `crates/kiln_driver/tests/ns_rename_exact.rs` (307-case fixed corpus, D1–D5
+  drift, `RenameReportCache`, `exports`, and attack surfaces) and
+  `crates/kiln_driver/tests/ns_rename_exact_matrix.rs` (deterministic
+  generated differential matrix: 1,000 programs in default CI verifying
+  textual-edit equivalence and witness values; 6 seeds × 2,500 = 15,000
+  programs under `KILN_NSQ_GEN_FULL=1` against `clang++-19`, `clang++-22`,
+  and `g++-16`).
+
 ### Working directory (WP-2121)
 
 `-working-directory <dir>` and `-working-directory=<dir>` (clang's; the

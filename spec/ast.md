@@ -2091,10 +2091,60 @@ spellings so the set applies cleanly to a fresh elaboration with its own
   - `Unanswerable`: the AST was parsed without both `written_refs` and
     `decl_extents` enabled.
 
-The rename impact report (`NsRenameReport` / `rename_exact`, comparing
-the original and re-elaborated translation units for collisions, lookup
-changes and cross-unit exports) is planned for WP-4534 step 3
-(see `docs/design/ns-rename-reelaboration.md`) and is not shipped yet.
+**Rename impact report (`NsRenameReport`, WP-4534 step 3).**
+`kiln_driver::ns_rename_exact::rename_exact` (spec/driver.md "Rename
+report") returns `Result<NsRenameReport, RenameExactError>` by
+re-elaborating `P'` over the same preprocessed token stream with `R` and
+comparing `P` against `P'` under `DeclMap::build_for_rename` (same-stream
+proposer with Exemptions 1–3). `NsRenameReport` carries:
+
+- `merges: Vec<NsMerge>`: namespace merges produced by the rename layout.
+- `collisions: Vec<NsMergeConflict>`: entity redeclaration/definition
+  collisions (`NsMergeConflictKind::Conflict`) and admitted compatible
+  redeclarations (`NsMergeConflictKind::CompatibleRedeclaration`) in
+  merged scopes.
+- `changed_lookups: Vec<NsLookupChange>` and
+  `changed_token_less_lookups: Vec<NsTokenLessChange>`: every written
+  reference (`WrittenRefs`), specialization lookup (`SpecRef`),
+  substitution-key lookup (`SubstRef`), and token-less selection
+  (`TokenLessSelection`) whose outcome changed between `P` and `P'`.
+- `changed_declarations: Vec<NsDeclChange>` and
+  `consequence_declarations: Vec<NsDeclChange>`: primary declarations
+  whose signature, owner, entity identity, constant value, layout, or
+  satisfaction answer changed, separated from secondary declarations
+  unmapped solely because a referent changed.
+- `dependent_candidate_changes: Vec<NsDependentCandidateChange>`:
+  advisory list of uninstantiated template definition-context candidate
+  sets whose ordinary lookup candidates changed.
+- `unverified_lookups: Vec<NsUnverifiedLookup>` and
+  `unverified_token_less: Vec<NsUnverifiedTokenLess>`: any lookup or
+  token-less site that could not be aligned or verified between `P` and
+  `P'` (always empty on a clean report).
+- `exports: Vec<NsRenameExport>`: external-linkage entities declared or
+  defined in merged scopes or renamed namespace paths in `P'`, carrying
+  `namespace_path`, `name`, `kind`, `language_linkage`, `is_definition`,
+  Itanium ABI `mangled_name`, and canonical `signature` (separating
+  overloaded functions such as `f(int)` vs `f(long)` for cross-TU merge
+  checks).
+- `ill_formed: bool` and `diagnostics: Vec<NsRenameDiag>`: whether `P'`
+  emitted any error diagnostic absent from `P`, and the list of new
+  diagnostics with their notes.
+
+`NsRenameReport::is_clean(&self)` is `true` iff `!ill_formed`,
+`collisions` contains no `NsMergeConflictKind::Conflict` (only
+`CompatibleRedeclaration`), `changed_lookups`,
+`changed_token_less_lookups`, `changed_declarations`,
+`unverified_lookups`, and `unverified_token_less` are all empty.
+Advisory `dependent_candidate_changes`, `merges`, `CompatibleRedeclaration`
+entries, and `exports` do not mark a report unclean.
+
+**Stated categorical facts (zero refusal rows):** preprocessing macros,
+`extern "C"` linkage names, string-literal diagnostic text (`static_assert`
+messages), and unrelated type layouts/values are invariant under an
+in-place namespace token rename and never emit refusal rows unless a
+compile-time expression actually observes the renamed spelling (such as
+`__PRETTY_FUNCTION__` or C++26 `std::meta::identifier_of`, which are
+reported in `changed_declarations`).
 
 ##### Designator lookup on the finished unit (WP-3872)
 

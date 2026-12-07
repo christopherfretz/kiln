@@ -165,6 +165,153 @@ pub(crate) fn certify_decl_pair_with_ref(
     (check, eq.first_unmapped_referent)
 }
 
+/// Certifies that template argument lists `(old_args in P, new_args in P')`
+/// are structurally equal under the current correspondence `r_fwd` (used by
+/// same-stream Pass 2 to pair implicit template specializations).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_arg_list_pair(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_args: ArgListId,
+    new_args: ArgListId,
+) -> SigCheck {
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    eq.same_arg_list(old_args, new_args, 0)
+}
+
+/// Certifies a `Namespace` declaration pair participating in a rename namespace
+/// merge (Exemption 1/2): an extension opening that merged into an earlier
+/// `inline namespace` legitimately inherits `is_inline == true` in `P'`
+/// ([namespace.def.general]/7). Invalid inline/non-inline ordering is caught
+/// directly by Sema diagnostics in `P'`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_merged_namespace_pair(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_d: DeclId,
+    new_d: DeclId,
+) -> SigCheck {
+    let old_n = old_ast.decls.get(old_d);
+    let new_n = new_ast.decls.get(new_d);
+    if old_n.kind() != DeclKind::Namespace || new_n.kind() != DeclKind::Namespace {
+        return SigCheck::SignatureChanged;
+    }
+    if old_n.name().is_empty() != new_n.name().is_empty() {
+        return SigCheck::SignatureChanged;
+    }
+    let (Some(ons), Some(nns)) = (old_ast.decls.namespace(old_d), new_ast.decls.namespace(new_d))
+    else {
+        return SigCheck::SignatureChanged;
+    };
+    if (ons.flags & NamespaceData::ANONYMOUS) != (nns.flags & NamespaceData::ANONYMOUS) {
+        return SigCheck::SignatureChanged;
+    }
+    if ons.is_inline() && !nns.is_inline() {
+        return SigCheck::SignatureChanged;
+    }
+    let eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    eq.same_abi_tags(old_d, new_d)
+}
+
+/// Certifies an Exemption-3 compatible `Var` redeclaration whose incomplete
+/// array type `T[]` in `P` was completed to `T[N]` in `P'` by merging with an
+/// earlier compatible declaration of the same entity in the merged namespace.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn certify_merged_var_array_completion_pair(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_d: DeclId,
+    new_d: DeclId,
+) -> SigCheck {
+    let old_n = old_ast.decls.get(old_d);
+    let new_n = new_ast.decls.get(new_d);
+    if old_n.kind() != DeclKind::Var || new_n.kind() != DeclKind::Var {
+        return SigCheck::SignatureChanged;
+    }
+    let (Some(ot), Some(nt)) = (old_n.ty(), new_n.ty()) else {
+        return SigCheck::SignatureChanged;
+    };
+    if ot.quals() != nt.quals() {
+        return SigCheck::SignatureChanged;
+    }
+    let (TypeView::IncompleteArray(oe), TypeView::ConstantArray(na)) =
+        (old_ast.types.view(ot.ty()), new_ast.types.view(nt.ty()))
+    else {
+        return SigCheck::SignatureChanged;
+    };
+    if let (Some(ov), Some(nv)) = (old_ast.decls.var(old_d), new_ast.decls.var(new_d))
+        && ((ov.spec.storage() == VarStorage::Static) != (nv.spec.storage() == VarStorage::Static)
+            || ov.spec.tls() != nv.spec.tls()
+            || ov.spec.is_constexpr() != nv.spec.is_constexpr()
+            || ov.spec.is_constinit() != nv.spec.is_constinit()
+            || ov.spec.is_inline() != nv.spec.is_inline())
+    {
+        return SigCheck::SignatureChanged;
+    }
+    let mut eq = SemEquiv {
+        old_ast,
+        new_ast,
+        r_fwd,
+        type_memo,
+        memo_gen,
+        use_memo: true,
+        active_fn: None,
+        active_pairs: Vec::new(),
+        hit_depth_cap: false,
+        first_unmapped_referent: None,
+    };
+    let acc = eq.same_abi_tags(old_d, new_d);
+    if acc == SigCheck::SignatureChanged {
+        return SigCheck::SignatureChanged;
+    }
+    if old_ast.partial_spec_info(old_d).is_some()
+        || new_ast.partial_spec_info(new_d).is_some()
+        || old_ast.spec_info(old_d).is_some()
+        || new_ast.spec_info(new_d).is_some()
+    {
+        return SigCheck::SignatureChanged;
+    }
+    let elem_chk = eq.same_type(oe, na.elem, 1);
+    match (acc, elem_chk) {
+        (SigCheck::SignatureChanged, _) | (_, SigCheck::SignatureChanged) => {
+            SigCheck::SignatureChanged
+        }
+        (SigCheck::Equal, SigCheck::Equal) => SigCheck::Equal,
+        _ => SigCheck::ReferentUnmapped,
+    }
+}
+
 /// Certifies that constant values `(old_v in P, new_v in P')` are structurally
 /// equal under the current correspondence `r_fwd` (`R-equal` / stored-value
 /// comparison).
@@ -2158,6 +2305,9 @@ impl SemEquiv<'_> {
             (PtrBase::Decl(da), PtrBase::Decl(db))
             | (PtrBase::Function(da), PtrBase::Function(db)) => self.same_entity(da, db, depth + 1),
             (PtrBase::Const(ca), PtrBase::Const(cb)) => self.same_const_value(ca, cb, depth + 1),
+            (PtrBase::StringLit { lit: la, .. }, PtrBase::StringLit { lit: lb, .. }) => {
+                SigCheck::from_bool(self.old_ast.strings.get(la) == self.new_ast.strings.get(lb))
+            }
             (PtrBase::TypeInfo(ta), PtrBase::TypeInfo(tb)) => self.same_type(ta, tb, depth + 1),
             (PtrBase::Absolute, PtrBase::Absolute) => SigCheck::Equal,
             _ => SigCheck::SignatureChanged,

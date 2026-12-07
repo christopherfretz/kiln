@@ -23,7 +23,7 @@
 #![warn(missing_docs)]
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
@@ -34,14 +34,17 @@ use crate::decl::{DeclFlags, DeclKind, EnumData, TemplLinkKind, VarEvalState};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
 use crate::exact_map_equiv::{
-    SigCheck, TypeMemoSlot, certify_const_value_pair, certify_decl_pair,
-    certify_decl_pair_with_ref, certify_opt_storage_type_layout_stable,
+    SigCheck, TypeMemoSlot, certify_arg_list_pair, certify_const_value_pair, certify_decl_pair,
+    certify_decl_pair_with_ref, certify_merged_namespace_pair,
+    certify_merged_var_array_completion_pair, certify_opt_storage_type_layout_stable,
     certify_record_layout_stable, is_predeclared_abi_record,
 };
 use crate::expr::ExprKind;
 use crate::ids::{ConstValueId, DeclId, ExprId, RawId};
 pub use crate::lookup::{LookupKind as NsLookupKind, NsLookupEntry, NsLookupResult};
 use crate::names::{DeclName, DeclNameView, OverloadedOperator};
+use crate::templates::SpecKind;
+use crate::types::{PrintOptions, print_type};
 use crate::types::{TypeNames, TypeView};
 
 // ---------------------------------------------------------------------------
@@ -4511,6 +4514,1067 @@ fn shift_decl_extent(
 #[allow(dead_code)]
 fn _cmp_u32_pair(a: (u32, u32), b: (u32, u32)) -> Ordering {
     a.cmp(&b)
+}
+
+/// Exemptions for building a same-stream [`DeclMap`] between `P` and a
+/// token-rewritten namespace rename `P'` (spec/ast.md §4.3.1, WP-4534).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenameMapSpec {
+    /// Maps each primary `P` namespace `DeclId` participating in a rename root
+    /// subtree or merged destination scope to its merged layout group id.
+    ///
+    /// Exemption 2: namespace entities in the same layout group are expected
+    /// to merge (many-to-one in `φ`).
+    pub ns_group: HashMap<DeclId, u32>,
+    /// Primary `P` namespace `DeclId`s whose own opening name or lexical owner
+    /// may change (rename roots and wrapped openings — Exemption 1).
+    pub renamed_ns: HashSet<DeclId>,
+    /// Layout group ids that combine two or more distinct original namespaces
+    /// (Exemption 3: two non-namespace entities declared directly in one
+    /// merged scope from different original namespaces may merge as a quotient).
+    pub merged_groups: HashSet<u32>,
+}
+
+/// One Exemption-3 quotient merge admitted into `φ`: two or more distinct
+/// non-namespace entities from different original namespaces of `P` merged into
+/// one entity `new_first` in `P'`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompatibleMerge {
+    /// Canonical first declaration of the merged entity in `P'`.
+    pub new_first: DeclId,
+    /// Canonical first declarations in `P` of the merged entities (ascending,
+    /// `len >= 2`, pairwise distinct original namespaces).
+    pub old_entities: Vec<DeclId>,
+}
+
+/// Result of [`DeclMap::build_for_rename`]: the certified correspondence `φ`
+/// together with every Exemption-3 compatible-redeclaration merge admitted.
+#[derive(Clone, Debug)]
+pub struct RenameDeclMap {
+    /// Certified correspondence `φ` from `P` to `P'`.
+    pub map: DeclMap,
+    /// Quotient merges admitted under Exemption 3 (excluding template patterns
+    /// already reported via their template declaration).
+    pub compatible_merges: Vec<CompatibleMerge>,
+    /// Primary `P` declarations that were poisoned by an unexempted entity
+    /// split or merge (`I-entity` violation).
+    pub entity_violations: BTreeSet<DeclId>,
+}
+
+impl DeclMap {
+    /// Builds a same-stream [`DeclMap`] between `P` and a token-rewritten
+    /// namespace rename `P'` (WP-4534, spec/ast.md §4.3.1), pairing
+    /// source-anchored declarations by `(raw name Loc, DeclKind)` (including
+    /// macro-expanded declarations), implicit and instantiated declarations via
+    /// Pass 2 roles and `(template, args)` keys, and running the existing
+    /// monotone certifier with Exemptions 1–3 from `spec`.
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "same-stream rename proposer + monotone certifier with exemptions 1-3"
+    )]
+    pub fn build_for_rename(
+        old_ast: &Ast,
+        old_sm: &SourceManager,
+        new_ast: &Ast,
+        new_sm: &SourceManager,
+        old_answers: &AnswerLog,
+        new_answers: &AnswerLog,
+        spec: &RenameMapSpec,
+    ) -> RenameDeclMap {
+        let old_len = old_ast.decls.len();
+        let new_len = new_ast.decls.len();
+
+        let old_files = build_file_id_map(old_sm);
+        let new_files = build_file_id_map(new_sm);
+        let old_owners = build_decl_owners(old_ast);
+        let new_owners = build_decl_owners(new_ast);
+
+        let mut c_fwd = vec![0u32; old_len + 1];
+        let mut c_inv = vec![0u32; new_len + 1];
+        let mut prop_unmapped: Vec<Option<UnmappedReason>> = vec![None; old_len + 1];
+        let mut conflicted = vec![false; new_len + 1];
+
+        // Stage A + B: Same-stream proposer (Pass 0 TU, TU builtins, Pass 1
+        // source-anchored by raw (Loc, DeclKind), Pass 2 implicits &
+        // specializations).
+        let p2_idx = build_pass2_index(old_ast, new_ast);
+        let mut phase1_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+        phase1_proposals.entry(new_ast.tu).or_default().push(old_ast.tu);
+
+        let mut old_anchored: HashMap<(Loc, u8), Vec<DeclId>> = HashMap::new();
+        let mut new_anchored: HashMap<(Loc, u8), Vec<DeclId>> = HashMap::new();
+        let mut remaining_implicit: Vec<DeclId> = Vec::new();
+        let mut tu_builtins: Vec<DeclId> = Vec::new();
+        let mut old_tu_implicits: BTreeMap<(u8, PortableName, Option<String>), Vec<DeclId>> =
+            BTreeMap::new();
+        let mut new_tu_implicits: BTreeMap<(u8, PortableName, Option<String>), Vec<DeclId>> =
+            BTreeMap::new();
+
+        for d in old_ast.decls.ids() {
+            if d == old_ast.tu {
+                continue;
+            }
+            if is_tu_builtin_decl(old_ast, d).is_some() {
+                tu_builtins.push(d);
+                continue;
+            }
+            if let Some(key) = rename_tu_implicit_key(old_ast, d) {
+                old_tu_implicits.entry(key).or_default().push(d);
+                continue;
+            }
+            if is_same_stream_source_anchored(old_ast, d) {
+                let key = (old_ast.decls.get(d).loc(), old_ast.decls.get(d).kind() as u8);
+                old_anchored.entry(key).or_default().push(d);
+            } else {
+                remaining_implicit.push(d);
+            }
+        }
+        for d_prime in new_ast.decls.ids() {
+            if d_prime == new_ast.tu || is_tu_builtin_decl(new_ast, d_prime).is_some() {
+                continue;
+            }
+            if let Some(key) = rename_tu_implicit_key(new_ast, d_prime) {
+                new_tu_implicits.entry(key).or_default().push(d_prime);
+                continue;
+            }
+            if is_same_stream_source_anchored(new_ast, d_prime) {
+                let key =
+                    (new_ast.decls.get(d_prime).loc(), new_ast.decls.get(d_prime).kind() as u8);
+                new_anchored.entry(key).or_default().push(d_prime);
+            }
+        }
+
+        // TU-scope implicit builtins (unique by key; when multiple implicit
+        // TU-scope namespaces share a name like hidden `std` for `__va_list`
+        // and `std::align_val_t`, disambiguate by their implicit member names).
+        let mut multi_tu_builtins: BTreeMap<MultiBuiltinKey, Vec<DeclId>> = BTreeMap::new();
+        let mut new_multi_tu_builtins: BTreeMap<MultiBuiltinKey, Vec<DeclId>> = BTreeMap::new();
+        let mut seen_multi_bk: BTreeSet<(u8, PortableName)> = BTreeSet::new();
+        for d in tu_builtins {
+            if let Some(bk) = is_tu_builtin_decl(old_ast, d)
+                && let (Some(old_b), Some(new_b)) =
+                    (p2_idx.old_builtins.get(&bk), p2_idx.new_builtins.get(&bk))
+            {
+                if old_b.len() == 1 && new_b.len() == 1 {
+                    phase1_proposals.entry(new_b[0]).or_default().push(d);
+                } else if old_b.len() == new_b.len() {
+                    let members = implicit_member_sig(old_ast, d);
+                    multi_tu_builtins.entry((bk.0, bk.1.clone(), members)).or_default().push(d);
+                    if seen_multi_bk.insert(bk.clone()) {
+                        for &nd in new_b {
+                            let nmembers = implicit_member_sig(new_ast, nd);
+                            new_multi_tu_builtins
+                                .entry((bk.0, bk.1.clone(), nmembers))
+                                .or_default()
+                                .push(nd);
+                        }
+                    }
+                } else {
+                    remaining_implicit.push(d);
+                }
+            } else {
+                remaining_implicit.push(d);
+            }
+        }
+        for (k, old_bucket) in multi_tu_builtins {
+            if let Some(new_bucket) = new_multi_tu_builtins.get(&k)
+                && old_bucket.len() == new_bucket.len()
+            {
+                for (&od, &nd) in old_bucket.iter().zip(new_bucket) {
+                    phase1_proposals.entry(nd).or_default().push(od);
+                }
+            } else {
+                remaining_implicit.extend(old_bucket);
+            }
+        }
+
+        // TU-scope implicit declarations without source locations (e.g., global
+        // predeclared `operator new` / `operator delete` overloads), matched by
+        // `(kind, portable_name, printed_type)`.
+        for (key, old_bucket) in old_tu_implicits {
+            if let Some(new_bucket) = new_tu_implicits.get(&key)
+                && old_bucket.len() == new_bucket.len()
+            {
+                for (&od, &nd) in old_bucket.iter().zip(new_bucket) {
+                    phase1_proposals.entry(nd).or_default().push(od);
+                }
+            } else {
+                remaining_implicit.extend(old_bucket);
+            }
+        }
+
+        // Pair source-anchored declarations by `(raw_loc, DeclKind)`.
+        let mut anchored_keys: Vec<(Loc, u8)> = old_anchored.keys().copied().collect();
+        anchored_keys.sort_unstable();
+        for key in anchored_keys {
+            let old_bucket = &old_anchored[&key];
+            let Some(new_bucket) = new_anchored.get(&key) else {
+                for &d in old_bucket {
+                    prop_unmapped[d.index() as usize] = Some(UnmappedReason::NoCounterpart);
+                }
+                continue;
+            };
+            if old_bucket.len() == new_bucket.len() {
+                for (&od, &nd) in old_bucket.iter().zip(new_bucket) {
+                    phase1_proposals.entry(nd).or_default().push(od);
+                }
+            } else if key.1 == DeclKind::Namespace as u8
+                && old_bucket.len() == 1
+                && new_bucket.len() > 1
+                && spec.renamed_ns.contains(&old_ast.first(old_bucket[0]))
+            {
+                // Wrapped namespace opening (`llvm` -> `mason::llvm` at same raw Loc):
+                // the innermost (last) namespace decl in P' corresponds to P's opening.
+                let nd = *new_bucket.last().expect("non-empty");
+                phase1_proposals.entry(nd).or_default().push(old_bucket[0]);
+            } else if key.1 == DeclKind::Namespace as u8 && new_bucket.len() > old_bucket.len() {
+                // Nested namespace opening where one component was wrapped at the same Loc.
+                let start = new_bucket.len() - old_bucket.len();
+                for (&od, &nd) in old_bucket.iter().zip(&new_bucket[start..]) {
+                    phase1_proposals.entry(nd).or_default().push(od);
+                }
+            } else {
+                for &d in old_bucket {
+                    prop_unmapped[d.index() as usize] = Some(UnmappedReason::Ambiguous);
+                }
+            }
+        }
+
+        commit_proposals_dense(
+            phase1_proposals,
+            &mut c_fwd,
+            &mut c_inv,
+            &mut prop_unmapped,
+            &mut conflicted,
+        );
+
+        // Pass 2: Owner-mapped implicit/synthesized decls + implicit template
+        // specializations & their members.
+        let empty_edits: BTreeMap<&FileIdentity, &[TextReplacement]> = BTreeMap::new();
+        let empty_moves = MovedBlockIndex::build(old_ast, old_sm, &old_files, &[]);
+        let p2_ctx = Pass2Ctx {
+            old_ast,
+            old_sm,
+            old_files: &old_files,
+            new_ast,
+            new_sm,
+            new_files: &new_files,
+            edit_map: &empty_edits,
+            moved_blocks: &empty_moves,
+        };
+        let new_specs_by_tmpl = index_implicit_specs_by_template(new_ast);
+        run_pass2_rename_dense(
+            &p2_ctx,
+            &p2_idx,
+            &new_specs_by_tmpl,
+            remaining_implicit,
+            &mut c_fwd,
+            &mut c_inv,
+            &mut prop_unmapped,
+            &mut conflicted,
+        );
+
+        let initial_c_fwd = c_fwd.clone();
+
+        // Stage C: Monotone certifier with Exemptions 1-3.
+        let mut r_fwd = c_fwd;
+        let mut r_inv = c_inv;
+        let mut entity_poisoned = vec![false; old_len + 1];
+        let mut type_memo = vec![TypeMemoSlot::EMPTY; old_ast.types.len() + 1];
+        let mut memo_gen: u32 = 0;
+        let compatible_merges: Vec<CompatibleMerge>;
+
+        loop {
+            loop {
+                memo_gen = memo_gen.wrapping_add(1);
+                if memo_gen == 0 {
+                    type_memo.fill(TypeMemoSlot::EMPTY);
+                    memo_gen = 1;
+                }
+                let mut deleted_any = false;
+                for idx in 1..=(old_len as u32) {
+                    let new_raw = r_fwd[idx as usize];
+                    if new_raw == 0 {
+                        continue;
+                    }
+                    let old_d = DeclId::new(idx);
+                    let new_d = DeclId::new(new_raw);
+                    if old_d == old_ast.tu {
+                        if new_d != new_ast.tu {
+                            r_fwd[idx as usize] = 0;
+                            r_inv[new_raw as usize] = 0;
+                            deleted_any = true;
+                        }
+                        continue;
+                    }
+                    if !owner_corresponds_for_rename(
+                        old_ast,
+                        new_ast,
+                        &old_owners,
+                        &new_owners,
+                        &r_fwd,
+                        spec,
+                        old_d,
+                        new_d,
+                    ) {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                        continue;
+                    }
+                    if let Some(ti_old) = old_ast.template_info(old_d)
+                        && let Some(pat_old) = ti_old.pattern
+                    {
+                        let pat_new_actual = new_ast.template_info(new_d).and_then(|t| t.pattern);
+                        let pat_new_mapped = DeclId::from_raw(r_fwd[pat_old.index() as usize]);
+                        if pat_new_mapped.is_none() || pat_new_actual != pat_new_mapped {
+                            r_fwd[idx as usize] = 0;
+                            r_inv[new_raw as usize] = 0;
+                            deleted_any = true;
+                            continue;
+                        }
+                    }
+                    let is_merged_ns = old_ast.decls.get(old_d).kind() == DeclKind::Namespace
+                        && spec
+                            .ns_group
+                            .get(&old_ast.first(old_d))
+                            .is_some_and(|g| spec.merged_groups.contains(g));
+                    let is_e3_var_redecl =
+                        is_exemption3_var_redecl(old_ast, new_ast, spec, old_d, new_d);
+                    let sig_ok = if is_merged_ns {
+                        certify_merged_namespace_pair(
+                            old_ast,
+                            new_ast,
+                            &r_fwd,
+                            &mut type_memo,
+                            memo_gen,
+                            old_d,
+                            new_d,
+                        ) == SigCheck::Equal
+                    } else if certify_decl_pair(
+                        old_ast,
+                        new_ast,
+                        &r_fwd,
+                        &mut type_memo,
+                        memo_gen,
+                        old_d,
+                        new_d,
+                    ) == SigCheck::Equal
+                    {
+                        true
+                    } else if is_e3_var_redecl {
+                        certify_merged_var_array_completion_pair(
+                            old_ast,
+                            new_ast,
+                            &r_fwd,
+                            &mut type_memo,
+                            memo_gen,
+                            old_d,
+                            new_d,
+                        ) == SigCheck::Equal
+                    } else {
+                        false
+                    };
+                    if !sig_ok {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                        continue;
+                    }
+                    let old_ans = old_answers.get(old_d);
+                    let answers_bad = if is_e3_var_redecl {
+                        check_exemption3_var_answers_mismatch(
+                            old_ast,
+                            new_ast,
+                            &r_fwd,
+                            &mut type_memo,
+                            memo_gen,
+                            old_ans,
+                            new_answers.get(new_d),
+                        )
+                    } else {
+                        check_answers_mismatch(
+                            old_ast,
+                            new_ast,
+                            &r_fwd,
+                            &mut type_memo,
+                            memo_gen,
+                            old_ans,
+                            new_answers.get(new_d),
+                        )
+                        .is_some()
+                    };
+                    if answers_bad {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                        continue;
+                    }
+                    if check_stored_value_mismatch(
+                        old_ast,
+                        new_ast,
+                        &r_fwd,
+                        &mut type_memo,
+                        memo_gen,
+                        old_d,
+                        new_d,
+                    )
+                    .is_some()
+                    {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                        continue;
+                    }
+                    if is_complete_record_def(old_ast, old_d)
+                        && certify_record_layout_stable(
+                            old_ast,
+                            new_ast,
+                            &r_fwd,
+                            &mut type_memo,
+                            memo_gen,
+                            old_d,
+                            new_d,
+                        )
+                        .is_err()
+                    {
+                        r_fwd[idx as usize] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        deleted_any = true;
+                    }
+                }
+                if !deleted_any {
+                    break;
+                }
+            }
+
+            let (violations, merges) =
+                find_entity_violations_for_rename(old_ast, new_ast, &r_fwd, spec);
+            if !violations.is_empty() {
+                for old_d in violations {
+                    let idx = old_d.index() as usize;
+                    let new_raw = r_fwd[idx];
+                    if new_raw != 0 {
+                        r_fwd[idx] = 0;
+                        r_inv[new_raw as usize] = 0;
+                        entity_poisoned[idx] = true;
+                    }
+                }
+                continue;
+            }
+            compatible_merges = merges;
+            break;
+        }
+
+        // Stage D: Deterministic final classification against FINAL `R`.
+        memo_gen = memo_gen.wrapping_add(1);
+        if memo_gen == 0 {
+            type_memo.fill(TypeMemoSlot::EMPTY);
+            memo_gen = 1;
+        }
+        let mut stored_value_changed = vec![false; old_len + 1];
+        for d in old_ast.decls.ids() {
+            let idx = d.index() as usize;
+            if r_fwd[idx] != 0 || initial_c_fwd[idx] == 0 {
+                continue;
+            }
+            let kind = old_ast.decls.get(d).kind();
+            if matches!(
+                kind,
+                DeclKind::Var
+                    | DeclKind::VarTemplateSpecialization
+                    | DeclKind::VarTemplatePartialSpecialization
+                    | DeclKind::EnumConstant
+            ) && check_stored_value_mismatch(
+                old_ast,
+                new_ast,
+                &r_fwd,
+                &mut type_memo,
+                memo_gen,
+                d,
+                DeclId::new(initial_c_fwd[idx]),
+            )
+            .is_some()
+            {
+                stored_value_changed[idx] = true;
+            }
+        }
+
+        let mut owner_exempt = vec![false; old_len + 1];
+        for d in old_ast.decls.ids() {
+            let idx = d.index() as usize;
+            if initial_c_fwd[idx] != 0
+                && owner_corresponds_for_rename(
+                    old_ast,
+                    new_ast,
+                    &old_owners,
+                    &new_owners,
+                    &r_fwd,
+                    spec,
+                    d,
+                    DeclId::new(initial_c_fwd[idx]),
+                )
+            {
+                owner_exempt[idx] = true;
+            }
+        }
+
+        let mut forward = BTreeMap::new();
+        let mut inverse = BTreeMap::new();
+        let mut unmapped = BTreeMap::new();
+        let mut entity_violations = BTreeSet::new();
+        let mut unattributed_referent_count: u32 = 0;
+
+        for d in old_ast.decls.ids() {
+            let idx = d.index() as usize;
+            let final_new = r_fwd[idx];
+            if final_new != 0 {
+                let d_prime = DeclId::new(final_new);
+                forward.insert(d, d_prime);
+                inverse.insert(d_prime, d);
+                continue;
+            }
+            if entity_poisoned[idx] {
+                entity_violations.insert(d);
+            }
+            if let Some(reason) = prop_unmapped[idx] {
+                unmapped.insert(d, reason);
+                continue;
+            }
+            let cand_raw = initial_c_fwd[idx];
+            if cand_raw == 0 {
+                unmapped.insert(
+                    d,
+                    if is_synthesized_decl(old_ast, d) {
+                        UnmappedReason::Synthesized
+                    } else {
+                        UnmappedReason::NoExtent
+                    },
+                );
+                continue;
+            }
+            let cand = DeclId::new(cand_raw);
+            let reason = classify_evicted_reason(
+                old_ast,
+                new_ast,
+                &old_owners,
+                &new_owners,
+                &owner_exempt,
+                &r_fwd,
+                &entity_poisoned,
+                &stored_value_changed,
+                old_answers,
+                new_answers,
+                &mut type_memo,
+                memo_gen,
+                d,
+                cand,
+            );
+            if matches!(
+                reason,
+                UnmappedReason::ReferentUnmapped { referent: UnmappedReferent::Unattributed, .. }
+            ) {
+                unattributed_referent_count = unattributed_referent_count.saturating_add(1);
+            }
+            unmapped.insert(d, reason);
+        }
+
+        RenameDeclMap {
+            map: DeclMap {
+                forward,
+                inverse,
+                unmapped,
+                explicit_moves: BTreeSet::new(),
+                unattributed_referent_count,
+            },
+            compatible_merges,
+            entity_violations,
+        }
+    }
+}
+
+fn is_same_stream_source_anchored(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if !n.loc().is_valid() || n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INJECTED) {
+        return false;
+    }
+    if matches!(
+        n.kind(),
+        DeclKind::BuiltinTemplate
+            | DeclKind::ImplicitParam
+            | DeclKind::ImplicitConceptSpecialization
+            | DeclKind::LifetimeExtendedTemporary
+            | DeclKind::TemplateParamObject
+            | DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow
+            | DeclKind::IndirectField
+    ) {
+        return false;
+    }
+    if ast.closure_lambda(d).is_some() {
+        return false;
+    }
+    let mut cur = Some(d);
+    for _ in 0..64 {
+        let Some(id) = cur else { break };
+        if let Some((_, s)) = ast.spec_info(id)
+            && matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        {
+            return false;
+        }
+        if let Some((_, ms)) = ast.member_spec_info(id)
+            && matches!(ms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        {
+            return false;
+        }
+        let cn = ast.decls.get(id);
+        if cn.kind() == DeclKind::TranslationUnit {
+            break;
+        }
+        cur = cn.ctx();
+    }
+    true
+}
+
+fn index_implicit_specs_by_template(ast: &Ast) -> HashMap<DeclId, Vec<DeclId>> {
+    let mut by_tmpl: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+    for d in ast.decls.ids() {
+        if let Some((_, s)) = ast.spec_info(d)
+            && matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        {
+            by_tmpl.entry(ast.first(s.template)).or_default().push(d);
+        }
+    }
+    by_tmpl
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_pass2_rename_dense(
+    ctx: &Pass2Ctx<'_>,
+    idx: &Pass2Index,
+    new_specs_by_tmpl: &HashMap<DeclId, Vec<DeclId>>,
+    mut remaining: Vec<DeclId>,
+    c_fwd: &mut [u32],
+    c_inv: &mut [u32],
+    prop_unmapped: &mut [Option<UnmappedReason>],
+    conflicted: &mut [bool],
+) {
+    let mut type_memo = vec![TypeMemoSlot::EMPTY; ctx.old_ast.types.len() + 1];
+    let mut memo_gen: u32 = 0;
+    let mut ambiguous_deferred: BTreeSet<DeclId> = BTreeSet::new();
+    for _ in 0..8 {
+        memo_gen = memo_gen.wrapping_add(1);
+        if memo_gen == 0 {
+            type_memo.fill(TypeMemoSlot::EMPTY);
+            memo_gen = 1;
+        }
+        let mut pass_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
+        let mut next_remaining = Vec::new();
+        for &d in &remaining {
+            let di = d.index() as usize;
+            if c_fwd[di] != 0 || prop_unmapped[di].is_some() {
+                continue;
+            }
+            let m = match match_owner_mapped_implicit(ctx, idx, d, c_fwd) {
+                ImplicitMatch::None => match_rename_implicit_spec_or_member(
+                    ctx.old_ast,
+                    ctx.new_ast,
+                    new_specs_by_tmpl,
+                    d,
+                    c_fwd,
+                    &mut type_memo,
+                    memo_gen,
+                ),
+                other => other,
+            };
+            match m {
+                ImplicitMatch::Unique(d_prime) => {
+                    pass_proposals.entry(d_prime).or_default().push(d);
+                }
+                ImplicitMatch::Ambiguous => {
+                    ambiguous_deferred.insert(d);
+                }
+                ImplicitMatch::None => {
+                    next_remaining.push(d);
+                }
+            }
+        }
+        let progressed = !pass_proposals.is_empty();
+        commit_proposals_dense(pass_proposals, c_fwd, c_inv, prop_unmapped, conflicted);
+        remaining = next_remaining;
+        if !progressed {
+            break;
+        }
+    }
+    for d in ambiguous_deferred {
+        let di = d.index() as usize;
+        if c_fwd[di] == 0 && prop_unmapped[di].is_none() {
+            prop_unmapped[di] = Some(UnmappedReason::Ambiguous);
+        }
+    }
+    for d in remaining {
+        let di = d.index() as usize;
+        if c_fwd[di] == 0 && prop_unmapped[di].is_none() {
+            prop_unmapped[di] = Some(if is_synthesized_decl(ctx.old_ast, d) {
+                UnmappedReason::Synthesized
+            } else {
+                UnmappedReason::NoCounterpart
+            });
+        }
+    }
+}
+
+fn match_rename_implicit_spec_or_member(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    new_specs_by_tmpl: &HashMap<DeclId, Vec<DeclId>>,
+    d: DeclId,
+    c_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+) -> ImplicitMatch {
+    let n = old_ast.decls.get(d);
+    let kind = n.kind();
+
+    // Implicit template specialization: match by `(mapped template, args)`.
+    if let Some((_, s)) = old_ast.spec_info(d)
+        && matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        && let Some(tmpl_prime_raw) =
+            dense_get(c_fwd, s.template).or_else(|| dense_get(c_fwd, old_ast.first(s.template)))
+    {
+        let tmpl_prime = new_ast.first(tmpl_prime_raw);
+        if let Some(cands) = new_specs_by_tmpl.get(&tmpl_prime) {
+            let mut matched = Vec::new();
+            for &cand in cands {
+                if new_ast.decls.get(cand).kind() != kind {
+                    continue;
+                }
+                if let Some((_, ns)) = new_ast.spec_info(cand)
+                    && certify_arg_list_pair(
+                        old_ast, new_ast, c_fwd, type_memo, memo_gen, s.args, ns.args,
+                    ) == SigCheck::Equal
+                {
+                    matched.push(cand);
+                }
+            }
+            return match matched.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+    }
+
+    // Member of a mapped implicit class template specialization (or local in an
+    // instantiated function): match by `(mapped owner, pattern | raw_loc, kind)`.
+    if let Some(owner) = n.ctx()
+        && let Some(owner_prime) = dense_get(c_fwd, owner)
+    {
+        if let Some((_, ms)) = old_ast.member_spec_info(d)
+            && let Some(pat_prime_raw) = dense_get(c_fwd, ms.instantiated_from)
+                .or_else(|| dense_get(c_fwd, old_ast.first(ms.instantiated_from)))
+        {
+            let pat_prime = new_ast.first(pat_prime_raw);
+            let matched: Vec<DeclId> = new_ast
+                .members(owner_prime)
+                .filter(|&m| {
+                    new_ast.decls.get(m).kind() == kind
+                        && new_ast.member_spec_info(m).is_some_and(|(_, nms)| {
+                            new_ast.first(nms.instantiated_from) == pat_prime
+                        })
+                })
+                .collect();
+            return match matched.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+        if n.loc().is_valid() {
+            let matched: Vec<DeclId> = new_ast
+                .members(owner_prime)
+                .filter(|&m| {
+                    let mn = new_ast.decls.get(m);
+                    mn.kind() == kind && mn.loc() == n.loc()
+                })
+                .collect();
+            if matched.len() == 1 {
+                return ImplicitMatch::Unique(matched[0]);
+            }
+        } else if n.has(DeclFlags::IMPLICIT) {
+            let pname = portable_name(old_ast, d);
+            let matched: Vec<DeclId> = new_ast
+                .members(owner_prime)
+                .filter(|&m| {
+                    let mn = new_ast.decls.get(m);
+                    mn.kind() == kind
+                        && !mn.loc().is_valid()
+                        && mn.has(DeclFlags::IMPLICIT)
+                        && portable_name(new_ast, m) == pname
+                })
+                .collect();
+            return match matched.as_slice() {
+                [] => ImplicitMatch::None,
+                [one] => ImplicitMatch::Unique(*one),
+                _ => ImplicitMatch::Ambiguous,
+            };
+        }
+    }
+
+    ImplicitMatch::None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn owner_corresponds_for_rename(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    old_owners: &[Option<DeclId>],
+    new_owners: &[Option<DeclId>],
+    r_fwd: &[u32],
+    spec: &RenameMapSpec,
+    old_d: DeclId,
+    new_d: DeclId,
+) -> bool {
+    // Exemption 1: a namespace declaration in a rename root's subtree may
+    // differ in owner when wrapped under a new implied parent.
+    if old_ast.decls.get(old_d).kind() == DeclKind::Namespace
+        && spec.renamed_ns.contains(&old_ast.first(old_d))
+    {
+        return true;
+    }
+    let Some(old_owner) = old_owners.get(old_d.index() as usize).copied().flatten() else {
+        return new_owners.get(new_d.index() as usize).copied().flatten().is_none();
+    };
+    let Some(expected) =
+        DeclId::from_raw(r_fwd.get(old_owner.index() as usize).copied().unwrap_or(0))
+    else {
+        return false;
+    };
+    let Some(actual) = new_owners.get(new_d.index() as usize).copied().flatten() else {
+        return false;
+    };
+    if actual == expected {
+        return true;
+    }
+    // Exemption 2 & 3: when `old_owner` is a merged namespace or merged entity
+    // (e.g. a class/template whose redeclarations merged), the P' member's
+    // owner may point to any redeclaration of the same canonical P' entity.
+    new_ast.first(actual) == new_ast.first(expected)
+}
+
+fn immediate_semantic_ns(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..64 {
+        let c = cur?;
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => return Some(ast.first(c)),
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn find_entity_violations_for_rename(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    spec: &RenameMapSpec,
+) -> (Vec<DeclId>, Vec<CompatibleMerge>) {
+    let mut p_group_to_pp: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
+    let mut pp_group_to_p: BTreeMap<DeclId, BTreeSet<DeclId>> = BTreeMap::new();
+
+    for (idx, &new_raw) in r_fwd.iter().enumerate().skip(1) {
+        if new_raw == 0 {
+            continue;
+        }
+        let old_d = DeclId::new(idx as u32);
+        let new_d = DeclId::new(new_raw);
+        let old_first = old_ast.first(old_d);
+        let new_first = new_ast.first(new_d);
+        p_group_to_pp.entry(old_first).or_default().insert(new_first);
+        pp_group_to_p.entry(new_first).or_default().insert(old_first);
+    }
+
+    let mut bad_old_groups: BTreeSet<DeclId> = BTreeSet::new();
+    let mut bad_new_groups: BTreeSet<DeclId> = BTreeSet::new();
+    let mut compatible_merges: Vec<CompatibleMerge> = Vec::new();
+
+    // Entity splits are NEVER exempt.
+    for (old_first, new_set) in &p_group_to_pp {
+        if new_set.len() > 1 {
+            bad_old_groups.insert(*old_first);
+        }
+    }
+
+    // Entity merges: exempt ONLY under Exemption 2 (namespace group merge) or
+    // Exemption 3 (non-namespace entities directly in one merged scope from
+    // pairwise distinct original namespaces).
+    for (&new_first, old_set) in &pp_group_to_p {
+        if old_set.len() <= 1 {
+            continue;
+        }
+        let all_ns = old_set.iter().all(|&d| old_ast.decls.get(d).kind() == DeclKind::Namespace);
+        if all_ns {
+            let mut groups = old_set.iter().filter_map(|&d| spec.ns_group.get(&d).copied());
+            if let Some(first_g) = groups.next()
+                && old_set.iter().all(|&d| spec.ns_group.get(&d) == Some(&first_g))
+            {
+                continue;
+            }
+            bad_new_groups.insert(new_first);
+            continue;
+        }
+        // Exemption 3 check.
+        let mut common_group: Option<u32> = None;
+        let mut seen_orig_ns: HashSet<DeclId> = HashSet::new();
+        let mut exempt3 = true;
+        for &od in old_set {
+            if old_ast.decls.get(od).kind() == DeclKind::Namespace {
+                exempt3 = false;
+                break;
+            }
+            let Some(orig_ns) = immediate_semantic_ns(old_ast, od) else {
+                exempt3 = false;
+                break;
+            };
+            let Some(&g) = spec.ns_group.get(&orig_ns) else {
+                exempt3 = false;
+                break;
+            };
+            if !spec.merged_groups.contains(&g) {
+                exempt3 = false;
+                break;
+            }
+            if let Some(prev_g) = common_group
+                && prev_g != g
+            {
+                exempt3 = false;
+                break;
+            }
+            common_group = Some(g);
+            if !seen_orig_ns.insert(orig_ns) {
+                exempt3 = false;
+                break;
+            }
+        }
+        if exempt3 {
+            // Skip template patterns whose owning template already carries the merge.
+            let is_pattern = old_set.iter().any(|&od| old_ast.described_template(od).is_some());
+            if !is_pattern {
+                compatible_merges.push(CompatibleMerge {
+                    new_first,
+                    old_entities: old_set.iter().copied().collect(),
+                });
+            }
+        } else {
+            bad_new_groups.insert(new_first);
+        }
+    }
+
+    if bad_old_groups.is_empty() && bad_new_groups.is_empty() {
+        return (Vec::new(), compatible_merges);
+    }
+
+    let mut poisoned = Vec::new();
+    for (idx, &new_raw) in r_fwd.iter().enumerate().skip(1) {
+        if new_raw == 0 {
+            continue;
+        }
+        let old_d = DeclId::new(idx as u32);
+        let new_d = DeclId::new(new_raw);
+        if bad_old_groups.contains(&old_ast.first(old_d))
+            || bad_new_groups.contains(&new_ast.first(new_d))
+        {
+            poisoned.push(old_d);
+        }
+    }
+    (poisoned, Vec::new())
+}
+
+type MultiBuiltinKey = (u8, PortableName, Vec<(u8, PortableName)>);
+
+fn implicit_member_sig(ast: &Ast, d: DeclId) -> Vec<(u8, PortableName)> {
+    let mut sig: Vec<(u8, PortableName)> = ast
+        .members(d)
+        .filter(|&m| !ast.decls.get(m).loc().is_valid())
+        .map(|m| (ast.decls.get(m).kind() as u8, portable_name(ast, m)))
+        .collect();
+    sig.sort();
+    sig
+}
+
+fn rename_tu_implicit_key(ast: &Ast, d: DeclId) -> Option<(u8, PortableName, Option<String>)> {
+    let n = ast.decls.get(d);
+    if !n.has(DeclFlags::IMPLICIT) || n.loc().is_valid() {
+        return None;
+    }
+    let ctx = n.ctx()?;
+    if ast.redecl_context(ctx) != ast.tu {
+        return None;
+    }
+    let ty_str = n.ty().map(|ty| {
+        let names = DiagNames::new(ast, None, 22);
+        print_type(&ast.types, &names, ty, PrintOptions::default())
+    });
+    Some((n.kind() as u8, portable_name(ast, d), ty_str))
+}
+
+fn check_exemption3_var_answers_mismatch(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    r_fwd: &[u32],
+    type_memo: &mut [TypeMemoSlot],
+    memo_gen: u32,
+    old_ans: Option<&DeclAnswers>,
+    new_ans: Option<&DeclAnswers>,
+) -> bool {
+    let Some(oa) = old_ans else {
+        // First declaration in P had no redeclaration-check answers; extra
+        // redecl-check evaluations on the compatible redeclaration in P' do
+        // not invalidate it (stored constant values are still checked by
+        // `check_stored_value_mismatch`).
+        return false;
+    };
+    let Some(na) = new_ans else {
+        return true;
+    };
+    if oa.sat_digest != 0 && oa.sat_digest != na.sat_digest {
+        return true;
+    }
+    if oa.val_ids.len() > na.val_ids.len() {
+        return true;
+    }
+    for (&ov, &nv) in oa.val_ids.iter().zip(&na.val_ids) {
+        if certify_const_value_pair(old_ast, new_ast, r_fwd, type_memo, memo_gen, ov, nv)
+            != SigCheck::Equal
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_exemption3_var_redecl(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    spec: &RenameMapSpec,
+    old_d: DeclId,
+    new_d: DeclId,
+) -> bool {
+    if old_ast.decls.get(old_d).kind() != DeclKind::Var
+        || new_ast.decls.get(new_d).kind() != DeclKind::Var
+    {
+        return false;
+    }
+    if old_ast.first(old_d) != old_d || new_ast.first(new_d) == new_d {
+        return false;
+    }
+    let Some(orig_ns) = immediate_semantic_ns(old_ast, old_d) else {
+        return false;
+    };
+    spec.ns_group.get(&orig_ns).is_some_and(|g| spec.merged_groups.contains(g))
 }
 
 #[cfg(test)]

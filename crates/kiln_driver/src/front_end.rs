@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use kiln_ast::Ast;
+use kiln_ast::{Ast, NsRenameDiag, NsTokenRewrites};
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
@@ -288,6 +288,9 @@ pub struct FrontEnd<'r, 'sm> {
     /// Error/fatal diagnostics `(DiagId, message)` observed during this run
     /// (empty on clean compiles; WP-3994).
     pub(crate) error_diags: &'r [(Option<DiagId>, String)],
+    /// Full error/fatal diagnostics with primary location and attached notes
+    /// (empty on clean compiles; WP-4534).
+    pub(crate) error_diag_details: &'r [NsRenameDiag],
     /// The parsed driver arguments of this run (expanded `argv`, working
     /// directory, sysroot, `-fmodule-file` map, environment, etc.).
     pub(crate) args: &'r Args,
@@ -521,12 +524,14 @@ pub fn run_front_end<R: Send>(
     } else {
         command_line
     };
-    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, f)
+    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, None, f)
 }
 
 /// Crate-internal variant of [`run_front_end`] that injects a fixed
 /// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
-/// not already fix reproducible time (used by [`crate::exact_path`] for D5).
+/// not already fix reproducible time (used by [`crate::exact_path`] for D5),
+/// and optionally installs token-level namespace rewrites (used by
+/// [`crate::ns_rename_exact`] for WP-4534).
 /// The caller has already expanded `command_line` against `base` when
 /// `options.response_files` is true.
 #[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
@@ -536,11 +541,20 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     options: FrontEndOptions,
     base: &WorkDir,
     fixed_date_time: Option<(String, String)>,
+    ns_token_rewrites: Option<Arc<NsTokenRewrites>>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     if !options.own_thread {
         return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
+            run_here(
+                argv0,
+                command_line,
+                &options,
+                base,
+                fixed_date_time.as_ref(),
+                ns_token_rewrites,
+                f,
+            )
         }))
         .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
@@ -551,8 +565,15 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                let mut result =
-                    run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f);
+                let mut result = run_here(
+                    argv0,
+                    command_line,
+                    &options,
+                    base,
+                    fixed_date_time.as_ref(),
+                    ns_token_rewrites,
+                    f,
+                );
                 // The compiler state and any unused callback have been dropped.
                 if let Ok(report) = &mut result {
                     report.thread_cpu = worker_cpu_nanos();
@@ -667,14 +688,18 @@ pub(crate) struct Unit<'u, 'sm> {
 }
 
 type ErrorDiagLog = Arc<Mutex<Vec<(Option<DiagId>, String)>>>;
+type ErrorDiagDetailLog = Arc<Mutex<Vec<NsRenameDiag>>>;
 
 /// The entry's hooks in the job: the preprocessor's, the parser's
-/// token table, and the closure.
+/// token table, optional namespace token rewrites, and the closure.
 pub(crate) struct Hooks<'h> {
     pub(crate) pp: PpHooks,
     /// `FrontEndOptions::token_table`.
     pub(crate) token_table: bool,
+    /// Optional token-level namespace rewrites (WP-4534).
+    pub(crate) ns_token_rewrites: Option<Arc<NsTokenRewrites>>,
     error_diags: ErrorDiagLog,
+    error_diag_details: ErrorDiagDetailLog,
     see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
 }
 
@@ -685,6 +710,8 @@ impl Hooks<'_> {
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
         let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let error_diag_details =
+            self.error_diag_details.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fe = FrontEnd {
             sm: unit.sm,
             interner: unit.interner,
@@ -707,6 +734,7 @@ impl Hooks<'_> {
             answers: &unit.tu.answers,
             ordered_pragmas: &unit.tu.ordered_pragmas,
             error_diags: &error_diags,
+            error_diag_details: &error_diag_details,
             args: unit.args,
             search_identity: unit.search_identity,
         };
@@ -786,6 +814,7 @@ pub(crate) struct Host {
     out: Option<SharedWriter>,
     first: Arc<Mutex<Option<FirstError>>>,
     error_diags: ErrorDiagLog,
+    error_diag_details: ErrorDiagDetailLog,
     errors: Cell<u32>,
     warnings: Cell<u32>,
     fatal: Cell<bool>,
@@ -797,6 +826,7 @@ impl Host {
             out,
             first: Arc::new(Mutex::new(None)),
             error_diags: Arc::new(Mutex::new(Vec::new())),
+            error_diag_details: Arc::new(Mutex::new(Vec::new())),
             errors: Cell::new(0),
             warnings: Cell::new(0),
             fatal: Cell::new(false),
@@ -821,6 +851,7 @@ impl Engines for Host {
             inner,
             first: Arc::clone(&self.first),
             error_diags: Arc::clone(&self.error_diags),
+            error_diag_details: Arc::clone(&self.error_diag_details),
             show_option: opts.show_option,
         };
         DiagEngine::new(sm, opts, tee)
@@ -838,6 +869,7 @@ struct Tee {
     inner: Option<Box<dyn DiagSink + Send>>,
     first: Arc<Mutex<Option<FirstError>>>,
     error_diags: ErrorDiagLog,
+    error_diag_details: ErrorDiagDetailLog,
     show_option: bool,
 }
 
@@ -852,6 +884,11 @@ impl DiagSink for Tee {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((d.id, d.message.clone()));
+            let notes = d.notes.iter().map(|n| (n.id, n.message.clone(), n.span.lo)).collect();
+            self.error_diag_details
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(NsRenameDiag { id: d.id, message: d.message.clone(), loc: d.span.lo, notes });
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             if first.is_none() {
                 let mut message = d.message.clone();
@@ -957,6 +994,7 @@ fn run_here<R>(
     options: &FrontEndOptions,
     base: &WorkDir,
     fixed_date_time: Option<&(String, String)>,
+    ns_token_rewrites: Option<Arc<NsTokenRewrites>>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let mut args =
@@ -1008,7 +1046,9 @@ fn run_here<R>(
         let mut hooks = Hooks {
             pp,
             token_table: options.token_table,
+            ns_token_rewrites,
             error_diags: Arc::clone(&host.error_diags),
+            error_diag_details: Arc::clone(&host.error_diag_details),
             see: &mut see,
         };
         SyntaxJob(job).run_hooked(&host, &mut hooks);

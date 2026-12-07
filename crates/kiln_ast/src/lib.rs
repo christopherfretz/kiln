@@ -86,8 +86,12 @@ pub use ids::{
 pub use lists::IdLists;
 pub use mem::{HeapSize, MemReport, MemRow, VecDims};
 pub use ns_lookup::{
-    NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsMerge, NsPath, NsRef,
-    NsTokenAction, NsTokenRewrites, NsUsing, NsUsingSet, NsViewError, lookup_in_namespace,
-    ns_closure, ns_rename_merges, rename_rewrites, resolve_ns_path,
+    NewNs, NsCounterfactual, NsDeclChange, NsDeclChangeKind, NsDependentCandidateChange, NsFound,
+    NsHeld, NsHow, NsLookup, NsLookupChange, NsLookupOutcome, NsMerge, NsMergeConflict,
+    NsMergeConflictKind, NsPath, NsRef, NsRenameDiag, NsRenameExport, NsRenameReport,
+    NsTokenAction, NsTokenLessChange, NsTokenLessOutcome, NsTokenRewrites, NsUnverifiedLookup,
+    NsUnverifiedReason, NsUnverifiedTokenLess, NsUsing, NsUsingSet, NsViewError, RenamePlan,
+    lookup_in_namespace, ns_closure, ns_rename_merges, rename_plan, rename_rewrites,
+    resolve_ns_path,
 };
 pub use templates::SpecWrittenArgs;

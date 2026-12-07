@@ -1407,6 +1407,7 @@ pub fn run_exact_path<R: Send>(
         p_prime_options,
         &base,
         Some(p_config.fixed_date_time.clone()),
+        None,
         |fe_prime| {
             check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
             // D6 step 1: check P' directives/_Pragmas against inserted spans and
@@ -4462,4 +4463,89 @@ fn read_original_bytes(
         }
     }
     std::fs::read(abs_path)
+}
+
+impl ExactPathConfig {
+    /// Fixed `(__DATE__, __TIME__)` pair captured from `P` (D5).
+    pub(crate) fn fixed_date_time(&self) -> (String, String) {
+        self.fixed_date_time.clone()
+    }
+
+    /// Semantic answer log captured from `P` (`R-equal`).
+    pub(crate) fn answers(&self) -> &AnswerLog {
+        &self.answers
+    }
+
+    /// Error diagnostic multiset captured from `P`.
+    pub(crate) fn p_error_diags(&self) -> &BTreeMap<(Option<DiagId>, String), u32> {
+        &self.p_error_diags
+    }
+
+    /// Deterministic 128-bit digest of this unit's inputs and configuration,
+    /// used as the unit key in [`crate::ns_rename_exact::RenameReportCache`].
+    pub(crate) fn unit_digest(&self) -> u128 {
+        let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        let feed = |h: &mut u128, bytes: &[u8]| {
+            for &b in bytes {
+                *h ^= u128::from(b);
+                *h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+            }
+            *h ^= 0xff;
+            *h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+        };
+        for arg in &self.expanded_argv {
+            feed(&mut h, arg.as_bytes());
+        }
+        feed(&mut h, self.search_identity.as_bytes());
+        feed(&mut h, self.work_dir.to_string_lossy().as_bytes());
+        feed(&mut h, self.fixed_date_time.0.as_bytes());
+        feed(&mut h, self.fixed_date_time.1.as_bytes());
+        for (ident, (path, content)) in &self.loaded_files {
+            feed(&mut h, format!("{ident:?}").as_bytes());
+            feed(&mut h, path.to_string_lossy().as_bytes());
+            feed(&mut h, format!("{content:?}").as_bytes());
+        }
+        for (ident, entry) in &self.consulted_resources {
+            feed(&mut h, format!("{ident:?}:{entry:?}").as_bytes());
+        }
+        for (ident, (path, size, hash)) in &self.loaded_bmis {
+            feed(&mut h, format!("{ident:?}:{}:{size}:{hash}", path.display()).as_bytes());
+        }
+        h
+    }
+}
+
+/// Shared D2 pre-flight check: refuses when `base_overlay` removes any file
+/// that `P` loaded.
+pub(crate) fn check_base_overlay_unedited(
+    p_config: &ExactPathConfig,
+    base_overlay: Option<&Overlay>,
+) -> Result<(), ExactPathError> {
+    if let Some(base_ov) = base_overlay
+        && !base_ov.is_empty()
+    {
+        let mut cache = DirCache::default();
+        for p_path in p_config.loaded_path_identities.keys() {
+            if matches!(base_ov.resolve(p_path, &mut cache), Resolved::Missing) {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail: "base overlay removes an unedited file that was loaded in P".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs exact-path configuration equivalence and D1–D5 input-drift checks for
+/// a same-stream namespace rename re-elaboration (`rename_exact`, WP-4534).
+pub(crate) fn check_rename_config_and_drift(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    p_config: &ExactPathConfig,
+    fe_prime: &FrontEnd<'_, '_>,
+) -> Result<(), ExactPathError> {
+    check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
+    let empty_edits = BTreeMap::new();
+    check_input_drift(p_sm, p_config, fe_prime, &empty_edits)
 }

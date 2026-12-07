@@ -37,6 +37,14 @@ pub mod link;
 pub mod llvm;
 mod mason_meta;
 pub mod module_cache;
+pub mod ns_rename_exact;
+pub use kiln_ast::{
+    NsDeclChange, NsDeclChangeKind, NsDependentCandidateChange, NsLookupChange, NsLookupOutcome,
+    NsMerge, NsMergeConflict, NsMergeConflictKind, NsRenameDiag, NsRenameExport, NsRenameReport,
+    NsTokenLessChange, NsTokenLessOutcome, NsUnverifiedLookup, NsUnverifiedReason,
+    NsUnverifiedTokenLess,
+};
+pub use ns_rename_exact::{RenameExactError, RenameReportCache, rename_exact};
 mod pch;
 #[doc(hidden)]
 pub mod pch_fuzz;

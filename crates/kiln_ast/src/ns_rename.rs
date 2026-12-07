@@ -6,18 +6,20 @@ use super::{
 };
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind};
+use crate::exact_map::{RenameMapSpec, UnmappedReason};
 use crate::expr::ExprKind;
 use crate::ids::{DeclId, ExprId};
+use crate::linkage::LanguageLinkage;
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
 use crate::reflect::Reflectee;
-use crate::written_refs::LookupMark;
-use kiln_diag::SCRATCH_BUFFER_NAME;
+use crate::written_refs::{LookupMark, RefRole, TokenLessRole, WrittenRefId};
+use kiln_diag::{DiagId, SCRATCH_BUFFER_NAME};
 use kiln_lex::{LexOptions, Lexer, Punct, Std, TokKind, Token};
 use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Path = Vec<DeclName>;
 
@@ -701,6 +703,409 @@ pub struct NsMerge {
     pub openings: Vec<NsRef>,
     /// Renamed roots whose wrapping opens this existing namespace.
     pub wrapper_roots: Vec<DeclId>,
+}
+
+/// Classification of an entity collision or merge in a merged namespace scope
+/// (WP-4534, spec/ast.md §4.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NsMergeConflictKind {
+    /// `P'` diagnosed a redeclaration, redefinition, or ambiguity conflict.
+    Conflict,
+    /// Two entities from distinct original namespaces merged compatibly under
+    /// Exemption 3 (`φ` quotient).
+    CompatibleRedeclaration,
+    /// Could not verify whether the merge is conflict-free.
+    Unverified,
+}
+
+/// One entity collision or compatible redeclaration in a merged scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsMergeConflict {
+    /// Kind of collision or merge.
+    pub kind: NsMergeConflictKind,
+    /// First entity in `P` (e.g. previous declaration or first merged entity).
+    pub first: Option<DeclId>,
+    /// Second entity in `P` (e.g. conflicting declaration or second merged entity).
+    pub second: Option<DeclId>,
+    /// Raw location of the conflict.
+    pub loc: Loc,
+    /// Diagnostic id if produced from a `P'` error diagnostic.
+    pub diag_id: Option<DiagId>,
+    /// Human-readable description or diagnostic message.
+    pub detail: String,
+}
+
+/// Outcome summary of one written-reference or specialization lookup row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsLookupOutcome {
+    /// Canonical resolved entity (`first(entity)` in `P`, or `P'` pre-image in `P`
+    /// when mapped, else `None`).
+    pub entity: Option<DeclId>,
+    /// Canonical `found` declaration when distinct from `entity`.
+    pub found: Option<DeclId>,
+    /// Outcome flags (`REF_MEMBER | REF_BUILTIN | REF_REWRITTEN | REF_REVERSED | REF_UNRESOLVED`).
+    pub flags: u8,
+    /// Human-readable label of the outcome in `P` or `P'` (useful when `P'`
+    /// resolves to a new/unmapped entity or built-in).
+    pub label: String,
+}
+
+/// One written-reference or specialization lookup row whose outcome changed
+/// between `P` and `P'`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsLookupChange {
+    /// Written-reference row in `P` (if aligned with a `P` row).
+    pub row: Option<WrittenRefId>,
+    /// Specialization in `P` when this change came from a per-specialization
+    /// (`SpecRef`) lookup.
+    pub spec: Option<DeclId>,
+    /// Raw location of the lookup site.
+    pub loc: Loc,
+    /// Role of the written-reference row.
+    pub role: RefRole,
+    /// Outcome in `P`.
+    pub before: NsLookupOutcome,
+    /// Outcome in `P'`.
+    pub after: NsLookupOutcome,
+}
+
+/// Outcome summary of one token-less selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsTokenLessOutcome {
+    /// Canonical selected entity (`None` for built-in operation).
+    pub entity: Option<DeclId>,
+    /// Canonical `found` declaration when distinct from `entity`.
+    pub found: Option<DeclId>,
+    /// Outcome flags (`REF_REWRITTEN | REF_REVERSED`).
+    pub flags: u8,
+    /// Human-readable label of the outcome.
+    pub label: String,
+}
+
+/// One token-less selection (range-for, structured bindings, defaulted
+/// comparisons, coroutines, conversions, etc.) whose outcome changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsTokenLessChange {
+    /// Raw location of the construct causing the selection.
+    pub loc: Loc,
+    /// Semantic role of the token-less selection.
+    pub role: TokenLessRole,
+    /// Ordinal for repeated roles (`TupleElement`/`Get`/`DefaultedCmpMember`).
+    pub index: u32,
+    /// Enclosing declaration in `P`, if any.
+    pub holder: Option<DeclId>,
+    /// Specialization in `P`, if any.
+    pub spec: Option<DeclId>,
+    /// Outcome in `P`.
+    pub before: NsTokenLessOutcome,
+    /// Outcome in `P'`.
+    pub after: NsTokenLessOutcome,
+}
+
+/// Why a declaration failed certification between `P` and `P'`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NsDeclChangeKind {
+    /// Signature, type, specifier, or attribute changed (`I-sig`).
+    SignatureChanged,
+    /// Owning declaration changed or failed certification (`I-owner`).
+    OwnerChanged,
+    /// Unexempted entity split or merge (`I-entity`).
+    EntityChanged,
+    /// Recorded constant value, layout, or satisfaction answer changed (`R-equal`).
+    AnswerChanged,
+    /// Declaration missing in `P'` or ambiguous.
+    Unmapped,
+    /// Secondary consequence: a referent changed (`ReferentUnmapped`).
+    ReferentChanged,
+    /// Certifier reached depth cap or an unattributed referent.
+    CertifierUndecided,
+}
+
+/// One declaration whose certified identity or semantic answers changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsDeclChange {
+    /// Declaration in `P`.
+    pub decl: DeclId,
+    /// Raw location in `P`.
+    pub loc: Loc,
+    /// Classification of the change.
+    pub kind: NsDeclChangeKind,
+    /// Underlying `DeclMap` reason.
+    pub reason: UnmappedReason,
+}
+
+/// Advisory entry: definition-context candidate set of an uninstantiated
+/// template's dependent lookup changed between `P` and `P'` (spec/ast.md §4.3.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsDependentCandidateChange {
+    /// Dependent written-reference row in `P`.
+    pub row: WrittenRefId,
+    /// Raw location of the dependent reference.
+    pub loc: Loc,
+    /// Role of the written-reference row.
+    pub role: RefRole,
+    /// Enclosing template declaration in `P`, if known.
+    pub enclosing: Option<DeclId>,
+    /// Number of definition-context candidates in `P`.
+    pub before_count: usize,
+    /// Number of definition-context candidates in `P'`.
+    pub after_count: usize,
+}
+
+/// Closed reason why a lookup or token-less entry could not be verified
+/// (spec/ast.md §4.3.1, §4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NsUnverifiedReason {
+    /// `P'` emitted errors (`ill_formed`), so recovery may omit or distort rows.
+    IllFormedRecovery,
+    /// Certifier reached depth cap or unattributed referent on a referenced entity.
+    CertifierUndecided,
+}
+
+/// One written-reference row that could not be verified (closed reasons only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsUnverifiedLookup {
+    /// Written-reference row in `P`.
+    pub row: WrittenRefId,
+    /// Raw location of the lookup site.
+    pub loc: Loc,
+    /// Closed reason.
+    pub reason: NsUnverifiedReason,
+}
+
+/// One token-less selection that could not be verified (closed reasons only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsUnverifiedTokenLess {
+    /// Raw location of the causing construct.
+    pub loc: Loc,
+    /// Semantic role.
+    pub role: TokenLessRole,
+    /// Closed reason.
+    pub reason: NsUnverifiedReason,
+}
+
+/// One external-linkage declaration or definition in a renamed or merged
+/// namespace path of `P'`, emitted for cross-unit collision intersection
+/// (spec/driver.md "Rename report", WP-4534 §5).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NsRenameExport {
+    /// Namespace path in `P'` after the rename (e.g. `["mason", "yaml"]`).
+    pub namespace_path: Vec<String>,
+    /// Unqualified declared name in `P'`.
+    pub name: String,
+    /// Declaration kind (`Function`, `Var`, `CXXRecord`, `FunctionTemplate`, ...).
+    pub kind: DeclKind,
+    /// Effective language linkage (`C` or `Cxx`).
+    pub language_linkage: LanguageLinkage,
+    /// True when this translation unit defines (not merely declares) the entity.
+    pub is_definition: bool,
+    /// Canonical Itanium ABI mangled symbol in `P'`, when the entity has a
+    /// mangled symbol (distinguishes overloaded functions such as
+    /// `mason::f(int)` vs `mason::f(long)`).
+    pub mangled_name: Option<String>,
+    /// Canonical function/template signature in `P'` (e.g. `"void(int)"`) for
+    /// functions and function templates; `None` for non-functions.
+    pub signature: Option<String>,
+    /// Contributing entity `DeclId`s in `P`.
+    pub p_decls: Vec<DeclId>,
+}
+
+/// One error diagnostic newly emitted by `P'` that `P` did not emit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsRenameDiag {
+    /// Diagnostic identifier, if any.
+    pub id: Option<DiagId>,
+    /// Rendered diagnostic message.
+    pub message: String,
+    /// Primary raw location.
+    pub loc: Loc,
+    /// Attached note locations and messages.
+    pub notes: Vec<(Option<DiagId>, String, Loc)>,
+}
+
+/// Complete impact report of an in-place namespace rename on one translation
+/// unit, produced by `kiln_driver::rename_exact` (WP-4534, spec/ast.md §4.3.1,
+/// spec/driver.md "Rename report").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NsRenameReport {
+    /// Distinct namespace identities combined by the rename layout.
+    pub merges: Vec<NsMerge>,
+    /// Entity collisions (`Conflict`) and compatible redeclarations
+    /// (`CompatibleRedeclaration`) in merged scopes.
+    pub collisions: Vec<NsMergeConflict>,
+    /// Written-reference and specialization lookup rows whose outcome changed.
+    pub changed_lookups: Vec<NsLookupChange>,
+    /// Token-less selections whose outcome changed.
+    pub changed_token_less_lookups: Vec<NsTokenLessChange>,
+    /// Primary declarations whose signature, owner, entity identity, constant
+    /// value, layout, or satisfaction answer changed.
+    pub changed_declarations: Vec<NsDeclChange>,
+    /// Secondary declarations unmapped solely because a referent changed.
+    pub consequence_declarations: Vec<NsDeclChange>,
+    /// Advisory: uninstantiated template definition-context candidate sets
+    /// that changed between `P` and `P'`.
+    pub dependent_candidate_changes: Vec<NsDependentCandidateChange>,
+    /// Written-reference rows that could not be verified (closed reasons only).
+    pub unverified_lookups: Vec<NsUnverifiedLookup>,
+    /// Token-less selections that could not be verified (closed reasons only).
+    pub unverified_token_less: Vec<NsUnverifiedTokenLess>,
+    /// Per-namespace-path external-linkage declarations/definitions in `P'`
+    /// for cross-unit collision detection.
+    pub exports: Vec<NsRenameExport>,
+    /// True when `P'` emitted error diagnostics that `P` did not.
+    pub ill_formed: bool,
+    /// Error diagnostics newly introduced by `P'`.
+    pub diagnostics: Vec<NsRenameDiag>,
+}
+
+impl NsRenameReport {
+    /// True when the rename satisfies the §4.1 promise: `P'` is well-formed
+    /// and has no `Conflict`/`Unverified` collision, no changed lookup or
+    /// token-less selection, no primary changed declaration, and no unverified
+    /// entry. (`CompatibleRedeclaration` merges, `dependent_candidate_changes`,
+    /// and `exports` are advisory / modulo-merge and do not falsify `is_clean`.)
+    pub fn is_clean(&self) -> bool {
+        !self.ill_formed
+            && !self
+                .collisions
+                .iter()
+                .any(|c| c.kind != NsMergeConflictKind::CompatibleRedeclaration)
+            && self.changed_lookups.is_empty()
+            && self.changed_token_less_lookups.is_empty()
+            && self.changed_declarations.is_empty()
+            && self.unverified_lookups.is_empty()
+            && self.unverified_token_less.is_empty()
+    }
+}
+
+/// Precomputed layout, rewrite set, `DeclMap` exemption spec, and affected
+/// namespace paths for `kiln_driver::rename_exact`.
+#[derive(Clone, Debug)]
+pub struct RenamePlan {
+    /// Token-level rewrite set applied during `P'` parsing.
+    pub rewrites: NsTokenRewrites,
+    /// Merged namespace groups from the layout.
+    pub merges: Vec<NsMerge>,
+    /// Exemptions 1–3 passed to [`crate::exact_map::DeclMap::build_for_rename`].
+    pub map_spec: RenameMapSpec,
+    /// Canonical renamed and merged namespace paths in `P'` whose external
+    /// entities populate [`NsRenameReport::exports`].
+    pub export_paths: Vec<Vec<String>>,
+    /// For every rewritten root reference token with `symbols.len() > 1`
+    /// (wrapped rename), the expected namespace path of each emitted wrapper
+    /// prefix component (`len == symbols.len() - 1`).
+    pub wrapped_prefix_paths: HashMap<Loc, Vec<Vec<String>>>,
+}
+
+/// Computes the complete [`RenamePlan`] (token rewrite set, layout merges,
+/// `DeclMap` exemptions, export paths, and wrapped prefix expectations) for
+/// `cf` in one validated pass over `ast` and `sm`.
+///
+/// # Errors
+/// Returns [`NsViewError`] on any invalid rename or closed refusal rule of
+/// [`rename_rewrites`].
+pub fn rename_plan(
+    ast: &Ast,
+    sm: &SourceManager,
+    cf: &NsCounterfactual<'_>,
+) -> Result<RenamePlan, NsViewError> {
+    let rewrites = rename_rewrites(ast, sm, cf)?;
+    if cf.rename_ns.is_empty() {
+        return Ok(RenamePlan {
+            rewrites,
+            merges: Vec::new(),
+            map_spec: RenameMapSpec::default(),
+            export_paths: Vec::new(),
+            wrapped_prefix_paths: HashMap::new(),
+        });
+    }
+    let merges = super::ns_rename_merges(ast, cf)?;
+    let RenameInputs { roots, .. } = rename_inputs(ast, cf)?;
+    let (before, after, _merged_real) = rename_paths_and_merges(ast, &roots)?;
+
+    let mut path_to_group: BTreeMap<Path, u32> = BTreeMap::new();
+    let mut group_members: HashMap<u32, Vec<DeclId>> = HashMap::new();
+    let mut ns_group: HashMap<DeclId, u32> = HashMap::new();
+    let mut renamed_ns: HashSet<DeclId> = HashSet::new();
+    let mut export_path_set: BTreeSet<Vec<String>> = BTreeSet::new();
+
+    for (&r, new_path) in &after {
+        let NsRef::Real(d) = r else { continue };
+        if d == ast.tu {
+            continue;
+        }
+        let next_id = u32::try_from(path_to_group.len()).unwrap_or(u32::MAX);
+        let gid = *path_to_group.entry(new_path.clone()).or_insert(next_id);
+        ns_group.insert(d, gid);
+        group_members.entry(gid).or_default().push(d);
+        let old_path = &before[&r];
+        if old_path != new_path {
+            renamed_ns.insert(d);
+            export_path_set.insert(path_to_strings(ast, new_path));
+        }
+    }
+    let mut merged_groups: HashSet<u32> = HashSet::new();
+    for (gid, members) in &group_members {
+        if members.len() > 1 {
+            merged_groups.insert(*gid);
+            if let Some(p) = after.get(&NsRef::Real(members[0])) {
+                export_path_set.insert(path_to_strings(ast, p));
+            }
+        }
+    }
+    // Wrapper paths that land on an existing namespace also merge (wrapper opens it).
+    for m in &merges {
+        if let NsRef::Real(d) = m.namespace
+            && let Some(&gid) = ns_group.get(&d)
+        {
+            merged_groups.insert(gid);
+            if let Some(p) = after.get(&NsRef::Real(d)) {
+                export_path_set.insert(path_to_strings(ast, p));
+            }
+        }
+    }
+
+    // Build expected wrapper prefix paths for wrapped reference tokens.
+    let mut wrapped_prefix_paths: HashMap<Loc, Vec<Vec<String>>> = HashMap::new();
+    let mut root_full_paths: HashMap<DeclId, (Vec<String>, usize)> = HashMap::new();
+    for (&r, new_path) in &after {
+        if !roots.contains_key(&r) {
+            continue;
+        }
+        let NsRef::Real(d) = r else { continue };
+        let old_path = &before[&r];
+        if new_path.len() > old_path.len() {
+            root_full_paths.insert(d, (path_to_strings(ast, new_path), old_path.len() - 1));
+        }
+    }
+    if !root_full_paths.is_empty() {
+        for (_, row) in ast.written_refs.iter() {
+            let Some(entity) = row.entity else { continue };
+            let primary = ast.first(ast.strip_shadow(entity));
+            if let Some((full, prefix_len)) = root_full_paths.get(&primary)
+                && let Some(NsTokenAction::Replace { symbols, .. }) = rewrites.get(row.range.lo)
+                && symbols.len() > 1
+            {
+                let mut prefixes = Vec::with_capacity(symbols.len() - 1);
+                for k in 0..(symbols.len() - 1) {
+                    prefixes.push(full[..=(*prefix_len + k)].to_vec());
+                }
+                wrapped_prefix_paths.insert(row.range.lo, prefixes);
+            }
+        }
+    }
+
+    Ok(RenamePlan {
+        rewrites,
+        merges,
+        map_spec: RenameMapSpec { ns_group, renamed_ns, merged_groups },
+        export_paths: export_path_set.into_iter().collect(),
+        wrapped_prefix_paths,
+    })
+}
+
+fn path_to_strings(ast: &Ast, path: &[DeclName]) -> Vec<String> {
+    path.iter().filter_map(|n| n.as_ident().map(|s| ast.symbols().as_str(s).to_owned())).collect()
 }
 
 /// How [`NsTokenRewrites`] transforms one preprocessed token at its raw [`Loc`].

@@ -56,7 +56,12 @@ use exact::{ExactPositions, LookupLimit};
 #[path = "ns_rename.rs"]
 mod rename;
 use rename::RenameLayout;
-pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
+pub use rename::{
+    NsDeclChange, NsDeclChangeKind, NsDependentCandidateChange, NsLookupChange, NsLookupOutcome,
+    NsMerge, NsMergeConflict, NsMergeConflictKind, NsRenameDiag, NsRenameExport, NsRenameReport,
+    NsTokenAction, NsTokenLessChange, NsTokenLessOutcome, NsTokenRewrites, NsUnverifiedLookup,
+    NsUnverifiedReason, NsUnverifiedTokenLess, RenamePlan, rename_plan, rename_rewrites,
+};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).

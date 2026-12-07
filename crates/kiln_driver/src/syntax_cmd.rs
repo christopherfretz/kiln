@@ -552,6 +552,7 @@ impl SyntaxJob<'_> {
             // The library entry's token table (spec/parse.md §2.6): the
             // main file's tokens, after the prefix.
             popts.token_table = hooks.as_ref().is_some_and(|h| h.token_table);
+            popts.ns_token_rewrites = hooks.as_ref().and_then(|h| h.ns_token_rewrites.clone());
             if let Some(v) = verify {
                 // Nothing is lexed yet: the main file's comments (and the
                 // `-include`s' after the PCH) reach the verifier.
@@ -592,6 +593,7 @@ impl SyntaxJob<'_> {
         let popts = ParseOptions {
             // The library entry's token table (spec/parse.md §2.6).
             token_table: hooks.as_ref().is_some_and(|h| h.token_table),
+            ns_token_rewrites: hooks.as_ref().and_then(|h| h.ns_token_rewrites.clone()),
             ..self.parse_options()
         };
         let limits = a.constexpr.limits();
