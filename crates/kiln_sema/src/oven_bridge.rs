@@ -589,6 +589,22 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         // f();`'s would be; an immediate invocation's is not (§4).
         !self.sema.is_immediate_fn(f)
     }
+
+    fn has_dependent_constexpr_def(&self, f: DeclId) -> bool {
+        self.sema.has_dependent_constexpr_def_for_oven(f)
+    }
+
+    fn decl_has_dep_value(&self, d: DeclId) -> bool {
+        self.sema.decl_has_dep_value_for_oven(d)
+    }
+
+    fn class_has_dep_dispatch(&self, cls: DeclId) -> bool {
+        self.sema.class_has_dep_dispatch_for_oven(cls)
+    }
+
+    fn expr_has_dep_lookup(&self, e: ExprId) -> bool {
+        self.sema.expr_has_dep_lookup_for_oven(e)
+    }
 }
 
 impl<'a, 'sm> Sema<'a, 'sm> {
@@ -641,6 +657,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // As is the language mode, for codegen's folds (WP-407).
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
+        oven.set_track_dep_eval(self.ast.written_refs.subst_keys_on());
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
         self.inst.eval_loc = saved;
@@ -747,6 +764,43 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
     }
 
+    /// Whether the most recent constant evaluation reached any dependent value
+    /// or constexpr body (WP-4641).
+    #[inline]
+    pub(crate) fn last_eval_dep_lookup(&self) -> bool {
+        self.oven.as_ref().is_some_and(|o| o.last_dep_lookup())
+    }
+
+    /// Records transitive dependent-value evidence produced by evaluating
+    /// `root` (and taints `root` / `object` for future reuse of their cached
+    /// values; WP-4641).
+    fn finish_key_constexpr_eval(
+        &mut self,
+        root: ExprId,
+        object: Option<DeclId>,
+        already_charged: bool,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let (dep, dep_callee) = self
+            .oven
+            .as_ref()
+            .map_or((false, false), |o| (o.last_dep_lookup(), o.last_dep_callee_lookup()));
+        if dep {
+            let obj_first = object.map(|d| self.ast.first(d));
+            if let Some(o) = self.oven.as_mut() {
+                o.note_dep_expr(root);
+                if let Some(first) = obj_first {
+                    o.note_dep_decl(first);
+                }
+            }
+        }
+        if dep_callee && !already_charged {
+            self.note_key_constexpr_transitive_miss(root);
+        }
+    }
+
     /// Evaluates the constant expression `e` in a manifestly
     /// constant-evaluated context described by `ctx` (recorded in the
     /// statistics; diagnostics the evaluation itself reports, such as
@@ -762,7 +816,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.note_key_constexpr_eval(e);
+        let already_charged = self.note_key_constexpr_eval(e);
         if let Some(v) = self.carried_lookup(e, &ctx) {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
                 let mut bits = self.ast.expr_eval_rejected(e);
@@ -789,6 +843,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // recurses with instantiation, a frame per level (WP-2410).
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate(b, e, ctx));
+        self.finish_key_constexpr_eval(e, ctx.object, already_charged);
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -817,9 +872,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.note_key_constexpr_eval(e);
+        let already_charged = self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate_in(b, e, ctx, Some(at)));
+        self.finish_key_constexpr_eval(e, ctx.object, already_charged);
         if r.is_err() && self.host_call_failed() {
             self.note_host_failure_in_sfinae();
         }
@@ -962,7 +1018,15 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_constant_init(b, e, var))
+        let r = self.with_oven(None, |oven, b| oven.fold_constant_init(b, e, var));
+        if self.ast.written_refs.subst_keys_on() && self.last_eval_dep_lookup() {
+            let first = self.ast.first(var);
+            if let Some(o) = self.oven.as_mut() {
+                o.note_dep_expr(e);
+                o.note_dep_decl(first);
+            }
+        }
+        r
     }
 
     /// How the initializer `e` of variable `var` of static or thread

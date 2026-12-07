@@ -432,6 +432,36 @@ pub trait SemaBridge {
     /// evaluate nested constant expressions with `oven` meanwhile
     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
+    /// Whether `f`'s constexpr definition (pattern body, constructor
+    /// initializers, or default member initializers) can need dependent lookup
+    /// (WP-4635, WP-4641). Consulted only when `Oven::track_dep_eval` is on.
+    fn has_dependent_constexpr_def(&self, f: DeclId) -> bool {
+        let _ = f;
+        false
+    }
+    /// Whether declaration `d` (a variable or enumerator) carries a value that
+    /// depends on dependent lookup (WP-4641). Consulted only when
+    /// `Oven::track_dep_eval` is on.
+    fn decl_has_dep_value(&self, d: DeclId) -> bool {
+        let _ = d;
+        false
+    }
+    /// Whether virtual dispatch on dynamic class `cls` can depend on a
+    /// non-pure dependent base class or incomplete partial specialization
+    /// (WP-4641). Consulted only when `Oven::track_dep_eval` is on.
+    fn class_has_dep_dispatch(&self, cls: DeclId) -> bool {
+        let _ = cls;
+        false
+    }
+    /// Whether compiled expression `e` directly relies on a dependent default
+    /// member initializer, a member/static reference through a class with
+    /// dependent base selection or incomplete partial, or a `sizeof`/`alignof`
+    /// on a type with incomplete partial/dependent bases (WP-4641).
+    /// Consulted only when `Oven::track_dep_eval` is on.
+    fn expr_has_dep_lookup(&self, e: ExprId) -> bool {
+        let _ = e;
+        false
+    }
     /// The translation unit's language standard as its year (1998, 2003,
     /// 2011, ..., 2026): the rules that depend on the language mode
     /// (P2747 placement new outside namespace std in C++26). The default
@@ -855,6 +885,29 @@ pub struct Oven {
     /// read by sema to enforce WP-3787 at compat 22 and to tag pre-evaluated
     /// constants in `Ast::eval_rejected` at compat < 22, WP-3772).
     last_rejected: FoldFlags,
+    /// Whether written-reference key accounting is active and constant
+    /// evaluations must track transitive dependent-value reachability
+    /// (WP-4641; false when keys are off).
+    pub(crate) track_dep_eval: bool,
+    /// Whether the last [`Oven::evaluate`] or [`Oven::fold_constant_init`]
+    /// reached any dependent constexpr body, variable, enumerator, or virtual
+    /// dispatch (transient; WP-4641).
+    last_dep_lookup: bool,
+    /// Whether the last [`Oven::evaluate`] reached a dependent value
+    /// transitively through a callee body, virtual dispatch, function pointer,
+    /// or non-templated constant (transient; WP-4641).
+    last_dep_callee_lookup: bool,
+    /// Declarations (globals, locals, enumerators) whose pre-evaluated values
+    /// depended on a dependent lookup (snapshotted; empty when keys are off;
+    /// WP-4641).
+    pub(crate) dep_decls: FxHashSet<DeclId>,
+    /// Expressions (e.g. `consteval` operands) whose pre-evaluated values
+    /// depended on a dependent lookup (snapshotted; empty when keys are off;
+    /// WP-4641).
+    pub(crate) dep_exprs: FxHashSet<ExprId>,
+    /// Memoized `SemaBridge::class_has_dep_dispatch` answers per dynamic class
+    /// (transient; rebuilt on demand; WP-4641).
+    pub(crate) dep_classes: FxHashMap<DeclId, bool>,
     /// Per-`TypeId` cache for `Ast::*_eval_rejected_cached` keyed by
     /// `Ast::eval_rejected_cache_key()` (`(ast_instance_id, expr_gen)`;
     /// transient, empty in compat-22 and clean compat-19 TUs, WP-3772).
@@ -1082,6 +1135,12 @@ impl Oven {
             checking_next: false,
             has_unverified_vars: false,
             last_rejected: FoldFlags::NONE,
+            track_dep_eval: false,
+            last_dep_lookup: false,
+            last_dep_callee_lookup: false,
+            dep_decls: FxHashSet::default(),
+            dep_exprs: FxHashSet::default(),
+            dep_classes: FxHashMap::default(),
             type_rej_cache: ((0, 0), FxHashMap::default()),
             cev_warn_next: false,
             ub_check_next: false,
@@ -1434,6 +1493,61 @@ impl Oven {
     #[inline]
     pub fn clear_last_rejected(&mut self) {
         self.last_rejected = FoldFlags::NONE;
+        self.last_dep_lookup = false;
+        self.last_dep_callee_lookup = false;
+    }
+
+    /// Enables or disables transitive dependent-value tracking for
+    /// written-reference key accounting (WP-4641).
+    #[inline]
+    pub fn set_track_dep_eval(&mut self, on: bool) {
+        self.track_dep_eval = on;
+    }
+
+    /// Whether the most recent [`Oven::evaluate`] or [`Oven::fold_constant_init`]
+    /// reached any dependent constexpr body, variable, enumerator, or virtual
+    /// dispatch (WP-4641).
+    #[inline]
+    pub fn last_dep_lookup(&self) -> bool {
+        self.last_dep_lookup
+    }
+
+    /// Whether the most recent [`Oven::evaluate`] reached a dependent value
+    /// transitively through a callee body, virtual dispatch, function pointer,
+    /// or non-templated constant (WP-4641).
+    #[inline]
+    pub fn last_dep_callee_lookup(&self) -> bool {
+        self.last_dep_callee_lookup
+    }
+
+    /// Records that declaration `d`'s pre-evaluated constant value depended on
+    /// a dependent lookup (WP-4641).
+    #[inline]
+    pub fn note_dep_decl(&mut self, d: DeclId) {
+        if self.track_dep_eval {
+            self.dep_decls.insert(d);
+        }
+    }
+
+    /// Records that expression `e`'s pre-evaluated constant value depended on
+    /// a dependent lookup (WP-4641).
+    #[inline]
+    pub fn note_dep_expr(&mut self, e: ExprId) {
+        if self.track_dep_eval {
+            self.dep_exprs.insert(e);
+        }
+    }
+
+    /// Whether declaration `d` was recorded by [`Oven::note_dep_decl`].
+    #[inline]
+    pub fn is_dep_decl(&self, d: DeclId) -> bool {
+        !self.dep_decls.is_empty() && self.dep_decls.contains(&d)
+    }
+
+    /// Whether expression `e` was recorded by [`Oven::note_dep_expr`].
+    #[inline]
+    pub fn is_dep_expr(&self, e: ExprId) -> bool {
+        !self.dep_exprs.is_empty() && self.dep_exprs.contains(&e)
     }
 
     /// Sets [`Oven::last_rejected`] explicitly from a 4-bit reliance mask
@@ -1564,6 +1678,8 @@ impl Oven {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
+        self.last_dep_lookup = c.dep_lookup;
+        self.last_dep_callee_lookup = c.dep_callee_lookup;
         self.plain_next = false;
         self.void_next = false;
         self.addr_next = false;
@@ -2114,6 +2230,8 @@ impl Oven {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
+        self.last_dep_lookup = c.dep_lookup;
+        self.last_dep_callee_lookup = c.dep_callee_lookup;
         let r = r.ok();
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "fold_constant_init", r.is_some(), self.memo.hits);
@@ -2619,7 +2737,7 @@ impl Oven {
         let frozen0 = bridge.consts().content_bytes();
         let hits0 = self.memo.hits;
         let inner0 = std::mem::take(&mut self.inner);
-        let (r, c, rejected) = if self.ctx_depth == 0 {
+        let (r, c, rejected, dep_lookup, dep_callee_lookup) = if self.ctx_depth == 0 {
             self.eval_outermost(bridge, e, object, silent, enum_check, const_context)
         } else {
             self.eval_nested(bridge, e, object, silent, enum_check, const_context)
@@ -2647,6 +2765,8 @@ impl Oven {
             memo_hits: memo_hits.saturating_sub(inner.memo_hits),
             wall_us: wall_us.saturating_sub(inner.wall_us),
             rejected,
+            dep_lookup,
+            dep_callee_lookup,
         };
         // Every context, recorded or not (`-fconstexpr-stats`' trials).
         self.stats.note_job(cost.steps, cost.wall_us, r.is_ok());
@@ -2682,12 +2802,14 @@ impl Oven {
         silent: bool,
         enum_check: bool,
         const_context: bool,
-    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags) {
+    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags, bool, bool) {
         self.begin_outermost(silent, enum_check, const_context);
         let r = self.run_job(bridge, e, object, 0);
         let rejected = self.current_rejected();
+        let dep_lookup = self.run.dep_lookup;
+        let dep_callee_lookup = self.run.dep_callee_lookup;
         let c = self.end_outermost();
-        (r, c, rejected)
+        (r, c, rejected, dep_lookup, dep_callee_lookup)
     }
 
     /// Starts the outermost context: globals resolved provisionally are
@@ -2707,6 +2829,8 @@ impl Oven {
         self.run.checking = std::mem::take(&mut self.checking_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
+        self.run.dep_lookup = false;
+        self.run.dep_callee_lookup = false;
         self.mem.clear_rejected();
         self.contract_violated = false;
         self.run.overflows.clear();
@@ -2751,6 +2875,8 @@ impl Oven {
         self.run.checking = false;
         self.mem.set_checking(false);
         self.run.rejected = FoldFlags::NONE;
+        self.run.dep_lookup = false;
+        self.run.dep_callee_lookup = false;
         self.mem.clear_rejected();
         let mut c = self.run.counters;
         c.bytes = self.mem.allocated;
@@ -2782,7 +2908,7 @@ impl Oven {
         silent: bool,
         enum_check: bool,
         const_context: bool,
-    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags) {
+    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags, bool, bool) {
         // The enclosing calls ran an evaluation a cached result would skip.
         self.run.impure += 1;
         // Inside a session's run: the translation unit's limits, from
@@ -2806,7 +2932,7 @@ impl Oven {
             if let Some(s) = sess {
                 self.session_nested_end(s);
             }
-            return (Err(f), vm::Counters::default(), FoldFlags::NONE);
+            return (Err(f), vm::Counters::default(), FoldFlags::NONE, false, false);
         }
         let run = (
             self.run.silent,
@@ -2826,6 +2952,8 @@ impl Oven {
             self.run.checking,
             self.mem.check_mask,
             self.run.rejected,
+            self.run.dep_lookup,
+            self.run.dep_callee_lookup,
         );
         let saved_mem_rej = self.mem.save_rejected();
         let mem = (
@@ -2856,6 +2984,8 @@ impl Oven {
         self.run.checking = std::mem::take(&mut self.checking_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
+        self.run.dep_lookup = false;
+        self.run.dep_callee_lookup = false;
         self.mem.clear_rejected();
         let start = if sess.is_some() { 0 } else { steps0 };
         self.run.counters = vm::Counters { steps: start, ..vm::Counters::default() };
@@ -2873,6 +3003,8 @@ impl Oven {
         self.mem.ctx = ctx;
         let r = self.run_job(bridge, e, object, fb);
         let rejected = self.current_rejected();
+        let dep_lookup = self.run.dep_lookup;
+        let dep_callee_lookup = self.run.dep_callee_lookup;
         let maxd = self.run.maxd;
         let steps1 = self.run.counters.steps;
         let c = vm::Counters {
@@ -2911,6 +3043,8 @@ impl Oven {
             self.run.checking,
             self.mem.check_mask,
             self.run.rejected,
+            self.run.dep_lookup,
+            self.run.dep_callee_lookup,
         ) = run;
         self.mem.restore_rejected(saved_mem_rej);
         // A run is not charged for the nested evaluation (§5).
@@ -2938,7 +3072,7 @@ impl Oven {
                 self.session_charge(now);
             }
         }
-        (r, c, rejected)
+        (r, c, rejected, dep_lookup, dep_callee_lookup)
     }
 }
 
@@ -2957,6 +3091,8 @@ struct Cost {
     memo_hits: u64,
     wall_us: u64,
     rejected: FoldFlags,
+    dep_lookup: bool,
+    dep_callee_lookup: bool,
 }
 
 /// Whether `e` is a glvalue ([basic.lval]/1).

@@ -387,6 +387,7 @@ mod tests {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         }
     }
 

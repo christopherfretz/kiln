@@ -339,7 +339,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 269 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) for
 /// non-dependent template-local references instead of `ExprDeps::INSTANTIATION`.
 /// Version 270 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
-pub(crate) const FORMAT_VERSION: u32 = 270;
+pub(crate) const FORMAT_VERSION: u32 = 271;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -526,7 +526,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "12";
+const SATISFACTION_KEY_POLICY: &str = "13";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";

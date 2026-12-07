@@ -25,6 +25,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DefinitionBits};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
+use kiln_ast::stmt::StmtKind;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
@@ -34,7 +35,7 @@ use kiln_ast::written_refs::{
     SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
     SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId, StmtId};
 use kiln_source::Span;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -1553,7 +1554,9 @@ impl Sema<'_, '_> {
     /// Records calls and initializers that can contribute dependent lookup
     /// during constant evaluation. A nested requirement or template argument has
     /// its own evaluation even inside an unevaluated requires-expression.
-    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+    /// Returns whether this pre-walk already recorded at least one miss event
+    /// on the active key scope (or deduced-default attempt).
+    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) -> bool {
         let scope = self.written_key_scope();
         let owner = scope
             .map(|owner| owner.0 as usize)
@@ -1561,8 +1564,9 @@ impl Sema<'_, '_> {
         let satisfaction =
             scope.filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
         if owner.is_none() && !self.in_deduced_default_attempt() {
-            return;
+            return false;
         }
+        let mut recorded = false;
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let dependent = match self.ast.exprs.get(e).kind() {
@@ -1571,8 +1575,10 @@ impl Sema<'_, '_> {
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    if let Some(owner) = satisfaction {
-                        self.note_satisfaction_var_template_init(owner, e);
+                    if let Some(owner) = satisfaction
+                        && self.note_satisfaction_var_template_init(owner, e)
+                    {
+                        recorded = true;
                     }
                     false
                 }
@@ -1590,6 +1596,7 @@ impl Sema<'_, '_> {
                 _ => false,
             };
             if dependent {
+                recorded = true;
                 if let Some(index) = owner {
                     self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
                 } else {
@@ -1600,22 +1607,437 @@ impl Sema<'_, '_> {
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
         }
         self.put_walk_stack(pending);
+        recorded
+    }
+
+    /// Records a transitive dependent-value miss discovered during constant
+    /// evaluation of `root` (e.g. through a non-templated callee, virtual
+    /// dispatch, function pointer, or pre-evaluated non-template constant;
+    /// WP-4641).
+    pub(crate) fn note_key_constexpr_transitive_miss(&mut self, root: ExprId) {
+        let scope = self.written_key_scope();
+        let owner = scope
+            .map(|owner| owner.0 as usize)
+            .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
+        if let Some(index) = owner {
+            self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(root));
+        } else if self.in_deduced_default_attempt() {
+            self.note_deduced_default_miss();
+        }
+    }
+
+    /// `SemaBridge::has_dependent_constexpr_def` implementation (WP-4641).
+    pub(crate) fn has_dependent_constexpr_def_for_oven(&self, function: DeclId) -> bool {
+        let f = self.ast.definition(function).unwrap_or_else(|| self.ast.latest(function));
+        self.has_dependent_constexpr_definition(f)
+            || self.binding_uses_incomplete_partial(f, None)
+            || self
+                .decl_class_owner(f)
+                .is_some_and(|owner| self.spec_has_non_structural_partial(owner))
+    }
+
+    /// `SemaBridge::decl_has_dep_value` implementation (WP-4641).
+    pub(crate) fn decl_has_dep_value_for_oven(&self, decl: DeclId) -> bool {
+        if self.has_dependent_initializer(decl)
+            || self.binding_uses_incomplete_partial(decl, None)
+            || self.spec_has_non_structural_partial(decl)
+            || self
+                .decl_class_owner(decl)
+                .is_some_and(|owner| self.spec_has_non_structural_partial(owner))
+        {
+            return true;
+        }
+        if let Some((_, info)) = self.ast.spec_info(decl)
+            && self.kind_of(decl) == DeclKind::Var
+            && info.kind != SpecKind::ExplicitSpecialization
+        {
+            let pattern = self.var_pattern_def(decl).unwrap_or(info.from);
+            let source = self.written_var_initializer(pattern);
+            let concrete = self.written_var_initializer(decl);
+            if let Some(init) = source
+                && self.expr_is_value_dependent(init)
+                && !self.is_pure_dependent_value_expr(init, concrete, None, 0)
+            {
+                return true;
+            }
+            if source.is_none() && concrete.is_none() {
+                return true;
+            }
+        }
+        // Pre-evaluated non-template variables/enumerators imported from a
+        // module BMI ran their initializer in the producer TU; inspect their
+        // concrete initializer AST when this TU's Oven has no history for them.
+        if self.ast.modules.owner(decl).unit != 0 {
+            let mut seen = FxHashSet::default();
+            return self.imported_decl_init_has_dep_value(decl, &mut seen, 0);
+        }
+        false
+    }
+
+    /// `SemaBridge::class_has_dep_dispatch` implementation (WP-4641).
+    pub(crate) fn class_has_dep_dispatch_for_oven(&self, cls: DeclId) -> bool {
+        let first = self.ast.first(cls);
+        if self.class_or_base_has_incomplete_partial(first, 0) {
+            return true;
+        }
+        let mut cache = PurityCache::default();
+        cache.sync(self.ast.templates.partial_count());
+        let mut walk = PurityWalk::default();
+        self.class_bases_may_need_other_lookup(first, 0, &mut cache, &mut walk)
+    }
+
+    fn spec_has_non_structural_partial(&self, spec: DeclId) -> bool {
+        if self.accepted_partial_has_miss(spec) {
+            return true;
+        }
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        if info.kind == SpecKind::ExplicitSpecialization {
+            return false;
+        }
+        let template = ast.first(info.template);
+        ast.templates.partials_of(template).iter().any(|&p| {
+            let Some(partial) = ast.templates.partial(p) else { return false };
+            let pl = ast.templates.param_list(partial.params);
+            pl.requires.is_some()
+                || ast
+                    .lists
+                    .iter::<DeclId>(pl.params)
+                    .any(|tp| ast.template_parm(tp).is_some_and(|tp| tp.constraint.is_some()))
+        })
+    }
+
+    fn class_or_base_has_incomplete_partial(&self, cls: DeclId, depth: u32) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        if self.spec_has_non_structural_partial(cls) {
+            return true;
+        }
+        let Some(def) = self.ast.definition(cls) else { return false };
+        for base in self.ast.decls.bases(def, &self.ast.lists) {
+            if let Some(base_rec) = self.ast.types.as_record(base.ty)
+                && self.class_or_base_has_incomplete_partial(self.ast.first(base_rec), depth + 1)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `SemaBridge::expr_has_dep_lookup` implementation (WP-4641).
+    pub(crate) fn expr_has_dep_lookup_for_oven(&self, e: ExprId) -> bool {
+        match self.ast.exprs.get(e).kind() {
+            ExprKind::CXXDefaultInitExpr => self.has_dependent_default_member_init(e),
+            ExprKind::DeclRefExpr => {
+                let Some(&nns) = self.ast.templates.expr_nns.get(e) else { return false };
+                let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return false };
+                let Some(cls) = self.ast.types.as_record(ty) else { return false };
+                let d = self.ast.exprs.decl(e);
+                self.naming_class_has_dep_lookup(cls, d)
+            }
+            ExprKind::MemberExpr => {
+                let base = self.ast.exprs.operand(e);
+                let mut ty = self.ast.exprs.get(base).ty();
+                if self.ast.exprs.get(e).has(kiln_ast::expr::ExprFlags::ARROW) {
+                    let Some(pt) = self.ast.types.pointee(ty) else { return false };
+                    ty = pt;
+                }
+                let Some(cls) = self.ast.types.as_record(ty) else { return false };
+                let d = self.ast.exprs.decl(e);
+                self.naming_class_has_dep_lookup(cls, d)
+            }
+            ExprKind::UnaryExprOrTypeTraitExpr => {
+                let q = self.ast.exprs.trait_type_arg(e).unwrap_or_else(|| {
+                    let op = ExprId::new(self.ast.exprs.get(e).a());
+                    self.ast.exprs.get(op).ty()
+                });
+                self.type_has_dep_layout_lookup(q, 0)
+            }
+            ExprKind::ConstantExpr => {
+                if self.ast.modules.units.len() <= 1 {
+                    return false;
+                }
+                let mut seen = FxHashSet::default();
+                self.imported_expr_has_dep_value(self.ast.exprs.operand(e), &mut seen, 0)
+            }
+            _ => false,
+        }
+    }
+
+    fn naming_class_has_dep_lookup(&self, cls: DeclId, entity: DeclId) -> bool {
+        if self.binding_uses_incomplete_partial(entity, Some(cls)) {
+            return true;
+        }
+        let different_owner = self
+            .decl_class_owner(entity)
+            .is_none_or(|owner| self.ast.first(owner) != self.ast.first(cls));
+        different_owner && self.class_has_dep_dispatch_for_oven(cls)
+    }
+
+    fn type_has_dep_layout_lookup(&self, mut q: QualType, depth: u32) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = &self.ast;
+        while let Some(inner) = ast.types.element(q) {
+            q = inner;
+        }
+        if let Some(pt) = ast.layout_ref_pointee(q) {
+            q = pt;
+        }
+        if let TypeView::Typedef { decl, .. } = ast.types.view(q.ty())
+            && self.binding_uses_incomplete_partial(decl, None)
+        {
+            return true;
+        }
+        if let Some(cls) = ast.types.as_record(q) {
+            return self.class_has_dep_dispatch_for_oven(cls);
+        }
+        false
+    }
+
+    fn imported_decl_init_has_dep_value(
+        &self,
+        decl: DeclId,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let first = self.ast.first(decl);
+        if !seen.insert(first) {
+            return false;
+        }
+        if let Some(init) = self.written_var_initializer(decl) {
+            return self.imported_expr_has_dep_value(init, seen, depth + 1);
+        }
+        if let Some(ec) = self.ast.decls.enumerator(decl) {
+            if let Some(init) = ec.init {
+                return self.imported_expr_has_dep_value(init, seen, depth + 1);
+            }
+            if let Some(parent) = self.ast.decls.get(decl).ctx()
+                && let Some(prev) = self
+                    .ast
+                    .decls
+                    .members(parent)
+                    .take_while(|&m| m != decl)
+                    .filter(|&m| self.ast.decls.enumerator(m).is_some())
+                    .last()
+            {
+                return self.decl_has_dep_value_for_oven(prev)
+                    || self.imported_decl_init_has_dep_value(prev, seen, depth + 1);
+            }
+        }
+        false
+    }
+
+    fn imported_expr_has_dep_value(
+        &self,
+        root: ExprId,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let mut stack = vec![root];
+        let mut budget = 256u32;
+        while let Some(e) = stack.pop() {
+            if budget == 0 {
+                return true;
+            }
+            budget -= 1;
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::RequiresExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::ExpressionTraitExpr => continue,
+                ExprKind::UnaryExprOrTypeTraitExpr => {
+                    if self.expr_has_dep_lookup_for_oven(e) {
+                        return true;
+                    }
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    if self.has_dependent_default_member_init(e) {
+                        return true;
+                    }
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => {
+                    if let Some(f) = self.callee_decl(e) {
+                        if self.has_dependent_constexpr_def_for_oven(f) {
+                            return true;
+                        }
+                        if self.imported_fn_body_has_dep_value(f, seen, depth + 1) {
+                            return true;
+                        }
+                    }
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = self.ast.exprs.constructor(e);
+                    if self.has_dependent_constexpr_def_for_oven(ctor)
+                        || self.imported_fn_body_has_dep_value(ctor, seen, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    if self.expr_has_dep_lookup_for_oven(e) {
+                        return true;
+                    }
+                    let d = self.ast.exprs.decl(e);
+                    if matches!(self.kind_of(d), DeclKind::Var | DeclKind::EnumConstant)
+                        && (self.has_dependent_initializer(d)
+                            || self.binding_uses_incomplete_partial(d, None)
+                            || self.imported_decl_init_has_dep_value(d, seen, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            self.ast.exprs.children_into(e, &self.ast.lists, &mut stack);
+        }
+        false
+    }
+
+    fn imported_fn_body_has_dep_value(
+        &self,
+        f: DeclId,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        if !seen.insert(self.ast.first(f)) {
+            return false;
+        }
+        let Some(def) = self.ast.definition(f) else { return false };
+        let Some(body) = self.ast.decls.function(def).and_then(|x| x.body) else { return false };
+        let mut work = vec![body];
+        let mut budget = 256u32;
+        while let Some(s) = work.pop() {
+            if budget == 0 {
+                return true;
+            }
+            budget -= 1;
+            if self.imported_stmt_step(s, &mut work, seen, depth) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn imported_stmt_step(
+        &self,
+        s: StmtId,
+        work: &mut Vec<StmtId>,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        let stmts = &self.ast.stmts;
+        let lists = &self.ast.lists;
+        let next = depth + 1;
+        match stmts.get(s).kind() {
+            StmtKind::CompoundStmt => work.extend(lists.iter::<StmtId>(stmts.compound_body(s))),
+            StmtKind::DeclStmt => {
+                for d in lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                    if matches!(self.kind_of(d), DeclKind::Var | DeclKind::EnumConstant)
+                        && self.imported_decl_init_has_dep_value(d, seen, next)
+                    {
+                        return true;
+                    }
+                }
+            }
+            StmtKind::ExprStmt => {
+                return self.imported_expr_has_dep_value(stmts.expr_stmt_expr(s), seen, next);
+            }
+            StmtKind::ReturnStmt => {
+                return stmts
+                    .return_value(s)
+                    .is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next));
+            }
+            StmtKind::IfStmt => {
+                let i = *stmts.if_data(s);
+                if i.cond.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                    || i.cond_var
+                        .is_some_and(|v| self.imported_decl_init_has_dep_value(v, seen, next))
+                {
+                    return true;
+                }
+                work.extend([i.init, i.then, i.els].into_iter().flatten());
+            }
+            StmtKind::SwitchStmt => {
+                let w = *stmts.switch_data(s);
+                if self.imported_expr_has_dep_value(w.cond, seen, next)
+                    || w.cond_var
+                        .is_some_and(|v| self.imported_decl_init_has_dep_value(v, seen, next))
+                {
+                    return true;
+                }
+                work.extend(w.init);
+                work.push(w.body);
+            }
+            StmtKind::CaseStmt => {
+                let c = *stmts.case_data(s);
+                if self.imported_expr_has_dep_value(c.lhs, seen, next)
+                    || c.rhs.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                {
+                    return true;
+                }
+                work.push(c.sub);
+            }
+            StmtKind::DefaultStmt => work.push(stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => work.push(stmts.sub_stmt(s)),
+            StmtKind::WhileStmt | StmtKind::ForStmt | StmtKind::DoStmt => {
+                let l = *stmts.loop_data(s);
+                if l.cond.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                    || l.inc.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                {
+                    return true;
+                }
+                work.extend([l.init, l.body].into_iter().flatten());
+            }
+            StmtKind::CXXForRangeStmt => {
+                let r = *stmts.range_for_data(s);
+                if r.cond.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                    || r.inc.is_some_and(|e| self.imported_expr_has_dep_value(e, seen, next))
+                {
+                    return true;
+                }
+                work.extend(r.init);
+                work.push(r.body);
+            }
+            StmtKind::CXXTryStmt => {
+                work.push(stmts.try_block(s));
+                work.extend(lists.iter::<StmtId>(stmts.try_handlers(s)));
+            }
+            StmtKind::CXXCatchStmt => work.push(stmts.catch_block(s)),
+            _ => {}
+        }
+        false
     }
 
     /// Recover the account of an evaluated variable template initializer,
     /// including when the specialization was instantiated before the caller.
     /// A definition-time binding can reach it without a dependent row.
-    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) -> bool {
         let var = self.ast.exprs.decl(e);
-        let Some((_, info)) = self.ast.spec_info(var) else { return };
+        let Some((_, info)) = self.ast.spec_info(var) else { return false };
         if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
-            return;
+            return false;
         }
         let pattern = self.var_pattern_def(var).unwrap_or(info.from);
         let source = self.written_var_initializer(pattern);
         let concrete = self.written_var_initializer(var);
         if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
-            return;
+            return false;
         }
         if let Some((source, concrete)) = source.zip(concrete) {
             if let Some(delegation) = self.initializer_concept_account(source, concrete) {
@@ -1626,17 +2048,18 @@ impl Sema<'_, '_> {
                     delegation.args,
                     delegation.extra,
                 );
-                return;
+                return false;
             }
             let args = self.key_scopes.scopes[owner.0 as usize].args;
             if info.from_args.is_none()
                 && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
                 && self.initializer_is_pure_own_expr(info.template, args, source, concrete)
             {
-                return;
+                return false;
             }
         }
         self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+        true
     }
 
     fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {

@@ -450,7 +450,7 @@ impl Sema<'_, '_> {
     /// The carried result of evaluating `e` in `ctx`, if the unit being
     /// read came from a kind-2 module file that holds one which fits.
     pub(crate) fn carried_lookup(&mut self, e: ExprId, ctx: &EvalContext) -> Option<ConstValueId> {
-        if self.bmi.tables.is_empty() {
+        if self.bmi.tables.is_empty() || self.ast.written_refs.subst_keys_on() {
             return None;
         }
         let unit = self.module_current_unit();
@@ -626,6 +626,11 @@ impl Sema<'_, '_> {
                     // are not carried in kind-2 tables so importers re-evaluate
                     // them with their exact reliance flags (WP-3772).
                     Err("an evaluation that relied on compat-19 behaviour")
+                } else if self.ast.written_refs.subst_keys_on() && self.last_eval_dep_lookup() {
+                    // Evaluations that reached dependent value lookup are not
+                    // carried so importers record the same transitive evidence
+                    // (WP-4641).
+                    Err("an evaluation that reached dependent value lookup")
                 } else {
                     let ty = self.carried_type(e);
                     let vt = self.ast.consts.ty(*v);

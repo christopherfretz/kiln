@@ -176,7 +176,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
 /// Version 179 (WP-4687) carries `USING_BEGIN` (`ColdDeclData::begin_loc`) in `declocs`
 /// for using-declarations' qualifier start locations.
-pub(crate) const IMAGE_VERSION: u32 = 179;
+/// Version 180 (WP-4641) tracks transitive dependent values through non-templated
+/// constant evaluations in written-refs substitution keys.
+pub(crate) const IMAGE_VERSION: u32 = 180;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -3609,12 +3611,14 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                     open_enum = Some(i);
                 }
             }
-            Payload::Enumerator { ty, value, init } => {
+            Payload::Enumerator { ty, value, init: _ } => {
                 if ty.quals != 0 {
                     return bad("bad enumerator type");
                 }
-                // Dependent: no value, in a dependent record's scope.
-                if value.is_some() && *init != NONE || value.is_none() && d.flags & DEP == 0 {
+                // Dependent: no value, in a dependent record's scope. Concrete
+                // enumerators may also carry a non-literal initializer
+                // expression for transitive dependent-value tracking (WP-4641).
+                if value.is_none() && d.flags & DEP == 0 {
                     return bad("bad dependent enumerator");
                 }
             }
@@ -4842,6 +4846,22 @@ impl Writer<'_, '_, '_> {
                 let q = self.qref(ty)?;
                 if q.quals != 0 {
                     return Err("an enumerator value the image does not carry");
+                }
+                if let Some(e) = ec.init {
+                    use kiln_ast::expr::ExprKind;
+                    let sub = if ast.exprs.get(e).kind() == ExprKind::ConstantExpr {
+                        ast.exprs.operand(e)
+                    } else {
+                        e
+                    };
+                    if !matches!(
+                        ast.exprs.get(sub).kind(),
+                        ExprKind::IntegerLiteral
+                            | ExprKind::CharacterLiteral
+                            | ExprKind::CXXBoolLiteralExpr
+                    ) {
+                        self.bs.roots.push(Root::EnumInit(i, e));
+                    }
                 }
                 Payload::Enumerator { ty: q, value: Some(value), init: NONE }
             }

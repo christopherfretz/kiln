@@ -7089,3 +7089,139 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
         }
     }
 }
+
+const WP4641_SHARED_DECLS: &str = "\
+namespace N {
+  struct Tag {};
+  constexpr int adl_val(Tag) { return 1; }
+}
+struct B { constexpr virtual int val() const { return 0; } };
+template <class T> struct D : B {
+  constexpr int val() const override { return adl_val(T{}); }
+};
+struct Plain : B { constexpr int val() const override { return 7; } };
+constexpr int call(const B& b) { return b.val(); }
+constexpr int prewarmed_virt = call(D<N::Tag>{});
+constexpr int g_dep = call(D<N::Tag>{});
+enum TaintedEnum { te0 = call(D<N::Tag>{}), te1 };
+constexpr int g_pure = call(Plain{});
+enum PureEnum { pe0 = call(Plain{}), pe1 };
+";
+
+const WP4641_CONSUMER_USES: &str = "\
+template <class T> struct Id { using type = T; };
+template <class T> concept UseVirt = (call(D<T>{}) == 1);
+template <class T> concept UseGlobal = (g_dep == 1);
+template <class T> concept UseEnum = (te1 == 2);
+template <class T> concept UsePureVirt = requires { typename Id<T>::type; } && (call(Plain{}) == 7);
+template <class T> concept UsePureGlobal = requires { typename Id<T>::type; } && (g_pure == 7);
+template <class T> concept UsePureEnum = requires { typename Id<T>::type; } && (pe1 == 8);
+static_assert(UseVirt<N::Tag>);
+static_assert(UseGlobal<N::Tag>);
+static_assert(UseEnum<N::Tag>);
+static_assert(UsePureVirt<int>);
+static_assert(UsePureGlobal<int>);
+static_assert(UsePureEnum<int>);
+";
+
+#[test]
+fn wp4641_transitive_dep_eval_carries_through_pch_and_bmi() {
+    let dir = scratch("wp4641-pch-bmi");
+
+    // 1. PCH snapshot round-trip: pre-warmed Oven memo, dep_decls, and dep_exprs
+    //    must survive snap_put/snap_restore and match direct inclusion.
+    std::fs::write(dir.join("h.h"), WP4641_SHARED_DECLS).unwrap();
+    std::fs::write(dir.join("use_pch.cpp"), WP4641_CONSUMER_USES).unwrap();
+    let pch_build = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch_build.code, 0, "pch build:\n{}", pch_build.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "via_pch:\n{}", via_pch.stderr);
+    assert_eq!(
+        via_pch.stdout, direct.stdout,
+        "PCH snapshot must match direct inclusion for WP-4641 transitive misses"
+    );
+
+    let check_dump = |label: &str, out: &str| {
+        for dep in ["UseVirt", "UseGlobal", "UseEnum"] {
+            assert!(
+                out.lines()
+                    .any(|l| l.contains(&format!("key=sat:{dep}@")) && l.contains("unaccounted=1")),
+                "{label}: {dep} must record unaccounted=1:\n{out}"
+            );
+        }
+        for pure in ["UsePureVirt", "UsePureGlobal", "UsePureEnum"] {
+            assert!(
+                out.lines()
+                    .any(|l| l.contains(&format!("key=sat:{pure}@")) && l.contains("unaccounted=0")),
+                "{label}: {pure} must stay accounted (unaccounted=0):\n{out}"
+            );
+        }
+    };
+    check_dump("pch", &via_pch.stdout);
+
+    // 2. BMI module import (built without keys AND with keys, kind-1 image AND kind-2):
+    //    consumer with -fkiln-written-ref-keys must record identical misses.
+    std::fs::write(
+        dir.join("wp4641_mod.cppm"),
+        format!("export module wp4641_mod;\nexport {{\n{WP4641_SHARED_DECLS}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("use_mod.cpp"), format!("import wp4641_mod;\n{WP4641_CONSUMER_USES}"))
+        .unwrap();
+    for (tag, extra) in [
+        ("bmi-image-nokeys", &["-fkiln-bmi-image"][..]),
+        ("bmi-image-keys", &["-fkiln-bmi-image", "-fkiln-written-ref-keys"][..]),
+        ("bmi-kind2-nokeys", &[][..]),
+        ("bmi-kind2-keys", &["-fkiln-written-ref-keys"][..]),
+    ] {
+        let pcm = format!("{tag}.pcm");
+        let mut build_args = vec!["-std=c++20", "--precompile", "-x", "c++-module"];
+        build_args.extend_from_slice(extra);
+        build_args.extend_from_slice(&["wp4641_mod.cppm", "-o", &pcm]);
+        let b = kiln(&dir, &build_args);
+        assert_eq!(b.code, 0, "{tag} build:\n{}", b.stderr);
+
+        let mod_arg = format!("-fmodule-file=wp4641_mod={pcm}");
+        let mut imp_args = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+        ];
+        if extra.contains(&"-fkiln-bmi-image") {
+            imp_args.push("-fkiln-bmi-image");
+        }
+        imp_args.push(&mod_arg);
+        imp_args.push("use_mod.cpp");
+        let r = kiln(&dir, &imp_args);
+        assert_eq!(r.code, 0, "{tag} import:\n{}", r.stderr);
+        check_dump(tag, &r.stdout);
+    }
+}

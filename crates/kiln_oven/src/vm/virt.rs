@@ -619,6 +619,24 @@ impl Oven {
         Some(Ptr::with_off(raw, at + wo + (s.off - w.off), false))
     }
 
+    /// Records whether virtual dispatch on dynamic class `cls` can depend on a
+    /// non-pure dependent base class or incomplete partial specialization
+    /// (WP-4641).
+    fn note_vcall_dyn_cls(&mut self, b: &mut dyn SemaBridge, cls: OTy) {
+        let TyKind::Record { decl, .. } = self.types.kind(cls) else { return };
+        let dep = if let Some(&cached) = self.dep_classes.get(&decl) {
+            cached
+        } else {
+            let v = b.class_has_dep_dispatch(decl);
+            self.dep_classes.insert(decl, v);
+            v
+        };
+        if dep {
+            self.run.dep_lookup = true;
+            self.run.dep_callee_lookup = true;
+        }
+    }
+
     /// `Op::VCall`: the function and adjusted `this` of a virtual call of
     /// `method` (a member of class `cls`) on the object at `raw`.
     pub(crate) fn vcall(
@@ -629,6 +647,9 @@ impl Oven {
         raw: u64,
     ) -> Result<(u32, u64, u128), Fault> {
         let d = self.read_vptr(b.ast(), raw, cls, ak::MEMBER_CALL)?;
+        if self.track_dep_eval {
+            self.note_vcall_dyn_cls(b, d.cls);
+        }
         if d.rel {
             let r = self.vcall_rel(b, method, cls, d, raw)?;
             if !self.cdtors.is_empty() {

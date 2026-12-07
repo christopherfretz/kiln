@@ -273,6 +273,7 @@ impl Oven {
                 if fr.memo
                     && let Some(p) = self.run.pending.pop()
                 {
+                    self.run.dep_lookup |= p.dep0;
                     if self.run.checking
                         && let Some(outer) = self.run.pending_rej.pop()
                     {

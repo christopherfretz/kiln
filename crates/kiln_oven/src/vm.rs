@@ -93,11 +93,20 @@ struct Pending {
     no_memo0: u64,
     /// `Memory::heap_ops` at entry.
     heap0: u64,
+    /// `RunState::dep_lookup` at entry (WP-4641).
+    dep0: bool,
 }
 
 /// The state of the running evaluation.
 #[derive(Debug, Default)]
 pub(crate) struct RunState {
+    /// `RunState::dep_lookup`: this evaluation reached a dependent constexpr
+    /// body, variable, enumerator, or virtual dispatch (WP-4641).
+    pub dep_lookup: bool,
+    /// `RunState::dep_callee_lookup`: this evaluation reached a dependent
+    /// value transitively through a callee body, virtual dispatch, function
+    /// pointer, or non-templated constant (WP-4641).
+    pub dep_callee_lookup: bool,
     /// No notes are rendered.
     pub silent: bool,
     pub counters: Counters,
@@ -801,6 +810,7 @@ impl Oven {
                 };
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
+                        self.run.dep_lookup |= p.dep0;
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
                         self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                         self.run.maxd = self.run.maxd.max(p.maxd_saved);
@@ -880,6 +890,14 @@ impl Oven {
             return self.exec_host_call(b, pc, fb + arg(1), (OTy(t1), OTy(t2)));
         }
         if aux & 0xff == crate::kbc::bi::NOTE_REJECTED {
+            if t1 & u32::from(crate::memo::MEMO_DEP_LOOKUP) != 0 {
+                self.run.dep_lookup = true;
+                if t1 & u32::from(crate::memo::NOTE_DEP_DIRECT) != 0
+                    || self.stack.len() > self.run.entry + 1
+                {
+                    self.run.dep_callee_lookup = true;
+                }
+            }
             self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
             return Ok(0);
         }
@@ -914,6 +932,12 @@ impl Oven {
                 }
                 GState::Unresolved => self.resolve_const_local_global(b, t1, fb, pc)?,
             };
+            if self.globals[g].dep_lookup {
+                self.run.dep_lookup = true;
+                if self.globals[g].dep_direct || self.stack.len() > self.run.entry + 1 {
+                    self.run.dep_callee_lookup = true;
+                }
+            }
             if p == 0 {
                 return Ok(0);
             }
@@ -1216,6 +1240,7 @@ impl Oven {
                 }
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
+                        self.run.dep_lookup |= p.dep0;
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
                         self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                         self.run.maxd = self.run.maxd.max(p.maxd_saved);
@@ -1932,6 +1957,12 @@ impl Oven {
                             p
                         }
                     };
+                    if self.globals[g].dep_lookup {
+                        self.run.dep_lookup = true;
+                        if self.globals[g].dep_direct || self.stack.len() > self.run.entry + 1 {
+                            self.run.dep_callee_lookup = true;
+                        }
+                    }
                     self.regs[d] = u128::from(p);
                     pc += 3;
                 }
@@ -3096,8 +3127,8 @@ impl Oven {
         }
         let nb = fb + base;
         let memo = f.memo && self.memo.enabled();
-        let (entry, nregs, light, structor) =
-            (f.entry as usize, f.nregs as usize, f.light, f.structor);
+        let (entry, nregs, light, structor, dep_lookup) =
+            (f.entry as usize, f.nregs as usize, f.light, f.structor, f.dep_lookup);
         if memo {
             if let Some(s) = sp {
                 s.set(Phase::Memo);
@@ -3121,6 +3152,10 @@ impl Oven {
                 {
                     if self.hooks.calls {
                         self.hook_memo_hit(callee, v.steps, v.peak);
+                    }
+                    if v.has_dep_lookup() || dep_lookup {
+                        self.run.dep_lookup = true;
+                        self.run.dep_callee_lookup = true;
                     }
                     self.run.rejected |= v.flags();
                     self.run.counters.steps += v.steps;
@@ -3148,7 +3183,9 @@ impl Oven {
                 impure0: self.run.impure,
                 no_memo0: self.run.no_memo,
                 heap0: self.mem.heap_ops,
+                dep0: self.run.dep_lookup,
             });
+            self.run.dep_lookup = false;
             if self.run.checking {
                 self.run.pending_rej.push(self.current_rejected().bits());
                 self.run.rejected = crate::FoldFlags::NONE;
@@ -3160,6 +3197,10 @@ impl Oven {
             if let Some(s) = sp {
                 s.set(Phase::Frames);
             }
+        }
+        if dep_lookup {
+            self.run.dep_lookup = true;
+            self.run.dep_callee_lookup = true;
         }
         self.run.counters.calls += 1;
         self.run.maxd = self.run.maxd.max(active + 1);
@@ -3224,15 +3265,22 @@ impl Oven {
 
     fn finish_memo(&mut self, result: u128) {
         let Some(p) = self.run.pending.pop() else { return };
-        let fold_flags = if self.run.checking {
-            let own = self.current_rejected();
-            let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));
-            self.run.rejected = outer | own;
-            self.mem.clear_rejected();
-            crate::memo::MEMO_VERIFIED | own.bits()
-        } else {
-            0
-        };
+        let own_dep = self.run.dep_lookup;
+        self.run.dep_lookup = p.dep0 | own_dep;
+        if own_dep {
+            self.run.dep_callee_lookup = true;
+        }
+        let dep_bit = if own_dep { crate::memo::MEMO_DEP_LOOKUP } else { 0 };
+        let fold_flags = dep_bit
+            | if self.run.checking {
+                let own = self.current_rejected();
+                let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));
+                self.run.rejected = outer | own;
+                self.mem.clear_rejected();
+                crate::memo::MEMO_VERIFIED | own.bits()
+            } else {
+                0
+            };
         let c = self.run.counters;
         let val = MemoVal {
             result,

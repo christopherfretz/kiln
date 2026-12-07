@@ -16685,3 +16685,469 @@ S<int> s;
         }
     }
 }
+
+#[test]
+fn wp4641_transitive_virtual_call_and_dispatch_cold_and_warm() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = r"
+namespace N {
+  struct Tag {};
+  constexpr int adl_val(Tag) { return 1; }
+  void bar(Tag);
+}
+
+struct B {
+  constexpr virtual int val() const { return 0; }
+};
+template <class T> struct D : B {
+  constexpr int val() const override { return adl_val(T{}); }
+};
+constexpr int call(const B& b) { return b.val(); }
+
+// Pre-warm call(D<N::Tag>{}) before any concept checks it.
+constexpr int prewarmed_virt = call(D<N::Tag>{});
+static_assert(prewarmed_virt == 1);
+
+template <class T> concept ColdVirt = (call(D<T>{}) == 1);
+template <class T> concept WarmVirt = (call(D<T>{}) == 1);
+static_assert(ColdVirt<N::Tag>);
+static_assert(WarmVirt<N::Tag>);
+
+// Virtual dispatch selecting a non-template override via dependent base.
+struct B2 { constexpr virtual int val() const { return 0; } };
+struct Yes : B2 { constexpr int val() const override { return 1; } };
+struct No : B2 { constexpr int val() const override { return 2; } };
+template <bool C, class A, class E> struct cond { using type = A; };
+template <class A, class E> struct cond<false, A, E> { using type = E; };
+template <class T> concept HasBar = requires(T t) { bar(t); };
+template <class T> struct Sel : cond<HasBar<T>, Yes, No>::type {};
+constexpr int call2(const B2& b) { return b.val(); }
+
+template <class T> concept ColdDepBase = (call2(Sel<T>{}) == 1);
+template <class T> concept WarmDepBase = (call2(Sel<T>{}) == 1);
+static_assert(ColdDepBase<N::Tag>);
+static_assert(WarmDepBase<N::Tag>);
+
+// Virtual dispatch through a constrained partial whose override body is pure.
+template <class T> struct PartD : B2 {
+  constexpr int val() const override { return 0; }
+};
+template <class T> requires HasBar<T> struct PartD<T> : B2 {
+  constexpr int val() const override { return 1; }
+};
+constexpr int prewarmed_part = call2(PartD<N::Tag>{});
+static_assert(prewarmed_part == 1);
+template <class T> concept ColdPartVirt = (call2(PartD<T>{}) == 1);
+template <class T> concept WarmPartVirt = (call2(PartD<T>{}) == 1);
+static_assert(ColdPartVirt<N::Tag>);
+static_assert(WarmPartVirt<N::Tag>);
+
+// Virtual destructor invoked via non-template base pointer.
+struct VB { constexpr virtual ~VB() = default; };
+template <class T> struct VD : VB {
+  int* out;
+  constexpr VD(int* p) : out(p) {}
+  constexpr ~VD() override { *out = adl_val(T{}); }
+};
+constexpr int run_vdtor(VB* p, int* out) { delete p; return *out; }
+constexpr int run_vd_tag() {
+  int x = 0;
+  return run_vdtor(new VD<N::Tag>(&x), &x);
+}
+template <class T> concept ColdVDtor = (run_vd_tag() == 1);
+template <class T> concept WarmVDtor = (run_vd_tag() == 1);
+static_assert(ColdVDtor<N::Tag>);
+static_assert(WarmVDtor<N::Tag>);
+";
+
+    let expected = [
+        "ColdVirt",
+        "WarmVirt",
+        "ColdDepBase",
+        "WarmDepBase",
+        "ColdPartVirt",
+        "WarmPartVirt",
+        "ColdVDtor",
+        "WarmVDtor",
+    ];
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut seen = Vec::new();
+            for (id, key) in refs.subst_keys() {
+                if key.kind == SubstKind::Satisfaction
+                    && let Some(n) = name(key.template)
+                    && expected.contains(&n)
+                {
+                    assert!(
+                        key.unaccounted().is_some_and(|u| u >= 1),
+                        "compat {compat}: {n} must fail closed (unaccounted >= 1), got {:?}",
+                        key.unaccounted()
+                    );
+                    assert!(
+                        refs.subst_misses(id) >= 1,
+                        "compat {compat}: {n} must record misses >= 1, got {}",
+                        refs.subst_misses(id)
+                    );
+                    seen.push(n);
+                }
+            }
+            for &want in &expected {
+                assert!(seen.contains(&want), "compat {compat}: missing key {want}");
+            }
+        });
+    }
+}
+
+const WP4641_FN_PTR_HELPERS_SRC: &str = r"
+namespace N {
+  struct Tag {};
+  constexpr int adl_val(Tag) { return 1; }
+  void bar(Tag);
+}
+
+template <class T> constexpr int impl() { return adl_val(T{}); }
+constexpr int invoke(int (*fn)()) { return fn(); }
+constexpr int prewarmed_fn = invoke(&impl<N::Tag>);
+static_assert(prewarmed_fn == 1);
+
+template <class T> concept ColdFnPtr = (invoke(&impl<T>) == 1);
+template <class T> concept WarmFnPtr = (invoke(&impl<T>) == 1);
+static_assert(ColdFnPtr<N::Tag>);
+static_assert(WarmFnPtr<N::Tag>);
+
+// Virtual and non-virtual pointer-to-member-function through non-template wrappers.
+struct B { constexpr virtual int val() const { return 0; } };
+template <class T> struct D : B {
+  constexpr int val() const override { return adl_val(T{}); }
+};
+constexpr int invoke_vpmf(const B& b, int (B::*m)() const) { return (b.*m)(); }
+template <class T> concept ColdVPmf = (invoke_vpmf(D<T>{}, &B::val) == 1);
+template <class T> concept WarmVPmf = (invoke_vpmf(D<T>{}, &B::val) == 1);
+static_assert(ColdVPmf<N::Tag>);
+static_assert(WarmVPmf<N::Tag>);
+
+template <class T> struct M { constexpr int m() const { return adl_val(T{}); } };
+constexpr int invoke_m_tag(const M<N::Tag>& x, int (M<N::Tag>::*p)() const) {
+  return (x.*p)();
+}
+template <class T> concept ColdPmf = (invoke_m_tag(M<N::Tag>{}, &M<N::Tag>::m) == 1);
+template <class T> concept WarmPmf = (invoke_m_tag(M<N::Tag>{}, &M<N::Tag>::m) == 1);
+static_assert(ColdPmf<N::Tag>);
+static_assert(WarmPmf<N::Tag>);
+
+// Multi-hop non-template helper chain.
+constexpr int h2() { return impl<N::Tag>(); }
+constexpr int h1() { return h2(); }
+constexpr int prewarmed_hop = h1();
+template <class T> concept ColdHop = (h1() == 1);
+template <class T> concept WarmHop = (h1() == 1);
+static_assert(ColdHop<N::Tag>);
+static_assert(WarmHop<N::Tag>);
+
+// Non-template helper reading variable template, global constexpr, global const int,
+// local constexpr, consteval wrapper, tainted enum (explicit + implicit count-up),
+// aggregate dependent NSDMI, and constrained partial sizeof.
+template <class T> constexpr int vt = adl_val(T{});
+constexpr int read_vt() { return vt<N::Tag>; }
+template <class T> concept ViaVt = (read_vt() == 1);
+static_assert(ViaVt<N::Tag>);
+
+constexpr int g_ce = h1();
+const int g_ci = h1();
+constexpr int read_g_ce() { return g_ce; }
+constexpr int read_g_ci() { return g_ci; }
+template <class T> concept DirectGce = (g_ce == 1);
+template <class T> concept HelperGce = (read_g_ce() == 1);
+template <class T> concept DirectGci = (g_ci == 1);
+template <class T> concept HelperGci = (read_g_ci() == 1);
+static_assert(DirectGce<N::Tag>);
+static_assert(HelperGce<N::Tag>);
+static_assert(DirectGci<N::Tag>);
+static_assert(HelperGci<N::Tag>);
+
+constexpr int read_local_ce() {
+  constexpr int lv = impl<N::Tag>();
+  return lv;
+}
+template <class T> concept ViaLocalCe = (read_local_ce() == 1);
+static_assert(ViaLocalCe<N::Tag>);
+
+consteval int ce_wrap() { return impl<N::Tag>(); }
+constexpr int read_ce_wrap() { return ce_wrap(); }
+template <class T> concept DirectCeWrap = (ce_wrap() == 1);
+template <class T> concept HelperCeWrap = (read_ce_wrap() == 1);
+static_assert(DirectCeWrap<N::Tag>);
+static_assert(HelperCeWrap<N::Tag>);
+
+enum TaintedEnum { te0 = h1(), te1 };
+constexpr int read_enum_explicit() { return te0; }
+constexpr int read_enum_implicit() { return te1; }
+template <class T> concept DirectEnum0 = (te0 == 1);
+template <class T> concept DirectEnum1 = (te1 == 2);
+template <class T> concept HelperEnum0 = (read_enum_explicit() == 1);
+template <class T> concept HelperEnum1 = (read_enum_implicit() == 2);
+static_assert(DirectEnum0<N::Tag>);
+static_assert(DirectEnum1<N::Tag>);
+static_assert(HelperEnum0<N::Tag>);
+static_assert(HelperEnum1<N::Tag>);
+
+template <class T> struct SizeTrait { using type = char[adl_val(T{})]; };
+template <class T> struct Agg { int v = sizeof(typename SizeTrait<T>::type); };
+constexpr int read_agg() { Agg<N::Tag> a{}; return a.v; }
+template <class T> concept ViaAggNsdmi = (read_agg() == 1);
+static_assert(ViaAggNsdmi<N::Tag>);
+
+template <class T> concept HasBar = requires(T t) { bar(t); };
+template <class T> struct PartSz { char a[1]; };
+template <class T> requires HasBar<T> struct PartSz<T> { char a[4]; };
+struct NoBar {};
+constexpr int read_part_sz() { return sizeof(PartSz<N::Tag>); }
+constexpr int read_part_sz_fallback() { return sizeof(PartSz<NoBar>); }
+template <class T> concept ViaPartSz = (read_part_sz() == 4);
+template <class T> concept ViaPartSzFallback = (read_part_sz_fallback() == 1);
+static_assert(ViaPartSz<N::Tag>);
+static_assert(ViaPartSzFallback<NoBar>);
+
+// Non-Satisfaction key kinds: PartialMatch (constrained delegation + direct NTTP pattern),
+// DefaultArg, NttpType.
+template <class T> struct PM { static constexpr int v = 0; };
+template <class T> requires (invoke(&impl<T>) == 1) struct PM<T> {
+  static constexpr int v = 1;
+};
+static_assert(PM<N::Tag>::v == 1);
+
+template <class T, int N0> struct PM2 { static constexpr int v = 0; };
+template <class T> struct PM2<T, invoke(&impl<T>)> { static constexpr int v = 1; };
+static_assert(PM2<N::Tag, 1>::v == 1);
+
+template <class T, int N0 = invoke(&impl<T>)> struct DA { static constexpr int v = N0; };
+static_assert(DA<N::Tag>::v == 1);
+
+template <class T, int (*P)[invoke(&impl<T>)]> struct NT { static constexpr int v = 1; };
+int arr1[1];
+NT<N::Tag, &arr1> nt_inst;
+";
+
+const WP4641_EXPECTED_SAT: &[&str] = &[
+    "ColdFnPtr",
+    "WarmFnPtr",
+    "ColdVPmf",
+    "WarmVPmf",
+    "ColdPmf",
+    "WarmPmf",
+    "ColdHop",
+    "WarmHop",
+    "ViaVt",
+    "DirectGce",
+    "HelperGce",
+    "DirectGci",
+    "HelperGci",
+    "ViaLocalCe",
+    "DirectCeWrap",
+    "HelperCeWrap",
+    "DirectEnum0",
+    "DirectEnum1",
+    "HelperEnum0",
+    "HelperEnum1",
+    "ViaAggNsdmi",
+    "ViaPartSz",
+    "ViaPartSzFallback",
+];
+
+#[test]
+fn wp4641_transitive_fn_ptr_pmf_helpers_constants_and_key_kinds() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = WP4641_FN_PTR_HELPERS_SRC;
+    let expected_sat = WP4641_EXPECTED_SAT;
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut seen_sat = Vec::new();
+            let mut saw_pm = false;
+            let mut saw_pm_sat = false;
+            let mut saw_pm2 = false;
+            let mut saw_da = false;
+            let mut saw_nt = false;
+            for (id, key) in refs.subst_keys() {
+                let n = name(key.template);
+                match (key.kind, n) {
+                    (SubstKind::Satisfaction, Some(s)) if expected_sat.contains(&s) => {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u >= 1) && refs.subst_misses(id) >= 1,
+                            "compat {compat}: {s} must record miss (unacc={:?}, misses={})",
+                            key.unaccounted(),
+                            refs.subst_misses(id)
+                        );
+                        seen_sat.push(s);
+                    }
+                    (SubstKind::PartialMatch, Some("PM")) => {
+                        let delegates_to_pm_sat = refs.subst_delegations(id).iter().any(|d| {
+                            d.kind == SubstKind::Satisfaction
+                                && name(d.template) == Some("PM")
+                                && refs
+                                    .subst_delegation_key(*d)
+                                    .is_some_and(|k| refs.subst_misses(k) >= 1)
+                        });
+                        assert!(
+                            delegates_to_pm_sat,
+                            "compat {compat}: PM PartialMatch must delegate to incomplete PM Satisfaction"
+                        );
+                        saw_pm = true;
+                    }
+                    (SubstKind::Satisfaction, Some("PM")) => {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u >= 1) && refs.subst_misses(id) >= 1,
+                            "compat {compat}: PM Satisfaction must record miss"
+                        );
+                        saw_pm_sat = true;
+                    }
+                    (SubstKind::PartialMatch, Some("PM2")) => {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u >= 1) && refs.subst_misses(id) >= 1,
+                            "compat {compat}: PM2 PartialMatch must record miss directly"
+                        );
+                        saw_pm2 = true;
+                    }
+                    (SubstKind::DefaultArg, Some("DA")) => {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u >= 1) && refs.subst_misses(id) >= 1,
+                            "compat {compat}: DA DefaultArg must record miss"
+                        );
+                        saw_da = true;
+                    }
+                    (SubstKind::NttpType, Some("NT")) => {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u >= 1) && refs.subst_misses(id) >= 1,
+                            "compat {compat}: NT NttpType must record miss"
+                        );
+                        saw_nt = true;
+                    }
+                    _ => {}
+                }
+            }
+            for &want in expected_sat {
+                assert!(seen_sat.contains(&want), "compat {compat}: missing {want}");
+            }
+            assert!(
+                saw_pm && saw_pm_sat && saw_pm2 && saw_da && saw_nt,
+                "compat {compat}: pm={saw_pm} pm_sat={saw_pm_sat} pm2={saw_pm2} da={saw_da} nt={saw_nt}"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp4641_pure_non_template_controls_branch_isolation_and_keys_off_parity() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = r"
+namespace N {
+  struct Tag {};
+  constexpr int adl_val(Tag) { return 1; }
+}
+template <class T> constexpr int impl() { return adl_val(T{}); }
+constexpr int dep_helper() { return impl<N::Tag>(); }
+
+struct B { constexpr virtual int val() const { return 7; } };
+struct Plain : B { constexpr int val() const override { return 42; } };
+constexpr int call(const B& b) { return b.val(); }
+
+constexpr int plain_fn() { return 42; }
+constexpr int invoke(int (*fn)()) { return fn(); }
+
+constexpr int hp2() { return 42; }
+constexpr int hp1() { return hp2(); }
+
+template <class T> constexpr bool is_int_v = __is_same(T, int);
+constexpr bool read_pure_vt() { return is_int_v<int>; }
+
+constexpr int g_pure_ce = hp1();
+const int g_pure_ci = hp1();
+consteval int pure_ce_wrap() { return hp1(); }
+enum PureEnum { pe0 = hp1(), pe1 };
+
+// Branch-sensitive helper: memo entries for false and true must stay isolated.
+constexpr int pick(bool take_dep) { return take_dep ? dep_helper() : 42; }
+
+template <class T> struct Id { using type = T; };
+
+template <class T> concept PureVirtCold = requires { typename Id<T>::type; } && (call(Plain{}) == 42);
+template <class T> concept PureVirtWarm = requires { typename Id<T>::type; } && (call(Plain{}) == 42);
+template <class T> concept PureFnPtrCold = requires { typename Id<T>::type; } && (invoke(&plain_fn) == 42);
+template <class T> concept PureFnPtrWarm = requires { typename Id<T>::type; } && (invoke(&plain_fn) == 42);
+template <class T> concept PureHop = requires { typename Id<T>::type; } && (hp1() == 42);
+template <class T> concept PureVtHelper = requires { typename Id<T>::type; } && read_pure_vt();
+template <class T> concept PureGce = requires { typename Id<T>::type; } && (g_pure_ce == 42);
+template <class T> concept PureGci = requires { typename Id<T>::type; } && (g_pure_ci == 42);
+template <class T> concept PureCeWrap = requires { typename Id<T>::type; } && (pure_ce_wrap() == 42);
+template <class T> concept PureEnum0 = requires { typename Id<T>::type; } && (pe0 == 42);
+template <class T> concept PureEnum1 = requires { typename Id<T>::type; } && (pe1 == 43);
+template <class T> concept BranchFalseBefore = requires { typename Id<T>::type; } && (pick(false) == 42);
+template <class T> concept BranchTrue = (pick(true) == 1);
+template <class T> concept BranchFalseAfter = requires { typename Id<T>::type; } && (pick(false) == 42);
+
+static_assert(PureVirtCold<int>);
+static_assert(PureVirtWarm<int>);
+static_assert(PureFnPtrCold<int>);
+static_assert(PureFnPtrWarm<int>);
+static_assert(PureHop<int>);
+static_assert(PureVtHelper<int>);
+static_assert(PureGce<int>);
+static_assert(PureGci<int>);
+static_assert(PureCeWrap<int>);
+static_assert(PureEnum0<int>);
+static_assert(PureEnum1<int>);
+static_assert(BranchFalseBefore<int>);
+static_assert(BranchTrue<int>);
+static_assert(BranchFalseAfter<int>);
+";
+
+    let (ast, _, dump) = parse_written_refs_keys_parity("wp4641-controls.cpp", src);
+    let refs = &ast.written_refs;
+    let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+    let pure_controls = [
+        "PureVirtCold",
+        "PureVirtWarm",
+        "PureFnPtrCold",
+        "PureFnPtrWarm",
+        "PureHop",
+        "PureVtHelper",
+        "PureGce",
+        "PureGci",
+        "PureCeWrap",
+        "PureEnum0",
+        "PureEnum1",
+        "BranchFalseBefore",
+        "BranchFalseAfter",
+    ];
+    let mut seen_pure = Vec::new();
+    let mut saw_true = false;
+    for (id, key) in refs.subst_keys() {
+        if key.kind != SubstKind::Satisfaction {
+            continue;
+        }
+        let Some(n) = name(key.template) else { continue };
+        if pure_controls.contains(&n) {
+            assert_eq!(
+                key.unaccounted(),
+                Some(0),
+                "pure control {n} must stay accounted (unaccounted=0):\n{dump}"
+            );
+            assert_eq!(refs.subst_misses(id), 0, "pure control {n} misses=0:\n{dump}");
+            seen_pure.push(n);
+        } else if n == "BranchTrue" {
+            assert_eq!(key.unaccounted(), Some(1), "BranchTrue unaccounted=1:\n{dump}");
+            assert_eq!(refs.subst_misses(id), 1, "BranchTrue misses=1:\n{dump}");
+            saw_true = true;
+        }
+    }
+    for &want in &pure_controls {
+        assert!(seen_pure.contains(&want), "missing control {want}:\n{dump}");
+    }
+    assert!(saw_true, "missing BranchTrue:\n{dump}");
+}

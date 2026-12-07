@@ -2063,10 +2063,15 @@ impl Oven {
                 let p = if let Some((_, p)) = reuse {
                     p
                 } else {
+                    let saved_dep = (self.run.dep_lookup, self.run.dep_callee_lookup);
+                    if self.track_dep_eval {
+                        self.run.dep_lookup = false;
+                        self.run.dep_callee_lookup = false;
+                    }
                     // P2280R4 is a defect report: every mode from C++11
                     // (as GCC; clang 22 only from C++23, WP-1527).
                     let p = self.resolve_var(b, g, d, top);
-                    if self.run.var_limit.is_some() {
+                    let p = if self.run.var_limit.is_some() {
                         p
                     } else {
                         let p = self.bind_holding_object(b, d, p, top);
@@ -2076,7 +2081,23 @@ impl Oven {
                             None => _ = self.provisional_objs.remove(&g),
                         }
                         p
+                    };
+                    if self.track_dep_eval {
+                        let init_dep = self.run.dep_lookup;
+                        let ast = b.ast();
+                        let first = ast.first(d);
+                        let templated =
+                            ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some();
+                        let dep = init_dep || self.is_dep_decl(first) || b.decl_has_dep_value(d);
+                        self.globals[g as usize].dep_lookup = dep;
+                        self.globals[g as usize].dep_direct = dep && !templated;
+                        if dep {
+                            self.note_dep_decl(first);
+                        }
+                        self.run.dep_lookup = saved_dep.0;
+                        self.run.dep_callee_lookup = saved_dep.1;
                     }
+                    p
                 };
                 if provisional {
                     self.mark_provisional(g);
@@ -2471,6 +2492,27 @@ impl Oven {
         let hu = self.static_flags(ty);
         match info.state {
             VarEvalState::Value(cv) => {
+                // Imported non-template variables pre-evaluated in a module BMI
+                // have no `Oven::dep_decls` history in this TU; evaluate their
+                // initializer once (cached in `globals[g]`) while tracking
+                // dependent evaluation so virtual calls, function pointers,
+                // and helpers record exact dynamic evidence (WP-4641).
+                let first = b.ast().first(d);
+                if self.track_dep_eval
+                    && b.ast().modules.owner(d).unit != 0
+                    && !self.is_dep_decl(first)
+                    && let Some(init) = info.init
+                    && !b.ast().exprs.get(init).deps().intersects(ExprDeps::VALUE)
+                    && self.run.nesting < MAX_NESTING
+                {
+                    let local = is_local_var(b.ast(), d);
+                    let manifest = info.usable || !local;
+                    if let Ok(p) =
+                        self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, manifest)
+                    {
+                        return p;
+                    }
+                }
                 let mut fl = flags::CONST | hu;
                 let rej = b.ast().var_eval_rejected(d);
                 if rej != 0 {

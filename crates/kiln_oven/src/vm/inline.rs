@@ -60,6 +60,7 @@ impl Oven {
             return;
         };
         if !f.inline
+            || f.dep_lookup
             || to <= from
             || to > self.code.len()
             || !self.inlinable_body(from, to, f.nregs)

@@ -26,6 +26,16 @@ pub(crate) struct MemoKey {
 /// the exact [`crate::FoldFlags`] relied on by the call (WP-3772).
 pub(crate) const MEMO_VERIFIED: u8 = 0x80;
 
+/// Bit in [`MemoVal::fold_flags`] (and `bi::NOTE_REJECTED`) recording that
+/// evaluating the call reached a dependent constexpr body, variable, or
+/// virtual dispatch (WP-4641).
+pub(crate) const MEMO_DEP_LOOKUP: u8 = 0x40;
+
+/// Bit in `bi::NOTE_REJECTED` recording a direct non-templated dependent
+/// constant (local/global/enumerator/`ConstantExpr`) that charges even at the
+/// top-level thunk frame (WP-4641).
+pub(crate) const NOTE_DEP_DIRECT: u8 = 0x20;
+
 /// What a call produced and cost.
 #[derive(Clone, Copy, Debug, Default, kiln_snap::Snap)]
 pub(crate) struct MemoVal {
@@ -53,6 +63,11 @@ impl MemoVal {
     #[inline]
     pub fn flags(self) -> crate::FoldFlags {
         crate::FoldFlags::from_bits(self.fold_flags)
+    }
+
+    #[inline]
+    pub fn has_dep_lookup(self) -> bool {
+        self.fold_flags & MEMO_DEP_LOOKUP != 0
     }
 }
 

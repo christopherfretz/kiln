@@ -577,18 +577,30 @@ impl WrittenRefs {
                 if region_entry_needs_account(s.part, r) {
                     return false;
                 }
-                if let Some(e) = r.entity
-                    && matches!(
-                        ast.decls.get(e).kind(),
+                if let Some(e) = r.entity {
+                    let kind = ast.decls.get(e).kind();
+                    if matches!(
+                        kind,
                         DeclKind::TypeAliasTemplate
                             | DeclKind::Concept
                             | DeclKind::ClassTemplate
                             | DeclKind::VarTemplate
                             | DeclKind::FunctionTemplate
                             | DeclKind::TemplateTemplateParm
-                    )
-                {
-                    return false;
+                    ) || (matches!(
+                        d.kind,
+                        SubstKind::Satisfaction | SubstKind::DefaultArg | SubstKind::NttpType
+                    ) && matches!(
+                        kind,
+                        DeclKind::Function
+                            | DeclKind::CXXMethod
+                            | DeclKind::CXXConstructor
+                            | DeclKind::CXXConversion
+                            | DeclKind::Var
+                            | DeclKind::EnumConstant
+                    )) {
+                        return false;
+                    }
                 }
             }
         }

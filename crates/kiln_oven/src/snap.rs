@@ -19,6 +19,7 @@
 //! | `code`, `padded`, `sites`, `step_locs`, `origins`, `traps`, `inl` | state | the bytecode and its side tables (the inlined call sites, spec/oven.md "Inlining"), as data |
 //! | `funcs`, `func_map`, `base_funcs`, `ctor_steps` | state | as data: a function compiled before the snapshot is not compiled again |
 //! | `volatile_decls`, `volatile_exprs` | state | as data |
+//! | `dep_decls`, `dep_exprs` | state | as data |
 //! | `thunks`, `thunks_at`, `last_thunk` | state | as data |
 //! | `globals`, `global_map`, `provisional`, `provisional_objs` | state | as data |
 //! | `addr_int_disps`, `synth`, `label_diffs`, `label_diff_cells` | state | as data (C static initializer addresses; pointers in memory index `synth` and `label_diffs`) |
@@ -99,6 +100,8 @@ struct Parts {
     ctor_steps: FxHashMap<u32, Box<[CtorStep]>>,
     volatile_decls: FxHashSet<DeclId>,
     volatile_exprs: FxHashSet<ExprId>,
+    dep_decls: FxHashSet<DeclId>,
+    dep_exprs: FxHashSet<ExprId>,
     thunks: FxHashMap<(ExprId, Option<DeclId>, bool), u32>,
     thunks_at: FxHashMap<(ExprId, ExprId, bool), u32>,
     last_thunk: Option<LastThunk>,
@@ -236,6 +239,12 @@ impl Oven {
             checking_next: _,
             has_unverified_vars: _,
             last_rejected: _,
+            track_dep_eval: _,
+            last_dep_lookup: _,
+            last_dep_callee_lookup: _,
+            dep_decls,
+            dep_exprs,
+            dep_classes: _,
             type_rej_cache: _,
             cev_warn_next: _,
             ub_check_next: _,
@@ -331,6 +340,8 @@ impl Oven {
             ctor_steps,
             volatile_decls,
             volatile_exprs,
+            dep_decls,
+            dep_exprs,
             thunks,
             thunks_at,
             last_thunk,
@@ -400,6 +411,8 @@ impl Oven {
             ctor_steps: at("Oven.ctor_steps", r.get())?,
             volatile_decls: at("Oven.volatile_decls", r.get())?,
             volatile_exprs: at("Oven.volatile_exprs", r.get())?,
+            dep_decls: at("Oven.dep_decls", r.get())?,
+            dep_exprs: at("Oven.dep_exprs", r.get())?,
             thunks: at("Oven.thunks", r.get())?,
             thunks_at: at("Oven.thunks_at", r.get())?,
             last_thunk: at("Oven.last_thunk", r.get())?,
@@ -456,6 +469,8 @@ impl Oven {
             ctor_steps,
             volatile_decls,
             volatile_exprs,
+            dep_decls,
+            dep_exprs,
             thunks,
             thunks_at,
             last_thunk,
@@ -501,6 +516,8 @@ impl Oven {
         self.ctor_steps = ctor_steps;
         self.volatile_decls = volatile_decls;
         self.volatile_exprs = volatile_exprs;
+        self.dep_decls = dep_decls;
+        self.dep_exprs = dep_exprs;
         self.thunks = thunks;
         self.thunks_at = thunks_at;
         self.last_thunk = last_thunk;
@@ -530,6 +547,9 @@ impl Oven {
         self.has_unverified_vars =
             self.mem.statics.iter().any(|a| a.flags & mem::flags::UNVERIFIED_INIT != 0);
         self.last_rejected = crate::FoldFlags::NONE;
+        self.last_dep_lookup = false;
+        self.last_dep_callee_lookup = false;
+        self.dep_classes.clear();
         self.type_rej_cache.0 = (0, 0);
         self.type_rej_cache.1.clear();
         Ok(())
@@ -553,6 +573,8 @@ impl Oven {
         .field::<FxHashMap<u32, Box<[CtorStep]>>>("ctor_steps")
         .field::<FxHashSet<DeclId>>("volatile_decls")
         .field::<FxHashSet<ExprId>>("volatile_exprs")
+        .field::<FxHashSet<DeclId>>("dep_decls")
+        .field::<FxHashSet<ExprId>>("dep_exprs")
         .field::<FxHashMap<(ExprId, Option<DeclId>, bool), u32>>("thunks")
         .field::<FxHashMap<(ExprId, ExprId, bool), u32>>("thunks_at")
         .field::<Option<LastThunk>>("last_thunk")
@@ -596,6 +618,8 @@ impl Oven {
             .field::<FxHashMap<u32, Box<[CtorStep]>>>("ctor_steps")
             .field::<FxHashSet<DeclId>>("volatile_decls")
             .field::<FxHashSet<ExprId>>("volatile_exprs")
+            .field::<FxHashSet<DeclId>>("dep_decls")
+            .field::<FxHashSet<ExprId>>("dep_exprs")
             .field::<FxHashMap<(ExprId, Option<DeclId>, bool), u32>>("thunks")
             .field::<FxHashMap<(ExprId, ExprId, bool), u32>>("thunks_at")
             .field::<Option<LastThunk>>("last_thunk")

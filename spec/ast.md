@@ -12037,8 +12037,7 @@ Over-reporting is acceptable; under-reporting is a defect.
     recursively have fixed layout (a non-template record whose layout
     depends on an unrelated template specialization, e.g. through an
     array bound such as `struct SA { char a[Tm<4>::v]; }`, lies outside
-    this check, consistent with WP-4641's boundary for non-templated
-    code);
+    this structural pure-type check);
   - the 28 pure builtin identity/category/qualifier type traits listed
     below, with matching trait kind and pure type operands;
   - transparent wrappers (`ParenExpr`, `ExprWithCleanups`,
@@ -12117,8 +12116,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   follows its instantiated initializers for dependent default member
   initializers. The evaluated construction counts one miss even if several
   subobject initializations need dependent lookup (WP-4647).
-  Transitive dependence through non-templated callee code, virtual
-  dispatch, or a function pointer is outside this check (WP-4641).
+  Transitive dependence reached during constant evaluation through
+  non-templated callees, virtual calls and virtual destructors, function
+  pointers and pointers-to-member-functions, multi-hop non-template helper
+  chains, constrained partial specializations, dependent default member
+  initializers, and pre-evaluated non-template constants (`constexpr`/`const`
+  variables, immediate invocations, and enumerators including implicit
+  count-up) is tracked by the constant evaluator and preserved across
+  memoized calls, PCH snapshots, and module imports so cold and warm
+  evaluations record the same miss evidence on the active accounting key,
+  while pure non-templated evaluations and untaken branches stay accounted
+  with zero misses (WP-4641).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. A key that binds a name supplied by an accepted
   partial with a miss records a miss of its own. It looks up the actual

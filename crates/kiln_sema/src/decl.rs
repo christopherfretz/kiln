@@ -14142,6 +14142,25 @@ impl Sema<'_, '_> {
         });
         let h = DeclHead::new(e, DeclName::ident(name), loc);
         let d = self.builder().enumerator(h, init_e);
+        if self.ast.written_refs.subst_keys_on() {
+            let dep = if let Some(ie) = init_e {
+                let inner = if self.ast.exprs.get(ie).kind() == ExprKind::ConstantExpr {
+                    self.ast.exprs.operand(ie)
+                } else {
+                    ie
+                };
+                self.last_eval_dep_lookup()
+                    || self.oven.as_ref().is_some_and(|o| o.is_dep_expr(ie) || o.is_dep_expr(inner))
+            } else {
+                build.enumerators.last().is_some_and(|&(prev, _)| {
+                    let pf = self.ast.first(prev);
+                    self.oven.as_ref().is_some_and(|o| o.is_dep_decl(pf))
+                })
+            };
+            if dep && let Some(o) = self.oven.as_mut() {
+                o.note_dep_decl(self.ast.first(d));
+            }
+        }
         // An enumerator of a member enumeration has the enumeration's
         // access (clang `ActOnEnumConstant`; [class.access]/1).
         let access = self.ast.decls.get(e).misc().access();

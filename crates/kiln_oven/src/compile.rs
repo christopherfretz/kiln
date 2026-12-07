@@ -123,6 +123,10 @@ pub(crate) struct Func {
     /// instructions that are the same in the caller's frame
     /// (`kbc::inline::inlinable`), not memoized.
     pub inline: bool,
+    /// Whether this function's constexpr definition (pattern body, constructor
+    /// initializers, or default member initializers) can need dependent lookup
+    /// (WP-4641; always false when written-refs keys are off).
+    pub dep_lookup: bool,
 }
 
 /// The source of a faulting instruction.
@@ -185,6 +189,12 @@ pub(crate) struct Global {
     /// provisional or thaw-wave invalidation (`global_obj_for`), then cleared
     /// once the resolution becomes permanent.
     pub slot: u64,
+    /// Whether this global's value depended on a dependent lookup (WP-4641;
+    /// always false when written-refs keys are off).
+    pub dep_lookup: bool,
+    /// True when `dep_lookup` comes from a non-templated variable so even a
+    /// top-level thunk read must charge the enclosing key (WP-4641).
+    pub dep_direct: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -442,6 +452,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         self.func_map.insert(d, i);
         i
@@ -472,6 +483,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         self.base_funcs.insert(d, i);
         i
@@ -484,7 +496,13 @@ impl Oven {
             return i;
         }
         let i = self.globals.len() as u32;
-        self.globals.push(Global { kind: GKind::Var(d), state: GState::Unresolved, slot: 0 });
+        self.globals.push(Global {
+            kind: GKind::Var(d),
+            state: GState::Unresolved,
+            slot: 0,
+            dep_lookup: false,
+            dep_direct: false,
+        });
         self.global_map.insert(d, i);
         i
     }
@@ -498,6 +516,8 @@ impl Oven {
             kind: GKind::Capture(d, ty),
             state: GState::Unresolved,
             slot: 0,
+            dep_lookup: false,
+            dep_direct: false,
         });
         i
     }
@@ -511,6 +531,8 @@ impl Oven {
             kind: GKind::Unrepresentable(d),
             state: GState::Unresolved,
             slot: 0,
+            dep_lookup: false,
+            dep_direct: false,
         });
         i
     }
@@ -527,6 +549,8 @@ impl Oven {
             kind: GKind::Str(s, ty, Some(e)),
             state: GState::Unresolved,
             slot: 0,
+            dep_lookup: false,
+            dep_direct: false,
         });
         self.lit_exprs.insert(e, i);
         i
@@ -576,6 +600,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let glvalue = b.ast().exprs.get(e).value_category().is_glvalue();
         let ref_ty = match object.filter(|&d| is_reference_var(b.ast(), d)) {
@@ -698,6 +723,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let mut c = Compiler::new(self, b);
         let entry = c.here();
@@ -752,6 +778,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let size_t = QualType::unqual(b.ast().types.target().size_t);
         let mut c = Compiler::new(self, b);
@@ -800,6 +827,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let mut c = Compiler::new(self, b);
         let entry = c.here();
@@ -865,6 +893,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let mut c = Compiler::new(self, b);
         let entry = c.here();
@@ -926,6 +955,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         let mut c = Compiler::new(self, b);
         let entry = c.here();
@@ -1028,6 +1058,7 @@ impl Oven {
                 light: false,
                 code_end: 0,
                 inline: false,
+                dep_lookup: false,
             });
             return Some(idx);
         }
@@ -1052,6 +1083,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         Some(idx)
     }
@@ -1091,6 +1123,7 @@ impl Oven {
             light: false,
             code_end: 0,
             inline: false,
+            dep_lookup: false,
         });
         Some(idx)
     }
@@ -1201,10 +1234,12 @@ impl Oven {
         };
         let ast = b.ast();
         let def = ast.definition(d).unwrap_or(d);
-        let ast = b.ast();
         if ast.decls.get(def).has(kiln_ast::decl::DeclFlags::INVALID) {
             self.funcs[idx as usize].state = FState::Invalid;
             return;
+        }
+        if self.track_dep_eval {
+            self.funcs[idx as usize].dep_lookup = b.has_dependent_constexpr_def(def);
         }
         let params: Vec<DeclId> = ast
             .decls
@@ -4363,7 +4398,7 @@ impl Compiler<'_> {
         let ast = self.b.ast();
         let n = *ast.decls.get(d);
         let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { return false };
-        let rej = ast.var_eval_rejected(d);
+        let rej = ast.var_eval_rejected(d) | self.dep_bits_for_decl(d);
         let q = n.ty().unwrap_or(QualType::INT);
         let ty = self.ty(q);
         let p = match self.locals.get(&d).copied() {
@@ -4413,12 +4448,102 @@ impl Compiler<'_> {
     }
 
     /// Emits `bi::NOTE_REJECTED` when `bits != 0` (compat-19 pre-evaluated
-    /// constants or dialect acceptances; WP-3772). No-op when `bits == 0`.
+    /// constants, dialect acceptances, or transitive dependent-value markers;
+    /// WP-3772, WP-4641). No-op when `bits == 0`.
     #[inline]
     pub(super) fn emit_note_rejected(&mut self, bits: u8) {
         if bits != 0 {
             self.emit_note_rejected_cold(bits);
         }
+    }
+
+    #[inline]
+    fn dep_bits_for_decl(&self, d: DeclId) -> u8 {
+        if !self.o.track_dep_eval {
+            return 0;
+        }
+        self.dep_bits_for_decl_cold(d)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn dep_bits_for_decl_cold(&self, d: DeclId) -> u8 {
+        let ast = self.b.ast();
+        let first = ast.first(d);
+        if !self.o.is_dep_decl(first) && !self.b.decl_has_dep_value(d) {
+            return 0;
+        }
+        let templated = ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some();
+        if templated {
+            crate::memo::MEMO_DEP_LOOKUP
+        } else {
+            crate::memo::MEMO_DEP_LOOKUP | crate::memo::NOTE_DEP_DIRECT
+        }
+    }
+
+    #[inline]
+    fn dep_bits_for_const_expr(&self, e: ExprId) -> u8 {
+        if !self.o.track_dep_eval {
+            return 0;
+        }
+        let op = self.b.ast().exprs.operand(e);
+        if !self.o.is_dep_expr(e) && !self.o.is_dep_expr(op) && !self.b.expr_has_dep_lookup(e) {
+            return 0;
+        }
+        crate::memo::MEMO_DEP_LOOKUP | crate::memo::NOTE_DEP_DIRECT
+    }
+
+    /// For an imported non-templated enumerator whose value was pre-evaluated
+    /// in a module BMI, returns the underlying non-literal constant expression
+    /// that established its value (either its own initializer or the last
+    /// explicit enumerator's initializer in the same enum), so dynamic
+    /// dependent-evaluation tracking sees virtual calls and function pointers
+    /// inside it (WP-4641).
+    fn imported_enum_dep_probe_expr(&self, d: DeclId) -> Option<ExprId> {
+        if !self.o.track_dep_eval {
+            return None;
+        }
+        let ast = self.b.ast();
+        if ast.modules.owner(d).unit == 0
+            || ast.instantiated_from(d).is_some()
+            || ast.spec_info(d).is_some()
+            || self.o.is_dep_decl(ast.first(d))
+        {
+            return None;
+        }
+        let init = ast.decls.enumerator(d)?.init.or_else(|| {
+            let parent = ast.decls.get(d).ctx()?;
+            ast.decls
+                .members(parent)
+                .take_while(|&m| m != d)
+                .filter_map(|m| ast.decls.enumerator(m)?.init)
+                .last()
+        })?;
+        let sub = if ast.exprs.get(init).kind() == ExprKind::ConstantExpr {
+            ast.exprs.operand(init)
+        } else {
+            init
+        };
+        let n = ast.exprs.get(sub);
+        if n.deps().intersects(kiln_ast::expr::ExprDeps::VALUE)
+            || matches!(
+                n.kind(),
+                ExprKind::IntegerLiteral
+                    | ExprKind::CharacterLiteral
+                    | ExprKind::CXXBoolLiteralExpr
+            )
+        {
+            return None;
+        }
+        Some(sub)
+    }
+
+    #[inline]
+    fn dep_bits_for_expr(&self, e: ExprId) -> u8 {
+        if !self.o.track_dep_eval {
+            return 0;
+        }
+        if self.b.expr_has_dep_lookup(e) { crate::memo::MEMO_DEP_LOOKUP } else { 0 }
     }
 
     #[cold]
@@ -4816,15 +4941,33 @@ impl Compiler<'_> {
             ExprKind::SourceLocExpr => self.source_loc(e, dst),
             ExprKind::ConstantExpr => {
                 let ast = self.ast();
+                let op = ast.exprs.operand(e);
+                let skip_imported_ce = self.o.track_dep_eval
+                    && ast.modules.units.len() > 1
+                    && !self.o.is_dep_expr(e)
+                    && !self.o.is_dep_expr(op)
+                    && !ast.exprs.get(op).deps().intersects(kiln_ast::expr::ExprDeps::VALUE)
+                    && matches!(
+                        ast.exprs.get(op).kind(),
+                        ExprKind::CallExpr
+                            | ExprKind::CXXMemberCallExpr
+                            | ExprKind::CXXOperatorCallExpr
+                    );
                 // A glvalue's value is the address it designates
                 // (`Oven::evaluate`, WP-640), not a value of its type.
-                let cv = self.stored_value(e).filter(|_| !n.value_category().is_glvalue());
+                let cv = if skip_imported_ce {
+                    None
+                } else {
+                    self.stored_value(e).filter(|_| !n.value_category().is_glvalue())
+                };
                 let scalar = cv.and_then(|c| ast.consts.scalar(c));
                 let v = scalar.as_ref().and_then(scalar_bits);
                 let ptr = matches!(scalar, Some(Scalar::Pointer { .. }));
                 if let Some(v) = v {
                     self.konst(dst, v);
-                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
+                    self.emit_note_rejected(
+                        self.ast().expr_eval_rejected(e) | self.dep_bits_for_const_expr(e),
+                    );
                 } else if let (true, Some(cv)) = (ptr, cv) {
                     // A pointer constant (a substituted template argument
                     // into a `define_static_array` object): thawed.
@@ -4838,21 +4981,33 @@ impl Compiler<'_> {
                         e,
                         loc,
                     );
-                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
+                    self.emit_note_rejected(
+                        self.ast().expr_eval_rejected(e) | self.dep_bits_for_const_expr(e),
+                    );
                 } else {
                     let op = ast.exprs.operand(e);
                     self.rv_inner(op, dst);
                 }
             }
             ExprKind::DeclRefExpr => {
-                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
+                let rej =
+                    self.o.eval_rejected_decl_ref(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 let ast = self.ast();
                 let d = ast.exprs.decl(e);
                 if let Some(v) = ast.decls.enumerator(d).and_then(|x| x.value) {
                     let bits = ast.consts.scalar(v).and_then(|s| scalar_bits(&s)).unwrap_or(0);
+                    let dep_bits = self.dep_bits_for_decl(d);
+                    if dep_bits == 0
+                        && let Some(probe) = self.imported_enum_dep_probe_expr(d)
+                    {
+                        let m = self.next;
+                        let tmp = self.reg();
+                        self.rv_inner(probe, tmp);
+                        self.next = m;
+                    }
                     let (w, s) = int_of(self.kind(ty)).unwrap_or((64, true));
                     self.konst(dst, crate::arith::canon(bits, w, s));
-                    self.emit_note_rejected(rej);
+                    self.emit_note_rejected(rej | dep_bits);
                 } else if ast.decls.get(d).kind().is_function() {
                     let f = self.o.func_index(self.b.ast(), d);
                     self.konst(dst, u128::from(fn_ptr(f)));
@@ -4870,8 +5025,20 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.enumerator(self.ast().exprs.decl(e)).is_some() =>
             {
-                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                let d = self.ast().exprs.decl(e);
+                let dep_bits = self.dep_bits_for_decl(d);
+                let rej = self.o.eval_rejected_member(self.b.ast(), e)
+                    | dep_bits
+                    | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
+                if dep_bits == 0
+                    && let Some(probe) = self.imported_enum_dep_probe_expr(d)
+                {
+                    let m = self.next;
+                    let tmp = self.reg();
+                    self.rv_inner(probe, tmp);
+                    self.next = m;
+                }
                 let ast = self.ast();
                 let v = ast.decls.enumerator(ast.exprs.decl(e)).and_then(|x| x.value);
                 let bits = v.and_then(|v| ast.consts.scalar(v)).and_then(|s| scalar_bits(&s));
@@ -5069,6 +5236,7 @@ impl Compiler<'_> {
         if matches!(kind, TraitKind::SizeOf | TraitKind::DataSizeOf) && is_vla(ast, q) {
             return self.throw_invalid(e);
         }
+        self.emit_note_rejected(self.dep_bits_for_expr(e));
         // `alignof e` naming a variable or data member is that
         // declaration's alignment (clang `GetAlignOfExpr`): an `alignas`
         // on it counts.
@@ -6315,7 +6483,8 @@ impl Compiler<'_> {
                 self.lv_mem(e, Access::Read)
             }
             ExprKind::DeclRefExpr => {
-                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
+                let rej =
+                    self.o.eval_rejected_decl_ref(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 let f = self.o.func_index(self.b.ast(), d);
@@ -6329,7 +6498,7 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.get(self.ast().exprs.decl(e)).kind().is_function() =>
             {
-                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                let rej = self.o.eval_rejected_member(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 let base = self.ast().exprs.operand(e);
@@ -6638,7 +6807,8 @@ impl Compiler<'_> {
                 r
             }
             ExprKind::DeclRefExpr => {
-                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
+                let rej =
+                    self.o.eval_rejected_decl_ref(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 // A function lvalue ([expr.prim.id.unqual]/3) bound to a
@@ -6765,12 +6935,12 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.get(self.ast().exprs.decl(e)).kind().is_function() =>
             {
-                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                let rej = self.o.eval_rejected_member(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
                 Place::Mem(self.fn_lv(e))
             }
             ExprKind::MemberExpr => {
-                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                let rej = self.o.eval_rejected_member(self.b.ast(), e) | self.dep_bits_for_expr(e);
                 self.emit_note_rejected(rej);
                 self.member(e, acc)
             }
@@ -7565,7 +7735,9 @@ impl Compiler<'_> {
             // copied from its thawed value.
             ExprKind::ConstantExpr if let Some((cv, aggr)) = self.valued_leaf(e, ty) => {
                 if aggr {
-                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
+                    self.emit_note_rejected(
+                        self.ast().expr_eval_rejected(e) | self.dep_bits_for_const_expr(e),
+                    );
                     return self.thaw_obj_init(e, cv, p, ty);
                 }
             }
@@ -8358,7 +8530,9 @@ impl Compiler<'_> {
             // side effects ended with that evaluation (it is a full
             // constant expression, [expr.const]/16).
             ExprKind::ConstantExpr if self.kind(ty) == TyKind::Void => {
-                self.emit_note_rejected(self.ast().expr_eval_rejected(e));
+                self.emit_note_rejected(
+                    self.ast().expr_eval_rejected(e) | self.dep_bits_for_const_expr(e),
+                );
             }
             // The empty list of `void{}` ([expr.type.conv]/2, CWG2351)
             // performs no initialization.
@@ -8592,8 +8766,12 @@ impl Compiler<'_> {
             let ast = self.b.ast();
             let k = ast.exprs.get(c0).kind();
             let mut rej = match k {
-                ExprKind::DeclRefExpr => self.o.eval_rejected_decl_ref(ast, c0),
-                ExprKind::MemberExpr => self.o.eval_rejected_member(ast, c0),
+                ExprKind::DeclRefExpr => {
+                    self.o.eval_rejected_decl_ref(ast, c0) | self.dep_bits_for_expr(c0)
+                }
+                ExprKind::MemberExpr => {
+                    self.o.eval_rejected_member(ast, c0) | self.dep_bits_for_expr(c0)
+                }
                 _ => 0,
             };
             // Walk argument written types on every call when the AST carries
@@ -9011,6 +9189,9 @@ impl Compiler<'_> {
     /// take the values of this use unless an enclosing default argument
     /// already set them. Returns the scope to restore.
     fn enter_default_arg(&mut self, e: ExprId) -> Option<SrcLocScope> {
+        if self.ast().exprs.get(e).kind() == ExprKind::CXXDefaultInitExpr {
+            self.emit_note_rejected(self.dep_bits_for_expr(e));
+        }
         let saved = self.srcloc;
         match saved {
             None if self.ast().exprs.source_loc_values(e).is_some() => {
