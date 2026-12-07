@@ -363,6 +363,8 @@ impl ExprFlags {
 pub struct ExprDeps(u8);
 
 impl kiln_snap::Snap for ExprDeps {
+    const SIZE: Option<usize> = <u8 as kiln_snap::Snap>::SIZE;
+
     fn put(&self, w: &mut kiln_snap::Writer) {
         self.0.put(w);
     }
