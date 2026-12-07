@@ -2964,3 +2964,1798 @@ fn namespace_declarator_counterfactual_own_signature_macro_extents() {
         });
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MatrixPasteKind {
+    Alias,
+    Var,
+    Fn,
+    Directive,
+    NsAlias,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MatrixDest {
+    P,
+    N,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MatrixExpect {
+    Certify,
+    /// Certify in keep, plain unrooted/rooted, `Unrooted`, and `ParenthesizedRooted`;
+    /// `TrailingReturn` may refuse for macro-return rewrite (never `SignatureUnstable`).
+    CertifyMacroPrefix,
+    /// Preceding token is itself a macro (`VOID P::N::f`): keep, plain unrooted,
+    /// and `Unrooted` certify; plain rooted (`QualifierGlues`), `ParenthesizedRooted`
+    /// (`QualifierIsMacro`), and `TrailingReturn` (`InsideMacroInvocation`) refuse
+    /// for macro-boundary reasons, never `SignatureUnstable`.
+    CertifyMacroReturnToken,
+    /// Body opening `{` or parameter suffix is macro-expanded: keep,
+    /// plain unrooted, plain rooted, and `Unrooted` certify; `ParenthesizedRooted`
+    /// and `TrailingReturn` refuse with `InsideMacroInvocation`, never
+    /// `SignatureUnstable`.
+    CertifyMacroBodyStart,
+    /// Refuse in all five forms with `SignatureUnstable` (or macro refusal on
+    /// macro-expanded declarator-id / trailing return).
+    Refuse,
+}
+
+struct MatrixRow {
+    label: &'static str,
+    kind: MatrixPasteKind,
+    dest: MatrixDest,
+    expect: MatrixExpect,
+    paste: &'static str,
+    src: &'static str,
+}
+
+const OWN_SIG_COVERAGE_MATRIX: &[MatrixRow] = &[
+    // --- M1: direct name rebind, directive variant, unrelated control ---
+    MatrixRow {
+        label: "m1_direct_alias_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "m1_direct_directive_refuse",
+        kind: MatrixPasteKind::Directive,
+        dest: MatrixDest::N,
+        expect: MatrixExpect::Refuse,
+        paste: "using namespace P::D;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace D { using T = long; }\n",
+            "  namespace plan { using namespace P::D; }\n",
+            "  namespace N { void f(int); void f(long); /*Q*/ }\n",
+            "}\n",
+            "void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "m1_unrelated_paste_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F1: alias-template, class-default, and variable-template ADL ---
+    MatrixRow {
+        label: "f1_alias_template_adl_refuse",
+        kind: MatrixPasteKind::Fn,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "long h(S);",
+        src: concat!(
+            "int g;\n",
+            "template<class X> int h(X);\n",
+            "template<class X> using Res = decltype(h(X{}));\n",
+            "namespace P {\n",
+            "  struct S {};\n",
+            "  namespace plan { long h(S); }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(Res<P::S> x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f1_class_default_adl_refuse",
+        kind: MatrixPasteKind::Fn,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "long h(S);",
+        src: concat!(
+            "int g;\n",
+            "template<class X> int h(X);\n",
+            "template<class X, class R = decltype(h(X{}))> struct Box {};\n",
+            "namespace P {\n",
+            "  struct S {};\n",
+            "  namespace plan { long h(S); }\n",
+            "  namespace N { void f(Box<S, int>); void f(Box<S, long>); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(Box<P::S> x) { g = 1; }\n",
+            "int main() { P::N::f(Box<P::S, int>{}); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f1_vartemplate_adl_refuse",
+        kind: MatrixPasteKind::Fn,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "int h(S);",
+        src: concat!(
+            "int g;\n",
+            "template<class X> char h(X);\n",
+            "template<class X> constexpr int vt = sizeof(h(X{}));\n",
+            "namespace P {\n",
+            "  struct S {};\n",
+            "  namespace plan { int h(S); }\n",
+            "  namespace N { void f(int (&)[1]); void f(int (&)[4]); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int (&a)[vt<P::S>]) { g = a[0]; }\n",
+            "int main() { int arr[1] = {7}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F7: macro-defined post-front variables and declarator ---
+    MatrixRow {
+        label: "f7_def_k_v_refuse",
+        kind: MatrixPasteKind::Var,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "constexpr int V = 8;",
+        src: concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define DEF(name, val) constexpr int name = val;\n",
+            "namespace P {\n",
+            "  namespace plan { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  DEF(K, V)\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f7_kdef_refuse",
+        kind: MatrixPasteKind::Var,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "constexpr int V = 8;",
+        src: concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define KDEF constexpr int K = V;\n",
+            "namespace P {\n",
+            "  namespace plan { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  KDEF\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f7_macro_declarator_refuse",
+        kind: MatrixPasteKind::Var,
+        dest: MatrixDest::N,
+        expect: MatrixExpect::Refuse,
+        paste: "constexpr int V = 8;",
+        src: concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define FNDEF void P::N::f(int (&a)[V]) { g = a[0]; }\n",
+            "namespace P {\n",
+            "  namespace plan { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); /*Q*/ }\n",
+            "}\n",
+            "FNDEF\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F8/F11: direct alias/typedef macro forms (refuse + benign certify) ---
+    MatrixRow {
+        label: "f8_alias_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ALIAS(n, t) using n = t;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  ALIAS(T2, T)\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_alias_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ALIAS(n, t) using n = t;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  ALIAS(T2, T)\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_td_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TD(t, n) typedef t n;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  TD(T, T2)\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_td_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TD(t, n) typedef t n;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  TD(T, T2)\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_objmacro_rhs_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = TT;\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_objmacro_rhs_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = TT;\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnmacro_rhs_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = ID(T);\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnmacro_rhs_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = ID(T);\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_plain_alias_control_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = T;\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_plain_alias_control_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using T2 = T;\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F8 through a post-front variable type (all four macro forms, refuse + benign) ---
+    MatrixRow {
+        label: "f8_var_alias_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ALIAS(n, t) using n = t;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  ALIAS(T2, T)\n",
+            "  constexpr T2 K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_alias_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ALIAS(n, t) using n = t;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  ALIAS(T2, T)\n",
+            "  constexpr T2 K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_td_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TD(t, n) typedef t n;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  TD(T, T2)\n",
+            "  constexpr T2 K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_td_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TD(t, n) typedef t n;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  TD(T, T2)\n",
+            "  constexpr T2 K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_objmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr TT K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_objmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr TT K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr ID(T) K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_var_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr ID(T) K = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F8 through a function-type typedef parameter (all four macro forms, refuse + benign) ---
+    MatrixRow {
+        label: "f8_fnty_alias_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define FALIAS(n, t) using n = void(t);\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  FALIAS(F, T)\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_alias_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define FALIAS(n, t) using n = void(t);\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  FALIAS(F, T)\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_td_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define FTD(t, n) typedef void n(t);\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  FTD(T, F)\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_td_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define FTD(t, n) typedef void n(t);\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  FTD(T, F)\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_objmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  using F = void(TT);\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_objmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define TT T\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  using F = void(TT);\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_fnmacro_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  using F = void(ID(T));\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f8_fnty_fnmacro_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(void (*)(int)); void f(void (*)(long)); }\n",
+            "  /*Q*/\n",
+            "  using F = void(ID(T));\n",
+            "}\n",
+            "void P::N::f(P::F *cb) { g = 1; }\n",
+            "void cb_i(int) {}\n",
+            "int main() { P::N::f(&cb_i); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F9: benign macro endpoints certify, rebinding paste refuses ---
+    MatrixRow {
+        label: "f9_noinl_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::CertifyMacroPrefix,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define NOINL __attribute__((noinline))\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "NOINL void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_noinl_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define NOINL __attribute__((noinline))\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "NOINL void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_macro_ret_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::CertifyMacroReturnToken,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define VOID void\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "VOID P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_macro_ret_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define VOID void\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "VOID P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_nomacro_control_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define NOINL __attribute__((noinline))\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_macro_body_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::CertifyMacroBodyStart,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define BODY { g = 1; }\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) BODY\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_macro_body_end_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define END }\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) { g = 1; END\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_macro_body_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define BODY { g = 1; }\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x) BODY\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_def_k_4_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "#define DEF(name, val) constexpr int name = val;\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  DEF(K, 4)\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_def_k_4_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define DEF(name, val) constexpr int name = val;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int, int (&)[4]); void f(long, int (&)[4]); }\n",
+            "  /*Q*/\n",
+            "  DEF(K, 4)\n",
+            "}\n",
+            "void P::N::f(T x, int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(1, arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_dflt_arg_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::CertifyMacroBodyStart,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define DFLT 1\n",
+            "namespace P {\n",
+            "  constexpr int E = 2;\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int, int); void f(long, int); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x, int y = DFLT + P::E) { g = y; }\n",
+            "int main() { P::N::f(5, 3); return g == 3 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f9_dflt_arg_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define DFLT 1\n",
+            "namespace P {\n",
+            "  constexpr int E = 2;\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int, int); void f(long, int); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(T x, int y = DFLT + P::E) { g = y; }\n",
+            "int main() { P::N::f(5, 3); return g == 3 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F14: macro-written name directly in declarator signature ---
+    MatrixRow {
+        label: "f14_sig_id_t_benign_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::CertifyMacroBodyStart,
+        paste: "using U = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using U = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(ID(T) x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f14_sig_id_t_rebind_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "#define ID(t) t\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(ID(T) x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F10: content rule (sizeof, alignof, enum underlying, cast, var sizeof, pre-front controls, identity-only control) ---
+    MatrixRow {
+        label: "f10_sizeof_class_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::W)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_sizeof_class_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  struct W { T m; };\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::W)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_alignof_class_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "}\n",
+            "void P::N::f(int (&a)[alignof(P::W)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_alignof_class_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  struct W { T m; };\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int (&a)[alignof(P::W)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_sizeof_prefront_fwddecl_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  struct W;\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::W)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_sizeof_enum_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  enum E : T { e0 };\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::E)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_sizeof_enum_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  enum E : T { e0 };\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::E)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_cast_enum_content_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = unsigned;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = unsigned; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  enum E : T { e0 };\n",
+            "}\n",
+            "void P::N::f(int (&a)[(P::E)-1 < (P::E)0 ? 4 : 8]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_cast_enum_content_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = unsigned;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  enum E : T { e0 };\n",
+            "  namespace plan { using T = unsigned; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int (&a)[(P::E)-1 < (P::E)0 ? 4 : 8]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_var_sizeof_class_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "  constexpr int K = sizeof(W);\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_var_sizeof_class_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  struct W { T m; };\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr int K = sizeof(W);\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_member_typedef_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "template<class X> struct Box {};\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(Box<int>); void f(Box<long>); }\n",
+            "  /*Q*/\n",
+            "  struct W { using type = T; };\n",
+            "}\n",
+            "void P::N::f(Box<P::W::type> x) { g = 1; }\n",
+            "int main() { P::N::f(Box<int>{}); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_enum_value_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  struct W { enum : unsigned { sz = sizeof(T) }; };\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::W::sz]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "f10_identity_only_class_param_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "template<class X> struct Box {};\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "  namespace N { void f(W *, Box<W>); }\n",
+            "}\n",
+            "void P::N::f(P::W *p, Box<P::W> b) { g = 1; }\n",
+            "int main() { P::N::f(nullptr, Box<P::W>{}); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    // --- F13: declarator groups ---
+    MatrixRow {
+        label: "group_typedef_t3_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  typedef T T2, T3;\n",
+            "}\n",
+            "void P::N::f(P::T3 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "group_var_k0_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr T J = 0, K0 = 0;\n",
+            "}\n",
+            "void P::N::f(int (&a)[sizeof(P::K0)]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+    // --- Value/alias contexts: decltype, noexcept(expr), nsalias, using-decl, constexpr fn bound ---
+    MatrixRow {
+        label: "ctx_decltype_var_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "  using T2 = decltype(W::m);\n",
+            "}\n",
+            "void P::N::f(P::T2 x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "ctx_noexcept_sizeof_class_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int) noexcept(true); }\n",
+            "  /*Q*/\n",
+            "  struct W { T m; };\n",
+            "}\n",
+            "void P::N::f(int x) noexcept(sizeof(P::W) == 4) { g = x; }\n",
+            "int main() { P::N::f(5); return g == 5 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "ctx_noexcept_sizeof_class_prefront_certify",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Certify,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  struct W { T m; };\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int) noexcept(true); }\n",
+            "  /*Q*/\n",
+            "}\n",
+            "void P::N::f(int x) noexcept(sizeof(P::W) == 4) { g = x; }\n",
+            "int main() { P::N::f(5); return g == 5 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "ctx_nsalias_post_front_refuse",
+        kind: MatrixPasteKind::NsAlias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "namespace M = Other;",
+        src: concat!(
+            "int g;\n",
+            "namespace M { using T = int; }\n",
+            "namespace Other { using T = long; }\n",
+            "namespace P {\n",
+            "  namespace plan { namespace M = Other; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  namespace A = M;\n",
+            "}\n",
+            "void P::N::f(P::A::T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "ctx_usingdecl_post_front_refuse",
+        kind: MatrixPasteKind::NsAlias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "namespace M = Other;",
+        src: concat!(
+            "int g;\n",
+            "namespace M { using T = int; }\n",
+            "namespace Other { using T = long; }\n",
+            "namespace P {\n",
+            "  namespace plan { namespace M = Other; }\n",
+            "  namespace N { void f(int); void f(long); }\n",
+            "  /*Q*/\n",
+            "  using M::T;\n",
+            "}\n",
+            "void P::N::f(P::T x) { g = 1; }\n",
+            "int main() { P::N::f(5); return g == 1 ? 0 : 1; }\n",
+        ),
+    },
+    MatrixRow {
+        label: "ctx_constexpr_fn_array_bound_refuse",
+        kind: MatrixPasteKind::Alias,
+        dest: MatrixDest::P,
+        expect: MatrixExpect::Refuse,
+        paste: "using T = long;",
+        src: concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "namespace P {\n",
+            "  namespace plan { using T = long; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr int get_sz() { return sizeof(T); }\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::get_sz()]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+    },
+];
+
+fn verify_matrix_row_under_clang(scratch: &Scratch, row: &MatrixRow) {
+    let edited = row.src.replacen("/*Q*/", row.paste, 1);
+    for compiler in ["clang++-19", "clang++-22"] {
+        let orig_out = scratch.0.join(format!("mat-{}-{compiler}-orig", row.label));
+        let orig_src = scratch.write(&format!("mat-{}-{compiler}-orig.cpp", row.label), row.src);
+        let status = Command::new(compiler)
+            .args(["-std=c++20", "-o"])
+            .arg(&orig_out)
+            .arg(&orig_src)
+            .status()
+            .expect("run clang orig");
+        assert!(status.success(), "{compiler} orig compile failed for {}", row.label);
+        let run_st = Command::new(&orig_out).status().expect("run orig");
+        assert!(run_st.success(), "{compiler} orig run failed for {}", row.label);
+
+        let edited_out = scratch.0.join(format!("mat-{}-{compiler}-edited", row.label));
+        let edited_src =
+            scratch.write(&format!("mat-{}-{compiler}-edited.cpp", row.label), &edited);
+        let edited_build = Command::new(compiler)
+            .args(["-std=c++20", "-o"])
+            .arg(&edited_out)
+            .arg(&edited_src)
+            .output()
+            .expect("run clang edited");
+        match row.expect {
+            MatrixExpect::Certify
+            | MatrixExpect::CertifyMacroPrefix
+            | MatrixExpect::CertifyMacroReturnToken
+            | MatrixExpect::CertifyMacroBodyStart => {
+                assert!(
+                    edited_build.status.success(),
+                    "{compiler} edited compile/link failed for certify row {}: {}",
+                    row.label,
+                    String::from_utf8_lossy(&edited_build.stderr),
+                );
+                let run_edited = Command::new(&edited_out).status().expect("run edited");
+                assert!(
+                    run_edited.success(),
+                    "{compiler} edited run failed for certify row {}",
+                    row.label
+                );
+            }
+            MatrixExpect::Refuse => {
+                let broke = !edited_build.status.success()
+                    || !Command::new(&edited_out).status().expect("run edited").success();
+                assert!(
+                    broke,
+                    "{compiler} edited unexpectedly compiled, linked, and passed for refuse row {}",
+                    row.label
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn namespace_declarator_own_signature_coverage_matrix() {
+    let scratch = Scratch::new();
+
+    for row in OWN_SIG_COVERAGE_MATRIX {
+        let file = scratch.write(&format!("mat-{}.cpp", row.label), row.src);
+        for compat in [19, 22] {
+            parse_at_compat(&file, row.src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let tu = NsRef::Real(ast.tu);
+                let outer_ns = NsRef::Real(ns(ast, &["P"]));
+                let inner_ns = NsRef::Real(ns(ast, &["P", "N"]));
+                let add_dest = match row.dest {
+                    MatrixDest::P => outer_ns,
+                    MatrixDest::N => inner_ns,
+                };
+                let plan_ns = ns(ast, &["P", "plan"]);
+                let added_decl = ast
+                    .members(plan_ns)
+                    .find(|&d| match row.kind {
+                        MatrixPasteKind::Alias => {
+                            matches!(
+                                ast.decls.get(d).kind(),
+                                DeclKind::TypeAlias | DeclKind::Typedef
+                            )
+                        }
+                        MatrixPasteKind::Var => ast.decls.get(d).kind() == DeclKind::Var,
+                        MatrixPasteKind::Fn => ast.decls.get(d).kind() == DeclKind::Function,
+                        MatrixPasteKind::Directive => {
+                            ast.decls.get(d).kind() == DeclKind::UsingDirective
+                        }
+                        MatrixPasteKind::NsAlias => {
+                            ast.decls.get(d).kind() == DeclKind::NamespaceAlias
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("{}: missing {:?} in P::plan", row.label, row.kind));
+                let q = row.src.find("/*Q*/").unwrap();
+                let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+                let cf =
+                    NsCounterfactual { add: &[(add_dest, added_decl)], ..NsCounterfactual::NONE };
+                let places = [(added_decl, q_loc)];
+                let session = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &places,
+                )
+                .unwrap_or_else(|e| panic!("{}: session error {e:?}", row.label));
+
+                let f_id = ast
+                    .written_refs
+                    .iter()
+                    .find(|&(_, r)| {
+                        r.role == RefRole::Redecl
+                            && r.entity.is_some_and(|e| {
+                                ast.decls
+                                    .get(e)
+                                    .name()
+                                    .as_ident()
+                                    .is_some_and(|s| ast.symbols().as_str(s) == "f")
+                            })
+                    })
+                    .map_or_else(
+                        || panic!("{}: missing P::N::f declarator row", row.label),
+                        |(id, _)| id,
+                    );
+
+                let keep = respell_admissible(&session, f_id, 0, tu, false);
+                let plain_unrooted = respell_admissible(&session, f_id, 2, inner_ns, false);
+                let plain_rooted = respell_admissible(&session, f_id, 2, inner_ns, true);
+                let unrooted =
+                    respell_namespace_declarator_admissible(&session, f_id, 2, inner_ns, Unrooted);
+                let paren = respell_namespace_declarator_admissible(
+                    &session,
+                    f_id,
+                    2,
+                    inner_ns,
+                    ParenthesizedRooted,
+                );
+                let trailing = respell_namespace_declarator_admissible(
+                    &session,
+                    f_id,
+                    2,
+                    inner_ns,
+                    TrailingReturn,
+                );
+
+                match row.expect {
+                    MatrixExpect::Certify => {
+                        assert!(keep.is_ok(), "{}: compat {compat} keep: {keep:?}", row.label);
+                        assert!(
+                            plain_unrooted.is_ok(),
+                            "{}: compat {compat} plain_unrooted: {plain_unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            plain_rooted.is_ok(),
+                            "{}: compat {compat} plain_rooted: {plain_rooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            unrooted.is_ok(),
+                            "{}: compat {compat} unrooted: {unrooted:?}",
+                            row.label
+                        );
+                        assert!(paren.is_ok(), "{}: compat {compat} paren: {paren:?}", row.label);
+                        assert!(
+                            trailing.is_ok(),
+                            "{}: compat {compat} trailing: {trailing:?}",
+                            row.label
+                        );
+                    }
+                    MatrixExpect::CertifyMacroPrefix => {
+                        assert!(keep.is_ok(), "{}: compat {compat} keep: {keep:?}", row.label);
+                        assert!(
+                            plain_unrooted.is_ok(),
+                            "{}: compat {compat} plain_unrooted: {plain_unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            plain_rooted.is_ok(),
+                            "{}: compat {compat} plain_rooted: {plain_rooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            unrooted.is_ok(),
+                            "{}: compat {compat} unrooted: {unrooted:?}",
+                            row.label
+                        );
+                        assert!(paren.is_ok(), "{}: compat {compat} paren: {paren:?}", row.label);
+                        assert_ne!(
+                            trailing.err(),
+                            Some(RequalReason::SignatureUnstable),
+                            "{}: compat {compat} trailing must not refuse with SignatureUnstable",
+                            row.label,
+                        );
+                    }
+                    MatrixExpect::CertifyMacroReturnToken => {
+                        assert!(keep.is_ok(), "{}: compat {compat} keep: {keep:?}", row.label);
+                        assert!(
+                            plain_unrooted.is_ok(),
+                            "{}: compat {compat} plain_unrooted: {plain_unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            unrooted.is_ok(),
+                            "{}: compat {compat} unrooted: {unrooted:?}",
+                            row.label
+                        );
+                        assert_eq!(
+                            plain_rooted.err(),
+                            Some(RequalReason::QualifierGlues),
+                            "{}: compat {compat} plain_rooted expected QualifierGlues",
+                            row.label,
+                        );
+                        assert!(
+                            matches!(paren, Err(RequalReason::QualifierIsMacro(_))),
+                            "{}: compat {compat} paren expected QualifierIsMacro, got {paren:?}",
+                            row.label,
+                        );
+                        assert_ne!(
+                            trailing.err(),
+                            Some(RequalReason::SignatureUnstable),
+                            "{}: compat {compat} trailing must not refuse with SignatureUnstable",
+                            row.label,
+                        );
+                    }
+                    MatrixExpect::CertifyMacroBodyStart => {
+                        assert!(keep.is_ok(), "{}: compat {compat} keep: {keep:?}", row.label);
+                        assert!(
+                            plain_unrooted.is_ok(),
+                            "{}: compat {compat} plain_unrooted: {plain_unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            plain_rooted.is_ok(),
+                            "{}: compat {compat} plain_rooted: {plain_rooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            unrooted.is_ok(),
+                            "{}: compat {compat} unrooted: {unrooted:?}",
+                            row.label
+                        );
+                        assert_ne!(
+                            paren.err(),
+                            Some(RequalReason::SignatureUnstable),
+                            "{}: compat {compat} paren must not refuse with SignatureUnstable",
+                            row.label,
+                        );
+                        assert_ne!(
+                            trailing.err(),
+                            Some(RequalReason::SignatureUnstable),
+                            "{}: compat {compat} trailing must not refuse with SignatureUnstable",
+                            row.label,
+                        );
+                    }
+                    MatrixExpect::Refuse => {
+                        assert!(
+                            keep.is_err(),
+                            "{}: compat {compat} keep unexpectedly certified: {keep:?}",
+                            row.label
+                        );
+                        assert!(
+                            plain_unrooted.is_err(),
+                            "{}: compat {compat} plain_unrooted unexpectedly certified: {plain_unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            plain_rooted.is_err(),
+                            "{}: compat {compat} plain_rooted unexpectedly certified: {plain_rooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            unrooted.is_err(),
+                            "{}: compat {compat} unrooted unexpectedly certified: {unrooted:?}",
+                            row.label
+                        );
+                        assert!(
+                            paren.is_err(),
+                            "{}: compat {compat} paren unexpectedly certified: {paren:?}",
+                            row.label
+                        );
+                        assert!(
+                            trailing.is_err(),
+                            "{}: compat {compat} trailing unexpectedly certified: {trailing:?}",
+                            row.label
+                        );
+                        if !matches!(
+                            row.label,
+                            "f7_macro_declarator_refuse"
+                                | "f9_macro_ret_rebind_refuse"
+                                | "f9_macro_body_rebind_refuse"
+                                | "f9_dflt_arg_rebind_refuse"
+                                | "f14_sig_id_t_rebind_refuse"
+                        ) {
+                            assert_eq!(
+                                keep,
+                                Err(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} keep expected SignatureUnstable",
+                                row.label
+                            );
+                            assert_eq!(
+                                plain_unrooted,
+                                Err(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} plain_unrooted expected SignatureUnstable",
+                                row.label
+                            );
+                            assert_eq!(
+                                unrooted.err(),
+                                Some(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} unrooted expected SignatureUnstable",
+                                row.label
+                            );
+                            assert_eq!(
+                                paren.err(),
+                                Some(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} paren expected SignatureUnstable",
+                                row.label
+                            );
+                        } else if row.label != "f7_macro_declarator_refuse" {
+                            assert_eq!(
+                                keep,
+                                Err(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} keep expected SignatureUnstable",
+                                row.label
+                            );
+                            assert_eq!(
+                                unrooted.err(),
+                                Some(RequalReason::SignatureUnstable),
+                                "{}: compat {compat} unrooted expected SignatureUnstable",
+                                row.label
+                            );
+                        }
+                    }
+                }
+            });
+        }
+        verify_matrix_row_under_clang(&scratch, row);
+    }
+}

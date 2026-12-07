@@ -2798,11 +2798,57 @@ instantiation-time ADL or expression/member lookup, and a kept
 namespace-scope variable referenced after the edit front (such as a
 `constexpr` constant) is verified (with memoization across DAG references)
 through its written type, initializer expression, and indexed written
-references (other non-type entities declared at or after the edit front
-fail closed). Whenever a checked declarator or post-front variable extent
-starts or ends in a macro location or does not bound a strictly non-empty
-file-location span, written-reference collection fails closed with
-`SignatureUnstable`.
+references (other non-type entities declared at or after the edit front,
+including variable templates and their specializations, fail closed).
+Written-reference collection for both `View::stable` and the driver
+own-signature check (`check_sig_written_refs`,
+`check_sig_var_stable_inner`) uses one shared superset primitive,
+`WrittenRefCoverage::rows_covering(d)`: under the two premises that
+(1) the tokens of a single declaration are contiguous in the
+preprocessed token stream and (2) outermost expansion points
+`x(loc) = expansion_loc(loc)` are non-decreasing in translation-unit
+order along that stream, every written reference of declaration `d`
+satisfies `x(full.lo) <= x(row.lo) <= x(full.hi)` (inclusive at both
+endpoints, TU order). `rows_covering(d)` takes the union of all rows in
+the inclusive interval `[x(full.lo), x(full.hi)]` with all rows whose
+holder chain (`WrittenRefs::holders`, `prototype_param_owner`,
+`closure_owner`, and lexical parents — so declarator groups share
+decl-specifier rows) reaches `d` (or its template/pattern twin),
+refusing if `x(full.lo) > x(full.hi)` or either expansion endpoint is
+not a known file location, or if any row dropped from the expansion
+index for lacking a known file location cannot be proved outside `d` by
+its holder chain. Exclusion requires proof: a row is skipped as a
+function body only when `x(body.lo) < x(row.lo) < x(body.hi)` strictly
+in TU order, as a parameter default argument only when strictly before
+`x(own.hi)` and strictly after `x(begin)` (or at `x(begin)` when
+`begin` is a literal file token of the default-argument expression), or
+as another declaration only when every holder is proved to belong to a
+disjoint non-inline-tag declaration; rows on macro boundaries are
+checked rather than skipped, and macro endpoints alone do not refuse.
+For macro-located rows (which lack an editable file position),
+`View::stable` evaluates its existing `View::row_rule` directly at the
+row's expansion point (refusing kept or qualified rows when the row's
+name is in `ΔNames` or `ΔNames` is unknown, and checking chain/tag
+rules for moved rows), while the driver own-signature check evaluates
+file-located rows by exact-site spelling verification and macro-located
+rows at their expansion point via `ΔNames` (refusing when any
+component's name is in `ΔNames`, `ΔNames` is unknown, tag lookup is
+unstable, or a post-front namespace alias appears in the qualifier
+chain). Both `View::stable` and the driver own-signature walk enforce a
+coverage tripwire: every non-local name-bearing leaf walked in the
+written signature (`Typedef`, `Record`, `Enum`, template names,
+`DeclRefExpr`, `ConceptSpecializationExpr`, and NNS namespace/alias
+components) must be discharged by at least one checked row (or an
+explicitly approved declaring friend tag under `Friends::Detached`),
+else refusal (`-A:coverage` / `SignatureUnstable`). Finally, in value
+and expression contexts (`check_sig_expr`, including `sizeof`,
+`alignof`, casts, `noexcept(expr)`, array bounds, requires-clauses, and
+post-front variable types and initializers), every expression node's
+type and every type operand is desugared to its canonical type and
+every class or enumeration in it must have its definition before the
+edit front and untouched by the counterfactual (`SignatureUnstable`
+otherwise); identity-only parameter and return-type positions (`W`,
+`W*`, `Box<W>`) retain the identity rule.
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept

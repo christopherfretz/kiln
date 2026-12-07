@@ -122,7 +122,7 @@ impl ExactSite {
 }
 
 pub(super) struct ExactPositions<'a> {
-    sm: &'a SourceManager,
+    pub(super) sm: &'a SourceManager,
     added: HashMap<DeclId, usize>,
     placements: HashMap<DeclId, Loc>,
     openings: RefCell<HashMap<NsRef, Option<Loc>>>,
@@ -132,6 +132,19 @@ pub(super) struct ExactPositions<'a> {
 impl ExactPositions<'_> {
     pub(super) fn placement(&self, d: DeclId) -> Option<Loc> {
         self.placements.get(&d).copied()
+    }
+}
+
+#[cfg(test)]
+impl<'a> ExactPositions<'a> {
+    pub(super) fn new_for_test(sm: &'a SourceManager) -> Self {
+        Self {
+            sm,
+            added: HashMap::new(),
+            placements: HashMap::new(),
+            openings: RefCell::new(HashMap::new()),
+            front: OnceCell::new(),
+        }
     }
 }
 
@@ -445,6 +458,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ok = self.view.place_of(decl).is_some_and(|place| self.view.stable(decl, place));
         let failed = self.view.fail.replace(saved).is_some();
         ok && !failed
+    }
+
+    /// True when `name` is in the view's `ΔNames`, or `ΔNames` is unknown
+    /// (e.g. a using-directive, namespace alias, new namespace, or re-homed
+    /// namespace edit).
+    pub fn name_in_delta(&self, name: DeclName) -> bool {
+        self.view.delta_names().is_none_or(|delta| delta.contains(&name))
+    }
+
+    /// True when tag lookup for `name` is stable under the view, without
+    /// leaving a refusal pending on the lookup view.
+    pub fn tag_name_stable(&self, name: DeclName) -> bool {
+        let saved = self.view.fail.take();
+        let ok = self.view.tag_name_stable(name).is_ok();
+        let failed = self.view.fail.replace(saved).is_some();
+        ok && !failed
+    }
+
+    /// True when declaration `decl` (or the namespace-member anchor around it)
+    /// is moved by the view.
+    pub fn is_decl_moved(&self, decl: DeclId) -> bool {
+        self.view.is_moved(decl)
     }
 
     /// Spells the named namespaces from the translation unit down to

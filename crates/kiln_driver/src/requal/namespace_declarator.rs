@@ -1,11 +1,12 @@
 //! Forms for a qualified namespace function or variable declarator.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
 use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::decl_extents::DeclExtent;
-use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{
     ArgListId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId,
@@ -13,11 +14,14 @@ use kiln_ast::ids::{
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeFlags, TypeOfOperand, TypeView};
+use kiln_ast::written_ref_coverage::{
+    LocSource, in_strict_body, in_strict_default_arg, tripwire_canon,
+};
 use kiln_ast::written_refs::{
-    QualLink, REF_BUILTIN, REF_DEPENDENT, RefLookup, RefRole, WrittenRef, WrittenRefId,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_source::{Loc, SourceManager};
 
 use super::in_place::namespace_parent;
 use super::member::{check_return_type, declarator_edit};
@@ -150,13 +154,21 @@ pub(super) struct SigMemo {
     class_defaults: HashSet<(DeclId, Option<usize>)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: drops a single `WrittenRefId` from `rows_covering` in
+    /// `check_sig_written_refs` / `check_sig_var_stable_inner` to pin the
+    /// coverage tripwire.
+    static TEST_DROP_SIG_ROW: Cell<Option<WrittenRefId>> = const { Cell::new(None) };
+}
+
 /// Per-query cycle guard and verified-type set for one signature check.
 #[derive(Default)]
 struct SigActive {
     vars: HashSet<DeclId>,
     aliases: HashSet<DeclId>,
     class_defaults: HashSet<(DeclId, Option<usize>)>,
-    verified_types: HashSet<(DeclId, Option<DeclId>, TypeId)>,
+    verified_types: HashSet<(DeclId, Option<DeclId>, TypeId, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -166,6 +178,34 @@ struct SigCtx<'s, 'a, 'b> {
     active: &'s RefCell<SigActive>,
     declared: DeclId,
     template: Option<DeclId>,
+    /// Name-bearing leaf entities walked for the current declaration's written
+    /// signature (`None` when walking materialized/defaulted template arguments
+    /// or pre-front pattern definitions that have no written rows in `declared`).
+    leaves: Option<&'s RefCell<HashSet<DeclId>>>,
+}
+
+fn record_leaf(ctx: SigCtx<'_, '_, '_>, decl: DeclId) {
+    let Some(leaves) = ctx.leaves else { return };
+    let ast = ctx.session.ast;
+    if local_to(ast, decl, ctx.declared, ctx.template) {
+        return;
+    }
+    leaves.borrow_mut().insert(tripwire_canon(ast, decl));
+}
+
+fn record_checked_row(ast: &Ast, row_id: WrittenRefId, checked: &mut HashSet<DeclId>) {
+    let refs = &ast.written_refs;
+    let mut cur = row_id;
+    for _ in 0..SIG_DEPTH_LIMIT {
+        let r = refs.get(cur);
+        if let Some(e) = r.entity {
+            checked.insert(tripwire_canon(ast, e));
+        }
+        match r.qualifier.link() {
+            QualLink::Entry(q) if q.index() < cur.index() => cur = q,
+            _ => break,
+        }
+    }
 }
 
 /// Verifies that a kept namespace-scope function or function-template
@@ -220,7 +260,9 @@ pub(super) fn check_declarator_own_signature<'a, 'b>(
     }
 
     let active = RefCell::new(SigActive::default());
-    let ctx = SigCtx { session, lookup, active: &active, declared, template };
+    let leaves = RefCell::new(HashSet::new());
+    let ctx =
+        SigCtx { session, lookup, active: &active, declared, template, leaves: Some(&leaves) };
     let fn_ty = ast
         .decls
         .written_decl_type(declared)
@@ -237,33 +279,35 @@ pub(super) fn check_declarator_own_signature<'a, 'b>(
         check_sig_expr(ctx, req, 0)?;
     }
 
-    check_sig_written_refs(ctx, id, *extent)
+    check_sig_written_refs(ctx, id, *extent, &leaves)
 }
 
 fn check_sig_written_refs(
     ctx: SigCtx<'_, '_, '_>,
     declarator_id: WrittenRefId,
     extent: DeclExtent,
+    leaves: &RefCell<HashSet<DeclId>>,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = ctx.session.ast;
     let sm = ctx.session.sm;
+    let loc_src = LocSource::Sm(sm);
     let refs = &ast.written_refs;
-    let tu = NsRef::Real(ast.tu);
 
-    if (extent.own.is_valid() && (!extent.own.lo.is_file() || !extent.own.hi.is_file()))
-        || (extent.body.is_valid() && (!extent.body.lo.is_file() || !extent.body.hi.is_file()))
-        || (extent.specs_end.is_valid() && !extent.specs_end.is_file())
-    {
-        return Err(R::SignatureUnstable);
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut rows =
+        ctx.session.rows_covering(ctx.declared, extent.full).ok_or(R::SignatureUnstable)?;
+    #[cfg(test)]
+    if let Some(drop_id) = TEST_DROP_SIG_ROW.with(Cell::get) {
+        rows.retain(|&(_, id)| id != drop_id);
     }
-    let Some(refs_in_span) = ctx.session.written_refs_in(extent.full) else {
-        return Err(R::SignatureUnstable);
-    };
 
-    for &(at, row_id) in refs_in_span {
+    let mut checked_entities: HashSet<DeclId> = HashSet::new();
+    for (at, row_id) in rows {
         let wref = refs.get(row_id);
-        if !in_signature_span(sm, extent, at) || in_default_arg(ast, sm, wref, at) {
+        if in_strict_body(loc_src, extent.body, at)
+            || wref.enclosing.is_some_and(|enc| in_strict_default_arg(ast, loc_src, enc, at))
+        {
             continue;
         }
         if row_id == declarator_id || ctx.session.written_terminal(row_id) == declarator_id {
@@ -293,8 +337,59 @@ fn check_sig_written_refs(
         }
         if wref.how == RefLookup::Member || is_class_qualified(ast, wref) {
             check_sig_member_ref(ctx, row_id, wref, entity, 0)?;
+            record_checked_row(ast, row_id, &mut checked_entities);
             continue;
         }
+        check_sig_row_binding(ctx, row_id, wref, 0)?;
+        check_sig_entity_stable(ctx, entity, 0)?;
+        record_checked_row(ast, row_id, &mut checked_entities);
+    }
+    for &leaf in leaves.borrow().iter() {
+        if !checked_entities.contains(&leaf) {
+            return Err(R::SignatureUnstable);
+        }
+    }
+    Ok(())
+}
+
+/// True when `row_id` or any component in its qualifier chain lacks file
+/// locations (i.e., is macro-located and has no editable file spelling).
+fn row_chain_has_macro_loc(ast: &Ast, row_id: WrittenRefId) -> bool {
+    let refs = &ast.written_refs;
+    let mut cur = row_id;
+    for _ in 0..SIG_DEPTH_LIMIT {
+        let r = refs.get(cur);
+        if !r.range.lo.is_file() || !r.range.hi.is_file() {
+            return true;
+        }
+        match r.qualifier.link() {
+            QualLink::None => return false,
+            QualLink::Global => {
+                return refs.global_colon(cur).is_none_or(|c| !c.is_file());
+            }
+            QualLink::Entry(q) if q.index() < cur.index() => cur = q,
+            QualLink::Specifier | QualLink::Entry(_) => return true,
+        }
+    }
+    true
+}
+
+/// Checks that a signature written-reference row keeps its binding under the
+/// counterfactual. File-located rows use exact-site spelling verification;
+/// macro-located rows (which have no editable file position) are evaluated at
+/// their expansion point and refuse only when any component's name is in
+/// `ΔNames` (or `ΔNames` is unknown), tag lookup is unstable, or a post-front
+/// namespace alias appears in the qualifier chain.
+fn check_sig_row_binding(
+    ctx: SigCtx<'_, '_, '_>,
+    row_id: WrittenRefId,
+    wref: &WrittenRef,
+    _depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = ctx.session.ast;
+    if !row_chain_has_macro_loc(ast, row_id) {
+        let tu = NsRef::Real(ast.tu);
         check_namespace_spelling_impl(
             ctx.session,
             row_id,
@@ -304,9 +399,43 @@ fn check_sig_written_refs(
             NamespaceSpelling::Ordinary { declarative: true },
         )
         .map_err(|_| R::SignatureUnstable)?;
-        check_sig_entity_stable(ctx, entity, 0)?;
+        return Ok(());
     }
-    Ok(())
+    // Macro-located row: evaluate at the row's expansion point via `ΔNames`.
+    let refs = &ast.written_refs;
+    if matches!(wref.how, RefLookup::None | RefLookup::Adl | RefLookup::Both | RefLookup::Member) {
+        return Err(R::SignatureUnstable);
+    }
+    let mut cur = row_id;
+    for _ in 0..SIG_DEPTH_LIMIT {
+        let r = refs.get(cur);
+        if r.flags & (REF_UNRESOLVED | REF_INEXACT | REF_DEPENDENT | REF_MEMBER) != 0
+            || r.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        {
+            return Err(R::SignatureUnstable);
+        }
+        let exp = ctx.session.sm.expansion_loc(r.range.lo);
+        if !exp.is_file() || ctx.session.sm.entry_bounds(exp).is_none() {
+            return Err(R::SignatureUnstable);
+        }
+        let entity = r.entity.ok_or(R::SignatureUnstable)?;
+        let name = ast.decls.get(r.found.unwrap_or(entity)).name();
+        if ctx.lookup.name_in_delta(name) || !ctx.lookup.tag_name_stable(name) {
+            return Err(R::SignatureUnstable);
+        }
+        let target = ast.strip_shadow(entity);
+        if ast.decls.get(target).kind() == DeclKind::NamespaceAlias
+            && !all_redecls_before_edit_front(ast, ctx.lookup, target)
+        {
+            return Err(R::SignatureUnstable);
+        }
+        match r.qualifier.link() {
+            QualLink::None | QualLink::Global => return Ok(()),
+            QualLink::Entry(q) if q.index() < cur.index() => cur = q,
+            QualLink::Specifier | QualLink::Entry(_) => return Err(R::SignatureUnstable),
+        }
+    }
+    Err(R::SignatureUnstable)
 }
 
 fn is_class_qualified(ast: &Ast, wref: &WrittenRef) -> bool {
@@ -333,7 +462,6 @@ fn check_sig_member_ref(
     }
     let ast = ctx.session.ast;
     let refs = &ast.written_refs;
-    let tu = NsRef::Real(ast.tu);
 
     let mut cur = row_id;
     let mut steps = 0u32;
@@ -358,15 +486,7 @@ fn check_sig_member_ref(
     if local_to(ast, lead_entity, ctx.declared, ctx.template) {
         return Ok(());
     }
-    check_namespace_spelling_impl(
-        ctx.session,
-        cur,
-        0,
-        tu,
-        false,
-        NamespaceSpelling::Ordinary { declarative: true },
-    )
-    .map_err(|_| R::SignatureUnstable)?;
+    check_sig_row_binding(ctx, cur, lead, depth + 1)?;
     check_sig_entity_stable(ctx, lead_entity, depth + 1)?;
 
     let owner = ast.decls.get(entity).ctx().ok_or(R::SignatureUnstable)?;
@@ -417,6 +537,9 @@ fn check_sig_entity_stable(
             lookup.decl_stable(target).then_some(()).ok_or(R::SignatureUnstable)
         }
         DeclKind::Var => check_sig_var_stable(ctx, target, depth),
+        DeclKind::VarTemplate
+        | DeclKind::VarTemplateSpecialization
+        | DeclKind::VarTemplatePartialSpecialization => Err(R::SignatureUnstable),
         _ => all_redecls_before_edit_front(ast, lookup, target)
             .then_some(())
             .ok_or(R::SignatureUnstable),
@@ -505,7 +628,6 @@ fn check_sig_var_stable_inner(
     use RequalReason as R;
     let ast = ctx.session.ast;
     let refs = &ast.written_refs;
-    let tu = NsRef::Real(ast.tu);
 
     if cf_touches_decl(ast, ctx.session.cf, target) {
         return Err(R::SignatureUnstable);
@@ -528,20 +650,26 @@ fn check_sig_var_stable_inner(
         if !ext.full.is_valid() || ext.qual.is_valid() {
             return Err(R::SignatureUnstable);
         }
-        let var_ctx = SigCtx { declared: r, template: None, ..ctx };
+        let var_leaves = RefCell::new(HashSet::new());
+        let var_ctx = SigCtx { declared: r, template: None, leaves: Some(&var_leaves), ..ctx };
         let ty = ast
             .decls
             .written_decl_type(r)
             .or_else(|| ast.decls.get(r).ty())
             .ok_or(R::SignatureUnstable)?;
         check_sig_type(var_ctx, ty, depth + 1)?;
+        check_sig_type_content(var_ctx, ty, depth + 1)?;
         if let Some(init) = ast.decls.var(r).and_then(|v| v.init) {
             check_sig_expr(var_ctx, init, depth + 1)?;
         }
-        let Some(refs_in_span) = ctx.session.written_refs_in(ext.full) else {
-            return Err(R::SignatureUnstable);
-        };
-        for &(_, row_id) in refs_in_span {
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut rows = ctx.session.rows_covering(r, ext.full).ok_or(R::SignatureUnstable)?;
+        #[cfg(test)]
+        if let Some(drop_id) = TEST_DROP_SIG_ROW.with(Cell::get) {
+            rows.retain(|&(_, id)| id != drop_id);
+        }
+        let mut checked_entities: HashSet<DeclId> = HashSet::new();
+        for (_, row_id) in rows {
             let wref = refs.get(row_id);
             if wref.role == RefRole::Redecl && refs.declared(row_id) == Some(r) {
                 continue;
@@ -564,18 +692,17 @@ fn check_sig_var_stable_inner(
             }
             if wref.how == RefLookup::Member || is_class_qualified(ast, wref) {
                 check_sig_member_ref(var_ctx, row_id, wref, entity, depth + 1)?;
+                record_checked_row(ast, row_id, &mut checked_entities);
                 continue;
             }
-            check_namespace_spelling_impl(
-                ctx.session,
-                row_id,
-                0,
-                tu,
-                false,
-                NamespaceSpelling::Ordinary { declarative: true },
-            )
-            .map_err(|_| R::SignatureUnstable)?;
+            check_sig_row_binding(var_ctx, row_id, wref, depth + 1)?;
             check_sig_entity_stable(var_ctx, entity, depth + 1)?;
+            record_checked_row(ast, row_id, &mut checked_entities);
+        }
+        for &leaf in var_leaves.borrow().iter() {
+            if !checked_entities.contains(&leaf) {
+                return Err(R::SignatureUnstable);
+            }
         }
     }
     Ok(())
@@ -986,50 +1113,6 @@ fn check_identity_only_type_pattern(
     }
 }
 
-fn in_signature_span(sm: &SourceManager, extent: DeclExtent, at: Loc) -> bool {
-    if !contains(sm, extent.full, at) {
-        return false;
-    }
-    if extent.specs_end.is_valid()
-        && !is_before_in_tu(sm, at, extent.specs_end)
-        && !contains(sm, extent.own, at)
-    {
-        return false;
-    }
-    if extent.body.is_valid() && contains(sm, extent.body, at) {
-        return false;
-    }
-    true
-}
-
-fn in_default_arg(ast: &Ast, sm: &SourceManager, wref: &WrittenRef, at: Loc) -> bool {
-    let mut cur = wref.enclosing;
-    for _ in 0..SIG_DEPTH_LIMIT {
-        let Some(enc) = cur else { return false };
-        let kind = ast.decls.get(enc).kind();
-        if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
-            return false;
-        }
-        if kind == DeclKind::ParmVar
-            && let Some(arg) = ast.decls.param(enc).and_then(|p| p.default_arg)
-            && let Some(ext) = ast.decl_extent(enc)
-            && ext.own.is_valid()
-        {
-            let raw_begin = ast.begin_loc(arg);
-            let raw_end = ext.own.hi;
-            if raw_begin.is_file()
-                && raw_end.is_file()
-                && !is_before_in_tu(sm, at, raw_begin)
-                && is_before_in_tu(sm, at, raw_end)
-            {
-                return true;
-            }
-        }
-        cur = ast.decls.lexical_ctx(enc);
-    }
-    false
-}
-
 fn local_to(ast: &Ast, entity: DeclId, declared: DeclId, template: Option<DeclId>) -> bool {
     let kind = ast.decls.get(entity).kind();
     if matches!(
@@ -1157,7 +1240,7 @@ fn check_sig_type(ctx: SigCtx<'_, '_, '_>, qt: QualType, depth: u32) -> Result<(
     if depth >= SIG_DEPTH_LIMIT {
         return Err(R::SignatureUnstable);
     }
-    let key = (ctx.declared, ctx.template, qt.ty());
+    let key = (ctx.declared, ctx.template, qt.ty(), ctx.leaves.is_some());
     if ctx.active.borrow().verified_types.contains(&key) {
         return Ok(());
     }
@@ -1177,11 +1260,15 @@ fn check_sig_type_inner(
     let ast = ctx.session.ast;
     let next = depth + 1;
     match ast.types.view(qt.ty()) {
-        TypeView::Builtin(_)
-        | TypeView::TemplateTypeParm(_)
-        | TypeView::Typedef { .. }
-        | TypeView::Record(_)
-        | TypeView::Enum(_) => Ok(()),
+        TypeView::Builtin(_) | TypeView::TemplateTypeParm(_) => Ok(()),
+        TypeView::Typedef { decl, .. } => {
+            record_leaf(ctx, decl);
+            Ok(())
+        }
+        TypeView::Record(d) | TypeView::Enum(d) => {
+            record_leaf(ctx, d);
+            Ok(())
+        }
         TypeView::Pointer(p)
         | TypeView::LValueRef(p)
         | TypeView::RValueRef(p)
@@ -1258,6 +1345,7 @@ fn check_sig_template_spec(
     let resolved = unwrap_template_name(ast, name, &mut |nns| check_sig_nns(ctx, nns, depth))?;
     match resolved {
         TemplateName::Template(tmpl) => {
+            record_leaf(ctx, tmpl);
             let tmpl = ast.strip_shadow(tmpl);
             match ast.decls.get(tmpl).kind() {
                 DeclKind::TypeAliasTemplate => {
@@ -1303,7 +1391,11 @@ fn check_sig_template_spec(
         && let TypeView::Record(spec_decl) = ast.types.view(u.ty())
         && let Some((_, spec)) = ast.spec_info(spec_decl)
     {
-        check_sig_args(ctx, spec.args, depth)?;
+        // Materialized specialization arguments may contain synthesized default
+        // arguments (e.g. `std::allocator<int>`) that have no written rows in
+        // `ctx.declared`; verify their shape without requiring written rows.
+        let mat_ctx = SigCtx { leaves: None, ..ctx };
+        check_sig_args(mat_ctx, spec.args, depth)?;
     }
     Ok(())
 }
@@ -1318,6 +1410,7 @@ fn check_sig_template_arg_name(
     let resolved = unwrap_template_name(ast, name, &mut |nns| check_sig_nns(ctx, nns, depth))?;
     match resolved {
         TemplateName::Template(tmpl) => {
+            record_leaf(ctx, tmpl);
             let tmpl = ast.strip_shadow(tmpl);
             match ast.decls.get(tmpl).kind() {
                 DeclKind::ClassTemplate => {
@@ -1349,7 +1442,12 @@ fn check_sig_nns(ctx: SigCtx<'_, '_, '_>, nns: NnsId, depth: u32) -> Result<(), 
     }
     match ctx.session.ast.types.nns_view(nns) {
         Nns::Global => Ok(()),
-        Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+        Nns::Namespace { ns, prefix } => {
+            record_leaf(ctx, ns);
+            prefix.map_or(Ok(()), |p| check_sig_nns(ctx, p, depth + 1))
+        }
+        Nns::NamespaceAlias { alias, prefix, .. } => {
+            record_leaf(ctx, alias);
             prefix.map_or(Ok(()), |p| check_sig_nns(ctx, p, depth + 1))
         }
         Nns::Type { prefix, ty, .. } => {
@@ -1416,6 +1514,86 @@ fn check_sig_args(
     Ok(())
 }
 
+/// Content rule (F10): in value/expression contexts (`sizeof`, `alignof`,
+/// casts, expression node types, and post-front variable types/initializers),
+/// desugar `qt` to its canonical type and require every class or enumeration in
+/// it to have its definition before the edit front and untouched by the
+/// counterfactual.
+fn check_sig_type_content(
+    ctx: SigCtx<'_, '_, '_>,
+    qt: QualType,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if depth >= SIG_DEPTH_LIMIT {
+        return Err(R::SignatureUnstable);
+    }
+    let ast = ctx.session.ast;
+    let canon = ast.types.canonical(qt);
+    let next = depth + 1;
+    match ast.types.view(canon.ty()) {
+        TypeView::Builtin(_) => Ok(()),
+        TypeView::TemplateTypeParm(p) => {
+            local_to(ast, p, ctx.declared, ctx.template).then_some(()).ok_or(R::SignatureUnstable)
+        }
+        TypeView::Record(d) | TypeView::Enum(d) => check_sig_tag_content(ctx, d),
+        TypeView::Pointer(p)
+        | TypeView::LValueRef(p)
+        | TypeView::RValueRef(p)
+        | TypeView::IncompleteArray(p)
+        | TypeView::Complex(p)
+        | TypeView::Atomic(p)
+        | TypeView::PackExpansion { pattern: p, .. } => check_sig_type_content(ctx, p, next),
+        TypeView::ConstantArray(a) => check_sig_type_content(ctx, a.elem, next),
+        TypeView::QualifiedArray { base, .. } => {
+            check_sig_type_content(ctx, QualType::new(base, 0), next)
+        }
+        TypeView::MemberPointer { pointee, class } => {
+            check_sig_type_content(ctx, pointee, next)?;
+            check_sig_type_content(ctx, QualType::new(class, 0), next)
+        }
+        TypeView::Function(p) => {
+            check_sig_type_content(ctx, p.ret(), next)?;
+            for &param in ast.types.params(&p) {
+                check_sig_type_content(ctx, param, next)?;
+            }
+            Ok(())
+        }
+        _ => Err(R::SignatureUnstable),
+    }
+}
+
+fn check_sig_tag_content(ctx: SigCtx<'_, '_, '_>, d: DeclId) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = ctx.session.ast;
+    let lookup = ctx.lookup;
+    let d = ast.strip_shadow(d);
+    if is_in_specialization(ast, d)
+        || cf_touches_decl(ast, ctx.session.cf, d)
+        || lookup.is_decl_moved(d)
+    {
+        return Err(R::SignatureUnstable);
+    }
+    let Some(def) = ast.definition(d) else {
+        return Err(R::SignatureUnstable);
+    };
+    if ast.decls.get(def).misc().is_definition() {
+        if !lookup.before_edit_front(def)
+            || cf_touches_decl(ast, ctx.session.cf, def)
+            || lookup.is_decl_moved(def)
+        {
+            return Err(R::SignatureUnstable);
+        }
+        Ok(())
+    } else if ast.decls.get(d).kind() == DeclKind::Enum
+        && all_redecls_before_edit_front(ast, lookup, d)
+    {
+        Ok(())
+    } else {
+        Err(R::SignatureUnstable)
+    }
+}
+
 fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(), RequalReason> {
     use RequalReason as R;
     if depth >= SIG_DEPTH_LIMIT {
@@ -1424,6 +1602,7 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
     let ast = ctx.session.ast;
     let next = depth + 1;
     let node = ast.exprs.get(expr);
+    check_sig_type_content(ctx, node.ty(), next)?;
     match node.kind() {
         ExprKind::IntegerLiteral
         | ExprKind::FloatingLiteral
@@ -1434,6 +1613,8 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
         | ExprKind::GNUNullExpr
         | ExprKind::SubstNonTypeTemplateParmExpr => Ok(()),
         ExprKind::DeclRefExpr => {
+            let target = ast.exprs.decl(expr);
+            record_leaf(ctx, target);
             if let Some(extra) = ast.exprs.decl_ref_extra(expr) {
                 if let Some(q) = extra.qualifier {
                     check_sig_nns(ctx, q, next)?;
@@ -1445,6 +1626,9 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
             Ok(())
         }
         ExprKind::ConceptSpecializationExpr => {
+            if let Some(concept) = DeclId::try_new(node.a()) {
+                record_leaf(ctx, concept);
+            }
             if let Some(args) = ArgListId::try_new(node.b()) {
                 check_sig_args(ctx, args, next)?;
             }
@@ -1452,7 +1636,8 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
         }
         ExprKind::UnaryExprOrTypeTraitExpr if node.has(ExprFlags::ARG_IS_TYPE) => {
             let ty = QualType::from_raw(node.a()).ok_or(R::SignatureUnstable)?;
-            check_sig_type(ctx, ty, next)
+            check_sig_type(ctx, ty, next)?;
+            check_sig_type_content(ctx, ty, next)
         }
         ExprKind::CStyleCastExpr
         | ExprKind::CXXStaticCastExpr
@@ -1486,4 +1671,118 @@ fn check_sig_expr_children(
         check_sig_expr(ctx, child, depth)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
+    use kiln_ast::written_refs::RefRole;
+
+    use super::*;
+    use crate::front_end::{FrontEndOptions, run_front_end};
+    use crate::requal::respell_admissible;
+
+    #[test]
+    fn coverage_tripwire_refuses_when_signature_or_var_row_is_dropped() {
+        let src = concat!(
+            "int g;\n",
+            "using T = int;\n",
+            "constexpr int V = 4;\n",
+            "namespace P {\n",
+            "  namespace plan_ok { using U = long; }\n",
+            "  namespace N {\n",
+            "    void f(int);\n",
+            "    void h(int (&)[4]);\n",
+            "  }\n",
+            "  /*Q*/\n",
+            "  constexpr int K = V;\n",
+            "}\n",
+            "void P::N::f(T x) { g = x; }\n",
+            "void P::N::h(int (&a)[P::K]) { g = a[0]; }\n",
+        );
+        let dir = std::env::temp_dir().join(format!("kiln-requal-tripwire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            ..FrontEndOptions::default()
+        };
+        let rep = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let p_ns = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "P")
+                })
+                .expect("namespace P");
+            let u_alias = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::TypeAlias
+                        && ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|s| ast.symbols().as_str(s) == "U")
+                })
+                .expect("using U");
+            let q = u32::try_from(src.find("/*Q*/").unwrap()).unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), q);
+            let cf =
+                NsCounterfactual { add: &[(NsRef::Real(p_ns), u_alias)], ..NsCounterfactual::NONE };
+            let places = [(u_alias, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+
+            let row_at = |needle: &str, offset_in_needle: usize, role: RefRole| {
+                let off = u32::try_from(src.find(needle).unwrap() + offset_in_needle).unwrap();
+                let loc = fe.sm.loc(fe.main_file.unwrap(), off);
+                ast.written_refs
+                    .iter()
+                    .find(|(_, r)| r.range.lo == loc && r.role == role)
+                    .map_or_else(|| panic!("missing {role:?} row for {needle}"), |(id, _)| id)
+            };
+
+            let f_id = row_at("P::N::f(T", 6, RefRole::Redecl);
+            let t_row = row_at("P::N::f(T", 8, RefRole::Type);
+            let h_id = row_at("P::N::h(int", 6, RefRole::Redecl);
+            let v_row = row_at("K = V;", 4, RefRole::Expr);
+
+            // 1. Direct signature: baseline certifies; dropping `T` row triggers tripwire.
+            assert!(respell_admissible(&session, f_id, 0, tu, false).is_ok());
+            TEST_DROP_SIG_ROW.with(|slot| slot.set(Some(t_row)));
+            let f_res = respell_admissible(&session, f_id, 0, tu, false);
+            TEST_DROP_SIG_ROW.with(|slot| slot.set(None));
+            assert_eq!(f_res, Err(RequalReason::SignatureUnstable));
+
+            // 2. Post-front variable: baseline certifies; dropping `V` row triggers tripwire.
+            assert!(respell_admissible(&session, h_id, 0, tu, false).is_ok());
+            session.sig_memo.borrow_mut().vars.clear();
+            TEST_DROP_SIG_ROW.with(|slot| slot.set(Some(v_row)));
+            let h_res = respell_admissible(&session, h_id, 0, tu, false);
+            TEST_DROP_SIG_ROW.with(|slot| slot.set(None));
+            assert_eq!(h_res, Err(RequalReason::SignatureUnstable));
+        });
+        assert!(rep.is_ok(), "front end failed: {rep:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

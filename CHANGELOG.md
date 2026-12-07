@@ -30,9 +30,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   specializations and safe identity-only defaults (such as
   `std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`);
   post-front `constexpr`/namespace-scope variable dependencies are
-  verified with session-level memoization and indexed written-reference
-  span lookups; and extents starting or ending inside a macro expansion
-  fail closed (`SignatureUnstable`) instead of returning an empty span.
+  verified with session-level memoization and shared expansion-mapped +
+  holder-attributed written-reference coverage (`WrittenRefCoverage::rows_covering`)
+  in both `View::stable` and the driver own-signature checks, with
+  dropped-row index completeness checks, proved strict-interior body and
+  default-argument exclusions (removing macro-endpoint over-refusals on
+  benign macro prefixes, return macros, and macro bodies), `ΔNames`-gated
+  evaluation of macro-located rows at their expansion point, a coverage
+  tripwire requiring every walked name-bearing leaf to be discharged by
+  a checked row, and a canonical-type content rule requiring classes and
+  enumerations in value/expression contexts (`sizeof`, `alignof`, casts,
+  `noexcept(expr)`, array bounds, and post-front variable types and
+  initializers) to have their definition before the edit front and
+  untouched by the counterfactual.
   Out-of-line namespace-scope function and function-template declarators
   now certify (or refuse with a specific named reason such as
   `QualifierUnstable` or `SignatureUnstable`) under counterfactuals
