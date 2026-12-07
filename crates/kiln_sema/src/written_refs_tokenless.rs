@@ -469,7 +469,10 @@ impl Sema<'_, '_> {
             prov_walk = Some((f, p));
             list
         };
-        let Some(facts) = self.adl_lookup_explained(dn, args, loc, &mut fns, true) else {
+        self.suspend_attempt_lookup_count(true);
+        let facts_opt = self.adl_lookup_explained(dn, args, loc, &mut fns, true);
+        self.suspend_attempt_lookup_count(false);
+        let Some(facts) = facts_opt else {
             let how = if adl_only { RefLookup::Adl } else { RefLookup::Unqualified };
             return (how, None, None, None);
         };

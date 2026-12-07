@@ -1,0 +1,14 @@
+14:39-14:40  expr  'f' -> (dependent) in=Al@14:25 def=0+adl
+14:39-14:40  expr  'f' -> n::f@12:5 spec=Al@14:25 how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+14:39-14:40  expr  'f' -> n::f@12:5 key=alias:Al@14:25<n::List> how=adl adl-ns=n@10:11 adl-cls=n::List@11:8 adl-bring=n@10:11<-n::List@11:8 routes=adl-ns(n@10:11->n::f@12:5)
+14:41-14:42  type  'L' -> L@14:16 in=Al@14:25
+16:12-16:13  nns  'n' -> n@10:11 in=L1@16:7 routes=ord(::->n@10:11)
+16:15-16:19  type  'List' -> n::List@11:8 q=16:12 in=L1@16:7 routes=qual(n@10:11->n::List@11:8)
+17:15-17:16  nns  'n' -> n@10:11 in=A1@17:7 routes=ord(::->n@10:11)
+17:18-17:22  type  'List' -> n::List@11:8 q=17:15 in=A1@17:7 routes=qual(n@10:11->n::List@11:8)
+17:12-17:14  template  'Al' -> Al@14:25 in=A1@17:7
+20:8-20:12  type  'List' -> n::List@11:8 in=(anonymous)@20:12
+23:15-23:17  type  'L1' -> L1@16:7 in=A2@23:7
+23:12-23:14  template  'Al' -> Al@14:25 in=A2@23:7
+keys  key=alias:Al@14:25<n::List> rows=1 unaccounted=0
+keys  key=alias:Al@14:25<n::List> root[0]=decltype(f(n::List{}))

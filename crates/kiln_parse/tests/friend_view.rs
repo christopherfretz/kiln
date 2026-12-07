@@ -6386,3 +6386,84 @@ namespace B { }
         "B1: expected friend refusal (-F:candidate / -F:templated), got {err:?}",
     );
 }
+
+/// `[dcl.fct.default]/4` (WP-4770): `FriendView::binding` refuses when a
+/// carried friend would redeclare a kept friend specifying a default argument
+/// (or when a carried friend specifying a default argument would redeclare a
+/// kept declaration), while keeping non-friend default-arg declarations and
+/// distinct-signature overloads accepted.
+#[test]
+fn wp4770_friend_default_arg_redecl_refused_in_friend_view() {
+    let find_friend = |u: &Unit, ns_name: &str, class_name: &str| {
+        let rec = u.decl(ns_name, class_name);
+        u.friends()
+            .into_iter()
+            .find(|&f| u.ast.decls.get(f).ctx() == Some(rec))
+            .expect("friend decl")
+    };
+
+    // 1. Carried non-default friend onto kept friend definition with default arg -> refuse.
+    let u1 = parse(
+        "namespace D { struct S { friend void f(int); }; }\n\
+         namespace N { struct K { friend void f(int = 0) {} }; }\n",
+    );
+    let s1 = u1.decl("D", "S");
+    let cf1 = NsCounterfactual {
+        add: &[(NsRef::Real(u1.ns("N")), s1)],
+        remove: &[(NsRef::Real(u1.ns("D")), s1)],
+        ..Default::default()
+    };
+    let fv1 = FriendView::new(&u1.ast, &cf1).unwrap();
+    assert_eq!(fv1.binding(find_friend(&u1, "D", "S"), None).unwrap_err().why, "-F:candidate");
+
+    // 2. Carried friend definition with default arg onto kept non-friend / friend -> refuse.
+    for n_body in ["void f(int);", "struct K { friend void f(int); };"] {
+        let src = format!(
+            "namespace D {{ struct S {{ friend void f(int = 0) {{}} }}; }}\n\
+             namespace N {{ {n_body} }}\n"
+        );
+        let u = parse(&src);
+        let s = u.decl("D", "S");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("N")), s)],
+            remove: &[(NsRef::Real(u.ns("D")), s)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(find_friend(&u, "D", "S"), None).unwrap_err().why, "-F:candidate");
+    }
+
+    // 3. Control: kept non-friend with default arg + carried non-default friend -> Bound.
+    let u3 = parse(
+        "namespace D { struct S { friend void f(int); }; }\n\
+         namespace N { void f(int = 0); }\n",
+    );
+    let s3 = u3.decl("D", "S");
+    let cf3 = NsCounterfactual {
+        add: &[(NsRef::Real(u3.ns("N")), s3)],
+        remove: &[(NsRef::Real(u3.ns("D")), s3)],
+        ..Default::default()
+    };
+    let fv3 = FriendView::new(&u3.ast, &cf3).unwrap();
+    assert!(matches!(
+        fv3.binding(find_friend(&u3, "D", "S"), None),
+        Ok(FriendAnswer::Bound { .. })
+    ));
+
+    // 4. Control: carried friend with default arg into N with only distinct overload -> Introduces.
+    let u4 = parse(
+        "namespace D { struct S { friend void f(int = 0) {} }; }\n\
+         namespace N { void f(long); }\n",
+    );
+    let s4 = u4.decl("D", "S");
+    let cf4 = NsCounterfactual {
+        add: &[(NsRef::Real(u4.ns("N")), s4)],
+        remove: &[(NsRef::Real(u4.ns("D")), s4)],
+        ..Default::default()
+    };
+    let fv4 = FriendView::new(&u4.ast, &cf4).unwrap();
+    assert!(matches!(
+        fv4.binding(find_friend(&u4, "D", "S"), None),
+        Ok(FriendAnswer::Introduces { .. })
+    ));
+}

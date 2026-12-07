@@ -198,6 +198,21 @@ impl Writer<'_, '_, '_> {
 
     /// Lists class `d`, record `i`, an explicit or partial
     /// specialization, before its class checks.
+    fn check_carried_explicit_spec(ast: &kiln_ast::Ast, d: DeclId, kind: SpecKind) -> W<()> {
+        let misc = ast.decls.get(d).misc();
+        match kind {
+            SpecKind::ExplicitSpecialization
+                if misc.expl_inst_dump_kind().is_none() && !misc.expl_inst_directive() =>
+            {
+                Ok(())
+            }
+            SpecKind::ExplicitSpecialization
+            | SpecKind::ExplicitInstantiationDeclaration
+            | SpecKind::ExplicitInstantiationDefinition => Err("an explicit instantiation"),
+            _ => Err("an explicit specialization or instantiation"),
+        }
+    }
+
     pub(super) fn class_spec_entry(&mut self, d: DeclId, i: u32) -> W<()> {
         let ast = &self.s.ast;
         // A variable template's specializations are listed the same way
@@ -257,14 +272,7 @@ impl Writer<'_, '_, '_> {
         } else {
             let (_, si) = ast.spec_info(d).ok_or(MALFORMED)?;
             let si = *si;
-            match si.kind {
-                SpecKind::ExplicitSpecialization => {}
-                SpecKind::ExplicitInstantiationDeclaration
-                | SpecKind::ExplicitInstantiationDefinition => {
-                    return Err("an explicit instantiation");
-                }
-                _ => return Err("an explicit specialization or instantiation"),
-            }
+            Self::check_carried_explicit_spec(ast, d, si.kind)?;
             if si.from != ast.first(d) {
                 return Err("an explicit specialization or instantiation");
             }
@@ -922,6 +930,8 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().class_partial_spec(h, tmpl, list, al, tag),
             };
+            let lexical = self.ast.decls.lexical_ctx(p).unwrap_or(self.ast.tu);
+            self.note_spec_written_ns(p, None, lexical);
             self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return p;
@@ -943,6 +953,7 @@ impl Sema<'_, '_> {
                 .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
         if already {
             let d = self.builder().class_spec_redecl(spec, lexical, h.loc, tag);
+            self.note_spec_written_ns(d, None, lexical);
             self.image_set_written(img, tys, ids, c, w, d);
             if h.misc.access() != kiln_ast::decl::Access::None {
                 self.ast.decls.set_access(d, h.misc.access());
@@ -964,6 +975,7 @@ impl Sema<'_, '_> {
             self.ast.decls.set_definition_tag(spec, tag);
         }
         self.builder().declare_spec_in(spec, lexical, h.loc);
+        self.note_spec_written_ns(spec, None, lexical);
         if h.misc.access() != kiln_ast::decl::Access::None {
             self.ast.decls.set_access(spec, h.misc.access());
         }
@@ -999,6 +1011,8 @@ impl Sema<'_, '_> {
                 }
                 None => self.builder().var_partial_spec(h, tmpl, list, al, ty, vspec),
             };
+            let lexical = self.ast.decls.lexical_ctx(p).unwrap_or(self.ast.tu);
+            self.note_spec_written_ns(p, None, lexical);
             self.note_partial_arg_end(p, main.get(head.arg_end));
             self.image_set_written(img, tys, ids, c, al, p);
             return Some(p);
@@ -1015,6 +1029,7 @@ impl Sema<'_, '_> {
                 .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
         if already {
             let d = self.builder().var_spec_redecl(spec, lexical, h.loc, ty, vspec);
+            self.note_spec_written_ns(d, None, lexical);
             self.image_set_written(img, tys, ids, c, al, d);
             if h.misc.access() != kiln_ast::decl::Access::None {
                 self.ast.decls.set_access(d, h.misc.access());
@@ -1029,6 +1044,7 @@ impl Sema<'_, '_> {
             });
         }
         self.builder().declare_spec_in(spec, lexical, h.loc);
+        self.note_spec_written_ns(spec, None, lexical);
         Some(spec)
     }
 

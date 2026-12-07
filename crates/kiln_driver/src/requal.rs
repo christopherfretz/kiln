@@ -28,7 +28,9 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
+use crate::placement::{
+    is_live, placement_admissible_with_base, precedes_line_splice, source_instances,
+};
 
 mod in_place;
 mod member;
@@ -62,7 +64,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
-    placements: &'c [(DeclId, Loc)],
+    placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
@@ -99,7 +101,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
-            placements: &[],
+            placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
@@ -127,13 +129,30 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         placements: &'c [(DeclId, Loc)],
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
-        let session = Self { placements, ..Self::new(ast, sm, pp, cf) };
-        let lookup = session.edited_lookup()?;
+        let probe = Self::new(ast, sm, pp, cf);
+        let mut canonical = Vec::with_capacity(placements.len());
+        let mut actuals = Vec::with_capacity(placements.len());
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
-            check_source_site(&session, Span::new(at, at), Loc::from_raw(at.to_raw() - offset))?;
-            let actual =
-                placement_admissible(ast, sm, pp, file, offset).map_err(|_| R::NoEvidence)?;
+            let (actual, live_base) = placement_admissible_with_base(ast, sm, pp, file, offset)
+                .map_err(|_| R::NoEvidence)?;
+            let passed_base = Loc::from_raw(at.to_raw() - offset);
+            // Accept either the exact entered inclusion instance or the
+            // buffer's own `SourceManager::loc(file, offset)` range (for
+            // included headers, WP-4726), rejecting a dead/skipped inclusion
+            // instance. Canonicalize to the unique live instance so TU order
+            // and macro history resolve through the `#include` stack.
+            if passed_base != live_base && passed_base != sm.loc(file, 0) {
+                return Err(R::NoEvidence);
+            }
+            let live_at = live_base.with_offset(offset);
+            check_source_site(&probe, Span::new(live_at, live_at), live_base)?;
+            canonical.push((decl, live_at));
+            actuals.push((decl, actual));
+        }
+        let session = Self { placements: canonical, ..probe };
+        let lookup = session.edited_lookup()?;
+        for (decl, actual) in actuals {
             let expected = cf.add.iter().find(|&&(_, d)| d == decl).ok_or(R::NoEvidence)?.0;
             if lookup.namespace(NsRef::Real(actual.opening)).map_err(|_| R::NoEvidence)?
                 != lookup.placement_namespace(expected).map_err(|_| R::NoEvidence)?
@@ -317,7 +336,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     self.ast,
                     self.sm,
                     self.cf,
-                    self.placements,
+                    &self.placements,
                 )?;
                 self.check_edit_sources()?;
                 Ok(lookup)
@@ -844,23 +863,107 @@ fn check_namespace_spelling_impl(
             (&path, suffix.is_empty(), target),
         )
         .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
-        if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
-            return Err(R::QualifierUnstable);
-        }
-        if let Some((entity, spelling)) = ownership {
-            check_declarative_ownership(
-                session.ast,
-                lookup,
-                (original.start, enclosing),
-                (after.namespace, &qualifier),
-                entity,
-                kind,
-                (spelling, definition, row.qualifier.link()),
-            )?;
-        }
+        check_after_lookup_and_ownership(
+            session.ast,
+            lookup,
+            (id, row, kind, member, definition),
+            (original.start, enclosing, &qualifier),
+            &after,
+            &expected,
+            ownership,
+        )?;
     }
+    lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
+}
+
+/// Checks that `after` matches `expected` (or differs for a namespace function
+/// declarator only by added functions/templates that cannot match, WP-4726),
+/// then checks declarative ownership when required.
+fn check_after_lookup_and_ownership(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (id, row, kind, member, definition): (
+        WrittenRefId,
+        &WrittenRef,
+        LookupKind,
+        Option<DeclId>,
+        Option<DeclKind>,
+    ),
+    (start, enclosing, qualifier): (Loc, DeclId, &[Symbol]),
+    after: &PositionedLookup,
+    expected: &[(DeclId, DeclId)],
+    ownership: Option<(DeclId, DeclarativeSpelling)>,
+) -> Result<(), RequalReason> {
+    check_after_found_set(
+        ast,
+        lookup,
+        (kind, member, ownership.is_some()),
+        (id, row),
+        after,
+        expected,
+    )?;
+    if let Some((entity, spelling)) = ownership {
+        check_declarative_ownership(
+            ast,
+            lookup,
+            (start, enclosing),
+            (after.namespace, qualifier),
+            entity,
+            kind,
+            (spelling, definition, row.qualifier.link()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Checks that `after` matches `expected`, or differs for a namespace function
+/// declarator only by added functions (or added function templates, for a
+/// non-template declarator) that cannot match the declarator (WP-4726).
+fn check_after_found_set(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
+    (id, row): (WrittenRefId, &WrittenRef),
+    after: &PositionedLookup,
+    expected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    let after_set = found_set(ast, lookup, kind, &after.found);
+    if after_set.as_deref() == Some(expected) {
+        return Ok(());
+    }
+    if !needs_ownership
+        || member.is_some()
+        || kind != LookupKind::Ordinary
+        || row.role != RefRole::Redecl
+    {
+        return Err(RequalReason::QualifierUnstable);
+    }
+    let Some(after_set) = after_set else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    let Some(declared) = ast.written_refs.declared(id) else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    if !expected.iter().all(|item| after_set.contains(item)) {
+        return Err(RequalReason::QualifierUnstable);
+    }
+    let NsLookupResult::Found(entries) = &after.found else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    let ok = entries.iter().all(|e| {
+        found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
+            expected.contains(&key)
+                || lookup.added_cannot_match_fn_declarator(
+                    e.decl,
+                    e.found,
+                    after.namespace,
+                    declared,
+                )
+        })
+    });
+    ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
 }
 
 fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
@@ -1416,9 +1519,13 @@ fn declarative_spelling(
         };
     }
     let specialization = ast.written_refs.declared(id).is_some_and(|d| {
-        // A later explicit instantiation can reuse the specialization's
-        // declaration ID. Its written name has a different location.
-        ast.decls.get(d).loc() == row.range.lo
+        // Explicit instantiation directive redeclarations (WP-4738) carry
+        // their own written location while sharing the canonical entity's
+        // `SpecInfo`, so exclude them before checking `ExplicitSpecialization`.
+        let misc = ast.decls.get(d).misc();
+        !misc.expl_inst_directive()
+            && misc.expl_inst_dump_kind().is_none()
+            && ast.decls.get(d).loc() == row.range.lo
             && (ast.partial_spec_info(d).is_some()
                 || ast
                     .spec_info(d)
@@ -2225,6 +2332,73 @@ mod tests {
             assert_eq!(refs.dtor_primary(pseudo_tilde), None);
             assert!(!refs.is_dtor_companion(pseudo_tilde));
             assert_eq!(session.written_terminal(sns_nns), pseudo_tilde);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    }
+
+    #[test]
+    fn fn_and_var_directive_after_explicit_spec_classify_as_instantiation() {
+        let src = concat!(
+            "namespace outer {\n",
+            "  template<class T> void fn(T) {}\n",
+            "  template<class T> int vt = 0;\n",
+            "}\n",
+            "template<> void outer::fn<int>(int) {}\n",
+            "template void outer::fn<int>(int);\n",
+            "template<> int outer::vt<int> = 1;\n",
+            "template int outer::vt<int>;\n",
+        );
+        let dir = std::env::temp_dir().join(format!("kiln-requal-fn-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            ..FrontEndOptions::default()
+        };
+        let rep = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let outer = ast.symbols().intern("outer");
+            let find_spec = |needle: &str| {
+                let off = u32::try_from(src.find(needle).unwrap() + "outer::".len()).unwrap();
+                let loc = fe.sm.loc(fe.main_file.unwrap(), off);
+                refs.iter()
+                    .find(|(_, r)| r.range.lo == loc && r.role == RefRole::SpecTarget)
+                    .unwrap_or_else(|| panic!("missing SpecTarget for {needle}"))
+            };
+            let (fn_spec_id, fn_spec_row) = find_spec("outer::fn<int>(int) {}");
+            let (fn_dir_id, fn_dir_row) = find_spec("outer::fn<int>(int);");
+            let (vt_spec_id, vt_spec_row) = find_spec("outer::vt<int> = 1;");
+            let (vt_dir_id, vt_dir_row) = find_spec("outer::vt<int>;");
+
+            assert!(ast.decls.get(refs.declared(fn_dir_id).unwrap()).misc().expl_inst_directive());
+            assert!(ast.decls.get(refs.declared(vt_dir_id).unwrap()).misc().expl_inst_directive());
+            assert_eq!(
+                declarative_spelling(ast, fn_spec_id, fn_spec_row, false, false, &[outer]),
+                DeclarativeSpelling::QualifiedSpecialization { rooted: false }
+            );
+            assert_eq!(
+                declarative_spelling(ast, fn_dir_id, fn_dir_row, false, false, &[outer]),
+                DeclarativeSpelling::QualifiedInstantiation
+            );
+            assert_eq!(
+                declarative_spelling(ast, vt_spec_id, vt_spec_row, false, false, &[outer]),
+                DeclarativeSpelling::QualifiedSpecialization { rooted: false }
+            );
+            assert_eq!(
+                declarative_spelling(ast, vt_dir_id, vt_dir_row, false, false, &[outer]),
+                DeclarativeSpelling::QualifiedInstantiation
+            );
         })
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);

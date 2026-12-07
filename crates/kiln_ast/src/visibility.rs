@@ -560,16 +560,31 @@ impl<'a> VisibilityQuery<'a> {
 
     /// The semantic context of `d` for the namespace walk (clang's
     /// `getDeclContext()`, where each namespace definition is a context):
-    /// a namespace's is the one it is (re)opened in; a declaration's is
-    /// the namespace definition it belongs to, the opening a qualified
-    /// declarator's qualifier named or the one a function template's
-    /// explicit specialization is written in (`written_ns`), else `ctx`.
+    /// a namespace's is the one it is (re)opened in; a class member's is its
+    /// class; a class/variable template specialization or explicit
+    /// instantiation walks from its template's namespace definition (`ctx`,
+    /// spec/codegen.md §8); a qualified non-specialization or function
+    /// template explicit specialization walks from `written_ns`.
     fn parent_ctx(&self, d: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         if ast.decls.get(d).kind() == DeclKind::Namespace
             && let Some(l) = ast.decls.lexical_ctx(d)
         {
             return Some(l);
+        }
+        if let Some(ctx) = ast.decls.get(d).ctx()
+            && is_record_kind(ast.decls.get(ctx).kind())
+        {
+            return Some(ctx);
+        }
+        let first = ast.first(d);
+        if ast.partial_spec_info(first).is_some()
+            || ast.spec_info(first).is_some_and(|(_, s)| {
+                !(s.kind == SpecKind::ExplicitSpecialization
+                    && ast.decls.get(d).kind().is_function())
+            })
+        {
+            return ast.decls.get(d).ctx();
         }
         ast.decls.written_ns(d)
     }
