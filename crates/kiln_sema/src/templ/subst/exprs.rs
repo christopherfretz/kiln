@@ -4871,7 +4871,12 @@ impl Substituter<'_, '_, '_> {
     ) -> T {
         use crate::templ::written::{WrittenScope, WrittenSide};
         let limit = self.sema.ast.exprs.end_loc(e).unwrap_or(Loc::INVALID);
-        let scope = WrittenScope { anchor, side: WrittenSide::After, bound: from, limit };
+        let scope = WrittenScope {
+            anchor,
+            side: WrittenSide::Expansion { include_end: true, or_nearest: !limit.is_valid() },
+            bound: from,
+            limit,
+        };
         self.with_written_expr_scope(scope, f)
     }
 

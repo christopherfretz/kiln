@@ -747,7 +747,7 @@ impl Sema<'_, '_> {
                 // dependent names is its own occurrence there (§18.9.4).
                 let scope = written::WrittenScope {
                     anchor: at,
-                    ..written::WrittenScope::after(written_at)
+                    ..written::WrittenScope::expansion(written_at)
                 };
                 sub.with_written_scope(scope, |sub| sub.ty(u, at))
             })
@@ -3292,7 +3292,7 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let mut pats = Vec::with_capacity(1 + exprs.len());
-                let scope = written::WrittenScope::after(b.loc);
+                let scope = written::WrittenScope::expansion(b.loc);
                 pats.push(crate::templ::pack_empty::PackPattern::ScopedType(b.ty, b.loc, scope));
                 pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
                 let elems = self.expand_patterns(&pats, None, false, |s| {
@@ -3356,7 +3356,7 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             // The base's type is written after its start (§5.8).
-            let scope = written::WrittenScope::after(b.loc);
+            let scope = written::WrittenScope::expansion(b.loc);
             let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
                 && !self.sema.ast.types.is_dependent(b.ty);
             let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {

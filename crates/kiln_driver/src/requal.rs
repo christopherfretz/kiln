@@ -1,5 +1,7 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -48,11 +50,15 @@ pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
 };
+#[doc(hidden)]
+pub use namespace_declarator::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
+
+type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
@@ -72,6 +78,9 @@ pub struct RequalSession<'a, 'c> {
     written_ref_coverage: OnceCell<WrittenRefCoverage>,
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
+    retained_use_memo: RefCell<RetainedUseCache>,
+    #[cfg(test)]
+    retained_use_scans: Cell<usize>,
 }
 
 impl fmt::Debug for RequalSession<'_, '_> {
@@ -109,6 +118,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             written_ref_coverage: OnceCell::new(),
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
+            retained_use_memo: RefCell::new(HashMap::new()),
+            #[cfg(test)]
+            retained_use_scans: Cell::new(0),
         }
     }
 
@@ -396,13 +408,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         Ok(())
     }
 
-    /// The raw edit must preserve trivia through the terminal of the same
-    /// written name even when the requested lookup is for a prefix row.
-    /// Companion destructor `Type` rows belong to their primary destructor
-    /// `Member`/`Expr` row (WP-4721) and do not fork qualifier chains.
-    fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
+    fn qualifier_successors(&self) -> &[Option<WrittenRefId>] {
         let refs = &self.ast.written_refs;
-        let successors = self.qualifier_successors.get_or_init(|| {
+        self.qualifier_successors.get_or_init(|| {
             let mut successors = vec![None; refs.len()];
             for (id, row) in refs.iter() {
                 if refs.is_dtor_companion(id) {
@@ -418,8 +426,42 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 }
             }
             successors
-        });
+        })
+    }
+
+    /// The raw edit must preserve trivia through the terminal of the same
+    /// written name even when the requested lookup is for a prefix row.
+    /// Companion destructor `Type` rows belong to their primary destructor
+    /// `Member`/`Expr` row (WP-4721) and do not fork qualifier chains.
+    fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
+        let successors = self.qualifier_successors();
         while let Some(next) = successors[id.index()] {
+            id = next;
+        }
+        id
+    }
+
+    /// Walks forward from a namespace `RefRole::Nns` prefix row to the first
+    /// non-namespace member component in the same qualified name (or the
+    /// terminal row). Under an in-place opening split (`opening_split`), a
+    /// namespace prefix alone can still resolve on the retained side even when
+    /// the member it qualifies moved to the renamed side (WP-4653).
+    fn written_member_after_ns(&self, mut id: WrittenRefId) -> WrittenRefId {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let successors = self.qualifier_successors();
+        while let Some(next) = successors[id.index()] {
+            let cur = refs.get(id);
+            let is_ns_nns = cur.role == RefRole::Nns
+                && cur.entity.is_some_and(|e| {
+                    matches!(
+                        ast.decls.get(ast.strip_shadow(e)).kind(),
+                        DeclKind::Namespace | DeclKind::NamespaceAlias
+                    )
+                });
+            if !is_ns_nns {
+                break;
+            }
             id = next;
         }
         id
@@ -608,13 +650,22 @@ fn check_spelling(
         // A qualifier's own lookup does not certify a changed declarator.
         // Keep checking GCC portability and signature stability for friend and identity queries.
         let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
-        if declarator && (replaced != 0 || rooted || !path.is_empty())
+        if declarator && (replaced != 0 || rooted || !path.is_empty() || session.opening_split)
             || matches!(
                 complete,
                 Err(RequalReason::GccPortability | RequalReason::SignatureUnstable)
             )
         {
             complete?;
+        }
+    } else if session.opening_split && row.role == RefRole::Nns {
+        // Under an in-place opening split (WP-4653), a namespace qualifier
+        // prefix can still resolve on the retained side even when the member
+        // it qualifies moved to the renamed side. Verify the first
+        // non-namespace member step (or terminal) in the qualified chain.
+        let member_step = session.written_member_after_ns(id);
+        if member_step != id {
+            check_row_spelling(session, member_step, replaced, target, rooted, true)?;
         }
     }
     if head.role == RefRole::UsingDecl

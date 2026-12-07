@@ -1,9 +1,8 @@
-// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a type written
-// through a macro in the default's lambda body has no pattern node, so the
-// default's key counts a miss and the default retains its ordinary
-// specialization miss. The enclosing partial match still reads
-// unaccounted=0: it accounts for its own lookups and its link to the default.
-//@ written-refs: subst-default-macro-miss.refs
+// WP-4470, WP-4477 ([temp.arg.general], [temp.spec.partial.match]): a type
+// written through a macro in a default template argument's lambda body is now
+// located in expansion order, so the default's key accounts for all 3 rows
+// with unaccounted=0 and zero spec-misses.
+//@ written-refs: subst-default-macro-lambda.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++20
 #define TX typename T::X

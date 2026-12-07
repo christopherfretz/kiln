@@ -2604,6 +2604,8 @@ fn verify_routes_and_bringers_with(
                          entity: Option<kiln_ast::DeclId>,
                          failed: bool,
                          how: RefLookup,
+                         has_class_specifier: bool,
+                         member_key_row: bool,
                          adl: Option<&AdlSet>,
                          routes: &[Route],
                          complete: bool| {
@@ -2637,11 +2639,26 @@ fn verify_routes_and_bringers_with(
             // C1: ordinary paths can name non-member functions, namespaces
             // or namespace aliases, and namespace-scope anonymous-union members.
             // A using-directive can also bring in other namespace-scope names.
-            // Qualified namespace and member routes can also name types,
-            // variables, or an overload set without a selection yet.
-            let qualified = routes
-                .iter()
-                .any(|r| matches!(r.kind, RouteKind::Qualified { .. } | RouteKind::Member { .. }));
+            // Qualified namespace routes and class-specifier Member routes can
+            // also name types, variables, or an overload set without a
+            // selection yet. On member Alias/DefaultArg keys, replayed
+            // enclosing-class bindings also carry Member routes for
+            // class-qualified lookups (WP-4657/WP-4659) and for unqualified
+            // lookups through an enclosing specialization's UsingShadow
+            // (WP-4767), including member-function selections.
+            let has_member = routes.iter().any(|r| matches!(r.kind, RouteKind::Member { .. }));
+            let unqual_member_key_shadow = member_key_row
+                && how == RefLookup::Unqualified
+                && has_member
+                && routes.iter().all(|r| matches!(r.kind, RouteKind::Member { .. }))
+                && routes.iter().any(|r| ast.decls.get(r.found).kind() == DeclKind::UsingShadow);
+            if has_member && !has_class_specifier && !unqual_member_key_shadow {
+                bad.push(format!(
+                    "{label}: C1 violated: Member routes {routes:?} without class specifier outside an unqualified member-key UsingShadow replay (how={how:?}, member_key_row={member_key_row})"
+                ));
+            }
+            let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
+                || (has_member && (has_class_specifier || unqual_member_key_shadow));
             let ordinary_udir = how == RefLookup::Unqualified
                 && entity.and_then(enclosing_ns).is_some()
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
@@ -2900,6 +2917,9 @@ fn verify_routes_and_bringers_with(
             r.entity,
             r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
             r.how,
+            r.qualifier.link() != QualLink::None
+                || matches!(r.role, RefRole::Member | RefRole::MemInit),
+            false,
             refs.adl_set(id),
             refs.routes(id),
             refs.routes_complete(id),
@@ -2911,12 +2931,19 @@ fn verify_routes_and_bringers_with(
             r.entity,
             r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
             r.how,
+            r.naming_class.is_some(),
+            false,
             refs.spec_adl_set(r),
             refs.spec_routes(r),
             refs.spec_routes_complete(r),
         );
     }
-    for (kid, _) in refs.subst_keys() {
+    for (kid, key) in refs.subst_keys() {
+        let member_key = matches!(
+            key.kind,
+            kiln_ast::written_refs::SubstKind::Alias
+                | kiln_ast::written_refs::SubstKind::DefaultArg
+        );
         for (i, r) in refs.subst_rows(kid).iter().enumerate() {
             if r.flags & SUBST_DEPENDENT != 0 {
                 continue;
@@ -2926,6 +2953,8 @@ fn verify_routes_and_bringers_with(
                 r.entity,
                 r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
                 r.how,
+                r.naming_class.is_some(),
+                member_key,
                 refs.subst_adl_set(r),
                 refs.subst_routes(r),
                 refs.subst_routes_complete(r),
@@ -2938,6 +2967,8 @@ fn verify_routes_and_bringers_with(
             r.entity,
             r.is_dependent(),
             r.how,
+            false,
+            false,
             refs.token_less_adl_set(r),
             refs.token_less_routes(r),
             refs.token_less_routes_complete(r),
@@ -3407,4 +3438,56 @@ struct E {
     assert!(c.bad.is_empty(), "invariant P violations:\n{}", c.bad.join("\n"));
     // Entry rows for `f(p)` and `(f)(p)` in `M::t` plus spec row for `f(p)` in `MT<int>::t`.
     assert!(c.presence >= 3, "expected >= 3 presence checks, got {}", c.presence);
+}
+
+/// WP-4767 (spec/ast.md §18.16.4 C1): replayed enclosing-class bindings on
+/// member `Alias` and `DefaultArg` keys carry `RouteKind::Member` routes both
+/// for class-qualified lookups (`T::V`, WP-4657/WP-4659) and for unqualified
+/// lookups through an enclosing specialization's `UsingShadow` (including
+/// single/overloaded member functions, mixed own overloads, and enumerators).
+#[test]
+fn invariant_c1_covers_replayed_member_key_member_routes() {
+    let src = "\
+struct Base {
+  enum { V = 6 };
+  static constexpr int fn(int a) { return a + 1; }
+  static constexpr int fn2(int) { return 1; }
+  static constexpr int fn2(double) { return 2; }
+};
+template<class, int> struct P {};
+template<class T> struct O2 : T {
+  using T::fn;
+  template<class U> using I = P<U, fn(1)>;
+  template<class U, int N = fn(1) + (int)sizeof(U)> struct D {};
+};
+template<class T> struct O3 : T {
+  using T::fn2;
+  template<class U> using I = P<U, fn2(1)>;
+  template<class U, int N = fn2(1) + (int)sizeof(U)> struct D {};
+};
+template<class T> struct O4 : T {
+  using T::fn;
+  static constexpr int fn(double) { return 9; }
+  template<class U> using I = P<U, fn(1)>;
+  template<class U, int N = fn(1) + (int)sizeof(U)> struct D {};
+};
+template<class T> struct O5 : T {
+  using T::V;
+  template<class U> using I = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct D {};
+};
+template<class T> struct O6 {
+  template<class U> using I = P<U, (int)T::V>;
+  template<class U, int N = (int)T::V + (int)sizeof(U)> struct D {};
+};
+O2<Base>::I<int> a2; O2<Base>::D<int> d2;
+O3<Base>::I<int> a3; O3<Base>::D<int> d3;
+O4<Base>::I<int> a4; O4<Base>::D<int> d4;
+O5<Base>::I<int> a5; O5<Base>::D<int> d5;
+O6<Base>::I<int> a6; O6<Base>::D<int> d6;
+";
+    let c = verify_routes_and_bringers_in(Path::new("wp4767_c1_member_keys.cpp"), src, None)
+        .expect("source must compile without errors");
+    assert!(c.bad.is_empty(), "WP-4767 C1 invariant violations:\n{}", c.bad.join("\n"));
+    assert!(c.routes >= 10, "expected >= 10 route checks, got {}", c.routes);
 }
