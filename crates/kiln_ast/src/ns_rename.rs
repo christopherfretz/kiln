@@ -641,7 +641,7 @@ impl View<'_, '_> {
         for holder in std::iter::once(ns).chain(layout.inline_set(ns)) {
             let held = if holder == ns { NsHeld::Own } else { NsHeld::Inline { via: holder } };
             for physical in self.physical_namespaces(holder) {
-                self.check_regrouping(physical, name);
+                self.check_regrouping(physical, name, limit);
                 let rows = ast.lookup.lookup_local(physical, name);
                 for (d, flags) in rows.iter_with_flags() {
                     if flags.contains(LookupFlags::VIA_INLINE)

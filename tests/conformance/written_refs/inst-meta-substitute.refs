@@ -234,14 +234,10 @@ kiln_meta.h:205:5-205:12  expr  '__size_' -> std::meta::exception::__size_@kiln_
 kiln_meta.h:205:15-205:16  expr  'n' -> n@kiln_meta.h:204:56 in=std::meta::exception::__copy@kiln_meta.h:204:18
 kiln_meta.h:206:5-206:12  expr  '__what_' -> std::meta::exception::__what_@kiln_meta.h:251:9 in=std::meta::exception::__copy@kiln_meta.h:204:18
 kiln_meta.h:206:24-206:25  expr  'n' -> n@kiln_meta.h:204:56 in=std::meta::exception::__copy@kiln_meta.h:204:18
-kiln_meta.h:206:15-206:18  operator  'new' -> (dependent) in=std::meta::exception::__copy@kiln_meta.h:204:18
-kiln_meta.h:206:15-206:18  operator  'new' -> operator new[]@? spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-kiln_meta.h:206:15-206:18  operator  'new' -> operator new[]@? spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
+kiln_meta.h:206:15-206:18  operator  'new' -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
 kiln_meta.h:207:5-207:14  expr  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::__copy@kiln_meta.h:204:18
 kiln_meta.h:207:29-207:30  expr  'n' -> n@kiln_meta.h:204:56 in=std::meta::exception::__copy@kiln_meta.h:204:18
-kiln_meta.h:207:17-207:20  operator  'new' -> (dependent) in=std::meta::exception::__copy@kiln_meta.h:204:18
-kiln_meta.h:207:17-207:20  operator  'new' -> operator new[]@? spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-kiln_meta.h:207:17-207:20  operator  'new' -> operator new[]@? spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
+kiln_meta.h:207:17-207:20  operator  'new' -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
 kiln_meta.h:208:36-208:37  expr  'i' -> std::meta::exception::i@kiln_meta.h:208:29 in=std::meta::exception::__copy@kiln_meta.h:204:18
 kiln_meta.h:208:40-208:41  expr  'n' -> n@kiln_meta.h:204:56 in=std::meta::exception::__copy@kiln_meta.h:204:18
 kiln_meta.h:208:45-208:46  expr  'i' -> std::meta::exception::i@kiln_meta.h:208:29 in=std::meta::exception::__copy@kiln_meta.h:204:18
@@ -802,15 +798,11 @@ token-less  kiln_meta.h:144:55  builtin-conversion -> (builtin) in=std::source_l
 token-less  kiln_meta.h:144:84  builtin-conversion -> (builtin) in=std::source_location::column@kiln_meta.h:144:22 how=builtin
 token-less  kiln_meta.h:145:61  builtin-conversion -> (builtin) in=std::source_location::file_name@kiln_meta.h:145:25 how=builtin
 token-less  kiln_meta.h:147:12  builtin-conversion -> (builtin) in=std::source_location::function_name@kiln_meta.h:146:25 how=builtin
-token-less  kiln_meta.h:206:15  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:206:15  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:206:15  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:206:15  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
+token-less  kiln_meta.h:206:15  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
+token-less  kiln_meta.h:206:15  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
 token-less  kiln_meta.h:206:28  builtin-conversion -> (builtin) in=std::meta::exception::__copy@kiln_meta.h:204:18 how=builtin
-token-less  kiln_meta.h:207:17  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:207:17  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:207:17  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=qualified
-token-less  kiln_meta.h:207:17  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char>@kiln_meta.h:204:18 how=qualified
+token-less  kiln_meta.h:207:17  operator-new -> operator new[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
+token-less  kiln_meta.h:207:17  operator-delete -> operator delete[]@? in=std::meta::exception::__copy@kiln_meta.h:204:18 how=qualified
 token-less  kiln_meta.h:207:33  builtin-conversion -> (builtin) in=std::meta::exception::__copy@kiln_meta.h:204:18 how=builtin
 token-less  kiln_meta.h:208:33  builtin-conversion -> (builtin) in=std::meta::exception::i@kiln_meta.h:208:29 how=builtin
 token-less  kiln_meta.h:209:26  builtin-conversion -> (builtin) in=std::meta::exception::__copy@kiln_meta.h:204:18 spec=std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 how=builtin

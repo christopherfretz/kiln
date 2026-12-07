@@ -79,11 +79,18 @@ fn marker(dir: &Path) -> String {
     format!("kiln-signal-probe-{}", dir.file_name().unwrap().to_string_lossy())
 }
 
-/// `sh -c '<pre> echo $$ > <dir>/<name>.pid; while :; do <body> sleep 0.1; done'`.
+/// `sh -c '<pre> echo $$ > <dir>/<name>.pid.tmp && mv <dir>/<name>.pid.tmp <dir>/<name>.pid; while :; do <body> sleep 0.1; done'`.
+/// Writing via a temp file and renaming ensures the pid file is never observed
+/// empty between `O_CREAT` and `echo $$` flushing its digits (WP-4740).
 fn stub(dir: &Path, name: &str, pre: &str, body: &str) -> Command {
     let pid_file = dir.join(format!("{name}.pid"));
-    let script =
-        format!("{pre} echo $$ > {}; while :; do {body} sleep 0.1; done", pid_file.display());
+    let tmp_file = dir.join(format!("{name}.pid.tmp"));
+    let script = format!(
+        "{pre} echo $$ > {} && mv {} {}; while :; do {body} sleep 0.1; done",
+        tmp_file.display(),
+        tmp_file.display(),
+        pid_file.display(),
+    );
     let mut c = Command::new("sh");
     c.args(["-c", &script, &marker(dir)]);
     c
@@ -203,12 +210,15 @@ fn run(case: &Case) -> Outcome {
     let mut pipe = child.stderr.take();
     let marker = marker(&dir);
 
+    let has_pid = |p: PathBuf| {
+        std::fs::read_to_string(p).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some()
+    };
     let phase_ready = || match case.phase {
-        "tests" => (0..3).all(|i| dir.join(format!("test{i}.pid")).exists()),
+        "tests" => (0..3).all(|i| has_pid(dir.join(format!("test{i}.pid")))),
         "between" => {
             std::fs::read_to_string(dir.join("spawned")).is_ok_and(|t| t.lines().count() >= 20)
         }
-        _ => dir.join("step.pid").exists(),
+        _ => has_pid(dir.join("step.pid")),
     };
     wait_for(&format!("phase {}", case.phase), &mut child, phase_ready);
     let reader = if case.dead_reader {

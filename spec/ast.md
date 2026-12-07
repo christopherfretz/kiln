@@ -1377,7 +1377,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     (`View::stable`). The *edit front* is the first declaration (in
     declaration order) the view removes or the first opening of a
     namespace it adds to (the start of the unit when it creates or
-    re-homes a namespace). *ΔNames* is every name the view adds or
+    re-homes a namespace). In an exact-position view
+    (`NamespaceLookupAt`) with no `new_ns` or `rehome_ns` where every
+    cut and paste has a known file location, the *exact edit front*
+    (`exact_edit_front`) is the earliest cut or paste location in
+    translation-unit order, and `before_edit_front` accepts a kept
+    declaration either by declaration order (`< edit_front`) or when its
+    enclosing main-unit namespace-member extent ends at or before
+    `exact_edit_front` (`before_exact_front`, WP-4707). *ΔNames* is every name the view adds or
     removes anywhere: an added or removed declaration's own name and the
     names it carries (an unscoped enumeration's enumerators, a
     using-declaration's shadows', the classes its
@@ -1393,8 +1400,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     A declaration is stable when one of these holds, and unstable
     otherwise:
     - R0, frozen prefix: a declaration the view does not move that
-      precedes the edit front (nothing before the first edit can bind
-      differently).
+      precedes the edit front (`before_edit_front`: either before
+      `edit_front` in declaration order, or `before_exact_front` when an
+      exact edit front is available; nothing before the first edit can
+      bind differently).
     - After the front (kept) or moved: a function or typedef (a function
       template is not: its template-head also decides redeclaration)
       whose signature passes table B, rule K, the elaborated rule E2,
@@ -1481,17 +1490,18 @@ pub enum MacroState { Undefined, Defined(u32) }
     The functions (and function templates) a namespace's table holds
     under the name are grouped into entities as in the unit only when
     they stay put: with two or more of their declarations left in the
-    view (redeclarations included, C language linkage aside), each must
-    be stable where it stands, else the lookup reaching that namespace
-    is `Unanswerable(the first one that is not)`. Two or more
-    declarations of one function the view adds to one namespace stay one
-    entity only when each is stable there, else
-    `Unanswerable(the first one that is not)`: `void g(struct B2*);
-    typedef B2 Base; void g(Base*);` with both `g` moved away from that
-    `Base` declares two. `void f(W<int>); void
+    view (before the lookup limit when one is supplied, excluding inline
+    members whose namespace was re-homed away; redeclarations included,
+    C language linkage aside), each must be stable where it stands, else
+    the lookup reaching that namespace is `Unanswerable(the first one
+    that is not)`. Two or more declarations of one function the view
+    adds to one namespace stay one entity only when each is stable
+    there, else `Unanswerable(the first one that is not)`: `void
+    g(struct B2*); typedef B2 Base; void g(Base*);` with both `g` moved
+    away from that `Base` declares two. `void f(W<int>); void
     f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
     class template `W` and a guide moved in before them, they declare
-    two. Memoized per `(namespace, name)`.
+    two. Memoized per `(namespace, name, limit)` (WP-4707).
 
     Route uniqueness: the program the view stands for orders an added
     (moved or added) using-declaration or using-directive against the
@@ -2820,7 +2830,103 @@ token for macro invocation. A trailing return uses a rooted
 declarator after `auto` and checks each relocated type or template name
 and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
-A variable gives `TrailingReturnForm`.
+A variable gives `TrailingReturnForm`. Under a non-empty counterfactual,
+both `respell_admissible` and `respell_namespace_declarator_admissible`
+also fail closed with `SignatureUnstable` when any name or construct in
+a kept namespace-scope function or function-template declarator's own
+signature (template head, return type, parameter types, trailing return,
+exception specification, or requires-clauses; outside default arguments
+and the body) cannot be proved to keep its exact binding and meaning
+(`[dcl.meaning.general]`, `[basic.lookup.general]`,
+`[basic.lookup.argdep]`, `[temp.dep.candidate]`; WP-4707). In particular,
+a constrained class-template specialization fails closed, and a
+class-template specialization that uses one or more default template
+arguments fails closed unless the class template is a namespace-scope,
+unconstrained template declared wholly before the edit front and every
+used default template argument (as well as every materialized template
+argument) is strictly identity-only—composed of earlier type parameters,
+built-in/pointer/reference/cv wrappers, and pre-front unconstrained class
+templates or identity-only alias templates, with no `decltype`,
+expressions, member lookup, non-type defaults, or instantiation-time ADL
+(explicit-argument unconstrained specializations such as `Box<int>` or
+`B<S, int>` and identity-only defaulted specializations such as
+`std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`
+certify). An alias-template specialization fails closed unless the alias
+template is declared before the edit front with unconstrained non-pack
+type parameters, no defaults, and an identity-only pattern free of
+instantiation-time ADL or expression/member lookup, and a kept
+namespace-scope variable referenced after the edit front (such as a
+`constexpr` constant) is verified (with memoization across DAG references)
+through its written type, initializer expression, and indexed written
+references (other non-type entities declared at or after the edit front,
+including variable templates and their specializations, fail closed).
+Written-reference collection for both `View::stable` and the driver
+own-signature check (`check_sig_written_refs`,
+`check_sig_var_stable_inner`) uses one shared superset primitive,
+`WrittenRefCoverage::rows_covering(d)`: under the two premises
+(`[lex.phases]`, `[cpp.replace]`) that
+(1) the tokens of a single declaration are contiguous in the
+preprocessed token stream and (2) outermost expansion points
+`x(loc) = expansion_loc(loc)` are non-decreasing in translation-unit
+order along that stream, every written reference of declaration `d`
+satisfies `x(full.lo) <= x(row.lo) <= x(full.hi)` (inclusive at both
+endpoints, TU order). `rows_covering(d)` takes the union of all rows in
+the inclusive interval `[x(full.lo), x(full.hi)]` with all rows whose
+holder chain (`WrittenRefs::holders`, `prototype_param_owner`,
+`closure_owner`, and lexical parents — so declarator groups share
+decl-specifier rows) reaches `d` (or its template/pattern twin),
+refusing if `x(full.lo) > x(full.hi)` or either expansion endpoint is
+not a known file location, or if any row dropped from the expansion
+index for lacking a known file location cannot be proved outside `d` by
+its holder chain. Exclusion requires proof (`[dcl.fct]/5`, `[dcl.fct.def.general]`):
+a row is skipped as a function body only when `x(body.lo) < x(row.lo) < x(body.hi)` strictly
+in TU order, as a parameter default argument only when strictly before
+`x(own.hi)` and strictly after `x(begin)` (or at `x(begin)` when
+`begin` is a literal file token of the default-argument expression), or
+as another declaration only when every holder is proved to belong to a
+disjoint non-inline-tag declaration; rows on macro boundaries are
+checked rather than skipped, and macro endpoints alone do not refuse.
+For macro-located rows (which lack an editable file position),
+`View::stable` evaluates its existing `View::row_rule` directly at the
+row's expansion point (refusing kept or qualified rows when the row's
+name is in `ΔNames` or `ΔNames` is unknown, and checking chain/tag
+rules for moved rows), while the driver own-signature check evaluates
+file-located rows by exact-site spelling verification and macro-located
+rows at their expansion point via `ΔNames` (refusing when any
+component's name is in `ΔNames`, `ΔNames` is unknown, tag lookup is
+unstable, or a post-front namespace alias appears in the qualifier
+chain). Both `View::stable` and the driver own-signature walk enforce a
+coverage tripwire: every non-local name-bearing leaf walked in the
+written signature (`Typedef`, `Record`, `Enum`, template names,
+`DeclRefExpr`, and NNS namespace/alias components) must be discharged by
+at least one checked row (or an explicitly approved declaring friend tag
+under `Friends::Detached`), else refusal (`-A:coverage` /
+`SignatureUnstable`). Both the type walk (`check_sig_type_inner`,
+`check_sig_type_content`, and `View::written_scan`) and the expression
+walk (`check_sig_expr`) are inverted to explicit safe lists so unhandled
+constructs always fail closed: the type walk admits only built-in types,
+pointers/references/member-pointers, arrays, function types, checked
+named/specialization types (`Typedef`, `Record`, `Enum`, `Elaborated`,
+`TemplateSpecialization`, local-tparam `DependentName`), and transparent
+sugar wrappers — refusing `UnaryTransform` (such as `__underlying_type`),
+`TypeOf`, `decltype`, `auto`, `_BitInt`, vectors, complex, and atomic
+types; `check_sig_expr` admits only literals, checked `DeclRefExpr`s,
+grouping/constant wrappers and pure built-in scalar `ImplicitCastExpr`s,
+built-in unary/binary/conditional operators whose result and
+pre-promotion operands are all built-in arithmetic (non-enum, non-class)
+types (`[basic.fundamental]/14`, `[over.match.oper]/3`,
+`[basic.lookup.argdep]`), and `sizeof`/`alignof` (`[expr.sizeof]`,
+`[expr.alignof]`) under the content rule — refusing enum/class operator
+operands, concept-ids (`[temp.constr.atomic]`, `[temp.dep.candidate]`),
+explicit casts, calls, `decltype`, and pack/fold expressions. Under the
+content rule (`[expr.sizeof]`, `[expr.alignof]`, `[dcl.enum]`), in value
+and expression contexts (`check_sig_expr`, `noexcept(expr)`, array
+bounds, and post-front variable types and initializers), every
+expression node's type and every `sizeof`/`alignof` type operand is
+desugared to its canonical type and every class or enumeration in it
+must have its definition before the edit front and untouched by the
+counterfactual (`SignatureUnstable` otherwise); identity-only parameter
+and return-type positions (`W`, `W*`, `Box<W>`) retain the identity rule.
 
 **Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
 Because a function or variable with C language linkage names the same entity
@@ -2901,7 +3007,12 @@ For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
 if the relative order of an addition and the use can affect its answer
-and the session has no exact position for that addition. A fresh
+and the session has no exact position for that addition. When every edit
+in the view has a known file position, the frozen prefix (R0) extends to
+kept declarations whose enclosing namespace-member extent ends at or
+before the earliest cut or paste, and an added `using`-directive or
+namespace alias verifies its written target path at its exact paste
+location in the original unit (WP-4707). A fresh
 namespace can be placed in its nearest existing parent's opening when
 all declarations supplied for its subtree share one known paste point.
 The underlying cut and paste must have reliable preprocessing
@@ -3822,7 +3933,7 @@ struct ExprNode {        // 20 bytes
     kind: ExprKind,      // u8 (§5.3)
     bits: u8,            // value category (2: prvalue/lvalue/xvalue) | object kind (2: ordinary/bitfield/vector elt)
                          //   | 4 per-kind flags (e.g. part_of_explicit_cast, postfix, arrow, adl)
-    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR (+3 spare)
+    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR LOCAL (+2 spare)
     aux: u8,             // operator / cast kind / literal radix / trait kind
     ty: QualType,        // never a reference type ([expr.type]/1); placeholder builtins for overload sets etc.
     loc: Loc,            // operator / start token location
@@ -3835,11 +3946,24 @@ struct ExprNode {        // 20 bytes
 - **Dependence** (`deps`) is computed at construction from children and
   the node's own rule ([temp.dep.expr], [temp.dep.constexpr]); it is never
   recomputed. `ERROR` propagates from `RecoveryExpr` and error types.
-  A variably modified type contributes the `INSTANTIATION` bit of its
-  variable length array bounds (`AstBuilder::type_deps`, clang's
+  `LOCAL` (bit 5, WP-4734) is set on references to non-dependent local
+  variables, parameters, structured bindings, and contract result bindings
+  of a function/block in a dependent context (`DeclFlags::DEPENDENT_CTX`)
+  and propagates through compound expressions and variably modified array
+  bounds, so template instantiation (`Substituter::needs_rebuild`) still
+  rebuilds those expressions to remap each specialization's locals without
+  marking them `INSTANTIATION`. Consequently, a non-dependent expression
+  inside a template that names only non-dependent locals/parameters (such
+  as an unqualified call `h(*this, radix, v)` inside a member template of a
+  non-template class) does not carry `ExprDeps::INSTANTIATION`, matching
+  [temp.dep] and Clang; references to template parameters, members of a
+  dependent class (including static data members of a class template), and
+  dependent types continue to carry `INSTANTIATION`.
+  A variably modified type contributes the `INSTANTIATION` and `LOCAL` bits
+  of its variable length array bounds (`AstBuilder::type_deps`, clang's
   `ArrayType` taking its size expression's dependence): `sizeof(int[w])`
   in a function template is rebuilt by each specialization with its own
-  `w`, although `int[w]` depends on no template parameter (WP-1525).
+  `w`, although `int[w]` depends on no template parameter (WP-1525, WP-4734).
 - Inline encodings: `IntegerLiteral` ≤ 64 bits stores the value in `a|b`
   (wider: `a` = `ConstValueId`); `CharacterLiteral`/`CXXBoolLiteral`
   in `a`; `FloatingLiteral` in `a` = `ConstValueId`; unary/cast: `a` =
@@ -11733,8 +11857,27 @@ Over-reporting is acceptable; under-reporting is a defect.
 - **Parse-time regions (`RegionSpan`, `RegionPart`).** With
   `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
-  `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
+  `AliasType`, `DefaultArg`, `Constraint`, plus function template declaration
+  parts `ReturnType`, `ParamType`, `Noexcept`, and `Explicit`; WP-4245,
+  WP-4742). Primary templates retain their
   written type-constraints and requires-clause spans for satisfaction.
+  Written function templates (including member function templates, friend
+  function templates, generic lambdas, and user-defined deduction guides)
+  record their declaration pattern spans across template-head parameters
+  (`NttpType`, `TtpParams`, `DefaultArg` with template parameter index, and
+  `Constraint` where satisfaction already records one), conditional
+  `explicit(...)` (`Explicit`), return type (`ReturnType`, covering leading,
+  declarator-wrapped, conversion-type-id, and trailing return types),
+  function parameter types (`ParamType`, indexed by zero-based parameter
+  position and excluding default function arguments), and exception
+  specifications (`Noexcept`, including late-parsed member `noexcept(...)`).
+  `has_subst_region_for(decl, kind)` checks for spans belonging to `kind` so
+  recording `Deduction` spans does not alter `Satisfaction`, `Alias`,
+  `DefaultArg`, or `PartialMatch` region presence or accounting; function
+  templates with invented abbreviated parameters (`auto` / `C auto`) omit
+  `Constraint` spans so `Satisfaction` fails closed (`unaccounted=?`), and a
+  template whose region exceeds `u16::MAX` spans or `u16::MAX` parameters
+  withholds its region cleanly (no account, never panics).
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
   Its instantiated satisfaction keys use the written function's region.
@@ -11744,7 +11887,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   generated by a constrained defaulted `operator<=>`.
   Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
   `WrittenRefs::subst_region`
-  (resolving member partials to their written pattern) and
+  (resolving member partials and member templates to their written pattern,
+  and including redeclared default template arguments for `Deduction` keys)
+  and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
   `outer_bound` records, and keys (including zero-row keys) whose region lost
   an entry.
@@ -12129,9 +12274,22 @@ a specialization forms (`Succeeded`). Its `extra` is
 returns `None` when an indexed step's parameter index overflows `u16`, and
 either overflow or an index at or above the template's parameter count
 withholds the key (`not_completed`). The other steps use index zero. The
-count of explicitly supplied arguments saturates at 255. A `Deduction` key
-has an empty root, zero foreign rows, and a numeric completeness account
-(`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
+count of explicitly supplied arguments saturates at 255. A `Deduction` key has an empty root, zero foreign rows, and a numeric
+completeness account (`reach_short + misses + unlinked_delegations +
+diverged`). `WrittenRefs::subst_region(ast, id)` exposes the function
+template's declaration pattern coordinates `(WrittenRefId, RegionPart, u16)`
+for every `Deduction` key (`NttpType`, `TtpParams`, `DefaultArg` including
+redeclared defaults, `Constraint`, `Explicit`, `ReturnType`, `ParamType`, and
+`Noexcept`; WP-4742), carried across both PCH snapshots (`FORMAT_VERSION` 270)
+and native BMI declaration images (`IMAGE_VERSION` 178). When a recorded
+`Deduction` region is present, `KILN_VERIFY_WRITTEN_REFS=1` verifies that
+every non-expanded row and failure entry of the key lies in
+`subst_region(ast, id)`. Because deduction executes in non-lexical phases,
+omits unused template defaults, defers non-local `noexcept(expr)` per DR1330,
+and delegates associated constraints to `Satisfaction` keys, `Deduction` keys
+keep their reach-driven account and leave `subst_not_reached` /
+`subst_after_failure` empty; never-substituted pattern entries retain their
+static coordinates in `subst_region`. A `Failed`
 `Deduction` key records its failure point (including `FailReason::CONSTRAINT`
 with a `Satisfaction` delegation when associated constraints fail after
 earlier evidence, `FailReason::CHILD` when a child attempt key failed or
@@ -14176,7 +14334,32 @@ to evaluate a source spelling across all instantiations (an instantiated
 only when ADL is already off by exact AST evidence or when no written
 argument is type-dependent (nor an unexpanded pack, braced initializer list,
 overload set, function or member-function template-id, or error) and no
-written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
+written argument type has associated namespaces, classes, or enumerations.
+For the narrower per-call question — whether an ordinary unqualified call's
+lookup (including instantiation-time ADL) is deferred to instantiation rather
+than bound at template definition time (`[temp.dep]/2`, `[temp.dep.candidate]`,
+WP-4734) — use `Ast::call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool`,
+passing the template-definition (pattern) `CallExpr` (an instantiated
+`CallExpr` has no dependent callee or arguments and returns `false`). It
+returns `true` only when: (1) `expr` is an ordinary `CallExpr` without
+`ExprFlags::MEMBER_SYNTAX` and is not a user-defined literal (`is_udl_call`) —
+operator-syntax calls (`CXXOperatorCallExpr`, `BinaryOperator`,
+`UnaryOperator`, `ArraySubscriptExpr`, etc.) and member calls
+(`CXXMemberCallExpr`) are explicitly out of scope and return `false`; (2) the
+callee, after peeling only `ImplicitCastExpr` (never `ParenExpr`, since
+parenthesizing `(h)(args)` disables ADL per `[basic.lookup.argdep]/1`), is an
+unqualified name eligible for ADL per `[basic.lookup.argdep]/3` — either an
+`UnresolvedLookupExpr` without a nested-name-specifier whose recorded ADL flag
+is set (`aux != 0`), or an unqualified `DeclRefExpr` naming a non-member,
+non-builtin, non-block-scope function or function template (after stripping
+using-shadows); and (3) either at least one written (non-`CXXDefaultArgExpr`)
+argument is type-dependent (`ExprDeps::TYPE` — including pack expansions
+`args...`, `*this` in a class template, and braced-init-list arguments
+containing a type-dependent initializer, while excluding value-dependent-only
+arguments such as a non-type template parameter `N` of non-dependent type), or
+the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
+function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
+argument, whose overload resolution and ADL run at instantiation). `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

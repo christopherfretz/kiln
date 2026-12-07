@@ -594,14 +594,14 @@ pub(crate) struct RowKeys {
 }
 
 impl Sema<'_, '_> {
-    fn written_key_pattern_region(&self, decl: DeclId) -> Option<DeclId> {
+    fn written_key_pattern_region(&self, decl: DeclId, kind: SubstKind) -> Option<DeclId> {
         let written = WrittenRefs::subst_written_decl(&self.ast, decl);
         let refs = &self.ast.written_refs;
-        if refs.has_subst_region(written) {
+        if refs.has_subst_region_for(written, kind) {
             Some(written)
         } else {
             let first = self.ast.first(written);
-            refs.has_subst_region(first).then_some(first)
+            refs.has_subst_region_for(first, kind).then_some(first)
         }
     }
 
@@ -611,7 +611,10 @@ impl Sema<'_, '_> {
     pub(crate) fn short_circuited_constraint_lookups(&self, range: Span) -> u32 {
         let Some(owner) = self.written_key_scope() else { return 0 };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let Some(region) = self.written_key_pattern_region(s.region_decl) else { return 0 };
+        let Some(region) = self.written_key_pattern_region(s.region_decl, SubstKind::Satisfaction)
+        else {
+            return 0;
+        };
         if !range.lo.is_file() || !range.hi.is_file() || self.diags.sm().span_text(range).is_none()
         {
             return 0;
@@ -750,6 +753,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let template = self.ast.first(template);
+        let region_decl = self.inst_template(template);
         let index = self.key_scopes.scopes.len();
         let id = u32::try_from(index).expect("key scope stack exhausted");
         let frame = match self.inst.stack.frames.last_mut() {
@@ -769,7 +773,7 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes.push(KeyScope {
             kind: SubstKind::Deduction,
             template,
-            region_decl: template,
+            region_decl,
             args: ArgListId::EMPTY,
             extra: 0,
             payload: None,
@@ -2900,7 +2904,7 @@ impl Sema<'_, '_> {
                 .types
                 .arg_list_flags(s.args)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
-            || self.written_key_pattern_region(s.region_decl).is_none()
+            || self.written_key_pattern_region(s.region_decl, s.kind).is_none()
             || (s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0)
         {
             self.ast.written_refs.note_subst_not_completed(s.kind);
@@ -3121,7 +3125,7 @@ impl Sema<'_, '_> {
         pending_left: usize,
         prefix: AccountPrefix,
     ) -> KeyAccount {
-        let Some(region_key) = self.written_key_pattern_region(s.region_decl) else {
+        let Some(region_key) = self.written_key_pattern_region(s.region_decl, s.kind) else {
             return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
         };
         // Lazily memoize sorted `R` per `(region_key, kind)`.
@@ -3276,7 +3280,10 @@ impl Sema<'_, '_> {
             return;
         }
         let scope = &self.key_scopes.scopes[id.0 as usize];
-        let Some(region) = self.written_key_pattern_region(scope.region_decl) else { return };
+        let Some(region) = self.written_key_pattern_region(scope.region_decl, SubstKind::Alias)
+        else {
+            return;
+        };
         let refs = &self.ast.written_refs;
         let covered: FxHashSet<_> = scope
             .rows
@@ -4067,7 +4074,7 @@ impl Sema<'_, '_> {
         }
         let entry = if kind == SubstKind::Deduction {
             self.dependent_entry_at_loc(loc, region_decl)
-        } else if let Some(region_key) = self.written_key_pattern_region(region_decl) {
+        } else if let Some(region_key) = self.written_key_pattern_region(region_decl, kind) {
             self.ast.written_refs.subst_region_for(region_key, kind).map(|(w, _, _)| w).find(|&w| {
                 let r = self.ast.written_refs.get(w);
                 r.flags & REF_DEPENDENT != 0 && r.range.lo == loc
@@ -4936,12 +4943,20 @@ mod tests {
                 let w = entry(s).index() as u32;
                 s.ast.written_refs.set_subst_region(
                     t,
-                    &[kiln_ast::written_refs::RegionSpan {
-                        lo: w,
-                        hi: w + 1,
-                        part: kiln_ast::written_refs::RegionPart::DefaultArg,
-                        index: 0,
-                    }],
+                    &[
+                        kiln_ast::written_refs::RegionSpan {
+                            lo: 0,
+                            hi: 0,
+                            part: kiln_ast::written_refs::RegionPart::AliasType,
+                            index: 0,
+                        },
+                        kiln_ast::written_refs::RegionSpan {
+                            lo: w,
+                            hi: w + 1,
+                            part: kiln_ast::written_refs::RegionPart::DefaultArg,
+                            index: 0,
+                        },
+                    ],
                 );
                 let parent =
                     s.key_scope_open(SubstKind::Alias, t, ArgListId::EMPTY, 0, None).unwrap();
@@ -5316,7 +5331,10 @@ mod tests {
 
             s.ast.written_refs.set_subst_region(
                 t,
-                &[RegionSpan { lo: 0, hi: 4, part: RegionPart::Args, index: 0 }],
+                &[
+                    RegionSpan { lo: 0, hi: 4, part: RegionPart::Args, index: 0 },
+                    RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 },
+                ],
             );
             s.ast.written_refs.set_outer_bound(t, &[OuterBoundEntry { entry: e1, spec: t }]);
 
@@ -6061,6 +6079,80 @@ mod tests {
             );
             assert!(s.ast.written_refs.subst_diverged(k));
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+        });
+    }
+
+    /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): a `Deduction` key
+    /// resolves its pattern region through `subst_region(&ast, id)` across
+    /// `ReturnType`, `ParamType`, `DefaultArg`, `Noexcept`, `Explicit`, and
+    /// `Constraint` without giving an unconstrained function template a
+    /// spurious `Satisfaction` region.
+    #[test]
+    fn deduction_key_subst_region_exposes_pattern_coordinates() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionStep, FailReason, RegionPart, RegionSpan, SubstKind,
+        };
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 1);
+            let w1 = entry(s);
+            let w2 = entry(s);
+            let w3 = entry(s);
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let spans = [
+                RegionSpan {
+                    lo: w1.index() as u32,
+                    hi: w1.index() as u32 + 1,
+                    part: RegionPart::ReturnType,
+                    index: 0,
+                },
+                RegionSpan {
+                    lo: w2.index() as u32,
+                    hi: w2.index() as u32 + 1,
+                    part: RegionPart::ParamType,
+                    index: 1,
+                },
+                RegionSpan {
+                    lo: w3.index() as u32,
+                    hi: w3.index() as u32 + 1,
+                    part: RegionPart::Noexcept,
+                    index: 0,
+                },
+            ];
+            s.ast.written_refs.set_subst_region(ft, &spans);
+            assert!(s.ast.written_refs.has_subst_region_for(ft, SubstKind::Deduction));
+            assert!(!s.ast.written_refs.has_subst_region_for(ft, SubstKind::Satisfaction));
+
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, id.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
+            let k = s
+                .close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: FailReason::MISMATCH,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("deduction key committed");
+            let region: Vec<_> = s.ast.written_refs.subst_region(&s.ast, k).collect();
+            assert_eq!(
+                region,
+                vec![
+                    (w1, RegionPart::ReturnType, 0),
+                    (w2, RegionPart::ParamType, 1),
+                    (w3, RegionPart::Noexcept, 0),
+                ]
+            );
+            assert_eq!(s.ast.written_refs.subst_fail(k).and_then(|f| f.entry), Some(w1));
         });
     }
 
