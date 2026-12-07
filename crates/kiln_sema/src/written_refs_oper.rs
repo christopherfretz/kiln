@@ -713,9 +713,9 @@ impl Sema<'_, '_> {
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
         carry_mark: crate::written_specs::CarryLookupMark,
-    ) {
+    ) -> bool {
         if rebuilt == pattern {
-            return;
+            return false;
         }
         let kind = self.ast.exprs.get(pattern).kind();
         let arrow = match kind {
@@ -730,13 +730,15 @@ impl Sema<'_, '_> {
             | ExprKind::CXXDeleteExpr
             | ExprKind::DependentCoawaitExpr
             | ExprKind::CoawaitExpr => false,
-            ExprKind::CXXDependentScopeMemberExpr | ExprKind::MemberExpr => true,
-            _ => return,
+            ExprKind::CXXDependentScopeMemberExpr
+            | ExprKind::MemberExpr
+            | ExprKind::CXXPseudoDestructorExpr => true,
+            _ => return false,
         };
         let ws = self.written_oper_entries(pattern);
         let Some(w) = ws[0] else {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
-            return;
+            return false;
         };
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
@@ -757,9 +759,7 @@ impl Sema<'_, '_> {
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
             }
         }
-        if all_dependent {
-            self.finish_still_dependent_carry(w, carry_mark);
-        }
+        if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
     /// One application `r` of the expansion of the fold-expression
@@ -773,11 +773,11 @@ impl Sema<'_, '_> {
         r: ExprId,
         operands: Option<&[ExprId]>,
         carry_mark: crate::written_specs::CarryLookupMark,
-    ) {
+    ) -> bool {
         let ws = self.written_oper_entries(pattern);
         let Some(w0) = ws[0] else {
             self.maybe_note_oper_spec_miss(pattern, Some(r));
-            return;
+            return false;
         };
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
@@ -797,9 +797,7 @@ impl Sema<'_, '_> {
                 self.push_written_oper_rows(w, slot, keys, pattern, r, &picks);
             }
         }
-        if all_dependent {
-            self.finish_still_dependent_carry(w0, carry_mark);
-        }
+        if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 
     /// The expansion of the fold-expression `pattern` applied no operator
@@ -846,6 +844,10 @@ impl Sema<'_, '_> {
                     n.aux() & 1 != 0
                         && <ExprId as RawId>::from_raw(n.a())
                             .is_some_and(|b| self.could_overload_operand(b))
+                }
+                ExprKind::CXXPseudoDestructorExpr => {
+                    let (b, arrow, _) = ex.pseudo_destructor(pattern);
+                    arrow && self.could_overload_operand(b)
                 }
                 ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
                     self.written_alloc_dependent(pattern)
@@ -1493,7 +1495,14 @@ impl Sema<'_, '_> {
             return Vec::new();
         }
         if self.ast.exprs.get(x).is_type_dependent()
-            && matches!(self.ast.exprs.get(x).kind(), ExprKind::CXXDependentScopeMemberExpr)
+            && match self.ast.exprs.get(x).kind() {
+                ExprKind::CXXDependentScopeMemberExpr => true,
+                ExprKind::CXXPseudoDestructorExpr => {
+                    let (b, _, _) = self.ast.exprs.pseudo_destructor(x);
+                    self.ast.exprs.get(b).is_type_dependent()
+                }
+                _ => false,
+            }
         {
             return vec![OperSel::Dependent];
         }

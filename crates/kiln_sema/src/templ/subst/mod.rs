@@ -743,7 +743,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
         });
         self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
-        self.sema.finish_still_dependent_carry(w, carry_mark);
+        let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
+        self.sema.finish_carry_node(carry_mark, kept);
     }
 
     /// Whether the dependent type `q` substituted at anchor `loc` has a
@@ -862,7 +863,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             None
         };
         self.sema.note_written_spec_still_dependent_qualifiers(w, key, r);
-        self.sema.finish_still_dependent_carry(w, carry_mark);
+        let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
+        self.sema.finish_carry_node(carry_mark, kept);
     }
 
     /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
@@ -1684,7 +1686,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 self.note_spec_template_name_failure(n, loc);
             }
         }
-        self.sema.clamp_carry_credit(carry_mark);
+        self.sema.finish_carry_node(carry_mark, false);
         let underlying = self.sema.template_name_for(d);
         Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
             nns: q,

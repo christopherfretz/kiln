@@ -159,14 +159,14 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.subst_expr_depth -= 1;
         if let Some(errors) = written {
-            match r {
-                Ok(r) => {
-                    self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
-                    let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                    self.sema.note_written_spec_oper(e, r, ops, carry_mark);
-                    self.sema.clamp_carry_credit(carry_mark);
-                }
-                Err(_) => self.sema.note_written_spec_failed(e, errors),
+            if let Ok(r) = r {
+                let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
+                let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
+                let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+            } else {
+                self.sema.note_written_spec_failed(e, errors);
+                self.sema.finish_carry_node(carry_mark, false);
             }
         }
         let r = r?;
@@ -3509,13 +3509,13 @@ impl Substituter<'_, '_, '_> {
             self.inherit_written_extent(c, r);
         }
         if let Some(errors) = written {
-            match r {
-                Ok(r) => {
-                    self.sema.note_written_spec_expr(c, r, None, carry_mark);
-                    self.sema.note_written_spec_oper(c, r, None, carry_mark);
-                    self.sema.clamp_carry_credit(carry_mark);
-                }
-                Err(_) => self.sema.note_written_spec_failed(c, errors),
+            if let Ok(r) = r {
+                let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+            } else {
+                self.sema.note_written_spec_failed(c, errors);
+                self.sema.finish_carry_node(carry_mark, false);
             }
         }
         r

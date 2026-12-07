@@ -15907,6 +15907,320 @@ int f(tup<int, long>& t) { return h<0>(t); }
     }
 }
 
+fn parse_written_refs_checked(
+    name: &str,
+    src: &str,
+    clang_compat: u32,
+    verify_written_refs: bool,
+) -> (kiln_parse::ParsedTu, SourceManager, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        clang_compat,
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.take();
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        diags.is_empty(),
+        "{name} compat {clang_compat} verify={verify_written_refs} diags: {diags:?}\n{dump}"
+    );
+    assert!(
+        tu.shadow_failed_repeat_mismatches.is_empty(),
+        "{name} compat {clang_compat} shadow mismatches: {:?}",
+        tu.shadow_failed_repeat_mismatches
+    );
+    (tu, sm, dump)
+}
+
+/// WP-4761 (F8): sibling still-dependent carries on one member access (`'tm'`
+/// and `'->'`) must stay independent when `operator->` resolves during the
+/// explicit-argument step (`arrowop`, chained `P1 -> P2 -> Mem*`, and alias
+/// route `aliasB`), so `'->'` is never dropped after `'tm'` keeps its own miss.
+#[test]
+fn wp4761_sibling_arrow_member_carries_fail_closed() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const ARROWOP: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem { template<class U> int tm(int); }; struct P { Mem* operator->(); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P&>()->template tm<U>(0)) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ARROWOP_CHAIN: &str = r"
+template<class T> T dv();
+template<int I> struct Sel {
+  struct Mem { template<class U> int tm(int); };
+  struct P2 { Mem* operator->(); };
+  struct P1 { P2 operator->(); };
+};
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P1&>()->template tm<U>(0)) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ALIAS_B: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem { template<class U> int tm(int); }; struct P { Mem* operator->(); }; };
+template<int I, class U> using A = decltype(dv<typename Sel<I>::P&>()->template tm<U>(0));
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> A<I, U> h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    let has_miss = |tu: &kiln_parse::ParsedTu, sm: &SourceManager, tok: &str| {
+        let refs = &tu.ast.written_refs;
+        refs.spec_misses().iter().any(|m| {
+            refs.iter().any(|(_, e)| e.range.lo == m.at && sm.span_text(e.range) == Some(tok))
+        })
+    };
+
+    for clang_compat in [19, 22] {
+        for (label, src) in [("arrowop.cpp", ARROWOP), ("arrowop_chain.cpp", ARROWOP_CHAIN)] {
+            let (_, _, off) = parse_written_refs_checked(label, src, clang_compat, false);
+            let (tu, sm, on) = parse_written_refs_checked(label, src, clang_compat, true);
+            assert_eq!(off, on, "{label} compat {clang_compat}");
+            let refs = &tu.ast.written_refs;
+            let deduce: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected
+                })
+                .collect();
+            assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
+            let (kid, key) = deduce[0];
+            assert_eq!(key.unaccounted(), Some(2), "{label} compat {clang_compat}:\n{on}");
+            assert_eq!(refs.subst_misses(kid), 2, "{label} compat {clang_compat}:\n{on}");
+            assert!(has_miss(&tu, &sm, "->"), "{label} missing '->' miss:\n{on}");
+            assert!(has_miss(&tu, &sm, "tm"), "{label} missing 'tm' miss:\n{on}");
+        }
+
+        let (_, _, off) = parse_written_refs_checked("aliasB.cpp", ALIAS_B, clang_compat, false);
+        let (tu, sm, on) = parse_written_refs_checked("aliasB.cpp", ALIAS_B, clang_compat, true);
+        assert_eq!(off, on, "aliasB compat {clang_compat}");
+        assert!(has_miss(&tu, &sm, "->"), "aliasB missing '->' miss:\n{on}");
+        assert!(has_miss(&tu, &sm, "tm"), "aliasB missing 'tm' miss:\n{on}");
+    }
+}
+
+fn count_concrete_arrow_rows(
+    tu: &kiln_parse::ParsedTu,
+    sm: &SourceManager,
+    kid: kiln_ast::written_refs::SubstKeyId,
+) -> usize {
+    use kiln_ast::written_refs::SUBST_DEPENDENT;
+    let refs = &tu.ast.written_refs;
+    refs.subst_rows(kid)
+        .iter()
+        .filter(|r| {
+            r.entity.is_some()
+                && r.flags & SUBST_DEPENDENT == 0
+                && sm.span_text(refs.get(r.entry).range) == Some("->")
+        })
+        .count()
+}
+
+/// WP-4761 (F9): overloaded `operator->` resolved during explicit-argument
+/// substitution of a pseudo-destructor (`->~U()`, single and chained
+/// `P1 -> P2 -> Mem*`, plus ADL route) records concrete keyed `'->'` rows;
+/// removing `operator->` fails at `'->'` with `sema_member_reference_suggestion`.
+#[test]
+fn wp4761_arrow_pseudo_dtor_single_chain_adl_and_noop() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+    use kiln_diag::DiagId;
+
+    const ARROWDTOR: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P&>()->~U()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ARROWDTOR_NOOP: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem {}; struct P {}; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P&>()->~U()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ARROWDTOR_CHAIN: &str = r"
+template<class T> T dv();
+template<int I> struct Sel {
+  struct Mem {};
+  struct P2 { Mem* operator->(); };
+  struct P1 { P2 operator->(); };
+};
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P1&>()->~U()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ARROWDTOR_ADL: &str = r"
+namespace ns {
+  template<int I> struct Tag {};
+  template<int I> struct Mem {};
+  template<int I> struct P { Mem<I>* operator->(); };
+  template<int I> P<I>& pick(Tag<I>);
+}
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(pick(ns::Tag<I>{})->~U()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    for clang_compat in [19, 22] {
+        for (label, src, expect_arrows) in [
+            ("arrowdtor.cpp", ARROWDTOR, 1usize),
+            ("arrowdtor_chain.cpp", ARROWDTOR_CHAIN, 2),
+            ("arrowdtor_adl.cpp", ARROWDTOR_ADL, 1),
+        ] {
+            let (_, _, off) = parse_written_refs_checked(label, src, clang_compat, false);
+            let (tu, sm, on) = parse_written_refs_checked(label, src, clang_compat, true);
+            assert_eq!(off, on, "{label} compat {clang_compat}");
+            let refs = &tu.ast.written_refs;
+            let deduce: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected
+                })
+                .collect();
+            assert_eq!(deduce.len(), 1, "{label} compat {clang_compat}:\n{on}");
+            let (kid, key) = deduce[0];
+            assert_eq!(key.unaccounted(), Some(0), "{label} compat {clang_compat}:\n{on}");
+            assert_eq!(count_concrete_arrow_rows(&tu, &sm, kid), expect_arrows, "{label}:\n{on}");
+            assert!(refs.spec_misses().is_empty(), "{label} unexpected miss:\n{on}");
+        }
+
+        let (_, _, off) =
+            parse_written_refs_checked("arrowdtor_noop.cpp", ARROWDTOR_NOOP, clang_compat, false);
+        let (tu, sm, on) =
+            parse_written_refs_checked("arrowdtor_noop.cpp", ARROWDTOR_NOOP, clang_compat, true);
+        assert_eq!(off, on, "arrowdtor_noop compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        let failed: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+            .collect();
+        assert_eq!(failed.len(), 1, "arrowdtor_noop:\n{on}");
+        let (fk, fk_info) = failed[0];
+        assert_eq!(fk_info.unaccounted(), Some(0), "arrowdtor_noop:\n{on}");
+        let sf = refs.subst_fail(fk).expect("subst_fail");
+        assert_eq!(
+            sf.reason.diag(),
+            Some(DiagId::sema_member_reference_suggestion),
+            "arrowdtor_noop:\n{on}"
+        );
+        assert_eq!(sm.span_text(refs.get(sf.entry.expect("at")).range), Some("->"));
+    }
+}
+
+/// WP-4761 (F9): alias-template route, cache order (accepted call before and
+/// after rejected deduction), and conversion-function member access through
+/// overloaded `operator->` all record concrete keyed `'->'` rows.
+#[test]
+fn wp4761_arrow_pseudo_dtor_alias_cache_and_conv() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const ARROWDTOR_ALIAS: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+template<int I, class U> using A = decltype(dv<typename Sel<I>::P&>()->~U());
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> A<I, U> h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+    const ARROWDTOR_CACHE: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P&>()->~U()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f1(tup<int, long>& t, pr<Sel<0>::Mem>& p) { h<0>(p); return h<0>(t); }
+int f2(tup<int, long>& t, pr<Sel<1>::Mem>& p) { int r = h<1>(t); h<1>(p); return r; }
+";
+    const ARROWCONV: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem { operator int(); }; struct P { Mem* operator->(); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::P&>()->operator int(), dv<U>()) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    for clang_compat in [19, 22] {
+        let (_, _, off) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, false);
+        let (tu, sm, on) =
+            parse_written_refs_checked("arrowdtor_alias.cpp", ARROWDTOR_ALIAS, clang_compat, true);
+        assert_eq!(off, on, "arrowdtor_alias compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        let alias_keys: Vec<_> =
+            refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
+        assert_eq!(alias_keys.len(), 1, "arrowdtor_alias:\n{on}");
+        assert_eq!(alias_keys[0].1.unaccounted(), Some(0), "arrowdtor_alias:\n{on}");
+        assert_eq!(
+            count_concrete_arrow_rows(&tu, &sm, alias_keys[0].0),
+            1,
+            "arrowdtor_alias:\n{on}"
+        );
+
+        let (_, _, off) =
+            parse_written_refs_checked("arrowdtor_cache.cpp", ARROWDTOR_CACHE, clang_compat, false);
+        let (tu, sm, on) =
+            parse_written_refs_checked("arrowdtor_cache.cpp", ARROWDTOR_CACHE, clang_compat, true);
+        assert_eq!(off, on, "arrowdtor_cache compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        let deduce: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(deduce.len(), 2, "arrowdtor_cache:\n{on}");
+        for (kid, key) in deduce {
+            assert_eq!(key.unaccounted(), Some(0), "arrowdtor_cache:\n{on}");
+            assert_eq!(count_concrete_arrow_rows(&tu, &sm, kid), 1, "arrowdtor_cache:\n{on}");
+        }
+
+        let (_, _, off) =
+            parse_written_refs_checked("arrowconv.cpp", ARROWCONV, clang_compat, false);
+        let (tu, sm, on) =
+            parse_written_refs_checked("arrowconv.cpp", ARROWCONV, clang_compat, true);
+        assert_eq!(off, on, "arrowconv compat {clang_compat}");
+        let refs = &tu.ast.written_refs;
+        let deduce: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected)
+            .collect();
+        assert_eq!(deduce.len(), 1, "arrowconv:\n{on}");
+        assert_eq!(count_concrete_arrow_rows(&tu, &sm, deduce[0].0), 1, "arrowconv:\n{on}");
+    }
+}
+
 /// WP-4705: `Deduction` NNS-access failures record `at=` on the failing
 /// dependent qualifier entry across both unconstrained and constrained
 /// (`requires`) function templates, using the incremental `KeyScopes` index.

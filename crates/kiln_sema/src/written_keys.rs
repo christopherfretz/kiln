@@ -326,6 +326,7 @@ pub(crate) struct CarriedLookupCheck {
     pub(crate) entry: WrittenRefId,
     pub(crate) bound: u32,
     pub(crate) recorded: u32,
+    pub(crate) charged: u32,
     pub(crate) kept_reached: bool,
 }
 
@@ -7635,12 +7636,14 @@ mod tests {
                         entry: w0,
                         bound: 2,
                         recorded: 1,
+                        charged: 0,
                         kept_reached: false,
                     },
                     super::CarriedLookupCheck {
                         entry: w1,
                         bound: 2,
                         recorded: 1,
+                        charged: 0,
                         kept_reached: true,
                     },
                 ],
@@ -7649,13 +7652,162 @@ mod tests {
             let diags = sink.take();
             assert_eq!(diags.len(), 2, "expected 2 F7 carry-count faults: {diags:?}");
             assert!(
-                diags.iter().any(|d| d.message.contains("was dropped with 2 bound lookup(s) > 1")),
+                diags.iter().any(|d| d
+                    .message
+                    .contains("was dropped with 2 bound lookup(s) > 1 recorded + 0 charged")),
                 "{diags:?}"
             );
             assert!(
                 diags.iter().any(|d| d
                     .message
-                    .contains("had 2 bound > 1 recorded lookups under complete key")),
+                    .contains("had 2 bound > 1 recorded + 0 charged lookups under complete key")),
+                "{diags:?}"
+            );
+        });
+    }
+
+    /// WP-4761 (F8): two sibling still-dependent carries sharing one AST node
+    /// both stay reached independently; `recorded_lookups` is never inflated by
+    /// a deficit, and `charged_lookups` settles only in `finish_carry_node`.
+    #[test]
+    fn sibling_carries_keep_charged_separate_from_recorded() {
+        use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup, RefQualifier, RefRole, WrittenRef};
+        use kiln_source::Span;
+
+        with_diagnostics(|s, _| {
+            let f = s.diags.sm().add_virtual("f8.cpp", "p->tm".to_owned()).unwrap();
+            let span = |a, b| Span::new(s.diags.sm().loc(f, a), s.diags.sm().loc(f, b));
+            let mut add = |range| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range,
+                        entity: None,
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: REF_DEPENDENT,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let (w_tm, w_arrow) = (add(span(3, 5)), add(span(1, 3)));
+            s.push_test_written_attempt(s.ast.tu);
+            let mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempt_bound_lookup();
+            let k_tm = s.finish_still_dependent_carry(w_tm, mark);
+            let k_arrow = s.finish_still_dependent_carry(w_arrow, mark);
+            assert!(k_tm && k_arrow, "both siblings must stay reached independently");
+            s.finish_carry_node(mark, k_tm || k_arrow);
+            assert!(
+                !s.finish_still_dependent_carry(w_tm, mark),
+                "child deficit settled on charged"
+            );
+            let attempt = s.key_scopes.substitution_attempts.pop().unwrap();
+            assert_eq!((attempt.recorded_lookups, attempt.charged_lookups), (0, 2));
+        });
+    }
+
+    /// WP-4761 (F8): Check 5 catches a dropped sibling carry (`w_arrow`) even
+    /// when the first sibling (`w_tm`) kept its own `SpecMiss`.
+    #[test]
+    fn verifier_catches_dropped_sibling_carry() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, REF_DEPENDENT, RefLookup, RefQualifier, RefRole,
+            SUBST_DEPENDENT, SpecMiss, SubstAccountCommit, SubstOutcome, SubstRef, WrittenRef,
+        };
+        use kiln_source::Span;
+
+        let dep_row = |entry| SubstRef {
+            entry,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: SUBST_DEPENDENT,
+            how: RefLookup::None,
+        };
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("f8v.cpp", "p->tm".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let mut add = |a, b| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(a), lo(b)),
+                        entity: None,
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: REF_DEPENDENT,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let tu = s.ast.tu;
+            let (w_tm, w_arrow) = (add(3, 5), add(1, 3));
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            s.set_verify_written_substitutions(true);
+            let extra = DeductionExtra::try_new(DeductionStep::Deduce, 1, 0).unwrap().encode();
+            let k_dep = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    a_int,
+                    extra,
+                    &[dep_row(w_tm), dep_row(w_arrow)],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 1,
+                        misses: 1,
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .unwrap();
+            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(3) });
+            s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
+                owner: tu,
+                key: Some(k_dep),
+                occurrences: vec![w_tm],
+                covered: Vec::new(),
+                missed_locs: Vec::new(),
+                carried_bound_quals: Vec::new(),
+                carried_lookups: vec![
+                    super::CarriedLookupCheck {
+                        entry: w_tm,
+                        bound: 3,
+                        recorded: 1,
+                        charged: 0,
+                        kept_reached: true,
+                    },
+                    super::CarriedLookupCheck {
+                        entry: w_arrow,
+                        bound: 3,
+                        recorded: 1,
+                        charged: 0,
+                        kept_reached: false,
+                    },
+                ],
+            });
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 1, "expected 1 dropped-sibling carry fault: {diags:?}");
+            assert!(
+                diags[0]
+                    .message
+                    .contains("was dropped with 3 bound lookup(s) > 1 recorded + 0 charged"),
                 "{diags:?}"
             );
         });

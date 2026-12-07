@@ -2504,17 +2504,18 @@ impl Sema<'_, '_> {
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
         for check in &attempt.carried_lookups {
-            if check.recorded >= check.bound {
+            if check.recorded.saturating_add(check.charged) >= check.bound {
                 continue;
             }
             let at = wr.get(check.entry).range.lo;
             let name = self.decl_name(attempt.owner);
             if !check.kept_reached {
                 let msg = format!(
-                    "still-dependent carry occurrence {} of '{name}' was dropped with {} bound lookup(s) > {} recorded",
+                    "still-dependent carry occurrence {} of '{name}' was dropped with {} bound lookup(s) > {} recorded + {} charged",
                     check.entry.index(),
                     check.bound,
                     check.recorded,
+                    check.charged,
                 );
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                     .arg(msg)
@@ -2554,17 +2555,19 @@ impl Sema<'_, '_> {
             if key_claims_complete || !has_miss {
                 let msg = if key_claims_complete {
                     format!(
-                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded lookups under complete key",
+                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded + {} charged lookups under complete key",
                         check.entry.index(),
                         check.bound,
                         check.recorded,
+                        check.charged,
                     )
                 } else {
                     format!(
-                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded lookups with no covering row or SpecMiss",
+                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded + {} charged lookups with no covering row or SpecMiss",
                         check.entry.index(),
                         check.bound,
                         check.recorded,
+                        check.charged,
                     )
                 };
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))

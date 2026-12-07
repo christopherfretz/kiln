@@ -162,7 +162,7 @@ impl Substituter<'_, '_, '_> {
         self.check_stack(|_| loc)?;
         let carry_mark = self.sema.attempt_carry_mark();
         let inner = self.ty_node(q.without_quals(), loc, use_);
-        self.sema.clamp_carry_credit(carry_mark);
+        self.sema.finish_carry_node(carry_mark, false);
         let inner = inner?;
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);

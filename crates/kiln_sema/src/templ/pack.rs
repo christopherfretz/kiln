@@ -944,8 +944,8 @@ impl Substituter<'_, '_, '_> {
         let r = f(self.sema);
         self.sema.oper_override = None;
         if self.sema.ast.written_refs.is_on() {
-            self.sema.note_written_spec_fold(e, r, operands, carry_mark);
-            self.sema.clamp_carry_credit(carry_mark);
+            let kept = self.sema.note_written_spec_fold(e, r, operands, carry_mark);
+            self.sema.finish_carry_node(carry_mark, kept);
         }
         r
     }

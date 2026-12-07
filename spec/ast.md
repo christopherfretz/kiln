@@ -12196,8 +12196,11 @@ still-dependent carry) has either a covering keyed row or a `SpecMiss` (never
 `unaccounted=0` without a covering row for a bound qualifier); verifies that a
 still-dependent carry drops its occurrence from the attempt's reached set only
 when every semantic lookup that bound while substituting it was recorded as a
-concrete row under a committing key (`recorded >= bound`, otherwise keeping it
-reached so the miss stays); rejects spurious `SpecMiss` rows at occurrences
+concrete row under a committing key or already charged by a completed child
+node (`recorded + charged >= bound`, keeping `recorded` strictly for concrete
+keyed rows and settling `charged` only after all sibling carries on the same
+AST node finish, so sibling carries such as a member name and its `->` stay
+independent and fail closed); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
 them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
 `Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,
