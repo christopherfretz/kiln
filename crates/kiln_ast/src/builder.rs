@@ -1335,8 +1335,12 @@ impl<'a> AstBuilder<'a> {
         while t.qflags(q).contains(TypeFlags::VARIABLY_MODIFIED) {
             q = match t.view(q.ty()) {
                 TypeView::VariableArray { elem, size } => {
-                    if self.deps(size).contains(ExprDeps::INSTANTIATION) {
+                    let sd = self.deps(size);
+                    if sd.contains(ExprDeps::INSTANTIATION) {
                         d |= ExprDeps::INSTANTIATION;
+                    }
+                    if sd.contains(ExprDeps::LOCAL) {
+                        d |= ExprDeps::LOCAL;
                     }
                     elem
                 }
@@ -1724,16 +1728,40 @@ impl<'a> AstBuilder<'a> {
         }
     }
 
+    /// Whether `n` (which carries `DeclFlags::DEPENDENT_CTX`) is a local
+    /// variable, parameter, structured binding or contract result binding of a
+    /// function/block rather than a template parameter or a member of a
+    /// dependent class. Referencing such a declaration does not by itself make
+    /// an expression instantiation-dependent (`[temp.dep]`), only dependent on
+    /// local remapping during instantiation ([`ExprDeps::LOCAL`]).
+    fn is_local_dependent_decl(&self, n: &crate::decl::DeclNode) -> bool {
+        match n.kind() {
+            DeclKind::ParmVar | DeclKind::ContractResultName => true,
+            DeclKind::Var | DeclKind::Binding => {
+                n.ctx().is_some_and(|c| self.ast.decls.get(c).kind().is_function())
+            }
+            _ => false,
+        }
+    }
+
     /// Dependence an id-expression gets from the declaration it names
     /// beyond its type ([temp.dep.constexpr]/2): a non-type template
     /// parameter is value-dependent; so is a potentially-constant variable
     /// with a value-dependent initializer. A declaration in a dependent
-    /// context makes the reference instantiation-dependent.
+    /// context makes the reference instantiation-dependent unless it is a
+    /// local variable, parameter, structured binding or contract result
+    /// binding of a function, which carries [`ExprDeps::LOCAL`] so
+    /// substitution remaps it without marking the expression
+    /// instantiation-dependent.
     pub(crate) fn decl_deps(&self, d: DeclId) -> ExprDeps {
         let n = self.ast.decls.get(d);
         let mut deps = ExprDeps::NONE;
         if n.has(DeclFlags::DEPENDENT_CTX) {
-            deps |= ExprDeps::INSTANTIATION;
+            if self.is_local_dependent_decl(n) {
+                deps |= ExprDeps::LOCAL;
+            } else {
+                deps |= ExprDeps::INSTANTIATION;
+            }
         }
         // A function or template parameter pack names an unexpanded pack
         // ([temp.variadic]/5); its type is the pack expansion (a non-type
@@ -3646,7 +3674,7 @@ impl<'a> AstBuilder<'a> {
                 // never-dependent closure capturing a parameter of a
                 // member template is not dependent (spec/sema-lambda.md
                 // §9).
-                let d = self.deps(e).without(ExprDeps::TYPE_VALUE_INST);
+                let d = self.deps(e).without(ExprDeps::TYPE_VALUE_INST | ExprDeps::LOCAL);
                 deps |= if expands { d.without(ExprDeps::UNEXPANDED_PACK) } else { d };
             }
         }

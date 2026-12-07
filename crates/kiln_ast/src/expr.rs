@@ -375,6 +375,11 @@ impl ExprDeps {
     pub const UNEXPANDED_PACK: ExprDeps = ExprDeps(8);
     /// Contains an error (recovery expression or error type).
     pub const ERROR: ExprDeps = ExprDeps(16);
+    /// References a non-dependent local variable, parameter, structured
+    /// binding, or contract result binding of a template function/block:
+    /// not instantiation-dependent (`[temp.dep]`), but template instantiation
+    /// must rebuild the expression to remap the local declaration.
+    pub const LOCAL: ExprDeps = ExprDeps(32);
     /// Type-, value- and instantiation-dependent.
     pub const TYPE_VALUE_INST: ExprDeps = ExprDeps(7);
     /// Value- and instantiation-dependent.
@@ -1179,6 +1184,10 @@ impl ExprNode {
     /// True if value-dependent.
     pub const fn is_value_dependent(&self) -> bool {
         self.deps.contains(ExprDeps::VALUE)
+    }
+    /// True if instantiation-dependent.
+    pub const fn is_instantiation_dependent(&self) -> bool {
+        self.deps.contains(ExprDeps::INSTANTIATION)
     }
 }
 

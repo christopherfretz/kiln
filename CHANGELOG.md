@@ -8,6 +8,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4734)
+
+- Add `Ast::call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool`
+  (and `ExprNode::is_instantiation_dependent(&self) -> bool`) to report
+  whether an ordinary unqualified `CallExpr` defers lookup and
+  argument-dependent lookup to template instantiation (`[temp.dep]/2`,
+  `[temp.dep.candidate]`, `spec/ast.md` §20.1). Operator-syntax calls and
+  member calls are explicitly out of scope and return `false`.
+
+### Fixed (WP-4734)
+
+- Stop setting `ExprDeps::INSTANTIATION` on references to non-dependent
+  template-local variables, parameters, structured bindings, and contract
+  result bindings (`AstBuilder::decl_deps`), using spare bit
+  `ExprDeps::LOCAL` instead (`Substituter::needs_rebuild` and BMI body
+  serialization/validation preserve `ExprDeps::LOCAL` so specializations
+  continue to remap locals and re-check expressions; `spec/ast.md` §5.1).
+  Non-dependent unqualified calls inside member templates of non-template
+  classes (such as `h(*this, radix, v)`) and non-dependent array `new`
+  expressions with template-local bounds (`new char[n + 1]`) are no longer
+  spuriously marked instantiation-dependent.
+
 ### Fixed (WP-4728)
 
 - Read the process command line via `std::env::args_os()` in `kiln_driver`

@@ -3569,7 +3569,7 @@ struct ExprNode {        // 20 bytes
     kind: ExprKind,      // u8 (§5.3)
     bits: u8,            // value category (2: prvalue/lvalue/xvalue) | object kind (2: ordinary/bitfield/vector elt)
                          //   | 4 per-kind flags (e.g. part_of_explicit_cast, postfix, arrow, adl)
-    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR (+3 spare)
+    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR LOCAL (+2 spare)
     aux: u8,             // operator / cast kind / literal radix / trait kind
     ty: QualType,        // never a reference type ([expr.type]/1); placeholder builtins for overload sets etc.
     loc: Loc,            // operator / start token location
@@ -3582,11 +3582,24 @@ struct ExprNode {        // 20 bytes
 - **Dependence** (`deps`) is computed at construction from children and
   the node's own rule ([temp.dep.expr], [temp.dep.constexpr]); it is never
   recomputed. `ERROR` propagates from `RecoveryExpr` and error types.
-  A variably modified type contributes the `INSTANTIATION` bit of its
-  variable length array bounds (`AstBuilder::type_deps`, clang's
+  `LOCAL` (bit 5, WP-4734) is set on references to non-dependent local
+  variables, parameters, structured bindings, and contract result bindings
+  of a function/block in a dependent context (`DeclFlags::DEPENDENT_CTX`)
+  and propagates through compound expressions and variably modified array
+  bounds, so template instantiation (`Substituter::needs_rebuild`) still
+  rebuilds those expressions to remap each specialization's locals without
+  marking them `INSTANTIATION`. Consequently, a non-dependent expression
+  inside a template that names only non-dependent locals/parameters (such
+  as an unqualified call `h(*this, radix, v)` inside a member template of a
+  non-template class) does not carry `ExprDeps::INSTANTIATION`, matching
+  [temp.dep] and Clang; references to template parameters, members of a
+  dependent class (including static data members of a class template), and
+  dependent types continue to carry `INSTANTIATION`.
+  A variably modified type contributes the `INSTANTIATION` and `LOCAL` bits
+  of its variable length array bounds (`AstBuilder::type_deps`, clang's
   `ArrayType` taking its size expression's dependence): `sizeof(int[w])`
   in a function template is rebuilt by each specialization with its own
-  `w`, although `int[w]` depends on no template parameter (WP-1525).
+  `w`, although `int[w]` depends on no template parameter (WP-1525, WP-4734).
 - Inline encodings: `IntegerLiteral` ≤ 64 bits stores the value in `a|b`
   (wider: `a` = `ConstValueId`); `CharacterLiteral`/`CXXBoolLiteral`
   in `a`; `FloatingLiteral` in `a` = `ConstValueId`; unary/cast: `a` =
@@ -13559,7 +13572,32 @@ to evaluate a source spelling across all instantiations (an instantiated
 only when ADL is already off by exact AST evidence or when no written
 argument is type-dependent (nor an unexpanded pack, braced initializer list,
 overload set, function or member-function template-id, or error) and no
-written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
+written argument type has associated namespaces, classes, or enumerations.
+For the narrower per-call question — whether an ordinary unqualified call's
+lookup (including instantiation-time ADL) is deferred to instantiation rather
+than bound at template definition time (`[temp.dep]/2`, `[temp.dep.candidate]`,
+WP-4734) — use `Ast::call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool`,
+passing the template-definition (pattern) `CallExpr` (an instantiated
+`CallExpr` has no dependent callee or arguments and returns `false`). It
+returns `true` only when: (1) `expr` is an ordinary `CallExpr` without
+`ExprFlags::MEMBER_SYNTAX` and is not a user-defined literal (`is_udl_call`) —
+operator-syntax calls (`CXXOperatorCallExpr`, `BinaryOperator`,
+`UnaryOperator`, `ArraySubscriptExpr`, etc.) and member calls
+(`CXXMemberCallExpr`) are explicitly out of scope and return `false`; (2) the
+callee, after peeling only `ImplicitCastExpr` (never `ParenExpr`, since
+parenthesizing `(h)(args)` disables ADL per `[basic.lookup.argdep]/1`), is an
+unqualified name eligible for ADL per `[basic.lookup.argdep]/3` — either an
+`UnresolvedLookupExpr` without a nested-name-specifier whose recorded ADL flag
+is set (`aux != 0`), or an unqualified `DeclRefExpr` naming a non-member,
+non-builtin, non-block-scope function or function template (after stripping
+using-shadows); and (3) either at least one written (non-`CXXDefaultArgExpr`)
+argument is type-dependent (`ExprDeps::TYPE` — including pack expansions
+`args...`, `*this` in a class template, and braced-init-list arguments
+containing a type-dependent initializer, while excluding value-dependent-only
+arguments such as a non-type template parameter `N` of non-dependent type), or
+the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
+function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
+argument, whose overload resolution and ADL run at instantiation). `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

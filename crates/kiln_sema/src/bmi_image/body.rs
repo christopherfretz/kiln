@@ -1701,7 +1701,12 @@ pub(super) fn validate_section(
             || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
             || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
-            || e.deps & !ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK).bits() != 0
+            || e.deps
+                & !ExprDeps::TYPE_VALUE_INST
+                    .with(ExprDeps::UNEXPANDED_PACK)
+                    .with(ExprDeps::LOCAL)
+                    .bits()
+                != 0
         {
             return bad("bad expression bits");
         }
@@ -3622,9 +3627,13 @@ impl Sema<'_, '_> {
         let ty = self.image_ty(img, tys, ids, e.ty);
         let loc = main.get(e.loc);
         let mut deps = ExprDeps::NONE;
-        for d in
-            [ExprDeps::TYPE, ExprDeps::VALUE, ExprDeps::INSTANTIATION, ExprDeps::UNEXPANDED_PACK]
-        {
+        for d in [
+            ExprDeps::TYPE,
+            ExprDeps::VALUE,
+            ExprDeps::INSTANTIATION,
+            ExprDeps::UNEXPANDED_PACK,
+            ExprDeps::LOCAL,
+        ] {
             if e.deps & d.bits() != 0 {
                 deps |= d;
             }

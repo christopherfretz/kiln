@@ -10,7 +10,7 @@ use kiln_abi::{
 };
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{ExprFlags, ExprKind};
+use kiln_ast::expr::{ExprDeps, ExprFlags, ExprKind};
 use kiln_ast::ids::{DeclId, ExprId, StmtId};
 use kiln_ast::roles::expr_roles;
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
@@ -1000,5 +1000,653 @@ fn consteval_blocks_and_lambda_initializer_owners() {
             .unwrap();
             assert_eq!(report.errors, 0, "{:?}", report.first_error);
         }
+    }
+}
+
+const WP4734_REPRO_AND_SHAPES: &str = r#"
+namespace n {
+struct S;
+constexpr bool h(S, unsigned, long long&);
+struct S {
+  int val = 0;
+  template <typename T> constexpr bool g(unsigned radix, T& r) const {
+    long long v = 0;
+    if (h(*this, radix, v)) return true;
+    r = static_cast<T>(v);
+    return false;
+  }
+  template <typename T> int call_this_non_tmpl() const {
+    long long v = 0;
+    return h(*this, 10u, v) ? 1 : 0;
+  }
+};
+constexpr bool h(S s, unsigned radix, long long& out) {
+  out = static_cast<long long>(s.val) + static_cast<long long>(radix);
+  return radix == 0;
+}
+
+struct Tag {};
+struct Box { long v; };
+struct NestBox { Box b; int tag; };
+constexpr int f_free(int) { return 1; }
+constexpr int f_free(Tag) { return 2; }
+constexpr int f_box(Box) { return 3; }
+constexpr int f_nest_box(NestBox) { return 4; }
+constexpr int f_pack(Tag) { return 5; }
+constexpr int f_pack(Tag, int) { return 6; }
+constexpr int f_pack(Tag, int, int) { return 7; }
+constexpr int sink2(int a, int b) { return a + b; }
+constexpr int f_def(int x = 0) { return x; }
+
+template <class U> constexpr int ht(Tag) { return 10; }
+template <class U> constexpr int ht(int) { return 11; }
+template <int K> constexpr int ht_nttp(Tag) { return K; }
+template <class T> using AliasInt = int;
+
+struct Functor {
+  constexpr int operator()(int x) const { return x; }
+  constexpr int operator+(const Functor&) const { return 1; }
+  constexpr bool operator!() const { return false; }
+};
+} // namespace n
+
+constexpr int top_h(int x) { return x; }
+constexpr int operator""_k(unsigned long long v) { return static_cast<int>(v); }
+
+namespace probes {
+using n::Tag;
+
+template <class T> int p_type_dep(T t) { return f_free(t); }
+template <class T> int p_adl_only(T t) { return adl_late(t); }
+template <class... Ts> int p_type_pack(Tag tag, Ts... xs) { return f_pack(tag, xs...); }
+template <int... Ns> int p_nttp_pack(Tag tag) { return f_pack(tag, Ns...); }
+template <int... Ns> int p_unexpanded_nttp(Tag tag) { return n::sink2(f_pack(tag, Ns)...); }
+template <int N> int p_val_dep_only() { return n::f_free(N); }
+template <int N> int p_val_dep_unqual() { using n::f_free; return f_free(N); }
+template <class T> int p_sizeof_arg() { using n::f_free; return f_free(static_cast<int>(sizeof(T))); }
+template <class T> int p_braced_dep(T t) { using n::f_box; return f_box({t}); }
+template <class T> int p_braced_nested_dep(T t) { using n::f_nest_box; return f_nest_box({{t}, 0}); }
+template <class T> int p_braced_concrete() { using n::f_box; return f_box({1L}); }
+template <int N> int p_braced_val_only() { using n::f_box; return f_box({N}); }
+
+template <class T> int p_explicit_dep_targ(Tag tag) { using n::ht; return ht<T>(tag); }
+template <int N> int p_explicit_nttp_targ(Tag tag) { using n::ht_nttp; return ht_nttp<N>(tag); }
+template <class T> int p_explicit_concrete_dep_arg(T t) { using n::ht; return ht<int>(t); }
+template <class T> int p_explicit_concrete_no_dep_arg(Tag tag) { using n::ht; return ht<int>(tag); }
+template <class T> int p_explicit_alias_targ(Tag tag) { using n::ht; return ht<n::AliasInt<T>>(tag); }
+template <class T> int p_explicit_qualified(Tag tag) { return n::ht<T>(tag); }
+template <class T> int p_explicit_paren(Tag tag) { using n::ht; return (ht<T>)(tag); }
+
+template <class T> int p_paren_callee(T t) { using n::f_free; return (f_free)(t); }
+template <class T> int p_qual_callee(T t) { return n::f_free(t); }
+template <class T> int p_global_qual_callee(T t) { return ::top_h(t); }
+
+template <class T> int p_block_decl(T t) {
+  int block_fn(int);
+  return block_fn(t);
+}
+template <class T> int p_block_using(T t) {
+  using n::f_free;
+  return f_free(t);
+}
+template <class T> int p_fn_ptr(int (*fp)(int), T t) { return fp(t); }
+template <class T> int p_dep_functor(T obj) { return obj(1); }
+template <class T> int p_free_default_arg() { using n::f_def; return f_def(); }
+
+template <class T> int p_op_binary_dep(T a, T b) { return a + b; }
+template <class T> int p_op_binary_concrete() { n::Functor a, b; return a + b; }
+template <class T> bool p_op_unary_concrete() { n::Functor a; return !a; }
+template <class T> int p_op_call_functor() { n::Functor f; return f(1); }
+template <class T> int p_udl() { return 12_k; }
+
+struct NonTmplWithMember {
+  int mem(int x) const { return x; }
+  static int smem(int x) { return x; }
+  template <class T> int p_this_mem(T t) const { return this->mem(t); }
+  template <class T> int p_implicit_mem(T t) const { return mem(t); }
+  template <class T> int p_this_smem(T t) const { return this->smem(t); }
+  template <class T> int p_implicit_smem(T t) const { return smem(t); }
+};
+template <class T> int p_obj_mem(NonTmplWithMember obj, T t) { return obj.mem(t); }
+
+template <class U> struct CT {
+  static constexpr int val = 7;
+  static int sdm;
+  int mem(int x) const { return x; }
+  static int smem(int x) { return x; }
+  static int dm(int x = CT::val) { return x; }
+  template <class V> static int mem_t(int x) { return x; }
+
+  int p_ct_this() const { return f_ct(*this); }
+  template <class T> int p_ct_member_tmpl_this() const { return f_ct(*this); }
+  int p_ct_implicit_mem(U u) const { return mem(u); }
+  int p_ct_implicit_smem(U u) const { return smem(u); }
+  int p_ct_mem_t(U u) const { return mem_t<int>(u); }
+  int p_ct_default_arg() const { return dm(); }
+  int p_ct_sdm() const { using n::f_free; return f_free(sdm); }
+};
+template <class U> int CT<U>::sdm = 1;
+template <class U> int f_ct(const CT<U>&) { return 42; }
+
+// Trigger instantiations for repro and template-local verification.
+constexpr bool test_repro() {
+  n::S s{30};
+  int ri = 0;
+  long rl = 0;
+  bool b1 = s.g(12u, ri);
+  bool b2 = s.g(0u, rl);
+  return !b1 && ri == 42 && b2 && rl == 0;
+}
+static_assert(test_repro());
+
+// Static local & structured binding in template: not instantiation-dependent,
+// still remapped per specialization.
+struct GlobalBox { using type = int; int a; int b; };
+template <class T> constexpr int p_static_and_binding(int x) {
+  static int counter = 0;
+  (void)counter;
+  GlobalBox gb{x, x + 1};
+  auto [ba, bb] = gb;
+  decltype(ba)::type_absent_check:;
+  return n::f_free(ba) + n::f_free(bb);
+}
+} // namespace probes
+
+// Late ADL candidate for adl_late(Tag).
+namespace n {
+constexpr int adl_late(Tag) { return 99; }
+} // namespace n
+
+int instantiate_probes() {
+  probes::CT<int> ct;
+  return probes::p_type_dep(n::Tag{})
+      + probes::p_adl_only(n::Tag{})
+      + probes::p_type_pack(n::Tag{}, 1)
+      + probes::p_nttp_pack<1, 2>(n::Tag{})
+      + probes::p_unexpanded_nttp<1, 2>(n::Tag{})
+      + ct.p_ct_this()
+      + ct.p_ct_member_tmpl_this<double>();
+}
+"#;
+
+fn find_fn_in(ast: &Ast, parent: DeclId, name: &str, instance: bool) -> DeclId {
+    let symbol = ast.symbols().get(name).unwrap();
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.ctx() == Some(parent)
+                && n.name().as_ident() == Some(symbol)
+                && ast.decls.function(d).is_some_and(|f| f.body.is_some())
+                && ast.spec_info(d).is_some() == instance
+        })
+        .unwrap_or_else(|| panic!("missing function {name} in {parent:?} (instance={instance})"))
+}
+
+fn find_first_call_in_body(ast: &Ast, func: DeclId) -> ExprId {
+    let body = ast.decls.function(func).unwrap().body.unwrap();
+    let mut found = Vec::new();
+    let mut stmts = vec![body];
+    let mut exprs = Vec::new();
+    while let Some(s) = stmts.pop() {
+        let sn = ast.stmts.get(s);
+        match sn.kind() {
+            kiln_ast::stmt::StmtKind::CompoundStmt => {
+                stmts.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            kiln_ast::stmt::StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(c) = d.cond {
+                    exprs.push(c);
+                }
+                if let Some(t) = d.then {
+                    stmts.push(t);
+                }
+                if let Some(e) = d.els {
+                    stmts.push(e);
+                }
+            }
+            kiln_ast::stmt::StmtKind::ReturnStmt => {
+                if let Some(v) = ast.stmts.return_value(s) {
+                    exprs.push(v);
+                }
+            }
+            kiln_ast::stmt::StmtKind::ExprStmt => {
+                exprs.push(ast.stmts.expr_stmt_expr(s));
+            }
+            _ => {}
+        }
+    }
+    while let Some(e) = exprs.pop() {
+        let k = ast.exprs.get(e).kind();
+        if matches!(
+            k,
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+        ) {
+            found.push(e);
+        }
+        exprs.extend(ast.exprs.children(e, &ast.lists));
+    }
+    assert!(
+        !found.is_empty(),
+        "expected call in {:?} ({:?})",
+        func,
+        ast.decls.get(func).name().as_ident().map(|s| ast.symbols().as_str(s))
+    );
+    found[0]
+}
+
+fn all_calls_in_fn(ast: &Ast, func: DeclId) -> Vec<ExprId> {
+    let body = ast.decls.function(func).unwrap().body.unwrap();
+    let mut found = Vec::new();
+    let mut stmts = vec![body];
+    let mut exprs = Vec::new();
+    while let Some(s) = stmts.pop() {
+        let sn = ast.stmts.get(s);
+        match sn.kind() {
+            kiln_ast::stmt::StmtKind::CompoundStmt => {
+                stmts.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            kiln_ast::stmt::StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(c) = d.cond {
+                    exprs.push(c);
+                }
+                if let Some(t) = d.then {
+                    stmts.push(t);
+                }
+                if let Some(e) = d.els {
+                    stmts.push(e);
+                }
+            }
+            kiln_ast::stmt::StmtKind::ReturnStmt => {
+                if let Some(v) = ast.stmts.return_value(s) {
+                    exprs.push(v);
+                }
+            }
+            kiln_ast::stmt::StmtKind::ExprStmt => {
+                exprs.push(ast.stmts.expr_stmt_expr(s));
+            }
+            _ => {}
+        }
+    }
+    while let Some(e) = exprs.pop() {
+        let k = ast.exprs.get(e).kind();
+        if matches!(
+            k,
+            ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::BinaryOperator
+                | ExprKind::UnaryOperator
+        ) {
+            found.push(e);
+        }
+        exprs.extend(ast.exprs.children(e, &ast.lists));
+    }
+    found
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers repro and all [temp.dep]/2 and [temp.dep.candidate] call shapes"
+)]
+fn wp4734_repro_and_call_lookup_deferred_to_instantiation() {
+    let dir = scratch::scratch("wp4734-adl-deferred");
+    let input = dir.join("test.cpp");
+    // Strip the stray label line if not needed; keep clean C++23 source.
+    let src = WP4734_REPRO_AND_SHAPES.replace("decltype(ba)::type_absent_check:;\n", "");
+    std::fs::write(&input, &src).unwrap();
+
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++23".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+            let ast = unit.ast;
+
+            // 1. Exact WP-4734 repro: n::S::g pattern and instantiation.
+            let ns_n = member_of(ast, ast.tu, DeclKind::Namespace, "n");
+            let rec_s = ast
+                .members(ns_n)
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast.decls.get(d).name().as_ident() == ast.symbols().get("S")
+                        && ast.decls.record(d).is_some_and(|r| {
+                            r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
+                        })
+                })
+                .unwrap();
+            let g_pat = find_fn_in(ast, rec_s, "g", false);
+            let g_inst = find_fn_in(ast, rec_s, "g", true);
+            let pat_call = find_first_call_in_body(ast, g_pat);
+            let inst_call = find_first_call_in_body(ast, g_inst);
+
+            let pat_deps = ast.exprs.get(pat_call).deps();
+            assert!(
+                !pat_deps.contains(ExprDeps::INSTANTIATION),
+                "compat={compat}: repro call must not be INSTANTIATION-dependent, got {pat_deps:?}"
+            );
+            assert!(!pat_deps.contains(ExprDeps::TYPE));
+            assert!(!pat_deps.contains(ExprDeps::VALUE));
+            assert!(pat_deps.contains(ExprDeps::LOCAL));
+            assert!(!ast.exprs.get(pat_call).is_instantiation_dependent());
+            assert!(!ast.call_lookup_deferred_to_instantiation(pat_call));
+            // Contrast: ADL was open at definition time because S is in namespace n.
+            assert!(call_spelling_is_adl_open(ast, pat_call));
+
+            // Instantiated call has NONE deps and remapped radix/v declarations.
+            assert_eq!(ast.exprs.get(inst_call).deps(), ExprDeps::NONE);
+            assert!(!ast.call_lookup_deferred_to_instantiation(inst_call));
+            let pat_args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(pat_call)).collect();
+            let inst_args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(inst_call)).collect();
+            assert_eq!(pat_args.len(), 3);
+            assert_eq!(inst_args.len(), 3);
+            // Arg 2 is `v`: must be remapped to the instantiation's local VarDecl.
+            let pat_v = ast.exprs.decl(pat_args[2]);
+            let inst_v = ast.exprs.decl(inst_args[2]);
+            assert_ne!(pat_v, inst_v, "instantiated call must remap local v");
+            assert_eq!(ast.decls.get(inst_v).ctx(), Some(g_inst));
+
+            // Non-template class *this with local v: also not INSTANTIATION-dependent.
+            let non_tmpl_this = find_fn_in(ast, rec_s, "call_this_non_tmpl", false);
+            let non_tmpl_this_call = find_first_call_in_body(ast, non_tmpl_this);
+            assert!(!ast.exprs.get(non_tmpl_this_call).is_instantiation_dependent());
+            assert!(!ast.call_lookup_deferred_to_instantiation(non_tmpl_this_call));
+
+            // 2. Comprehensive [temp.dep]/2 & [temp.dep.candidate] probes.
+            let ns_p = member_of(ast, ast.tu, DeclKind::Namespace, "probes");
+
+            let deferred_true = [
+                "p_type_dep",
+                "p_adl_only",
+                "p_type_pack",
+                "p_nttp_pack",
+                "p_braced_dep",
+                "p_braced_nested_dep",
+                "p_explicit_dep_targ",
+                "p_explicit_nttp_targ",
+                "p_explicit_concrete_dep_arg",
+                "p_block_using",
+            ];
+            for name in deferred_true {
+                let f = find_fn_in(ast, ns_p, name, false);
+                let call = find_first_call_in_body(ast, f);
+                assert!(
+                    ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: expected deferred=true for {name}"
+                );
+            }
+
+            // Instantiated calls of deferred patterns return false.
+            for name in ["p_type_dep", "p_adl_only", "p_type_pack", "p_nttp_pack"] {
+                let f_inst = find_fn_in(ast, ns_p, name, true);
+                let call = find_first_call_in_body(ast, f_inst);
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: instantiated {name} must return false"
+                );
+            }
+
+            // Unexpanded NTTP pack: outer sink2(f_pack(tag, Ns)...) has PackExpansionExpr
+            // (qualified n::sink2 -> false), inner f_pack(tag, Ns) has concrete int arg -> false!
+            let f_unexp = find_fn_in(ast, ns_p, "p_unexpanded_nttp", false);
+            for call in all_calls_in_fn(ast, f_unexp) {
+                if ast.exprs.get(call).kind() == ExprKind::CallExpr {
+                    assert!(
+                        !ast.call_lookup_deferred_to_instantiation(call),
+                        "compat={compat}: unexpanded int... pack call must return false"
+                    );
+                }
+            }
+
+            let deferred_false = [
+                ("p_val_dep_only", true),
+                ("p_val_dep_unqual", true),
+                ("p_sizeof_arg", true),
+                ("p_braced_concrete", false),
+                ("p_braced_val_only", true),
+                ("p_explicit_concrete_no_dep_arg", false),
+                ("p_explicit_alias_targ", false),
+                ("p_explicit_qualified", true),
+                ("p_explicit_paren", true),
+                ("p_paren_callee", true),
+                ("p_qual_callee", true),
+                ("p_global_qual_callee", true),
+                ("p_block_decl", true),
+                ("p_fn_ptr", true),
+                ("p_dep_functor", true),
+                ("p_free_default_arg", false),
+                ("p_obj_mem", true),
+                ("p_udl", false),
+            ];
+            for (name, expect_inst_dep) in deferred_false {
+                let f = find_fn_in(ast, ns_p, name, false);
+                let call = find_first_call_in_body(ast, f);
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: expected deferred=false for {name}"
+                );
+                assert_eq!(
+                    ast.exprs.get(call).is_instantiation_dependent(),
+                    expect_inst_dep,
+                    "compat={compat}: unexpected INSTANTIATION dep for {name}: {:?}",
+                    ast.exprs.get(call).deps()
+                );
+            }
+
+            // Operator-syntax calls are explicitly out of scope and return false.
+            for name in [
+                "p_op_binary_dep",
+                "p_op_binary_concrete",
+                "p_op_unary_concrete",
+                "p_op_call_functor",
+            ] {
+                let f = find_fn_in(ast, ns_p, name, false);
+                let ops = all_calls_in_fn(ast, f);
+                assert!(!ops.is_empty(), "expected operator expr in {name}");
+                for e in ops {
+                    assert!(
+                        !ast.call_lookup_deferred_to_instantiation(e),
+                        "compat={compat}: operator syntax in {name} must return false"
+                    );
+                }
+            }
+
+            // Member calls inside non-template class.
+            let non_tmpl_cls = member_of(ast, ns_p, DeclKind::CXXRecord, "NonTmplWithMember");
+            for name in ["p_this_mem", "p_implicit_mem", "p_this_smem", "p_implicit_smem"] {
+                let f = find_fn_in(ast, non_tmpl_cls, name, false);
+                let call = find_first_call_in_body(ast, f);
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: member call {name} must return false"
+                );
+            }
+
+            // Class template CT<U>: *this IS type-dependent -> true; member calls & sdm -> false.
+            let ct_pat = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let n = ast.decls.get(d);
+                    n.ctx() == Some(ns_p)
+                        && n.kind() == DeclKind::CXXRecord
+                        && n.name().as_ident() == ast.symbols().get("CT")
+                        && ast.spec_info(d).is_none()
+                        && ast.decls.record(d).is_some_and(|r| {
+                            r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
+                        })
+                })
+                .unwrap();
+            for name in ["p_ct_this", "p_ct_member_tmpl_this"] {
+                let f = find_fn_in(ast, ct_pat, name, false);
+                let call = find_first_call_in_body(ast, f);
+                assert!(
+                    ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: class template *this in {name} must return true"
+                );
+                assert!(ast.exprs.get(call).is_instantiation_dependent());
+            }
+            for name in
+                ["p_ct_implicit_mem", "p_ct_implicit_smem", "p_ct_mem_t", "p_ct_default_arg"]
+            {
+                let f = find_fn_in(ast, ct_pat, name, false);
+                let call = find_first_call_in_body(ast, f);
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat}: class template member {name} must return false"
+                );
+            }
+            // Static data member of CT<U>: concrete type int, so NOT deferred,
+            // but STILL instantiation-dependent (matches Clang 19 & 22).
+            let f_sdm = find_fn_in(ast, ct_pat, "p_ct_sdm", false);
+            let call_sdm = find_first_call_in_body(ast, f_sdm);
+            assert!(!ast.call_lookup_deferred_to_instantiation(call_sdm));
+            assert!(ast.exprs.get(call_sdm).is_instantiation_dependent());
+
+            // Static local + structured binding inside template: not INSTANTIATION-dependent.
+            let f_sb = find_fn_in(ast, ns_p, "p_static_and_binding", false);
+            for call in all_calls_in_fn(ast, f_sb) {
+                if ast.exprs.get(call).kind() == ExprKind::CallExpr {
+                    assert!(!ast.exprs.get(call).is_instantiation_dependent());
+                    assert!(!ast.call_lookup_deferred_to_instantiation(call));
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat}: {:?}", report.first_error);
+    }
+}
+
+/// Soundness & Clang 19/22 parity probes for WP-4734:
+/// - Definition-time vs instantiation-time ADL binding with late overloads;
+/// - Mangling of `sizeof(h(radix))` inside dependent return types matches
+///   Clang 19 and 22 (`Lm1E`, not `szcl...`);
+/// - Instantiation-time diagnostics on expressions using template locals still fire.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers soundness, mangling parity, and diagnostic probes"
+)]
+fn wp4734_soundness_and_mangling_parity() {
+    let dir = scratch::scratch("wp4734-soundness");
+    let ok_src = r"
+namespace n {
+struct Tag {};
+struct Box { long v; };
+constexpr int pick(Tag, long) { return 1; }
+constexpr int pick_box(Tag, Box) { return 10; }
+template <class U> constexpr int pick_t(Tag) { return 100; }
+template <class U> using Alias = int;
+bool h2(unsigned);
+template <int K> struct Sized {};
+
+struct S {
+  template <typename T>
+  auto mangle_probe(unsigned radix) const -> Sized<sizeof(h2(radix)) + 0 * sizeof(T)> {
+    return {};
+  }
+};
+
+// Bound at definition time (no type-dependent arg):
+template <typename T> constexpr int bound_local(Tag t) {
+  int x = 1;
+  return pick(t, x);
+}
+template <int N> constexpr int bound_nttp(Tag t) { return pick(t, N); }
+template <typename T> constexpr int bound_paren(T x) { return (pick)(Tag{}, x); }
+template <typename T> constexpr int bound_qual(T x) { return n::pick(Tag{}, x); }
+template <int N> constexpr int bound_braced_nttp(Tag t) { return pick_box(t, {N}); }
+template <typename T> constexpr int bound_alias_targ(Tag t) { return pick_t<Alias<T>>(t); }
+
+// Deferred to instantiation (type-dependent arg / pack expansion / dependent template-id):
+template <typename T> constexpr int deferred_dep_arg(Tag t, T x) { return pick(t, x); }
+template <int... Ns> constexpr int deferred_pack(Tag t) { return pick(t, Ns...); }
+} // namespace n
+
+// Better overloads declared AFTER the template definitions:
+namespace n {
+constexpr int pick(Tag, int) { return 2; }
+constexpr int pick(Tag) { return 3; }
+struct BetterBox { int v; };
+constexpr int pick_box(Tag, BetterBox) { return 20; }
+} // namespace n
+
+static_assert(n::bound_local<double>(n::Tag{}) == 1);
+static_assert(n::bound_nttp<5>(n::Tag{}) == 1);
+static_assert(n::bound_paren(1) == 1);
+static_assert(n::bound_qual(1) == 1);
+static_assert(n::bound_braced_nttp<5>(n::Tag{}) == 10);
+static_assert(n::bound_alias_targ<double>(n::Tag{}) == 100);
+static_assert(n::deferred_dep_arg(n::Tag{}, 1) == 2);
+static_assert(n::deferred_pack<>(n::Tag{}) == 3);
+
+void instantiate_mangle(n::S s) { (void)s.mangle_probe<int>(10); }
+";
+    let input = dir.join("ok.cpp");
+    std::fs::write(&input, ok_src).unwrap();
+
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++23".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+            let ast = unit.ast;
+            let ns_n = member_of(ast, ast.tu, DeclKind::Namespace, "n");
+            let rec_s = ast
+                .members(ns_n)
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXRecord
+                        && ast.decls.get(d).name().as_ident() == ast.symbols().get("S")
+                        && ast.decls.record(d).is_some_and(|r| {
+                            r.defn.contains(kiln_ast::decl::DefinitionBits::COMPLETE)
+                        })
+                })
+                .unwrap();
+            let inst = find_fn_in(ast, rec_s, "mangle_probe", true);
+            let mangled = mangle_decl(ast, &mut AnonIds::new().with_clang_compat(compat), inst);
+            assert_eq!(
+                mangled, "_ZNK1n1S12mangle_probeIiEENS_5SizedIXplLm1EmlLi0EstT_EEEj",
+                "compat={compat}: mangling must match clang 19 & 22"
+            );
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat}: {:?}", report.first_error);
+    }
+
+    // Diagnostic probe: non-dependent call using template local/param still
+    // participates in instantiation-time diagnostics (e.g., consteval check /
+    // runtime arg to consteval) and matches clang 19 & 22.
+    let diag_src = r"
+consteval int must_be_const(int x) { return x + 1; }
+struct S {
+  template <class T> int bad(int radix) const {
+    return must_be_const(radix);
+  }
+};
+int use(S s) { return s.bad<int>(3); }
+";
+    let diag_input = dir.join("diag.cpp");
+    std::fs::write(&diag_input, diag_src).unwrap();
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++23".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            diag_input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |_| {}).unwrap();
+        assert!(
+            report.errors > 0,
+            "compat={compat}: consteval call with template param must be diagnosed"
+        );
     }
 }
