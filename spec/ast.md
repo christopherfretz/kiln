@@ -2804,13 +2804,37 @@ using-directive, give `TrailingReturnLookup`.
 The query reads each declaration at its original translation-unit
 position. A prior ordinary declaration in a selected opening must own
 the definition, and the complete set found by the proposed spelling
-must match the original set. A redeclaration of a carried candidate
-left in an unselected opening, a missing earlier overload or a
-destination root already present in the unit gives
+must match the original set (`[namespace.memdef]/2-3`). A redeclaration
+of a carried candidate left in an unselected opening, a missing earlier
+overload or a destination root already present in the unit gives
 `QualifierUnstable`. The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive.
+
+Whole-opening in-place renames and out-of-line definitions may sit
+inside braced `extern "C++" { }` linkage-specification blocks (including
+nested `extern "C++" { }` blocks and nested namespaces inside
+`extern "C++" { }`, `[dcl.link]/4`; WP-4708). Unwrapping stops at
+`extern "C"` and `export` blocks, so definitions inside braced
+`extern "C" { }` or `export { }` continue to return `NoEvidence` and
+openings under `extern "C" { }` or `export { }` continue to return
+`UnsupportedForm`. Cuts inside any linkage-specification or export block
+remain refused (`SplitSegmentRefusal`, WP-4710).
+
+A non-template function that is also declared (or defined, for a sibling
+overload) as an unqualified non-member `friend` inside a non-local class
+or class template whose written class chain and redeclarations all move
+with the selected openings of `owner` (passing through `extern "C++"`
+blocks only) is treated as carried with the renamed opening
+(`[class.friend]`, `[namespace.memdef]/3`; WP-4708). Friend declarations
+never supply ordinary qualified-lookup visibility: a hidden friend with
+no prior ordinary namespace-scope declaration in a selected opening is
+still refused. Qualified friends (even inside a moved class), friends in
+unmoved/retained, out-of-line-defined, split, `extern "C"`, or local
+classes, and friends inside class templates with kept specializations or
+explicit instantiations refuse with `QualifierUnstable`. In-place
+function and variable templates remain `UnsupportedForm`.
 
 `respell_member_declarator_in_place(&session, terminal, openings,
 new_root, form)` uses the same opening plan for an out-of-line class
@@ -3145,8 +3169,9 @@ reopening an earlier `inline` namespace) or carries attributes
 (`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
 reopen chain, including C++17 nested-namespace-definition components sharing a
 brace). Whole-opening renames (`start: None, end: None`
-with no cuts) keep their original header and still accept attributed openings
-and nested inline openings. Every refusal from
+with no cuts) keep their original header and still accept attributed openings,
+nested inline openings, and openings nested inside braced `extern "C++" { }`
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). Every refusal from
 `RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
 offending segment index, opening `DeclId`, boundary `Loc`, and declaration
 `DeclId` where applicable, together with the closed `RequalReason`.

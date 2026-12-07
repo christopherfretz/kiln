@@ -19,6 +19,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`FORMAT_VERSION` 267) and C++20 module declaration images
   (`IMAGE_VERSION` 175).
 
+### Fixed (WP-4708)
+
+- Certify in-place namespace-declarator and whole-opening renames inside braced
+  `extern "C++" { }` blocks (`[dcl.link]/4`) across `respell_out_of_line_in_place`,
+  `respell_namespace_declarator_in_place`, `respell_member_declarator_in_place`,
+  `RequalSession::with_retained_openings`, and whole-opening `with_split_segments`,
+  while keeping cut-under-linkage-block refusals (WP-4710) and `extern "C"` /
+  `export` refusals intact (`spec/ast.md`).
+- Certify in-place namespace-declarator edits for non-template functions also
+  declared (or sibling overloads defined) as unqualified non-member `friend`s
+  inside non-local classes and class templates carried by the selected openings
+  (`[class.friend]`, `[namespace.memdef]/2-3`), while refusing hidden-friend-only
+  definitions, qualified friends, friends in unmoved/split/out-of-line/local/
+  `extern "C"` classes, and templates (`UnsupportedForm`).
+
 ### Changed (WP-4727)
 
 - Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
