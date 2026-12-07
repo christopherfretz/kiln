@@ -55,6 +55,9 @@ pub use exact::{
 };
 use exact::{ExactPositions, LookupLimit};
 
+#[path = "ns_lookup_default_reach.rs"]
+mod default_reach;
+
 #[path = "ns_rename.rs"]
 mod rename;
 pub use rename::NsMerge;
@@ -7542,6 +7545,9 @@ impl<'a, 'c> View<'a, 'c> {
         }
         if self.fail.borrow().is_none() {
             self.check_default_arg_edits();
+        }
+        if self.fail.borrow().is_none() {
+            self.check_default_arg_reachability();
         }
         let inner = self.fail.replace(saved);
         match inner {

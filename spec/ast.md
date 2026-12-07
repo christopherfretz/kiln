@@ -1392,7 +1392,21 @@ pub enum MacroState { Undefined, Defined(u32) }
     is unknown (unplaced views, same paste offset, imported declarations, or
     layout edits) any non-suffix written default argument, duplicate default
     argument, or multi-declaration function template default argument is
-    refused. Two
+    refused. `check_added_conflicts` also checks translation-unit-wide
+    default-argument reachability to surviving call and template-id use sites
+    (`[dcl.fct.default]/4`, `[over.match.viable]`, `[temp.param]/14`, WP-4777):
+    whenever an edit removes or moves a redeclaration supplying a written
+    default function argument or default template argument (or moves a
+    declaration containing a call or template-id), every surviving call
+    (qualified, unqualified, ADL, `using`-declaration snapshot, member,
+    operator, constructor, `new`, friend, or template body) and template-id
+    (class, variable, alias, or function template-id, explicit specialization,
+    or CTAD) that relies on a default parameter must still have a declaration
+    supplying that parameter's default in the entity's surviving scope
+    strictly before the use site (or sharing the same syntactic declaration
+    anchor), failing closed when relative order is unknown while keeping calls
+    and template-ids that supply, deduce, or inherit their defaults from a
+    kept earlier declaration certified. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
