@@ -1,17 +1,19 @@
 //! WP-4776:
-//! 1. `[temp.param]/12,14` and `[temp.friend]/9` default template argument
-//!    accumulation, redefinition, ordering, and friend checks across
-//!    counterfactual redeclarations of class, variable, alias, function,
-//!    out-of-class member, and friend templates (placed and unplaced).
+//! 1. `[temp.param]/12,14` default template argument accumulation,
+//!    redefinition, ordering, and friend checks across counterfactual
+//!    redeclarations of class, variable, alias, function, out-of-class member,
+//!    and friend templates (placed and unplaced).
 //! 2. Unplaced-move precision for `validate_unordered_default_args`: kept
 //!    declarations remain in original translation-unit order while only added
 //!    declarations have unknown insertion positions, so unplaced moves of
 //!    defaultless redeclarations certify when kept defaults are valid.
 
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::process::Command;
+use std::time::Instant;
 
-use kiln_ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef};
+use kiln_ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef, view_steps};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{
@@ -444,7 +446,7 @@ const REFUSE_TEMPLATE_CASES: &[RefuseTemplateCase] = &[
         add_to: AddTarget::Ns("N"),
         also_unplaced: true,
     },
-    // Friend templates ([temp.param]/12, [temp.friend]/9)
+    // Friend templates ([temp.param]/12)
     RefuseTemplateCase {
         label: "friend-cls-template-reorder-decl-before-inst",
         source: "namespace N {\n/*P*/\ntemplate<class X> struct S { template<class T = int> friend void h(T) {} };\nS<int> s;\ntemplate<class T> void h(T);\nvoid g();\n}\nvoid N::g() {}\n",
@@ -516,11 +518,11 @@ const REFUSE_TEMPLATE_CASES: &[RefuseTemplateCase] = &[
     },
 ];
 
-/// `[temp.param]/12,14` and `[temp.friend]/9` (WP-4776): default template
-/// argument redefinition, suffix-breaking reorders, removals, out-of-namespace
-/// splits, out-of-class member templates, friend templates, NTTP/TTP defaults,
-/// and parameter packs all refuse (placed and unplaced) across plain respell
-/// and all declarator forms, and both clang 19 and 22 reject every edited TU.
+/// `[temp.param]/12,14` (WP-4776): default template argument redefinition,
+/// suffix-breaking reorders, removals, out-of-namespace splits, out-of-class
+/// member templates, friend templates, NTTP/TTP defaults, and parameter packs
+/// all refuse (placed and unplaced) across plain respell and all declarator
+/// forms, and both clang 19 and 22 reject every edited TU.
 #[test]
 fn wp4776_template_default_arg_hazards_refuse_and_clang_rejects() {
     let scratch = Scratch::new();
@@ -1021,5 +1023,77 @@ fn wp4776_valid_template_default_reorders_certify_and_run() {
     let scratch = Scratch::new();
     for case in VALID_TEMPLATE_REORDER_CASES {
         run_valid_template_reorder(&scratch, case);
+    }
+}
+
+fn measure_carried_member_template_steps(
+    scratch: &Scratch,
+    classes: usize,
+    with_defaults: bool,
+) -> (u64, u128) {
+    let mut source = String::from("namespace M {\n");
+    for i in 0..classes {
+        let _ = writeln!(source, "struct S{i} {{");
+        for j in 0..20 {
+            if with_defaults {
+                let _ = writeln!(source, "  template<class T = int> void f{j}(T);");
+            } else {
+                let _ = writeln!(source, "  template<class T> void f{j}(T);");
+            }
+        }
+        source.push_str("};\n");
+    }
+    source.push_str("}\nnamespace N { void g(); }\nvoid N::g() {}\n");
+    let tag = if with_defaults { "def" } else { "nodef" };
+    let file = scratch.write(&format!("wp4776-scale-{tag}-{classes}.cpp"), &source);
+    parse_at_compat(&file, &source, 22, |fe, _, _| {
+        let ast = fe.ast;
+        let m_decl = ns(ast, &["M"]);
+        let n_decl = ns(ast, &["N"]);
+        let m_ns = NsRef::Real(m_decl);
+        let n_ns = NsRef::Real(n_decl);
+        let mut remove = Vec::with_capacity(classes);
+        let mut add = Vec::with_capacity(classes);
+        for d in ast.members(m_decl) {
+            if ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::CXXRecord {
+                remove.push((m_ns, d));
+                add.push((n_ns, d));
+            }
+        }
+        assert_eq!(remove.len(), classes);
+        let def_id = row(fe, source.find("N::g()").unwrap() + 3, RefRole::Redecl);
+        let cf = NsCounterfactual { remove: &remove, add: &add, ..NsCounterfactual::NONE };
+        let _ = view_steps();
+        let t0 = Instant::now();
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        let plain = respell_admissible(&session, def_id, 1, n_ns, false)
+            .unwrap_or_else(|r| panic!("scale {tag} K={classes}: {r:?}"));
+        let elapsed_ms = t0.elapsed().as_millis();
+        let steps = view_steps();
+        assert_eq!(spell(ast, &plain, false), "N::");
+        (steps, elapsed_ms)
+    })
+}
+
+/// WP-4776 F1 cost gate (`spec/ast.md` §Cost): moving `K` classes `M -> N` in
+/// one unplaced view, each carrying 20 member templates (both with zero
+/// defaults and with defaults on every member template), scales linearly in
+/// `view_steps` across a 4x increase (`K = 50 -> 200`), not quadratically.
+#[test]
+fn wp4776_carried_member_templates_linear_scaling() {
+    let scratch = Scratch::new();
+    for with_defaults in [false, true] {
+        let tag = if with_defaults { "with-defaults" } else { "no-defaults" };
+        let (s50, ms50) = measure_carried_member_template_steps(&scratch, 50, with_defaults);
+        let (s200, ms200) = measure_carried_member_template_steps(&scratch, 200, with_defaults);
+        assert!(s50 >= 50 * 20, "{tag}: view_steps unexpectedly low for K=50: {s50}");
+        assert!(
+            s200 * 10 <= s50 * 55,
+            "{tag}: carried member-template check appears superlinear across 4x input: \
+             K=50 -> {s50} steps ({ms50} ms), K=200 -> {s200} steps ({ms200} ms)"
+        );
+        eprintln!(
+            "wp4776 scale ({tag}): K=50 -> {s50} steps ({ms50} ms), K=200 -> {s200} steps ({ms200} ms)"
+        );
     }
 }

@@ -1246,6 +1246,13 @@ pub(crate) struct View<'a, 'c> {
     /// under each name, built lazily on first declaring elaborated-type-specifier
     /// check under `Friends::Detached` (WP-4086).
     ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+    /// Added declarations (direct and carried by added classes) whose entity
+    /// carries at least one written or inherited default argument, indexed
+    /// once per view by `(scope, first_decl)` (WP-4776).
+    default_arg_adds: OnceCell<DefaultArgAdds>,
+    /// Memoized `entity_has_any_default` for multi-declaration entities
+    /// (WP-4776).
+    entity_has_default: RefCell<HashMap<DeclId, bool>>,
 }
 
 /// How many distinct canonical entities (`ast.first(d)`) appear under a name
@@ -1699,6 +1706,8 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
+            default_arg_adds: OnceCell::new(),
+            entity_has_default: RefCell::default(),
         })
     }
 
@@ -7560,29 +7569,37 @@ impl<'a, 'c> View<'a, 'c> {
         let mut check_pair = |scope: DefaultArgScope, ent: DeclId| -> bool {
             if seen.insert((scope, ent)) { self.check_entity_defaults(scope, ent) } else { true }
         };
+        let mut carried_members = Vec::new();
+        let mut carried_friends = Vec::new();
         for &(raw_t, d) in self.cf.add.iter().chain(self.cf.remove) {
+            step(1);
             if self.is_holding(d) || self.using_of(d).is_some() || ast.spec_info(d).is_some() {
                 continue;
             }
             let kind = ast.decls.get(d).kind();
             if is_default_arg_decl_kind(kind) {
                 let ent = ast.first(d);
-                let dst = self.default_arg_scope(raw_t, d);
-                if !check_pair(dst, ent) {
-                    return;
-                }
-                let home = self.default_arg_home(d);
-                if home != dst && !check_pair(home, ent) {
-                    return;
+                if self.entity_has_any_default(ent) {
+                    let dst = self.default_arg_scope(raw_t, d);
+                    if !check_pair(dst, ent) {
+                        return;
+                    }
+                    let home = self.default_arg_home(d);
+                    if home != dst && !check_pair(home, ent) {
+                        return;
+                    }
                 }
             }
             if class_direct_body(ast, d).is_some() {
-                let mut carried_members = Vec::new();
-                let mut carried_friends = Vec::new();
+                carried_members.clear();
+                carried_friends.clear();
                 collect_carried_default_decls(ast, d, &mut carried_members, &mut carried_friends);
                 let dst_ns = self.norm(raw_t);
-                for fd in carried_friends {
+                for &fd in &carried_friends {
                     let ent = ast.first(fd);
+                    if !self.entity_has_any_default(ent) {
+                        continue;
+                    }
                     let dst = DefaultArgScope { ns: dst_ns, class: None };
                     if !check_pair(dst, ent) {
                         return;
@@ -7592,8 +7609,11 @@ impl<'a, 'c> View<'a, 'c> {
                         return;
                     }
                 }
-                for m in carried_members {
+                for &m in &carried_members {
                     let ent = ast.first(m);
+                    if !self.entity_has_any_default(ent) {
+                        continue;
+                    }
                     let sem_class = semantic_namespace(ast, m);
                     let dst = DefaultArgScope { ns: dst_ns, class: Some(sem_class) };
                     if !check_pair(dst, ent) {
@@ -7606,6 +7626,79 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
+    }
+
+    fn entity_has_any_default(&self, ent: DeclId) -> bool {
+        let ast = self.ast;
+        if ast.latest(ent) == ent && ast.prev(ent).is_none() {
+            step(1);
+            return decl_has_any_default(ast, ent);
+        }
+        if let Some(&cached) = self.entity_has_default.borrow().get(&ent) {
+            return cached;
+        }
+        let mut has = false;
+        for r in ast.redecls_of(ent) {
+            step(1);
+            if decl_has_any_default(ast, r) {
+                has = true;
+                break;
+            }
+        }
+        self.entity_has_default.borrow_mut().insert(ent, has);
+        has
+    }
+
+    fn default_arg_adds(&self) -> &DefaultArgAdds {
+        self.default_arg_adds.get_or_init(|| {
+            let ast = self.ast;
+            let mut out = DefaultArgAdds::default();
+            let mut carried_members = Vec::new();
+            let mut carried_friends = Vec::new();
+            for &(raw_t, a) in self.cf.add {
+                step(1);
+                if self.is_holding(a) || self.using_of(a).is_some() || ast.spec_info(a).is_some() {
+                    continue;
+                }
+                let kind = ast.decls.get(a).kind();
+                if is_default_arg_decl_kind(kind) {
+                    let ent = ast.first(a);
+                    if self.entity_has_any_default(ent) {
+                        let scope = self.default_arg_scope(raw_t, a);
+                        out.by_entity.entry((scope, ent)).or_default().push((a, a));
+                    }
+                }
+                if class_direct_body(ast, a).is_some() {
+                    carried_members.clear();
+                    carried_friends.clear();
+                    collect_carried_default_decls(
+                        ast,
+                        a,
+                        &mut carried_members,
+                        &mut carried_friends,
+                    );
+                    let dst_ns = self.norm(raw_t);
+                    for &fd in &carried_friends {
+                        let ent = ast.first(fd);
+                        if self.entity_has_any_default(ent) {
+                            let scope = DefaultArgScope { ns: dst_ns, class: None };
+                            out.by_entity.entry((scope, ent)).or_default().push((fd, a));
+                        }
+                    }
+                    for &m in &carried_members {
+                        let ent = ast.first(m);
+                        if self.entity_has_any_default(ent) {
+                            let scope = DefaultArgScope {
+                                ns: dst_ns,
+                                class: Some(semantic_namespace(ast, m)),
+                            };
+                            out.by_entity.entry((scope, ent)).or_default().push((m, a));
+                        }
+                    }
+                }
+            }
+            out
+        })
     }
 
     fn decl_anchor(&self, d: DeclId) -> DeclId {
@@ -7645,7 +7738,10 @@ impl<'a, 'c> View<'a, 'c> {
     fn check_entity_defaults(&self, scope: DefaultArgScope, ent: DeclId) -> bool {
         let ast = self.ast;
         let kind = ast.decls.get(ent).kind();
-        if !is_default_arg_decl_kind(kind) || ast.spec_info(ent).is_some() {
+        if !is_default_arg_decl_kind(kind)
+            || ast.spec_info(ent).is_some()
+            || !self.entity_has_any_default(ent)
+        {
             return true;
         }
         // `(decl, added, paste_decl)`, kept entries first in original
@@ -7677,33 +7773,12 @@ impl<'a, 'c> View<'a, 'c> {
                 entries.push((r, false, r));
             }
         }
-        for &(raw_t, a) in self.cf.add {
-            if self.is_holding(a) || self.using_of(a).is_some() || ast.spec_info(a).is_some() {
-                continue;
-            }
-            if ast.first(a) == ent && self.default_arg_scope(raw_t, a) == scope {
-                entries.push((a, true, a));
-            }
-            if class_direct_body(ast, a).is_some() && self.norm(raw_t) == scope.ns {
-                let mut carried_members = Vec::new();
-                let mut carried_friends = Vec::new();
-                collect_carried_default_decls(ast, a, &mut carried_members, &mut carried_friends);
-                match scope.class {
-                    None => {
-                        for fd in carried_friends {
-                            if ast.first(fd) == ent {
-                                entries.push((fd, true, a));
-                            }
-                        }
-                    }
-                    Some(sem_class) => {
-                        for m in carried_members {
-                            if ast.first(m) == ent && semantic_namespace(ast, m) == sem_class {
-                                entries.push((m, true, a));
-                            }
-                        }
-                    }
-                }
+        if !self.cf.add.is_empty()
+            && let Some(added) = self.default_arg_adds().by_entity.get(&(scope, ent))
+        {
+            for &(decl, paste_decl) in added {
+                step(1);
+                entries.push((decl, true, paste_decl));
             }
         }
         if entries.is_empty() {
@@ -7736,6 +7811,7 @@ impl<'a, 'c> View<'a, 'c> {
         let mut occs: Vec<DefaultArgOcc> = Vec::with_capacity(entries.len());
         let mut any_default = false;
         for &(decl, added, paste_decl) in entries {
+            step(1);
             let info = match rule {
                 DefaultArgRule::FnParam | DefaultArgRule::FnTemplateParam => {
                     written_default_info(ast, ent, decl)
@@ -7792,7 +7868,10 @@ impl<'a, 'c> View<'a, 'c> {
         let Some(exact) = self.exact.as_ref() else { return false };
         let ast = self.ast;
         let sm = exact.sm;
+        let mut seen_loc_paste: HashMap<Loc, DeclId> = HashMap::new();
+        let mut seen_added_decls: HashSet<(Loc, DeclId)> = HashSet::new();
         for occ in occs.iter_mut() {
+            step(1);
             if ast.modules.owner(occ.decl).unit != 0 {
                 return false;
             }
@@ -7808,22 +7887,17 @@ impl<'a, 'c> View<'a, 'c> {
                 return false;
             }
             occ.loc = Some(loc);
-        }
-        // Two distinct added declarations (or duplicate copies of one
-        // declaration) at the exact same paste location have unknown relative
-        // order.
-        for i in 0..occs.len() {
-            if !occs[i].added {
-                continue;
-            }
-            let li = sm.expansion_loc(occs[i].loc.unwrap());
-            for occ_j in &occs[i + 1..] {
-                if occ_j.added
-                    && (occ_j.paste_decl != occs[i].paste_decl || occ_j.decl == occs[i].decl)
-                    && sm.expansion_loc(occ_j.loc.unwrap()) == li
+            // Two distinct added declarations (or duplicate copies of one
+            // declaration) at the exact same paste location have unknown
+            // relative order.
+            if occ.added {
+                let li = sm.expansion_loc(loc);
+                if seen_loc_paste.get(&li).is_some_and(|&prev| prev != occ.paste_decl)
+                    || !seen_added_decls.insert((li, occ.decl))
                 {
                     return false;
                 }
+                seen_loc_paste.insert(li, occ.paste_decl);
             }
         }
         true
@@ -9125,6 +9199,11 @@ pub(crate) fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bo
     })
 }
 
+#[derive(Default)]
+struct DefaultArgAdds {
+    by_entity: HashMap<(DefaultArgScope, DeclId), Vec<(DeclId, DeclId)>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct DefaultArgScope {
     ns: NsRef,
@@ -9148,6 +9227,24 @@ fn is_default_arg_decl_kind(kind: DeclKind) -> bool {
             | DeclKind::VarTemplate
             | DeclKind::TypeAliasTemplate
     )
+}
+
+fn decl_has_any_default(ast: &Ast, d: DeclId) -> bool {
+    if let Some(f) = fn_decl_of(ast, d)
+        && let Some(fd) = ast.decls.function(f)
+        && fn_has_default_arg(ast, fd)
+    {
+        return true;
+    }
+    if let Some(info) = ast.template_info(d) {
+        let pl = ast.templates.param_list(info.params);
+        if ast.lists.iter::<DeclId>(pl.params).any(|p| {
+            ast.templates.defaults.contains(p) || ast.templates.inherited_defaults.contains(p)
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 fn class_direct_body(ast: &Ast, d: DeclId) -> Option<DeclId> {
@@ -9174,8 +9271,10 @@ fn collect_carried_default_decls(
     use crate::decl::FriendTarget;
     let mut stack = vec![(root, 0u32)];
     while let Some((c, depth)) = stack.pop() {
+        step(1);
         let Some(body) = class_direct_body(ast, c) else { continue };
         for m in ast.members(body) {
+            step(1);
             let md = ast.decls.get(m);
             if md.has(DeclFlags::IMPLICIT) {
                 continue;

@@ -1384,7 +1384,7 @@ pub enum MacroState { Undefined, Defined(u32) }
     reorders, moves, copies, and removals within or out of its own home scope),
     `check_added_conflicts` (and `added_entries`) verifies
     `[dcl.fct.default]/4` function-parameter defaults and
-    `[temp.param]/12,14` / `[temp.friend]/9` template-parameter defaults across
+    `[temp.param]/12,14` template-parameter defaults across
     all kept and added redeclarations of that entity in each affected scope
     using each redeclaration's own written default arguments (WP-4775,
     WP-4776): no parameter may have its default argument written on two
