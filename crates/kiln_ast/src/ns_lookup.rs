@@ -7398,7 +7398,7 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// Checks that every kept redeclaration of `ent` in `t` is compatible with
-    /// harmless friend redeclaration `fr_decl` (WP-4726).
+    /// harmless friend redeclaration `fr_decl` (WP-4726, WP-4770).
     fn friend_redecl_matches_kept(
         &self,
         t: NsRef,
@@ -7432,12 +7432,15 @@ impl<'a, 'c> View<'a, 'c> {
                 return false;
             }
             let Some(r_fn) = ast.decls.function(r) else { return false };
+            // [dcl.fct.default]/4 (WP-4770): a friend declaration specifying a
+            // default argument must be the only declaration of its function.
             if r_fn.spec.storage() == FnStorage::Static
                 || r_fn.spec.is_deleted()
                 || r_fn.spec.return_deduced()
                 || r_fn.spec.has_contracts()
                 || r_fn.spec.escalated()
                 || r_fn.spec.constexpr_kind() != fr_fn.spec.constexpr_kind()
+                || (is_friend_decl(ast, r) && fn_has_default_arg(ast, r_fn))
                 || ast.lists.iter::<crate::ids::AttrId>(ast.attrs.of_decl(r)).next().is_some()
             {
                 return false;
@@ -8713,7 +8716,7 @@ fn in_export_decl(ast: &Ast, d: DeclId) -> bool {
     true
 }
 
-fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bool {
+pub(crate) fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bool {
     ast.lists.iter::<DeclId>(f.params).any(|p| {
         ast.decls.param(p).is_some_and(|pd| {
             pd.default_arg.is_some() || pd.flags & ParamData::DEFAULT_ARG_PENDING != 0

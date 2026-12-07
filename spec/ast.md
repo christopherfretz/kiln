@@ -1345,7 +1345,9 @@ pub enum MacroState { Undefined, Defined(u32) }
     kept external-linkage non-`extern "C"`, non-deleted, attribute-free
     function entity of that namespace with identical canonical
     parameter-type-list, return type, exception specification,
-    `constexpr`/`consteval` kind, and function-type flags, with both the
+    `constexpr`/`consteval` kind, and function-type flags, with no kept
+    redeclaration being a friend declaration that specifies a default argument
+    (`[dcl.fct.default]/4`, WP-4770), with both the
     friend and every kept redeclaration *stable* in the destination (return
     type included) and no conflicting `using`-declarations, block-scope
     `extern`s, or same-signature additions there (WP-4726): a
@@ -15392,7 +15394,9 @@ namespace enclosing the friend's own namespace `N′` above the befriending clas
 every unqualified name after the declarator-id is therefore also verified
 against those pushed scopes (including their inline namespaces and transitive
 using-directives) and refused (`-F:q-name`) whenever a different entity of that
-name may shadow or rebind it. A refusal is retried on the exact path (§4.3.3).
+name may shadow or rebind it. Matching candidates where either the queried
+friend or a matching friend candidate specifies a default argument
+(`[dcl.fct.default]/4`, WP-4770) are refused (`-F:candidate`). A refusal is retried on the exact path (§4.3.3).
 Accept arms are closed and deny by default; each has a tally name, a generator
 carrier and a live negative twin.
 
