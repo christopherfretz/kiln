@@ -1360,6 +1360,10 @@ fn assert_signature_unstable_all_forms(
     }
 }
 
+/// Parameter-type lookup after a qualified namespace declarator-id re-enters
+/// the named namespace (`[dcl.meaning.general]`, `[basic.lookup.general]`),
+/// so an added declaration or `using`-directive in `N` can silently hide an
+/// outer alias and retarget `N::f(T)` to another overload.
 fn check_param_rebind_silent_hide(scratch: &Scratch) {
     let hide_src = concat!(
         "int g;\n",
@@ -1482,6 +1486,8 @@ fn check_param_rebind_transitive_alias(scratch: &Scratch) {
     }
 }
 
+/// Checks parameter-type and member-qualified type rebinding under a
+/// counterfactual (`[dcl.meaning.general]`, `[basic.lookup.general]`).
 #[test]
 fn namespace_declarator_counterfactual_own_signature_param_rebind() {
     let scratch = Scratch::new();
@@ -1667,6 +1673,9 @@ fn check_return_and_trailing_for_compat(
     outputs
 }
 
+/// Distinguishes leading return-type lookup (lexical scope) from trailing
+/// return-type lookup (re-entered namespace `N`) under `[dcl.meaning.general]`
+/// and `[basic.lookup.general]`.
 #[test]
 fn namespace_declarator_counterfactual_own_signature_return_and_trailing() {
     let scratch = Scratch::new();
@@ -1797,6 +1806,9 @@ fn check_sig_extra_cases(
     outputs
 }
 
+/// Covers template heads, NTTPs, `noexcept(expr)`, `requires`-clauses, and
+/// fail-closed `decltype(...)` in kept namespace function declarators
+/// (`[dcl.meaning.general]`, `[basic.lookup.general]`).
 #[test]
 fn namespace_declarator_counterfactual_own_signature_templates_noexcept_requires() {
     let scratch = Scratch::new();
@@ -2050,9 +2062,314 @@ fn check_param_rebind_single_overload(scratch: &Scratch) {
     }
 }
 
+/// Covers parent-namespace rebind and single-overload mismatch under
+/// `[dcl.meaning.general]` and `[basic.lookup.general]`.
 #[test]
 fn namespace_declarator_counterfactual_own_signature_parent_and_single_overload() {
     let scratch = Scratch::new();
     check_param_rebind_in_parent(&scratch);
     check_param_rebind_single_overload(&scratch);
+}
+
+fn first_fn_in(ast: &Ast, path: &[&str]) -> DeclId {
+    ast.members(ns(ast, path))
+        .find(|&d| ast.decls.get(d).kind() == DeclKind::Function)
+        .unwrap_or_else(|| panic!("missing function in {path:?}"))
+}
+
+fn first_var_in(ast: &Ast, path: &[&str]) -> DeclId {
+    ast.members(ns(ast, path))
+        .find(|&d| ast.decls.get(d).kind() == DeclKind::Var)
+        .unwrap_or_else(|| panic!("missing variable in {path:?}"))
+}
+
+fn check_adl_template_fail_closed_case(
+    scratch: &Scratch,
+    label: &str,
+    src: &str,
+    pasted_text: &str,
+) {
+    let file = scratch.write(&format!("{label}.cpp"), src);
+    for compat in [19, 22] {
+        let bad_edit = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&file, src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f in {label}");
+            };
+            let donor = first_fn_in(ast, &["plan_bad"]);
+            assert_add_rebind_refused(fe, (owner, donor, q_loc), (f_id, f_nns), label);
+            apply_edits(src, vec![(q..q, pasted_text.to_owned())])
+        });
+        clang_compile_and_check_cxx2c(
+            scratch,
+            &format!("{label}-link"),
+            &bad_edit,
+            compat,
+            Some("undefined reference"),
+        );
+    }
+}
+
+fn check_explicit_class_template_positive_control(scratch: &Scratch) {
+    let src = concat!(
+        "int g;\n",
+        "template<class X> int h(X);\n",
+        "template<class X, class Y = decltype(h(X{}))> struct B {};\n",
+        "template<class T> struct Box { T v; };\n",
+        "namespace N {\n",
+        "  struct S {};\n",
+        "  void f(B<S, int>);\n",
+        "  void f(B<S, long>);\n",
+        "  Box<int> b();\n",
+        "  /*Q*/\n",
+        "}\n",
+        "namespace plan_bad { long h(N::S); }\n",
+        "void N::f(B<S, int> x) { (void)x; g = 1; }\n",
+        "Box<int> N::b() { return {41}; }\n",
+        "int main() { N::f(B<N::S, int>{}); return (g + N::b().v) != 42; }\n",
+    );
+    let file = scratch.write("sig-explicit-class-tmpl-ok.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let donor = first_fn_in(ast, &["plan_bad"]);
+            let cf = NsCounterfactual { add: &[(owner, donor)], ..NsCounterfactual::NONE };
+            let places = [(donor, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let base_edit = (q..q, "long h(N::S); ".to_owned());
+            let mut outputs = Vec::new();
+            check_declarator_forms(
+                fe,
+                &session,
+                (&file, src),
+                &[("N::f", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "explicit-B-S-int",
+                &mut outputs,
+            );
+            let b_id = terminal(fe, (&file, src), "N::b");
+            assert!(respell_admissible(&session, b_id, 1, owner, false).is_ok());
+            assert_eq!(
+                respell_admissible(&session, b_id, 1, owner, true),
+                Err(RequalReason::QualifierGlues)
+            );
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                let edit = respell_namespace_declarator_admissible(&session, b_id, 1, owner, form)
+                    .unwrap_or_else(|r| panic!("explicit-Box-int {form:?}: {r:?}"));
+                let mut edits =
+                    spelling_edits_after(fe, src, &edit, form, "N::b", prefix_len("N::b"));
+                edits.push(base_edit.clone());
+                outputs.push((format!("explicit-Box-int-{form:?}"), apply_edits(src, edits), None));
+            }
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+/// Alias-template specializations and defaulted class-template arguments can
+/// trigger instantiation-time ADL/operator lookup (`[temp.dep.candidate]`,
+/// `[basic.lookup.argdep]`) in the re-entered namespace (`[dcl.meaning.general]`,
+/// `[basic.lookup.general]`), retargeting `N::f(...)` to another overload when
+/// a new `h(N::S)` or `operator+(N::S)` is pasted into `N`. Explicit-argument
+/// unconstrained class-template specializations (`B<S, int>`, `Box<int>`) still
+/// certify.
+#[test]
+fn namespace_declarator_counterfactual_own_signature_alias_and_defaulted_templates() {
+    let scratch = Scratch::new();
+    check_adl_template_fail_closed_case(
+        &scratch,
+        "sig-alias-adl-call",
+        concat!(
+            "int g;\n",
+            "template<class X> int h(X);\n",
+            "template<class X> using A = decltype(h(X{}));\n",
+            "namespace N {\n",
+            "  struct S {};\n",
+            "  void f(int);\n",
+            "  void f(long);\n",
+            "  /*Q*/\n",
+            "}\n",
+            "namespace plan_bad { long h(N::S); }\n",
+            "void N::f(A<S> x) { (void)x; g = 1; }\n",
+            "int main() { N::f(0); return g != 1; }\n",
+        ),
+        "long h(N::S); ",
+    );
+    check_adl_template_fail_closed_case(
+        &scratch,
+        "sig-alias-adl-op",
+        concat!(
+            "int g;\n",
+            "template<class X> int operator+(X);\n",
+            "template<class X> using P = decltype(+X{});\n",
+            "namespace N {\n",
+            "  struct S {};\n",
+            "  void f(int);\n",
+            "  void f(long);\n",
+            "  /*Q*/\n",
+            "}\n",
+            "namespace plan_bad { long operator+(N::S); }\n",
+            "void N::f(P<S> x) { (void)x; g = 1; }\n",
+            "int main() { N::f(0); return g != 1; }\n",
+        ),
+        "long operator+(N::S); ",
+    );
+    check_adl_template_fail_closed_case(
+        &scratch,
+        "sig-default-arg-adl-call",
+        concat!(
+            "int g;\n",
+            "template<class X> int h(X);\n",
+            "template<class X, class Y = decltype(h(X{}))> struct B {};\n",
+            "namespace N {\n",
+            "  struct S {};\n",
+            "  void f(B<S, int>);\n",
+            "  void f(B<S, long>);\n",
+            "  /*Q*/\n",
+            "}\n",
+            "namespace plan_bad { long h(N::S); }\n",
+            "void N::f(B<S> x) { (void)x; g = 1; }\n",
+            "int main() { N::f(B<N::S, int>{}); return g != 1; }\n",
+        ),
+        "long h(N::S); ",
+    );
+    check_explicit_class_template_positive_control(&scratch);
+}
+
+/// Untouched `constexpr` constants declared after the edit front certify when
+/// their type, initializer, and references stay stable, while shadowing `K` in
+/// `N` or rebinding an initializer dependency refuses with `SignatureUnstable`
+/// (`[dcl.meaning.general]`, `[basic.lookup.general]`).
+#[test]
+fn namespace_declarator_counterfactual_own_signature_constexpr_value_after_front() {
+    let scratch = Scratch::new();
+    let src = concat!(
+        "int g;\n",
+        "using T = int;\n",
+        "namespace plan_ok { using U = long; }\n",
+        "namespace plan_shadow { constexpr int K = 8; }\n",
+        "namespace N {\n",
+        "  void f(int (&)[4]);\n",
+        "  void f(int (&)[8]);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "constexpr int K = 4;\n",
+        "void N::f(int (&a)[K]) { g = a[0]; }\n",
+        "int main() { int arr[4] = {7, 0, 0, 0}; N::f(arr); return g != 7; }\n",
+    );
+    let file = scratch.write("sig-constexpr-after-front.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&file, src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            let ok_cf = NsCounterfactual { add: &[(owner, ok_alias)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_alias, q_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let base_edit = (q..q, "using U = long; ".to_owned());
+            let mut outputs = Vec::new();
+            check_declarator_forms(
+                fe,
+                &ok_session,
+                (&file, src),
+                &[("N::f", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "constexpr-K-untouched",
+                &mut outputs,
+            );
+
+            let shadow_k = first_var_in(ast, &["plan_shadow"]);
+            assert_add_rebind_refused(
+                fe,
+                (owner, shadow_k, q_loc),
+                (f_id, f_nns),
+                "constexpr-K-shadowed-in-N",
+            );
+            outputs.push((
+                "constexpr-K-shadow-link".to_owned(),
+                apply_edits(src, vec![(q..q, "constexpr int K = 8; ".to_owned())]),
+                Some("undefined reference"),
+            ));
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, *expected_err);
+        }
+    }
+
+    check_constexpr_indirect_rebind(&scratch);
+}
+
+fn check_constexpr_indirect_rebind(scratch: &Scratch) {
+    let indirect_src = concat!(
+        "int g;\n",
+        "constexpr int M = 4;\n",
+        "namespace D { constexpr int M = 8; }\n",
+        "namespace plan_bad { using namespace ::D; }\n",
+        "/*P*/\n",
+        "constexpr int K = M;\n",
+        "namespace N {\n",
+        "  void f(int (&)[4]);\n",
+        "  void f(int (&)[8]);\n",
+        "}\n",
+        "void N::f(int (&a)[K]) { g = a[0]; }\n",
+        "int main() { int arr[4] = {7, 0, 0, 0}; N::f(arr); return g != 7; }\n",
+    );
+    let indirect_file = scratch.write("sig-constexpr-indirect.cpp", indirect_src);
+    for compat in [19, 22] {
+        parse_at_compat(&indirect_file, indirect_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let p = indirect_src.find("/*P*/").unwrap();
+            let p_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(p).unwrap());
+            let bad_udir = first_using_directive(ast, &["plan_bad"]);
+            let cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+            let places = [(bad_udir, p_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let f_id = terminal(fe, (&indirect_file, indirect_src), "N::f");
+            assert_signature_unstable_all_forms(
+                &session,
+                (tu, owner),
+                (f_id, None),
+                1,
+                false,
+                "constexpr-K-indirect-M-rebind",
+            );
+        });
+    }
 }
