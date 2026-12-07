@@ -1,4 +1,4 @@
-spec-miss  9:24 spec=R@13:8
+spec-miss  9:24 spec=R@13:8 frame=instantiation
 9:21-9:22  nns  'T' -> T@12:16 in=(lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 exp=12:50
 9:24-9:25  type  'X' -> (dependent) q=9:21 in=(lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 dep-lookup=type-member exp=12:50
 12:65-12:66  expr  'p' -> (lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 in=(lambda)::operator()@12:45

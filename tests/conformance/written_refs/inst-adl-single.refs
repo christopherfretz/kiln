@@ -1,4 +1,4 @@
-spec-miss  21:49 spec=twice@21:25
+spec-miss  21:49 spec=twice@21:25 frame=discarded-no-key
 16:11-16:12  type  'S' -> n::S@14:8 in=(anonymous)@16:14
 16:16-16:17  type  'S' -> n::S@14:8 in=(anonymous)@16:19
 19:42-19:43  type  'T' -> T@19:17 in=Sw@19:28

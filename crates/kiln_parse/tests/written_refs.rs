@@ -2267,7 +2267,7 @@ fn concrete_default_args_keep_distinct_adl_keys() {
     let (ast, _, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "subst-concrete-defaults.cpp",
         src,
-        &["spec-miss  31:30 spec=HasValue@34:34"],
+        &["spec-miss  31:30 spec=HasValue@34:34 frame=discarded-no-key"],
         &[],
     );
     let refs = &ast.written_refs;
@@ -8989,10 +8989,18 @@ fn verifier_cross_checks_only_identifiable_partial_match_misses() {
         let partial = key.template;
         assert_eq!(key.unaccounted(), Some(0));
         let miss = if match_miss {
-            SpecMiss { spec: partial, at: ast.decls.get(partial).loc() }
+            SpecMiss {
+                spec: partial,
+                at: ast.decls.get(partial).loc(),
+                frame: kiln_ast::written_refs::SpecMissFrame::KeylessFrame,
+            }
         } else {
             let entry = refs.subst_rows(id)[0].entry;
-            SpecMiss { spec: ast.tu, at: refs.get(entry).range.lo }
+            SpecMiss {
+                spec: ast.tu,
+                at: refs.get(entry).range.lo,
+                frame: kiln_ast::written_refs::SpecMissFrame::Unknown,
+            }
         };
         refs.note_spec_miss(miss);
         if gap {
@@ -11199,8 +11207,9 @@ fn friend_trailing_return_rows_across_namespace_openings() {
         let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
         let definition_line =
             src.lines().position(|line| line.contains("auto peek(const T &t)")).unwrap() + 1;
-        let expected =
-            format!("spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35");
+        let expected = format!(
+            "spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35 frame=discarded-no-key"
+        );
         let (ast, sm, dump) =
             parse_written_refs_keys_parity_with_distinct_misses(name, &src, &[&expected], &[]);
         let t = &ast.written_refs;
@@ -11502,7 +11511,10 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
     let (ast, sm, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "wp4432_wp4433.cpp",
         src,
-        &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
+        &[
+            "spec-miss  21:51 spec=WAliasFalse@21:66 frame=discarded-no-key",
+            "spec-miss  6:67 spec=WAliasFalse@21:66 frame=discarded-no-key",
+        ],
         &[],
     );
     let wr = &ast.written_refs;
@@ -11732,10 +11744,10 @@ fn partial_ttp_params_keyed_and_keys_parity() {
                 &[][..]
             } else {
                 &[
-                    "spec-miss  13:42 spec=PP@14:8",
-                    "spec-miss  13:62 spec=PP@14:8",
-                    "spec-miss  17:42 spec=var_pp@18:15",
-                    "spec-miss  17:62 spec=var_pp@18:15",
+                    "spec-miss  13:42 spec=PP@14:8 frame=discarded-no-key",
+                    "spec-miss  13:62 spec=PP@14:8 frame=discarded-no-key",
+                    "spec-miss  17:42 spec=var_pp@18:15 frame=discarded-no-key",
+                    "spec-miss  17:62 spec=var_pp@18:15 frame=discarded-no-key",
                 ][..]
             };
             assert_eq!(misses, expected, "compat={compat} keys={keys}\n{dump}");
@@ -11865,7 +11877,7 @@ fn dependent_designator_keyed_and_keys_parity() {
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_misses(
         "wp4256.cpp",
         WP4256_DESIG_SRC,
-        &["spec-miss  18:57 spec=PDepAgg@18:27"],
+        &["spec-miss  18:57 spec=PDepAgg@18:27 frame=discarded-no-key"],
     );
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
@@ -17761,4 +17773,179 @@ S<int> s;
             );
         }
     }
+}
+
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5: every `SpecMiss` carries a
+/// `SpecMissFrame` classifying why the miss happened, printed as `frame=<class>`
+/// in the dump (`DiscardedNoKey`, `CommittedRepeat`, `KeylessFrame`,
+/// `Instantiation`).
+#[test]
+fn wp4788_spec_miss_frame_classes() {
+    use kiln_ast::written_refs::SpecMissFrame;
+
+    let parse = |name: &str, src: &str, keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0, "{name}: unexpected errors: {:?}", sink.diagnostics());
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        (tu.ast, dump)
+    };
+
+    // 1. DiscardedNoKey: rejected SFINAE deduction without keys.
+    let (ast_dnk, dump_dnk) = parse(
+        "wp4788_dnk.cpp",
+        "template <class T> auto len(T t) -> decltype(t.size()) { return t.size(); }\n\
+         int len(...) { return 0; }\n\
+         int r = len(1);\n",
+        false,
+    );
+    assert_eq!(ast_dnk.written_refs.spec_misses().len(), 1, "{dump_dnk}");
+    assert_eq!(ast_dnk.written_refs.spec_misses()[0].frame, SpecMissFrame::DiscardedNoKey);
+    assert!(
+        dump_dnk.contains("spec-miss  1:48 spec=len@1:25 frame=discarded-no-key"),
+        "{dump_dnk}"
+    );
+
+    // 2. CommittedRepeat: WP-4665 repeat of a committed Deduction key that
+    //    diverges under later ADL.
+    let (ast_rep, dump_rep) = parse(
+        "wp4788_rep.cpp",
+        "namespace ns { struct Tag {}; }\n\
+         template <class T>\n\
+         auto probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }\n\
+         int probe(...) { return 0; }\n\
+         int a = probe(ns::Tag{});\n\
+         namespace ns { int first_fn(Tag); }\n\
+         int b = probe(ns::Tag{});\n",
+        true,
+    );
+    assert_eq!(ast_rep.written_refs.spec_misses().len(), 1, "{dump_rep}");
+    assert_eq!(ast_rep.written_refs.spec_misses()[0].frame, SpecMissFrame::CommittedRepeat);
+    assert!(
+        dump_rep.contains("spec-miss  3:42 spec=probe@3:6 frame=committed-repeat"),
+        "{dump_rep}"
+    );
+
+    // 3. KeylessFrame: implicit deduction guide pre-key substitution.
+    let (ast_kl, dump_kl) = parse(
+        "wp4788_kl.cpp",
+        "template <class T> struct Outer {\n\
+           template <class U> struct Inner {\n\
+             Inner(U, typename T::X = {});\n\
+           };\n\
+         };\n\
+         struct S { using X = int; };\n\
+         Outer<S>::Inner x(1);\n",
+        true,
+    );
+    assert_eq!(ast_kl.written_refs.spec_misses().len(), 1, "{dump_kl}");
+    assert_eq!(ast_kl.written_refs.spec_misses()[0].frame, SpecMissFrame::KeylessFrame);
+    assert!(
+        dump_kl.contains("spec-miss  3:22 spec=Outer::Inner@2:27 frame=keyless-frame"),
+        "{dump_kl}"
+    );
+
+    // 4. Instantiation: macro-expanded dependent type twice in a function
+    //    template specialization body (distance-guess miss).
+    let (ast_inst, dump_inst) = parse(
+        "wp4788_inst.cpp",
+        "#define TX typename T::X\n\
+         struct S { using X = int; };\n\
+         template <class T> int pick(T) { TX a = 0; TX b = a; return b; }\n\
+         int r = pick(S{});\n",
+        true,
+    );
+    assert_eq!(ast_inst.written_refs.spec_misses().len(), 1, "{dump_inst}");
+    assert_eq!(ast_inst.written_refs.spec_misses()[0].frame, SpecMissFrame::Instantiation);
+    assert!(
+        dump_inst.contains("spec-miss  1:24 spec=pick<S>@3:24 frame=instantiation"),
+        "{dump_inst}"
+    );
+}
+
+/// WP-4788, spec/ast.md §18.9.4: `SpecMiss` layout, `Unknown` fail-closed dump,
+/// and `(spec, at)` dedup keeping the strongest severity (`Instantiation <
+/// Unknown < KeylessFrame < CommittedRepeat < DiscardedNoKey`).
+#[test]
+fn wp4788_spec_miss_frame_unknown_and_dedup() {
+    use kiln_ast::written_refs::{SpecMiss, SpecMissFrame};
+
+    assert_eq!(size_of::<SpecMiss>(), 12);
+    for (i, &frame) in SpecMissFrame::ALL.iter().enumerate() {
+        assert_eq!(frame as usize, i);
+        assert_eq!(SpecMissFrame::from_u8(frame as u8), Some(frame));
+    }
+    assert_eq!(SpecMissFrame::from_u8(SpecMissFrame::ALL.len() as u8), None);
+
+    let sm = SourceManager::new();
+    let file = sm
+        .add_virtual(
+            "wp4788_dedup.cpp",
+            "#define TX typename T::X\n\
+             struct S { using X = int; };\n\
+             template <class T> int pick(T) { TX a = 0; TX b = a; return b; }\n\
+             int r = pick(S{});\n"
+                .to_owned(),
+        )
+        .expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        ..ParseOptions::default()
+    };
+    let mut tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    drop(engine);
+
+    let inst_miss = tu.ast.written_refs.spec_misses()[0];
+    assert_eq!(inst_miss.frame, SpecMissFrame::Instantiation);
+    for weaker in [
+        SpecMissFrame::Unknown,
+        SpecMissFrame::KeylessFrame,
+        SpecMissFrame::CommittedRepeat,
+        SpecMissFrame::DiscardedNoKey,
+    ] {
+        tu.ast.written_refs.note_spec_miss(SpecMiss { frame: weaker, ..inst_miss });
+    }
+    assert_eq!(tu.ast.written_refs.spec_misses().len(), 1);
+    assert_eq!(tu.ast.written_refs.spec_misses()[0].frame, SpecMissFrame::Instantiation);
+
+    let other_loc = tu.ast.decls.get(tu.ast.tu).loc();
+    for frame in [
+        SpecMissFrame::DiscardedNoKey,
+        SpecMissFrame::CommittedRepeat,
+        SpecMissFrame::KeylessFrame,
+        SpecMissFrame::Unknown,
+        SpecMissFrame::DiscardedNoKey,
+    ] {
+        tu.ast.written_refs.note_spec_miss(SpecMiss { spec: tu.ast.tu, at: other_loc, frame });
+    }
+    assert_eq!(tu.ast.written_refs.spec_misses().len(), 2);
+    assert_eq!(tu.ast.written_refs.spec_misses()[1].frame, SpecMissFrame::Unknown);
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(dump.contains("spec=(translation unit) frame=unknown"), "{dump}");
 }

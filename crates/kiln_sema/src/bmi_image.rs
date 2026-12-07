@@ -176,7 +176,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
 /// Version 179 (WP-4687) carries `USING_BEGIN` (`ColdDeclData::begin_loc`) in `declocs`
 /// for using-declarations' qualifier start locations.
-pub(crate) const IMAGE_VERSION: u32 = 179;
+/// Version 180 (WP-4788) carries the `SpecMissFrame` discriminant byte on each
+/// `spec_misses` record in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 180;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

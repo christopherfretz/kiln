@@ -9007,26 +9007,57 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   marking `NotReached` via `key_scope_mark_empty_sweep` during an
   `EmptySweep`.
 
-- **Misses** (WP-3919). Each covered recording site (§18.9.1
-  "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it cannot place a concrete resolution in the ordinary
-  row table and the substitution has no exemption, with pattern nodes
-  recorded. A partial match with no ordinary row owner counts its miss
-  only on its substitution key when one is available. A key for an alias
-  or default argument may count the same miss in addition to its ordinary
-  record. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the
-  specialization key the row would have had, or the nearest written template
-  if there is none. When a written owner cannot be identified, `spec` is the
-  translation unit, printed as `spec=(translation unit)` in the dump.
-  This can be the source template of an instantiated member template.
-  An implicit deduction guide's default argument uses its guide
-  template as described in §18.9.2.
-  `at` is the written occurrence (or the substitution's anchor if no
-  occurrence is available). A translation-unit miss with neither
-  takes the nearest frame's valid point of instantiation, if any.
-  An overload set awaits concrete selection before its pending miss
-  is recorded.
+- **Misses** (WP-3919, WP-4788). Each covered recording site (§18.9.1
+  "Completeness") notes a `SpecMiss { spec, at, frame }` (`spec_misses()`,
+  12 bytes, `Copy` and `Ord`, kept once per `(spec, at)`) when it cannot place
+  a concrete resolution in the ordinary row table and the substitution has no
+  exemption, with pattern nodes recorded. A partial match with no ordinary row
+  owner counts its miss only on its substitution key when one is available. A
+  key for an alias or default argument may count the same miss in addition to
+  its ordinary record. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the specialization key the row would have
+  had, or the nearest written template if there is none. When a written owner
+  cannot be identified, `spec` is the translation unit, printed as
+  `spec=(translation unit)` in the dump. This can be the source template of an
+  instantiated member template. An implicit deduction guide's default argument
+  uses its guide template as described in §18.9.2.
+  `at` is the written occurrence (or the substitution's anchor if no occurrence
+  is available). A translation-unit miss with neither takes the nearest frame's
+  valid point of instantiation, if any. An overload set awaits concrete
+  selection before its pending miss is recorded.
+  `frame: SpecMissFrame` (`#[repr(u8)]`, WP-4788) classifies why the miss
+  happened so downstream consumers can distinguish real specialization gaps
+  from discarded/repeat/keyless misses, ordered from strongest to weakest
+  severity:
+  1. `Instantiation` (`0`, dump `frame=instantiation`): a real specialization
+     instantiation (or a live non-repeat keyed substitution such as an alias,
+     default template argument, prior argument substitution, or constraint
+     check whose pattern node was lost).
+  2. `Unknown` (`1`, dump `frame=unknown`): fail-closed fallback when no
+     active frame classifies the miss (empty instantiation stack with no
+     active override).
+  3. `KeylessFrame` (`2`, dump `frame=keyless-frame`): a non-instantiation
+     substitution frame that records no key (`BuildingDeductionGuides` for a
+     class template guide, `DefaultArgChecking`, `PartialSpecDeduction`,
+     `DeducedArgSubstitution`, `ExplicitArgSubstitution`, `PartialOrderingTtp`,
+     `MetaSubstitution`, builtin `TranslationUnit` constraint checks, or
+     current-instantiation rebuilds).
+  4. `CommittedRepeat` (`3`, dump `frame=committed-repeat`): a repeat of an
+     already-committed substitution key (`KeyMode::Skip` with a committed key
+     in `WrittenRefs`, or a repeated failed/withheld deduction or partial
+     attempt whose key was already committed, WP-4665).
+  5. `DiscardedNoKey` (`4`, dump `frame=discarded-no-key`): a discarded or
+     failed substitution attempt (e.g. rejected deduction or partial match)
+     with no committed key.
+  **Deduplication and severity merge:** `note_spec_miss` deduplicates by
+  `(spec, at)` and merges identical pairs by keeping the stronger severity
+  (`min(existing.frame, new.frame)`), so `Instantiation` and fail-closed
+  `Unknown` can never be downgraded or hidden by a weaker class recorded for
+  the same `(spec, at)`. Downstream consumers that gate on hard gaps may
+  filter out `DiscardedNoKey`, `CommittedRepeat`, and `KeylessFrame`, while
+  continuing to treat `Instantiation` and `Unknown` fail-closed.
+  Memoized replays (`written_memos`) carry `SpecMissFrame` verbatim so cached
+  replays preserve the original frame class.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
@@ -9110,9 +9141,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
-  (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
-  a module image as `spec, loc` pairs (a miss of a specialization the
-  image does not carry is left out: the importer makes its rows again).
+  (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses` (with
+  `SpecMissFrame`, PCH `FORMAT_VERSION` 271), in a module image as
+  `(spec, loc, frame)` records (BMI `IMAGE_VERSION` 180, validated via
+  `SpecMissFrame::from_u8`; a miss of a specialization the image does not
+  carry is left out: the importer makes its rows again).
   **Not covered yet.** Module declaration images drop repeated names in
   a function parameter type: an importer of
   `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
@@ -9132,7 +9165,7 @@ misses (§18.9.4), sorted (`<line>:<col>` as on a row's line, with a
 file prefix outside the main file):
 
 ```
-spec-miss  <line>:<col> spec=<specialization>
+spec-miss  <line>:<col> spec=<specialization> frame=<class>
 ```
 
 The positions, role and spelling are the entry's. `<entity>`, `found=`
@@ -9327,7 +9360,8 @@ names to be carried.
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
-  `FORMAT_VERSION` 229); and `WrittenRef::extra_flags`
+  `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
+  WP-4788, PCH `FORMAT_VERSION` 271); and `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
   `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
   entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
@@ -9384,7 +9418,8 @@ names to be carried.
   `IMAGE_VERSION` 116), the operator search records with their
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
   the misses of its carried specializations (§18.9.4, WP-3919,
-  `IMAGE_VERSION` 125), plus `WrittenRef::extra_flags`
+  `IMAGE_VERSION` 125; extended with `frame: u8` validated via
+  `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 180), plus `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
   130, validated against `REF_EXTRA_MASK` and rejecting entries that
   combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an

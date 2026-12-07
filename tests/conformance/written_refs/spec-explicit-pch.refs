@@ -1,5 +1,5 @@
-spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::R>@spec_explicit_pch.h:7:24
-spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::S>@spec_explicit_pch.h:7:24
+spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::R>@spec_explicit_pch.h:7:24 frame=instantiation
+spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::S>@spec_explicit_pch.h:7:24 frame=instantiation
 spec_explicit_pch.h:5:37-5:38  nns  'T' -> T@spec_explicit_pch.h:5:17 in=(anonymous)@spec_explicit_pch.h:5:41
 spec_explicit_pch.h:5:40-5:41  type  'X' -> (dependent) q=spec_explicit_pch.h:5:37 in=(anonymous)@spec_explicit_pch.h:5:41 dep-lookup=type-member
 spec_explicit_pch.h:5:40-5:41  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::f3<sx::R>@spec_explicit_pch.h:5:25

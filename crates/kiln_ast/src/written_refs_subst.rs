@@ -1638,8 +1638,18 @@ impl WrittenRefs {
             );
         }
         self.dump_unkeyed_census(&mut out);
-        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        self.dump_spec_miss_census(&mut out);
         out
+    }
+
+    fn dump_spec_miss_census(&self, out: &mut String) {
+        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        for frame in super::SpecMissFrame::ALL {
+            let n = self.spec_misses().iter().filter(|m| m.frame == frame).count();
+            if n != 0 {
+                let _ = writeln!(out, "census-spec-miss-frame {} {n}", frame.spelling());
+            }
+        }
     }
 
     fn dump_unkeyed_census(&self, out: &mut String) {

@@ -12,8 +12,8 @@ use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
-    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId,
-    SpecUnkeyedKind, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId,
+    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecMissFrame, SpecRef,
+    SpecRefId, SpecUnkeyedKind, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -114,7 +114,7 @@ enum SpecExemption {
 
 #[derive(Clone, Copy, Debug)]
 enum MissingSpecRow {
-    Miss(DeclId),
+    Miss(DeclId, SpecMissFrame),
     Exempt(SpecExemption),
 }
 
@@ -816,7 +816,7 @@ impl Sema<'_, '_> {
             Some(PendingSpec::Row(spec, keys.template_kind))
         } else if keys.key.is_none() {
             match self.missing_spec_row(Some(w), true) {
-                MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
+                MissingSpecRow::Miss(owner, frame) => Some(PendingSpec::Miss(owner, frame)),
                 MissingSpecRow::Exempt(_) => None,
             }
         } else {
@@ -1069,8 +1069,12 @@ impl Sema<'_, '_> {
         }
         let partial_match = key == Some(SubstKind::PartialMatch);
         match self.written_spec_context() {
-            Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
-                self.record_written_spec_miss(spec, at);
+            Some(WrittenSpecContext::Rows(spec, _)) => {
+                let frame = self.classify_active_spec_miss_frame();
+                self.record_written_spec_miss(spec, at, frame);
+            }
+            Some(WrittenSpecContext::GuideMiss(spec)) => {
+                self.record_written_spec_miss(spec, at, SpecMissFrame::KeylessFrame);
             }
             None if partial_match => {}
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
@@ -1227,8 +1231,9 @@ impl Sema<'_, '_> {
         attempt: Option<WrittenLookupAttempt>,
         key: Option<SubstKeyId>,
         caller: Option<crate::written_keys::KeyScopeMark>,
+        was_repeat: bool,
     ) {
-        self.record_discarded_attempt(attempt, key, caller, false);
+        self.record_discarded_attempt(attempt, key, caller, false, was_repeat);
     }
 
     /// Replace the caller's miss with an edge to an actual attempt key
@@ -1240,6 +1245,7 @@ impl Sema<'_, '_> {
         key: Option<SubstKeyId>,
         caller: Option<crate::written_keys::KeyScopeMark>,
         memo_hit: bool,
+        was_repeat: bool,
     ) {
         if let Some(key) = key {
             let k = *self.ast.written_refs.subst_key(key);
@@ -1287,6 +1293,11 @@ impl Sema<'_, '_> {
         {
             self.note_rejected_deduction_miss(caller);
         }
+        let frame = if memo_hit || was_repeat {
+            SpecMissFrame::CommittedRepeat
+        } else {
+            SpecMissFrame::DiscardedNoKey
+        };
         let refs = &mut self.ast.written_refs;
         for &w in &occurrences {
             if key.is_some_and(|k| {
@@ -1307,11 +1318,11 @@ impl Sema<'_, '_> {
             }) {
                 continue;
             }
-            refs.note_spec_miss(SpecMiss { spec, at: refs.get(w).range.lo });
+            refs.note_spec_miss(SpecMiss { spec, at: refs.get(w).range.lo, frame });
         }
         if key.is_none() && occurrences.is_empty() {
             for at in missed_locs {
-                refs.note_spec_miss(SpecMiss { spec, at });
+                refs.note_spec_miss(SpecMiss { spec, at, frame });
             }
         }
     }
@@ -1742,7 +1753,97 @@ impl Sema<'_, '_> {
         }
         let partial = self.written_partial_pattern(frame.entity)?;
         let at = self.ast.decls.get(partial).loc();
-        at.is_valid().then_some(SpecMiss { spec: partial, at })
+        let miss_frame = if self.is_active_committed_repeat_key() {
+            SpecMissFrame::CommittedRepeat
+        } else {
+            SpecMissFrame::KeylessFrame
+        };
+        at.is_valid().then_some(SpecMiss { spec: partial, at, frame: miss_frame })
+    }
+
+    /// Classifies the active substitution frame for a [`SpecMiss`] (WP-4788).
+    ///
+    /// - A repeat of an already-committed key (`KeyMode::Skip` with a
+    ///   committed identity in `WrittenRefs`) is [`SpecMissFrame::CommittedRepeat`].
+    /// - A non-instantiation frame that records no key (`BuildingDeductionGuides`
+    ///   for class guides, `DefaultArgChecking`, `PartialSpecDeduction`,
+    ///   `DeducedArgSubstitution`, `ExplicitArgSubstitution`,
+    ///   `PartialOrderingTtp`, `MetaSubstitution`, builtin `TranslationUnit`
+    ///   constraint checks, or current-instantiation rebuilds) is
+    ///   [`SpecMissFrame::KeylessFrame`].
+    /// - A concrete specialization instantiation (or a live non-repeat keyed
+    ///   substitution whose pattern node was lost) is
+    ///   [`SpecMissFrame::Instantiation`].
+    /// - An empty stack with no active override is [`SpecMissFrame::Unknown`].
+    fn classify_active_spec_miss_frame(&self) -> SpecMissFrame {
+        if self.is_active_committed_repeat_key() {
+            return SpecMissFrame::CommittedRepeat;
+        }
+        if self.in_written_current_instantiation_rebuild() {
+            return SpecMissFrame::KeylessFrame;
+        }
+        let over = self.ast.written_refs.spec_key();
+        let guide = self.alias_guide_scope;
+        let frames = &self.inst.stack.frames;
+        for (i, f) in frames.iter().enumerate().rev() {
+            if let Some(scope) = guide
+                && (i < scope.depth
+                    || (self.alias_guide_frame(f)
+                        && frames[scope.depth..i].iter().all(|f| self.direct_alias_frame(f))))
+            {
+                return SpecMissFrame::Instantiation;
+            }
+            if let Some((depth, _)) = over
+                && i < depth as usize
+            {
+                return SpecMissFrame::Instantiation;
+            }
+            match f.kind {
+                FrameKind::LambdaSubstitution
+                | FrameKind::BindingInit
+                | FrameKind::RequirementInstantiation => {}
+                FrameKind::ClassInstantiation
+                | FrameKind::MemberClass
+                | FrameKind::MemberFunction
+                | FrameKind::ExceptionSpec
+                | FrameKind::Annotation
+                | FrameKind::FunctionSpec
+                | FrameKind::StaticDataMember
+                | FrameKind::AliasTemplate
+                | FrameKind::Enum
+                | FrameKind::Nsdmi
+                | FrameKind::DefaultTemplateArg
+                | FrameKind::DefaultFunctionArg
+                | FrameKind::VarTemplateInstantiation
+                | FrameKind::VarTemplateInit
+                | FrameKind::PriorArgSubstitution => return SpecMissFrame::Instantiation,
+                FrameKind::ConstraintsCheck
+                | FrameKind::ConceptCheck
+                | FrameKind::ConstraintSubstitution => match self.kind_of(f.entity) {
+                    DeclKind::RequiresExprBody => {}
+                    DeclKind::TranslationUnit => return SpecMissFrame::KeylessFrame,
+                    _ => return SpecMissFrame::Instantiation,
+                },
+                FrameKind::BuildingDeductionGuides => {
+                    return if self.kind_of(f.template) == DeclKind::TypeAliasTemplate {
+                        SpecMissFrame::Instantiation
+                    } else {
+                        SpecMissFrame::KeylessFrame
+                    };
+                }
+                FrameKind::DefaultArgChecking
+                | FrameKind::PartialSpecDeduction
+                | FrameKind::DeducedArgSubstitution
+                | FrameKind::ExplicitArgSubstitution
+                | FrameKind::PartialOrderingTtp
+                | FrameKind::MetaSubstitution => return SpecMissFrame::KeylessFrame,
+            }
+        }
+        if guide.is_some() || over.is_some() {
+            SpecMissFrame::Instantiation
+        } else {
+            SpecMissFrame::Unknown
+        }
     }
 
     /// The written partial that an instantiated member partial came from.
@@ -1757,7 +1858,7 @@ impl Sema<'_, '_> {
         Some(partial)
     }
 
-    fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
+    fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc, frame: SpecMissFrame) {
         let at = if owner == self.ast.tu && !at.is_valid() {
             self.inst
                 .stack
@@ -1771,8 +1872,8 @@ impl Sema<'_, '_> {
             at
         };
         self.note_verifier_non_attempt_spec_miss(owner, at);
-        self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
-        self.capture_written_memo_miss(at);
+        self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at, frame });
+        self.capture_written_memo_miss(at, frame);
     }
 
     fn missing_spec_row(&self, w: Option<WrittenRefId>, concrete: bool) -> MissingSpecRow {
@@ -1796,7 +1897,7 @@ impl Sema<'_, '_> {
             .or_else(|| w.and_then(|w| self.lexical_written_template(w)))
             .or_else(|| rebuild.and_then(|s| self.enclosing_written_template(Some(s.class))))
             .unwrap_or(self.ast.tu);
-        MissingSpecRow::Miss(owner)
+        MissingSpecRow::Miss(owner, self.classify_active_spec_miss_frame())
     }
 
     fn lexical_written_template(&self, w: WrittenRefId) -> Option<DeclId> {
@@ -1822,7 +1923,7 @@ impl Sema<'_, '_> {
 
     fn finish_missing_spec_row(&mut self, w: Option<WrittenRefId>, at: Loc, concrete: bool) {
         match self.missing_spec_row(w, concrete) {
-            MissingSpecRow::Miss(owner) => self.record_written_spec_miss(owner, at),
+            MissingSpecRow::Miss(owner, frame) => self.record_written_spec_miss(owner, at, frame),
             MissingSpecRow::Exempt(
                 SpecExemption::FailedSubstitution
                 | SpecExemption::DiscardedTrial
@@ -2014,15 +2115,15 @@ impl Sema<'_, '_> {
         let keys = RowKeys {
             spec: spec.and_then(|p| match p.1 {
                 PendingSpec::Row(owner, _) => Some(owner),
-                PendingSpec::Miss(_) => None,
+                PendingSpec::Miss(..) => None,
             }),
             key: key.map(|p| p.1).filter(|&k| self.key_scopes.records(k)),
             template_kind: spec.and_then(|p| match p.1 {
                 PendingSpec::Row(_, kind) => kind,
-                PendingSpec::Miss(_) => None,
+                PendingSpec::Miss(..) => None,
             }),
             miss: spec.and_then(|p| match p.1 {
-                PendingSpec::Miss(owner) => Some(owner),
+                PendingSpec::Miss(owner, frame) => Some((owner, frame)),
                 PendingSpec::Row(..) => None,
             }),
         };
@@ -2448,8 +2549,8 @@ impl Sema<'_, '_> {
             if concrete {
                 self.note_skip_uncovered_binding(w, entity, found, builtin);
             }
-            if concrete && let Some(owner) = keys.miss {
-                self.record_written_spec_miss(owner, r.range.lo);
+            if concrete && let Some((owner, frame)) = keys.miss {
+                self.record_written_spec_miss(owner, r.range.lo, frame);
             } else {
                 self.finish_missing_spec_row(Some(w), r.range.lo, concrete);
             }
