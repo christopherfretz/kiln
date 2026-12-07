@@ -7925,6 +7925,50 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the instantiation-dependent target type as written `ty` of
+    /// conversion-function-id expression `r`
+    /// ([`kiln_ast::expr::ColdExprData::conv_written_type`], spec/ast.md
+    /// §5.11, WP-4704), keeping `DeclNameView::Conversion` canonical
+    /// (spec/ast.md §3) while propagating instantiation-dependence and
+    /// unexpanded-pack bits onto `r`.
+    pub fn note_conv_written_type(&mut self, r: ExprId, ty: QualType) {
+        if self.is_error_type(ty) {
+            return;
+        }
+        let kind = self.ast.exprs.get(r).kind();
+        let target = if kind == ExprKind::CXXReflectExpr {
+            self.ast.exprs.reflect_dependent_name(r).unwrap_or(r)
+        } else {
+            r
+        };
+        let target_kind = self.ast.exprs.get(target).kind();
+        if !matches!(
+            target_kind,
+            ExprKind::MemberExpr
+                | ExprKind::DeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::UnresolvedLookupExpr
+                | ExprKind::CXXReflectExpr
+        ) {
+            return;
+        }
+        self.builder().set_conv_written_type(target, ty);
+        let flags = self.ast.types.qflags(ty);
+        if flags.contains(kiln_ast::types::TypeFlags::INSTANTIATION_DEPENDENT) {
+            self.ast.exprs.mark_instantiation_dependent(target);
+            if target != r {
+                self.ast.exprs.mark_instantiation_dependent(r);
+            }
+        }
+        if flags.contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK) {
+            self.ast.exprs.mark_unexpanded_pack(target);
+            if target != r {
+                self.ast.exprs.mark_unexpanded_pack(r);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_lines, reason = "one step per paragraph of [expr.cast]/4")]
     fn build_explicit_cast(
         &mut self,

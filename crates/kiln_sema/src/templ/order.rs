@@ -2233,6 +2233,9 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        if let Some(t) = self.ast.exprs.conv_written_type(e) {
+            self.mark_used_type(t, depth, used, lvl);
+        }
         for k in self.ast.exprs.children(e, &self.ast.lists) {
             self.mark_used_expr(k, depth, used, lvl);
         }

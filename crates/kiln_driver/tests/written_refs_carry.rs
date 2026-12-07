@@ -606,7 +606,7 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     let failed = rest.ends_with(" failed");
     let rejected = rest.ends_with(" rejected");
     let failed_partial = kind == "partial" && failed;
-    let failed_child = matches!(kind, "alias" | "default") && failed;
+    let failed_child = matches!(kind, "alias" | "default" | "nttp-type") && failed;
     let attempt_deduce = kind == "deduce" && (failed || rejected);
     if target == "(dependent)"
         || (target == "(unresolved)" && !failed_partial && !failed_child && !attempt_deduce)
@@ -1327,6 +1327,114 @@ inline constexpr int def_v = ByDef<Empty>::v;
         kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
         "imported 'm' from its declaration image",
     );
+}
+
+/// spec/ast.md §18.16.1, §18.16.5 (WP-4730): complete route sets on failed
+/// unqualified/ADL call and operator lookup rows inside substitution keys
+/// survive both PCH snapshot restore and BMI declaration-image import.
+#[test]
+fn failed_lookup_routes_round_trip_through_pch_and_image() {
+    let dir = scratch("failed-lookup-routes-carry");
+    let header = "\
+namespace empty_ns { struct Empty {}; }\n\
+namespace legacy {\n\
+struct S {};\n\
+int pick(double);\n\
+int operator+(S, int);\n\
+}\n\
+int ord_only(int);\n\
+int pick(int);\n\
+template<class T> T* ptr();\n\
+template<class T> T val();\n\
+template<class...> using V = void;\n\
+template<class T> using R0 = decltype(resolve(ptr<T>()));\n\
+template<class T> using R1 = decltype(ord_only(ptr<T>()));\n\
+template<class T> using R2 = decltype(pick(ptr<T>()));\n\
+template<class T> using Add = decltype(val<T>() + val<T>());\n\
+template<class T, class = void> struct H0 { static constexpr int v = 0; };\n\
+template<class T> struct H0<T, V<R0<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct H1 { static constexpr int v = 0; };\n\
+template<class T> struct H1<T, V<R1<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct H2 { static constexpr int v = 0; };\n\
+template<class T> struct H2<T, V<R2<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct HAdd { static constexpr int v = 0; };\n\
+template<class T> struct HAdd<T, V<Add<T>>> { static constexpr int v = 1; };\n\
+inline constexpr int r0_v = H0<empty_ns::Empty>::v;\n\
+inline constexpr int r1_v = H1<legacy::S>::v;\n\
+inline constexpr int r2_v = H2<legacy::S>::v;\n\
+inline constexpr int add0_v = HAdd<empty_ns::Empty>::v;\n\
+inline constexpr int add1_v = HAdd<legacy::S>::v;\n\
+";
+    let consumer = "\
+static_assert(r0_v == 0 && r1_v == 0 && r2_v == 0 && add0_v == 0 && add1_v == 0);\n\
+int consumer() { return r0_v + r1_v + r2_v + add0_v + add1_v; }\n\
+";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: Option<&str>| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        if let Some(receipt) = receipt {
+            assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        }
+        for parts in [
+            &["expr  'resolve' -> (unresolved) key=alias:R0@", "routes=none failed"][..],
+            &[
+                "expr  'ord_only' -> (unresolved) key=alias:R1@",
+                "routes=ord(::->ord_only@",
+                " failed",
+            ],
+            &[
+                "expr  'pick' -> (unresolved) key=alias:R2@",
+                "routes=ord(::->pick@",
+                ",adl-ns(legacy@",
+                " failed",
+            ],
+            &[
+                "operator  '+' -> (unresolved) key=alias:Add@",
+                "<empty_ns::Empty>",
+                "routes=none failed",
+            ],
+            &[
+                "operator  '+' -> (unresolved) key=alias:Add@",
+                "<legacy::S>",
+                "routes=adl-ns(legacy@",
+                " failed",
+            ],
+        ] {
+            assert!(
+                o.stdout.lines().any(|l| parts.iter().all(|p| l.contains(p))),
+                "missing {:?} in:\n{}",
+                parts,
+                o.stdout
+            );
+        }
+        o.stdout
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    let pch = kiln(&dir, &[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let _ = check(
+        kiln(&dir, &[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        Some("snapshot matches; restoring it"),
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let via_image = check(
+        kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        None,
+    );
+    let via_replay =
+        check(kiln(&dir, &[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()), None);
+    assert_eq!(via_image, via_replay);
 }
 
 /// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
@@ -5781,14 +5889,14 @@ template<class T> struct UnkeyedAlias { Waiting<T, Fixed> field; };
 template<class T, template<class> class TT, class R = typename T::type> struct Ttp {};
 template<template<class> class TT> using UnkeyedDefault = Ttp<Fixed, TT>;
 template<class U, class V> concept SameAs = true;
-template<class T, SameAs<typename T::type> auto V> struct ConstrainedNttp {
-  static constexpr int value = V;
+template<class Outer> struct UnkeyedMember {
+  template<class T, SameAs<typename T::type> auto V> struct MemberSat {};
+  MemberSat<Fixed, 1> sat_field;
+  template<class T, typename T::type V> struct MemberNttp {};
+  MemberNttp<Fixed, 2> nttp_field;
 };
-inline ConstrainedNttp<Fixed, 1> sat_var;
-template<class T, typename T::type V> struct Nttp { static constexpr int value = V; };
-inline Nttp<Fixed, 2> nttp_var;
 ";
-    let consumer = "int use() { return sat_var.value + nttp_var.value; }\n";
+    let consumer = "int use() { return 0; }\n";
     std::fs::write(dir.join("h.h"), header).unwrap();
     std::fs::write(dir.join("use.cpp"), consumer).unwrap();
     std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
@@ -5974,6 +6082,311 @@ fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
                     assert!(
                         counts.get(&("__match_cv_qualifiers", 3)).copied().unwrap_or(0) >= 8,
                         "{counts:?}"
+                    );
+                }
+            })
+            .unwrap();
+            assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
+        }
+    }
+}
+
+const WP4720_CARRY_DECLS: &str = "\
+struct Base0 {};
+template <class T> T mk();
+namespace n1 { struct A : Base0 {}; struct D : Base0 {}; char f(Base0); }
+namespace n2 { struct C : Base0 {}; long long f(Base0); }
+struct Bad {};
+
+template <class T, decltype(f(mk<T>())) N>
+struct NT { static constexpr unsigned n = sizeof(N); };
+
+template <class T, class U, decltype(f(mk<T>())) N>
+concept CT = sizeof(N) == sizeof(char) || sizeof(U) == 0;
+
+template <class T> concept ProbeSat = requires { typename NT<T, 0>; };
+template <class T> concept Hole = CT<T, typename T::missing, 0>;
+
+template <class T, class = void> struct ProbePartial { static constexpr int v = 0; };
+template <class T> struct ProbePartial<T, decltype((void)sizeof(NT<T, 0>))> {
+    static constexpr int v = 1;
+};
+
+static_assert(NT<n1::A, 0>::n == sizeof(char));
+static_assert(ProbeSat<n1::A> && !ProbeSat<Bad>);
+static_assert(Hole<n1::A>);
+static_assert(ProbePartial<n1::A>::v == 1 && ProbePartial<Bad>::v == 0);
+";
+
+const WP4720_CARRY_USER: &str = "\
+static_assert(NT<n1::D, 0>::n == sizeof(char));
+static_assert(NT<n2::C, 0>::n == sizeof(long long));
+static_assert(ProbeSat<n2::C>);
+";
+
+/// WP-4720: `SubstKind::NttpType` keys (concrete, failed in SFINAE, delegated,
+/// and holed partial concept-id) round-trip identically through PCH snapshots.
+#[test]
+fn wp4720_nttp_type_keys_round_trip_through_pch() {
+    let pch_dir = scratch("wp4720-nttp-pch");
+    std::fs::write(pch_dir.join("h.h"), WP4720_CARRY_DECLS).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), WP4720_CARRY_USER).unwrap();
+    let pch = kiln(
+        &pch_dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+    for needle in [
+        "key=nttp-type:NT@h.h:8:8<n1::A>#1 rows=2 unaccounted=0",
+        "key=nttp-type:NT@h.h:8:8<n1::D>#1 rows=2 unaccounted=0",
+        "key=nttp-type:NT@h.h:8:8<n2::C>#1 rows=2 unaccounted=0",
+        "key=nttp-type:NT@h.h:8:8<Bad>#1 rows=2 unaccounted=0 failed",
+        "key=nttp-type:CT@h.h:11:9<n1::A, (no value)>#2 rows=2 unaccounted=0",
+        "delegation=nttp-type:NT@h.h:8:8<Bad>#1",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// WP-4720: `SubstKind::NttpType` keys (concrete, failed in SFINAE, delegated
+/// from PartialMatch/Alias/DefaultArg, and holed partial concept-id) round-trip
+/// identically through native C++20 module declaration images.
+#[test]
+fn wp4720_nttp_type_keys_round_trip_through_bmi() {
+    let mod_decls = "\
+namespace n1 { struct A { using type = char; }; struct D { using type = char; }; }
+namespace n2 { struct C { using type = long long; }; }
+struct Bad {};
+
+template <class...> using void_t = void;
+
+template <class T, typename T::type N>
+struct NT { static constexpr decltype(sizeof(N)) n = sizeof(N); };
+
+template <class T, class U, typename T::type N>
+concept CT = sizeof(N) == sizeof(char) || sizeof(U) == 0;
+
+template <class T> concept Hole = CT<T, typename T::missing, 0>;
+
+template <class T> using AliasNT = NT<T, 0>;
+template <class T, class = NT<T, 0>> struct DefaultNT {};
+
+template <class T, class = void> struct ProbePartial { static constexpr int v = 0; };
+template <class T> struct ProbePartial<T, void_t<NT<T, 0>>> { static constexpr int v = 1; };
+
+template <class T, class = void> struct ProbeAlias { static constexpr int v = 0; };
+template <class T> struct ProbeAlias<T, void_t<AliasNT<T>>> { static constexpr int v = 1; };
+
+template <class T, class = void> struct ProbeDefault { static constexpr int v = 0; };
+template <class T> struct ProbeDefault<T, void_t<DefaultNT<T>>> { static constexpr int v = 1; };
+
+inline constexpr decltype(sizeof(char)) pre_nt = NT<n1::A, 0>::n;
+inline constexpr int pre_partial_ok = ProbePartial<n1::A>::v;
+inline constexpr int pre_partial_bad = ProbePartial<Bad>::v;
+inline constexpr int pre_alias_ok = ProbeAlias<n1::A>::v;
+inline constexpr int pre_alias_bad = ProbeAlias<Bad>::v;
+inline constexpr int pre_default_ok = ProbeDefault<n1::A>::v;
+inline constexpr int pre_default_bad = ProbeDefault<Bad>::v;
+";
+    let mod_user = "\
+static_assert(pre_nt == sizeof(char));
+static_assert(pre_partial_ok == 1 && pre_partial_bad == 0);
+static_assert(pre_alias_ok == 1 && pre_alias_bad == 0);
+static_assert(pre_default_ok == 1 && pre_default_bad == 0);
+static_assert(NT<n1::D, 0>::n == sizeof(char));
+static_assert(NT<n2::C, 0>::n == sizeof(long long));
+static_assert(Hole<n1::A>);
+";
+
+    let bmi_dir = scratch("wp4720-nttp-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4720_m.cppm"),
+        format!("export module wp4720_m;\nexport {{\n{mod_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), format!("import wp4720_m;\n{mod_user}")).unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4720_m.cppm",
+            "-o",
+            "wp4720_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4720_m=wp4720_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4720_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4720_m=wp4720_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    for needle in [
+        "key=nttp-type:NT@wp4720_m.cppm:10:8<n1::A>#1 rows=1 unaccounted=0",
+        "key=nttp-type:NT@wp4720_m.cppm:10:8<n1::D>#1 rows=1 unaccounted=0",
+        "key=nttp-type:NT@wp4720_m.cppm:10:8<n2::C>#1 rows=1 unaccounted=0",
+        "key=nttp-type:NT@wp4720_m.cppm:10:8<Bad>#1 rows=1 unaccounted=0 failed",
+        "key=nttp-type:CT@wp4720_m.cppm:13:9<n1::A, (no value)>#2 rows=1 unaccounted=0",
+        "delegation=nttp-type:NT@wp4720_m.cppm:10:8<Bad>#1",
+    ] {
+        assert!(via_img.stdout.contains(needle), "missing {needle:?} in:\n{}", via_img.stdout);
+    }
+}
+
+/// WP-4720: libstdc++ `<utility>` `std::pair` constructors and `std::enable_if`
+/// NTTP gates produce zero `SpecUnkeyedKind::NttpType` marks across C++11/14/17/20
+/// and compat 19/22. In libstdc++ 14, `std::pair`'s C++11/14/17 `enable_if<...,
+/// bool>::type` constraints live on member constructor templates (covered by
+/// specialization rekeying on success and `SubstKind::Deduction` keys on SFINAE
+/// failure), while `PairGate` exercises a class-template `std::enable_if` NTTP
+/// gate that commits `SubstKind::NttpType` keys on head.
+#[test]
+fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    let dir = scratch("wp4720-libstdcxx-pair");
+    let path = dir.join("pair_probe.cpp");
+    std::fs::write(
+        &path,
+        "#if __has_include(<utility>) && __has_include(<type_traits>)\n\
+         #include <utility>\n\
+         #include <type_traits>\n\
+         #if _GLIBCXX_RELEASE >= 14\n\
+         int libstdcxx_14_present = 1;\n\
+         struct NoDef { int v; constexpr NoDef(int x) : v(x) {} };\n\
+         struct ExpDef { explicit constexpr ExpDef() = default; };\n\
+         template <class T,\n\
+                   typename std::enable_if<\n\
+                       std::is_constructible<std::pair<T, int>, int, int>::value,\n\
+                       bool>::type = true>\n\
+         struct PairGate { static constexpr int ok = 1; };\n\
+         void use_pairs() {\n\
+             std::pair<int, int> p0;\n\
+             std::pair<int, int> p1(1, 2);\n\
+             std::pair<int, double> p2(p1);\n\
+             std::pair<int, NoDef> p3(1, NoDef(3));\n\
+             std::pair<int, ExpDef> p4;\n\
+             PairGate<int> g1;\n\
+             PairGate<NoDef> g2;\n\
+             (void)p0; (void)p2; (void)p3; (void)p4; (void)g1; (void)g2;\n\
+         }\n\
+         static_assert(std::is_default_constructible<std::pair<int, int>>::value, \"\");\n\
+         static_assert(!std::is_default_constructible<std::pair<int, NoDef>>::value, \"\");\n\
+         static_assert(std::is_constructible<std::pair<int, NoDef>, int, int>::value, \"\");\n\
+         #endif\n#endif\n",
+    )
+    .unwrap();
+
+    for std_flag in ["-std=c++11", "-std=c++14", "-std=c++17", "-std=c++20"] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let args = [
+                std_flag,
+                "-stdlib=libstdc++",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                compat,
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                if !ast.decls.ids().any(|d| name(d) == Some("libstdcxx_14_present")) {
+                    return;
+                }
+                let unkeyed_nttp = ast
+                    .written_refs
+                    .specs()
+                    .filter(|(_, r)| r.was_unkeyed(SpecUnkeyedKind::NttpType))
+                    .count();
+                assert_eq!(
+                    unkeyed_nttp, 0,
+                    "{std_flag} {compat}: expected 0 unkeyed nttp-type rows on libstdc++ std::pair"
+                );
+                let gate_keys = ast
+                    .written_refs
+                    .subst_keys()
+                    .filter(|(_, k)| {
+                        k.kind == SubstKind::NttpType && name(k.template) == Some("PairGate")
+                    })
+                    .count();
+                assert_eq!(
+                    gate_keys, 2,
+                    "{std_flag} {compat}: expected 2 NttpType keys for PairGate<int/NoDef>"
+                );
+                if std_flag != "-std=c++20" {
+                    let pair_deduce = ast
+                        .written_refs
+                        .subst_keys()
+                        .filter(|(_, k)| {
+                            k.kind == SubstKind::Deduction
+                                && ast.decls.get(k.template).name().kind()
+                                    == kiln_ast::names::DeclNameKind::Constructor
+                                && ast.semantic_parent(k.template).and_then(name) == Some("pair")
+                        })
+                        .count();
+                    assert!(
+                        pair_deduce > 0,
+                        "{std_flag} {compat}: expected failed std::pair constructor Deduction keys"
                     );
                 }
             })

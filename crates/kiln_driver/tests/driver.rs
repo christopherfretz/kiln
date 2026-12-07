@@ -211,6 +211,75 @@ fn clang_compat_inferred_from_program_name_symlink() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// WP-4729: target-prefixed versioned clang symlinks and clang's `clang-c++-NN`
+/// / `clang-g++-NN` driver suffixes infer `-fclang-compat=NN` and select the
+/// expected driver mode, while non-clang target-prefixed names stay at default.
+#[test]
+fn clang_compat_inferred_from_target_prefixed_and_suffix_symlinks() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let d = scratch("compat-target-symlinks");
+    let run_stdin = |exe: &Path, args: &[&str], stdin: &str| {
+        let mut child = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    let probe = "#ifdef __cplusplus\nCXX\n#else\nC\n#endif\n__clang_major__\n";
+
+    for (name, want_mode) in [
+        ("x86_64-linux-gnu-clang++-19", "CXX"),
+        ("aarch64-unknown-linux-gnu-clang-19", "C"),
+        ("clang-c++-19", "CXX"),
+        ("clang-g++-19", "CXX"),
+        ("aarch64-apple-darwin24-clang-c++-19", "CXX"),
+        ("x86_64-linux-gnu-clang-g++-19", "CXX"),
+    ] {
+        let link = d.join(name);
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &link).unwrap();
+
+        let (code, stdout, stderr) = run_stdin(&link, &["-E", "-P", "-"], probe);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{name}");
+        let lines: Vec<&str> = stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, [want_mode, "19"], "{name}");
+
+        let (code, stdout, stderr) = run_stdin(&link, &["-v"], "");
+        assert_eq!((code, stdout.as_str()), (0, ""), "{name}");
+        assert!(stderr.contains("Clang compat: 19 (program name)\n"), "{name}: {stderr}");
+
+        // Explicit -fclang-compat=22 always overrides.
+        let (code, stdout, stderr) =
+            run_stdin(&link, &["-E", "-P", "-", "-fclang-compat=22"], "__clang_major__\n");
+        assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "22", ""), "{name}");
+        let (code, _, stderr) = run_stdin(&link, &["-v", "-fclang-compat=22"], "");
+        assert_eq!(code, 0, "{name}");
+        assert!(stderr.contains("Clang compat: 22 (flag)\n"), "{name}: {stderr}");
+    }
+
+    // Non-clang target-prefixed name keeps default 22 silently.
+    let gcc_link = d.join("x86_64-linux-gnu-g++-19");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &gcc_link).unwrap();
+    let (code, stdout, stderr) = run_stdin(&gcc_link, &["-E", "-P", "-"], "__clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "22", ""));
+    let (code, _, stderr) = run_stdin(&gcc_link, &["-v"], "");
+    assert_eq!(code, 0);
+    assert!(stderr.contains("Clang compat: 22 (default)\n"), "{stderr}");
+
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// WP-4728: invoking `kiln` through a symlink or directory whose path has
 /// non-UTF-8 bytes never panics or aborts; `argv[0]` is decoded lossily for
 /// driver mode, `-fclang-compat` inference, diagnostic prefixing, and the

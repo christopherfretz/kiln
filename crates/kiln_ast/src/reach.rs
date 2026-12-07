@@ -715,6 +715,9 @@ impl<'a> Reach<'a> {
         if let Some(&t) = ast.exprs.cold.dtor_written_type.get(e) {
             self.mark_qual(t);
         }
+        if let Some(&t) = ast.exprs.cold.conv_written_type.get(e) {
+            self.mark_qual(t);
+        }
         if let Some((t, comps)) = ast.exprs.offsetof_pattern(e) {
             self.mark_qual(t);
             for comp in comps {

@@ -54,11 +54,13 @@ pub use designator::{
 };
 mod requal;
 pub use requal::{
-    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal,
-    SplitSide, requal_admissible, respell_admissible, respell_member_declarator_admissible,
-    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, LanguageLinkage,
+    LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit, MemberDeclaratorForm,
+    OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
+    UnchangedDeclarator, requal_admissible, respell_admissible,
+    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
+    respell_out_of_line_in_place,
 };
 pub mod rsp;
 pub mod sanitize;
@@ -1118,9 +1120,10 @@ pub fn run(command_line: &[String], io: Io) -> i32 {
 /// Runs the driver on `argv` (without the program name) for the program
 /// `argv0`, whose basename is the driver diagnostics' prefix and whose
 /// name picks the driver mode (`kiln` or `kiln++`) and default
-/// `-fclang-compat` for versioned clang names (`clang-NN`, `clang++-NN`,
-/// `clang-cpp-NN`; spec/driver.md "Driver modes"). Returns the exit code
-/// as [`run`].
+/// `-fclang-compat` for versioned clang names
+/// (`[<triple>-](clang|clang++|clang-cpp|clang-c++|clang-g++)-NN` and
+/// `[<triple>-]clang-scan-deps-NN`; spec/driver.md "Driver modes"). Returns
+/// the exit code as [`run`].
 pub fn run_as(argv0: &str, command_line: &[String], io: Io) -> i32 {
     let prepared = rsp::expand_cli_args(argv0, command_line, &kiln_source::WorkDir::process());
     run_prepared_as(argv0, prepared, io)

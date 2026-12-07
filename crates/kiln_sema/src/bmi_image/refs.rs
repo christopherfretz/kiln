@@ -1043,7 +1043,7 @@ impl Writer<'_, '_, '_> {
                 }
                 let extra = match k.kind {
                     SubstKind::Deduction => k.deduction()?.encode(),
-                    SubstKind::DefaultArg => self.ref_word(k.parameter()?)?,
+                    SubstKind::DefaultArg | SubstKind::NttpType => self.ref_word(k.parameter()?)?,
                     _ => 0,
                 };
                 let deduced = match k.deduced() {
@@ -1061,7 +1061,9 @@ impl Writer<'_, '_, '_> {
                 for &d in t.subst_delegations(id) {
                     let dextra = match d.kind {
                         SubstKind::Deduction => d.deduction()?.encode(),
-                        SubstKind::DefaultArg => self.ref_word(d.parameter()?)?,
+                        SubstKind::DefaultArg | SubstKind::NttpType => {
+                            self.ref_word(d.parameter()?)?
+                        }
                         _ => 0,
                     };
                     delegations.push(DelegRec {
@@ -1071,7 +1073,10 @@ impl Writer<'_, '_, '_> {
                                 .is_some_and(|id| accounted_attempt(t.subst_key(id))),
                         template: self.ref_word(d.template)?,
                         args: self
-                            .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
+                            .spec_arg_recs_with_holes(
+                                d.args,
+                                matches!(d.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
                             .ok()?,
                         extra: dextra,
                     });
@@ -1127,7 +1132,10 @@ impl Writer<'_, '_, '_> {
                     template: self.ref_word(k.template)?,
                     region_decl,
                     args: self
-                        .spec_arg_recs_with_holes(k.args, k.kind == SubstKind::Satisfaction)
+                        .spec_arg_recs_with_holes(
+                            k.args,
+                            matches!(k.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                        )
                         .ok()?,
                     extra,
                     deduced,
@@ -2022,7 +2030,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
         let (template, region_decl) = (r.u32()?, r.u32()?);
-        let args = r.args_with_holes(kind == SubstKind::Satisfaction as u8)?;
+        let args = r.args_with_holes(matches!(
+            SubstKind::from_u8(kind),
+            Some(SubstKind::Satisfaction | SubstKind::NttpType)
+        ))?;
         let extra = r.u32()?;
         let deduced = match r.u8()? {
             0 => None,
@@ -2049,7 +2060,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
                 kind,
                 accounted_attempt: word & DELEG_ACCOUNTED_ATTEMPT != 0,
                 template: r.u32()?,
-                args: r.args_with_holes(kind == SubstKind::Satisfaction as u8)?,
+                args: r.args_with_holes(matches!(
+                    SubstKind::from_u8(kind),
+                    Some(SubstKind::Satisfaction | SubstKind::NttpType)
+                ))?,
                 extra: r.u32()?,
             });
         }
@@ -2548,7 +2562,7 @@ fn key_extra_ok(
     word_ok: &dyn Fn(u32) -> bool,
 ) -> bool {
     match kind {
-        SubstKind::DefaultArg => word_ok(extra),
+        SubstKind::DefaultArg | SubstKind::NttpType => word_ok(extra),
         SubstKind::Deduction => {
             let Some(extra) = DeductionExtra::decode(extra) else { return false };
             let params = match img.decls.get(template as usize).map(|d| &d.payload) {
@@ -2659,7 +2673,7 @@ fn keys_ok(
             && root_ok(k, kind, outcome)
             && word_ok(k.template)
             && (k.region_decl == NONE || word_ok(k.region_decl))
-            && list_ok(&k.args, kind == SubstKind::Satisfaction)
+            && list_ok(&k.args, matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType))
             && key_extra_ok(img, kind, k.template, k.extra, word_ok)
             && match &k.deduced {
                 Some(l) => kind == SubstKind::PartialMatch && list_ok(l, false),
@@ -2669,7 +2683,7 @@ fn keys_ok(
                 let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
                 (!d.accounted_attempt || SubstOutcome::Failed.allows(dk))
                     && word_ok(d.template)
-                    && list_ok(&d.args, dk == SubstKind::Satisfaction)
+                    && list_ok(&d.args, matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType))
                     && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             })
             && k.not_reached.iter().all(|&e| e < ne)
@@ -3291,10 +3305,10 @@ impl Sema<'_, '_> {
                     tys,
                     cx.ids,
                     &k.args,
-                    kind == SubstKind::Satisfaction,
+                    matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
                 )?;
                 let extra = match (kind, &k.deduced) {
-                    (SubstKind::DefaultArg, _) => dec(k.extra)?.raw(),
+                    (SubstKind::DefaultArg | SubstKind::NttpType, _) => dec(k.extra)?.raw(),
                     (SubstKind::Deduction, _) => k.extra,
                     (SubstKind::PartialMatch, Some(l)) => {
                         self.image_key_args(img, tys, cx.ids, l, false)?.raw()
@@ -3314,10 +3328,10 @@ impl Sema<'_, '_> {
                         tys,
                         cx.ids,
                         &d.args,
-                        dk == SubstKind::Satisfaction,
+                        matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType),
                     )?;
                     let de = match dk {
-                        SubstKind::DefaultArg => dec(d.extra)?.raw(),
+                        SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
                         SubstKind::Deduction => d.extra,
                         _ => 0,
                     };
@@ -4247,6 +4261,90 @@ mod tests {
             &[SubstDelegation { args: partial, ..delegation }]
         );
         assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(partial_id));
+    }
+
+    #[test]
+    fn nttp_type_keys_and_delegations_round_trip() {
+        use kiln_abi::Target;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            FailReason, RootSlot, SubstAccountCommit, SubstDelegation, SubstFail, SubstKind,
+            SubstOutcome,
+        };
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("nttp_type.cppm", " ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::NttpType;
+        let int = TemplateArg::ty(QualType::INT);
+        let hole = TemplateArg::NULL;
+        let holed = producer.ast.types.arg_list(&[int, hole]);
+        let full = producer.ast.types.arg_list(&[int]);
+        let extra = tu.raw();
+        let deleg = SubstDelegation { kind, template: tu, args: holed, extra };
+        let t = &mut producer.ast.written_refs;
+        let root = [RootSlot::ty(QualType::INT)];
+        assert!(
+            t.commit_subst(kind, SubstOutcome::Substituted, tu, holed, extra, &[], &root).is_some()
+        );
+        assert!(
+            t.commit_subst_with_account(
+                kind,
+                SubstOutcome::Failed,
+                tu,
+                full,
+                extra,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    delegations: &[deleg],
+                    failure: Some(SubstFail {
+                        entry: None,
+                        child: 0,
+                        reason: FailReason::diagnostic(DiagId::sema_undeclared_var_use),
+                    }),
+                    ..SubstAccountCommit::default()
+                },
+            )
+            .is_some()
+        );
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let bytes = encode(&writer.img);
+        let mut consumer = sema();
+        consumer.load_module_image("nttp_type.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let tu = consumer.ast.tu;
+        let holed = consumer.ast.types.arg_list(&[int, hole]);
+        let full = consumer.ast.types.arg_list(&[int]);
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 2);
+        let holed_id = t.subst_key_of(kind, tu, holed, tu.raw()).unwrap();
+        let full_id = t.subst_key_of(kind, tu, full, tu.raw()).unwrap();
+        assert_eq!(t.subst_key(holed_id).outcome, SubstOutcome::Substituted);
+        assert_eq!(t.subst_key(full_id).outcome, SubstOutcome::Failed);
+        assert_eq!(t.subst_root(holed_id), &root);
+        assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(holed_id));
     }
 
     #[test]

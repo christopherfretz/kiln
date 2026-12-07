@@ -476,6 +476,11 @@ impl WrittenRefs {
                     f
                 }
             }
+            SubstKind::NttpType => {
+                let Some(p) = d.parameter() else { return false };
+                let written = Self::subst_written_decl(ast, p);
+                if self.has_subst_region(written) { written } else { return false }
+            }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
                 if self.has_subst_region(written) {
@@ -1173,7 +1178,11 @@ impl WrittenRefs {
             _ => template,
         };
         let names = names.for_key_arguments();
-        let parameter = if kind == SubstKind::DefaultArg { DeclId::try_new(extra) } else { None };
+        let parameter = if matches!(kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+            DeclId::try_new(extra)
+        } else {
+            None
+        };
         if kind == SubstKind::Deduction {
             names.write_key_function(shown, out);
         } else {
@@ -1307,7 +1316,7 @@ impl WrittenRefs {
                 l.push('\n');
                 let mut body = String::new();
                 self.dump_attempt_lines(id, &key, ast, canon, pos, &mut body);
-                let root_names = if k.kind == SubstKind::Alias
+                let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
                     &dependent_alias_names
@@ -1497,6 +1506,7 @@ impl WrittenRefs {
             let mut unlinked_alias = 0usize;
             let mut unlinked_sat = 0usize;
             let mut unlinked_default = 0usize;
+            let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
@@ -1504,6 +1514,7 @@ impl WrittenRefs {
                         SubstKind::Alias => unlinked_alias += 1,
                         SubstKind::Satisfaction => unlinked_sat += 1,
                         SubstKind::DefaultArg => unlinked_default += 1,
+                        SubstKind::NttpType => unlinked_nttp += 1,
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
                     }
                 }
@@ -1544,7 +1555,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),

@@ -422,12 +422,23 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     }
 
     /// Poisons the active recording key scope when evaluating a requirement
-    /// of a `requires`-expression (WP-4254), skipped during pack-probing sweeps
-    /// (`pack.found.is_some()`).
+    /// of a `requires`-expression or a failed attempt (WP-4254 / WP-4670),
+    /// skipped during pack-probing sweeps (`pack.found.is_some()`).
     #[inline]
     pub(crate) fn poison_req_key(&mut self) {
         if self.pack.found.is_none() {
             self.sema.poison_requirement_key_scope();
+        }
+    }
+
+    /// Poisons the active recording key scope only when evaluating a
+    /// requirement of a `requires`-expression (WP-4254), skipped during
+    /// pack-probing sweeps (`pack.found.is_some()`), for sites whose failed
+    /// attempts already record their lookups and qualifier prefixes (WP-4704).
+    #[inline]
+    pub(crate) fn poison_req_only_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_requirement_only_key_scope();
         }
     }
 
@@ -611,6 +622,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if self.guessed(at) {
                 if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
                     self.sema.note_written_spec_miss(at, entity.is_some());
+                } else {
+                    self.sema.note_failed_sfinae_lookup_miss(at);
                 }
                 return;
             }
@@ -730,6 +743,32 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .written_refs
                 .pattern_entry(PatternNode::Type(q.without_quals(), at))
                 .is_some()
+        }
+    }
+
+    /// Copies `q`'s pattern node and written location onto an immediately
+    /// substituted replacement type `r` (such as a member-rooted dependent
+    /// type after resolving its leading qualifier) without emitting a
+    /// still-dependent row.
+    pub(crate) fn alias_pattern_type(&mut self, q: QualType, loc: Loc, r: QualType) {
+        if r == q {
+            return;
+        }
+        let key = WrittenKey::Type(q);
+        let at = self.pattern_loc(q, self.written(key, loc));
+        if self.guessed(at) {
+            return;
+        }
+        if self.sema.templ.written_locs.contains_key(&key) {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
+        }
+        let refs = &mut self.sema.ast.written_refs;
+        if let Some(w) = refs.pattern_entry(PatternNode::Type(q.without_quals(), at)) {
+            refs.note_pattern_node(PatternNode::Type(r.without_quals(), at), w);
         }
     }
 
@@ -1530,8 +1569,31 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 q
             }
             Err(err) => {
-                self.failed_nns = saved_nns;
-                self.poison_req_key();
+                if self.failed_nns.is_some()
+                    && self.pack.found.is_none()
+                    && self.sema.ast.written_refs.has_pattern_nodes()
+                    && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+                    && !self.sema.written_key_scope().is_some_and(|id| {
+                        let s = &self.sema.key_scopes.scopes[id.0 as usize];
+                        let k = kiln_ast::written_refs::ScopeRef {
+                            index: id.0,
+                            serial: s.serial,
+                            flags: 0,
+                        };
+                        self.sema.in_requirement_for_scope(k)
+                    })
+                {
+                    let at = self.template_name_loc(n, loc);
+                    if self.guessed(at) {
+                        self.failed_nns = saved_nns;
+                        self.sema.poison_failed_lookup_prefix();
+                    } else {
+                        self.flush_failed_nns(PatternNode::Template(n, at), saved_nns);
+                    }
+                } else {
+                    self.failed_nns = saved_nns;
+                    self.poison_req_key();
+                }
                 return Err(err);
             }
         };
@@ -1551,7 +1613,36 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let d = match self.member_template_named(q, name, loc) {
             Ok(d) => d,
             Err(err) => {
-                self.poison_req_key();
+                if self.pack.found.is_none()
+                    && self.sema.inst.stack.is_sfinae()
+                    && self.sema.ast.written_refs.has_pattern_nodes()
+                    && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+                    && !self.sema.written_key_scope().is_some_and(|id| {
+                        let s = &self.sema.key_scopes.scopes[id.0 as usize];
+                        let k = kiln_ast::written_refs::ScopeRef {
+                            index: id.0,
+                            serial: s.serial,
+                            flags: 0,
+                        };
+                        self.sema.in_requirement_for_scope(k)
+                    })
+                {
+                    let at = self.template_name_loc(n, loc);
+                    if self.guessed(at) {
+                        self.sema.note_failed_sfinae_lookup_miss(at);
+                    } else {
+                        let naming = self.nns_context(q, loc).ok();
+                        self.sema.note_written_spec_node(
+                            PatternNode::Template(n, at),
+                            None,
+                            None,
+                            Some(q),
+                            naming,
+                        );
+                    }
+                } else {
+                    self.poison_req_key();
+                }
                 return Err(err);
             }
         };

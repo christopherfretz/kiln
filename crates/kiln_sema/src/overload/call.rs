@@ -400,7 +400,7 @@ impl Sema<'_, '_> {
                         .and_then(|x| x.found.first().copied())
                         .or_else(|| self.ast.unresolved_shadow(ule, 0))
                         .unwrap_or(decls[0]);
-                    self.note_last_failed_found(ule, f);
+                    self.note_last_found(ule, f);
                 }
                 return None;
             }
@@ -429,14 +429,16 @@ impl Sema<'_, '_> {
             // call's arguments convert to its parameters: a candidate that
             // is not viable leaves the name unresolved, as a set of two
             // does (spec/ast.md §18.9.4).
-            let parked = self.ast.written_refs.take_spec_outcome(ule);
+            let parked_spec = self.ast.written_refs.take_spec_outcome(ule);
+            let parked_subst = self.ast.written_refs.take_subst_pending(ule);
             let e = self.finish_overload_ref(d, f, naming, n.loc(), nns, ule, true);
-            if let Some((entry, target)) = parked {
+            if let Some(entry) = parked_spec.map(|p| p.0).or_else(|| parked_subst.map(|p| p.0)) {
                 self.ovl.single_specs.push(super::SingleWrittenSpec {
                     callee: e,
                     set: ule,
                     entry,
-                    target,
+                    target: parked_spec.map(|p| p.1),
+                    subst: parked_subst.map(|p| p.1),
                     func: d,
                     found: f,
                     naming,
@@ -1043,6 +1045,9 @@ impl Sema<'_, '_> {
         }
         if let Some(end) = self.ast.exprs.end_loc(ule) {
             self.set_template_id_end(e, end);
+        }
+        if let Some(ty) = self.ast.exprs.conv_written_type(ule) {
+            self.note_conv_written_type(e, ty);
         }
         // Also a `DeclRefExpr`: `&B::f` of an overloaded member, or a
         // static member template's specialization `B::s<0>` named through

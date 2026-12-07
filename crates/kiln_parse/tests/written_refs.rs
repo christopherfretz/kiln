@@ -2119,7 +2119,18 @@ Nttp<n1::A, 0> argument;
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
-    assert!(refs.specs().any(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
+    let nttp_keys: Vec<_> =
+        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::NttpType).collect();
+    assert_eq!(nttp_keys.len(), 1, "{dump}");
+    assert_eq!(nttp_keys[0].1.unaccounted(), Some(0), "{dump}");
+    assert_eq!(refs.subst_root(nttp_keys[0].0).len(), 1, "{dump}");
+    assert_eq!(refs.subst_root(nttp_keys[0].0)[0].tag, RootTag::Type, "{dump}");
+    assert!(
+        dump.lines()
+            .any(|line| line.contains("'f' -> n1::f") && line.contains(" key=nttp-type:Nttp@")),
+        "{dump}"
+    );
 }
 
 /// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
@@ -13569,17 +13580,23 @@ void use(const Box<int> &a, const Box<int> &b) {
     }
 }
 
-/// WP-4670 PR4: repeating a cached `Post`-rejected or memoised `Signature`-failed
-/// deduction still re-runs explicit-argument and default-argument steps; when
-/// a later overload changes how a row in those steps binds, the committed
-/// `Deduction` key must be marked `diverged` (both on the same-`extra` return
-/// and on the `FailedChild` fall-through).
+/// WP-4670 PR4 + WP-4732: repeating a cached `Post`-rejected deduction with the
+/// SAME explicit-argument count (`0 -> 0`, `1 -> 1`, `2 -> 2`) still re-runs
+/// explicit-argument and default-argument steps; when a later overload changes
+/// how a row in those steps binds, that committed `Deduction` key must be marked
+/// `diverged`. Repeating with a DIFFERENT explicit-argument count (`0 -> 1`)
+/// commits its own key delegating to `e0` without marking `e0` `diverged` until
+/// `e0` itself is repeated with conflicting evidence.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers compat 19/22 divergence across explicit counts 0, 1, 2, and 0->1->0"
+)]
 fn deduction_cached_replay_marks_diverged_when_default_arg_rebinds() {
-    use kiln_ast::written_refs::{DeductionStep, SubstKind, SubstOutcome};
+    use kiln_ast::written_refs::{DeductionExtra, DeductionStep, SubstKind, SubstOutcome};
 
-    // Exact same-extra `Post`-rejected cached replay where ADL default-arg `g` rebinds.
-    let post_src = "\
+    // Exact same-extra `Post`-rejected cached replay (e0 -> e0) where ADL default-arg `g` rebinds.
+    let post_e0_src = "\
 namespace n { struct X {}; template<class A> int g(A); }
 template<class T> struct Trait { static constexpr bool flag = true; };
 template<class T> struct Box {
@@ -13591,9 +13608,28 @@ void use(const Box<n::X> &a) { Box<n::X> c(static_cast<const Box<n::X> &&>(a)); 
 namespace n { int g(X); }
 void use2(const Box<n::X> &b) { Box<n::X> d(static_cast<const Box<n::X> &&>(b)); (void)d; }
 ";
-    // Cross-extra (`e0` -> `e1`) cached `Post`-rejected replay (`FailedChild` fall-through):
-    // a valid specialization cached from `e0` is not retired by `decl_gen`, so `e1`
-    // re-runs the default arg (`g` rebinds) and hits `memo_spec` with `ek.extra != s.extra`.
+    // Same-count `e1 -> e1` cached `Post`-rejected replay where ADL default-arg `g` rebinds.
+    let post_e1_src = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Wrap {};
+template<class W, class U, class V = decltype(g(U{}))> int h(W, Wrap<U> &&);
+template<class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<n::X> &a) { return h<int>(0, static_cast<const Wrap<n::X> &&>(a)); }
+namespace n { int g(X); }
+int use2(const Wrap<n::X> &b) { return h<int>(0, static_cast<const Wrap<n::X> &&>(b)); }
+";
+    // Same-count `e2 -> e2` cached `Post`-rejected replay where ADL default-arg `g` rebinds.
+    let post_e2_src = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Wrap {};
+template<class W1, class W2, class U, class V = decltype(g(U{}))> int h(W1, W2, Wrap<U> &&);
+template<class W1, class W2, class U> int h(W1, W2, const Wrap<U> &);
+int use1(const Wrap<n::X> &a) { return h<int, long>(0, 0L, static_cast<const Wrap<n::X> &&>(a)); }
+namespace n { int g(X); }
+int use2(const Wrap<n::X> &b) { return h<int, long>(0, 0L, static_cast<const Wrap<n::X> &&>(b)); }
+";
+    // Cross-count (`e0 -> e1`): `e1` commits its own key delegating to `e0` without
+    // marking `e0` diverged; a later `e0` repeat after `int g(X)` DOES diverge `e0`.
     let post_cross_src = "\
 namespace n { struct X {}; template<class A> int g(A); }
 template<class T> struct Wrap {};
@@ -13603,27 +13639,50 @@ int use1(const Wrap<n::X> &a) { return h(0, static_cast<const Wrap<n::X> &&>(a))
 namespace n { int g(X); }
 int use2(const Wrap<n::X> &b) { return h<int>(0, static_cast<const Wrap<n::X> &&>(b)); }
 ";
+    let post_cross_then_e0_src = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Wrap {};
+template<class W, class U, class V = decltype(g(U{}))> int h(W, Wrap<U> &&);
+template<class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<n::X> &a) { return h(0, static_cast<const Wrap<n::X> &&>(a)); }
+namespace n { int g(X); }
+int use2(const Wrap<n::X> &b) { return h<int>(0, static_cast<const Wrap<n::X> &&>(b)); }
+int use3(const Wrap<n::X> &c) { return h(0, static_cast<const Wrap<n::X> &&>(c)); }
+";
     for compat in [19, 22] {
-        with_keys_in_compat(post_src, compat, |ast, sm| {
-            let refs = &ast.written_refs;
-            let dump = refs.dump(ast, sm, None);
-            assert!(refs.spec_misses().is_empty(), "compat={compat}\n{dump}");
-            let post_keys: Vec<_> = refs
-                .subst_keys()
-                .filter(|&(_, k)| {
-                    k.kind == SubstKind::Deduction
-                        && k.deduction().is_some_and(|d| d.step == DeductionStep::Post)
-                })
-                .collect();
-            assert_eq!(post_keys.len(), 1, "compat={compat}: expected one Post key\n{dump}");
-            let (id, key) = post_keys[0];
-            assert_eq!(key.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
-            assert!(
-                refs.subst_diverged(id),
-                "compat={compat}: cached Post repeat with rebound default arg must diverge\n{dump}"
-            );
-            assert!(key.unaccounted().is_some_and(|n| n >= 1), "compat={compat}\n{dump}");
-        });
+        for (label, src, ec) in
+            [("e0", post_e0_src, 0u8), ("e1", post_e1_src, 1u8), ("e2", post_e2_src, 2u8)]
+        {
+            with_keys_in_compat(src, compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(refs.spec_misses().is_empty(), "{label} compat={compat}\n{dump}");
+                let post_keys: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|&(_, k)| {
+                        k.kind == SubstKind::Deduction
+                            && k.deduction().is_some_and(|d| {
+                                d.step == DeductionStep::Post && d.explicit_count == ec
+                            })
+                    })
+                    .collect();
+                assert_eq!(
+                    post_keys.len(),
+                    1,
+                    "{label} compat={compat}: expected one Post/e{ec} key\n{dump}"
+                );
+                let (id, key) = post_keys[0];
+                assert_eq!(key.outcome, SubstOutcome::Rejected, "{label} compat={compat}\n{dump}");
+                assert!(
+                    refs.subst_diverged(id),
+                    "{label} compat={compat}: same-count cached Post repeat with rebound default arg must diverge\n{dump}"
+                );
+                assert!(
+                    key.unaccounted().is_some_and(|n| n >= 1),
+                    "{label} compat={compat}\n{dump}"
+                );
+            });
+        }
 
         with_keys_in_compat(post_cross_src, compat, |ast, sm| {
             let refs = &ast.written_refs;
@@ -13637,15 +13696,362 @@ int use2(const Wrap<n::X> &b) { return h<int>(0, static_cast<const Wrap<n::X> &&
                             .is_some_and(|d| d.step == DeductionStep::Post && d.explicit_count == 0)
                 })
                 .collect();
+            let e1_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|&(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.deduction()
+                            .is_some_and(|d| d.step == DeductionStep::Post && d.explicit_count == 1)
+                })
+                .collect();
             assert_eq!(e0_keys.len(), 1, "compat={compat}: expected one e0 Post key\n{dump}");
-            let (id, key) = e0_keys[0];
-            assert_eq!(key.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
+            assert_eq!(e1_keys.len(), 1, "compat={compat}: expected one e1 Post key\n{dump}");
+            let (id0, k0) = e0_keys[0];
+            let (id1, k1) = e1_keys[0];
+            assert_eq!(k0.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
+            assert_eq!(k1.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
             assert!(
-                refs.subst_diverged(id),
-                "compat={compat}: cached FailedChild replay with rebound default arg must diverge\n{dump}"
+                !refs.subst_diverged(id0),
+                "compat={compat}: different explicit_count (e1) must not mark e0 diverged\n{dump}"
+            );
+            assert!(!refs.subst_diverged(id1), "compat={compat}\n{dump}");
+            assert_eq!(k0.unaccounted(), Some(0), "compat={compat}\n{dump}");
+            assert_eq!(k1.unaccounted(), Some(0), "compat={compat}\n{dump}");
+            assert!(
+                refs.subst_delegations(id1).iter().any(|d| {
+                    d.kind == SubstKind::Deduction
+                        && d.extra == DeductionExtra::new(DeductionStep::Post, 0, 0).encode()
+                }),
+                "compat={compat}: e1 must delegate to e0\n{dump}"
+            );
+        });
+
+        with_keys_in_compat(post_cross_then_e0_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "compat={compat}\n{dump}");
+            let e0_id = refs
+                .subst_keys()
+                .find_map(|(id, k)| {
+                    (k.kind == SubstKind::Deduction
+                        && k.deduction().is_some_and(|d| {
+                            d.step == DeductionStep::Post && d.explicit_count == 0
+                        }))
+                    .then_some(id)
+                })
+                .expect("e0 Post key");
+            let e1_id = refs
+                .subst_keys()
+                .find_map(|(id, k)| {
+                    (k.kind == SubstKind::Deduction
+                        && k.deduction().is_some_and(|d| {
+                            d.step == DeductionStep::Post && d.explicit_count == 1
+                        }))
+                    .then_some(id)
+                })
+                .expect("e1 Post key");
+            assert!(
+                refs.subst_diverged(e0_id),
+                "compat={compat}: repeating e0 after overload change must diverge e0\n{dump}"
+            );
+            assert!(
+                !refs.subst_diverged(e1_id),
+                "compat={compat}: e1 was only run once and must not diverge\n{dump}"
             );
         });
     }
+}
+
+/// WP-4732: repeating a cached `Post`-rejected deduction with a different
+/// explicit-argument count (`0 -> 1 -> 2`, `1 -> 0 -> 2`, and parameter packs
+/// with partial explicit arguments) when nothing changed must NOT falsely mark
+/// the earlier key `diverged`, even when explicit-argument substitution buffers
+/// rows (e.g. `SUBST_DEPENDENT` rows) absent from the earlier key. Repeating
+/// a pack call with the SAME explicit count when an ADL default arg rebinds
+/// still marks that key `diverged`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers 0->1->2, 1->0->2, pack partial explicit args, and same-count pack divergence"
+)]
+fn deduction_cached_post_replay_across_explicit_counts_does_not_diverge() {
+    use kiln_ast::written_refs::{DeductionStep, SubstKind, SubstOutcome};
+
+    // 0 -> 1 -> 2 where `e1` and `e2` substitute `typename Triple<W1, W2, U>::type`
+    // while `U` is still dependent, producing `SUBST_DEPENDENT` rows absent from `e0`.
+    let src_0_1_2 = "\
+template<class T> struct Wrap {};
+template<class W1, class W2, class U> struct Triple { using type = W1; };
+template<class W1, class W2, class U> typename Triple<W1, W2, U>::type h(W1, W2, Wrap<U> &&);
+template<class W1, class W2, class U> W1 h(W1, W2, const Wrap<U> &);
+int use0(const Wrap<int> &a) { return h(0, 0L, static_cast<const Wrap<int> &&>(a)); }
+int use1(const Wrap<int> &b) { return h<int>(0, 0L, static_cast<const Wrap<int> &&>(b)); }
+int use2(const Wrap<int> &c) { return h<int, long>(0, 0L, static_cast<const Wrap<int> &&>(c)); }
+";
+    // 1 -> 0 -> 2: `e1` commits first, then `e0`, then `e2`.
+    let src_1_0_2 = "\
+template<class T> struct Wrap {};
+template<class W1, class W2, class U> struct Triple { using type = W1; };
+template<class W1, class W2, class U> typename Triple<W1, W2, U>::type h(W1, W2, Wrap<U> &&);
+template<class W1, class W2, class U> W1 h(W1, W2, const Wrap<U> &);
+int use1(const Wrap<int> &a) { return h<int>(0, 0L, static_cast<const Wrap<int> &&>(a)); }
+int use0(const Wrap<int> &b) { return h(0, 0L, static_cast<const Wrap<int> &&>(b)); }
+int use2(const Wrap<int> &c) { return h<int, long>(0, 0L, static_cast<const Wrap<int> &&>(c)); }
+";
+    // Parameter packs: 0 -> 1 -> 2 and 1 -> 0 -> 2 with partial explicit pack args.
+    let pack_0_1_2 = "\
+template<class T> struct Wrap {};
+template<class... Ts> struct PackRet { using type = int; };
+template<class... Ts> typename PackRet<Ts...>::type hp(Wrap<Ts> &&...);
+template<class... Ts> int hp(const Wrap<Ts> &...);
+int use0(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+            static_cast<const Wrap<short> &&>(c));
+}
+int use1(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp<int>(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+                 static_cast<const Wrap<short> &&>(c));
+}
+int use2(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp<int, long>(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+                       static_cast<const Wrap<short> &&>(c));
+}
+";
+    let pack_1_0_2 = "\
+template<class T> struct Wrap {};
+template<class... Ts> struct PackRet { using type = int; };
+template<class... Ts> typename PackRet<Ts...>::type hp(Wrap<Ts> &&...);
+template<class... Ts> int hp(const Wrap<Ts> &...);
+int use1(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp<int>(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+                 static_cast<const Wrap<short> &&>(c));
+}
+int use0(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+            static_cast<const Wrap<short> &&>(c));
+}
+int use2(const Wrap<int> &a, const Wrap<long> &b, const Wrap<short> &c) {
+  return hp<int, long>(static_cast<const Wrap<int> &&>(a), static_cast<const Wrap<long> &&>(b),
+                       static_cast<const Wrap<short> &&>(c));
+}
+";
+    // Same-count pack repeat (`1 -> 1`) where an ADL default arg rebinds MUST diverge `e1`.
+    let pack_diverge_e1 = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Wrap {};
+template<class A, class V = decltype(g(A{})), class... Ts>
+int hpd(A, Wrap<Ts> &&...);
+template<class A, class... Ts> int hpd(A, const Wrap<Ts> &...);
+int use1(const Wrap<int> &b) {
+  return hpd<n::X>(n::X{}, static_cast<const Wrap<int> &&>(b));
+}
+namespace n { int g(X); }
+int use2(const Wrap<int> &b) {
+  return hpd<n::X>(n::X{}, static_cast<const Wrap<int> &&>(b));
+}
+";
+    for compat in [19, 22] {
+        for (label, src, expect_ecs) in [
+            ("0->1->2", src_0_1_2, &[0u8, 1, 2][..]),
+            ("1->0->2", src_1_0_2, &[1u8, 2][..]),
+            ("pack 0->1->2", pack_0_1_2, &[0u8, 1, 2][..]),
+            ("pack 1->0->2", pack_1_0_2, &[1u8, 2][..]),
+        ] {
+            with_keys_in_compat(src, compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(refs.spec_misses().is_empty(), "{label} compat={compat}\n{dump}");
+                let post_keys: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|&(_, k)| {
+                        k.kind == SubstKind::Deduction
+                            && k.deduction().is_some_and(|d| d.step == DeductionStep::Post)
+                    })
+                    .collect();
+                for &ec in expect_ecs {
+                    assert!(
+                        post_keys
+                            .iter()
+                            .any(|&(_, k)| k.deduction().is_some_and(|d| d.explicit_count == ec)),
+                        "{label} compat={compat}: missing Post/e{ec} key\n{dump}"
+                    );
+                }
+                for &(id, key) in &post_keys {
+                    assert_eq!(
+                        key.outcome,
+                        SubstOutcome::Rejected,
+                        "{label} compat={compat}\n{dump}"
+                    );
+                    assert!(
+                        !refs.subst_diverged(id),
+                        "{label} compat={compat}: benign cross-count replay must not diverge\n{dump}"
+                    );
+                    assert_eq!(key.unaccounted(), Some(0), "{label} compat={compat}\n{dump}");
+                }
+            });
+        }
+
+        with_keys_in_compat(pack_diverge_e1, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "pack diverge compat={compat}\n{dump}");
+            let e1_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|&(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.deduction()
+                            .is_some_and(|d| d.step == DeductionStep::Post && d.explicit_count == 1)
+                })
+                .collect();
+            assert_eq!(e1_keys.len(), 1, "pack diverge compat={compat}\n{dump}");
+            let (id, key) = e1_keys[0];
+            assert!(
+                refs.subst_diverged(id),
+                "pack diverge compat={compat}: same-count e1 pack repeat with rebound default arg must diverge\n{dump}"
+            );
+            assert!(key.unaccounted().is_some_and(|n| n >= 1), "compat={compat}\n{dump}");
+        });
+    }
+}
+
+/// WP-4732: memoised-failure replays in different contexts (concepts, call sites,
+/// overloads) with same vs different explicit-argument counts (`0 -> 1`, `1 -> 0`,
+/// `1 -> 2`, `1 -> 1`), including `Signature` failures, `Post` `explicit(cond)`
+/// failures, and compat-19 cached `Post` constraint failures.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers memoised Signature/Post failures across concepts and explicit counts"
+)]
+fn deduction_memoised_failure_replay_across_contexts_and_explicit_counts() {
+    use kiln_ast::written_refs::{DeductionStep, SubstKind, SubstOutcome};
+
+    // Memoised `Signature`-failed deduction replayed from distinct concepts with
+    // `1 -> 0 -> 2 -> 1`: every concept delegates cleanly with 0 unaccounted and 0 diverged.
+    let sig_concepts_src = "\
+struct Empty {};
+template<class W, class U> struct Pair { using type = W; };
+template<class W, class U> auto fail_fn(W, U) -> decltype(typename Pair<W, U>::type{}, typename U::missing{});
+template<class T> concept C1 = requires(T t) { fail_fn<int>(0, t); };
+template<class T> concept C0 = requires(T t) { fail_fn(0, t); };
+template<class T> concept C2 = requires(T t) { fail_fn<int, T>(0, t); };
+template<class T> concept C1b = requires(T t) { fail_fn<int>(0, t); };
+static_assert(!C1<Empty>);
+static_assert(!C0<Empty>);
+static_assert(!C2<Empty>);
+static_assert(!C1b<Empty>);
+";
+    // Memoised `Post` `explicit(cond)` failure replayed across call sites with `0 -> 0`.
+    let explicit_post_fail_src = "\
+struct Empty {};
+template<class T> struct Box {
+  Box() = default;
+  template<class U> explicit(U::missing) Box(U) {}
+  Box(const Empty &) {}
+};
+void use1(const Empty &e) { Box<int> a(e); (void)a; }
+void use2(const Empty &e) { Box<int> b(e); (void)b; }
+";
+    // Compat-19 cached `Post` constraint failure: benign `0 -> 0 -> 1` must not
+    // falsely diverge, while `0 -> 0` with rebound ADL default arg MUST diverge.
+    let constraint_post_benign = "\
+template<class T> struct Trait { using type = T; };
+template<class T> concept Never = false;
+template<class W, class U = typename Trait<W>::type>
+  requires Never<W>
+typename Trait<U>::type cf(W);
+template<class W> long cf(W);
+long a = cf(0);
+long b = cf(0);
+long c = cf<int>(0);
+";
+    let constraint_post_diverge = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Trait { using type = T; };
+template<class T> concept Never = false;
+template<class W, class U = decltype(g(W{}))>
+  requires Never<W>
+typename Trait<U>::type cf(W);
+long cf(...);
+long a = cf(n::X{});
+namespace n { int g(X); }
+long b = cf(n::X{});
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(sig_concepts_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "sig concepts compat={compat}\n{dump}");
+            let sat_keys: Vec<_> =
+                refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Satisfaction).collect();
+            assert_eq!(sat_keys.len(), 4, "compat={compat}: expected 4 Satisfaction keys\n{dump}");
+            for &(id, key) in &sat_keys {
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+                assert!(
+                    refs.subst_delegations(id).iter().any(|d| d.kind == SubstKind::Deduction),
+                    "compat={compat}: every concept must delegate to a Deduction key\n{dump}"
+                );
+            }
+            for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(key.outcome, SubstOutcome::Failed, "compat={compat}\n{dump}");
+                assert!(!refs.subst_diverged(id), "compat={compat}\n{dump}");
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+            }
+        });
+
+        with_keys_in_compat(explicit_post_fail_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "explicit fail compat={compat}\n{dump}");
+            let post_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|&(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.deduction().is_some_and(|d| d.step == DeductionStep::Post)
+                })
+                .collect();
+            assert_eq!(post_keys.len(), 1, "compat={compat}\n{dump}");
+            let (id, key) = post_keys[0];
+            assert_eq!(key.outcome, SubstOutcome::Failed, "compat={compat}\n{dump}");
+            assert!(!refs.subst_diverged(id), "compat={compat}\n{dump}");
+            assert_eq!(key.unaccounted(), Some(0), "compat={compat}\n{dump}");
+        });
+    }
+
+    with_keys_in_compat(constraint_post_benign, 19, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.spec_misses().is_empty(), "constraint benign compat=19\n{dump}");
+        for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction) {
+            assert!(
+                !refs.subst_diverged(id),
+                "compat=19: benign constraint replay must not diverge\n{dump}"
+            );
+            assert_eq!(key.unaccounted(), Some(0), "compat=19\n{dump}");
+        }
+    });
+
+    with_keys_in_compat(constraint_post_diverge, 19, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.spec_misses().is_empty(), "constraint diverge compat=19\n{dump}");
+        let post_keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && k.deduction()
+                        .is_some_and(|d| d.step == DeductionStep::Post && d.explicit_count == 0)
+            })
+            .collect();
+        assert_eq!(post_keys.len(), 1, "compat=19: expected one Post/e0 key\n{dump}");
+        let (id, key) = post_keys[0];
+        assert_eq!(key.outcome, SubstOutcome::Failed, "{dump}");
+        assert!(
+            refs.subst_diverged(id),
+            "compat=19: cached Post constraint replay with rebound default arg must diverge\n{dump}"
+        );
+        assert!(key.unaccounted().is_some_and(|n| n >= 1), "{dump}");
+    });
 }
 
 /// WP-4711 + WP-4715: base-qualified destructor calls reached through a
@@ -13876,6 +14282,286 @@ void use(Derived *d, Impl *p) {
     }
 }
 
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified/ADL call and operator
+/// lookup rows across alias, default-argument, partial, satisfaction, and
+/// specialization tables carry complete route sets (empty when nothing was
+/// found, or populated with every ordinary and ADL candidate found).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies failed call and operator route sets across alias, default, satisfaction keys"
+)]
+fn failed_lookup_rows_carry_complete_route_sets() {
+    use kiln_ast::written_refs::{
+        REF_UNRESOLVED, RefRole, RouteKind, RouteState, SubstKind, SubstOutcome,
+    };
+
+    const SRC: &str = r"
+namespace legacy {
+struct Empty {};
+struct WithAdl {};
+int pick(double);
+int operator+(WithAdl, int);
+}
+int ord_only(int);
+int pick(int);
+int operator-(legacy::WithAdl);
+template<class T> T* ptr();
+template<class T> T val();
+template<class...> using V = void;
+
+template<class T> using R0 = decltype(resolve(ptr<T>()));
+template<class T> using R1 = decltype(ord_only(ptr<T>()));
+template<class T> using R2 = decltype(pick(ptr<T>()));
+template<class T> using Add = decltype(val<T>() + val<T>());
+template<class T> using Neg = decltype(-val<T>());
+
+template<class T, class = decltype(resolve(ptr<T>()))> struct Def { using type = int; };
+
+template<class T, class = void> struct H0 { static constexpr bool v = false; };
+template<class T> struct H0<T, V<R0<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H1 { static constexpr bool v = false; };
+template<class T> struct H1<T, V<R1<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H2 { static constexpr bool v = false; };
+template<class T> struct H2<T, V<R2<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HAdd { static constexpr bool v = false; };
+template<class T> struct HAdd<T, V<Add<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HNeg { static constexpr bool v = false; };
+template<class T> struct HNeg<T, V<Neg<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HDef { static constexpr bool v = false; };
+template<class T> struct HDef<T, V<Def<T>>> { static constexpr bool v = true; };
+
+template<class T> concept CanResolve = requires(T* p) { resolve(p); };
+template<class T> concept CanAdd = requires(T a) { a + a; };
+
+static_assert(!H0<legacy::Empty>::v);
+static_assert(!H1<legacy::Empty>::v);
+static_assert(!H2<legacy::WithAdl>::v);
+static_assert(!HAdd<legacy::Empty>::v);
+static_assert(!HAdd<legacy::WithAdl>::v);
+static_assert(!HNeg<legacy::Empty>::v);
+static_assert(!HDef<legacy::Empty>::v);
+static_assert(!CanResolve<legacy::Empty>);
+static_assert(!CanAdd<legacy::WithAdl>);
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let find_failed = |kind: SubstKind, tmpl_name: &str, spelling: &str, role: RefRole| {
+                let mut hits = Vec::new();
+                for (kid, k) in refs.subst_keys() {
+                    if k.kind != kind
+                        || !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Unsatisfied)
+                    {
+                        continue;
+                    }
+                    let dname = ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s));
+                    if dname != Some(tmpl_name) {
+                        continue;
+                    }
+                    for row in refs.subst_rows(kid) {
+                        let e = refs.get(row.entry);
+                        if row.entity.is_none()
+                            && row.flags & REF_UNRESOLVED != 0
+                            && e.role == role
+                            && sm.span_text(e.range) == Some(spelling)
+                        {
+                            hits.push((kid, *row));
+                        }
+                    }
+                }
+                hits
+            };
+
+            // R0<legacy::Empty>: empty complete route set.
+            let r0 = find_failed(SubstKind::Alias, "R0", "resolve", RefRole::Expr);
+            assert_eq!(r0.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r0[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&r0[0].1).is_empty());
+
+            // R1<legacy::Empty>: ordinary non-viable candidate.
+            let r1 = find_failed(SubstKind::Alias, "R1", "ord_only", RefRole::Expr);
+            assert_eq!(r1.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r1[0].1), RouteState::Complete);
+            assert_eq!(refs.subst_routes(&r1[0].1).len(), 1);
+            assert!(matches!(refs.subst_routes(&r1[0].1)[0].kind, RouteKind::Ordinary { .. }));
+
+            // R2<legacy::WithAdl>: ordinary + ADL non-viable candidates.
+            let r2 = find_failed(SubstKind::Alias, "R2", "pick", RefRole::Expr);
+            assert_eq!(r2.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r2[0].1), RouteState::Complete);
+            let r2_routes = refs.subst_routes(&r2[0].1);
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })));
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. })));
+
+            // Add: both Empty and WithAdl are in `legacy`, so ADL finds `legacy::operator+`.
+            let adds = find_failed(SubstKind::Alias, "Add", "+", RefRole::Operator);
+            assert_eq!(adds.len(), 2, "compat={clang_compat}");
+            for (_, row) in &adds {
+                assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                assert!(refs.subst_adl_set(row).is_some());
+                assert!(
+                    refs.subst_routes(row)
+                        .iter()
+                        .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+                );
+            }
+
+            // Neg<legacy::Empty>: ordinary non-viable unary operator-.
+            let neg = find_failed(SubstKind::Alias, "Neg", "-", RefRole::Operator);
+            assert_eq!(neg.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&neg[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&neg[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. }))
+            );
+
+            // DefaultArg key: Def<legacy::Empty> failed call.
+            let def = find_failed(SubstKind::DefaultArg, "Def", "resolve", RefRole::Expr);
+            assert_eq!(def.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&def[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&def[0].1).is_empty());
+
+            // Satisfaction keys: CanResolve (empty complete) & CanAdd (ADL non-viable operator+).
+            let sat_call =
+                find_failed(SubstKind::Satisfaction, "CanResolve", "resolve", RefRole::Expr);
+            assert_eq!(sat_call.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_call[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&sat_call[0].1).is_empty());
+
+            let sat_op = find_failed(SubstKind::Satisfaction, "CanAdd", "+", RefRole::Operator);
+            assert_eq!(sat_op.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_op[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&sat_op[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+            );
+        });
+    }
+}
+
+/// WP-4704: late unqualified destructor-name failures record `naming` and
+/// `found` for found-but-unusable and ambiguous lookups across `Alias`,
+/// `DefaultArg`, and `PartialMatch` keys, while the fail-closed backstop
+/// poisons pseudo-destructor failures whose row lacks evidence (scalar `~Q()`
+/// or mismatched `~decltype(typename T::D{})()`).
+#[test]
+fn late_unqualified_destructor_failed_evidence_and_backstop() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = "\
+template<class...> using void_t = void;
+struct WrongType { using Q = int; };
+struct SameBase1 { using Q = int; };
+struct SameBase2 { using Q = int; };
+struct SameBases : SameBase1, SameBase2 {};
+struct AmbBase1 { using Q = char; };
+struct AmbBase2 { using Q = int; };
+struct AmbBases : AmbBase1, AmbBase2 {};
+struct WrongD { using D = int; };
+
+template<class T> using ADtor = decltype((*(T*)0).~Q());
+template<class T, class U = decltype((*(T*)0).~Q())> struct WDtor {};
+template<class T, class = void> struct PDtor { static constexpr bool v = false; };
+template<class T> struct PDtor<T, void_t<decltype((*(T*)0).~Q())>> {
+  static constexpr bool v = true;
+};
+template<class T> using ADtorDecltype = decltype(((T*)0)->~decltype(typename T::D{})());
+
+template<class T> concept CADtor = requires { typename ADtor<T>; };
+template<class T> concept CWDtor = requires { typename WDtor<T>; };
+template<class T> concept CPDtor = PDtor<T>::v;
+template<class T> concept CADtorDecltype = requires { typename ADtorDecltype<T>; };
+
+static_assert(!CADtor<WrongType> && !CWDtor<WrongType> && !CPDtor<WrongType>);
+static_assert(!CADtor<SameBases> && !CADtor<AmbBases>);
+static_assert(!CADtor<int>);
+static_assert(!CADtorDecltype<WrongD>);
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm, Some(file));
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+
+    // WrongType across Alias, DefaultArg, and PartialMatch: naming=WrongType + found=WrongType::Q.
+    let mut wrong_kinds = Vec::new();
+    let mut same_bases_ok = false;
+    let mut amb_bases_ok = false;
+    for (kid, k) in refs.subst_keys() {
+        if k.outcome != SubstOutcome::Failed {
+            continue;
+        }
+        let rows = refs.subst_rows(kid);
+        assert_eq!(rows.len(), 1, "expected 1 failed lookup row for {kid:?}:\n{dump}");
+        let row = rows[0];
+        let naming = row.naming_class.map(qname);
+        let found = row.found.map(qname);
+        match (naming.as_deref(), found.as_deref()) {
+            (Some("WrongType"), Some("WrongType::Q")) => wrong_kinds.push(k.kind),
+            (Some("SameBases"), Some("SameBase1::Q")) => same_bases_ok = true,
+            (Some("AmbBases"), None) => amb_bases_ok = true,
+            other => panic!("unexpected failed key row {other:?} for {kid:?}:\n{dump}"),
+        }
+    }
+    assert!(wrong_kinds.contains(&SubstKind::Alias), "missing WrongType Alias:\n{dump}");
+    assert!(wrong_kinds.contains(&SubstKind::DefaultArg), "missing WrongType DefaultArg:\n{dump}");
+    assert!(
+        wrong_kinds.contains(&SubstKind::PartialMatch),
+        "missing WrongType PartialMatch:\n{dump}"
+    );
+    assert!(same_bases_ok, "missing SameBases failed row with found=SameBase1::Q:\n{dump}");
+    assert!(amb_bases_ok, "missing AmbBases failed row with naming=AmbBases:\n{dump}");
+
+    // Fail-closed backstop: ADtor<int> and ADtorDecltype<WrongD> must NOT commit
+    // Failed keys; their caller Satisfaction keys must report unaccounted > 0.
+    assert!(
+        !dump.contains("key=alias:ADtor@11:25<int>"),
+        "ADtor<int> must fail closed (poisoned):\n{dump}"
+    );
+    assert!(
+        !dump.contains("key=alias:ADtorDecltype@17:25<WrongD>"),
+        "ADtorDecltype<WrongD> must fail closed (poisoned):\n{dump}"
+    );
+    assert!(
+        dump.contains("unaccounted-delegation=alias:ADtor@11:25<int>"),
+        "CADtor<int> must surface unaccounted delegation:\n{dump}"
+    );
+    assert!(
+        dump.contains("unaccounted-delegation=alias:ADtorDecltype@17:25<WrongD>"),
+        "CADtorDecltype<WrongD> must surface unaccounted delegation:\n{dump}"
+    );
+}
+
 #[test]
 fn pure_dependent_values_and_bases_close_key_accounts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -13952,6 +14638,246 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                 "compat {compat}"
             );
         });
+    }
+}
+
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified implicit-`this`
+/// overloaded member calls record empty `Complete` route sets (`routes=none`)
+/// on non-template entry rows, class-template specialization rows, and
+/// SFINAE / substitution-key rows, with zero `KILN_VERIFY_WRITTEN_REFS`
+/// invariant P faults at both clang-compat 19 and 22.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies entry, spec, subst-key, and negative cases at compat 19 and 22"
+)]
+fn failed_implicit_this_member_calls_carry_empty_complete_routes() {
+    use kiln_ast::written_refs::{REF_UNRESOLVED, RefRole, RouteState, SubstKind, SubstOutcome};
+
+    const REPRO: &str = "\
+struct M { int f(char); int f(short); void t(int* p) { f(p); } };
+template<class T> struct MT { int f(char); int f(short); void t(T* p) { f(p); } };
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        // Expect exactly 2 overload-resolution errors (`M::t` and `MT<int>::t`)
+        // and 0 `drv_verify_written_refs` faults.
+        with_ast_options(REPRO, &opts, 2, |ast, sm| {
+            let refs = &ast.written_refs;
+            let entry_f = entry_at(refs, sm, (1, 56));
+            let er = refs.get(entry_f);
+            assert!(er.entity.is_none(), "compat={clang_compat}");
+            assert_ne!(er.flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(refs.route_state(entry_f), RouteState::Complete, "compat={clang_compat}");
+            assert!(refs.routes(entry_f).is_empty(), "compat={clang_compat}");
+
+            let pat_f = entry_at(refs, sm, (2, 73));
+            let specs: Vec<_> =
+                refs.specs().filter(|(_, s)| s.entry == pat_f).map(|(_, s)| *s).collect();
+            assert_eq!(specs.len(), 1, "compat={clang_compat}");
+            assert!(specs[0].entity.is_none(), "compat={clang_compat}");
+            assert_ne!(specs[0].flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(
+                refs.spec_route_state(&specs[0]),
+                RouteState::Complete,
+                "compat={clang_compat}"
+            );
+            assert!(refs.spec_routes(&specs[0]).is_empty(), "compat={clang_compat}");
+
+            // The side table records both failed unqualified implicit-`this` call sites.
+            assert!(
+                refs.is_failed_unqual_member_call(entry_f),
+                "compat={clang_compat}: M::t entry call must be recorded"
+            );
+            assert!(
+                refs.is_failed_unqual_member_call(pat_f),
+                "compat={clang_compat}: MT<int>::t pattern entry call must be recorded"
+            );
+        });
+    }
+
+    // SFINAE / substitution-key variants (unsatisfied `requires` clauses on
+    // non-static member function templates in both a non-template class and a
+    // class template, where implicit `this` is in scope).
+    let sfinae_src = r"
+struct M {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(int* p) { (void)req_f(p); }
+};
+template<class T> struct MT {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(T* p) { (void)req_f(p); }
+};
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(sfinae_src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let mut satisfaction_hits = 0usize;
+            for (kid, k) in refs.subst_keys() {
+                if k.kind != SubstKind::Satisfaction || k.outcome != SubstOutcome::Unsatisfied {
+                    continue;
+                }
+                for row in refs.subst_rows(kid) {
+                    let e = refs.get(row.entry);
+                    if row.entity.is_none()
+                        && row.flags & REF_UNRESOLVED != 0
+                        && e.role == RefRole::Expr
+                        && sm.span_text(e.range) == Some("f")
+                    {
+                        assert!(row.naming_class.is_none(), "compat={clang_compat}");
+                        assert_eq!(
+                            refs.subst_route_state(row),
+                            RouteState::Complete,
+                            "compat={clang_compat}"
+                        );
+                        assert!(refs.subst_routes(row).is_empty(), "compat={clang_compat}");
+                        satisfaction_hits += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                satisfaction_hits, 2,
+                "compat={clang_compat}: expected unsatisfied Satisfaction rows for both M::req_f and MT<int>::req_f"
+            );
+        });
+    }
+
+    // Negative check: uncalled `f;`, undeclared `unknown_var;`, explicit
+    // `this->f(p);`, and qualified `B::g(p);` stay `NotInScope` with zero
+    // `drv_verify_written_refs` faults.
+    let neg_src = "\
+struct B { int g(char); int g(short); };
+struct M : B {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    this->f(p);
+    B::g(p);
+    f;
+    unknown_var;
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("neg.cpp", neg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let verify_errs = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .count();
+        assert_eq!(verify_errs, 0, "compat={clang_compat}: unexpected invariant P fault");
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: non-call/explicit/qualified rows must not be recorded"
+        );
+        for (line, col) in [(6, 11), (7, 8), (8, 5), (9, 5)] {
+            let id = entry_at(refs, &sm, (line, col));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:{col}"
+            );
+        }
+    }
+
+    // Erroneous-argument calls abort before member overload resolution (at
+    // compat 22 call recovery drops erroneous arguments from `RecoveryExpr`):
+    // they must not trigger invariant P and must stay `NotInScope`.
+    let err_arg_src = "\
+struct E {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(undeclared_x);
+    f(p, undeclared_x);
+    f(undeclared_x + 1);
+    f((undeclared_x));
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("err_arg.cpp", err_arg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.diagnostics();
+        let verify_errs: Vec<_> = diags
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .collect();
+        assert!(
+            verify_errs.is_empty(),
+            "compat={clang_compat}: unexpected invariant P fault on erroneous-arg call: {verify_errs:?}"
+        );
+        assert_eq!(
+            engine.error_count(),
+            4,
+            "compat={clang_compat}: expected 4 undeclared-identifier errors"
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: erroneous-arg calls must not enter failed_unqual_member_calls"
+        );
+        for line in 5..=8 {
+            let id = entry_at(refs, &sm, (line, 5));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:5"
+            );
+        }
     }
 }
 
@@ -14520,6 +15446,110 @@ fn deduction_nns_access_failure_records_at() {
                 checked, 9,
                 "compat {compat}: 8 unconstrained + 1 constrained Deduction keys"
             );
+        });
+    }
+}
+
+/// WP-4720: `SubstKind::NttpType` records distinct per-instantiation ADL
+/// bindings (`NT<n1::A, 0>` / `NT<n1::D, 0>` / `NT<n2::C, 0>`, flipping under
+/// `-DPROOF` when `A` moves from `n1` into `n2`), retires `unkeyed.nttp-type`
+/// marks, and fails closed when an NTTP type or argument conversion evaluates
+/// a dependent constexpr body.
+#[test]
+fn wp4720_nttp_type_keys_rebind_adl_and_fail_closed_on_dependent_values() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+
+    let base = include_str!("../../../tests/conformance/written_refs/subst-nttp-type-keys.cpp");
+    for (proof, expected_a_ns) in [(false, "n1"), (true, "n2")] {
+        let src = if proof { format!("#define PROOF 1\n{base}") } else { base.to_owned() };
+        let (ast, _, dump) = parse_written_refs_keys_parity("wp4720-proof.cpp", &src);
+        let refs = &ast.written_refs;
+        assert!(
+            refs.specs().all(|(_, r)| !r.was_unkeyed(SpecUnkeyedKind::NttpType)),
+            "proof={proof}: unexpected unkeyed nttp-type row:\n{dump}"
+        );
+        let nt_keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| {
+                k.kind == SubstKind::NttpType
+                    && ast.decls.get(k.template).name().as_ident().map(|s| ast.symbols().as_str(s))
+                        == Some("NT")
+            })
+            .collect();
+        assert_eq!(nt_keys.len(), 3, "proof={proof}:\n{dump}");
+        for (id, k) in &nt_keys {
+            assert_eq!(k.unaccounted(), Some(0), "proof={proof}:\n{dump}");
+            assert_eq!(refs.subst_root(*id).len(), 1, "proof={proof}:\n{dump}");
+            assert_eq!(refs.subst_root(*id)[0].tag, RootTag::Type, "proof={proof}:\n{dump}");
+        }
+        let a_arg = format!("{expected_a_ns}::A");
+        for (arg, ns) in [(a_arg.as_str(), expected_a_ns), ("n1::D", "n1"), ("n2::C", "n2")] {
+            assert!(
+                dump.lines().any(|line| {
+                    line.contains(&format!("'f' -> {ns}::f"))
+                        && line.contains(" key=nttp-type:NT@")
+                        && line.contains(&format!("<{arg}>#1"))
+                }),
+                "proof={proof} arg={arg} ns={ns}:\n{dump}"
+            );
+        }
+    }
+
+    let dep_val_src = r"
+struct Base0 {};
+template <class T> T mk();
+namespace n1 {
+    struct A : Base0 {};
+    char f(Base0);
+    int g(Base0);
+}
+template <class T> constexpr int pick_sz() { return sizeof(f(mk<T>())); }
+template <class T, int (*P)[pick_sz<T>()]> struct ArrPtr {};
+int arr1[1];
+ArrPtr<n1::A, &arr1> ap;
+
+template <class T> struct Wrap {
+    constexpr operator int() const { return sizeof(f(mk<T>())); }
+};
+template <class T, decltype(g(mk<T>())) N> struct ConvNttp { static constexpr int v = N; };
+template <class T> concept CheckConv = ConvNttp<T, Wrap<T>{}>::v > 0;
+static_assert(CheckConv<n1::A>);
+template <class T, decltype(g(mk<T>())) N = Wrap<T>{}> struct DefConvNttp {
+    static constexpr int v = N;
+};
+DefConvNttp<n1::A> dc;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(dep_val_src, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut saw_arr = false;
+            let mut saw_check = false;
+            let mut saw_def = false;
+            for (id, key) in refs.subst_keys() {
+                match (key.kind, name(key.template)) {
+                    (SubstKind::NttpType, Some("ArrPtr")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "ArrPtr compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "ArrPtr compat {compat}");
+                        saw_arr = true;
+                    }
+                    (SubstKind::Satisfaction, Some("CheckConv")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "CheckConv compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "CheckConv compat {compat}");
+                        saw_check = true;
+                    }
+                    (SubstKind::DefaultArg, Some("DefConvNttp")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "DefConvNttp compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "DefConvNttp compat {compat}");
+                        saw_def = true;
+                    }
+                    (SubstKind::NttpType, Some("ConvNttp" | "DefConvNttp")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
     }
 }

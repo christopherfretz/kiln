@@ -4,8 +4,10 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+pub use kiln_ast::decl::LinkageLang;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
+pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{BoundarySide, SplitSide};
@@ -40,7 +42,8 @@ pub use in_place::{
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 pub use member::{
-    MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
+    MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
+    respell_member_declarator_admissible,
 };
 pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
@@ -209,6 +212,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         tag_hazard(self.edited_lookup()?, at)
     }
 
+    /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for
+    /// declaration `decl` directly from the unit's `Ast`, without re-parsing
+    /// source text.
+    pub fn language_linkage_record(&self, decl: DeclId) -> LanguageLinkageRecord {
+        self.ast.language_linkage_record(decl)
+    }
+
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
         self.edited
             .get_or_init(|| {
@@ -218,7 +228,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     self.cf,
                     self.placements,
                 )?;
-                self.check_cut_sources()?;
+                self.check_edit_sources()?;
                 Ok(lookup)
             })
             .as_ref()
@@ -245,7 +255,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NoEvidence)
     }
 
-    fn check_cut_sources(&self) -> Result<(), NsViewError> {
+    fn check_edit_sources(&self) -> Result<(), NsViewError> {
+        let check = |d, loc| {
+            let unknown = || NsViewError::Unanswerable(d);
+            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
+            let index = self.source_index().map_err(|_| unknown())?;
+            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
+            if sources.precompiled || sources.instances.len() != 1 {
+                return Err(unknown());
+            }
+            Ok(())
+        };
         let removals = self.cf.remove.iter().map(|&(_, d)| d);
         let rehomes = self.cf.rehome_ns.iter().flat_map(|&(d, _)| self.ast.redecls_of(d));
         for d in removals.chain(rehomes) {
@@ -253,14 +273,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
-            let unknown = || NsViewError::Unanswerable(d);
-            let extent = self.ast.decl_extent(d).ok_or_else(unknown)?;
-            let loc = self.sm.expansion_loc(extent.full.lo);
-            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
-            let index = self.source_index().map_err(|_| unknown())?;
-            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
-            if sources.precompiled || sources.instances.len() != 1 {
-                return Err(unknown());
+            let extent = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?;
+            check(d, self.sm.expansion_loc(extent.full.lo))?;
+        }
+        for &(root, _) in self.cf.rename_ns {
+            for d in self.ast.redecls_of(root) {
+                if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
+                let at = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?.name.lo;
+                check(d, at)?;
             }
         }
         Ok(())
@@ -571,6 +593,15 @@ fn check_namespace_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    if declarative
+        && replaced == 0
+        && !rooted
+        && target == NsRef::Real(session.ast.tu)
+        && namespace_declarator::try_unchanged_c_language_linkage(session, id, replaced, target)?
+            .is_some()
+    {
+        return Ok(Vec::new());
+    }
     check_namespace_spelling_impl(
         session,
         id,

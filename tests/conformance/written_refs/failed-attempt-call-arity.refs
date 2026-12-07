@@ -17,7 +17,7 @@
 29:8-29:20  spec-target  'TooFewMember' -> TooFewMember@27:8 in=TooFewMember@29:8
 36:22-36:23  type  'T' -> T@35:16 in=WrongArityAdl@36:8
 36:41-36:46  expr  'probe' -> (dependent) in=WrongArityAdl@36:8 def=0+adl
-36:41-36:46  expr  'probe' -> n::probe@16:5 key=partial:WrongArityAdl@36:8<n::X, void> how=adl adl-ns=n@11:11 adl-cls=n::X@12:8 adl-bring=n@11:11<-n::X@12:8 routes=adl-ns(n@11:11->n::probe@16:5) failed
+36:41-36:46  expr  'probe' -> (unresolved) key=partial:WrongArityAdl@36:8<n::X, void> how=adl adl-ns=n@11:11 adl-cls=n::X@12:8 adl-bring=n@11:11<-n::X@12:8 routes=adl-ns(n@11:11->n::probe@16:5) failed
 36:47-36:48  type  'T' -> T@35:16 in=WrongArityAdl@36:8
 36:25-36:31  template  'void_t' -> void_t@8:26 in=WrongArityAdl@36:8
 36:8-36:21  spec-target  'WrongArityAdl' -> WrongArityAdl@34:8 in=WrongArityAdl@36:8

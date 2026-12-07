@@ -552,14 +552,17 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn recover_member_lookup(&mut self, base: ExprId, loc: Loc, naming: DeclId) -> ExprId {
-        let expr = self.recover_err(&[base], loc);
-        // The recovery expression has no qualifier or naming class of its
-        // own. Pass the actual search context to the failed attempt's row.
+    fn note_failed_member_lookup(&mut self, expr: ExprId, naming: DeclId, found: Option<DeclId>) {
         if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
             self.note_last_naming(expr, naming);
+            if let Some(found) = found {
+                self.note_last_found(expr, found);
+            }
         }
-        expr
+    }
+
+    fn recover_member_lookup(&mut self, base: ExprId, loc: Loc, naming: DeclId) -> ExprId {
+        self.recover_member_lookup_found(base, loc, naming, None)
     }
 
     fn recover_member_lookup_found(
@@ -567,12 +570,13 @@ impl Sema<'_, '_> {
         base: ExprId,
         loc: Loc,
         naming: DeclId,
-        found: DeclId,
+        found: Option<DeclId>,
     ) -> ExprId {
-        let expr = self.recover_member_lookup(base, loc, naming);
-        if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
-            self.note_last_failed_found(expr, found);
-        }
+        let expr = self.recover_err(&[base], loc);
+        // The recovery expression has no qualifier or naming class of its
+        // own. Pass the actual search context (and any found-but-unusable
+        // declaration) to the failed attempt's row.
+        self.note_failed_member_lookup(expr, naming, found);
         expr
     }
 
@@ -599,7 +603,7 @@ impl Sema<'_, '_> {
             .arg(u8::from(arrow))
             .with_note(note);
         self.emit(msg);
-        self.recover_member_lookup_found(base, loc, naming, via)
+        self.recover_member_lookup_found(base, loc, naming, Some(via))
     }
 
     /// `base.name` / `base->name` once the object type is known
@@ -668,7 +672,7 @@ impl Sema<'_, '_> {
                     base,
                     loc,
                     found.naming.unwrap_or(look),
-                    via,
+                    Some(via),
                 );
             }
             // clang's `CheckQualifiedMemberReference`: an implicit member
@@ -1033,10 +1037,19 @@ impl Sema<'_, '_> {
             let text = self.ast.symbols().as_str(name).to_owned();
             let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
             self.emit(msg);
+            if let Some(naming) = qual.map(|q| q.ctx).or(f_def).or(obj.def) {
+                return self.recover_member_lookup(obj.base, loc, naming);
+            }
             return self.recover_err(&[obj.base], loc);
         };
         self.mark_type_referenced(td);
-        self.pseudo_destructor_first_in(obj, (f, floc), destroyed, loc, op_loc)
+        let e = self.pseudo_destructor_first_in(obj, (f, floc), destroyed, loc, op_loc);
+        if self.is_err_expr(e)
+            && let Some(naming) = qual.map(|q| q.ctx).or(f_def).or(obj.def)
+        {
+            self.note_failed_member_lookup(e, naming, Some(td));
+        }
+        e
     }
 
     /// The instantiation of [`Sema::dependent_destructor_name`]: `~name`
@@ -1058,19 +1071,48 @@ impl Sema<'_, '_> {
         if self.ast.types.is_dependent(obj.ty) {
             return self.dependent_destructor_name(obj, name, loc, op_loc);
         }
-        let named = obj.def.and_then(|d| {
-            let found = self.lookup_in_class(d, name, LookupKind::Ordinary);
-            self.type_named_by(&found)
-        });
+        let mut found_decl = None;
+        let named = match obj.def {
+            Some(d) => {
+                let found = self.lookup_in_class(d, name, LookupKind::Ordinary);
+                if self.diagnose_member_ambiguity(
+                    &found,
+                    kiln_ast::names::DeclName::ident(name),
+                    loc,
+                ) {
+                    return self.recover_member_lookup(obj.base, loc, d);
+                }
+                found_decl = found.found.first().copied().or_else(|| found.decls.first().copied());
+                self.type_named_by(&found)
+            }
+            None => None,
+        };
         let named = self.injected_named(named);
         let Some((destroyed, td)) = named else {
             let text = self.ast.symbols().as_str(name).to_owned();
             // clang `getDestructorName` finds nothing in any object type.
             let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
             self.emit(msg);
+            if let Some(def) = obj.def {
+                return self.recover_member_lookup_found(obj.base, loc, def, found_decl);
+            }
             return self.recover_err(&[obj.base], loc);
         };
-        self.finish_member_destructor(obj, destroyed, Some(td), DtorQual::None, loc, loc, op_loc)
+        let e = self.finish_member_destructor(
+            obj,
+            destroyed,
+            Some(td),
+            DtorQual::None,
+            loc,
+            loc,
+            op_loc,
+        );
+        if self.is_err_expr(e)
+            && let Some(def) = obj.def
+        {
+            self.note_failed_member_lookup(e, def, found_decl.or(Some(td)));
+        }
+        e
     }
 
     /// `p->~C<args>()` on a dependent object where `C` names no template
@@ -1134,13 +1176,28 @@ impl Sema<'_, '_> {
             let tn = self.template_name_for(t);
             let list = self.ast.types.args(args).to_vec();
             return match self.act_template_id(tn, &list, loc, loc) {
-                Ok(crate::templ::actions::TemplateIdRef::Type(ty)) => self
-                    .act_on_member_destructor_type_q(obj.base, None, ty, loc, loc, op_loc, arrow),
-                _ => self.recover_err(&[obj.base], loc),
+                Ok(crate::templ::actions::TemplateIdRef::Type(ty)) => {
+                    let e = self.act_on_member_destructor_type_q(
+                        obj.base, None, ty, loc, loc, op_loc, arrow,
+                    );
+                    if self.is_err_expr(e)
+                        && let Some(def) = obj.def
+                    {
+                        self.note_failed_member_lookup(e, def, Some(t));
+                    }
+                    e
+                }
+                _ => match obj.def {
+                    Some(def) => self.recover_member_lookup_found(obj.base, loc, def, Some(t)),
+                    None => self.recover_err(&[obj.base], loc),
+                },
             };
         }
         self.diagnose_destructor_non_template(obj.base, arrow, false, class, name, loc);
-        self.recover_err(&[obj.base], loc)
+        match obj.def {
+            Some(def) => self.recover_member_lookup(obj.base, loc, def),
+            None => self.recover_err(&[obj.base], loc),
+        }
     }
 
     /// The first type-name `F` and the dependent prefix `S` of a
@@ -1453,11 +1510,16 @@ impl Sema<'_, '_> {
             // `p->T::Inner::~Inner()`: `F` and `Q` are both looked up in
             // the dependent `S` at instantiation (4.2), as the
             // typename-specifiers `S::F` and `S::Q` (WP-1155).
-            let first = fty
-                .unwrap_or_else(|| self.ast.types.dependent_name(TagKeyword::None, sq.nns, fname));
+            let first = fty.unwrap_or_else(|| {
+                let t = self.ast.types.dependent_name(TagKeyword::None, sq.nns, fname);
+                self.note_written_loc(crate::templ::written::WrittenKey::Type(t), floc);
+                t
+            });
             let destroyed = match q {
                 PseudoDtorName::Ident(n) => {
-                    self.ast.types.dependent_name(TagKeyword::None, sq.nns, n)
+                    let t = self.ast.types.dependent_name(TagKeyword::None, sq.nns, n);
+                    self.note_written_loc(crate::templ::written::WrittenKey::Type(t), loc);
+                    t
                 }
                 PseudoDtorName::Type(t, _) => t,
             };
@@ -1725,6 +1787,9 @@ impl Sema<'_, '_> {
             name_loc,
             op_loc,
         );
+        if self.is_err_expr(e) {
+            self.note_failed_member_lookup(e, q.ctx, shadow.or(Some(td)));
+        }
         self.note_dtor_lookup(e, destroyed, shadow, origin);
         e
     }

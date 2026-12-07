@@ -1493,11 +1493,10 @@ pub struct WrittenRefs {
     /// matches `ExprId` and clears the slot so a stale value never attaches
     /// to another expression.
     last_naming: Option<(ExprId, DeclId)>,
-    /// The declaration lookup found when an expression lookup failed because
-    /// the declaration could not be used (e.g. a type or non-template found
-    /// in expression position), keyed by the recovery or overload-set
-    /// expression (transient, never carried).
-    last_failed_found: Option<(ExprId, DeclId)>,
+    /// The unusable declaration lookup found for the most recent failed
+    /// member expression built while pattern nodes are recorded, keyed by
+    /// the recovery expression (transient, never carried; WP-4704).
+    last_found: Option<(ExprId, DeclId)>,
     /// Stage 5 (§18.10): the sources whose names this table has no
     /// entries for although it is on.
     unrecorded: Vec<Unrecorded>,
@@ -1588,6 +1587,11 @@ pub struct WrittenRefs {
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// overloaded member call failed overload resolution (spec/ast.md §18.16.1,
+    /// WP-4730). Parse-time / verify-only; never carried in snapshots or
+    /// module images.
+    failed_unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1902,7 +1906,7 @@ pub enum SpecUnkeyedKind {
     /// An associated constraint.
     Satisfaction = 1 << (SubstKind::Satisfaction as u8),
     /// A non-type template parameter's type.
-    NttpType = 1 << 5,
+    NttpType = 1 << (SubstKind::NttpType as u8),
 }
 
 impl SpecUnkeyedKind {
@@ -2036,16 +2040,20 @@ pub enum SubstKind {
     Alias = 4,
     /// An attempt to deduce and substitute a function template.
     Deduction = 5,
+    /// A non-type template parameter's type was substituted from prior arguments
+    /// ([temp.param]/6, [temp.arg.nontype]/1).
+    NttpType = 6,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 5] = [
+    pub const ALL: [SubstKind; 6] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
         SubstKind::Alias,
         SubstKind::Deduction,
+        SubstKind::NttpType,
     ];
 
     /// The kind of discriminant `b`.
@@ -2061,6 +2069,7 @@ impl SubstKind {
             SubstKind::DefaultArg => "default",
             SubstKind::Alias => "alias",
             SubstKind::Deduction => "deduce",
+            SubstKind::NttpType => "nttp-type",
         }
     }
 }
@@ -2321,12 +2330,11 @@ impl RegionPart {
             SubstKind::PartialMatch => {
                 matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
             }
-            SubstKind::Alias => {
-                matches!(self, RegionPart::AliasType | RegionPart::NttpType | RegionPart::TtpParams)
-            }
+            SubstKind::Alias => matches!(self, RegionPart::AliasType | RegionPart::TtpParams),
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
             SubstKind::Deduction => false,
+            SubstKind::NttpType => matches!(self, RegionPart::NttpType),
         }
     }
 }
@@ -2373,9 +2381,13 @@ impl SubstDelegation {
         if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
-    /// A `DefaultArg` delegation's template parameter.
+    /// A `DefaultArg` or `NttpType` delegation's template parameter.
     pub fn parameter(&self) -> Option<DeclId> {
-        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+        if matches!(self.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+            DeclId::try_new(self.extra)
+        } else {
+            None
+        }
     }
 }
 
@@ -2499,24 +2511,31 @@ impl SubstKey {
         if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
-    /// A `DefaultArg`'s template parameter (the one whose default was
-    /// substituted).
+    /// A `DefaultArg` or `NttpType` key's template parameter.
     pub fn parameter(&self) -> Option<DeclId> {
-        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+        if matches!(self.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
+            DeclId::try_new(self.extra)
+        } else {
+            None
+        }
     }
 }
 
 /// The identity of a substitution key: (kind, template, canonical
-/// arguments, the `DefaultArg` parameter, `Deduction` payload, or 0).
+/// arguments, the `DefaultArg`/`NttpType` parameter, `Deduction` payload, or 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SubstIdentity(u8, DeclId, ArgListId, u32);
 
 impl SubstIdentity {
     /// The identity of a key of `kind` with these fields (`extra` kept
-    /// for a `DefaultArg` or `Deduction`).
+    /// for a `DefaultArg`, `NttpType`, or `Deduction`).
     pub fn new(kind: SubstKind, template: DeclId, args: ArgListId, extra: u32) -> Self {
         let extra =
-            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType) {
+                extra
+            } else {
+                0
+            };
         SubstIdentity(kind as u8, template, args, extra)
     }
 }
@@ -3230,6 +3249,28 @@ impl WrittenRefs {
     /// mapped into one location space and starts elsewhere (§18.2.1).
     pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
         self.lead_mut(id).expr = at;
+    }
+
+    /// Records that entry `id` (or template pattern entry `id`) reached failed
+    /// member overload resolution as an unqualified implicit-`this` call
+    /// (spec/ast.md §18.16.1, WP-4730).
+    #[inline]
+    pub fn note_failed_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.failed_unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) reached failed
+    /// unqualified implicit-`this` member overload resolution.
+    #[inline]
+    pub fn is_failed_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.failed_unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as failed unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn failed_unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.failed_unqual_member_calls
     }
 
     /// The row of entry `id`, inserted in order when it has none.
@@ -4366,20 +4407,30 @@ impl WrittenRefs {
         self.last_naming.take().and_then(|(id, naming)| (id == e || id == peeled).then_some(naming))
     }
 
-    /// Remembers the declaration `found` that lookup reached for expression
-    /// `e` when that declaration could not be used in a failed attempt.
+    /// Reads the remembered naming class for `e` or `peeled` without clearing it.
     #[inline]
-    pub fn set_last_failed_found(&mut self, e: ExprId, found: DeclId) {
-        self.last_failed_found = Some((e, found));
+    pub fn peek_last_naming(&self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_naming.and_then(|(id, naming)| (id == e || id == peeled).then_some(naming))
     }
 
-    /// Consumes the remembered unusable found declaration if it belongs to
-    /// `e` or `peeled`, clearing the slot unconditionally.
+    /// Remembers the declaration found-but-unusable for recovery expression `e`.
     #[inline]
-    pub fn take_last_failed_found(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
-        self.last_failed_found
-            .take()
-            .and_then(|(id, found)| (id == e || id == peeled).then_some(found))
+    pub fn set_last_found(&mut self, e: ExprId, found: DeclId) {
+        self.last_found = Some((e, found));
+    }
+
+    /// Consumes the remembered found declaration if it belongs to `e` or
+    /// `peeled`, clearing the slot unconditionally so a stale value never
+    /// attaches to a later expression.
+    #[inline]
+    pub fn take_last_found(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_found.take().and_then(|(id, found)| (id == e || id == peeled).then_some(found))
+    }
+
+    /// Reads the remembered found declaration for `e` or `peeled` without clearing it.
+    #[inline]
+    pub fn peek_last_found(&self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_found.and_then(|(id, found)| (id == e || id == peeled).then_some(found))
     }
 
     /// The specializations of the live entries recorded since `mark`.
@@ -5004,6 +5055,7 @@ impl WrittenRefs {
         }
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
+        self.failed_unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);

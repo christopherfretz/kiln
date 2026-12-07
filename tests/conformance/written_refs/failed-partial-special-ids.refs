@@ -1,0 +1,281 @@
+40:22-40:23  type  'T' -> T@39:16 in=PDtorDecltype@40:8
+40:43-40:44  type  'T' -> T@39:16 in=PDtorDecltype@40:8
+40:69-40:70  nns  'T' -> T@39:16 in=PDtorDecltype@40:8
+40:72-40:73  type  'D' -> (dependent) q=40:69 in=PDtorDecltype@40:8 dep-lookup=type-member
+40:72-40:73  type  'D' -> (unresolved) key=partial:PDtorDecltype@40:8<X, void> naming=X@18:8 failed
+40:25-40:31  template  'void_t' -> void_t@9:26 in=PDtorDecltype@40:8
+40:8-40:21  spec-target  'PDtorDecltype' -> PDtorDecltype@38:40 in=PDtorDecltype@40:8
+46:18-46:19  type  'T' -> T@45:16 in=PDtorWrap@46:8
+46:44-46:45  type  'T' -> T@45:16 in=PDtorWrap@46:8
+46:39-46:43  template  'Wrap' -> Wrap@10:24 in=PDtorWrap@46:8
+46:67-46:68  nns  'T' -> T@45:16 in=PDtorWrap@46:8
+46:70-46:71  type  'D' -> (dependent) q=46:67 in=PDtorWrap@46:8 dep-lookup=type-member
+46:70-46:71  type  'D' -> (unresolved) key=partial:PDtorWrap@46:8<X, void> naming=X@18:8 failed
+46:53-46:57  type  'Wrap' -> Wrap@10:24 tilde=46:52 in=PDtorWrap@46:8
+46:21-46:27  template  'void_t' -> void_t@9:26 in=PDtorWrap@46:8
+46:8-46:17  spec-target  'PDtorWrap' -> PDtorWrap@44:40 in=PDtorWrap@46:8
+52:18-52:19  type  'T' -> T@51:16 in=PDtorLate@52:8
+52:40-52:41  type  'T' -> T@51:16 in=PDtorLate@52:8
+52:47-52:48  type  'Q' -> (dependent) tilde=52:46 in=PDtorLate@52:8
+52:47-52:48  type  'Q' -> (unresolved) key=partial:PDtorLate@52:8<X, void> naming=X@18:8 failed
+52:21-52:27  template  'void_t' -> void_t@9:26 in=PDtorLate@52:8
+52:8-52:17  spec-target  'PDtorLate' -> PDtorLate@50:40 in=PDtorLate@52:8
+58:18-58:19  type  'T' -> T@57:16 in=PDtorQual@58:8
+58:48-58:49  nns  'T' -> T@57:16 in=PDtorQual@58:8
+58:51-58:52  type  'F' -> (dependent) q=58:48 in=PDtorQual@58:8 dep-lookup=type-member
+58:51-58:52  type  'F' -> (unresolved) key=partial:PDtorQual@58:8<X, void> naming=X@18:8 failed
+58:55-58:57  type  'SF' -> (dependent) q=58:48 tilde=58:54 in=PDtorQual@58:8 dep-lookup=type-member
+58:21-58:27  template  'void_t' -> void_t@9:26 in=PDtorQual@58:8
+58:8-58:17  spec-target  'PDtorQual' -> PDtorQual@56:40 in=PDtorQual@58:8
+64:22-64:23  type  'T' -> T@63:16 in=PDtorLateTmpl@64:8
+64:44-64:45  type  'T' -> T@63:16 in=PDtorLateTmpl@64:8
+64:51-64:52  type  'M' -> (dependent) tilde=64:50 in=PDtorLateTmpl@64:8
+64:51-64:52  type  'M' -> (unresolved) key=partial:PDtorLateTmpl@64:8<X, void> naming=X@18:8 failed
+64:25-64:31  template  'void_t' -> void_t@9:26 in=PDtorLateTmpl@64:8
+64:8-64:21  spec-target  'PDtorLateTmpl' -> PDtorLateTmpl@62:40 in=PDtorLateTmpl@64:8
+71:16-71:17  type  'T' -> T@70:16 in=POpPlus@71:8
+71:36-71:37  nns  'T' -> T@70:16 in=POpPlus@71:8
+71:39-71:48  expr  'operator+' -> (dependent) q=71:36 in=POpPlus@71:8 dep-lookup=type-member
+71:39-71:48  expr  'operator+' -> (unresolved) key=partial:POpPlus@71:8<X, void> naming=X@18:8 failed
+71:35-71:36  operator  '&' -> (dependent) in=POpPlus@71:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+71:19-71:25  template  'void_t' -> void_t@9:26 in=POpPlus@71:8
+71:8-71:15  spec-target  'POpPlus' -> POpPlus@69:40 in=POpPlus@71:8
+77:15-77:16  type  'T' -> T@76:16 in=POpNew@77:8
+77:35-77:36  nns  'T' -> T@76:16 in=POpNew@77:8
+77:38-77:50  expr  'operator new' -> (dependent) q=77:35 in=POpNew@77:8 dep-lookup=type-member
+77:38-77:50  expr  'operator new' -> (unresolved) key=partial:POpNew@77:8<X, void> naming=X@18:8 failed
+77:34-77:35  operator  '&' -> (dependent) in=POpNew@77:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+77:18-77:24  template  'void_t' -> void_t@9:26 in=POpNew@77:8
+77:8-77:14  spec-target  'POpNew' -> POpNew@75:40 in=POpNew@77:8
+83:14-83:15  type  'T' -> T@82:16 in=POpEq@83:8
+83:36-83:37  type  'T' -> T@82:16 in=POpEq@83:8
+83:42-83:43  nns  'T' -> T@82:16 in=POpEq@83:8
+83:45-83:55  member  'operator==' -> (dependent) q=83:42 in=POpEq@83:8 dep-lookup=type-member
+83:45-83:55  member  'operator==' -> (unresolved) key=partial:POpEq@83:8<X, void> naming=X@18:8 failed
+83:58-83:59  type  'T' -> T@82:16 in=POpEq@83:8
+83:17-83:23  template  'void_t' -> void_t@9:26 in=POpEq@83:8
+83:8-83:13  spec-target  'POpEq' -> POpEq@81:40 in=POpEq@83:8
+89:16-89:17  type  'T' -> T@88:16 in=POpBase@89:8
+89:38-89:39  type  'T' -> T@88:16 in=POpBase@89:8
+89:49-89:50  type  'T' -> T@88:16 in=POpBase@89:8
+89:44-89:48  nns  'Base' -> Base@12:26 in=POpBase@89:8
+89:53-89:62  member  'operator+' -> (dependent) q=89:44 in=POpBase@89:8 dep-lookup=type-member
+89:53-89:62  member  'operator+' -> (unresolved) found=Base<X>::operator+@12:37 key=partial:POpBase@89:8<X, void> naming=Base<X>@12:26 failed
+89:19-89:25  template  'void_t' -> void_t@9:26 in=POpBase@89:8
+89:8-89:15  spec-target  'POpBase' -> POpBase@87:40 in=POpBase@89:8
+95:16-95:17  type  'T' -> T@94:16 in=POpTmpl@95:8
+95:36-95:37  nns  'T' -> T@94:16 in=POpTmpl@95:8
+95:48-95:57  expr  'operator-' -> (dependent) q=95:36 in=POpTmpl@95:8 dep-lookup=type-member
+95:48-95:57  expr  'operator-' -> (unresolved) key=partial:POpTmpl@95:8<X, void> naming=X@18:8 failed
+95:35-95:36  operator  '&' -> (dependent) in=POpTmpl@95:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+95:19-95:25  template  'void_t' -> void_t@9:26 in=POpTmpl@95:8
+95:8-95:15  spec-target  'POpTmpl' -> POpTmpl@93:40 in=POpTmpl@95:8
+101:19-101:20  type  'T' -> T@100:16 in=PMemOpTmpl@101:8
+101:41-101:42  type  'T' -> T@100:16 in=PMemOpTmpl@101:8
+101:56-101:65  template  'operator-' -> (dependent) in=PMemOpTmpl@101:8
+101:56-101:65  template  'operator-' -> (unresolved) key=partial:PMemOpTmpl@101:8<X, void> naming=X@18:8 failed
+101:22-101:28  template  'void_t' -> void_t@9:26 in=PMemOpTmpl@101:8
+101:8-101:18  spec-target  'PMemOpTmpl' -> PMemOpTmpl@99:40 in=PMemOpTmpl@101:8
+108:12-108:13  type  'T' -> T@107:16 in=PTT@108:8
+108:28-108:29  nns  'T' -> T@107:16 in=PTT@108:8
+108:40-108:43  template  'Box' -> (dependent) q=108:28 in=PTT@108:8 dep-lookup=type-member
+108:40-108:43  template  'Box' -> (unresolved) key=partial:PTT@108:8<X, void> naming=X@18:8 failed
+108:22-108:27  template  'UseTT' -> UseTT@11:40 in=PTT@108:8
+108:15-108:21  template  'void_t' -> void_t@9:26 in=PTT@108:8
+108:8-108:11  spec-target  'PTT' -> PTT@106:40 in=PTT@108:8
+117:16-117:17  type  'U' -> U@116:18 in=Holder::Inner@117:10
+117:35-117:36  nns  'U' -> U@116:18 in=Holder::Inner@117:10
+117:38-117:39  type  'Y' -> (dependent) q=117:35 in=Holder::Inner@117:10 dep-lookup=type-member
+117:38-117:39  type  'Y' -> (unresolved) key=partial:Holder<int>::Inner@117:10<X, void> naming=X@18:8 failed
+117:19-117:25  template  'void_t' -> void_t@9:26 in=Holder::Inner@117:10
+117:10-117:15  spec-target  'Inner' -> Holder::Inner@115:42 in=Holder::Inner@117:10
+118:27-118:28  nns  'U' -> U@116:18 in=Holder::Inner::type@118:11
+118:30-118:31  type  'Y' -> (dependent) q=118:27 in=Holder::Inner::type@118:11 dep-lookup=type-member
+123:57-123:58  type  'T' -> T@123:16 in=CDtorDecltype@123:27
+123:43-123:56  nns  'PDtorDecltype' -> PDtorDecltype@38:40 in=CDtorDecltype@123:27
+123:61-123:62  expr  'v' -> (dependent) q=123:43 in=CDtorDecltype@123:27 dep-lookup=type-member
+123:61-123:62  expr  'v' -> PDtorDecltype<X>::v@38:78 spec=CDtorDecltype@123:27
+123:61-123:62  expr  'v' -> PDtorDecltype<X>::v@38:78 key=sat:CDtorDecltype@123:27<X> unsatisfied
+124:49-124:50  type  'T' -> T@124:16 in=CDtorWrap@124:27
+124:39-124:48  nns  'PDtorWrap' -> PDtorWrap@44:40 in=CDtorWrap@124:27
+124:53-124:54  expr  'v' -> (dependent) q=124:39 in=CDtorWrap@124:27 dep-lookup=type-member
+124:53-124:54  expr  'v' -> PDtorWrap<X>::v@44:74 spec=CDtorWrap@124:27
+124:53-124:54  expr  'v' -> PDtorWrap<X>::v@44:74 key=sat:CDtorWrap@124:27<X> unsatisfied
+125:49-125:50  type  'T' -> T@125:16 in=CDtorLate@125:27
+125:39-125:48  nns  'PDtorLate' -> PDtorLate@50:40 in=CDtorLate@125:27
+125:53-125:54  expr  'v' -> (dependent) q=125:39 in=CDtorLate@125:27 dep-lookup=type-member
+125:53-125:54  expr  'v' -> PDtorLate<X>::v@50:74 spec=CDtorLate@125:27
+125:53-125:54  expr  'v' -> PDtorLate<X>::v@50:74 key=sat:CDtorLate@125:27<X> unsatisfied
+126:49-126:50  type  'T' -> T@126:16 in=CDtorQual@126:27
+126:39-126:48  nns  'PDtorQual' -> PDtorQual@56:40 in=CDtorQual@126:27
+126:53-126:54  expr  'v' -> (dependent) q=126:39 in=CDtorQual@126:27 dep-lookup=type-member
+126:53-126:54  expr  'v' -> PDtorQual<X>::v@56:74 spec=CDtorQual@126:27
+126:53-126:54  expr  'v' -> PDtorQual<X>::v@56:74 key=sat:CDtorQual@126:27<X> unsatisfied
+127:57-127:58  type  'T' -> T@127:16 in=CDtorLateTmpl@127:27
+127:43-127:56  nns  'PDtorLateTmpl' -> PDtorLateTmpl@62:40 in=CDtorLateTmpl@127:27
+127:61-127:62  expr  'v' -> (dependent) q=127:43 in=CDtorLateTmpl@127:27 dep-lookup=type-member
+127:61-127:62  expr  'v' -> PDtorLateTmpl<X>::v@62:78 spec=CDtorLateTmpl@127:27
+127:61-127:62  expr  'v' -> PDtorLateTmpl<X>::v@62:78 key=sat:CDtorLateTmpl@127:27<X> unsatisfied
+128:45-128:46  type  'T' -> T@128:16 in=COpPlus@128:27
+128:37-128:44  nns  'POpPlus' -> POpPlus@69:40 in=COpPlus@128:27
+128:49-128:50  expr  'v' -> (dependent) q=128:37 in=COpPlus@128:27 dep-lookup=type-member
+128:49-128:50  expr  'v' -> POpPlus<X>::v@69:72 spec=COpPlus@128:27
+128:49-128:50  expr  'v' -> POpPlus<X>::v@69:72 key=sat:COpPlus@128:27<X> unsatisfied
+129:43-129:44  type  'T' -> T@129:16 in=COpNew@129:27
+129:36-129:42  nns  'POpNew' -> POpNew@75:40 in=COpNew@129:27
+129:47-129:48  expr  'v' -> (dependent) q=129:36 in=COpNew@129:27 dep-lookup=type-member
+129:47-129:48  expr  'v' -> POpNew<X>::v@75:71 spec=COpNew@129:27
+129:47-129:48  expr  'v' -> POpNew<X>::v@75:71 key=sat:COpNew@129:27<X> unsatisfied
+130:41-130:42  type  'T' -> T@130:16 in=COpEq@130:27
+130:35-130:40  nns  'POpEq' -> POpEq@81:40 in=COpEq@130:27
+130:45-130:46  expr  'v' -> (dependent) q=130:35 in=COpEq@130:27 dep-lookup=type-member
+130:45-130:46  expr  'v' -> POpEq<X>::v@81:70 spec=COpEq@130:27
+130:45-130:46  expr  'v' -> POpEq<X>::v@81:70 key=sat:COpEq@130:27<X> unsatisfied
+131:45-131:46  type  'T' -> T@131:16 in=COpBase@131:27
+131:37-131:44  nns  'POpBase' -> POpBase@87:40 in=COpBase@131:27
+131:49-131:50  expr  'v' -> (dependent) q=131:37 in=COpBase@131:27 dep-lookup=type-member
+131:49-131:50  expr  'v' -> POpBase<X>::v@87:72 spec=COpBase@131:27
+131:49-131:50  expr  'v' -> POpBase<X>::v@87:72 key=sat:COpBase@131:27<X> unsatisfied
+132:45-132:46  type  'T' -> T@132:16 in=COpTmpl@132:27
+132:37-132:44  nns  'POpTmpl' -> POpTmpl@93:40 in=COpTmpl@132:27
+132:49-132:50  expr  'v' -> (dependent) q=132:37 in=COpTmpl@132:27 dep-lookup=type-member
+132:49-132:50  expr  'v' -> POpTmpl<X>::v@93:72 spec=COpTmpl@132:27
+132:49-132:50  expr  'v' -> POpTmpl<X>::v@93:72 key=sat:COpTmpl@132:27<X> unsatisfied
+133:51-133:52  type  'T' -> T@133:16 in=CMemOpTmpl@133:27
+133:40-133:50  nns  'PMemOpTmpl' -> PMemOpTmpl@99:40 in=CMemOpTmpl@133:27
+133:55-133:56  expr  'v' -> (dependent) q=133:40 in=CMemOpTmpl@133:27 dep-lookup=type-member
+133:55-133:56  expr  'v' -> PMemOpTmpl<X>::v@99:75 spec=CMemOpTmpl@133:27
+133:55-133:56  expr  'v' -> PMemOpTmpl<X>::v@99:75 key=sat:CMemOpTmpl@133:27<X> unsatisfied
+134:37-134:38  type  'T' -> T@134:16 in=CTT@134:27
+134:33-134:36  nns  'PTT' -> PTT@106:40 in=CTT@134:27
+134:41-134:42  expr  'v' -> (dependent) q=134:33 in=CTT@134:27 dep-lookup=type-member
+134:41-134:42  expr  'v' -> PTT<X>::v@106:68 spec=CTT@134:27
+134:41-134:42  expr  'v' -> PTT<X>::v@106:68 key=sat:CTT@134:27<X> unsatisfied
+135:44-135:50  nns  'Holder' -> Holder@114:8 in=CMemberPartial@135:27
+135:63-135:64  type  'T' -> T@135:16 in=CMemberPartial@135:27
+135:57-135:62  nns  'Inner' -> Holder<int>::Inner@115:42 q=135:44 in=CMemberPartial@135:27
+135:67-135:68  expr  'v' -> (dependent) q=135:57 in=CMemberPartial@135:27 dep-lookup=type-member
+135:67-135:68  expr  'v' -> Holder<int>::Inner<X>::v@115:72 spec=CMemberPartial@135:27
+135:67-135:68  expr  'v' -> Holder<int>::Inner<X>::v@115:72 key=sat:CMemberPartial@135:27<X> unsatisfied
+142:30-142:31  type  'X' -> X@18:8 in=static_assert@142:1
+142:16-142:29  concept  'CDtorDecltype' -> CDtorDecltype@123:27 in=static_assert@142:1
+142:47-142:48  type  'X' -> X@18:8 in=static_assert@142:1
+142:37-142:46  concept  'CDtorWrap' -> CDtorWrap@124:27 in=static_assert@142:1
+142:64-142:65  type  'X' -> X@18:8 in=static_assert@142:1
+142:54-142:63  concept  'CDtorLate' -> CDtorLate@125:27 in=static_assert@142:1
+142:81-142:82  type  'X' -> X@18:8 in=static_assert@142:1
+142:71-142:80  concept  'CDtorQual' -> CDtorQual@126:27 in=static_assert@142:1
+142:102-142:103  type  'X' -> X@18:8 in=static_assert@142:1
+142:88-142:101  concept  'CDtorLateTmpl' -> CDtorLateTmpl@127:27 in=static_assert@142:1
+143:24-143:25  type  'X' -> X@18:8 in=static_assert@143:1
+143:16-143:23  concept  'COpPlus' -> COpPlus@128:27 in=static_assert@143:1
+143:38-143:39  type  'X' -> X@18:8 in=static_assert@143:1
+143:31-143:37  concept  'COpNew' -> COpNew@129:27 in=static_assert@143:1
+143:51-143:52  type  'X' -> X@18:8 in=static_assert@143:1
+143:45-143:50  concept  'COpEq' -> COpEq@130:27 in=static_assert@143:1
+143:66-143:67  type  'X' -> X@18:8 in=static_assert@143:1
+143:58-143:65  concept  'COpBase' -> COpBase@131:27 in=static_assert@143:1
+143:81-143:82  type  'X' -> X@18:8 in=static_assert@143:1
+143:73-143:80  concept  'COpTmpl' -> COpTmpl@132:27 in=static_assert@143:1
+143:99-143:100  type  'X' -> X@18:8 in=static_assert@143:1
+143:88-143:98  concept  'CMemOpTmpl' -> CMemOpTmpl@133:27 in=static_assert@143:1
+144:20-144:21  type  'X' -> X@18:8 in=static_assert@144:1
+144:16-144:19  concept  'CTT' -> CTT@134:27 in=static_assert@144:1
+144:42-144:43  type  'X' -> X@18:8 in=static_assert@144:1
+144:27-144:41  concept  'CMemberPartial' -> CMemberPartial@135:27 in=static_assert@144:1
+keys  key=partial:Holder<int>::Inner@117:10<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:Holder<int>::Inner@117:10<X, void> fail=sema_typename_nested_not_found at=117:38
+keys  key=partial:Holder<int>::Inner@117:10<X, void> root[0]=X
+keys  key=partial:Holder<int>::Inner@117:10<X, void> root[1]=failed
+keys  key=partial:PDtorDecltype@40:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorDecltype@40:8<X, void> fail=sema_typename_nested_not_found at=40:72
+keys  key=partial:PDtorDecltype@40:8<X, void> root[0]=X
+keys  key=partial:PDtorDecltype@40:8<X, void> root[1]=failed
+keys  key=partial:PDtorLate@52:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorLate@52:8<X, void> fail=sema_dtor_name_undeclared at=52:47
+keys  key=partial:PDtorLate@52:8<X, void> root[0]=X
+keys  key=partial:PDtorLate@52:8<X, void> root[1]=failed
+keys  key=partial:PDtorLateTmpl@64:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorLateTmpl@64:8<X, void> fail=sema_no_member at=64:51
+keys  key=partial:PDtorLateTmpl@64:8<X, void> root[0]=X
+keys  key=partial:PDtorLateTmpl@64:8<X, void> root[1]=failed
+keys  key=partial:PDtorQual@58:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorQual@58:8<X, void> fail=sema_typename_nested_not_found at=58:51
+keys  key=partial:PDtorQual@58:8<X, void> not-reached=after-failure at=58:55
+keys  key=partial:PDtorQual@58:8<X, void> root[0]=X
+keys  key=partial:PDtorQual@58:8<X, void> root[1]=failed
+keys  key=partial:PDtorWrap@46:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorWrap@46:8<X, void> fail=sema_typename_nested_not_found at=46:70
+keys  key=partial:PDtorWrap@46:8<X, void> root[0]=X
+keys  key=partial:PDtorWrap@46:8<X, void> root[1]=failed
+keys  key=partial:PMemOpTmpl@101:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PMemOpTmpl@101:8<X, void> fail=sema_no_member at=101:56
+keys  key=partial:PMemOpTmpl@101:8<X, void> root[0]=X
+keys  key=partial:PMemOpTmpl@101:8<X, void> root[1]=failed
+keys  key=partial:POpBase@89:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpBase@89:8<X, void> fail=sema_qualified_member_of_unrelated at=89:53
+keys  key=partial:POpBase@89:8<X, void> root[0]=X
+keys  key=partial:POpBase@89:8<X, void> root[1]=failed
+keys  key=partial:POpEq@83:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpEq@83:8<X, void> fail=sema_no_member at=83:45
+keys  key=partial:POpEq@83:8<X, void> root[0]=X
+keys  key=partial:POpEq@83:8<X, void> root[1]=failed
+keys  key=partial:POpNew@77:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpNew@77:8<X, void> fail=sema_no_member at=77:38
+keys  key=partial:POpNew@77:8<X, void> not-reached=after-failure at=77:34
+keys  key=partial:POpNew@77:8<X, void> root[0]=X
+keys  key=partial:POpNew@77:8<X, void> root[1]=failed
+keys  key=partial:POpPlus@71:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpPlus@71:8<X, void> fail=sema_no_member at=71:39
+keys  key=partial:POpPlus@71:8<X, void> not-reached=after-failure at=71:35
+keys  key=partial:POpPlus@71:8<X, void> root[0]=X
+keys  key=partial:POpPlus@71:8<X, void> root[1]=failed
+keys  key=partial:POpTmpl@95:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpTmpl@95:8<X, void> fail=sema_no_member at=95:48
+keys  key=partial:POpTmpl@95:8<X, void> not-reached=after-failure at=95:35
+keys  key=partial:POpTmpl@95:8<X, void> root[0]=X
+keys  key=partial:POpTmpl@95:8<X, void> root[1]=failed
+keys  key=partial:PTT@108:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PTT@108:8<X, void> fail=sema_no_member at=108:40
+keys  key=partial:PTT@108:8<X, void> root[0]=X
+keys  key=partial:PTT@108:8<X, void> root[1]=failed
+keys  key=sat:CDtorDecltype@123:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorDecltype@123:27<X> delegation=partial:PDtorDecltype@40:8<X, void>
+keys  key=sat:CDtorDecltype@123:27<X> root[0]=PDtorDecltype<X>::v
+keys  key=sat:CDtorLate@125:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorLate@125:27<X> delegation=partial:PDtorLate@52:8<X, void>
+keys  key=sat:CDtorLate@125:27<X> root[0]=PDtorLate<X>::v
+keys  key=sat:CDtorLateTmpl@127:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorLateTmpl@127:27<X> delegation=partial:PDtorLateTmpl@64:8<X, void>
+keys  key=sat:CDtorLateTmpl@127:27<X> root[0]=PDtorLateTmpl<X>::v
+keys  key=sat:CDtorQual@126:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorQual@126:27<X> delegation=partial:PDtorQual@58:8<X, void>
+keys  key=sat:CDtorQual@126:27<X> root[0]=PDtorQual<X>::v
+keys  key=sat:CDtorWrap@124:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorWrap@124:27<X> delegation=partial:PDtorWrap@46:8<X, void>
+keys  key=sat:CDtorWrap@124:27<X> root[0]=PDtorWrap<X>::v
+keys  key=sat:CMemOpTmpl@133:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CMemOpTmpl@133:27<X> delegation=partial:PMemOpTmpl@101:8<X, void>
+keys  key=sat:CMemOpTmpl@133:27<X> root[0]=PMemOpTmpl<X>::v
+keys  key=sat:CMemberPartial@135:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CMemberPartial@135:27<X> delegation=partial:Holder<int>::Inner@117:10<X, void>
+keys  key=sat:CMemberPartial@135:27<X> root[0]=Holder<int>::Inner<X>::v
+keys  key=sat:COpBase@131:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpBase@131:27<X> delegation=partial:POpBase@89:8<X, void>
+keys  key=sat:COpBase@131:27<X> root[0]=POpBase<X>::v
+keys  key=sat:COpEq@130:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpEq@130:27<X> delegation=partial:POpEq@83:8<X, void>
+keys  key=sat:COpEq@130:27<X> root[0]=POpEq<X>::v
+keys  key=sat:COpNew@129:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpNew@129:27<X> delegation=partial:POpNew@77:8<X, void>
+keys  key=sat:COpNew@129:27<X> root[0]=POpNew<X>::v
+keys  key=sat:COpPlus@128:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpPlus@128:27<X> delegation=partial:POpPlus@71:8<X, void>
+keys  key=sat:COpPlus@128:27<X> root[0]=POpPlus<X>::v
+keys  key=sat:COpTmpl@132:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpTmpl@132:27<X> delegation=partial:POpTmpl@95:8<X, void>
+keys  key=sat:COpTmpl@132:27<X> root[0]=POpTmpl<X>::v
+keys  key=sat:CTT@134:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CTT@134:27<X> delegation=partial:PTT@108:8<X, void>
+keys  key=sat:CTT@134:27<X> root[0]=PTT<X>::v
+token-less  58:44  builtin-conversion -> (builtin) in=PDtorQual@58:8 how=builtin

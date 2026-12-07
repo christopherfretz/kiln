@@ -355,6 +355,9 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        if let Some(t) = ex.conv_written_type(e) {
+            self.used_in_type(t, u, d)?;
+        }
         if let Some(&l) = self.ast.templates.expr_targs.get(e) {
             self.used_in_args(l, u, d)?;
         }
