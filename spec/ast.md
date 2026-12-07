@@ -6021,6 +6021,10 @@ field `Ast::written_refs`. Built in stages:
   `get(id)`, `len()`, `enclosed_by(d)` (the entries whose `enclosing` is
   `d`), `dump(ast, sm, main)` (§18.6). Entries are never removed after
   the parse except by `truncate` (§18.5).
+- **Consumer contract.** For what a fail-closed tooling client can rely
+  on over an error-free translation unit — and the explicitly enumerated
+  current gaps where recording or the `spec_misses()` backstop is not
+  yet complete — see §18.8.1 ("Consumer contract").
 
 ### 18.2 The entry (28 bytes, a `size_of` unit test)
 
@@ -7449,6 +7453,28 @@ GCC's `__attribute((...))` spelling (`__abi_tag__`, `__unused__`: 8)
 and the access mode of GCC's `access` attribute (`__read_only__`,
 `__none__`: 5).
 
+Run again over the expanded corpus (WP-4741): `tests/conformance/written_refs/`
+(294 error-free files, 117 skipped with errors, 40465 unique main-file
+identifier spelling offsets under `Scope::Main`) and `PINNED` (864
+error-free files, 83423 unique main-file identifier spelling offsets)
+have 0 leftovers, and host libstdc++ `<bits/stdc++.h>` (387763 unique
+on-disk header identifier spelling offsets under `Scope::Headers`) has 0
+leftovers (and 0 route/bringer violations across 3824 ADL sets, 47018
+complete route sets, 27964 route-presence rows, and 137547
+`FoundDecl`/`Route` pairs). Over all of `tests/conformance` (9748 `.cpp`
+files total: 4190 error-free files accounted, 5550 skipped with errors
+under default options, 8 non-UTF-8 `lex.phases/*invalid-utf8*` files
+unreadable as UTF-8; 426040 unique main-file identifier spelling
+offsets; name-expression/operator join 68959 main-file expressions, 0
+mismatches), 327 identifiers are left over, with 0 panics and 0 genuine
+C++ entity references — all 327 are attribute keyword/tag-domain
+non-names not yet listed in the accounting test's non-name allowlist:
+318 across 33 files in `dcl.attr.availability/` (`availability` platform
+names after `(`: 146, and clause keywords after `,`: 172) and 9 in
+`dcl.attr.subjects/function-typed-subjects-clang19.cpp` (tag-domain
+identifier `mpi` in `argument_with_type_tag` / `pointer_with_type_tag`:
+7, and pool identifier `m` in `ownership_holds` / `ownership_takes`: 2).
+
 **Thread-safety attribute arguments (WP-2170).** While the table
 records, the arguments of the GNU thread-safety attributes (clang's
 `LateParsed` set: `guarded_by`, `pt_guarded_by`, `acquired_after`,
@@ -7488,6 +7514,228 @@ the attribute's `(`.
 `tests/conformance/written_refs/attr-thread-safety.cpp`, the API
 test `thread_safety_arguments_are_entries` and the carry test
 `thread_safety_arguments_keep_the_image`.
+
+#### 18.8.1 Consumer contract (WP-4741)
+
+For a translation unit parsed **without errors** with
+`ParseOptions::written_refs` enabled and `WrittenRefs::unrecorded()`
+empty (§18.10.3 — no precompiled prefix or imported module compiled with
+recording off), every identifier token that reaches the parser and names
+an entity kiln resolved — including names in macro expansions (with
+token provenance in `range` mapping to both spelling and expansion
+locations via `SourceManager`, §18.5; `REF_INEXACT` when not one
+contiguous spelling run, §18.2.1), template arguments, friend
+declarations, and using-declarations/using-directives — is represented as
+follows:
+
+- **Non-dependent and definition-resolved names** have a main-table
+  `WrittenRef` entry (§18.2) carrying the resolved `entity`, `found`
+  (when distinct, e.g., a using-shadow or primary template), lookup
+  provenance (`how`, using-directive, ADL set, routes; §18.7, §18.16),
+  and token `range` (spelling and expansion locations). A
+  definition-resolved expression or member-initializer in a template
+  pattern whose specialization target may still differ carries
+  `REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1).
+- **Dependent names in template patterns** have a main-table `DEPENDENT`
+  entry carrying the definition-context found set
+  (`found_at_definition`, §18.12) whenever definition-time lookup ran,
+  and — for every **covered** instantiation recording site (§18.9.1
+  "Completeness", §18.9.4) — every concrete resolution during
+  instantiation produces either a per-specialization `SpecRef` row
+  (`specs_of`), a substitution-key `SubstRef` row (with
+  `-fkiln-written-ref-keys`, §18.14), or a fail-closed `SpecMiss` entry
+  in `spec_misses()` (§18.9.4 "Misses"; or a key-scoped miss /
+  `unaccounted() > 0` under §18.14.11).
+
+Nothing is silently omitted, **except**:
+
+1. **Declarations' own introduced names**, which declare a new entity
+   rather than referencing an existing one and are recorded in the
+   declaration-extent table (§19 `decl_extents` `name` spans; label
+   definitions `l:` as `LabelStmt` and `__label__` declarations, §18.4;
+   redeclarations, specializations, and redeclaring friends *do* have
+   `Redecl` / `SpecTarget` / `Elaborated` rows, §18.4 "Declaration
+   targets").
+2. **Tokens that never reach the parser** (macro names, preprocessor
+   directive text, `#pragma` text, and skipped conditional blocks) and
+   the **documented non-names** listed in §18.8 above (keywords, builtin
+   trait keywords, contextual keywords in keyword position, alternative
+   tokens, attribute names, attribute keyword/clause/tag-domain
+   identifier arguments including `availability` and clang
+   `attributeHasIdentifierArg` / `VariadicIdentifierArgument` operands,
+   arguments of unknown attributes warned by `parse_unknown_attribute`,
+   `asm` symbolic operand names `[name]`, and module names).
+3. **Documented instantiation-time exemptions in §18.9.1 and §18.9.4**,
+   where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
+   a `spec_misses()` entry even at covered recording sites — including a
+   non-first redeclaration's template-head and trailing `requires`-clause
+   (which a consumer must map by position to the first declaration),
+   friends naming a member of a class template in a non-template class,
+   dependent qualifier components of a friend function template
+   specialization, failed SFINAE substitutions, and discarded
+   partial-ordering / pack-sweep trials (enumerated in the gap list
+   below). For instantiation-time completeness, §18.9.1's full exemption
+   list and §18.9.4's site-level rules govern wherever they are more
+   specific than this summary.
+4. **The explicitly enumerated current gaps below**, where kiln today
+   cannot promise either a written-reference row or a `spec_misses()`
+   backstop. A fail-closed consumer must treat any translation unit with
+   parse/semantic errors, non-empty `unrecorded()`, non-empty
+   `spec_misses()`, or keyed `unaccounted() != Some(0)` — as well as any
+   construct listed in item 3 (absent its documented position mapping)
+   or below — as incomplete.
+
+**Current gaps and documented no-row/no-miss sites (status and scope):**
+
+- **Files with parse or semantic errors (not covered).** Error recovery
+  records what it can (`UNRESOLVED` entries, §18.2), but skipped token
+  ranges and aborted constructs can silently drop identifiers. Identifier
+  accounting skips files with errors (5550 of 9748 `.cpp` files in
+  `tests/conformance` under default options, plus 8 non-UTF-8
+  `lex.phases/*invalid-utf8*` files skipped by UTF-8 file reading).
+- **Non-first redeclaration's template-head (by design: no `SpecRef`, no
+  `spec_misses()`; §18.9.1 "Completeness").** An entry in the
+  template-head of any redeclaration that is not the first declaration
+  (`ast.first(D) != D`, e.g., an out-of-line member template definition
+  or a function template declared in a header and defined in a `.cpp`)
+  gets no specialization rows and no miss: instantiation substitutes the
+  first declaration's template-head, whose entries get the rows. A
+  fail-closed consumer cannot read "no rows, no miss" on a later
+  redeclaration's template-head as "never substituted" and must map each
+  entry to the first declaration's template-head by parameter position.
+- **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
+  no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
+  trailing `requires`-clause gets no specialization rows and no miss: it
+  is equivalent to the first declaration's (`[temp.over.link]/7`), whose
+  check records the rows. As with the template-head, a consumer must map
+  it to the first declaration by position.
+- **Friend naming a member of a class template in a non-template class
+  (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
+  declaration such as `template<class T> friend typename T::Y C<T>::m();`
+  inside a non-template class is not a redeclaration (in clang
+  `-Wunsupported-friend` or kiln) and gets no row and no miss.
+- **Dependent qualifier components of a friend function template
+  specialization (no `SpecRef`, no `spec_misses()`; §18.9.4
+  "Friends").** In `friend void Q<T>::f<int>(int);`, the befriended
+  function template specialization itself records a `SpecRef` row keyed
+  by the enclosing class template specialization, but the qualifier's
+  dependent components get no rows and no miss.
+- **Failed (SFINAE / hard-error) substitutions and discarded
+  partial-ordering / pack-sweep trials (exempt; §18.9.1
+  "Completeness").** Failed substitutions and discarded partial-ordering
+  or pack-sweep trials are exempt from recording specialization rows
+  (rejected partial matches and function deductions can still report a
+  miss per §18.9.3, and a distinct instantiation started during a trial
+  still records its resolutions). Separately, a member template's
+  declaration substituted only by its enclosing class's instantiation
+  records nothing yet for names that still depend on the member
+  template's own parameters (§18.9.1, §18.9.4 "Further nodes"); those
+  carry their pattern nodes forward to the member template's own
+  instantiation.
+- **Dependent GNU thread-safety attribute arguments (main-table only; no
+  found set, no `SpecRef`, no `spec_misses()`).** The 26 `late_tsa_attr`
+  GNU attributes (§18.8, WP-2170) record main-table entries while
+  `written_refs` is on, but parse with diagnostics dropped and
+  `set_pattern_nodes(false)` (unattached from the AST). A dependent
+  argument (`guarded_by(T::mu)`) gets a `DEPENDENT` main-table entry
+  with no `found_at_definition`, no per-specialization rows, and no
+  `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
+- **`callback(...)` attribute parameter-name arguments (resolved by sema,
+  not recorded).** `Sema::callback_llvm_indices`
+  (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
+  names (`__attribute__((callback(cb, arg)))`) to the function's
+  `ParmVar` declarations, but records no `written_refs` entry (masked in
+  the error-free conformance pass because the existing `callback`
+  conformance tests carry `expected-error` diagnostics on other lines
+  and were skipped).
+- **Other known attributes whose arguments kiln skips unparsed (not
+  recorded, no `spec_misses()`).** Known attributes marked `F_LATE` or
+  `F_CUSTOM` in `crates/kiln_sema/src/attr_args_table.rs` that are
+  outside `takes_expr_args`, `late_tsa_attr`, and dedicated parsers in
+  `crates/kiln_parse/src/attr.rs` — including bounds-safety attributes
+  (`counted_by`, `counted_by_or_null`, `sized_by`, `sized_by_or_null`)
+  and custom-parsed attributes (`lifetime_capture_by`, `preferred_type`,
+  `type_tag_for_datatype`, `vec_type_hint`, `sycl_kernel_entry_point`,
+  `swift_newtype`, `swift_wrapper`, `external_source_symbol`,
+  `iboutletcollection`, `objc_bridge_related`, `ptrauth_vtable_pointer`,
+  `atomic`) — skip their argument tokens with `skip_until`, so any
+  declaration or type name inside them receives neither an entry nor a
+  miss.
+- **Repeated dependent names in member variable template specializations
+  and module-image parameter types (silent `SpecRef` drops, no
+  `spec_misses()`).** Member variable template specializations can
+  silently drop repeated names from the in-class declaration (§18.9.1,
+  WP-4377), and module declaration images drop repeated dependent names
+  in a function parameter type (keeping one row and noting no miss on
+  import, §18.9.4, WP-4378).
+- **Non-first redeclaration `noexcept`-specifiers, class-template friend
+  function templates, and uncovered dependent roles (no `SpecRef`, no
+  `spec_misses()`).** Instantiation substitutes only the first
+  declaration's `noexcept`-specifier and substitutes a class-template
+  friend's types only with the class's arguments; dependent names in a
+  later redeclaration's `noexcept` or a hidden friend function
+  template's own parameters get no rows and no miss (§18.9.1). Beyond
+  the covered type, template, using, elaborated, friend, designator,
+  expression, and operator sites listed in §18.9.1 and §18.9.4, "no
+  rows" is not proof of non-substitution; partial-specialization
+  deduction with substitution keys off is also temporarily exempt when
+  pattern occurrences are known (§18.9.1).
+- **Dependent data-member functor `operator()` calls (no entry or row).**
+  For `t.f(x)` or `T::f(x)` where `f` resolves in a specialization to a
+  data member of class type, `f` records its `SpecRef` row naming the
+  member, but the `operator()` call at `(` has no entry and no row
+  (§18.13.6, WP-3080).
+- **Class-scope `operator new` / `operator delete` through a
+  using-declaration (`found` omitted).** `using B::operator new;` records
+  the `operator` entry naming the function, but leaves `found` empty
+  instead of recording the using-shadow (§18.13.6).
+- **Dependent destructor template-id lookup-time mark (mark omitted).**
+  A destructor template-id after `->` on a dependent object
+  (`p->~_Rb_tree_node<_Val>()`) currently lacks a lookup-time mark
+  (§18.17, WP-3932).
+- **Substitution-key completeness gaps (keyed mode).** With
+  `-fkiln-written-ref-keys`, constrained variable template
+  partial-specialization selection (WP-4654), typedef/alias dependence
+  on a partial specialization's value (WP-4649), and remaining silent /
+  miss counts tracked in `tests/written_refs_census/` remain open
+  (§18.14.11).
+- **Accounting-harness scope and limitations (what the test actually
+  checks).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
+  (1) **File and macro scope (`Scope`):** directory runs
+  (`written_refs/`, `PINNED`, `KILN_REFS_DIR`) use `Scope::Main(main)`,
+  counting only identifier tokens whose *spelling location* lies in the
+  main file (macro arguments spelled in the main file are counted,
+  whereas macro-body tokens spelled in headers or predefined macros are
+  not); `<bits/stdc++.h>` uses `Scope::Headers` (`!sm.is_virtual(f)`),
+  counting only on-disk headers and excluding the virtual main TU and
+  predefined macros.
+  (2) **Main-table span coverage only (`covered()`):** the identifier
+  pass checks only that each identifier's spelling offset falls inside
+  some main-table `WrittenRef::range` (`[spelled(lo), spelled(hi))`,
+  marking every identifier offset inside that span) or is the first
+  identifier of a `decl_extents` `name` span. It does *not* verify that
+  the covering `WrittenRef` has a resolved `entity` (vs `UNRESOLVED` or
+  `DEPENDENT`), that `found` / lookup provenance / routes are populated,
+  or that a `DEPENDENT` entry receives `SpecRef`/`SubstRef` rows or a
+  `spec_misses()` backstop (entity matching for main-file
+  `DeclRefExpr`/`MemberExpr`/`CXXOperatorCallExpr`/`CXXNewExpr`/`CXXDeleteExpr`
+  is checked by the separate `join` pass, and ADL/route invariants on
+  `<bits/stdc++.h>` by the route-audit tests).
+  (3) **Spelling-offset deduplication (`seen_offs`):** identifiers are
+  deduplicated by `(FileId, u32)` spelling offset, so a macro defined in
+  a counted file and expanded multiple times is checked only for at
+  least one expansion covering that spelling offset.
+  (4) **Syntactic excuses and allowlist omissions (`account_tu()`):**
+  `contextual` unconditionally excuses `final`, `override`, `pre`,
+  `post`, `import`, and `module` (plus the 11 alternative tokens) even
+  in ordinary identifier positions; `Place::Attr` unconditionally
+  excuses every identifier at `depth == 0` or immediately followed by
+  `::` inside an attribute argument list (so a dropped qualifier inside
+  an attribute argument would not be reported); `Place::Module` and
+  `Place::LocalLabels` excuse all tokens up to `;`; and `keyword_args`
+  omits `availability` and 26 of the 40 `F_IDENT` attributes in
+  `attr_args_table.rs`, causing the 327 non-name leftovers in the full
+  `tests/conformance` run.
 
 ### 18.9 Stage 4: per-specialization entries (WP-1933)
 
@@ -11652,23 +11900,31 @@ slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
 carry an empty root. `subst_after_failure` gives the suffix of
 `subst_not_reached` skipped after the failure. A failed attempt accounts
 the reached prefix of its region (or, for `Deduction`, its reached
-occurrences and delegations). Uncovered reached occurrences, unlinked
-delegations and pending lookups still count against the key. An attempt
+occurrences and delegations). Ordinarily a reached occurrence is covered
+only by a qualifying non-`SUBST_DEPENDENT` row in the attempt's own rows;
+for a `Failed` or `Rejected` `Deduction` key, an occurrence that has a
+`SUBST_DEPENDENT` row in that key (from an explicit-argument step before
+hitting a cached specialization) is also covered if a delegated `Failed`
+or `Rejected` `Deduction` key with the exact same `(template, canonical
+args)` — followed transitively through at most 4 delegation hops — covers
+that occurrence with a concrete qualifying row. Uncovered reached
+occurrences, unlinked delegations and pending lookups still count against
+the key (and retain per-occurrence `SpecMiss` records when discarded). An attempt
 discarded before reaching any evidence needs no key. An unattributed SFINAE
 lookup failure (such as a missing pattern node or a distance-guessed
 occurrence) records a miss on the active key scope and marks the active
 deduction attempt, and a poisoned partial match marks the active deduction
 attempt, so the caller never reports `unaccounted=0` without evidence
-(WP-4704). A repeat of the same `PartialMatch`, `Alias`, `DefaultArg`, or
-`Deduction` identity compares its outcome class and failure point (`entry`,
-`reason`, and child delegation target; `Skip` repeats track their first
-failed lookup entry and child delegation, and `Deduction` repeats also
-compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged. When a replayed written-lookup memo carries a
-miss covered by the committed `Failed` `Alias` key matching the exact
-`(template, canonical args)` identity, the replay records a delegation to
-that failed key in place of the miss; absent or non-matching identities
-retain the ordinary miss.
+(WP-4704). A repeat of the same
+`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+outcome class and failure point (`entry`, `reason`, and child delegation
+target; `Skip` repeats track their first failed lookup entry and child
+delegation, and `Deduction` repeats also compare buffered rows and
+delegations). Any disagreement marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss covered by the committed
+`Failed` `Alias` key matching the exact `(template, canonical args)`
+identity, the replay records a delegation to that failed key in place of
+the miss; absent or non-matching identities retain the ordinary miss.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope
@@ -11689,15 +11945,36 @@ has an empty root, zero foreign rows, and a numeric completeness account
 (`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
 `Deduction` key records its failure point (including `FailReason::CONSTRAINT`
 with a `Satisfaction` delegation when associated constraints fail after
-earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
-`FailReason::MEMO` for a memoized failure). Replaying a memoized signature
-failure from `fn_spec_failures`, or a cached specialization rejected at
-`Post` without re-substituting its signature or `explicit`-specifier,
-delegates to the already committed matching `Deduction` key without
-marking divergence when every buffered row and delegation from the
-replay's explicit-argument and default-argument steps already appears in
-that committed key; any buffered row or delegation absent from the
-committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
+earlier evidence, `FailReason::CHILD` when a child attempt key failed or
+when a cached replay commits its own key delegating to an earlier
+`Deduction` key, and `FailReason::MEMO` for a memoized failure). Replaying
+a memoized signature failure from `fn_spec_failures`, a cached
+specialization rejected at `Post` without re-substituting its signature or
+`explicit`-specifier, or a cached specialization failing post-substitution
+associated constraints in `-fclang-compat=19` delegates to the already
+committed matching `Deduction` key (preferring the exact `(template, args,
+extra)` identity, then `Post` with the same `explicit_count` for
+`Signature` replays, and otherwise falling back to another `explicit_count`
+up to the flattened canonical argument count). If a committed key with the
+exact `(template, args, extra)` identity already exists with a different
+outcome, lookup never falls back to another `explicit_count`; the replay
+falls through to the exact-identity repeat check and marks that committed
+key `diverged`. When the matched key has the same `explicit_count`, every
+buffered row and delegation from the replay's explicit-argument and
+default-argument steps must already appear in that committed key, the
+replay's buffered miss count must not exceed the committed key's
+`subst_misses`, and the scope must remain valid (stable, non-dependent,
+unpoisoned, non-fatal, with no new diagnostics), or else the committed key
+is marked `diverged`; if `extra` differs and the replay buffered no
+evidence, an invalid scope yields no key (`None`). When the matched key has
+a different `explicit_count`, the replay has a distinct key identity and
+does not mark the earlier key `diverged`: if the replay buffered no
+evidence, it returns the matched key when the scope is valid and yields no
+key (`None`) when the scope is invalid; if the replay buffered evidence, it
+commits its own `Deduction` key delegating to the matched key (for `Failed`
+replays — including `-fclang-compat=19` cached post-substitution constraint
+failures alongside their `Satisfaction` delegation — recording
+`FailReason::CHILD` linked to that delegation). A `Rejected` key records the substituted evidence up
 to rejection (arity, deduction mismatch, conversion, or incomplete
 deduction) with no failure point. Call resolution decides whether a
 candidate is viable.

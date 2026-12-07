@@ -68,6 +68,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`NamespaceLookupAt::c_language_linkage_conflict_free`). Zero PCH/BMI schema
   changes.
 
+### Added (WP-4741)
+
+- Document the written-reference table consumer contract in `spec/ast.md`
+  §18.8.1 (cross-referenced from §18.1), stating what error-free TUs
+  guarantee for resolved identifier tokens (main-table `WrittenRef`,
+  definition found set, per-specialization `SpecRef` / keyed `SubstRef`,
+  and `spec_misses()` backstop), explicitly deferring to §18.9.1 / §18.9.4
+  for documented instantiation-time no-row/no-miss exemptions, recording
+  fresh identifier-accounting measurements over `tests/conformance` (4,190
+  error-free files / 426,040 main-file identifiers, 327 non-name
+  attribute-argument leftovers, 0 genuine entity leftovers; 5,550 skipped
+  with errors and 8 non-UTF-8 files) and host libstdc++ `<bits/stdc++.h>`
+  (387,763 header identifiers, 0 leftovers), and enumerating every current
+  recording gap and accounting-harness limitation.
+
+### Fixed (WP-4732)
+
+- Limit cached/memoized `SubstKind::Deduction` replay row/delegation
+  containment divergence checks (`finish_deduction_key`) to replays with
+  the same `explicit_count` as the matched key, so a replay with a
+  different explicit-argument count does not falsely mark an earlier key
+  `diverged` when its explicit-argument substitution buffers distinct
+  evidence before committing its own key. Broaden memo-key lookup
+  (`find_memo_deduction_key`) to find committed keys across any
+  explicit-argument count (including `1 -> 0`, `1 -> 2`, and parameter
+  packs) while keeping strict divergence checks on same-`explicit_count`
+  replays, and preserve cached `Post` constraint-failure replay
+  delegation in `-fclang-compat=19` (spec/ast.md §18.14.12).
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced
@@ -135,6 +164,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   snapshots (`written-reference attempt evidence` policy `3`,
   `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
   (`IMAGE_VERSION` 173).
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4670)
 
@@ -145,16 +181,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   interface units containing SFINAE-failed template deductions emit
   clean declaration images and import without error, including with
   written references and substitution keys disabled.
-
-### Added (WP-4670)
-
-- Record failed alias template substitutions and failed class, variable,
-  and alias default template argument substitutions as `Failed`
-  written-reference substitution keys, with their failure points,
-  `Skip` divergence checks, and caller delegations (spec/ast.md
-  §18.14.12). Carried across PCH snapshots (`written-reference attempt
-  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
-  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4711, WP-4715)
 
