@@ -26,7 +26,7 @@ use crate::Ast;
 use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::{
     ConstexprKind, DeclFlags, DeclKind, FnStorage, FriendKind, LinkageLang, NamespaceData,
-    ScopeData, TemplLinkKind, VarStorage,
+    ParamData, ScopeData, TemplLinkKind, VarStorage,
 };
 use crate::ids::{
     ArgListId, ConstValueId, DeclId, LambdaId, QualType, RawId, ReflectionId, TemplateNameId,
@@ -366,6 +366,24 @@ impl Ast {
     pub fn all_redecls_c_language_linkage(&self, d: DeclId) -> bool {
         self.decl_has_own_c_language_linkage(d)
             && self.redecls_of(d).all(|r| self.decl_has_own_c_language_linkage(r))
+    }
+
+    /// True when any redeclaration of `d`'s entity in the translation unit is
+    /// a function carrying a default argument (`[dcl.fct.default]/4`,
+    /// `[over.match.best.general]/4`).
+    pub fn c_language_linkage_entity_has_default_arg(&self, d: DeclId) -> bool {
+        let entity = self.first(self.strip_shadow(d));
+        self.redecls_of(entity).any(|r| {
+            self.decls.get(r).kind() == DeclKind::Function
+                && self.decls.function(r).is_some_and(|f| {
+                    self.lists.iter::<DeclId>(f.params).any(|p| {
+                        self.decls.param(p).is_some_and(|pd| {
+                            pd.default_arg.is_some()
+                                || pd.flags & ParamData::DEFAULT_ARG_PENDING != 0
+                        })
+                    })
+                })
+        })
     }
 
     /// Verbatim language-linkage record for declaration `d` ([dcl.link]/1-7).

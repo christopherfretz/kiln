@@ -863,11 +863,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// `(at, enclosing)`'s edited namespace (both at `at` and whole-TU), and
     /// global scope (`::`) for conflicting variables (`[dcl.link]/7`).
     ///
-    /// Returns `Ok(true)` iff `target` encloses at least one edited holder of
-    /// `entity`, merging redeclarations of a C-linkage function from distinct
-    /// original scopes into the same edited scope (or transparent namespace
-    /// lookup family) does not involve any default arguments
-    /// (`[dcl.fct.default]/4`), and no conflicting or ambiguous same-name
+    /// Returns `Ok(true)` iff no redeclaration of `entity` in the translation
+    /// unit carries a default argument (`[dcl.fct.default]/4`,
+    /// `[over.match.best.general]/4`), `target` encloses at least one edited
+    /// holder of `entity`, no using-declaration naming `entity` sits in any
+    /// edited holder or target scope, and no conflicting or ambiguous same-name
     /// declaration of a different entity is visible in any checked scope.
     ///
     /// # Errors
@@ -887,6 +887,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let entity = ast.first(ast.strip_shadow(entity));
         let target_ns = self.namespace(target)?;
         let (edited_lexical, exact_site) = self.edit_scope(at, enclosing)?;
+        if ast.c_language_linkage_entity_has_default_arg(entity) {
+            return Ok(false);
+        }
 
         let Some(holders) = self.edited_c_linkage_holders(entity)? else {
             return Ok(false);
@@ -894,11 +897,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if holders.is_empty() || !holders.iter().any(|&h| self.encloses(target_ns, h)) {
             return Ok(false);
         }
-        if self.split.is_none() && view.c_linkage_default_arg_scope_merge(entity) {
-            return Ok(false);
-        }
 
         let check_scopes = self.expand_transparent_scopes(&holders, [target_ns, edited_lexical]);
+        if self.has_using_decl_for_entity(&check_scopes, name, entity)? {
+            return Ok(false);
+        }
         if self.split.is_none()
             && check_scopes.iter().any(|&ns| self.has_direct_other_entity(ns, name, entity))
         {
@@ -1042,6 +1045,64 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
     }
 
+    fn has_using_decl_for_entity(
+        &self,
+        scopes: &[NsRef],
+        name: DeclName,
+        entity: DeclId,
+    ) -> Result<bool, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        let shadows = &self.source_index().shadows;
+        if let Some(split) = &self.split {
+            let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            for &ns in scopes {
+                for holder in std::iter::once(ns).chain(split.inline_set(ast, ns)) {
+                    let original = split.original(holder);
+                    let Some(list) = shadows.get(&(original, name)) else { continue };
+                    for &shadow in list {
+                        if ast.first(ast.strip_shadow(shadow)) != entity {
+                            continue;
+                        }
+                        let written = ast.shadow_using(shadow).unwrap_or(shadow);
+                        if split.decl_scope(ast, exact.sm, written)? == holder {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+            return Ok(false);
+        }
+
+        for &ns in scopes {
+            for holder in std::iter::once(ns).chain(view.inline_set(ns)) {
+                if let NsRef::Real(real_ns) = holder
+                    && let Some(list) = shadows.get(&(real_ns, name))
+                    && list
+                        .iter()
+                        .any(|&s| !view.removed(s) && ast.first(ast.strip_shadow(s)) == entity)
+                {
+                    return Ok(true);
+                }
+                for &(dest, d) in view.cf.add {
+                    if view.norm(dest) != holder {
+                        continue;
+                    }
+                    let kind = ast.decls.get(d).kind();
+                    if kind == DeclKind::UsingShadow && ast.first(ast.strip_shadow(d)) == entity {
+                        return Ok(true);
+                    }
+                    if kind == DeclKind::Using
+                        && ast.using_shadows(d).any(|s| ast.first(ast.strip_shadow(s)) == entity)
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn has_direct_other_entity(&self, ns: NsRef, name: DeclName, entity: DeclId) -> bool {
         let view = &self.view;
         let ast = view.ast;
@@ -1121,7 +1182,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             NsLookupResult::NotFound => !require_found,
             NsLookupResult::Found(entries) => {
                 (!entries.is_empty() || !require_found)
-                    && entries.iter().all(|e| ast.first(ast.strip_shadow(e.decl)) == entity)
+                    && entries.iter().all(|e| {
+                        ast.decls.get(e.decl).kind() != DeclKind::UsingShadow
+                            && ast.first(ast.strip_shadow(e.decl)) == entity
+                    })
             }
         })
     }

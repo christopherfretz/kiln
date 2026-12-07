@@ -1943,3 +1943,167 @@ int main() { return c_fn(0); }
         clang(&sources, compat, ambig_prog, Some("ambiguous"));
     }
 }
+
+/// WP-4731 + WP-4710: splitting one physical opening of `legacy` into a `Moved`
+/// (`acme`) segment and a `Retained` (`legacy`) segment across redeclarations of
+/// a C-language-linkage function that carry default arguments (`[dcl.fct.default]/4`)
+/// MUST refuse both the retained declaration, the file-scope definition, and
+/// call sites with `QualifierUnstable`.
+#[test]
+fn split_segments_refuses_splitting_c_linkage_default_arg_entity() {
+    const SPLIT_DEFAULTS: &str = "\
+namespace legacy {
+extern \"C\" int c_fn(int a, int b = 3);
+extern \"C\" int c_fn(int a = 2, int b);
+}
+extern \"C\" int c_fn(int a, int b) { return a + b; }
+int main() { return legacy::c_fn() == 5 ? 0 : 1; }
+";
+    let sources = Sources::new("", SPLIT_DEFAULTS);
+    for compat in ["19", "22"] {
+        clang(&sources, compat, SPLIT_DEFAULTS, None);
+        let broken = "\
+namespace acme {
+extern \"C\" int c_fn(int a, int b = 3);
+}
+namespace legacy {
+extern \"C\" int c_fn(int a = 2, int b);
+}
+extern \"C\" int c_fn(int a, int b) { return a + b; }
+int main() { return legacy::c_fn() == 5 ? 0 : 1; }
+";
+        clang(&sources, compat, broken, Some("missing default argument"));
+
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme = ast.symbols().intern("acme");
+            let root = opening(fe, "main.cpp", "legacy");
+            let legacy_ns = NsRef::Real(ast.primary_context(root));
+            let cut = find_loc(
+                fe,
+                fe.main_file.unwrap(),
+                SPLIT_DEFAULTS,
+                "extern \"C\" int c_fn(int a = 2, int b);",
+            );
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let retained_id = redecl_at_first(
+                fe,
+                SPLIT_DEFAULTS,
+                "extern \"C\" int c_fn(int a = 2, int b);",
+                "extern \"C\" int ".len(),
+            );
+            let def_id = redecl_at_first(
+                fe,
+                SPLIT_DEFAULTS,
+                "int c_fn(int a, int b) { return a + b; }",
+                "int ".len(),
+            );
+            let call_id = expr_at(fe, SPLIT_DEFAULTS, "legacy::c_fn()", "legacy::".len());
+
+            for id in [retained_id, def_id] {
+                for target in [NsRef::New(0), legacy_ns] {
+                    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                        assert_eq!(
+                            respell_namespace_declarator_admissible(&session, id, 0, target, form),
+                            Err(R::QualifierUnstable),
+                            "F4(d) split-defaults c{compat} {target:?} {form:?}"
+                        );
+                    }
+                }
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, false),
+                    Err(R::QualifierUnstable),
+                    "F4(d) split-defaults c{compat} keep-as-written"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, call_id, 0, tu, false),
+                Err(R::QualifierUnstable),
+                "F4(d) split-defaults c{compat} call site must refuse"
+            );
+        });
+    }
+}
+
+/// WP-4731 + WP-4710: a using-declaration naming a C-language-linkage function
+/// in a split holder/target scope refuses the C-linkage certificate
+/// (`QualifierUnstable`) even when no declaration carries a default argument.
+#[test]
+fn split_segments_refuses_using_decl_naming_c_linkage_entity() {
+    const SRC: &str = "\
+extern \"C\" int c_fn(int x);
+namespace legacy {
+using ::c_fn;
+extern \"C\" int c_fn(int x);
+extern \"C\" int c_fn(int x);
+}
+extern \"C\" int c_fn(int x) { return x; }
+int main() { return legacy::c_fn(1) == 1 ? 0 : 1; }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme = ast.symbols().intern("acme");
+            let root = opening(fe, "main.cpp", "legacy");
+            let legacy_ns = NsRef::Real(ast.primary_context(root));
+            let cut = find_loc(fe, fe.main_file.unwrap(), SRC, "extern \"C\" int c_fn(int x);\n}");
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let retained_offset =
+                SRC.rfind("extern \"C\" int c_fn(int x);").unwrap() + "extern \"C\" int ".len();
+            let retained_loc =
+                fe.sm.loc(fe.main_file.unwrap(), u32::try_from(retained_offset).unwrap());
+            let retained_id = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Redecl && r.range.lo == retained_loc).then_some(id)
+                })
+                .unwrap();
+            let def_id = redecl_at_first(fe, SRC, "int c_fn(int x) { return x; }", "int ".len());
+            for id in [retained_id, def_id] {
+                for target in [NsRef::New(0), legacy_ns] {
+                    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                        assert_eq!(
+                            respell_namespace_declarator_admissible(&session, id, 0, target, form),
+                            Err(R::QualifierUnstable),
+                            "split using-decl no-defaults c{compat} {target:?} {form:?}"
+                        );
+                    }
+                }
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, false),
+                    Err(R::QualifierUnstable),
+                    "split using-decl no-defaults c{compat} keep-as-written"
+                );
+            }
+        });
+    }
+}

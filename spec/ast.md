@@ -2805,24 +2805,32 @@ The certificate is granted only when ALL of the following hold:
   own `extern "C"` context (for example, a plain redeclaration in the same
   namespace that only inherited C linkage from an earlier declaration) refuses
   (`DeclaratorId` / `UnsupportedForm` / `FriendMemberDeclarator`).
-- **Counterfactual conflict, default-argument scope-merge, and ambiguity check**
+- **No default arguments on the entity and no using-declaration naming it in
+  checked scopes** (`Ast::c_language_linkage_entity_has_default_arg`,
+  `[dcl.fct.default]/4`, `[over.match.best.general]/4`): C-language-linkage
+  functions fail closed — neither certifying `"unchanged: C language linkage"`
+  nor using the C-linkage partial-move (`partial_move`) or split-redeclaration
+  (`SplitRedeclaration`) relaxations — whenever **any** redeclaration of the
+  function in the translation unit carries a default argument, and the
+  C-linkage certificate likewise refuses across all three paths (counterfactual,
+  split sessions, and `in_place`) whenever a using-declaration (`UsingShadow`)
+  naming the entity sits in any edited holder, target, or lexical scope (or its
+  inline/transparent lookup set), refusing with `QualifierUnstable`.
+- **Counterfactual conflict and ambiguity check**
   (`NamespaceLookupAt::c_language_linkage_conflict_free`): in the edited view
   across the entire translation unit (not only declarations before the site),
-  `target` encloses at least one edited holder of the entity, merging
-  redeclarations of a C-linkage function from distinct original scopes into the
-  same edited namespace (or via an edit into the same transparent
-  inline/unnamed namespace lookup family, or duplicating a declaration into one
-  scope) does not involve any redeclaration with default arguments in the
-  merged original scopes (`[dcl.fct.default]/4`, also refused in counterfactual
-  lookup by `partial_move`), and qualified and unqualified ordinary lookup in
-  every edited holder namespace (including enclosing scopes of unnamed/inline
-  namespaces), in `target`, and from the declaration's edited lexical scope
-  (both at the site and end-of-TU) finds no other same-name entity (such as a
-  same-name C++-linkage function, overload, template, or variable in the
-  destination namespace or brought in by a using-directive) and no ambiguity,
-  and global scope holds no conflicting variable of the same name
-  (`[dcl.link]/7`). Any conflict, default-argument scope merge, or ambiguity
-  refuses with `QualifierUnstable`.
+  no redeclaration of the entity carries a default argument, `target` encloses
+  at least one edited holder of the entity, no using-declaration naming the
+  entity sits in any edited holder, target, or lexical scope, and qualified and
+  unqualified ordinary lookup in every edited holder namespace (including
+  enclosing scopes of unnamed/inline namespaces), in `target`, and from the
+  declaration's edited lexical scope (both at the site and end-of-TU) finds no
+  other same-name entity (such as a same-name C++-linkage function, overload,
+  template, or variable in the destination namespace or brought in by a
+  using-directive) and no ambiguity, and global scope holds no conflicting
+  variable of the same name (`[dcl.link]/7`). Any default argument,
+  using-declaration naming the entity, conflict, or ambiguity refuses with
+  `QualifierUnstable`.
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
@@ -3219,8 +3227,10 @@ declaration and written `UsingDirective` resolves in the projected `NsRef`
 original translation-unit position; splitting redeclarations of one entity
 across `Real` and `New` refuses with `SplitRedeclaration`, except when every
 redeclaration in the chain individually carries C language linkage
-(`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731), in which
-case both sides continue to name the same C-linkage entity. A projected namespace
+(`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731) and no
+redeclaration of the entity in the translation unit carries a default argument
+(`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`), in
+which case both sides continue to name the same C-linkage entity. A projected namespace
 exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit

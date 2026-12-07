@@ -31,7 +31,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, ParamData};
+use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use crate::ids::DeclId;
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
@@ -2051,94 +2051,17 @@ impl<'a, 'c> View<'a, 'c> {
         if !editable_members && self.friends().out_of_line.contains(&d) {
             return true;
         }
-        if ast.all_redecls_c_language_linkage(d) {
-            if self.c_linkage_default_arg_scope_merge(d) {
-                return true;
-            }
-        } else if ast.redecls_of(d).any(|r| {
-            r != d
-                && !self.in_remove(r)
-                && !(friends == Friends::Detached && is_friend_decl(ast, r))
-        }) {
+        if (!ast.all_redecls_c_language_linkage(d)
+            || ast.c_language_linkage_entity_has_default_arg(d))
+            && ast.redecls_of(d).any(|r| {
+                r != d
+                    && !self.in_remove(r)
+                    && !(friends == Friends::Detached && is_friend_decl(ast, r))
+            })
+        {
             return true;
         }
         self.keeps_template_move_declaration(d, editable_members, |r| self.in_remove(r))
-    }
-
-    /// True when the counterfactual merges declarations of C-language-linkage
-    /// function `entity` from distinct original scopes into the same edited
-    /// namespace (or into the same transparent inline/unnamed namespace lookup
-    /// family via an edit, or duplicates a declaration into one scope) and any
-    /// redeclaration in the merged original scopes carries default arguments
-    /// (`[dcl.fct.default]/4`).
-    ///
-    /// Declarations of a C-linkage function in different namespace scopes keep
-    /// independent default-argument sets; merging them into one scope can
-    /// produce an ill-formed redefinition of a default argument or silently
-    /// change which default arguments are visible to callers.
-    pub(crate) fn c_linkage_default_arg_scope_merge(&self, entity: DeclId) -> bool {
-        let ast = self.ast;
-        let entity = ast.first(ast.strip_shadow(entity));
-        if ast.decls.get(entity).kind() != DeclKind::Function {
-            return false;
-        }
-        let mut orig_has_default: Vec<DeclId> = Vec::new();
-        let mut placements: Vec<(NsRef, NsRef, DeclId, DeclId, DeclId)> = Vec::new();
-        for r in ast.redecls_of(entity) {
-            let orig_ns = semantic_namespace(ast, r);
-            let orig_owner = orig_non_transparent_owner(ast, orig_ns);
-            if function_has_default_arg(ast, r) && !orig_has_default.contains(&orig_ns) {
-                orig_has_default.push(orig_ns);
-            }
-            for &(dest, d) in self.cf.add {
-                if d == r {
-                    let edited_ns = self.norm(dest);
-                    let edited_owner = self.edited_non_transparent_owner(edited_ns);
-                    placements.push((edited_ns, edited_owner, orig_ns, orig_owner, r));
-                }
-            }
-            if !self.in_remove(r) {
-                let edited_ns = self.norm(NsRef::Real(orig_ns));
-                let edited_owner = self.edited_non_transparent_owner(edited_ns);
-                placements.push((edited_ns, edited_owner, orig_ns, orig_owner, r));
-            }
-        }
-        if orig_has_default.is_empty() {
-            return false;
-        }
-        for (i, &(ns1, owner1, orig1, orig_owner1, d1)) in placements.iter().enumerate() {
-            let moved1 = ns1 != NsRef::Real(orig1) || owner1 != NsRef::Real(orig_owner1);
-            for &(ns2, owner2, orig2, orig_owner2, d2) in &placements[i + 1..] {
-                let same_scope_merge = ns1 == ns2 && (orig1 != orig2 || d1 == d2);
-                let moved2 = ns2 != NsRef::Real(orig2) || owner2 != NsRef::Real(orig_owner2);
-                let transparent_merge = owner1 == owner2 && orig1 != orig2 && (moved1 || moved2);
-                if (same_scope_merge || transparent_merge)
-                    && (orig_has_default.contains(&orig1) || orig_has_default.contains(&orig2))
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
-    fn is_transparent_ns(&self, ns: NsRef) -> bool {
-        let ast = self.ast;
-        match ns {
-            NsRef::Real(d) => ast.is_anonymous_namespace(d) || ast.is_inline_namespace(d),
-            NsRef::New(i) => self.cf.new_ns.get(i as usize).is_some_and(|n| n.inline),
-        }
-    }
-
-    fn edited_non_transparent_owner(&self, mut ns: NsRef) -> NsRef {
-        for _ in 0..CHAIN_BOUND {
-            if !self.is_transparent_ns(ns) {
-                break;
-            }
-            let Some(parent) = self.parent(ns) else { break };
-            ns = parent;
-        }
-        ns
     }
 
     pub(super) fn keeps_template_move_declaration(
@@ -8133,26 +8056,6 @@ pub(crate) fn semantic_namespace(ast: &Ast, d: DeclId) -> DeclId {
         }
     }
     ast.primary_context(c)
-}
-
-fn orig_non_transparent_owner(ast: &Ast, mut ns: DeclId) -> DeclId {
-    for _ in 0..CHAIN_BOUND {
-        if !ast.is_anonymous_namespace(ns) && !ast.is_inline_namespace(ns) {
-            break;
-        }
-        ns = semantic_namespace(ast, ns);
-    }
-    ns
-}
-
-fn function_has_default_arg(ast: &Ast, decl: DeclId) -> bool {
-    ast.decls.function(decl).is_some_and(|f| {
-        ast.lists.iter::<DeclId>(f.params).any(|p| {
-            ast.decls.param(p).is_some_and(|pd| {
-                pd.default_arg.is_some() || pd.flags & ParamData::DEFAULT_ARG_PENDING != 0
-            })
-        })
-    })
 }
 
 /// True when namespace `y` (primary) is in namespace `x`'s inline

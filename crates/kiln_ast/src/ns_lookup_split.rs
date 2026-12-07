@@ -728,7 +728,10 @@ impl OpeningSplit {
                 }
             }
             if let Some(raw) = visible {
-                if other_side && !ast.all_redecls_c_language_linkage(raw) {
+                if other_side
+                    && (!ast.all_redecls_c_language_linkage(raw)
+                        || ast.c_language_linkage_entity_has_default_arg(raw))
+                {
                     view.refuse(NsViewError::SplitRedeclaration(raw));
                 } else if ast.shadow_using(raw).is_some() {
                     // Use its own source point and identity, but a using

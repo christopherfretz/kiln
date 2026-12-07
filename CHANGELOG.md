@@ -23,11 +23,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (spec/ast.md §4.3.1, §4.5). Certifies only when the declaration and every
   redeclaration in its chain individually carry C language linkage (refusing
   inner `extern "C++"` blocks, class members, `static`/internal-linkage/`const`
-  variables, templates/specializations, and mixed-linkage chains), when the
-  counterfactual does not merge distinct original scopes of a C-linkage
-  function with default arguments (`[dcl.fct.default]/4`), and when no
-  conflicting or ambiguous same-name declaration is visible in any
-  destination/holder/lexical/global scope
+  variables, templates/specializations, and mixed-linkage chains), when no
+  redeclaration of the function in the TU carries a default argument
+  (`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`,
+  `[over.match.best.general]/4` — also refusing the C-linkage partial-move and
+  split-redeclaration relaxations), when no using-declaration naming the entity
+  sits in any edited holder or target scope (across counterfactual, split, and
+  `in_place` paths), and when no conflicting or ambiguous same-name declaration
+  is visible in any destination/holder/lexical/global scope
   (`NamespaceLookupAt::c_language_linkage_conflict_free`). Zero PCH/BMI schema
   changes.
 

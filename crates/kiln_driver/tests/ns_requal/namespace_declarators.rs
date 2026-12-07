@@ -1327,3 +1327,349 @@ fn c_language_linkage_allows_no_default_arg_scope_merge() {
         clang_compile_and_check(&scratch, "merge-no-defaults-edited", &edited, compat, None);
     }
 }
+
+/// WP-4731: splitting a C-language-linkage function whose redeclarations
+/// accumulate default arguments in one namespace (`[dcl.fct.default]/4`) MUST
+/// refuse across all paths — counterfactual partial move, `with_retained_openings`,
+/// `respell_namespace_declarator_in_place`, and keep-as-written `respell_admissible`.
+#[test]
+fn c_language_linkage_refuses_split_same_scope_default_args() {
+    let scratch = Scratch::new();
+    let src = "namespace legacy { extern \"C\" int c_fn(int a, int b = 3); }\n\
+               namespace legacy { extern \"C\" int c_fn(int a = 2, int b) { return a + b; } }\n\
+               int main() { return legacy::c_fn() == 5 ? 0 : 1; }\n";
+    let file = scratch.write("split-same-scope-defaults.cpp", src);
+
+    for compat in [19, 22] {
+        clang_compile_and_check(&scratch, "split-same-scope-defaults-orig", src, compat, None);
+        let edited = src.replacen("namespace legacy", "namespace acme", 1);
+        clang_compile_and_check(
+            &scratch,
+            "split-same-scope-defaults-edited",
+            &edited,
+            compat,
+            Some("missing default argument"),
+        );
+
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let acme_sym = ast.symbols().intern("acme");
+            let pp = fe.pp.record().unwrap();
+            let first_opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let def_id = unqualified_redecl(
+                fe,
+                &file,
+                src,
+                "int c_fn(int a = 2, int b) { return a + b; }",
+                "c_fn",
+            );
+            let first_decl = ast.first(ast.written_refs.declared(def_id).unwrap());
+            let call_id =
+                row(fe, src.find("legacy::c_fn()").unwrap() + "legacy::".len(), RefRole::Expr);
+
+            // (a) Counterfactual partial move of the first declaration into new `acme`.
+            let new_ns = [NewNs { parent: tu, name: acme_sym, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), first_decl)],
+                remove: &[(legacy_ns, first_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let cf_session = RequalSession::new(ast, fe.sm, pp, &cf);
+            // (b) `RequalSession::with_retained_openings` renaming only `first_opening` to `acme`.
+            let split_session = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                pp,
+                &[first_opening],
+                acme_sym,
+                &[],
+            )
+            .unwrap();
+            for (label, session) in [("F4(a)", &cf_session), ("F4(b)", &split_session)] {
+                for target in [NsRef::New(0), legacy_ns] {
+                    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                        assert_eq!(
+                            respell_namespace_declarator_admissible(
+                                session, def_id, 0, target, form
+                            ),
+                            Err(RequalReason::QualifierUnstable),
+                            "{label} c{compat} {target:?} {form:?}"
+                        );
+                    }
+                }
+                assert_eq!(
+                    respell_admissible(session, def_id, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} keep-as-written"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&split_session, call_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "F4(b) c{compat} call site must refuse"
+            );
+
+            // (c) `respell_namespace_declarator_in_place` renaming `first_opening` to `acme`.
+            let base = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_in_place(
+                        &base,
+                        def_id,
+                        &[first_opening],
+                        acme_sym,
+                        form,
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "F4(c) in_place c{compat} {form:?}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4731: even a whole-opening, single-scope move of a C-language-linkage
+/// function whose entity carries a default argument refuses consistently under
+/// the coarse fail-closed rule.
+#[test]
+fn c_language_linkage_refuses_whole_opening_default_arg() {
+    let scratch = Scratch::new();
+    let whole_default = "namespace legacy {\n\
+                           extern \"C\" int c_fn(int x = 1);\n\
+                           extern \"C\" int c_fn(int x) { return x; }\n\
+                         }\n\
+                         int main() { return legacy::c_fn() == 1 ? 0 : 1; }\n";
+    let whole_file = scratch.write("whole-opening-default.cpp", whole_default);
+
+    for compat in [19, 22] {
+        parse_at_compat(&whole_file, whole_default, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme_sym = ast.symbols().intern("acme");
+            let pp = fe.pp.record().unwrap();
+            let opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let def_id = unqualified_redecl(
+                fe,
+                &whole_file,
+                whole_default,
+                "int c_fn(int x) { return x; }",
+                "c_fn",
+            );
+            let split_session =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme_sym, &[])
+                    .unwrap();
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(
+                        &split_session,
+                        def_id,
+                        0,
+                        NsRef::New(0),
+                        form
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "whole-opening default c{compat} split {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&split_session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "whole-opening default c{compat} split keep-as-written"
+            );
+            let base = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_in_place(
+                        &base,
+                        def_id,
+                        &[opening],
+                        acme_sym,
+                        form,
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "whole-opening default c{compat} in_place {form:?}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4731: moving a C-language-linkage function declaration with a default
+/// argument into a namespace that holds `using ::c_fn;` (whose target carries
+/// a default argument) MUST refuse across all declarator forms, keep-as-written
+/// `respell_admissible`, and call-site `respell_admissible` (`partial_move`).
+#[test]
+fn c_language_linkage_refuses_using_decl_with_default_args() {
+    let scratch = Scratch::new();
+    let src = "extern \"C\" int c_fn(int x = 1);\n\
+               namespace acme { using ::c_fn; }\n\
+               namespace legacy { extern \"C\" int c_fn(int x = 2); }\n\
+               extern \"C\" int c_fn(int x) { return x; }\n\
+               int main() { return acme::c_fn() == 1 ? 0 : 1; }\n";
+    let file = scratch.write("using-decl-defaults.cpp", src);
+    for compat in [19, 22] {
+        // Original TU returns 1 (`rc == 0`). Moving `legacy`'s declaration into
+        // `acme` silently overrides `using ::c_fn`'s default argument from 1 to 2
+        // (checked by asserting the edited program now satisfies `== 2`).
+        clang_compile_and_check(&scratch, "using-decl-defaults-orig", src, compat, None);
+        let edited_silently_changed =
+            src.replacen("namespace legacy", "namespace acme", 1).replace("== 1", "== 2");
+        clang_compile_and_check(
+            &scratch,
+            "using-decl-defaults-edited-changed",
+            &edited_silently_changed,
+            compat,
+            None,
+        );
+
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+            let legacy_decl = legacy_decl_named(fe, "c_fn");
+            let cf = NsCounterfactual {
+                add: &[(acme_ns, legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let def_id =
+                unqualified_redecl(fe, &file, src, "int c_fn(int x) { return x; }", "c_fn");
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, def_id, 0, acme_ns, form),
+                    Err(RequalReason::QualifierUnstable),
+                    "F5 using-decl defaults c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "F5 using-decl defaults c{compat} keep-as-written"
+            );
+            let call_id =
+                row(fe, src.find("acme::c_fn()").unwrap() + "acme::".len(), RefRole::Expr);
+            assert!(
+                respell_admissible(&session, call_id, 0, tu, false).is_err(),
+                "F5 using-decl defaults c{compat} call site must refuse"
+            );
+        });
+    }
+}
+
+/// WP-4731: even with NO default arguments anywhere on the entity, a
+/// using-declaration naming the C-language-linkage entity in any edited holder
+/// or target scope refuses the C-linkage certificate (`QualifierUnstable`)
+/// across counterfactual, `with_retained_openings`, and `in_place` paths.
+#[test]
+fn c_language_linkage_refuses_using_decl_without_default_args() {
+    let scratch = Scratch::new();
+    let cf_src = "extern \"C\" int c_fn(int x);\n\
+                  namespace acme { using ::c_fn; }\n\
+                  namespace legacy { extern \"C\" int c_fn(int x); }\n\
+                  extern \"C\" int c_fn(int x) { return x; }\n\
+                  int main() { return acme::c_fn(1) == 1 ? 0 : 1; }\n";
+    let cf_file = scratch.write("using-decl-no-defaults-cf.cpp", cf_src);
+
+    let split_src = "extern \"C\" int c_fn(int x);\n\
+                     namespace legacy { using ::c_fn; extern \"C\" int c_fn(int x); }\n\
+                     extern \"C\" int c_fn(int x) { return x; }\n\
+                     int main() { return legacy::c_fn(1) == 1 ? 0 : 1; }\n";
+    let split_file = scratch.write("using-decl-no-defaults-split.cpp", split_src);
+
+    for compat in [19, 22] {
+        parse_at_compat(&cf_file, cf_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+            let legacy_decl = legacy_decl_named(fe, "c_fn");
+            let cf = NsCounterfactual {
+                add: &[(acme_ns, legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let def_id =
+                unqualified_redecl(fe, &cf_file, cf_src, "int c_fn(int x) { return x; }", "c_fn");
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, def_id, 0, acme_ns, form),
+                    Err(RequalReason::QualifierUnstable),
+                    "using-decl no-defaults cf c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "using-decl no-defaults cf c{compat} keep-as-written"
+            );
+        });
+
+        parse_at_compat(&split_file, split_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme_sym = ast.symbols().intern("acme");
+            let pp = fe.pp.record().unwrap();
+            let opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let def_id = unqualified_redecl(
+                fe,
+                &split_file,
+                split_src,
+                "int c_fn(int x) { return x; }",
+                "c_fn",
+            );
+            let split_session =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme_sym, &[])
+                    .unwrap();
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(
+                        &split_session,
+                        def_id,
+                        0,
+                        NsRef::New(0),
+                        form,
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "using-decl no-defaults split c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&split_session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "using-decl no-defaults split c{compat} keep-as-written"
+            );
+            let base = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_in_place(
+                        &base,
+                        def_id,
+                        &[opening],
+                        acme_sym,
+                        form,
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "using-decl no-defaults in_place c{compat} {form:?}"
+                );
+            }
+        });
+    }
+}
