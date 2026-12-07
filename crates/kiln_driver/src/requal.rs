@@ -41,6 +41,7 @@ pub use in_place::{
     InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
+use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
@@ -66,6 +67,8 @@ pub struct RequalSession<'a, 'c> {
     qualified_frames: OnceCell<Positions<Frame>>,
     written_template_scopes: OnceCell<Positions<Symbol>>,
     mangled_signature_positions: OnceCell<SignaturePositions>,
+    written_ref_coverage: OnceCell<WrittenRefCoverage>,
+    sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -101,6 +104,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             qualified_frames: OnceCell::new(),
             written_template_scopes: OnceCell::new(),
             mangled_signature_positions: OnceCell::new(),
+            written_ref_coverage: OnceCell::new(),
+            sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -212,6 +217,90 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         tag_hazard(self.edited_lookup()?, at)
     }
 
+    /// Returns the projected semantic namespace (`NsRef::Real` or `NsRef::New`)
+    /// that uniquely owns `decl` as a namespace member in this session's edited
+    /// program. The returned `NsRef` is read directly from this session's
+    /// checked projection, is deterministic for the same inputs, and is scoped
+    /// to this session. Pass it directly to [`requal_admissible`] or
+    /// [`respell_admissible`].
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NotNamespaceMember`] when `decl` is not a
+    /// namespace-lookupable member (for example, a class member, local
+    /// declaration, hidden friend without an ordinary namespace declaration, or
+    /// an entity removed from all namespaces), [`RequalReason::QualifierUnstable`]
+    /// when declarations of the entity project to more than one namespace, or
+    /// [`RequalReason::NoEvidence`] when the declaration or projection lacks
+    /// usable evidence.
+    pub fn projected_owner(&self, decl: DeclId) -> Result<NsRef, RequalReason> {
+        self.edited_lookup()?
+            .projected_owner(decl)
+            .map_err(lookup_refusal)?
+            .ok_or(RequalReason::NotNamespaceMember)
+    }
+
+    /// Returns the projected semantic namespace of the entity denoted by written
+    /// reference `row` in this session's edited program, failing closed when the
+    /// reference is invalid, dependent, unresolved, ambiguous, non-namespace, or
+    /// its candidate set spans more than one projected namespace.
+    ///
+    /// # Errors
+    /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
+    /// projected namespace owner in this session.
+    pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
+        use RequalReason as R;
+        let refs = &self.ast.written_refs;
+        if row.index() >= refs.len() {
+            return Err(R::NoNameToken);
+        }
+        let entry = refs.get(row);
+        if entry.flags & REF_DEPENDENT != 0 || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+            return Err(R::DependentName);
+        }
+        if entry.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+            return Err(R::NoEvidence);
+        }
+        match entry.how {
+            RefLookup::Injected => return Err(R::InjectedClassName),
+            RefLookup::Member => return Err(R::NotNamespaceMember),
+            _ => {}
+        }
+        if refs.route_flags(row) & ROUTES_AMBIGUOUS != 0 {
+            return Err(R::NoEvidence);
+        }
+        let mut owner = match entry.entity {
+            Some(entity) => Some(self.projected_owner(entity)?),
+            None => None,
+        };
+        if refs.route_state(row) == RouteState::Complete {
+            for route in refs.routes(row) {
+                let route_owner = self.projected_owner(route.found)?;
+                if owner.is_some_and(|prev| prev != route_owner) {
+                    return Err(R::QualifierUnstable);
+                }
+                owner = Some(route_owner);
+            }
+        }
+        if entry.role == RefRole::UsingDecl
+            && let Some(using_decl) = refs.declared(row)
+            && matches!(
+                self.ast.decls.get(using_decl).kind(),
+                DeclKind::Using | DeclKind::UsingEnum
+            )
+        {
+            let decl_owner = self.projected_owner(using_decl)?;
+            if owner.is_some_and(|prev| prev != decl_owner) {
+                return Err(R::QualifierUnstable);
+            }
+            owner = Some(decl_owner);
+        }
+        owner.ok_or(match entry.role {
+            RefRole::Elaborated => R::FriendDeclares,
+            RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
+            _ => R::NotNamespaceMember,
+        })
+    }
+
     /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for
     /// declaration `decl` directly from the unit's `Ast`, without re-parsing
     /// source text.
@@ -316,6 +405,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         }
         id
     }
+
+    fn rows_covering(&self, decl: DeclId, full: Span) -> Option<Vec<(Loc, WrittenRefId)>> {
+        let loc_src = LocSource::Sm(self.sm);
+        let index =
+            self.written_ref_coverage.get_or_init(|| WrittenRefCoverage::build(self.ast, loc_src));
+        index.rows_covering(self.ast, loc_src, decl, full)
+    }
 }
 
 /// One using-directive inserted by an in-place namespace split plan.
@@ -374,6 +470,9 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
+    /// A name or construct in the declarator's own signature cannot be proved
+    /// to keep its binding under the counterfactual.
+    SignatureUnstable,
     /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
@@ -440,6 +539,26 @@ pub fn respell_admissible(
     check_spelling(session, row, replaced, target, rooted, true)
 }
 
+/// Checks replacing the first `replaced` named qualifier components of `row`
+/// using the entity's projected semantic namespace from `session` directly,
+/// without requiring the caller to construct or pass an `NsRef`.
+///
+/// Equivalent to resolving [`RequalSession::projected_ref_owner`] and calling
+/// [`respell_admissible`] with the resulting target namespace.
+///
+/// # Errors
+/// Returns the first reason why the projected target cannot be determined or
+/// the proposed spelling cannot be certified.
+pub fn respell_admissible_projected(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    rooted: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
+    let target = session.projected_ref_owner(row)?;
+    respell_admissible(session, row, replaced, target, rooted)
+}
+
 struct WrittenName {
     start: Loc,
     rooted: bool,
@@ -468,10 +587,13 @@ fn check_spelling(
         && (declarator || is_friend_function_template(session.ast, terminal))
     {
         // A qualifier's own lookup does not certify a changed declarator.
-        // Keep checking GCC portability for friend and identity queries.
+        // Keep checking GCC portability and signature stability for friend and identity queries.
         let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
         if declarator && (replaced != 0 || rooted || !path.is_empty())
-            || matches!(complete, Err(RequalReason::GccPortability))
+            || matches!(
+                complete,
+                Err(RequalReason::GccPortability | RequalReason::SignatureUnstable)
+            )
         {
             complete?;
         }
@@ -735,6 +857,7 @@ fn check_namespace_spelling_impl(
             )?;
         }
     }
+    namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
 }
 

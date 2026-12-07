@@ -359,8 +359,35 @@ impl ExprFlags {
 
 /// Expression dependence (spec/ast.md §5.1; [temp.dep.expr],
 /// [temp.dep.constexpr]).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct ExprDeps(u8);
+
+impl kiln_snap::Snap for ExprDeps {
+    const SIZE: Option<usize> = <u8 as kiln_snap::Snap>::SIZE;
+
+    fn put(&self, w: &mut kiln_snap::Writer) {
+        self.0.put(w);
+    }
+
+    fn get(r: &mut kiln_snap::Reader<'_>) -> Result<Self, kiln_snap::SnapError> {
+        Ok(ExprDeps(r.get()?))
+    }
+
+    const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("struct", "ExprDeps")
+        .note("ExprDeps: LOCAL bit 5 for template-local refs")
+        .field::<u8>("0")
+        .finish();
+
+    fn schema(s: &mut kiln_snap::Schema) {
+        let d = kiln_snap::Desc::new("struct")
+            .hash(Self::SCHEMA_HASH)
+            .note("ExprDeps: LOCAL bit 5 for template-local refs")
+            .field::<u8>("0");
+        if s.register::<Self>(d) {
+            u8::schema(s);
+        }
+    }
+}
 
 impl ExprDeps {
     /// No dependence.
@@ -375,6 +402,11 @@ impl ExprDeps {
     pub const UNEXPANDED_PACK: ExprDeps = ExprDeps(8);
     /// Contains an error (recovery expression or error type).
     pub const ERROR: ExprDeps = ExprDeps(16);
+    /// References a non-dependent local variable, parameter, structured
+    /// binding, or contract result binding of a template function/block:
+    /// not instantiation-dependent (`[temp.dep]`), but template instantiation
+    /// must rebuild the expression to remap the local declaration.
+    pub const LOCAL: ExprDeps = ExprDeps(32);
     /// Type-, value- and instantiation-dependent.
     pub const TYPE_VALUE_INST: ExprDeps = ExprDeps(7);
     /// Value- and instantiation-dependent.
@@ -1179,6 +1211,10 @@ impl ExprNode {
     /// True if value-dependent.
     pub const fn is_value_dependent(&self) -> bool {
         self.deps.contains(ExprDeps::VALUE)
+    }
+    /// True if instantiation-dependent.
+    pub const fn is_instantiation_dependent(&self) -> bool {
+        self.deps.contains(ExprDeps::INSTANTIATION)
     }
 }
 

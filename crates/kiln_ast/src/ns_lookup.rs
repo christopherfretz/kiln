@@ -37,6 +37,10 @@ use crate::lookup::LookupFlags;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
 use crate::types::Nns;
+use crate::written_ref_coverage::{
+    LocSource, WrittenRefCoverage, expansion_bounds, in_strict_decl_default_arg,
+    in_strict_default_arg, in_strict_enclosing_body, tripwire_canon,
+};
 use crate::written_refs::{
     ElaboratedOutcome, ElaboratedUse, QualLink, RefRole, RefUdirPath, WrittenRefId,
 };
@@ -57,6 +61,52 @@ pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
 const CHAIN_BOUND: usize = 4096;
+
+/// True when expansion location `at` is proved inside `skip_span` (`[lo, hi)`
+/// in TU order with `lo < hi`).
+fn in_skip_span(loc_src: LocSource<'_>, skip_span: Option<Span>, at: Loc) -> bool {
+    let Some(span) = skip_span else { return false };
+    if !span.is_valid() || !loc_src.is_known_file_loc(at) {
+        return false;
+    }
+    let slo = loc_src.expansion_loc(span.lo);
+    let shi = loc_src.expansion_loc(span.hi);
+    if !loc_src.is_known_file_loc(slo)
+        || !loc_src.is_known_file_loc(shi)
+        || !loc_src.cmp_in_tu(slo, shi).is_lt()
+    {
+        return false;
+    }
+    let after_lo = if span.lo.is_file() {
+        !loc_src.cmp_in_tu(at, slo).is_lt()
+    } else {
+        loc_src.cmp_in_tu(slo, at).is_lt()
+    };
+    after_lo && loc_src.cmp_in_tu(at, shi).is_lt()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: drops a single `WrittenRefId` from `View::stable_uncached`'s
+    /// `rows_covering` collection to pin the coverage tripwire.
+    static TEST_DROP_STABLE_ROW: Cell<Option<WrittenRefId>> = const { Cell::new(None) };
+}
+
+/// True when `q` is a written function-type typedef (`using Fn = void(S); Fn f;`).
+fn is_written_typedef(ast: &Ast, mut q: crate::ids::QualType) -> bool {
+    for _ in 0..STABLE_DEPTH {
+        match ast.types.view(q.ty()) {
+            crate::types::TypeView::Typedef { .. } => return true,
+            crate::types::TypeView::Paren(inner)
+            | crate::types::TypeView::Attributed { modified: inner, .. }
+            | crate::types::TypeView::ExtQual { base: inner, .. }
+            | crate::types::TypeView::Using { underlying: inner, .. }
+            | crate::types::TypeView::Elaborated { named: inner, .. } => q = inner,
+            _ => return false,
+        }
+    }
+    false
+}
 
 /// What [`View::carried_names`] collects a declaration's names for.
 #[derive(Clone, Copy)]
@@ -227,6 +277,9 @@ pub(crate) mod rule {
     pub const TYPEDEF: &str = "-A:typedef";
     /// Rule T fails.
     pub const T: &str = "-C:T";
+    /// Coverage tripwire: a name-bearing leaf walked in the signature was not
+    /// discharged by any checked written-reference row.
+    pub const COVERAGE: &str = "-A:coverage";
 }
 
 /// The accept arms of [`view_tally`] that decide a stable answer.
@@ -274,6 +327,7 @@ pub const STABLE_RULES: &[&str] = &[
     rule::KIND,
     rule::TYPEDEF,
     rule::T,
+    rule::COVERAGE,
 ];
 
 /// What [`View::written_scan`] found in a signature's written types
@@ -285,6 +339,9 @@ struct Scan {
     /// The classes and enumerations (first declarations) an unqualified
     /// elaborated-type-specifier names (E1).
     elab: Vec<DeclId>,
+    /// Canonical entities (`tripwire_canon`) of every name-bearing leaf
+    /// encountered by the written-type walk, checked by the coverage tripwire.
+    leaves: Vec<DeclId>,
 }
 
 /// How deep [`View::friend_index`] follows nested classes; an added
@@ -1059,7 +1116,7 @@ pub(crate) struct StableOpts {
     pub(crate) must_find: bool,
     /// Written-reference range `[lo, hi)` to skip (a replaced declarator-id
     /// qualifier under `as_if`).
-    pub(crate) skip_span: Option<(u32, u32)>,
+    pub(crate) skip_span: Option<Span>,
     /// Treat the declaration as re-parsed even if kept before `edit_front`
     /// (used for `as_if` rewriting the declarator-id qualifier, which
     /// changes declarator-scope lookup even in the frozen prefix).
@@ -1159,8 +1216,8 @@ pub(crate) struct View<'a, 'c> {
     /// member of, by `(namespace, first declaration named)`, in
     /// declaration order ([`View::kept_shadow`]).
     shadow_index: OnceCell<HashMap<(DeclId, DeclId), Vec<DeclId>>>,
-    /// [`View::check_regrouping`]'s answers by `(namespace, name)`.
-    regroup_memo: RefCell<HashMap<(DeclId, DeclName), Option<DeclId>>>,
+    /// [`View::check_regrouping`]'s answers by `(namespace, name, limit)`.
+    regroup_memo: RegroupMemo,
     /// The first directive of `x` nominating each namespace, by `(x,
     /// limit)` ([`View::directive_for`]).
     dir_index: DirIndex,
@@ -1208,6 +1265,9 @@ pub(crate) struct View<'a, 'c> {
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
+    /// Fallback expansion-mapped written-reference coverage index when
+    /// `NsLayout::coverage` is unavailable or stale.
+    coverage: RefCell<Option<WrittenRefCoverage>>,
     /// Closed base hierarchies built under rule K′, by `(class_def, friends)`
     /// (WP-4001 stage 1b).
     base_hierarchies: BaseHierarchyMemo,
@@ -1462,6 +1522,8 @@ type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'stat
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
 type DirIndex = RefCell<HashMap<(NsRef, Option<LookupLimit>), HashMap<NsRef, Option<DeclId>>>>;
+/// [`View::regroup_memo`]'s type.
+type RegroupMemo = RefCell<HashMap<(DeclId, DeclName, Option<LookupLimit>), Option<NsViewError>>>;
 /// [`View::base_hierarchies`]'s type.
 type BaseHierarchyMemo =
     RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
@@ -1529,9 +1591,6 @@ pub(crate) struct RefIndex {
     /// `(range.lo, entry)`, ascending ([`View::stable`]: what they find
     /// reads differently when the view adds or removes their name).
     named: Vec<(u32, WrittenRefId)>,
-    /// Every entry, `(range.lo, entry)`, ascending ([`View::stable`]
-    /// matches each one's role and lookup kind).
-    all: Vec<(u32, WrittenRefId)>,
     /// The `RefRole::Base` entries, by their enclosing class definition
     /// `DeclId`, in table order (rule K′).
     bases: HashMap<DeclId, Vec<WrittenRefId>>,
@@ -1562,7 +1621,6 @@ impl RefIndex {
                     x.named.push((r.range.lo.to_raw(), id));
                 }
             }
-            x.all.push((r.range.lo.to_raw(), id));
             match r.role {
                 RefRole::UsingDirective => {
                     x.udir.entry((r.range.lo.to_raw(), r.range.hi.to_raw())).or_insert(id);
@@ -1582,7 +1640,6 @@ impl RefIndex {
         }
         x.unqual.sort_unstable();
         x.named.sort_unstable();
-        x.all.sort_unstable();
         x
     }
 }
@@ -1613,14 +1670,19 @@ impl<'a, 'c> View<'a, 'c> {
         Self::new_with_positions(ast, cf, None)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one initialization per view cache plus validation")]
-    fn new_with_positions(
+    #[cfg(test)]
+    fn new_for_test(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Self {
+        Self::init(ast, cf, None).expect("valid test counterfactual")
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one initialization per view cache")]
+    fn init(
         ast: &'a Ast,
         cf: &'c NsCounterfactual<'c>,
         exact: Option<Box<ExactPositions<'a>>>,
     ) -> Result<Self, NsViewError> {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty() || !cf.rename_ns.is_empty();
-        let v = View {
+        Ok(View {
             ast,
             cf,
             exact,
@@ -1670,12 +1732,22 @@ impl<'a, 'c> View<'a, 'c> {
             visible: RefCell::default(),
             visible_busy: RefCell::default(),
             ref_index: RefCell::default(),
+            coverage: RefCell::default(),
             base_hierarchies: RefCell::default(),
             base_name_found: RefCell::default(),
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
-        };
+        })
+    }
+
+    fn new_with_positions(
+        ast: &'a Ast,
+        cf: &'c NsCounterfactual<'c>,
+        exact: Option<Box<ExactPositions<'a>>>,
+    ) -> Result<Self, NsViewError> {
+        let v = Self::init(ast, cf, exact)?;
+        let layout = v.layout;
         if cf.is_empty() {
             return Ok(v);
         }
@@ -1943,8 +2015,11 @@ impl<'a, 'c> View<'a, 'c> {
         self.add_namespaces_of(a).iter().any(|&t| match (t, &w) {
             (NsRef::Real(td), Written::Known { global, comps, .. }) => {
                 let first_t = ast.first(td);
-                !self.rehomed_around(first_t).is_empty()
-                    || !self.written_same_from(comps, *global, first_t)
+                let same = match self.exact.as_ref().and_then(|exact| exact.placement(a)) {
+                    Some(paste) => self.written_same_at(comps, *global, first_t, paste),
+                    None => self.written_same_from(comps, *global, first_t),
+                };
+                !self.rehomed_around(first_t).is_empty() || !same
             }
             _ => true,
         })
@@ -2181,7 +2256,14 @@ impl<'a, 'c> View<'a, 'c> {
     /// with [`Friends::Detached`], friend declarations left behind do not
     /// count (WP-4001).
     pub(crate) fn partial_move(&self, d: DeclId, friends: Friends) -> bool {
-        self.partial_move_with_owner(d, friends, None)
+        self.partial_move_with_owner(d, friends, None, false)
+    }
+
+    /// Like [`Self::partial_move`], but ignores block-scope `extern`
+    /// redeclarations (`Ast::is_block_scope_extern`) after the caller has
+    /// already verified their enclosing declarations moved to the same target.
+    pub(crate) fn partial_move_excluding_block_externs(&self, d: DeclId, friends: Friends) -> bool {
+        self.partial_move_with_owner(d, friends, None, true)
     }
 
     fn partial_move_with_owner(
@@ -2189,6 +2271,7 @@ impl<'a, 'c> View<'a, 'c> {
         d: DeclId,
         friends: Friends,
         member_owner: Option<DeclId>,
+        skip_block_externs: bool,
     ) -> bool {
         let ast = self.ast;
         let editable_members = member_owner == Some(ast.first(d));
@@ -2198,9 +2281,10 @@ impl<'a, 'c> View<'a, 'c> {
         if (!ast.all_redecls_c_language_linkage(d)
             || ast.c_language_linkage_entity_has_default_arg(d))
             && ast.redecls_of(d).any(|r| {
-                r != d
-                    && !self.in_remove(r)
-                    && !(friends == Friends::Detached && is_friend_decl(ast, r))
+                !(r == d
+                    || self.in_remove(r)
+                    || (skip_block_externs && ast.is_block_scope_extern(r))
+                    || (friends == Friends::Detached && is_friend_decl(ast, r)))
             })
         {
             return true;
@@ -3477,24 +3561,11 @@ impl<'a, 'c> View<'a, 'c> {
         (ended && !failed).then_some(seen)
     }
 
-    /// True when location `pos`, in declaration `enc`, lies in `enc`'s
-    /// default argument (`enc` a parameter with one), which plays no part
-    /// in the parameter-type-list ([dcl.fct]/5).
-    fn in_default_arg(&self, enc: DeclId, pos: u32) -> bool {
-        let ast = self.ast;
-        if ast.decls.get(enc).kind() != DeclKind::ParmVar {
-            return false;
-        }
-        let Some(arg) = ast.decls.param(enc).and_then(|p| p.default_arg) else { return false };
-        let Some(ext) = ast.decl_extent(enc) else { return false };
-        if !ext.name.is_valid() || !ext.own.is_valid() {
-            return false;
-        }
-        let begin = ast.begin_loc(arg).to_raw();
-        ext.name.hi.to_raw() <= begin
-            && begin <= pos
-            && ext.own.lo.to_raw() <= pos
-            && pos <= ext.own.hi.to_raw()
+    /// True when expansion location `pos`, in declaration `enc`, is proved
+    /// strictly inside `enc`'s default argument (`enc` a parameter with one),
+    /// which plays no part in the parameter-type-list ([dcl.fct]/5).
+    fn in_default_arg(&self, loc_src: LocSource<'_>, enc: DeclId, pos: Loc) -> bool {
+        in_strict_default_arg(self.ast, loc_src, enc, pos)
     }
 
     /// True when namespace `n` is `t` or encloses it in the view.
@@ -3510,35 +3581,42 @@ impl<'a, 'c> View<'a, 'c> {
         false
     }
 
-    /// True when location `lo`, inside declaration `enc`, lies in the
-    /// body of a function that is `enc` or encloses it.
-    fn in_function_body(&self, enc: DeclId, lo: u32) -> bool {
-        let ast = self.ast;
-        let mut cur = Some(enc);
-        for _ in 0..CHAIN_BOUND {
-            let Some(c) = cur else { return false };
-            let k = ast.decls.get(c).kind();
-            if matches!(k, DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return false;
-            }
-            if matches!(
-                k,
-                DeclKind::Function
-                    | DeclKind::CXXMethod
-                    | DeclKind::CXXConstructor
-                    | DeclKind::CXXDestructor
-                    | DeclKind::CXXConversion
-                    | DeclKind::CXXDeductionGuide
-            ) && let Some(e) = ast.decl_extent(c)
-                && e.body.is_valid()
-                && e.body.lo.to_raw() <= lo
-                && lo <= e.body.hi.to_raw()
-            {
-                return true;
-            }
-            cur = ast.decls.get(c).ctx();
+    /// True when expansion location `at`, inside declaration `enc`, is proved
+    /// strictly inside the body of a function that is `enc` or encloses it.
+    fn in_function_body(&self, loc_src: LocSource<'_>, enc: DeclId, at: Loc) -> bool {
+        in_strict_enclosing_body(self.ast, loc_src, enc, at)
+    }
+
+    /// Source of expansion mapping and TU-order comparison for this view:
+    /// prefers the live `SourceManager` when exact positions are attached,
+    /// falling back to `NsLayout`'s `TuLocOrder` snapshot.
+    fn loc_source(&self) -> Option<LocSource<'_>> {
+        if let Some(exact) = self.exact.as_ref() {
+            return Some(LocSource::Sm(exact.sm));
         }
-        false
+        self.layout_evidence().map(|table| LocSource::Order(&table.loc_order))
+    }
+
+    /// Runs `f` against a current [`WrittenRefCoverage`] index for this view.
+    fn with_coverage<T>(
+        &self,
+        loc_src: LocSource<'_>,
+        f: impl FnOnce(&WrittenRefCoverage) -> T,
+    ) -> T {
+        let refs_len = self.ast.written_refs.len();
+        if let Some(table) = self.layout_evidence() {
+            let shared =
+                table.coverage.get_or_init(|| WrittenRefCoverage::build(self.ast, loc_src));
+            if shared.len() == refs_len {
+                return f(shared);
+            }
+        }
+        let mut own = self.coverage.borrow_mut();
+        let stale = own.as_ref().is_none_or(|c| c.len() != refs_len);
+        if stale {
+            *own = Some(WrittenRefCoverage::build(self.ast, loc_src));
+        }
+        f(own.as_ref().expect("populated above"))
     }
 
     /// The names the view adds or removes anywhere ([`View::stable`]):
@@ -3636,6 +3714,12 @@ impl<'a, 'c> View<'a, 'c> {
         })
     }
 
+    /// True when kept declaration `d` precedes the view's edit front (by
+    /// declaration order, or by exact cut/paste positions when available).
+    pub(super) fn before_edit_front(&self, d: DeclId) -> bool {
+        d.index() < self.edit_front() || self.before_exact_front(d)
+    }
+
     /// The declaration `x` is written in that is a namespace member: `x`,
     /// or the outermost class (or function) around it.
     pub(crate) fn anchor(&self, x: DeclId) -> DeclId {
@@ -3718,7 +3802,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// No written-reference table or extent, a nesting deeper than
     /// [`STABLE_DEPTH`], or a question met while answering it: not stable.
     /// Cached per query; each answer is counted in [`view_tally`].
-    fn stable(&self, d: DeclId, place: NsRef) -> bool {
+    pub(super) fn stable(&self, d: DeclId, place: NsRef) -> bool {
         self.stable_result(d, place, StableOpts::LOOKUP).is_ok()
     }
 
@@ -4293,6 +4377,12 @@ impl<'a, 'c> View<'a, 'c> {
                 written.push(ast.decls.typedef(d)?.underlying);
             }
             DeclKind::Function => {
+                if let Some(fn_ty) = ast.decls.get(d).ty()
+                    && is_written_typedef(ast, fn_ty)
+                {
+                    written.push(fn_ty);
+                    return Some(written);
+                }
                 let f = ast.decls.function(d)?;
                 for p in ast.lists.iter::<DeclId>(f.params) {
                     step(1);
@@ -4338,7 +4428,7 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         step(1);
         let moved = self.is_moved(d);
-        if !moved && !opts.force_recheck && d.index() < self.edit_front() {
+        if !moved && !opts.force_recheck && self.before_edit_front(d) {
             tally(arm::R0);
             return Ok(());
         }
@@ -4376,33 +4466,70 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         let (classes, any_bases) = self.enclosing_classes_k(d)?;
-        let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
-        let refs = &ast.written_refs;
-        let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
-            let first = index.all.partition_point(|&(at, _)| at < lo);
-            index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
-        });
+        let loc_src = self.loc_source().ok_or(rule::NO_TABLE)?;
+        let (exp_lo, exp_hi) = expansion_bounds(loc_src, full).ok_or(rule::NO_TABLE)?;
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut rows = self
+            .with_coverage(loc_src, |cov| cov.rows_covering(ast, loc_src, d, full))
+            .ok_or(rule::NO_TABLE)?;
+        #[cfg(test)]
+        if let Some(drop_id) = TEST_DROP_STABLE_ROW.with(Cell::get) {
+            rows.retain(|&(_, id)| id != drop_id);
+        }
         let me = ast.first(d);
         if any_bases {
-            let checked_names = self.collect_checked_names(d, me, &rows, &scan, opts.skip_span)?;
+            let checked_names =
+                self.collect_checked_names(loc_src, d, me, &rows, &scan, opts.skip_span)?;
             self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
         }
-        self.declares_no_tag(d, moved, lo, hi, &classes, opts)?;
+        let allowed_tags =
+            self.declares_no_tag(loc_src, d, moved, exp_lo, exp_hi, &classes, opts)?;
         let delta = self.delta_names();
         self.macro_elaborated_signature(d, place, moved, delta)?;
-        for (pos, id) in rows {
+        self.check_stable_rows(
+            loc_src,
+            d,
+            me,
+            moved,
+            place,
+            opts,
+            &rows,
+            &scan,
+            delta,
+            &allowed_tags,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_stable_rows(
+        &self,
+        loc_src: LocSource<'_>,
+        d: DeclId,
+        me: DeclId,
+        moved: bool,
+        place: NsRef,
+        opts: StableOpts,
+        rows: &[(Loc, WrittenRefId)],
+        scan: &Scan,
+        delta: Option<&HashSet<DeclName>>,
+        allowed_tags: &[DeclId],
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let refs = &ast.written_refs;
+        let mut checked_entities: HashSet<DeclId> =
+            allowed_tags.iter().map(|&tag| tripwire_canon(ast, tag)).collect();
+        for &(pos, id) in rows {
             step(1);
-            if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+            if in_skip_span(loc_src, opts.skip_span, pos) {
                 continue;
             }
             if id.index() >= refs.len() {
                 return Err(rule::NO_TABLE);
             }
             let wref = refs.get(id);
-            if wref
-                .enclosing
-                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
-            {
+            if wref.enclosing.is_some_and(|enc| {
+                self.in_function_body(loc_src, enc, pos) || self.in_default_arg(loc_src, enc, pos)
+            }) {
                 continue;
             }
             let Some(entity) = wref.entity else {
@@ -4428,12 +4555,19 @@ impl<'a, 'c> View<'a, 'c> {
                 moved,
                 place,
                 wref,
+                pos,
                 entity,
                 delta,
                 &scan.elab,
                 opts.friends,
                 opts.must_find,
             )?;
+            checked_entities.insert(tripwire_canon(ast, entity));
+        }
+        for &leaf in &scan.leaves {
+            if !checked_entities.contains(&leaf) {
+                return Err(rule::COVERAGE);
+            }
         }
         Ok(())
     }
@@ -4445,11 +4579,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// classes' bases.
     fn collect_checked_names(
         &self,
+        loc_src: LocSource<'_>,
         d: DeclId,
         me: DeclId,
-        rows: &[(u32, WrittenRefId)],
+        rows: &[(Loc, WrittenRefId)],
         scan: &Scan,
-        skip_span: Option<(u32, u32)>,
+        skip_span: Option<Span>,
     ) -> Result<Vec<DeclName>, &'static str> {
         let ast = self.ast;
         let refs = &ast.written_refs;
@@ -4460,17 +4595,16 @@ impl<'a, 'c> View<'a, 'c> {
             }
         };
         for &(pos, id) in rows {
-            if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+            if in_skip_span(loc_src, skip_span, pos) {
                 continue;
             }
             if id.index() >= refs.len() {
                 return Err(rule::NO_TABLE);
             }
             let wref = refs.get(id);
-            if wref
-                .enclosing
-                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
-            {
+            if wref.enclosing.is_some_and(|enc| {
+                self.in_function_body(loc_src, enc, pos) || self.in_default_arg(loc_src, enc, pos)
+            }) {
                 continue;
             }
             let Some(entity) = wref.entity else { continue };
@@ -4489,10 +4623,10 @@ impl<'a, 'c> View<'a, 'c> {
         let elab_uses = self.layout_evidence().and_then(|table| self.elaborated_in(d, table));
         if let Some((_, uses)) = elab_uses {
             for &use_ in uses {
-                let pos = use_.site.to_raw();
-                if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
-                    || self.in_function_body(d, pos)
-                    || self.in_decl_default_arg(d, pos)
+                let pos = loc_src.expansion_loc(use_.site);
+                if in_skip_span(loc_src, skip_span, pos)
+                    || self.in_function_body(loc_src, d, pos)
+                    || self.in_decl_default_arg(loc_src, d, pos)
                 {
                     continue;
                 }
@@ -4513,13 +4647,10 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(checked_names)
     }
 
-    /// True when file position `pos` lies inside a default argument of
+    /// True when expansion location `pos` is proved inside a default argument of
     /// function declaration `d`.
-    fn in_decl_default_arg(&self, d: DeclId, pos: u32) -> bool {
-        let ast = self.ast;
-        ast.decls.function(d).is_some_and(|f| {
-            ast.lists.iter::<DeclId>(f.params).any(|p| self.in_default_arg(p, pos))
-        })
+    fn in_decl_default_arg(&self, loc_src: LocSource<'_>, d: DeclId, pos: Loc) -> bool {
+        in_strict_decl_default_arg(self.ast, loc_src, d, pos)
     }
 
     /// Expanded tokens can live outside the written-reference interval
@@ -4562,15 +4693,17 @@ impl<'a, 'c> View<'a, 'c> {
     /// class-specifier inside the declaration (`typedef struct S {} X;`)
     /// always declares. A class of its namespace with no extent may be
     /// one.
+    #[allow(clippy::too_many_arguments)]
     fn declares_no_tag(
         &self,
+        loc_src: LocSource<'_>,
         d: DeclId,
         moved: bool,
-        lo: u32,
-        hi: u32,
+        exp_lo: Loc,
+        exp_hi: Loc,
         classes: &[DeclId],
         opts: StableOpts,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<DeclId>, &'static str> {
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         if self.extentless_tags().iter().any(|&(h, _)| h == home) {
@@ -4584,16 +4717,17 @@ impl<'a, 'c> View<'a, 'c> {
                 let ElaboratedOutcome::Declared(decl_tag) = use_.outcome else {
                     continue;
                 };
-                let pos = use_.site.to_raw();
-                if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
-                    || self.in_function_body(d, pos)
-                    || self.in_decl_default_arg(d, pos)
+                let pos = loc_src.expansion_loc(use_.site);
+                if in_skip_span(loc_src, opts.skip_span, pos)
+                    || self.in_function_body(loc_src, d, pos)
+                    || self.in_decl_default_arg(loc_src, d, pos)
                 {
                     continue;
                 }
                 if opts.friends == Friends::Detached
-                    && self
-                        .allow_friend_declared_tag(d, moved, lo, hi, classes, table, use_, decl_tag)
+                    && self.allow_friend_declared_tag(
+                        loc_src, d, moved, exp_lo, exp_hi, classes, table, use_, decl_tag,
+                    )
                 {
                     allowed_tags.push(decl_tag);
                     continue;
@@ -4608,8 +4742,10 @@ impl<'a, 'c> View<'a, 'c> {
         for _ in 0..CHAIN_BOUND {
             let Some(c) = cur else { break };
             let spans = self.ctx_spans(c);
-            let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
-            for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
+            let first = spans.rows.partition_point(|&(l, _, _)| Loc::from_raw(l) < exp_lo);
+            for &(_, _, m) in
+                spans.rows[first..].iter().take_while(|&&(l, _, _)| Loc::from_raw(l) <= exp_hi)
+            {
                 step(1);
                 if m != d
                     && self.is_tag(m)
@@ -4624,7 +4760,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             cur = ast.decls.lexical_ctx(c);
         }
-        Ok(())
+        Ok(allowed_tags)
     }
 
     /// Whether friend declaration `d` (under `Friends::Detached`) may pass E2
@@ -4645,10 +4781,11 @@ impl<'a, 'c> View<'a, 'c> {
     #[allow(clippy::too_many_arguments)]
     fn allow_friend_declared_tag(
         &self,
+        loc_src: LocSource<'_>,
         d: DeclId,
         moved: bool,
-        lo: u32,
-        hi: u32,
+        exp_lo: Loc,
+        exp_hi: Loc,
         classes: &[DeclId],
         table: &crate::written_refs::NsLayout,
         use_: ElaboratedUse,
@@ -4687,8 +4824,11 @@ impl<'a, 'c> View<'a, 'c> {
             for &idx in indices {
                 step(1);
                 let other = table.uses[idx as usize];
-                let pos = other.site.to_raw();
-                if pos >= lo && pos <= hi {
+                let pos = loc_src.expansion_loc(other.site);
+                if loc_src.is_known_file_loc(pos)
+                    && !loc_src.cmp_in_tu(pos, exp_lo).is_lt()
+                    && !loc_src.cmp_in_tu(pos, exp_hi).is_gt()
+                {
                     continue;
                 }
                 match other.outcome {
@@ -4810,6 +4950,7 @@ impl<'a, 'c> View<'a, 'c> {
         moved: bool,
         place: NsRef,
         wref: &crate::written_refs::WrittenRef,
+        exp_pos: Loc,
         entity: DeclId,
         delta: Option<&HashSet<DeclName>>,
         elab: &[DeclId],
@@ -4861,12 +5002,9 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
         let elaborated_use = self.layout_evidence().and_then(|table| {
-            table
-                .by_name
-                .get(&name)?
-                .iter()
-                .map(|&i| table.uses[i as usize])
-                .find(|row| row.token == wref.range.lo || row.site == wref.range.lo)
+            table.by_name.get(&name)?.iter().map(|&i| table.uses[i as usize]).find(|row| {
+                row.token == wref.range.lo || row.site == wref.range.lo || row.site == exp_pos
+            })
         });
         if self.tag_name_stable(name).is_err() {
             return Err(if moved && !qualified && elaborated {
@@ -5009,7 +5147,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// or an operand reads the arguments' content.
     fn rule_t(&self, e: DeclId, depth: u32) -> Result<(), &'static str> {
         let ast = self.ast;
-        if depth >= STABLE_DEPTH || ast.first(e).index() >= self.edit_front() {
+        if depth >= STABLE_DEPTH || !self.before_edit_front(ast.first(e)) {
             return Err(rule::T);
         }
         for r in ast.redecls_of(e) {
@@ -5017,7 +5155,7 @@ impl<'a, 'c> View<'a, 'c> {
             // Every declaration precedes the front (a moved one does not):
             // a later redeclaration may add a default whose names bind
             // differently in the moved program.
-            if r.index() >= self.edit_front() {
+            if !self.before_edit_front(r) {
                 return Err(rule::T);
             }
             let Some(info) = ast.template_info(r) else { return Err(rule::T) };
@@ -5233,7 +5371,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// written type). Notes in `scan.elab` the classes an unqualified
     /// elaborated-type-specifier names.
     fn written_scan(&self, q: crate::ids::QualType, depth: u32, scan: &mut Scan) -> bool {
-        use crate::types::{ExcSpec, TypeOfOperand, TypeView};
+        use crate::types::{ExcSpec, TypeView};
         let ast = self.ast;
         let types = &ast.types;
         step(1);
@@ -5242,7 +5380,9 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let next = depth + 1;
         match types.view(q.ty()) {
-            TypeView::Builtin(_) | TypeView::TemplateTypeParm(_) | TypeView::Typedef { .. } => {
+            TypeView::Builtin(_) | TypeView::TemplateTypeParm(_) => false,
+            TypeView::Typedef { decl, .. } => {
+                scan.leaves.push(tripwire_canon(ast, decl));
                 false
             }
             // The current instantiation of a class template (or partial
@@ -5254,14 +5394,11 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 true
             }
-            TypeView::BitInt { .. } => {
-                scan.value = true;
-                false
-            }
             TypeView::Record(d) | TypeView::Enum(d) => {
                 if self.in_specialization(d) {
                     scan.value = true;
                 }
+                scan.leaves.push(tripwire_canon(ast, d));
                 false
             }
             TypeView::Pointer(p)
@@ -5269,20 +5406,12 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::RValueRef(p)
             | TypeView::IncompleteArray(p)
             | TypeView::Paren(p)
-            | TypeView::Complex(p)
-            | TypeView::Atomic(p)
             | TypeView::ExtQual { base: p, .. }
             | TypeView::Using { underlying: p, .. }
             | TypeView::Attributed { modified: p, .. }
             | TypeView::Decayed { original: p, .. }
-            | TypeView::SubstTemplateTypeParm { replacement: p, .. }
-            | TypeView::UnaryTransform { base: p, .. }
-            | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => {
+            | TypeView::SubstTemplateTypeParm { replacement: p, .. } => {
                 self.written_scan(p, next, scan)
-            }
-            TypeView::Vector { elem, .. } => {
-                scan.value = true;
-                self.written_scan(elem, next, scan)
             }
             TypeView::ConstantArray(a) => {
                 scan.value = true;
@@ -5311,11 +5440,78 @@ impl<'a, 'c> View<'a, 'c> {
             TypeView::Elaborated { keyword, nns, named } => {
                 self.elaborated_scan(keyword, nns, named, next, scan)
             }
-            TypeView::TemplateSpecialization { args, .. } => {
-                self.written_args_scan(args, next, scan)
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                self.written_template_name_scan(name, next, scan)
+                    || self.written_args_scan(args, next, scan)
             }
             _ => true,
         }
+    }
+
+    /// [`View::written_scan`] over a written template name: collects NNS
+    /// components and the resolved template declaration for the coverage tripwire.
+    fn written_template_name_scan(
+        &self,
+        mut name: crate::ids::TemplateNameId,
+        depth: u32,
+        scan: &mut Scan,
+    ) -> bool {
+        use crate::types::TemplateName;
+        let ast = self.ast;
+        let types = &ast.types;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            match types.template_name_view(name) {
+                TemplateName::Template(t) => {
+                    scan.leaves.push(tripwire_canon(ast, t));
+                    return false;
+                }
+                TemplateName::Qualified { nns, underlying, .. } => {
+                    if self.written_nns_scan(Some(nns), depth + 1, scan) {
+                        return true;
+                    }
+                    name = underlying;
+                }
+                TemplateName::Using { underlying, .. } => {
+                    name = underlying;
+                }
+                TemplateName::TemplateTemplateParm { .. } => return false,
+                _ => return true,
+            }
+        }
+        true
+    }
+
+    /// [`View::written_scan`] over a written nested-name-specifier: collects
+    /// namespace/alias components for the coverage tripwire and walks type
+    /// components.
+    fn written_nns_scan(&self, nns: Option<crate::ids::NnsId>, next: u32, scan: &mut Scan) -> bool {
+        let ast = self.ast;
+        let types = &ast.types;
+        let mut cur = nns;
+        for _ in 0..STABLE_DEPTH {
+            step(1);
+            let Some(id) = cur else { return false };
+            cur = match types.nns_view(id) {
+                Nns::Global => None,
+                Nns::Namespace { ns, prefix } => {
+                    scan.leaves.push(tripwire_canon(ast, ns));
+                    prefix
+                }
+                Nns::NamespaceAlias { alias, prefix, .. } => {
+                    scan.leaves.push(tripwire_canon(ast, alias));
+                    prefix
+                }
+                Nns::Type { prefix, ty, .. } => {
+                    if self.written_scan(ty, next, scan) {
+                        return true;
+                    }
+                    prefix
+                }
+                Nns::Identifier { .. } | Nns::Splice(_) => return true,
+            };
+        }
+        true
     }
 
     /// [`View::written_scan`] over a written template argument list.
@@ -5329,7 +5525,7 @@ impl<'a, 'c> View<'a, 'c> {
             step(1);
             let unverified = match a.view() {
                 ArgView::Type(t) => self.written_scan(t, depth + 1, scan),
-                ArgView::Template(_) => false,
+                ArgView::Template(tn) => self.written_template_name_scan(tn, depth + 1, scan),
                 ArgView::Value { .. } | ArgView::Expr { .. } => {
                     scan.value = true;
                     false
@@ -5369,25 +5565,10 @@ impl<'a, 'c> View<'a, 'c> {
         {
             scan.elab.push(self.ast.first(d));
         }
-        let mut cur = nns;
-        for _ in 0..STABLE_DEPTH {
-            step(1);
-            let Some(id) = cur else {
-                return self.written_scan(named, next, scan);
-            };
-            cur = match types.nns_view(id) {
-                Nns::Global => None,
-                Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
-                Nns::Type { prefix, ty, .. } => {
-                    if self.written_scan(ty, next, scan) {
-                        return true;
-                    }
-                    prefix
-                }
-                Nns::Identifier { .. } | Nns::Splice(_) => return true,
-            };
+        if self.written_nns_scan(nns, next, scan) {
+            return true;
         }
-        true
+        self.written_scan(named, next, scan)
     }
 
     /// True when class or enumeration `d`, or a class around it, is a
@@ -6251,7 +6432,7 @@ impl<'a, 'c> View<'a, 'c> {
     pub(crate) fn check_declarator_scope(
         &self,
         fd: DeclId,
-        skip_span: Option<(u32, u32)>,
+        skip_span: Option<Span>,
         n_prime: NsRef,
         pushed: &[NsRef],
         require_n_prime_chain: bool,
@@ -6262,32 +6443,41 @@ impl<'a, 'c> View<'a, 'c> {
             Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext,
             _ => return Err(fd),
         };
-        let (lo, hi) = (ext.full.lo.to_raw(), ext.full.hi.to_raw());
+        let loc_src = self.loc_source().ok_or(fd)?;
+        let (exp_lo, exp_hi) = expansion_bounds(loc_src, ext.full).ok_or(fd)?;
         let start_lo = if ext.name.is_valid() {
-            let nlo = ext.name.lo.to_raw();
-            if nlo >= lo && nlo <= hi { nlo } else { lo }
+            let nlo = loc_src.expansion_loc(ext.name.lo);
+            if loc_src.is_known_file_loc(nlo)
+                && !loc_src.cmp_in_tu(nlo, exp_lo).is_lt()
+                && !loc_src.cmp_in_tu(nlo, exp_hi).is_gt()
+            {
+                nlo
+            } else {
+                exp_lo
+            }
         } else {
-            lo
+            exp_lo
         };
         let refs = &ast.written_refs;
-        let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
-            let first = index.all.partition_point(|&(at, _)| at < start_lo);
-            index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
-        });
+        let rows = self
+            .with_coverage(loc_src, |cov| cov.rows_covering(ast, loc_src, fd, ext.full))
+            .ok_or(fd)?;
         let me = ast.first(fd);
         for (pos, id) in rows {
             step(1);
-            if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+            if loc_src.cmp_in_tu(pos, start_lo).is_lt() {
+                continue;
+            }
+            if in_skip_span(loc_src, skip_span, pos) {
                 continue;
             }
             if id.index() >= refs.len() {
                 return Err(fd);
             }
             let wref = refs.get(id);
-            if wref
-                .enclosing
-                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
-            {
+            if wref.enclosing.is_some_and(|enc| {
+                self.in_function_body(loc_src, enc, pos) || self.in_default_arg(loc_src, enc, pos)
+            }) {
                 continue;
             }
             let Some(entity) = wref.entity else {
@@ -6754,7 +6944,7 @@ impl<'a, 'c> View<'a, 'c> {
         }
         if let NsRef::Real(xd) = x {
             if !self.cf.is_empty() {
-                self.check_regrouping(xd, name);
+                self.check_regrouping(xd, name, limit);
             }
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
                 if flags.contains(LookupFlags::ADL_ONLY) {
@@ -6799,29 +6989,38 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// Refuses when the view may regroup the functions `xd`'s table holds
     /// under `name` into entities: with two or more declarations of them
-    /// left in the view (redeclarations included; not with C language
-    /// linkage), each must be [`View::stable`] where it stands, else a
-    /// changed name in one signature (`void f(W<int>); void f(decltype(W(0)));`
-    /// with a `W` added before them) can split an entity or merge two.
-    /// What is added is checked against them by [`View::dest_conflict`].
-    /// Memoized per `(namespace, name)`.
-    fn check_regrouping(&self, xd: DeclId, name: DeclName) {
-        if let Some(&refusal) = self.regroup_memo.borrow().get(&(xd, name)) {
-            if let Some(r) = refusal {
-                self.refuse(NsViewError::Unanswerable(r));
+    /// left in the view (before `limit` when supplied; redeclarations
+    /// included; not with C language linkage), each must be [`View::stable`]
+    /// where it stands, else a changed name in one signature (`void f(W<int>);
+    /// void f(decltype(W(0)));` with a `W` added before them) can split an
+    /// entity or merge two. What is added is checked against them by
+    /// [`View::dest_conflict`]. Memoized per `(namespace, name, limit)`.
+    fn check_regrouping(&self, xd: DeclId, name: DeclName, limit: Option<LookupLimit>) {
+        let key = (xd, name, limit);
+        if let Some(&err) = self.regroup_memo.borrow().get(&key) {
+            if let Some(e) = err {
+                self.refuse(e);
             }
             return;
         }
-        let refusal = self.regrouping_refusal(xd, name);
-        self.regroup_memo.borrow_mut().insert((xd, name), refusal);
-        if let Some(r) = refusal {
-            self.refuse(NsViewError::Unanswerable(r));
+        let saved_fail = self.fail.take();
+        let refusal = self.regrouping_refusal(xd, name, limit);
+        let inner_fail = self.fail.replace(saved_fail);
+        let err = inner_fail.or_else(|| refusal.map(NsViewError::Unanswerable));
+        self.regroup_memo.borrow_mut().insert(key, err);
+        if let Some(e) = err {
+            self.refuse(e);
         }
     }
 
     /// [`View::check_regrouping`]'s answer: the first declaration that is
-    /// not stable where it stands, when there are two or more.
-    fn regrouping_refusal(&self, xd: DeclId, name: DeclName) -> Option<DeclId> {
+    /// not stable where it stands, when there are two or more before `limit`.
+    fn regrouping_refusal(
+        &self,
+        xd: DeclId,
+        name: DeclName,
+        limit: Option<LookupLimit>,
+    ) -> Option<DeclId> {
         let ast = self.ast;
         let mut decls: Vec<DeclId> = Vec::new();
         for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
@@ -6836,9 +7035,15 @@ impl<'a, 'c> View<'a, 'c> {
                 continue;
             }
             let home = semantic_namespace(ast, d);
+            if flags.contains(LookupFlags::VIA_INLINE)
+                && self.layout
+                && self.holds(NsRef::Real(home), NsRef::Real(xd)).is_none()
+            {
+                continue;
+            }
             decls.extend(ast.redecls_of(d).filter(|&r| {
                 step(1);
-                self.ordinary_in(r, home)
+                self.ordinary_in(r, home) && limit.is_none_or(|l| self.before_limit(r, l))
             }));
         }
         if decls.len() < 2 {
@@ -7041,7 +7246,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move_with_owner(d, friends, member_owner)
+                _ if self.partial_move_with_owner(d, friends, member_owner, false)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -7368,7 +7573,10 @@ impl<'a, 'c> View<'a, 'c> {
                 (NsRef::Real(td), Written::Known { global, comps, .. }) => {
                     let first_t = ast.first(td);
                     self.rehomed_around(first_t).is_empty()
-                        && self.written_same_from(&comps, global, first_t)
+                        && match self.exact.as_ref().and_then(|exact| exact.placement(d)) {
+                            Some(paste) => self.written_same_at(&comps, global, first_t, paste),
+                            None => self.written_same_from(&comps, global, first_t),
+                        }
                 }
                 _ => false,
             }
@@ -8296,4 +8504,159 @@ fn directive_decls_by_target(ast: &Ast, n: DeclId) -> HashMap<DeclId, DeclId> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::QualType;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::FnSpec;
+    use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+    #[test]
+    fn regroup_memo_preserves_inner_refusal_when_another_fail_is_pending() {
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::new(), ExcSpec::None);
+        let n_sym = interner.intern("N");
+        let m_sym = interner.intern("M");
+        let f_sym = interner.intern("f");
+        let f_name = DeclName::ident(f_sym);
+
+        let (n, m, f1) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let n =
+                b.namespace(DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID), false, None);
+            let m =
+                b.namespace(DeclHead::new(tu, DeclName::ident(m_sym), Loc::INVALID), false, None);
+            let f1 = b.function(
+                DeclHead::new(n, f_name, Loc::INVALID),
+                DeclKind::Function,
+                fn_ty,
+                FnSpec::new(),
+                None,
+            );
+            (n, m, f1)
+        };
+
+        let cf = NsCounterfactual { rehome_ns: &[(n, NsRef::Real(m))], ..NsCounterfactual::NONE };
+        let view = View::new_for_test(&ast, &cf);
+        let limit = Some(LookupLimit::Site(exact::ExactSite::test_site(Loc::INVALID)));
+
+        // Trigger check_regrouping while another refusal is already pending.
+        // `before_limit` refuses `Unanswerable(f1)` because `n` is rehomed
+        // and returns `false`, so `regrouping_refusal` returns `None`.
+        view.refuse(NsViewError::UsingNamesNothing(m));
+        view.check_regrouping(n, f_name, limit);
+        assert_eq!(view.finish(()), Err(NsViewError::UsingNamesNothing(m)));
+
+        // A subsequent check for the same `(n, f_name, limit)` must replay
+        // the inner refusal rather than reading a dropped `None` from the memo.
+        view.check_regrouping(n, f_name, limit);
+        assert_eq!(view.finish(()), Err(NsViewError::Unanswerable(f1)));
+    }
+
+    /// WP-4707 (`[dcl.meaning.general]`, `[basic.lookup.general]`,
+    /// `[lex.phases]`, `[cpp.replace]`): dropping a written-reference row from
+    /// `rows_covering` triggers the `View::stable` coverage tripwire and fails
+    /// closed with `rule::COVERAGE`.
+    #[test]
+    fn coverage_tripwire_refuses_when_row_is_dropped_from_view_stable() {
+        use crate::decl_extents::{DeclEnd, DeclExtent};
+        use crate::written_refs::{RefLookup, RefQualifier, WrittenRef};
+        use kiln_source::SourceManager;
+
+        let sm = SourceManager::new();
+        let file = sm
+            .add_virtual("tripwire.cpp", "using T = int; using U = long; using T2 = T;".to_owned())
+            .expect("virtual file");
+        let loc = |off: u32| sm.loc(file, off);
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.written_refs.set_on(true);
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let base_sym = interner.intern("T");
+        let benign_sym = interner.intern("U");
+        let alias_sym = interner.intern("T2");
+
+        let (base_decl, benign_decl, alias_decl) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let base = b.typedef(
+                DeclHead::new(tu, DeclName::ident(base_sym), loc(6)),
+                DeclKind::TypeAlias,
+                QualType::INT,
+                None,
+            );
+            let base_ty = b.ast.types.typedef_type(base, QualType::INT);
+            let benign = b.typedef(
+                DeclHead::new(tu, DeclName::ident(benign_sym), loc(21)),
+                DeclKind::TypeAlias,
+                QualType::LONG,
+                None,
+            );
+            let alias = b.typedef(
+                DeclHead::new(tu, DeclName::ident(alias_sym), loc(37)),
+                DeclKind::TypeAlias,
+                QualType::new(base_ty, 0),
+                None,
+            );
+            (base, benign, alias)
+        };
+
+        let make_ext = |lo: u32, hi: u32, nlo: u32, nhi: u32| DeclExtent {
+            full: Span::new(loc(lo), loc(hi)),
+            own: Span::new(loc(lo), loc(hi)),
+            name: Span::new(loc(nlo), loc(nhi)),
+            body: Span::INVALID,
+            qual: Loc::INVALID,
+            specs_end: Loc::INVALID,
+            end: DeclEnd::Semi,
+        };
+        ast.decl_extents.set(base_decl, make_ext(0, 14, 6, 7));
+        ast.decl_extents.set(benign_decl, make_ext(15, 30, 21, 22));
+        ast.decl_extents.set(alias_decl, make_ext(31, 44, 37, 39));
+
+        let t_row = ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(loc(42), loc(43)),
+                enclosing: Some(alias_decl),
+                entity: Some(base_decl),
+                found: Some(base_decl),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                how: RefLookup::Unqualified,
+                flags: 0,
+                extra_flags: 0,
+            })
+            .expect("push T row");
+
+        // Benign counterfactual adding `U` at TU (does not touch `T`).
+        ast.written_refs.begin_ns_layout();
+        ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
+        let cf =
+            NsCounterfactual { add: &[(NsRef::Real(tu), benign_decl)], ..NsCounterfactual::NONE };
+        let exact = Box::new(ExactPositions::new_for_test(&sm));
+        let view = View::init(&ast, &cf, Some(exact)).expect("valid test counterfactual");
+        let opts = StableOpts { force_recheck: true, ..StableOpts::LOOKUP };
+
+        // Baseline: `T` row is present, so `T2` certifies.
+        assert_eq!(view.stable_result(alias_decl, NsRef::Real(tu), opts), Ok(()));
+
+        // Clear memo, drop `t_row` via test hook: tripwire MUST refuse with `rule::COVERAGE`.
+        view.stable_memo.borrow_mut().clear();
+        TEST_DROP_STABLE_ROW.with(|slot| slot.set(Some(t_row)));
+        let res = view.stable_result(alias_decl, NsRef::Real(tu), opts);
+        TEST_DROP_STABLE_ROW.with(|slot| slot.set(None));
+        assert_eq!(res, Err(rule::COVERAGE));
+    }
 }

@@ -2922,11 +2922,145 @@ impl Sema<'_, '_> {
         }
         let Some(owner) = self.template_head_owner(mark.decls).or(parsed) else { return };
         let template = self.ast.described_template(owner).unwrap_or(owner);
+        if self.kind_of(template) == DeclKind::FunctionTemplate {
+            return;
+        }
         if self.ast.template_info(template).is_some_and(|info| info.params == list)
             && !self.ast.written_refs.has_subst_region(template)
         {
             self.ast.written_refs.set_subst_region(template, &spans);
         }
+    }
+
+    /// Records the parse-time region spans of written function template `tmpl`
+    /// covering its template-parameter-list (`NttpType`, `TtpParams`,
+    /// `DefaultArg`, head `Constraint`), `Explicit`, `ReturnType` (leading,
+    /// declarator-wrapped, conversion-type-id, trailing), `ParamType`,
+    /// `Noexcept`, and trailing `Constraint` (keys on only; WP-4742).
+    pub(crate) fn note_function_template_region(
+        &mut self,
+        tmpl: DeclId,
+        ds: Option<&crate::DeclSpec>,
+        d: &crate::Declarator,
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || self.kind_of(tmpl) != DeclKind::FunctionTemplate
+        {
+            return;
+        }
+        let Some(info) = self.ast.template_info(tmpl) else { return };
+        let list = info.params;
+        let pl = *self.ast.templates.param_list(list);
+        // Any abbreviated/invented template parameter (`auto` / `C auto`,
+        // [dcl.fct]/22) is created without recording a `Constraint` span for
+        // its type-constraint. Withhold `Constraint` spans whenever the head
+        // is invented or contains any invented parameter so `Satisfaction`
+        // keys fail closed (`unaccounted=?`) rather than claiming a complete
+        // account over an incomplete constraint set.
+        let has_invented_param = self
+            .ast
+            .lists
+            .iter::<DeclId>(pl.params)
+            .any(|p| self.ast.decls.get(p).flags().contains(DeclFlags::IMPLICIT));
+        let mut spans: Vec<RegionSpan> = Vec::new();
+        let mut allow_constraint = !d.lambda && !has_invented_param;
+        if let Some(head) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) {
+            if head.invented {
+                allow_constraint = false;
+            }
+            for &s in &head.region_spans {
+                if s.part == RegionPart::Constraint && !allow_constraint {
+                    continue;
+                }
+                if allow_constraint
+                    && s.part == RegionPart::NttpType
+                    && head
+                        .region_spans
+                        .iter()
+                        .any(|c| c.part == RegionPart::Constraint && c.lo == s.lo && c.hi == s.hi)
+                {
+                    continue;
+                }
+                spans.push(s);
+            }
+        }
+        let mut push = |lo: u32, hi: u32, part: RegionPart, index: u16| {
+            if lo < hi {
+                spans.push(RegionSpan { lo, hi, part, index });
+            }
+        };
+        let mut overflowed = d.param_type_refs_overflow;
+        for (idx, p) in self.ast.lists.iter::<DeclId>(pl.params).enumerate() {
+            let Ok(index) = u16::try_from(idx) else {
+                overflowed = true;
+                break;
+            };
+            for &sp in self.ast.written_refs.subst_region_spans(p) {
+                if sp.part == RegionPart::DefaultArg {
+                    push(sp.lo, sp.hi, RegionPart::DefaultArg, index);
+                }
+            }
+        }
+        if let Some(ds) = ds {
+            if let Some((lo, hi)) = ds.explicit_refs {
+                push(lo, hi, RegionPart::Explicit, 0);
+            }
+            push(
+                ds.type_specifier_refs.start as u32,
+                ds.type_specifier_refs.end as u32,
+                RegionPart::ReturnType,
+                0,
+            );
+        }
+        if let Some((lo, hi)) = d.conversion_type_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        for &(index, lo, hi) in &d.param_type_refs {
+            push(lo, hi, RegionPart::ParamType, index);
+        }
+        for r in &d.returned_type_refs {
+            push(r.start as u32, r.end as u32, RegionPart::ReturnType, 0);
+        }
+        if let Some((lo, hi)) = d.noexcept_refs {
+            push(lo, hi, RegionPart::Noexcept, 0);
+        }
+        if let Some((lo, hi)) = d.trailing_return_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
+        spans.dedup();
+        if !spans.iter().any(|s| s.part != RegionPart::Constraint) {
+            spans.push(RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 });
+        }
+        if overflowed || spans.len() > usize::from(u16::MAX) {
+            self.ast.written_refs.clear_subst_region(tmpl);
+            return;
+        }
+        self.ast.written_refs.set_subst_region(tmpl, &spans);
+    }
+
+    /// Appends a late-parsed exception-specification span to a written
+    /// function template's region (keys on only; WP-4742).
+    pub fn note_function_template_noexcept_region(&mut self, func: DeclId, lo: u32, hi: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() || lo >= hi {
+            return;
+        }
+        let Some(tmpl) = self.ast.described_template(func) else { return };
+        if self.kind_of(tmpl) != DeclKind::FunctionTemplate
+            || !self.ast.written_refs.has_subst_region(tmpl)
+        {
+            return;
+        }
+        let mut spans = self.ast.written_refs.subst_region_spans(tmpl).to_vec();
+        spans.push(RegionSpan { lo, hi, part: RegionPart::Noexcept, index: 0 });
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
+        spans.dedup();
+        self.ast.written_refs.set_subst_region(tmpl, &spans);
     }
 
     /// Records the parse-time region span of template parameter `param`'s

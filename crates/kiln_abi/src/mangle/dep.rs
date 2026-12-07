@@ -230,6 +230,11 @@ pub fn call_spelling_uses_dependent_lookup(
 /// references/arrays/functions built from them, and function/method
 /// template-ids) return `true`, because qualifying disables ADL at both
 /// definition and instantiation. Fails closed (`true`) when unsure.
+///
+/// For the narrower question — whether an unqualified `CallExpr`'s lookup
+/// (including ADL) is deferred to instantiation (`[temp.dep]/2`,
+/// `[temp.dep.candidate]`) rather than bound at definition time — see
+/// [`kiln_ast::Ast::call_lookup_deferred_to_instantiation`].
 #[must_use]
 pub fn call_spelling_is_adl_open(ast: &Ast, call: ExprId) -> bool {
     let node = ast.exprs.get(call);
