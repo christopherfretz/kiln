@@ -4,8 +4,10 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+pub use kiln_ast::decl::LinkageLang;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
+pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{BoundarySide, SplitSide};
@@ -40,7 +42,8 @@ pub use in_place::{
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 pub use member::{
-    MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
+    MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
+    respell_member_declarator_admissible,
 };
 pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
@@ -207,6 +210,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
         tag_hazard(self.edited_lookup()?, at)
+    }
+
+    /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for
+    /// declaration `decl` directly from the unit's `Ast`, without re-parsing
+    /// source text.
+    pub fn language_linkage_record(&self, decl: DeclId) -> LanguageLinkageRecord {
+        self.ast.language_linkage_record(decl)
     }
 
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
@@ -571,6 +581,15 @@ fn check_namespace_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    if declarative
+        && replaced == 0
+        && !rooted
+        && target == NsRef::Real(session.ast.tu)
+        && namespace_declarator::try_unchanged_c_language_linkage(session, id, replaced, target)?
+            .is_some()
+    {
+        return Ok(Vec::new());
+    }
     check_namespace_spelling_impl(
         session,
         id,
