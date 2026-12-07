@@ -61,7 +61,11 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return true;
         }
-        self.templ.fn_spec_failed_gen.get(&s).is_none_or(|&g| g == self.decl_gen())
+        // During `replay_alias_key_root`, no new user declarations were parsed
+        // since the ordinary run, so failed specializations must stay live and
+        // never be retired and recreated (WP-4663).
+        self.key_scopes.replaying_alias_root
+            || self.templ.fn_spec_failed_gen.get(&s).is_none_or(|&g| g == self.decl_gen())
     }
 
     /// Retires a stale failed function template specialization so a fresh
@@ -88,7 +92,9 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
-        if self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen()) {
+        if !self.key_scopes.replaying_alias_root
+            && self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen())
+        {
             self.retire_failed_function_spec(tmpl, canonical, s);
             return None;
         }

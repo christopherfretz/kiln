@@ -1712,7 +1712,8 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<Option<super::order::PartialMatch>, ()> {
         if self.ast.decls.get(spec).has(DeclFlags::INVALID) {
-            if self.silent_kind(spec, &[SubstFailedKind::ClassPartialAmbiguity])
+            if !self.key_scopes.replaying_alias_root
+                && self.silent_kind(spec, &[SubstFailedKind::ClassPartialAmbiguity])
                 && self
                     .templ
                     .class_partial_ambig_gen

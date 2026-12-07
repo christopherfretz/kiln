@@ -96,6 +96,48 @@ void use_dtors(Impl *ip, ns::Node *np, ns::Wrap<int> *wp, int *xp, Expected<int>
 }
 ";
 
+// WP-4663: at compat 22 with `-fkiln-written-ref-keys`, `replay_alias_key_root`
+// re-substitutes sugared alias templates and dependent NTTP types with
+// canonical arguments after the ordinary run bumped `decl_gen` on a winning
+// overload. Failed specializations from the ordinary run must stay live so no
+// duplicate `INVALID` specialization is created.
+const REPLAY_FAILED_DEDUCTION: &str = r"
+struct TrueType { static constexpr bool value = true; };
+struct FalseType { static constexpr bool value = false; };
+template<bool> struct EnableIf {};
+template<> struct EnableIf<true> { using type = int; };
+template<class...> using ExpandTrue = TrueType;
+template<class... Pred>
+ExpandTrue<typename EnableIf<Pred::value>::type...> and_helper(int);
+template<class...> FalseType and_helper(...);
+template<class... Pred> using And = decltype(and_helper<Pred...>(0));
+
+template<class T> struct IsClass : FalseType {};
+template<class T> struct IsFancy : FalseType {};
+using CharPtr = char *;
+using ResAlias = And<IsClass<CharPtr>, IsFancy<CharPtr>>;
+
+template<class T> typename EnableIf<T::value>::type nttp_helper(int);
+template<class T> char nttp_helper(...);
+using FalseAlias = FalseType;
+template<class T, decltype(nttp_helper<T>(0)) V = 0> struct NttpBox {
+  static constexpr auto value = V;
+};
+NttpBox<FalseAlias> nttp_box;
+
+template<class T, class U> struct Ambig {};
+template<class T> struct Ambig<T, int> { using type = int; };
+template<class U> struct Ambig<int, U> { using type = int; };
+template<class T> struct TryAmbig {
+  template<class U> static typename Ambig<U, U>::type pick(int);
+  template<class U> static char pick(...);
+  using type = decltype(pick<T>(0));
+};
+using IntAlias = int;
+template<class T> using ViaAmbig = typename TryAmbig<T>::type;
+using AmbigRes = ViaAmbig<IntAlias>;
+";
+
 type Position = Option<(String, u32)>;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -273,6 +315,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
         ("partial-argument-range.cpp", PARTIAL_ARGUMENT_RANGE),
         ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
         ("destructor-written-types.cpp", DESTRUCTOR_WRITTEN_TYPES),
+        ("replay-failed-deduction.cpp", REPLAY_FAILED_DEDUCTION),
         ("std-headers.cpp", STD_HEADERS),
     ] {
         let path = dir.join(file);
@@ -287,6 +330,52 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
                 }
                 assert_eq!(baseline.len(), observed.len(), "{file} compat {compat} {mode}");
             }
+        }
+    }
+}
+
+#[test]
+fn libcxx_declaration_digest_is_independent_of_written_reference_recording() {
+    if !Path::new("/usr/include/c++/v1/__config").exists() {
+        return;
+    }
+    let dir = scratch::scratch("decl-digest-libcxx");
+    let path = dir.join("libcxx-headers.cpp");
+    std::fs::write(
+        &path,
+        "#include <algorithm>\n#include <functional>\n#include <memory>\n#include <optional>\n#include <ranges>\n#include <string>\n#include <tuple>\n#include <type_traits>\n#include <variant>\n#include <vector>\n",
+    )
+    .unwrap();
+    let observe_libcxx = |compat: u32, mode: &str| -> DeclDigest {
+        let mut args = vec![
+            "-fsyntax-only".to_owned(),
+            "-std=c++20".to_owned(),
+            "-stdlib=libc++".to_owned(),
+            "-fkiln-decl-extents".to_owned(),
+            format!("-fclang-compat={compat}"),
+            path.to_str().unwrap().to_owned(),
+        ];
+        if !mode.is_empty() {
+            args.push(mode.to_owned());
+        }
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            assert_eq!(fe.ast.written_refs.is_on(), !mode.is_empty());
+            assert_eq!(fe.ast.written_refs.subst_keys_on(), mode == "-fkiln-written-ref-keys");
+            decl_digest(fe)
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{args:?}: {:?}", report.first_error);
+        report.value.unwrap()
+    };
+    for compat in [19, 22] {
+        let baseline = observe_libcxx(compat, "");
+        for mode in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let observed = observe_libcxx(compat, mode);
+            for (key, expected) in &baseline {
+                let actual = observed.get(key);
+                assert_eq!(actual, Some(expected), "libcxx compat {compat} {mode}: {key:?}");
+            }
+            assert_eq!(baseline.len(), observed.len(), "libcxx compat {compat} {mode}");
         }
     }
 }
