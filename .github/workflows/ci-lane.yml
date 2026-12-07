@@ -68,8 +68,9 @@ jobs:
       - run: cargo xtask ci --step lints
   # `cargo test --workspace` in groups (xtask/src/main.rs UNIT_GROUPS; the
   # list below must name them all, `ci_tests::workflow_lists_the_unit_groups`).
-  # `rest` builds the most test targets, so it alone saves the cache. The
-  # codegen group also reruns the KILN_ORACLE-dependent targets with clang 19
+  # `driver-2` builds `kiln_driver` (which depends on every non-xtask crate in
+  # the workspace), so it alone saves the dependency cache. The codegen group
+  # also reruns the KILN_ORACLE-dependent targets with clang 19
   # (`--oracle-only --step unit`): its test binaries are already built.
   # The quick lane runs only the `xtask` group (the harness's own tests,
   # about 6 minutes), on aarch64 only; the last list is the full run's.
@@ -77,20 +78,21 @@ jobs:
     name: unit ${{ matrix.group }}
     if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 50
+    # Provisional (WP-4772): 3x projected arm parse/driver-2 full-job median (~17-20m); remeasure after 3 land runs.
+    timeout-minutes: 60
     container: &debugger-container
       image: gcc:16.1.0-trixie
       options: --cap-add=SYS_PTRACE
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.quick && '["xtask"]' || '["xtask", "codegen", "rest"]') }}
+        group: ${{ fromJSON(inputs.quick && '["xtask"]' || '["xtask", "codegen", "parse", "driver-1", "driver-2", "rest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/kiln-ci
         with:
           cache-key: "${{ inputs.cache-key }}"
-          save-cache: "${{ matrix.group == 'rest' }}"
+          save-cache: "${{ matrix.group == 'driver-2' }}"
           # The harness's end-to-end debugger fixtures (xtask group).
           debuggers: "${{ matrix.group == 'xtask' }}"
       - run: cargo xtask ci --step unit --unit-group ${{ matrix.group }}
