@@ -13,7 +13,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Keep `DeclNameView::Conversion` canonical while carrying
   instantiation-dependent conversion-function-id written target types in
   `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
-  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 173), so
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 175), so
   substitution matches their written pattern nodes and SFINAE behavior
   across member accesses, qualified-ids, reflections, aliases, and
   requirements without breaking template redeclaration matching or
@@ -26,6 +26,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   deduction attempt) so callers fail closed instead of reporting
   `unaccounted=0` without evidence.
 
+### Changed (WP-4727)
+
+- Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
+  `SpecUnkeyedKind::ALL` in a `const` loop, add exhaustive
+  `SpecUnkeyedKind::index` and `SpecUnkeyedKind::bit` methods with a
+  compile-time assertion checking that `ALL` matches `index` densely with
+  distinct power-of-two bits, and verify that all `SpecRef::unkeyed`
+  writers stay within `SPEC_UNKEYED_MASK` and round-trip losslessly across
+  PCH snapshots and native BMI declaration images (no format change).
+
+### Fixed (WP-4728)
+
+- Read the process command line via `std::env::args_os()` in `kiln_driver`
+  entry and crash-hook paths instead of panicking in `std::env::args()` on
+  non-UTF-8 bytes. `argv[0]` is decoded lossily so non-UTF-8 symlink paths
+  or basenames never abort the driver, while non-UTF-8 arguments after
+  `argv[0]` emit a clean `<program>: error: command-line argument '...' is
+  not valid UTF-8` diagnostic and exit 1 (spec/driver.md).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
@@ -36,6 +55,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   under `-v`, and preserve the inferred `-fclang-compat=<major>` in `-MJ`
   compilation-database fragments and `-grecord-command-line`
   (spec/driver.md).
+
+### Added (WP-4670)
+
+- Record failed and rejected function template deductions as
+  `SubstKind::Deduction` written-reference substitution keys
+  (`DeductionExtra` step/explicit-count/index encoding, failure points,
+  caller delegations, cached/memoized replay divergence checks, and
+  per-TU attempt-key limits; spec/ast.md §18.14.12). Carried across PCH
+  snapshots (`written-reference attempt evidence` policy `3`,
+  `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
+  (`IMAGE_VERSION` 173).
+
+### Fixed (WP-4670)
+
+- Skip `DeclFlags::INVALID` specializations in BMI declaration image
+  emission (`bmi_image::varspec::var_spec_at` skips invalid function and
+  variable template specializations, and `bmi_image::spec::spec_rec`
+  refuses direct references to invalid specializations) so valid module
+  interface units containing SFINAE-failed template deductions emit
+  clean declaration images and import without error, including with
+  written references and substitution keys disabled.
 
 ### Added (WP-4670)
 
@@ -136,6 +176,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `at_boundary` disambiguation on `AddedUsingDirective`.
   `RequalSession::with_retained_openings` delegates to the same segmented
   projection as the single-segment case.
+
+### Fixed (WP-4696, WP-4712)
+
+- Exempt pure dependent value initializers (such as bare non-type template
+  parameters like `integral_constant<T, V>::value`, fixed-layout `sizeof(T)`,
+  and pure builtin expressions over a variable template's own parameters)
+  and pure dependent base-specifier chains (such as `D<T> : B<T>` and
+  `is_integral<T>`) from charging dependent-value misses on written-reference
+  substitution keys, while keeping impure bases, constrained or non-structural
+  partials, and template-instantiated layout checks fail-closed.
 
 ### Fixed (WP-4655)
 
