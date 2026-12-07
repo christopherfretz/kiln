@@ -530,7 +530,7 @@ const SATISFACTION_KEY_POLICY: &str = "12";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
-const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "4";
 
 /// The producer keys settled dependent aliases and marks their unkeyed bindings.
 const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";
@@ -582,7 +582,7 @@ const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
 
 /// The producer carried enclosing-class bindings on concrete member alias keys.
 const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
-const MEMBER_ALIAS_KEY_POLICY: &str = "2";
+const MEMBER_ALIAS_KEY_POLICY: &str = "4";
 
 /// The producer located block-scope directives in their lexical namespace.
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";

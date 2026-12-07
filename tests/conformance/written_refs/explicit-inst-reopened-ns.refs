@@ -1,0 +1,9 @@
+explicit_inst_reopened_ns_hdr.h:4:36-4:37  type  'T' -> T@explicit_inst_reopened_ns_hdr.h:4:20 in=legacy::cl::Box::value@explicit_inst_reopened_ns_hdr.h:4:38
+explicit_inst_reopened_ns_hdr.h:5:27-5:30  spec-target  'Box' -> legacy::cl::Box@explicit_inst_reopened_ns_hdr.h:4:30 in=legacy::cl::Box@explicit_inst_reopened_ns_hdr.h:5:27
+10:50-10:53  spec-target  'Box' -> legacy::cl::Box@explicit_inst_reopened_ns_hdr.h:4:30 in=legacy::cl::Box@10:50
+11:21-11:27  nns  'legacy' -> legacy@explicit_inst_reopened_ns_hdr.h:1:11 in=main@11:5 routes=ord(::->legacy@10:11)
+11:29-11:31  nns  'cl' -> legacy::cl@explicit_inst_reopened_ns_hdr.h:2:13 q=11:21 in=main@11:5 routes=qual(legacy@explicit_inst_reopened_ns_hdr.h:1:11->legacy::cl@10:30)
+11:33-11:36  template  'Box' -> legacy::cl::Box@explicit_inst_reopened_ns_hdr.h:4:30 q=11:29 in=main@11:5 routes=qual(legacy::cl@explicit_inst_reopened_ns_hdr.h:2:13->legacy::cl::Box@explicit_inst_reopened_ns_hdr.h:4:30)
+11:42-11:48  nns  'legacy' -> legacy@explicit_inst_reopened_ns_hdr.h:1:11 in=main@11:5 routes=ord(::->legacy@10:11)
+11:50-11:59  expr  'unrelated' -> legacy::unrelated@explicit_inst_reopened_ns_hdr.h:9:7 q=11:42 in=main@11:5 routes=qual(legacy@explicit_inst_reopened_ns_hdr.h:1:11->legacy::unrelated@explicit_inst_reopened_ns_hdr.h:9:7)
+11:63-11:68  member  'value' -> legacy::cl::Box<int>::value@explicit_inst_reopened_ns_hdr.h:4:38 in=main@11:5
