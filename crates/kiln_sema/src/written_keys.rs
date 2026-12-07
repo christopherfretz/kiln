@@ -473,6 +473,59 @@ pub(crate) fn attempt_rows_cover(rows: &[SubstRef], entry: WrittenRefId) -> bool
     })
 }
 
+/// Whether a `Deduction` key covers a reached occurrence `entry`: either its
+/// own rows bind `entry` concretely, or its explicit-argument step left `entry`
+/// `SUBST_DEPENDENT` and a same-`(template, args)` memo-delegated `Deduction`
+/// key binds `entry` concretely.
+pub(crate) fn deduction_key_covers_occurrence(
+    refs: &WrittenRefs,
+    template: DeclId,
+    args: ArgListId,
+    rows: &[SubstRef],
+    delegations: &[SubstDelegation],
+    entry: WrittenRefId,
+) -> bool {
+    if attempt_rows_cover(rows, entry) {
+        return true;
+    }
+    if !rows.iter().any(|row| row.entry == entry && row.flags & SUBST_DEPENDENT != 0) {
+        return false;
+    }
+    deduction_delegations_cover(refs, template, args, delegations, entry, 4)
+}
+
+fn deduction_delegations_cover(
+    refs: &WrittenRefs,
+    template: DeclId,
+    args: ArgListId,
+    delegations: &[SubstDelegation],
+    entry: WrittenRefId,
+    depth: u8,
+) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    delegations.iter().any(|&d| {
+        if d.kind != SubstKind::Deduction || d.template != template || d.args != args {
+            return false;
+        }
+        let Some(target) = refs.subst_delegation_key(d) else { return false };
+        if !matches!(refs.subst_key(target).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        {
+            return false;
+        }
+        attempt_rows_cover(refs.subst_rows(target), entry)
+            || deduction_delegations_cover(
+                refs,
+                template,
+                args,
+                refs.subst_delegations(target),
+                entry,
+                depth - 1,
+            )
+    })
+}
+
 fn rows_cover_written_binding(
     rows: &[SubstRef],
     entry: WrittenRefId,
@@ -961,32 +1014,62 @@ impl Sema<'_, '_> {
         key
     }
 
+    fn flattened_arg_count(&self, args: ArgListId) -> usize {
+        let mut count = 0usize;
+        for arg in self.ast.types.args(args) {
+            match arg.view() {
+                ArgView::Pack(pack) => count = count.saturating_add(self.flattened_arg_count(pack)),
+                _ => count = count.saturating_add(1),
+            }
+        }
+        count
+    }
+
     fn find_memo_deduction_key(
         &self,
         template: DeclId,
         args: ArgListId,
         step: DeductionStep,
-        explicit_count: usize,
-        extra: u32,
+        extra: DeductionExtra,
+        outcome: SubstOutcome,
     ) -> Option<SubstKeyId> {
         let refs = &self.ast.written_refs;
-        if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, extra) {
-            return Some(k);
+        let extra_raw = extra.encode();
+        if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, extra_raw) {
+            // If the exact identity already exists with a different outcome,
+            // do not fall back to another explicit-argument count: let the
+            // exact-identity repeat check mark it diverged.
+            return (refs.subst_key(k).outcome == outcome).then_some(k);
         }
+        let matching = |raw: u32| -> Option<SubstKeyId> {
+            let k = refs.subst_key_of(SubstKind::Deduction, template, args, raw)?;
+            (refs.subst_key(k).outcome == outcome).then_some(k)
+        };
         if step == DeductionStep::Signature {
-            let post = DeductionExtra::new(DeductionStep::Post, explicit_count, 0).encode();
-            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, post) {
+            let post =
+                DeductionExtra::new(DeductionStep::Post, usize::from(extra.explicit_count), 0)
+                    .encode();
+            if let Some(k) = matching(post) {
                 return Some(k);
             }
         }
-        if explicit_count != 0 {
-            let sig0 = DeductionExtra::new(DeductionStep::Signature, 0, 0).encode();
-            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, sig0) {
+        // Check other explicit-argument counts that may have formed the same
+        // cached specialization (`0 -> 1`, `1 -> 0`, `1 -> 2`, packs, etc.).
+        let max_ec = self.flattened_arg_count(args).min(usize::from(u8::MAX)) as u8;
+        for other_ec in 0..=max_ec {
+            if other_ec == extra.explicit_count {
+                continue;
+            }
+            let same_step = DeductionExtra::new(step, usize::from(other_ec), 0).encode();
+            if let Some(k) = matching(same_step) {
                 return Some(k);
             }
-            let post0 = DeductionExtra::new(DeductionStep::Post, 0, 0).encode();
-            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, post0) {
-                return Some(k);
+            if step == DeductionStep::Signature {
+                let post =
+                    DeductionExtra::new(DeductionStep::Post, usize::from(other_ec), 0).encode();
+                if let Some(k) = matching(post) {
+                    return Some(k);
+                }
             }
         }
         None
@@ -1045,32 +1128,49 @@ impl Sema<'_, '_> {
         s.extra = extra.encode();
         s.root.clear();
 
+        let dependent = self
+            .ast
+            .types
+            .arg_list_flags(s.args)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        let scope_invalid = !stable
+            || dependent
+            || s.poisoned
+            || self.inst.fatal
+            || self.diags.error_count() != s.errors;
+
         // Cached specialization or memoised signature failure replayed without
         // re-substituting: delegate to the already committed matching key.
-        // The cached path only skips later steps (it never adds new rows or
-        // delegations), so any buffered evidence from explicit/default steps
-        // must already appear in `existing`; otherwise mark divergence before
-        // both the same-extra return and the `FailedChild` fall-through.
+        // Only a repeat with the same explicit-argument count re-runs the same
+        // explicit/default prefix as `existing`, so only then must buffered
+        // rows and delegations already appear in `existing`. A repeat with a
+        // different explicit-argument count is a distinct key identity whose
+        // explicit-argument substitution may produce rows/delegations not in
+        // `existing`; it delegates to `existing` and commits its own key.
         if memo_spec.is_some()
             && let Some(existing) =
-                self.find_memo_deduction_key(s.template, s.args, step, explicit_count, s.extra)
-            && self.ast.written_refs.subst_key(existing).outcome == outcome
+                self.find_memo_deduction_key(s.template, s.args, step, extra, outcome)
         {
-            if !has_evidence {
-                return Some(existing);
-            }
             let ek = *self.ast.written_refs.subst_key(existing);
-            let rows_covered =
-                s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
-            let delegs_covered = s
-                .delegations
-                .iter()
-                .all(|d| self.ast.written_refs.subst_delegations(existing).contains(d));
-            if !rows_covered || !delegs_covered {
-                self.ast.written_refs.mark_subst_diverged(existing);
+            let same_explicit =
+                ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
+            if same_explicit {
+                let rows_covered =
+                    s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
+                let delegs_covered = s
+                    .delegations
+                    .iter()
+                    .all(|d| self.ast.written_refs.subst_delegations(existing).contains(d));
+                let miss_added = s.misses != 0 && self.ast.written_refs.subst_misses(existing) == 0;
+                if !rows_covered || !delegs_covered || miss_added || scope_invalid {
+                    self.ast.written_refs.mark_subst_diverged(existing);
+                }
             }
             if ek.extra == s.extra {
                 return Some(existing);
+            }
+            if !has_evidence {
+                return (!scope_invalid).then_some(existing);
             }
             let child_deleg = SubstDelegation {
                 kind: SubstKind::Deduction,
@@ -1086,12 +1186,6 @@ impl Sema<'_, '_> {
             };
             s.events.push(ScopeEvent::FailedChild(u32::try_from(pos).unwrap_or(u32::MAX)));
         }
-
-        let dependent = self
-            .ast
-            .types
-            .arg_list_flags(s.args)
-            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
 
         let failure = if outcome == SubstOutcome::Failed {
             let first_failure = s.events.iter().find_map(|event| match *event {
@@ -1232,7 +1326,16 @@ impl Sema<'_, '_> {
         let uncovered: FxHashSet<_> = reached
             .iter()
             .copied()
-            .filter(|&w| !attempt_rows_cover(&s.rows, w) && reach_short.binary_search(&w).is_err())
+            .filter(|&w| {
+                !deduction_key_covers_occurrence(
+                    &self.ast.written_refs,
+                    s.template,
+                    s.args,
+                    &s.rows,
+                    &s.delegations,
+                    w,
+                ) && reach_short.binary_search(&w).is_err()
+            })
             .collect();
         s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
         if reach_short.is_empty() && pending_left != 0 {
@@ -5601,6 +5704,360 @@ mod tests {
             );
             assert!(s.ast.written_refs.subst_diverged(k));
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+        });
+    }
+
+    /// WP-4732: cached/memoised `Deduction` replays only run the row/delegation
+    /// containment divergence check against a committed key with the SAME
+    /// `explicit_count`; replays with a different `explicit_count` (`0 -> 1`,
+    /// `1 -> 0`, `1 -> 2`, and parameter packs) commit their own key delegating
+    /// to the earlier key without falsely marking it `diverged`. Same-count
+    /// replays (`ek.extra == s.extra` and `Post -> Signature` `FailedChild`
+    /// fall-through) still mark `diverged` on differing rows, delegations,
+    /// misses, or invalid scope state, and exact-identity outcome mismatches
+    /// never fall back to another `explicit_count`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers same-count vs cross-count memo replay divergence and pack counts"
+    )]
+    fn deduction_memo_replay_containment_is_scoped_to_same_explicit_count() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, FailReason, SubstDelegation, SubstOutcome,
+        };
+        use kiln_diag::DiagId;
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 2);
+            let ft_pack = dummy_fn_template(s, 1);
+            let w1 = entry(s);
+            let w2 = entry(s);
+            let w3 = entry(s);
+            let a_two = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+            ]);
+            let a_two_b = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+            let a_two_c = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+            let pack_elems = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+            ]);
+            let a_pack = s.ast.types.arg_list(&[TemplateArg::pack(pack_elems)]);
+            let r1 = FailReason::diagnostic(DiagId::sema_no_member);
+
+            // 1. Post-rejected 0 -> 1 -> 2 with distinct explicit-step rows:
+            //    none diverge; e1 and e2 commit their own keys delegating to e0.
+            let id0 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id0.0), row(w1, ft));
+            let k0 = s
+                .close_deduction_key(
+                    id0,
+                    super::DeductionClose::Rejected {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("Post/e0 commits");
+
+            let id1 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id1.0), row(w2, ft));
+            let k1 = s
+                .close_deduction_key(
+                    id1,
+                    super::DeductionClose::Rejected {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w2],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                )
+                .expect("Post/e1 commits its own key");
+            assert_ne!(k1, k0);
+            assert!(!s.ast.written_refs.subst_diverged(k0), "e1 must not diverge e0");
+            assert!(!s.ast.written_refs.subst_diverged(k1));
+            assert_eq!(s.ast.written_refs.subst_key(k0).unaccounted(), Some(0));
+            assert_eq!(s.ast.written_refs.subst_key(k1).unaccounted(), Some(0));
+            assert!(s.ast.written_refs.subst_delegations(k1).contains(&SubstDelegation {
+                kind: SubstKind::Deduction,
+                template: ft,
+                args: a_two,
+                extra: DeductionExtra::new(DeductionStep::Post, 0, 0).encode(),
+            }));
+
+            let id2 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id2.0), row(w3, ft));
+            let k2 = s
+                .close_deduction_key(
+                    id2,
+                    super::DeductionClose::Rejected {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 2,
+                        index: 0,
+                        reached: &[w3],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                )
+                .expect("Post/e2 commits its own key");
+            assert_ne!(k2, k0);
+            assert_ne!(k2, k1);
+            assert!(!s.ast.written_refs.subst_diverged(k0));
+            assert!(!s.ast.written_refs.subst_diverged(k1));
+            assert!(!s.ast.written_refs.subst_diverged(k2));
+
+            // 2. Same-count repeat of e1 (matching row -> ok; differing row -> diverges k1, not k0).
+            let id1_ok = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id1_ok.0), row(w2, ft));
+            assert_eq!(
+                s.close_deduction_key(
+                    id1_ok,
+                    super::DeductionClose::Rejected {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w2],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k1)
+            );
+            assert!(!s.ast.written_refs.subst_diverged(k1));
+
+            let id1_div = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id1_div.0), row(w3, ft));
+            assert_eq!(
+                s.close_deduction_key(
+                    id1_div,
+                    super::DeductionClose::Rejected {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w3],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k1)
+            );
+            assert!(s.ast.written_refs.subst_diverged(k1), "same-count e1 diff must diverge k1");
+            assert!(!s.ast.written_refs.subst_diverged(k0), "e0 must remain unaffected");
+
+            // 3. Same-count Post(Failed) -> Signature(Failed) `FailedChild` fall-through:
+            //    differing buffered row MUST mark Post(Failed) diverged!
+            let idp = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, idp.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, idp.0));
+            let kp = s
+                .close_deduction_key(
+                    idp,
+                    super::DeductionClose::Failed {
+                        args: a_two_b,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("Post/e1 Failed commits");
+            assert!(!s.ast.written_refs.subst_diverged(kp));
+
+            let ids = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, ids.0), row(w2, ft));
+            let ks = s
+                .close_deduction_key(
+                    ids,
+                    super::DeductionClose::Failed {
+                        args: a_two_b,
+                        step: DeductionStep::Signature,
+                        explicit_count: 1,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w2],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                )
+                .expect("Signature/e1 commits delegating to Post/e1");
+            assert_ne!(ks, kp);
+            assert!(
+                s.ast.written_refs.subst_diverged(kp),
+                "same-count Post -> Signature FailedChild replay with differing row must diverge Post"
+            );
+            assert_eq!(s.ast.written_refs.subst_fail(ks).unwrap().reason, FailReason::CHILD);
+
+            // 4. Memoised Signature-failed 1 -> 0 (no evidence) and 1 -> 2 (with evidence):
+            //    `1 -> 0` finds and returns `Signature/e1`; `1 -> 2` commits `Signature/e2`
+            //    delegating to `Signature/e1` without diverging `Signature/e1`.
+            let sig_e1 = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, sig_e1.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, sig_e1.0));
+            let kf1 = s
+                .close_deduction_key(
+                    sig_e1,
+                    super::DeductionClose::Failed {
+                        args: a_two_c,
+                        step: DeductionStep::Signature,
+                        explicit_count: 1,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("Signature/e1 commits");
+
+            let sig_e0 = s.key_scope_open_deduction(ft).unwrap();
+            assert_eq!(
+                s.close_deduction_key(
+                    sig_e0,
+                    super::DeductionClose::Failed {
+                        args: a_two_c,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(kf1),
+                "1 -> 0 with no evidence must return Signature/e1"
+            );
+            assert!(!s.ast.written_refs.subst_diverged(kf1));
+
+            let sig_e2 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, sig_e2.0), row(w2, ft));
+            let kf2 = s
+                .close_deduction_key(
+                    sig_e2,
+                    super::DeductionClose::Failed {
+                        args: a_two_c,
+                        step: DeductionStep::Signature,
+                        explicit_count: 2,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w2],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                )
+                .expect("1 -> 2 commits Signature/e2");
+            assert_ne!(kf2, kf1);
+            assert!(!s.ast.written_refs.subst_diverged(kf1), "1 -> 2 must not diverge e1");
+            assert_eq!(s.ast.written_refs.subst_key(kf2).outcome, SubstOutcome::Failed);
+            assert_eq!(s.ast.written_refs.subst_fail(kf2).unwrap().reason, FailReason::CHILD);
+
+            // 5. Pack arguments (`<Pack(int, char)>`): `1 -> 0` and `1 -> 2` both locate
+            //    the committed `e1` key using flattened pack arity (2), without diverging it.
+            let idpk1 = s.key_scope_open_deduction(ft_pack).unwrap();
+            let _ = s.key_scope_push(sref(s, idpk1.0), row(w1, ft_pack));
+            let kpk1 = s
+                .close_deduction_key(
+                    idpk1,
+                    super::DeductionClose::Rejected {
+                        args: a_pack,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("pack Post/e1 commits");
+
+            let idpk0 = s.key_scope_open_deduction(ft_pack).unwrap();
+            assert_eq!(
+                s.close_deduction_key(
+                    idpk0,
+                    super::DeductionClose::Rejected {
+                        args: a_pack,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft_pack),
+                    },
+                ),
+                Some(kpk1),
+                "pack 1 -> 0 must find e1"
+            );
+
+            let idpk2 = s.key_scope_open_deduction(ft_pack).unwrap();
+            let _ = s.key_scope_push(sref(s, idpk2.0), row(w2, ft_pack));
+            let kpk2 = s
+                .close_deduction_key(
+                    idpk2,
+                    super::DeductionClose::Rejected {
+                        args: a_pack,
+                        step: DeductionStep::Post,
+                        explicit_count: 2,
+                        index: 0,
+                        reached: &[w2],
+                        stable: true,
+                        memo_spec: Some(ft_pack),
+                    },
+                )
+                .expect("pack 1 -> 2 commits e2");
+            assert_ne!(kpk2, kpk1);
+            assert!(!s.ast.written_refs.subst_diverged(kpk1));
+            assert!(!s.ast.written_refs.subst_diverged(kpk2));
+            assert!(s.ast.written_refs.subst_delegations(kpk2).contains(&SubstDelegation {
+                kind: SubstKind::Deduction,
+                template: ft_pack,
+                args: a_pack,
+                extra: DeductionExtra::new(DeductionStep::Post, 1, 0).encode(),
+            }));
+
+            // 6. Exact-identity outcome mismatch on memo replay must not fall back
+            //    to another explicit_count key; it must mark the exact identity diverged.
+            let id_mis = s.key_scope_open_deduction(ft).unwrap();
+            assert_eq!(
+                s.close_deduction_key(
+                    id_mis,
+                    super::DeductionClose::Failed {
+                        args: a_two,
+                        step: DeductionStep::Post,
+                        explicit_count: 2,
+                        index: 0,
+                        reason: r1,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k2)
+            );
+            assert!(
+                s.ast.written_refs.subst_diverged(k2),
+                "exact-identity outcome mismatch must mark k2 diverged"
+            );
         });
     }
 }

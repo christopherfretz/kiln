@@ -1881,7 +1881,21 @@ impl Sema<'_, '_> {
                         && self.key_scope_has_evidence(id)
                     {
                         self.key_scope_delegate_to(id, SubstKind::Satisfaction, ft, canonical, 0);
-                        dscope.fail(sugared, DeductionStep::Post, 0, FailReason::CONSTRAINT, None);
+                        dscope.fail(
+                            sugared,
+                            DeductionStep::Post,
+                            0,
+                            FailReason::CONSTRAINT,
+                            spec_cached.then_some(spec),
+                        );
+                    } else if spec_cached && dscope.scope.is_some() {
+                        dscope.fail(
+                            sugared,
+                            DeductionStep::Post,
+                            0,
+                            FailReason::CONSTRAINT,
+                            Some(spec),
+                        );
                     } else {
                         dscope.abort();
                     }

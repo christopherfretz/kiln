@@ -22,7 +22,7 @@ use kiln_source::fx::FxHashMap;
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::written::WrittenKey;
-use crate::written_keys::{RowKeys, attempt_rows_cover};
+use crate::written_keys::{RowKeys, attempt_rows_cover, deduction_key_covers_occurrence};
 use crate::written_refs::Target;
 
 /// What [`Sema::push_written_spec_with`] recorded: the per-specialization
@@ -1097,8 +1097,20 @@ impl Sema<'_, '_> {
         let refs = &mut self.ast.written_refs;
         for w in occurrences {
             if key.is_some_and(|k| {
-                matches!(refs.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-                    && attempt_rows_cover(refs.subst_rows(k), w)
+                let sk = refs.subst_key(k);
+                matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                    && if sk.kind == SubstKind::Deduction {
+                        deduction_key_covers_occurrence(
+                            refs,
+                            sk.template,
+                            sk.args,
+                            refs.subst_rows(k),
+                            refs.subst_delegations(k),
+                            w,
+                        )
+                    } else {
+                        attempt_rows_cover(refs.subst_rows(k), w)
+                    }
             }) {
                 continue;
             }

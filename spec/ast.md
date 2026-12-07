@@ -11573,11 +11573,17 @@ earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
 `FailReason::MEMO` for a memoized failure). Replaying a memoized signature
 failure from `fn_spec_failures`, or a cached specialization rejected at
 `Post` without re-substituting its signature or `explicit`-specifier,
-delegates to the already committed matching `Deduction` key without
-marking divergence when every buffered row and delegation from the
-replay's explicit-argument and default-argument steps already appears in
-that committed key; any buffered row or delegation absent from the
-committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
+delegates to the already committed matching `Deduction` key (preferring
+the same `explicit_count` and otherwise falling back to another
+`explicit_count` for the same canonical arguments). When the matched key
+has the same `explicit_count`, every buffered row and delegation from
+the replay's explicit-argument and default-argument steps must already
+appear in that committed key (with no new miss, poison, closure, or
+error), or else the committed key is marked `diverged`. When the matched
+key has a different `explicit_count`, the replay has a distinct key
+identity and does not mark the earlier key `diverged`; if the replay
+buffered evidence, it commits its own `Deduction` key delegating to the
+matched key. A `Rejected` key records the substituted evidence up
 to rejection (arity, deduction mismatch, conversion, or incomplete
 deduction) with no failure point. Call resolution decides whether a
 candidate is viable.

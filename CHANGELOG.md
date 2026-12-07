@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4732)
+
+- Limit cached/memoized `SubstKind::Deduction` replay row/delegation
+  containment divergence checks (`finish_deduction_key`) to replays with
+  the same `explicit_count` as the matched key, so a replay with a
+  different explicit-argument count does not falsely mark an earlier key
+  `diverged` when its explicit-argument substitution buffers distinct
+  evidence before committing its own key. Broaden memo-key lookup
+  (`find_memo_deduction_key`) to find committed keys across any
+  explicit-argument count (including `1 -> 0`, `1 -> 2`, and parameter
+  packs) while keeping strict divergence checks on same-`explicit_count`
+  replays, and preserve cached `Post` constraint-failure replay
+  delegation in `-fclang-compat=19` (spec/ast.md §18.14.12).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
@@ -29,6 +43,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   snapshots (`written-reference attempt evidence` policy `3`,
   `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
   (`IMAGE_VERSION` 173).
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4670)
 
@@ -39,16 +60,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   interface units containing SFINAE-failed template deductions emit
   clean declaration images and import without error, including with
   written references and substitution keys disabled.
-
-### Added (WP-4670)
-
-- Record failed alias template substitutions and failed class, variable,
-  and alias default template argument substitutions as `Failed`
-  written-reference substitution keys, with their failure points,
-  `Skip` divergence checks, and caller delegations (spec/ast.md
-  §18.14.12). Carried across PCH snapshots (`written-reference attempt
-  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
-  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4711, WP-4715)
 
