@@ -113,7 +113,10 @@ impl Writer<'_, '_, '_> {
     pub(super) fn var_spec_at(&mut self, d: DeclId) -> W<bool> {
         let ast = &self.s.ast;
         let func = ast.decls.function(d).is_some();
-        if (ast.decls.var(d).is_none() && !func) || ast.first(d) != d {
+        if (ast.decls.var(d).is_none() && !func)
+            || ast.first(d) != d
+            || ast.decls.get(d).has(kiln_ast::decl::DeclFlags::INVALID)
+        {
             return Ok(false);
         }
         let Some((_, si)) = ast.spec_info(d) else { return Ok(false) };

@@ -8,8 +8,8 @@ use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
-    SUBST_DEPENDENT, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, WrittenRefs,
+    SUBST_DEPENDENT, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstKind, SubstOutcome,
+    WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
@@ -229,9 +229,9 @@ impl Sema<'_, '_> {
         withheld
     }
 
-    /// Resolves a replayed memo miss to a committed failed attempt key when one
-    /// uniquely covers `(owner, at)`. Ambiguous or absent failed keys fall back
-    /// to keeping the ordinary miss.
+    /// Resolves a replayed memo miss to a committed failed attempt key matching
+    /// the exact `(template, canonical args)` identity in O(1) via the identity
+    /// index. When no exact-identity failed key exists, keeps the ordinary miss.
     fn failed_key_for_memo_miss(
         &self,
         owner: DeclId,
@@ -242,42 +242,16 @@ impl Sema<'_, '_> {
         if !refs.subst_keys_on() {
             return None;
         }
+        let args = self.ast.types.canonical_args(args?);
         let template = self.ast.first(owner);
-        let covers = |id: SubstKeyId| {
-            refs.subst_key(id).outcome == SubstOutcome::Failed
-                && refs.subst_rows(id).iter().any(|row| {
-                    refs.get(row.entry).range.lo == at
-                        && row.flags & SUBST_DEPENDENT == 0
-                        && is_qualifying_subst_row(row)
-                })
-        };
-        if let Some(args) = args
-            && let Some(id) = refs.subst_key_of(SubstKind::Alias, template, args, 0)
-            && covers(id)
-        {
-            return Some(SubstDelegation { kind: SubstKind::Alias, template, args, extra: 0 });
-        }
-        let mut matched = None;
-        for (id, key) in refs.subst_keys() {
-            if !matches!(
-                key.kind,
-                SubstKind::Alias | SubstKind::DefaultArg | SubstKind::PartialMatch
-            ) || self.ast.first(key.template) != template
-                || !covers(id)
-            {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some(SubstDelegation {
-                kind: key.kind,
-                template: key.template,
-                args: key.args,
-                extra: if key.kind == SubstKind::DefaultArg { key.extra } else { 0 },
+        let id = refs.subst_key_of(SubstKind::Alias, template, args, 0)?;
+        let covers = refs.subst_key(id).outcome == SubstOutcome::Failed
+            && refs.subst_rows(id).iter().any(|row| {
+                refs.get(row.entry).range.lo == at
+                    && row.flags & SUBST_DEPENDENT == 0
+                    && is_qualifying_subst_row(row)
             });
-        }
-        matched
+        covers.then_some(SubstDelegation { kind: SubstKind::Alias, template, args, extra: 0 })
     }
 
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {
