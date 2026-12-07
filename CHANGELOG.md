@@ -97,6 +97,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   replays, and preserve cached `Post` constraint-failure replay
   delegation in `-fclang-compat=19` (spec/ast.md §18.14.12).
 
+### Added (WP-4534)
+
+- Add the in-place namespace rename layout to `kiln_ast` counterfactual
+  views (`NsCounterfactual::rename_ns`, `NsPath`, `NsMerge`,
+  `ns_rename_merges`, and `NsViewError::{InvalidRename, OverlappingRename,
+  MacroNamespaceName}`). Supports absolute target paths, implied wrapper
+  parents, recursive merging into existing namespaces, symmetric cross-kind
+  namespace-vs-non-namespace conflict rejection, inline-namespace
+  ordering checks, macro-origin namespace-name refusal, `NamespaceLookupAt`
+  layout reuse (`lookup_in_namespace`, `resolve_ns_path`, `ns_closure`,
+  `rename_merges`), and `RequalSession` respelling over renamed paths
+  (spec/ast.md §4.3.1).
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced

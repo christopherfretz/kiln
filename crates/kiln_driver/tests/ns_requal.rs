@@ -140,6 +140,31 @@ fn check_constant(src: &str, value: u8) {
 }
 
 #[test]
+fn respelling_uses_the_renamed_descendant_path() {
+    let src = concat!(
+        "#define VALUE 1\n",
+        "namespace llvm { namespace yaml { constexpr int value = VALUE; } }\n",
+        "constexpr int probe = ::llvm::yaml::value;\n",
+    );
+    let proposal = parse(src, |fe, _, _| {
+        let llvm = ns(fe.ast, &["llvm"]);
+        let yaml = ns(fe.ast, &["llvm", "yaml"]);
+        let target = [fe.ast.symbols().intern("mason")];
+        let cf = NsCounterfactual { rename_ns: &[(llvm, &target)], ..NsCounterfactual::NONE };
+        let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        let at = src.find("::llvm::yaml::value").unwrap() + "::llvm::yaml::".len();
+        let r = row(fe, at, RefRole::Expr);
+        assert!(respell_admissible(&session, r, 0, NsRef::Real(fe.ast.tu), true).is_err());
+        let path = respell_admissible(&session, r, 2, NsRef::Real(yaml), true).unwrap();
+        spell(fe.ast, &path, true)
+    });
+    assert_eq!(proposal, "::mason::yaml::");
+    let edited =
+        src.replace("namespace llvm", "namespace mason").replace("::llvm::yaml::", &proposal);
+    parse(&format!("{edited}\nstatic_assert(probe == 1);"), |_, _, _| {});
+}
+
+#[test]
 fn keeping_a_qualifier_rechecks_the_alias_after_the_move() {
     let src = concat!(
         "namespace other { inline namespace v1 { constexpr int f() { return 1; } } }\n",
