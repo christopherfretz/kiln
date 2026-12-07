@@ -359,8 +359,33 @@ impl ExprFlags {
 
 /// Expression dependence (spec/ast.md §5.1; [temp.dep.expr],
 /// [temp.dep.constexpr]).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct ExprDeps(u8);
+
+impl kiln_snap::Snap for ExprDeps {
+    fn put(&self, w: &mut kiln_snap::Writer) {
+        self.0.put(w);
+    }
+
+    fn get(r: &mut kiln_snap::Reader<'_>) -> Result<Self, kiln_snap::SnapError> {
+        Ok(ExprDeps(r.get()?))
+    }
+
+    const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("struct", "ExprDeps")
+        .note("ExprDeps: LOCAL bit 5 for template-local refs")
+        .field::<u8>("0")
+        .finish();
+
+    fn schema(s: &mut kiln_snap::Schema) {
+        let d = kiln_snap::Desc::new("struct")
+            .hash(Self::SCHEMA_HASH)
+            .note("ExprDeps: LOCAL bit 5 for template-local refs")
+            .field::<u8>("0");
+        if s.register::<Self>(d) {
+            u8::schema(s);
+        }
+    }
+}
 
 impl ExprDeps {
     /// No dependence.
@@ -375,6 +400,11 @@ impl ExprDeps {
     pub const UNEXPANDED_PACK: ExprDeps = ExprDeps(8);
     /// Contains an error (recovery expression or error type).
     pub const ERROR: ExprDeps = ExprDeps(16);
+    /// References a non-dependent local variable, parameter, structured
+    /// binding, or contract result binding of a template function/block:
+    /// not instantiation-dependent (`[temp.dep]`), but template instantiation
+    /// must rebuild the expression to remap the local declaration.
+    pub const LOCAL: ExprDeps = ExprDeps(32);
     /// Type-, value- and instantiation-dependent.
     pub const TYPE_VALUE_INST: ExprDeps = ExprDeps(7);
     /// Value- and instantiation-dependent.
@@ -1180,6 +1210,10 @@ impl ExprNode {
     pub const fn is_value_dependent(&self) -> bool {
         self.deps.contains(ExprDeps::VALUE)
     }
+    /// True if instantiation-dependent.
+    pub const fn is_instantiation_dependent(&self) -> bool {
+        self.deps.contains(ExprDeps::INSTANTIATION)
+    }
 }
 
 /// Side record of a `DeclRefExpr` with a qualifier, explicit template
@@ -1580,6 +1614,11 @@ pub struct ColdExprData {
     /// (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`, spec/ast.md §5.11,
     /// WP-3784), recorded only when the type contains a written expression.
     pub dtor_written_type: ColdMap<ExprId, QualType>,
+    /// The target type as written of a conversion-function-id expression
+    /// (`s.operator void_t<typename T::conv>*()`, `&S::operator ptr<T>`,
+    /// spec/ast.md §5.11, WP-4704), recorded when instantiation-dependent so
+    /// `DeclNameView::Conversion` stays canonical (spec/ast.md §3).
+    pub conv_written_type: ColdMap<ExprId, QualType>,
     /// A value-dependent `OffsetOfExpr`: the operand type and the
     /// designator as written, rebuilt at instantiation (clang keeps its
     /// `OffsetOfNode`s; spec/sema.md §5.8).
@@ -1873,6 +1912,7 @@ impl Default for ColdExprData {
             cast_written: ColdMap::new("cast_written"),
             compound_literal_written: ColdMap::new("compound_literal_written"),
             dtor_written_type: ColdMap::new("dtor_written_type"),
+            conv_written_type: ColdMap::new("conv_written_type"),
             offsetof_pattern: ColdMap::new("offsetof_pattern"),
             offsetof_layout: ColdMap::new("offsetof_layout"),
             offsetof_designator: ColdMap::new("offsetof_designator"),
@@ -2114,6 +2154,16 @@ impl ExprArena {
             }
         }
         None
+    }
+
+    /// The target type as written of a conversion-function-id expression, when
+    /// it is instantiation-dependent ([`ColdExprData::conv_written_type`],
+    /// spec/ast.md §5.11, WP-4704).
+    pub fn conv_written_type(&self, e: ExprId) -> Option<QualType> {
+        if self.cold.conv_written_type.is_empty() {
+            return None;
+        }
+        self.cold.conv_written_type.get(e).copied()
     }
 
     /// The type as written of `CXXUnresolvedConstructExpr` `e`: the
@@ -2974,6 +3024,9 @@ impl ExprArena {
         if let Some(&x) = cold.dtor_written_type.get(e) {
             let _ = cold.dtor_written_type.insert(id, x);
         }
+        if let Some(&x) = cold.conv_written_type.get(e) {
+            let _ = cold.conv_written_type.insert(id, x);
+        }
         if let Some(&x) = cold.trait_rhs_loc.get(e) {
             let _ = cold.trait_rhs_loc.insert(id, x);
         }
@@ -3574,6 +3627,12 @@ impl ExprArena {
         self.nodes[e.index() as usize].deps |= ExprDeps::INSTANTIATION;
     }
 
+    /// Marks `e` as containing an unexpanded parameter pack (and therefore
+    /// instantiation-dependent). Call it before any parent of `e` is built.
+    pub fn mark_unexpanded_pack(&mut self, e: ExprId) {
+        self.nodes[e.index() as usize].deps |= ExprDeps::INSTANTIATION | ExprDeps::UNEXPANDED_PACK;
+    }
+
     /// Marks `e` value- and instantiation-dependent: a requires-expression
     /// whose requirements passed an access check only speculatively in a
     /// template pattern is evaluated in each instantiation. Call it before
@@ -3981,6 +4040,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.cast_written.mem_row().prefixed("cold"));
         r.push(self.cold.compound_literal_written.mem_row().prefixed("cold"));
         r.push(self.cold.dtor_written_type.mem_row().prefixed("cold"));
+        r.push(self.cold.conv_written_type.mem_row().prefixed("cold"));
         r.push(self.cold.offsetof_pattern.mem_row().prefixed("cold"));
         r.push(self.cold.offsetof_layout.mem_row().prefixed("cold"));
         r.push(self.cold.offsetof_designator.mem_row().prefixed("cold"));

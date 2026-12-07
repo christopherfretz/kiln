@@ -835,7 +835,13 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        if hit {
+        if hit
+            || self
+                .ast
+                .exprs
+                .conv_written_type(e)
+                .is_some_and(|t| self.type_names_enclosing(t, max_depth, enc, lvl))
+        {
             return true;
         }
         if self

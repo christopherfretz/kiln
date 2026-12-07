@@ -1363,10 +1363,10 @@ impl Sema<'_, '_> {
     /// qualifier (`is_same<void, void_t<decltype(x)>>::value`), whose
     /// substitution can fail; a type operand counts
     /// (`sizeof(void_t<decltype(x)>*)`, `__is_same(U, first_t<int,
-    /// decltype(x)>)`; WP-465). A reference to a local declaration of a
-    /// template (`constexpr int N = 3; TC<N>`) is instantiation-dependent
-    /// in kiln only so that it is remapped; clang folds it, and so does
-    /// kiln.
+    /// decltype(x)>)`; WP-465). References to non-dependent locals of a
+    /// template (`constexpr int N = 3; TC<N>`) carry `ExprDeps::LOCAL`
+    /// rather than `ExprDeps::INSTANTIATION`, so clang and kiln both fold
+    /// them here.
     fn type_instantiation_dependent(&self, e: ExprId) -> bool {
         use kiln_ast::expr::{ExprDeps, ExprKind};
         let (x, t) = (&self.ast.exprs, &self.ast.types);
@@ -1400,6 +1400,10 @@ impl Sema<'_, '_> {
     /// declared type (an expanded pack's element type), or that type
     /// substituted with the `prior` arguments and checked. `Err` after a
     /// diagnostic or for an erroneous type.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "opens and closes NttpType key scope around substitution"
+    )]
     fn nttp_arg_param_type(
         &mut self,
         tmpl: DeclId,
@@ -1416,24 +1420,81 @@ impl Sema<'_, '_> {
         let declared =
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
         let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
-        let key = if substituted {
-            self.nttp_type_key(p).filter(|_| !prior.contains(&TemplateArg::NULL))
-        } else {
-            None
-        };
+        let mut nttp_key = None;
+        let mut expected_key = None;
+        let mut nttp_deleg = None;
+        let mut parent_owner = None;
+        let mut trapped = 0;
+        let mut saved_first = None;
+        let mut attempt_mark = None;
+        let mut lambdas = 0;
+        let mut prior_list = ArgListId::EMPTY;
         if substituted {
+            prior_list = self.ast.types.arg_list(prior);
+            let mut param_source = p;
+            let mut parent = None;
+            if self.ast.written_refs.subst_keys_on() {
+                param_source =
+                    kiln_ast::written_refs::WrittenRefs::subst_written_decl(&self.ast, p);
+                let owns_key = depth == 0
+                    && (matches!(
+                        self.kind_of(tmpl),
+                        DeclKind::ClassTemplate
+                            | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
+                            | DeclKind::Concept
+                    ) || (self.kind_of(tmpl) == DeclKind::FunctionTemplate
+                        && !self.in_own_function_deduction(tmpl)));
+                let delegation =
+                    self.nttp_type_delegation(tmpl, param_source, prior_list, owns_key);
+                parent_owner = delegation.and_then(|_| self.written_key_owner_for_nttp(p));
+                nttp_deleg = delegation;
+                parent = delegation.and_then(|d| {
+                    if self.default_arg_prior_is_dependent(d.args) {
+                        self.written_key_scope_for_nttp(p)
+                    } else {
+                        if let Some(scope) = self.written_key_scope_for_nttp(p) {
+                            self.key_scope_delegate_to(scope, d.kind, d.template, d.args, d.extra);
+                        }
+                        None
+                    }
+                });
+                if owns_key {
+                    expected_key = delegation;
+                }
+            }
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
                 return Err(());
             }
-            let l = self.ast.types.arg_list(prior);
-            self.set_frame_args(l);
-            // The alias's separate substitution key still needs the
-            // ordinary evidence for uncovered names in its parameter head.
-            // Audit (and charge a miss to) the caller without borrowing it.
-            if self.kind_of(tmpl) != DeclKind::TypeAliasTemplate {
-                self.borrow_nttp_type_key(key.map(|(owner, _)| owner));
+            if let Some(d) = nttp_deleg {
+                let refs = &self.ast.written_refs;
+                let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
+                if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                    nttp_key = self.key_scope_open_with_region(
+                        d.kind,
+                        d.template,
+                        param_source,
+                        d.args,
+                        d.extra,
+                        None,
+                    );
+                    if let Some(key) = nttp_key {
+                        self.key_scope_defer_parent(key, parent);
+                    }
+                }
             }
+            if nttp_key.is_some() || expected_key.is_some() {
+                trapped = self.sfinae_errors();
+                if nttp_key.is_some() {
+                    if self.inst.stack.is_sfinae() {
+                        saved_first = self.save_outer_sfinae_first(trapped);
+                    }
+                    attempt_mark = self.written_substitution_attempt_mark();
+                    lambdas = self.ast.exprs.lambdas.len();
+                }
+            }
+            self.set_frame_args(prior_list);
         }
         let r = elem.map_or_else(|| self.nttp_type(tmpl, depth, p, prior, at), Ok).and_then(|t| {
             if substituted && !self.is_error_type(t) && !self.ast.types.is_dependent(t) {
@@ -1443,23 +1504,169 @@ impl Sema<'_, '_> {
                     return Err(());
                 }
             }
-            Ok(t)
+            if self.is_error_type(t) { Err(()) } else { Ok(t) }
         });
         if substituted {
-            self.pop_inst_frame();
-            if r.is_ok()
-                || key.is_none_or(|(owner, _)| {
-                    self.key_scopes.scopes[owner.0 as usize].kind != SubstKind::Deduction
-                })
+            let sfinae_trapped =
+                (nttp_key.is_some() || expected_key.is_some()) && self.sfinae_errors() > trapped;
+            if let Some(key) = nttp_key
+                && self.key_scope_records(key)
+                && let Ok(t) = r
+                && !sfinae_trapped
+                && let Some(d) = nttp_deleg
             {
-                self.account_nttp_type_key(key.and_then(|(_, mark)| mark), p);
+                let dependent_args = self.default_arg_prior_is_dependent(d.args);
+                let root = if dependent_args {
+                    Some(self.ast.types.canonical(t))
+                } else if prior_list == d.args {
+                    Some(t)
+                } else {
+                    let canon_prior = self.ast.types.args(d.args).to_vec();
+                    self.replay_alias_key_root(|s| {
+                        s.nttp_type(tmpl, depth, p, &canon_prior, at)
+                            .map_err(|()| crate::templ::subst::SubstFail)
+                    })
+                };
+                if let Some(root_ty) = root {
+                    self.key_scope_set_root(key, &[RootSlot::ty(root_ty)]);
+                } else {
+                    self.key_scope_poison_missing_root(key);
+                }
+            }
+            self.pop_inst_frame();
+            self.finish_nttp_type_key(
+                nttp_key,
+                expected_key,
+                nttp_deleg,
+                parent_owner,
+                r,
+                sfinae_trapped,
+                saved_first,
+                attempt_mark,
+                lambdas,
+            );
+        }
+        r
+    }
+
+    /// Whether `nttp_arg_param_type` is running for function template `tmpl`'s
+    /// own parameter during `tmpl`'s own deduction (stays transparent inside
+    /// `tmpl`'s `Deduction` key scope; WP-4720).
+    fn in_own_function_deduction(&self, tmpl: DeclId) -> bool {
+        if self.kind_of(tmpl) != DeclKind::FunctionTemplate {
+            return false;
+        }
+        let ft_first = self.ast.first(tmpl);
+        for f in self.inst.stack.frames.iter().rev() {
+            if f.kind == FrameKind::DeducedArgSubstitution {
+                return self.ast.first(f.entity) == ft_first;
+            }
+            match f.kind {
+                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                    if self.ast.first(f.template) == ft_first && f.sfinae != Some(true) => {}
+                FrameKind::LambdaSubstitution
+                | FrameKind::BindingInit
+                | FrameKind::RequirementInstantiation => {}
+                _ => return false,
             }
         }
-        let pty = r?;
-        if self.is_error_type(pty) {
-            return Err(());
+        false
+    }
+
+    fn nttp_type_delegation(
+        &mut self,
+        tmpl: DeclId,
+        source: DeclId,
+        args: ArgListId,
+        owns_key: bool,
+    ) -> Option<SubstDelegation> {
+        if !self.ast.written_refs.subst_keys_on()
+            || !owns_key
+            || self.kind_of(tmpl) == DeclKind::TemplateTemplateParm
+        {
+            return None;
         }
-        Ok(pty)
+        if self.default_arg_prior_is_dependent(args) && self.has_template_template_argument(args) {
+            return None;
+        }
+        Some(SubstDelegation {
+            kind: SubstKind::NttpType,
+            template: self.ast.first(tmpl),
+            args: self.ast.types.canonical_args(args),
+            extra: source.raw(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "closes NTTP-type key with attempt state")]
+    fn finish_nttp_type_key(
+        &mut self,
+        key: Option<crate::written_keys::KeyScopeId>,
+        expected: Option<SubstDelegation>,
+        deleg: Option<SubstDelegation>,
+        parent: Option<crate::written_keys::KeyScopeId>,
+        result: Result<QualType, ()>,
+        sfinae_trapped: bool,
+        saved_first: Option<kiln_diag::Diag>,
+        attempt_mark: Option<(usize, usize)>,
+        lambdas: usize,
+    ) {
+        if key.is_none() && expected.is_none() {
+            return;
+        }
+        let failed_reason = if key.is_some() {
+            self.finish_nested_sfinae_reason(saved_first)
+        } else {
+            kiln_ast::written_refs::FailReason::MISMATCH
+        };
+        let subst_failed = result.is_err() || sfinae_trapped;
+        if let Some(key) = key {
+            let close = if subst_failed {
+                if self.inst.stack.is_sfinae() && !self.inst.fatal {
+                    crate::written_keys::CloseKind::Failed {
+                        reason: failed_reason,
+                        reached: &[],
+                        stable: self.ast.exprs.lambdas.len() == lambdas,
+                    }
+                } else {
+                    crate::written_keys::CloseKind::Aborted
+                }
+            } else {
+                crate::written_keys::CloseKind::Completed(
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                )
+            };
+            let committed = self.close_attempt_key(key, close);
+            let covered_key = committed.or_else(|| {
+                (!subst_failed)
+                    .then(|| {
+                        deleg.and_then(|d| {
+                            self.ast.written_refs.subst_key_of(d.kind, d.template, d.args, d.extra)
+                        })
+                    })
+                    .flatten()
+            });
+            if let Some(key_id) = covered_key {
+                self.cover_attempt_occurrences_with_key(attempt_mark, key_id);
+                if subst_failed
+                    && let Some(d) = deleg
+                    && self.ast.written_refs.subst_key(key_id).outcome
+                        == kiln_ast::written_refs::SubstOutcome::Failed
+                {
+                    self.note_failed_child_delegation(parent, d);
+                }
+            }
+        }
+        if !subst_failed
+            && let Some(d) = expected
+            && (!self.default_arg_prior_is_dependent(d.args)
+                || self
+                    .ast
+                    .written_refs
+                    .subst_key_of(d.kind, d.template, d.args, d.extra)
+                    .is_some())
+        {
+            self.note_completed_written_substitution(Some(d));
+        }
     }
 
     /// The definition-time check of value-dependent argument `e` for

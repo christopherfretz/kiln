@@ -2,7 +2,7 @@
 14:16-14:17  type  'S' -> n::S@12:8 in=(anonymous)@14:19
 16:30-16:31  type  'T' -> T@16:17 in=a@16:33
 16:38-16:42  expr  'swap' -> (dependent) in=body@16:25 def=0+adl
-16:38-16:42  expr  'swap' -> (unresolved) spec=body<n::U>@16:25 adl-ns=n@11:11 adl-cls=n::U@13:8 adl-bring=n@11:11<-n::U@13:8
+16:38-16:42  expr  'swap' -> (unresolved) spec=body<n::U>@16:25 adl-ns=n@11:11 adl-cls=n::U@13:8 adl-bring=n@11:11<-n::U@13:8 routes=adl-ns(n@11:11->n::swap@14:6)
 16:38-16:42  expr  'swap' -> n::swap@14:6 spec=body<n::S>@16:25 how=adl adl-ns=n@11:11 adl-cls=n::S@12:8 adl-bring=n@11:11<-n::S@12:8 routes=adl-ns(n@11:11->n::swap@14:6)
 16:43-16:44  expr  'a' -> a@16:33 in=body@16:25
 16:46-16:47  expr  'a' -> a@16:33 in=body@16:25

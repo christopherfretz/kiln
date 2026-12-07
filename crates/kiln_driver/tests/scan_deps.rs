@@ -655,3 +655,168 @@ fn differential_against_clang_scan_deps() {
     }
     eprintln!("differential: {ran} clang-scan-deps versions compared");
 }
+
+fn run_scanner_exe(exe: &Path, dir: &Path, args: &[&str]) -> Out {
+    let o = Command::new(exe).args(args).current_dir(dir).stdin(Stdio::null()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "{} {args:?} panicked:\n{stderr}", exe.display());
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr,
+    }
+}
+
+fn compat_probe_doc(pairs: &[(&str, &str)]) -> String {
+    let rules: Vec<String> = pairs.iter().map(|(out, m)| rule(out, &[requires(&[m])])).collect();
+    format!(
+        "{{\n  \"revision\": 0,\n  \"rules\": [\n{}\n  ],\n  \"version\": 1\n}}\n",
+        rules.join(",\n")
+    )
+}
+
+const COMPAT_PROBE_SRC: &str = "\
+#if __clang_major__ == 19
+import mod19;
+#elif __clang_major__ == 22
+import mod22;
+#else
+import mod_other;
+#endif
+";
+
+/// WP-4729: `clang-scan-deps-NN` (and `<triple>-clang-scan-deps-NN`) applies
+/// compat `NN` to CDB entries with unversioned compilers when no explicit
+/// `-fclang-compat=` is present, without overriding versioned clang compilers
+/// or explicit `-fclang-compat=` flags; unsupported scanner majors keep
+/// default `22` silently.
+#[test]
+fn scanner_compat_cdb_precedence() {
+    fn c(cc: &str) -> [&str; 4] {
+        [cc, "-std=c++20", "-c", "probe.cpp"]
+    }
+    let dir = scratch("compat-scan-deps-cdb");
+    let d = dir.canonicalize().unwrap();
+    std::fs::write(d.join("probe.cpp"), COMPAT_PROBE_SRC).unwrap();
+
+    let kpp_path = bin("kiln++");
+    let k_path = bin("kiln");
+    let kpp = kpp_path.to_str().unwrap();
+    let k = k_path.to_str().unwrap();
+
+    let cmds = [
+        c("clang++"),
+        c(kpp),
+        c("c++"),
+        c("clang"),
+        c("cc"),
+        c(k),
+        c("clang++-22"),
+        c("x86_64-linux-gnu-clang++-22"),
+        c("clang-c++-22"),
+        c("clang-g++-22"),
+        c("clang++-20"),
+        c("clang++-19"),
+    ];
+    let explicit22 = ["clang++", "-fclang-compat=22", "-std=c++20", "-c", "probe.cpp"];
+    let explicit19 = ["clang++-22", "-fclang-compat=19", "-std=c++20", "-c", "probe.cpp"];
+    let db = write_db(
+        &d,
+        &[
+            (&d, "probe.cpp", Ok(&cmds[0]), Some("a_clangxx.o")),
+            (&d, "probe.cpp", Ok(&cmds[1]), Some("b_kilnxx.o")),
+            (&d, "probe.cpp", Ok(&cmds[2]), Some("c_cxx.o")),
+            (&d, "probe.cpp", Ok(&cmds[3]), Some("d_clang.o")),
+            (&d, "probe.cpp", Ok(&cmds[4]), Some("e_cc.o")),
+            (&d, "probe.cpp", Ok(&cmds[5]), Some("f_kiln.o")),
+            (&d, "probe.cpp", Ok(&cmds[6]), Some("g_ver22.o")),
+            (&d, "probe.cpp", Ok(&cmds[7]), Some("h_target_ver22.o")),
+            (&d, "probe.cpp", Ok(&cmds[8]), Some("i_c_plus_22.o")),
+            (&d, "probe.cpp", Ok(&cmds[9]), Some("j_g_plus_22.o")),
+            (&d, "probe.cpp", Ok(&cmds[10]), Some("k_ver_unsupported.o")),
+            (&d, "probe.cpp", Ok(&explicit22), Some("l_explicit22.o")),
+            (&d, "probe.cpp", Ok(&explicit19), Some("m_explicit19.o")),
+            (&d, "probe.cpp", Ok(&cmds[11]), Some("n_ver19.o")),
+        ],
+    );
+    let db_str = db.to_str().unwrap();
+
+    let want_19 = compat_probe_doc(&[
+        ("a_clangxx.o", "mod19"),
+        ("b_kilnxx.o", "mod19"),
+        ("c_cxx.o", "mod19"),
+        ("d_clang.o", "mod19"),
+        ("e_cc.o", "mod19"),
+        ("f_kiln.o", "mod19"),
+        ("g_ver22.o", "mod22"),
+        ("h_target_ver22.o", "mod22"),
+        ("i_c_plus_22.o", "mod22"),
+        ("j_g_plus_22.o", "mod22"),
+        ("k_ver_unsupported.o", "mod22"),
+        ("l_explicit22.o", "mod22"),
+        ("m_explicit19.o", "mod19"),
+        ("n_ver19.o", "mod19"),
+    ]);
+    let want_default_22 = compat_probe_doc(&[
+        ("a_clangxx.o", "mod22"),
+        ("b_kilnxx.o", "mod22"),
+        ("c_cxx.o", "mod22"),
+        ("d_clang.o", "mod22"),
+        ("e_cc.o", "mod22"),
+        ("f_kiln.o", "mod22"),
+        ("g_ver22.o", "mod22"),
+        ("h_target_ver22.o", "mod22"),
+        ("i_c_plus_22.o", "mod22"),
+        ("j_g_plus_22.o", "mod22"),
+        ("k_ver_unsupported.o", "mod22"),
+        ("l_explicit22.o", "mod22"),
+        ("m_explicit19.o", "mod19"),
+        ("n_ver19.o", "mod19"),
+    ]);
+
+    let target_scan_19 = d.join("x86_64-linux-gnu-clang-scan-deps-19");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &target_scan_19).unwrap();
+    let scan_20 = d.join("clang-scan-deps-20");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &scan_20).unwrap();
+
+    for (scanner, want) in [
+        (bin("clang-scan-deps-19"), &want_19),
+        (target_scan_19, &want_19),
+        (scan_20, &want_default_22),
+        (bin("clang-scan-deps-22"), &want_default_22),
+    ] {
+        let out =
+            run_scanner_exe(&scanner, &d, &["-format=p1689", "-compilation-database", db_str]);
+        assert_eq!(out.code, 0, "{}: {}", scanner.display(), out.stderr);
+        assert_eq!(&out.stdout, want, "{}", scanner.display());
+    }
+}
+
+/// WP-4729: `--` mode follows the same scanner compat precedence as
+/// compilation databases.
+#[test]
+fn scanner_compat_dash_dash_precedence() {
+    let dir = scratch("compat-scan-deps-dash");
+    let d = dir.canonicalize().unwrap();
+    std::fs::write(d.join("probe.cpp"), COMPAT_PROBE_SRC).unwrap();
+
+    let scan19 = bin("clang-scan-deps-19");
+    for (cmd, want_mod) in [
+        (&["clang++", "-std=c++20", "-c", "probe.cpp", "-o", "probe.o"][..], "mod19"),
+        (&["clang++-22", "-std=c++20", "-c", "probe.cpp", "-o", "probe.o"][..], "mod22"),
+        (
+            &["clang++", "-fclang-compat=22", "-std=c++20", "-c", "probe.cpp", "-o", "probe.o"][..],
+            "mod22",
+        ),
+    ] {
+        let mut args = vec!["-format=p1689", "--"];
+        args.extend_from_slice(cmd);
+        let out = run_scanner_exe(&scan19, &d, &args);
+        assert_eq!(out.code, 0, "{cmd:?}: {}", out.stderr);
+        assert_eq!(
+            out.stdout,
+            doc(&format!("      \"primary-output\": \"probe.o\",\n{}\n", requires(&[want_mod]))),
+            "{cmd:?}"
+        );
+    }
+}

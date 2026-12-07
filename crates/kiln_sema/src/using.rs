@@ -401,6 +401,7 @@ impl Sema<'_, '_> {
             return None;
         }
         if self.is_dependent_ctx(q.ctx)
+            || self.is_dependent_conversion_name(name)
             || self
                 .ast
                 .types

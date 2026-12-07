@@ -34,6 +34,7 @@ cargo xtask test [options] [paths...]
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
 | `--timeout <secs>` | Run-time limit for test binaries (float seconds, default 10). Compiles have a fixed 120 s limit. Every process runs in its own process group, and a timeout kills the group, so a compiler's subprocess (clang's `cc1`) cannot outlive it. `cargo xtask libcxx` takes the same option for its test binaries (default 30 s; its compile limit is `--compile-timeout`, 120 s, 300 s with `--profile debug`, `spec/libcxx.md` "Build profiles"); a long libc++ test, such as `rand.dist.bern.negbin/eval.pass.cpp` (about 31 s even as clang's `-O0` binary, `REQUIRES: long_tests`), gets `--run-timeout-long` instead (default 240 s, `spec/libcxx.md` "Timeouts and retries"). |
+| `--slow-threshold <secs>` | Report every test whose elapsed time is at least `<secs>` seconds (float seconds, default `30`; `0` disables) in a `slow tests (>= <secs>s):` block after the summary line (see "Output"). WP-4733. |
 | `--mem-limit <MiB>` | Address-space cap of every process a test runs: compiler, oracle and the built binaries. Default 8192; `0` disables the default cap (a test's `mem<=N` still applies). See "Resource limits". |
 | `-v, --verbose` | Print every result and every command that was run. |
 | `-h, --help` | Usage. |
@@ -2057,6 +2058,28 @@ it runs alongside:
 - The run header names the pool: `N jobs (jobserver fifo:<path>)`
   (`xtask libcxx`: `(-j N, jobserver fifo:<path>)`).
 
+### Heavy test serialization
+
+Tests that compile libc++'s `std.cppm` or `std.compat.cppm` (auto-detected from
+`//@ module:` lines referencing `std.cppm` / `std.compat.cppm`, or from an
+implicit `import std;` / `import std.compat;` with no overriding `//@ module:`
+for `std`/`std.compat`) are CPU- and memory-bandwidth-heavy under debug builds
+of kiln, so the worker pool runs them exclusively in a second phase (WP-4733,
+`runner::WorkQueue`):
+
+- Selected tests are partitioned into a `normal` queue and a `heavy` queue
+  (each preserving sorted test order).
+- **Phase 1 (normal tests):** workers pull from `normal` at full `-j`
+  parallelism with zero contention from `std.cppm` compiles.
+- **Phase 2 (heavy tests):** once every normal test has finished (all normal
+  slot guards dropped), heavy tests run strictly one at a time with zero
+  concurrent normal or heavy tests, avoiding the ~1.8–2x single-compile
+  slowdown caused by multi-worker contention on 4-vCPU CI runners.
+- Workers waiting on the phase boundary or on an in-flight heavy test wait on
+  a condvar while holding no jobserver token; RAII slot guards release their
+  slot even on panic.
+- Results are stored by original test index, so output ordering is unchanged.
+
 ## Outcomes
 
 The outcomes are evaluated in this order:
@@ -2113,6 +2136,16 @@ a clang oracle's crash that was retried successfully ("Oracle"). A result
 with both has one entry, and both notes joined by `; `.
 
 The parity report ("Parity report") counts KILLED in its fail column.
+
+When `--slow-threshold <secs>` is enabled (default `30` s; `0` disables)
+and at least one test's elapsed time is at least the threshold, a slow-test
+block follows the summary line, sorted slowest first (ties broken by test
+name):
+
+```
+slow tests (>= 30.0s):
+   120.05s  tests/conformance/module.import/import-std-hidden.cpp (FAIL)
+```
 
 Scratch files live in `<target>/xtask-test/run-<pid>-<nanos>/t<index>/`. Each
 test's directory is removed when the test finishes, and the run directory is
@@ -2416,14 +2449,25 @@ manual / M4-gate check.
 [--unit-group <group>]` is the merge gate (`docs/AGENTS.md` rule 3). It
 runs, stopping at the first failing step:
 
-0. four in-process lints, each listing every problem it finds:
+0. five in-process lints, each listing every problem it finds:
    `cargo xtask diag-split --check` (kiln_diag's id and group tables are
    in their area files with empty tails, spec/diag.md §2.4; the failure
-   says to run `cargo xtask diag-split`), and the per-WP Landed files
+   says to run `cargo xtask diag-split`), the per-WP Landed files
    (spec/README.md "Landed sections", `xtask/src/landed.rs`): each file
    under `spec/landed/` is `<spec>/WP-NNN.md` for an existing
    `spec/<spec>.md`, starts `# WP-NNN — <title>` with its own id, and has
-   a `| WP-NNN |` row in `docs/BACKLOG.md`; the local-path lint
+   a `| WP-NNN |` row in `docs/BACKLOG.md`; the changelog fragment lint
+   (`cargo xtask changelog --check`, `xtask/src/changelog.rs`,
+   `changelog.d/README.md`): `CHANGELOG.md` carries a unique
+   `## [Unreleased]` anchor and every file under `changelog.d/` other than
+   `README.md` is a valid `.md` fragment of Keep a Changelog `### <Kind>`
+   sections (with optional space-separated parenthesized tags and optional
+   lead-in prose paragraphs before `- ` bullets) whose sections do not already
+   appear verbatim in `CHANGELOG.md`; `cargo xtask changelog`
+   also provides `--check --expect-empty` (pre-tag check failing on any
+   leftover fragment) and `--into <version>` (folding or previewing under a
+   unique `## [<version>]` / `## [<version>] - <date>` heading for late
+   release-gate fixes or patch releases); the local-path lint
    (`xtask/src/local_paths.rs`, WP-1886): no file `git ls-files` lists,
    other than binary (non-UTF-8 or NUL-holding) files, holds an absolute
    path starting `/Volumes/`, `/Users/`, `/home/<user>/` (a lower-case
@@ -2462,7 +2506,7 @@ runs, stopping at the first failing step:
    for N sites) differs from its markers, or when its row is not an
    `open` / `in progress` row of `docs/BACKLOG.md` or `excluded:
    <reason>`, or when a unit under a gap-list lead has neither a marker
-   nor an open row; line numbers play no part. All four run before `ci` fails;
+   nor an open row; line numbers play no part. All five run before `ci` fails;
 1. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
    warnings`, `cargo test --workspace`. A step that fails with rustc's
    `error[E0463]` (can't find crate) on a line of its stderr is rerun

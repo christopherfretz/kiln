@@ -334,8 +334,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 264 (WP-4658) carries complete dependent alias withholding decisions.
 /// Version 265 (WP-4702) carries function-prototype parameter text-owner links in written references.
 /// Version 266 (WP-4721) carries typed destructor-companion links in written references.
-/// Version 267 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
-pub(crate) const FORMAT_VERSION: u32 = 267;
+/// Version 267 (WP-4704) adds `ColdExprData::conv_written_type`.
+/// Version 268 (WP-4720) carries `SubstKind::NttpType` substitution keys.
+/// Version 269 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) for
+/// non-dependent template-local references instead of `ExprDeps::INSTANTIATION`.
+/// Version 270 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
+pub(crate) const FORMAT_VERSION: u32 = 270;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -589,6 +593,10 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
 const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
 
+/// The producer keys non-type template parameter type substitutions (WP-4720).
+const NTTP_TYPE_KEYS: &str = "written-reference nttp-type keys";
+const NTTP_TYPE_KEYS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -627,6 +635,7 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
+        add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1016,6 +1025,7 @@ fn cxx_policy_difference(
                 DESTRUCTOR_WRITTEN_TYPES_POLICY,
                 "destructor written types differ",
             ),
+            (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);

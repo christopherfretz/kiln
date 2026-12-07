@@ -1,0 +1,255 @@
+10:20-10:21  type  'T' -> T@10:17 in=mk@10:22
+13:12-13:17  base  'Base0' -> Base0@9:8 in=n1::A@13:8
+16:26-16:27  mem-init  'x' -> n1::S::x@15:9 in=n1::S::S@16:15
+16:28-16:29  expr  'v' -> v@16:21 in=n1::S::S@16:15
+18:8-18:13  type  'Base0' -> Base0@9:8 in=(anonymous)@18:13
+19:1-19:2  type  'S' -> n1::S@14:8 in=n1::make_s@19:3
+19:10-19:15  type  'Base0' -> Base0@9:8 in=(anonymous)@19:15
+23:12-23:17  base  'Base0' -> Base0@9:8 in=n2::C@23:8
+24:13-24:18  type  'Base0' -> Base0@9:8 in=(anonymous)@24:18
+29:29-29:30  expr  'f' -> (dependent) in=NT@30:8 def=0+adl
+29:29-29:30  expr  'f' -> n1::f@18:6 spec=NT@30:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+29:29-29:30  expr  'f' -> (unresolved) key=nttp-type:NT@30:8<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 routes=none failed
+29:29-29:30  expr  'f' -> n1::f@18:6 key=nttp-type:NT@30:8<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+29:34-29:35  type  'T' -> T@29:17 in=NT@30:8
+29:31-29:33  expr  'mk' -> (dependent) in=NT@30:8 def=1+adl
+29:31-29:33  expr  'mk' def=mk@10:22
+29:31-29:33  expr  'mk' -> mk<Bad>@10:22 found=mk@10:22 spec=NT@30:8 adl-ns= routes=ord(::->mk@10:22)
+29:31-29:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=NT@30:8 adl-ns= routes=ord(::->mk@10:22)
+29:31-29:33  expr  'mk' -> mk<Bad>@10:22 found=mk@10:22 key=nttp-type:NT@30:8<Bad>#1 adl-ns= routes=ord(::->mk@10:22) failed
+29:31-29:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=nttp-type:NT@30:8<n1::A>#1 adl-ns= routes=ord(::->mk@10:22)
+31:27-31:28  expr  'N' -> N@29:41 in=NT::type@31:11
+32:42-32:43  expr  'N' -> N@29:41 in=NT::n@32:31
+41:21-41:22  type  'T' -> T@40:17 in=ProbePartial@41:8
+41:49-41:50  type  'T' -> T@40:17 in=ProbePartial@41:8
+41:46-41:48  template  'NT' -> NT@30:8 in=ProbePartial@41:8
+41:8-41:20  spec-target  'ProbePartial' -> ProbePartial@37:8 in=ProbePartial@41:8
+44:28-44:30  nns  'n1' -> n1@12:11 in=static_assert@44:1 routes=ord(::->n1@12:11)
+44:32-44:33  type  'A' -> n1::A@13:8 q=44:28 in=static_assert@44:1 routes=qual(n1@12:11->n1::A@13:8)
+44:15-44:27  nns  'ProbePartial' -> ProbePartial@37:8 in=static_assert@44:1
+44:36-44:37  expr  'v' -> ProbePartial<n1::A>::v@42:26 q=44:15 in=static_assert@44:1
+45:28-45:31  type  'Bad' -> Bad@27:8 in=static_assert@45:1
+45:15-45:27  nns  'ProbePartial' -> ProbePartial@37:8 in=static_assert@45:1
+45:34-45:35  expr  'v' -> ProbePartial<Bad>::v@38:26 q=45:15 in=static_assert@45:1
+49:43-49:44  type  'T' -> T@48:17 in=ProbeSat@49:9
+49:40-49:42  template  'NT' -> NT@30:8 in=ProbeSat@49:9
+50:24-50:26  nns  'n1' -> n1@12:11 in=static_assert@50:1 routes=ord(::->n1@12:11)
+50:28-50:29  type  'A' -> n1::A@13:8 q=50:24 in=static_assert@50:1 routes=qual(n1@12:11->n1::A@13:8)
+50:15-50:23  concept  'ProbeSat' -> ProbeSat@49:9 in=static_assert@50:1
+51:25-51:28  type  'Bad' -> Bad@27:8 in=static_assert@51:1
+51:16-51:24  concept  'ProbeSat' -> ProbeSat@49:9 in=static_assert@51:1
+55:23-55:24  type  'T' -> T@54:17 in=ProbeAlias@55:7
+55:20-55:22  template  'NT' -> NT@30:8 in=ProbeAlias@55:7
+57:41-57:42  type  'T' -> T@56:17 in=(anonymous)@57:46
+57:30-57:40  template  'ProbeAlias' -> ProbeAlias@55:7 in=(anonymous)@57:46
+64:25-64:27  nns  'n1' -> n1@12:11 in=static_assert@64:1 routes=ord(::->n1@12:11)
+64:29-64:30  type  'A' -> n1::A@13:8 q=64:25 in=static_assert@64:1 routes=qual(n1@12:11->n1::A@13:8)
+64:15-64:24  expr  'via_alias' -> via_alias<n1::A>@57:15 found=via_alias@57:15 in=static_assert@64:1 adl-ns= routes=ord(::->via_alias@57:15)
+65:25-65:28  type  'Bad' -> Bad@27:8 in=static_assert@65:1
+65:15-65:24  expr  'via_alias' -> via_alias<Bad>@61:15 found=via_alias@61:15 in=static_assert@65:1 adl-ns= routes=ord(::->via_alias@61:15)
+68:31-68:32  type  'T' -> T@68:17 in=ProbeDefault@69:8
+68:28-68:30  template  'NT' -> NT@30:8 in=ProbeDefault@69:8
+71:45-71:46  type  'T' -> T@70:17 in=(anonymous)@71:50
+71:32-71:44  template  'ProbeDefault' -> ProbeDefault@69:8 in=(anonymous)@71:50
+78:27-78:29  nns  'n1' -> n1@12:11 in=static_assert@78:1 routes=ord(::->n1@12:11)
+78:31-78:32  type  'A' -> n1::A@13:8 q=78:27 in=static_assert@78:1 routes=qual(n1@12:11->n1::A@13:8)
+78:15-78:26  expr  'via_default' -> via_default<n1::A>@71:15 found=via_default@71:15 in=static_assert@78:1 adl-ns= routes=ord(::->via_default@71:15)
+79:27-79:30  type  'Bad' -> Bad@27:8 in=static_assert@79:1
+79:15-79:26  expr  'via_default' -> via_default<Bad>@75:15 found=via_default@75:15 in=static_assert@79:1 adl-ns= routes=ord(::->via_default@75:15)
+82:29-82:30  expr  'f' -> (dependent) in=fn_explicit@83:15 def=0+adl
+82:29-82:30  expr  'f' -> n1::f@18:6 spec=fn_explicit<n1::A, '\x00'>@83:15 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+82:29-82:30  expr  'f' -> (unresolved) key=nttp-type:fn_explicit@83:15<Bad>#1 how=adl adl-ns=:: adl-cls=Bad@27:8 adl-bring=::<-Bad@27:8 routes=none failed
+82:29-82:30  expr  'f' -> n1::f@18:6 key=nttp-type:fn_explicit@83:15<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+82:34-82:35  type  'T' -> T@82:17 in=fn_explicit@83:15
+82:31-82:33  expr  'mk' -> (dependent) in=fn_explicit@83:15 def=1+adl
+82:31-82:33  expr  'mk' def=mk@10:22
+82:31-82:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=fn_explicit<n1::A, '\x00'>@83:15 adl-ns= routes=ord(::->mk@10:22)
+82:31-82:33  expr  'mk' -> mk<Bad>@10:22 found=mk@10:22 key=nttp-type:fn_explicit@83:15<Bad>#1 adl-ns= routes=ord(::->mk@10:22) failed
+82:31-82:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=nttp-type:fn_explicit@83:15<n1::A>#1 adl-ns= routes=ord(::->mk@10:22)
+84:19-84:20  expr  'N' -> N@82:41 in=fn_explicit@83:15
+90:27-90:29  nns  'n1' -> n1@12:11 in=static_assert@90:1 routes=ord(::->n1@12:11)
+90:31-90:32  type  'A' -> n1::A@13:8 q=90:27 in=static_assert@90:1 routes=qual(n1@12:11->n1::A@13:8)
+90:15-90:26  expr  'fn_explicit' -> fn_explicit<n1::A, '\x00'>@83:15 found=fn_explicit@83:15 in=static_assert@90:1 adl-ns= routes=ord(::->fn_explicit@83:15)
+91:27-91:30  type  'Bad' -> Bad@27:8 in=static_assert@91:1
+91:15-91:26  expr  'fn_explicit' -> fn_explicit<Bad, 0>@87:15 found=fn_explicit@87:15 in=static_assert@91:1 adl-ns= routes=ord(::->fn_explicit@87:15)
+94:32-94:33  type  'T' -> T@94:17 in=NestedNT@95:8
+94:29-94:31  nns  'NT' -> NT@30:8 in=NestedNT@95:8
+94:39-94:43  type  'type' -> (dependent) q=94:29 in=NestedNT@95:8 dep-lookup=type-member
+94:39-94:43  type  'type' -> NT<n1::A, '\x00'>::type@31:11 spec=NestedNT@95:8
+94:39-94:43  type  'type' -> NT<n1::A, '\x00'>::type@31:11 key=nttp-type:NestedNT@95:8<n1::A>#1
+96:42-96:43  expr  'M' -> M@94:44 in=NestedNT::m@96:31
+99:52-99:53  type  'T' -> T@98:17 in=ProbeNested@99:9
+99:43-99:51  template  'NestedNT' -> NestedNT@95:8 in=ProbeNested@99:9
+100:27-100:29  nns  'n1' -> n1@12:11 in=static_assert@100:1 routes=ord(::->n1@12:11)
+100:31-100:32  type  'A' -> n1::A@13:8 q=100:27 in=static_assert@100:1 routes=qual(n1@12:11->n1::A@13:8)
+100:15-100:26  concept  'ProbeNested' -> ProbeNested@99:9 in=static_assert@100:1
+101:28-101:31  type  'Bad' -> Bad@27:8 in=static_assert@101:1
+101:16-101:27  concept  'ProbeNested' -> ProbeNested@99:9 in=static_assert@101:1
+105:26-105:27  type  'A' -> A@104:17 in=Same@105:9
+105:29-105:30  type  'B' -> B@104:26 in=Same@105:9
+107:30-107:31  type  'T' -> T@106:17 in=Integral@107:9
+107:51-107:52  type  'T' -> T@106:17 in=Integral@107:9
+111:20-111:28  concept  'Integral' -> Integral@107:9 in=SimpleConstrainedAuto@112:8
+113:34-113:35  expr  'f' -> (dependent) in=DepConstrainedAuto@114:8 def=0+adl
+113:34-113:35  expr  'f' -> n1::f@18:6 spec=DepConstrainedAuto@114:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+113:34-113:35  expr  'f' -> n1::f@18:6 key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+113:34-113:35  expr  'f' -> n1::f@18:6 key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+113:39-113:40  type  'T' -> T@113:17 in=DepConstrainedAuto@114:8
+113:36-113:38  expr  'mk' -> (dependent) in=DepConstrainedAuto@114:8 def=1+adl
+113:36-113:38  expr  'mk' def=mk@10:22
+113:36-113:38  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=DepConstrainedAuto@114:8 adl-ns= routes=ord(::->mk@10:22)
+113:36-113:38  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 adl-ns= routes=ord(::->mk@10:22)
+113:36-113:38  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> adl-ns= routes=ord(::->mk@10:22)
+113:20-113:24  concept  'Same' -> Same@105:9 in=DepConstrainedAuto@114:8
+116:10-116:12  nns  'n1' -> n1@12:11 in=ba@116:20 routes=ord(::->n1@12:11)
+116:14-116:15  type  'A' -> n1::A@13:8 q=116:10 in=ba@116:20 routes=qual(n1@12:11->n1::A@13:8)
+116:1-116:9  template  'BareAuto' -> BareAuto@110:8 in=ba@116:20
+117:23-117:25  nns  'n1' -> n1@12:11 in=sca@117:33 routes=ord(::->n1@12:11)
+117:27-117:28  type  'A' -> n1::A@13:8 q=117:23 in=sca@117:33 routes=qual(n1@12:11->n1::A@13:8)
+117:1-117:22  template  'SimpleConstrainedAuto' -> SimpleConstrainedAuto@112:8 in=sca@117:33
+118:20-118:22  nns  'n1' -> n1@12:11 in=dca@118:32 routes=ord(::->n1@12:11)
+118:24-118:25  type  'A' -> n1::A@13:8 q=118:20 in=dca@118:32 routes=qual(n1@12:11->n1::A@13:8)
+118:1-118:19  template  'DepConstrainedAuto' -> DepConstrainedAuto@114:8 in=dca@118:32
+121:29-121:30  expr  'f' -> (dependent) in=Pack@122:8 def=0+adl
+121:29-121:30  expr  'f' -> n1::f@18:6 spec=Pack@122:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+121:29-121:30  expr  'f' -> n1::f@18:6 key=nttp-type:Pack@122:8<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+121:34-121:35  type  'T' -> T@121:17 in=Pack@122:8
+121:31-121:33  expr  'mk' -> (dependent) in=Pack@122:8 def=1+adl
+121:31-121:33  expr  'mk' def=mk@10:22
+121:31-121:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=Pack@122:8 adl-ns= routes=ord(::->mk@10:22)
+121:31-121:33  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=nttp-type:Pack@122:8<n1::A>#1 adl-ns= routes=ord(::->mk@10:22)
+123:49-123:51  expr  'Ns' -> Ns@121:44 in=Pack::count@123:31
+125:20-125:22  nns  'n1' -> n1@12:11 in=static_assert@125:1 routes=ord(::->n1@12:11)
+125:24-125:25  type  'A' -> n1::A@13:8 q=125:20 in=static_assert@125:1 routes=qual(n1@12:11->n1::A@13:8)
+125:15-125:19  nns  'Pack' -> Pack@122:8 in=static_assert@125:1
+125:28-125:33  expr  'count' -> Pack<n1::A>::count@123:31 q=125:15 in=static_assert@125:1
+126:20-126:22  nns  'n1' -> n1@12:11 in=static_assert@126:1 routes=ord(::->n1@12:11)
+126:24-126:25  type  'A' -> n1::A@13:8 q=126:20 in=static_assert@126:1 routes=qual(n1@12:11->n1::A@13:8)
+126:15-126:19  nns  'Pack' -> Pack@122:8 in=static_assert@126:1
+126:33-126:38  expr  'count' -> Pack<n1::A, 'a'>::count@123:31 q=126:15 in=static_assert@126:1
+127:20-127:22  nns  'n1' -> n1@12:11 in=static_assert@127:1 routes=ord(::->n1@12:11)
+127:24-127:25  type  'A' -> n1::A@13:8 q=127:20 in=static_assert@127:1 routes=qual(n1@12:11->n1::A@13:8)
+127:15-127:19  nns  'Pack' -> Pack@122:8 in=static_assert@127:1
+127:38-127:43  expr  'count' -> Pack<n1::A, 'a', 'b'>::count@123:31 q=127:15 in=static_assert@127:1
+131:24-131:25  expr  'f' -> (dependent) in=OuterPack::Inner@132:12 def=0+adl
+131:24-131:25  expr  'f' -> n1::f@18:6 spec=OuterPack<n1::A, n2::C>@130:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+131:24-131:25  expr  'f' -> n2::f@24:11 spec=OuterPack<n1::A, n2::C>@130:8 how=adl adl-ns=n2@22:11,:: adl-cls=n2::C@23:8,Base0@9:8 adl-bring=n2@22:11<-n2::C@23:8;::<-Base0@9:8 routes=adl-ns(n2@22:11->n2::f@24:11)
+131:29-131:31  type  'Ts' -> Ts@129:20 in=OuterPack::Inner@132:12
+131:26-131:28  expr  'mk' -> (dependent) in=OuterPack::Inner@132:12 def=1+adl
+131:26-131:28  expr  'mk' def=mk@10:22
+131:26-131:28  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=OuterPack<n1::A, n2::C>@130:8 adl-ns= routes=ord(::->mk@10:22)
+131:26-131:28  expr  'mk' -> mk<n2::C>@10:22 found=mk@10:22 spec=OuterPack<n1::A, n2::C>@130:8 adl-ns= routes=ord(::->mk@10:22)
+133:53-133:55  expr  'Ns' -> Ns@131:40 in=OuterPack::Inner::count@133:35
+136:25-136:27  nns  'n1' -> n1@12:11 in=static_assert@136:1 routes=ord(::->n1@12:11)
+136:29-136:30  type  'A' -> n1::A@13:8 q=136:25 in=static_assert@136:1 routes=qual(n1@12:11->n1::A@13:8)
+136:32-136:34  nns  'n2' -> n2@22:11 in=static_assert@136:1 routes=ord(::->n2@22:11)
+136:36-136:37  type  'C' -> n2::C@23:8 q=136:32 in=static_assert@136:1 routes=qual(n2@22:11->n2::C@23:8)
+136:15-136:24  nns  'OuterPack' -> OuterPack@130:8 in=static_assert@136:1
+136:40-136:45  nns  'Inner' -> OuterPack<n1::A, n2::C>::Inner@132:12 q=136:15 in=static_assert@136:1
+136:57-136:62  expr  'count' -> OuterPack<n1::A, n2::C>::Inner<'a', 1>::count@133:35 q=136:40 in=static_assert@136:1
+139:29-139:35  expr  'make_s' -> (dependent) in=ClassNttp@140:8 def=0+adl
+139:29-139:35  expr  'make_s' -> n1::make_s@19:3 spec=ClassNttp@140:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::make_s@19:3)
+139:29-139:35  expr  'make_s' -> n1::make_s@19:3 key=nttp-type:ClassNttp@140:8<n1::A>#1 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::make_s@19:3)
+139:39-139:40  type  'T' -> T@139:17 in=ClassNttp@140:8
+139:36-139:38  expr  'mk' -> (dependent) in=ClassNttp@140:8 def=1+adl
+139:36-139:38  expr  'mk' def=mk@10:22
+139:36-139:38  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=ClassNttp@140:8 adl-ns= routes=ord(::->mk@10:22)
+139:36-139:38  expr  'mk' -> mk<n1::A>@10:22 found=mk@10:22 key=nttp-type:ClassNttp@140:8<n1::A>#1 adl-ns= routes=ord(::->mk@10:22)
+141:30-141:31  expr  'N' -> N@139:46 in=ClassNttp::v@141:26
+141:32-141:33  member  'x' -> (dependent) in=ClassNttp::v@141:26
+141:32-141:33  member  'x' -> n1::S::x@15:9 spec=ClassNttp<n1::A, S{42}>::v@141:26
+143:25-143:27  nns  'n1' -> n1@12:11 in=static_assert@143:1 routes=ord(::->n1@12:11)
+143:29-143:30  type  'A' -> n1::A@13:8 q=143:25 in=static_assert@143:1 routes=qual(n1@12:11->n1::A@13:8)
+143:15-143:24  nns  'ClassNttp' -> ClassNttp@140:8 in=static_assert@143:1
+143:37-143:38  expr  'v' -> ClassNttp<n1::A, S{42}>::v@141:26 q=143:15 in=static_assert@143:1
+keys  key=alias:ProbeAlias@55:7<Bad> rows=0 unaccounted=0 failed
+keys  key=alias:ProbeAlias@55:7<Bad> fail=child child=nttp-type:NT@30:8<Bad>#1
+keys  key=alias:ProbeAlias@55:7<Bad> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0
+keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
+keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=alias:ProbeAlias@55:7<Bad>
+keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=alias:ProbeAlias@55:7<Bad>
+keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=default:ProbeDefault@69:8<Bad>#1
+keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=default:ProbeDefault@69:8<Bad>#1
+keys  key=default:ProbeDefault@69:8<Bad>#1 rows=0 unaccounted=0 failed
+keys  key=default:ProbeDefault@69:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
+keys  key=default:ProbeDefault@69:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=default:ProbeDefault@69:8<n1::A>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<n1::A>#1 root[0]=NT<n1::A, 0>
+keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 root[0]=NT<T, 0>
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 root[0]=decltype(make_s(mk<A>()))
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 root[0]=Same<decltype(f(mk<A>()))> auto
+keys  key=nttp-type:NT@30:8<Bad>#1 rows=2 unaccounted=0 failed
+keys  key=nttp-type:NT@30:8<Bad>#1 fail=sema_undeclared_var_use at=29:29
+keys  key=nttp-type:NT@30:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@30:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 rows=0 unaccounted=0 failed
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 not-reached=after-failure at=94:39
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=0
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 root[0]=typename NT<A, 0>::type
+keys  key=nttp-type:Pack@122:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:Pack@122:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
+keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed
+keys  key=nttp-type:fn_explicit@83:15<Bad>#1 fail=sema_undeclared_var_use at=82:29
+keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 root[0]=decltype(f(mk<A>()))
+keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed
+keys  key=partial:ProbePartial@41:8<Bad, void> fail=child child=nttp-type:NT@30:8<Bad>#1
+keys  key=partial:ProbePartial@41:8<Bad, void> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=partial:ProbePartial@41:8<Bad, void> root[0]=Bad
+keys  key=partial:ProbePartial@41:8<Bad, void> root[1]=failed
+keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0
+keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
+keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> root[0]=Same<decltype('a'), decltype(f(mk<n1::A>()))>
+keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:ProbeNested@99:9<Bad> delegation=nttp-type:NestedNT@95:8<Bad>#1
+keys  key=sat:ProbeNested@99:9<Bad> root[0]=requires { }
+keys  key=sat:ProbeNested@99:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeNested@99:9<n1::A> root[0]=requires { }
+keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:ProbeSat@49:9<Bad> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=sat:ProbeSat@49:9<Bad> root[0]=requires { }
+keys  key=sat:ProbeSat@49:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeSat@49:9<n1::A> root[0]=requires { }
+keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> rows=0 unaccounted=0
+keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> root[0]=Integral<decltype(0)>
+token-less  29:31  builtin-conversion -> (builtin) in=NT@30:8 spec=NT@30:8 how=builtin
+token-less  32:35  builtin-conversion -> (builtin) in=NT::n@32:31 how=builtin
+token-less  49:46  builtin-conversion -> (builtin) in=ProbeSat@49:9 spec=ProbeSat@49:9 how=builtin
+token-less  55:26  builtin-conversion -> (builtin) in=ProbeAlias@55:7 spec=ProbeAlias@55:7 how=builtin
+token-less  57:48  builtin-conversion -> (builtin) in=via_alias@57:15 spec=via_alias<n1::A>@57:15 how=builtin
+token-less  65:30  builtin-conversion -> (builtin) in=static_assert@65:1 how=builtin
+token-less  68:34  builtin-conversion -> (builtin) in=ProbeDefault@69:8 spec=ProbeDefault@69:8 how=builtin
+token-less  71:52  builtin-conversion -> (builtin) in=via_default@71:15 spec=via_default<n1::A>@71:15 how=builtin
+token-less  79:32  builtin-conversion -> (builtin) in=static_assert@79:1 how=builtin
+token-less  82:31  builtin-conversion -> (builtin) in=fn_explicit@83:15 spec=fn_explicit<n1::A, '\x00'>@83:15 how=builtin
+token-less  84:12  builtin-conversion -> (builtin) in=fn_explicit@83:15 how=builtin
+token-less  90:34  builtin-conversion -> (builtin) in=fn_explicit@83:15 spec=fn_explicit<n1::A, '\x00'>@83:15 how=builtin
+token-less  90:36  builtin-conversion -> (builtin) in=static_assert@90:1 how=builtin
+token-less  91:35  builtin-conversion -> (builtin) in=static_assert@91:1 how=builtin
+token-less  94:35  builtin-conversion -> (builtin) in=NestedNT@95:8 spec=NestedNT@95:8 how=builtin
+token-less  96:35  builtin-conversion -> (builtin) in=NestedNT::m@96:31 how=builtin
+token-less  99:55  builtin-conversion -> (builtin) in=ProbeNested@99:9 spec=ProbeNested@99:9 how=builtin
+token-less  113:36  builtin-conversion -> (builtin) in=DepConstrainedAuto@114:8 spec=DepConstrainedAuto@114:8 how=builtin
+token-less  121:31  builtin-conversion -> (builtin) in=Pack@122:8 spec=Pack@122:8 how=builtin
+token-less  123:39  builtin-conversion -> (builtin) in=Pack::count@123:31 how=builtin
+token-less  125:37  builtin-conversion -> (builtin) in=static_assert@125:1 how=builtin
+token-less  126:42  builtin-conversion -> (builtin) in=static_assert@126:1 how=builtin
+token-less  127:47  builtin-conversion -> (builtin) in=static_assert@127:1 how=builtin
+token-less  131:26  builtin-conversion -> (builtin) in=OuterPack@130:8 spec=OuterPack<n1::A, n2::C>@130:8 how=builtin
+token-less  133:43  builtin-conversion -> (builtin) in=OuterPack::Inner::count@133:35 how=builtin
+token-less  136:66  builtin-conversion -> (builtin) in=static_assert@136:1 how=builtin
+token-less  139:36  builtin-conversion -> (builtin) in=ClassNttp@140:8 spec=ClassNttp@140:8 how=builtin
+token-less  143:32  converting-ctor -> n1::S::S@16:15 in=static_assert@143:1 how=member

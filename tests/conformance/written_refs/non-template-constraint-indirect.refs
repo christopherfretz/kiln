@@ -1,6 +1,6 @@
 non-template-constraint-indirect.h:5:45-5:46  type  'T' -> T@non-template-constraint-indirect.h:5:16 in=HasBar@non-template-constraint-indirect.h:5:27
 non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> (dependent) in=HasBar@non-template-constraint-indirect.h:5:27 def=0+adl
-non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> (unresolved) key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> unsatisfied
+non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> (unresolved) key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> adl-ns=N@non-template-constraint-indirect.h:1:11 adl-cls=N::X@non-template-constraint-indirect.h:2:8 adl-bring=N@non-template-constraint-indirect.h:1:11<-N::X@non-template-constraint-indirect.h:2:8 routes=none unsatisfied
 non-template-constraint-indirect.h:5:56-5:57  expr  't' -> t@non-template-constraint-indirect.h:5:47 in=HasBar@non-template-constraint-indirect.h:5:27
 non-template-constraint-indirect.h:8:37-8:38  type  'T' -> T@non-template-constraint-indirect.h:7:16 in=Member::ok@non-template-constraint-indirect.h:8:25
 non-template-constraint-indirect.h:8:30-8:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Member::ok@non-template-constraint-indirect.h:8:25

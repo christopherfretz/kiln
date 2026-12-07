@@ -228,11 +228,12 @@ impl Sema<'_, '_> {
         // An instantiation-dependent operand: the type is computed at
         // instantiation, canonically `DependentDecltype` (clang's
         // `getDecltypeType`; the underlying type is `<dependent type>` for a
-        // type-dependent operand).
+        // type-dependent operand). Non-dependent template-local variables and
+        // parameters carry `ExprDeps::LOCAL` rather than
+        // `ExprDeps::INSTANTIATION`, so `decltype(V)` or `decltype(t + 1)` is
+        // already non-dependent as in clang (`computeDependence(DeclRefExpr *)`).
         let deps = self.ast.exprs.get(e).deps();
-        if deps.contains(kiln_ast::expr::ExprDeps::INSTANTIATION)
-            && !self.names_template_local(e, deps)
-        {
+        if deps.contains(kiln_ast::expr::ExprDeps::INSTANTIATION) {
             let u = if deps.contains(kiln_ast::expr::ExprDeps::TYPE) {
                 QualType::DEPENDENT
             } else {
@@ -243,113 +244,6 @@ impl Sema<'_, '_> {
         }
         let u = self.decltype_of(e);
         Some(self.ast.types.decltype_type(e, u, None))
-    }
-
-    /// Whether the `decltype` operand `e` (with dependence `deps`) is
-    /// instantiation-dependent only through references to variables or
-    /// parameters with automatic storage of a template whose types are
-    /// not dependent (`std::vector<int> V; decltype(V)`, `decltype((V))`,
-    /// `decltype(t + 1)` of an `int t` parameter of a function template).
-    /// Such a reference is instantiation-dependent only so that
-    /// instantiation rebinds it to the instantiated local (`decl_deps`);
-    /// clang's `computeDependence(DeclRefExpr *)` does not make it so, so
-    /// the `decltype` is not dependent: `decltype(V)::iterator` names a
-    /// member of a known class ([temp.dep.type]/7, LLVM's
-    /// MappedIteratorTest.cpp), and a signature's `decltype(t + 1)`
-    /// mangles as `i`, not `DTplfp_Li1EE` (spec/abi.md §8.15, WP-1736).
-    fn names_template_local(&self, e: ExprId, deps: kiln_ast::expr::ExprDeps) -> bool {
-        if deps != kiln_ast::expr::ExprDeps::INSTANTIATION {
-            return false;
-        }
-        let mut stack = vec![e];
-        let mut kids = Vec::new();
-        while let Some(x) = stack.pop() {
-            let n = *self.ast.exprs.get(x);
-            let d = n.deps();
-            if !d.contains(kiln_ast::expr::ExprDeps::INSTANTIATION) {
-                continue;
-            }
-            if d != kiln_ast::expr::ExprDeps::INSTANTIATION
-                || self.ast.types.qflags(n.ty()).intersects(
-                    TypeFlags::DEPENDENT_INSTANTIATION
-                        | TypeFlags::UNEXPANDED_PACK
-                        | TypeFlags::UNDEDUCED,
-                )
-            {
-                return false;
-            }
-            match n.kind() {
-                ExprKind::DeclRefExpr => {
-                    if !self.is_template_local(x) {
-                        return false;
-                    }
-                }
-                // A member of a class local to the template is a source
-                // of its own.
-                ExprKind::MemberExpr
-                    if self.ast.decls.get(self.ast.exprs.decl(x)).has(DeclFlags::DEPENDENT_CTX) =>
-                {
-                    return false;
-                }
-                // The forms whose dependence is their operands' alone.
-                ExprKind::ParenExpr
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::UnaryOperator
-                | ExprKind::BinaryOperator
-                | ExprKind::CompoundAssignOperator
-                | ExprKind::ConditionalOperator
-                | ExprKind::ArraySubscriptExpr
-                | ExprKind::CallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::MemberExpr
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::CXXBindTemporaryExpr
-                | ExprKind::ExprWithCleanups
-                | ExprKind::ConstantExpr => {
-                    kids.clear();
-                    self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
-                    let before = stack.len();
-                    stack.extend(kids.iter().copied().filter(|&k| {
-                        self.ast
-                            .exprs
-                            .get(k)
-                            .deps()
-                            .contains(kiln_ast::expr::ExprDeps::INSTANTIATION)
-                    }));
-                    // No operand explains the dependence: the node has a
-                    // source of its own (a qualifier, template arguments).
-                    if stack.len() == before {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
-        }
-        true
-    }
-
-    /// Whether the `DeclRefExpr` `x` names a variable or parameter with
-    /// automatic storage whose type is not dependent.
-    fn is_template_local(&self, x: ExprId) -> bool {
-        if self
-            .ast
-            .exprs
-            .decl_ref_extra(x)
-            .is_some_and(|r| r.qualifier.is_some() || r.template_args.is_some())
-        {
-            return false;
-        }
-        let d = self.ast.exprs.decl(x);
-        matches!(self.kind_of(d), DeclKind::Var | DeclKind::ParmVar)
-            && self.has_local_storage(d)
-            && self.ast.decls.get(d).ty().is_some_and(|t| {
-                !self.ast.types.qflags(t).intersects(
-                    TypeFlags::DEPENDENT_INSTANTIATION
-                        | TypeFlags::UNEXPANDED_PACK
-                        | TypeFlags::UNDEDUCED,
-                )
-            })
     }
 
     /// The type `decltype(e)` denotes ([dcl.type.decltype]/1): the

@@ -7,6 +7,7 @@
 use std::process::ExitCode;
 
 mod bench;
+mod changelog;
 mod clang_ast;
 mod clang_neg;
 mod diag_split;
@@ -46,6 +47,10 @@ commands:
               (`cargo xtask test --help` for options; contract in spec/harness.md)
   bench       measure bench/ compile time and memory against bench/baselines
               (`cargo xtask bench --help` for options; contract in spec/bench.md)
+  changelog   fold changelog.d/*.md fragments into CHANGELOG.md under `## [Unreleased]`
+              (or `--into <ver>` for a release section); --check validates fragments
+              (part of ci; `--expect-empty` fails if any fragment remains); --preview
+              prints the folded file (`cargo xtask changelog --help`; changelog.d/README.md)
   clang-ast   print the oracle clang's AST of a file in the kiln dump format (spec/ast-dump.md §6;
               `cargo xtask clang-ast --help` for options)
   diag-split  move new kiln_diag id/group rows into their area files; --check fails on
@@ -106,8 +111,8 @@ commands:
               `guard risky --base <rev>` annotates the dependency, build-script,
               proc-macro and workflow changes of a diff (`cargo xtask guard --help`;
               spec/harness.md \"Misbehaviour checks\")
-  ci          the merge gate: diag-split --check, the spec/landed lint, the static-gap
-              lint, fmt --check, clippy
+  ci          the merge gate: diag-split --check, the spec/landed lint, changelog --check,
+              the static-gap lint, fmt --check, clippy
               -D warnings, cargo test, then the corpus twice: xtask test --compiler
               clang++-N (the corpus self-check; skipped when clang++-N is not on PATH) and
               xtask test with kiln; fails on any FAIL, XPASS, ERROR, KILLED or HOST in either
@@ -139,6 +144,7 @@ fn command() -> ExitCode {
     match args.next().as_deref() {
         Some("test") => test::main(args),
         Some("bench") => bench::main(args),
+        Some("changelog") => changelog::main(args),
         Some("clang-ast") => clang_ast::main(args),
         Some("clang-neg") => clang_neg::main(args),
         Some("extents") => extents::main(args),
@@ -201,7 +207,8 @@ usage: cargo xtask ci [--quick] [--oracle-only] [--step <steps>] [--shard <K/N>]
                  targets that read KILN_ORACLE; the corpus runs as usual (GitHub CI's
                  `KILN_ORACLE=19 cargo xtask ci --oracle-only ...` jobs)
   --step <steps> run only these steps (comma list, or repeat the flag; default all):
-                   lints       diag-split --check, the spec/landed lint, fmt, clippy
+                   lints       diag-split --check, the spec/landed lint, changelog --check,
+                               local-paths, static-gaps, fmt, clippy
                    unit        cargo test --workspace (--oracle-only: its KILN_ORACLE
                                targets), the mangling differential (mangle_vs_clang)
                                as its own command
@@ -601,7 +608,8 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
 
 /// Step 0 of `ci`, in-process: the diagnostic tables are split per area
 /// (spec/diag.md §2.4), the per-WP Landed spec files are well formed
-/// (spec/README.md "Landed sections"), no tracked file holds a local
+/// (spec/README.md "Landed sections"), changelog fragments in `changelog.d/`
+/// are valid (`changelog.d/README.md`), no tracked file holds a local
 /// absolute path (WP-1886) and the static-gap inventory is current. Each
 /// reports every problem before failing.
 fn ci_lints(root: &std::path::Path) -> bool {
@@ -618,6 +626,13 @@ fn ci_lints(root: &std::path::Path) -> bool {
             eprintln!("xtask ci: spec/landed: {p}");
         }
         eprintln!("xtask ci: FAILED: fix the files above (spec/README.md \"Landed sections\")");
+        ok = false;
+    }
+    if let Err(problems) = changelog::check(root) {
+        for p in &problems {
+            eprintln!("xtask ci: changelog: {p}");
+        }
+        eprintln!("xtask ci: FAILED: fix the files above (changelog.d/README.md)");
         ok = false;
     }
     if let Err(problems) = local_paths::check(root) {
