@@ -1044,14 +1044,6 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 && !misc.expl_inst_directive()
                 && misc.friend() == FriendKind::None
                 && decls.hidden_shadow(m).is_none()
-                && !(n.kind().is_function()
-                    && self.ast.spec_info(m).is_some_and(|(_, i)| {
-                        matches!(
-                            i.kind,
-                            SpecKind::ExplicitInstantiationDefinition
-                                | SpecKind::ExplicitInstantiationDeclaration
-                        )
-                    }))
             {
                 kids.push((Node::Decl(m), None));
             }

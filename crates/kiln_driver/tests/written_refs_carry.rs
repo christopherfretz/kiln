@@ -5959,6 +5959,60 @@ export namespace legacy {
     assert_eq!((r.errors, r.value), (0, Some(())), "{:?}", r.first_error);
 }
 
+/// WP-4738 r3 (F11; [temp.expl.spec], [module.import]): out-of-line explicit
+/// specializations of class template members (`B<char>::k`, `B<char>::s`) fail
+/// closed out of the native declaration image to source replay so importers
+/// observe the specialized definitions rather than the generic template ones.
+#[test]
+fn member_explicit_spec_bmi_fallback_preserves_specialized_values() {
+    let dir = scratch("member-explicit-spec-bmi-fallback");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "\
+export module m;
+export namespace n {
+  template<class T> struct B {
+    static constexpr int k() { return 1; }
+    static constexpr int s = 10;
+  };
+  template<> constexpr int B<char>::k() { return 2; }
+  template<> constexpr int B<char>::s = 20;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "\
+import m;
+static_assert(n::B<int>::k() == 1);
+static_assert(n::B<int>::s == 10);
+static_assert(n::B<char>::k() == 2);
+static_assert(n::B<char>::s == 20);
+",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let made = kiln(
+            &dir,
+            &["-std=c++20", compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"],
+        );
+        assert_eq!(made.code, 0, "{compat}: {}", made.stderr);
+        let imported = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(imported.code, 0, "{compat}: {}", imported.stderr);
+    }
+}
+
 /// Every `SpecUnkeyedKind` written by real template substitutions lies within
 /// `SPEC_UNKEYED_MASK`, and the exact bitmask is preserved across both PCH
 /// snapshot carry and C++20 native BMI image round-trip.

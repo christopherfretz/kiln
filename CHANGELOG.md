@@ -30,11 +30,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   walks in `kiln_ast::visibility` continue to follow clang's `getDeclContext()`
   rule (`spec/codegen.md` §8). Carried through PCH snapshots and C++20 module
   BMI declaration images without schema version bumps (`PCH 266`, `IMAGE 174`
-  unchanged; `spec/ast.md` §4.1/§4.3); a module interface containing repeated
-  function `extern template` declarations for the same specialization across
-  reopened namespace openings fails closed out of the native image (`"a
-  redeclared explicit instantiation declaration in a reopened namespace"`) and
-  replays from source so per-opening metadata is preserved.
+  unchanged; `spec/ast.md` §4.1/§4.3); module interfaces containing out-of-line
+  explicit specializations of members of class templates (member functions,
+  static data members, member classes — fixing a pre-existing native-image bug
+  that silently dropped member explicit specializations so importers saw the
+  unspecialized generic member), no-effect class or function explicit
+  instantiations after an explicit specialization, or repeated function
+  `extern template` declarations across reopened namespace openings fail closed
+  out of the native image and replay from source so specialized definitions and
+  per-opening metadata are preserved.
 
 ### Fixed (WP-4708)
 

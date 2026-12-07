@@ -1695,3 +1695,85 @@ export namespace legacy {
     check_f2(&imported.ast, "bmi");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// WP-4738 r3 (F10; [temp.explicit]/8, [temp.expl.spec], [namespace.def]):
+/// no-effect explicit instantiation declarations (`extern template` in opening 2)
+/// and definitions (`template` in opening 3) following explicit specializations
+/// (opening 1) for function templates, member functions, and variable templates
+/// record their own enclosing opening in `lexical_ctx`, `written_ns`,
+/// `members(opening)`, and `written_refs` owner, while staying hidden from
+/// `-fdump-ast`.
+#[test]
+fn wp4738_r3_no_effect_fn_member_fn_and_var_after_explicit_spec() {
+    use kiln_ast::decl::VarStorage;
+
+    const SRC: &str = "\
+namespace n {
+  template<class T> struct B { void m() {} };
+  template<class T> int f(T x) { return x; }
+  template<class T> int v = 1;
+
+  template<> void B<char>::m() {}
+  template<> int f<int>(int x) { return x + 1; }
+  template<> int v<int> = 2;
+}
+namespace n {
+  extern template void B<char>::m();
+  extern template int f<int>(int);
+  extern template int v<int>;
+}
+namespace n {
+  template void B<char>::m();
+  template int f<int>(int);
+  template int v<int>;
+}
+";
+    for compat in [19, 22] {
+        let (sm, ast) = parse_with_opts(SRC, compat);
+        let ns = find_namespaces(&ast, "n");
+        assert_eq!(ns.len(), 3, "compat {compat}: three openings of n");
+        let (n1, n2, n3) = (ns[0], ns[1], ns[2]);
+        let m2: Vec<DeclId> = ast.members(n2).collect();
+        let m3: Vec<DeclId> = ast.members(n3).collect();
+
+        for (line, name, opening, members, label) in [
+            (11, "m", n2, &m2, "extern member fn after explicit spec"),
+            (12, "f", n2, &m2, "extern fn template after explicit spec"),
+            (13, "v", n2, &m2, "extern var template after explicit spec"),
+            (16, "m", n3, &m3, "def member fn after explicit spec"),
+            (17, "f", n3, &m3, "def fn template after explicit spec"),
+            (18, "v", n3, &m3, "def var template after explicit spec"),
+        ] {
+            let d = spec_target_declared_on_line(&ast, &sm, "main.cpp", line, name);
+            assert_eq!(ast.decls.lexical_ctx(d), Some(opening), "compat {compat}: {label} lex");
+            assert_eq!(ast.decls.written_ns(d), Some(opening), "compat {compat}: {label} wns");
+            assert!(members.contains(&d), "compat {compat}: {label} in members(opening)");
+            assert!(
+                ast.decls.get(d).misc().expl_inst_directive(),
+                "compat {compat}: {label} carries expl_inst_directive"
+            );
+        }
+
+        let v_ext = spec_target_declared_on_line(&ast, &sm, "main.cpp", 13, "v");
+        let v_def = spec_target_declared_on_line(&ast, &sm, "main.cpp", 18, "v");
+        assert_eq!(ast.decls.var(v_ext).unwrap().spec.storage(), VarStorage::Extern);
+        assert_eq!(ast.decls.var(v_def).unwrap().spec.storage(), VarStorage::None);
+        assert!(!ast.is_var_definition(v_def));
+
+        let mut buf = Vec::new();
+        kiln_ast::dump::dump(&ast, &kiln_ast::dump::DumpOptions::default(), &mut buf).unwrap();
+        let dump = String::from_utf8(buf).unwrap();
+        let n2_pos = dump.find("NamespaceDecl n original Namespace 'n'").expect("n2 in dump");
+        let tail = &dump[n2_pos..];
+        assert!(
+            !tail.contains("FunctionDecl")
+                && !tail.contains("CXXMethodDecl")
+                && !tail.contains("VarTemplateSpecializationDecl"),
+            "compat {compat}: openings 2 and 3 must hide no-effect fn/member-fn/var redecls:\n{tail}"
+        );
+
+        assert_all_members_have_lexical_ctx(&ast, n1);
+        assert_all_members_have_lexical_ctx(&ast, n2);
+        assert_all_members_have_lexical_ctx(&ast, n3);
+    }
+}
