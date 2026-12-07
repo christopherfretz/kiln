@@ -1555,18 +1555,41 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        self.drop_written_spec_pending_with(x, name, facts, false);
+    }
+
+    fn drop_written_spec_pending_with(
+        &mut self,
+        x: ExprId,
+        name: DeclName,
+        facts: Option<&crate::overload::adl::AdlFacts>,
+        unqual_implicit_member: bool,
+    ) {
         let _ = self.ast.written_refs.take_spec_outcome(x);
         if let Some((w, k)) = self.ast.written_refs.take_subst_pending(x) {
+            let pat = *self.ast.written_refs.get(w);
+            let unqual_nonmember_syntax =
+                pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0;
             // The overload resolver can already have consumed the live set.
-            let naming =
+            // Unqualified implicit-`this` calls use unqualified syntax, not
+            // `.`/`->` or class-qualified lookup.
+            let naming = if unqual_nonmember_syntax {
+                None
+            } else {
                 self.ast.exprs.member_overload(x).map(|m| m.naming_class).or_else(|| {
                     self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n))
-                });
+                })
+            };
             if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None) {
                 let adl =
                     facts.map(|f| self.ast.written_refs.intern_adl(AdlSet::from_assoc(&f.assoc)));
                 let routes = if naming.is_none() {
-                    self.failed_pattern_call_routes(w, name, facts)
+                    if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
+                    {
+                        Some(self.intern_empty_complete_routes(&[name]))
+                    } else {
+                        self.failed_pattern_call_routes(w, name, facts)
+                    }
                 } else {
                     None
                 };
@@ -1771,18 +1794,62 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The member call of the rebuilt overloaded member access `x`
-    /// failed: its entry stays unresolved.
-    #[inline]
-    pub(crate) fn fail_written_spec(&mut self, x: ExprId) {
-        if self.ast.written_refs.has_spec_pending() {
-            if self.inst.stack.is_sfinae() {
-                self.drop_written_spec_pending(x, DeclName::EMPTY, None);
-                return;
+    /// The member call of the overloaded member access `x` (named `name`)
+    /// failed: its entry stays unresolved, and an unqualified implicit-`this`
+    /// member call records an empty `Complete` route set (spec/ast.md
+    /// §18.16.1, C1).
+    pub(crate) fn fail_written_member_call(
+        &mut self,
+        x: ExprId,
+        name: DeclName,
+        unqual_implicit: bool,
+    ) {
+        if let Some(w) = self.pending_written_ref(x) {
+            self.written_call_failed(w);
+            if unqual_implicit && name != DeclName::EMPTY {
+                let r = *self.ast.written_refs.get(w);
+                if r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0 {
+                    let rs = self.intern_empty_complete_routes(&[name]);
+                    self.ast.written_refs.set_routes(w, rs);
+                }
             }
-            let _ = self.resolve_written_spec(x, None, None, None);
+            return;
+        }
+        if !self.ast.written_refs.has_spec_pending() {
+            return;
+        }
+        if self.inst.stack.is_sfinae() {
+            self.drop_written_spec_pending_with(x, name, None, unqual_implicit);
+            return;
+        }
+        if let Some(p) = self.resolve_written_spec(x, None, None, None) {
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
+            if unqual_implicit && name != DeclName::EMPTY {
+                let entry = match (p.spec, p.key) {
+                    (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
+                    (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
+                    (None, None) => None,
+                };
+                if let Some(entry) = entry {
+                    let pat = *self.ast.written_refs.get(entry);
+                    if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
+                        let rs = self.intern_empty_complete_routes(&[name]);
+                        if let Some(old) = p.spec {
+                            let id = self.ast.written_refs.update_spec(old, |r| {
+                                r.routes = Some(rs);
+                            });
+                            self.rekey_scope_twin(old, id);
+                            self.capture_written_memo_row(id);
+                        }
+                        if let Some((k, i)) = p.key {
+                            let _ = self.key_scope_update(k, i, |r| {
+                                r.routes = Some(rs);
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 

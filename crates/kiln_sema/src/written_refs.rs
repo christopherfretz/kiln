@@ -1641,13 +1641,45 @@ impl Sema<'_, '_> {
     /// keys, and in-scope token-less selections under
     /// `KILN_VERIFY_WRITTEN_REFS=1`.
     fn report_failed_route_presence_faults(&self) {
-        use kiln_ast::written_refs::{RouteState, TokenLessRole};
+        use kiln_ast::written_refs::{
+            REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RouteState, SPEC_BUILTIN,
+            SUBST_DEPENDENT, TokenLessRole,
+        };
 
         if self.is_c() {
             return;
         }
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
+        let is_unqual_unresolved_expr =
+            |w: WrittenRefId, entity: Option<DeclId>, flags: u8, state: RouteState| {
+                if entity.is_some()
+                    || flags & REF_UNRESOLVED == 0
+                    || flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
+                    || state != RouteState::NotInScope
+                {
+                    return false;
+                }
+                let r = refs.get(w);
+                r.role == RefRole::Expr
+                    && r.qualifier.link() == QualLink::None
+                    && r.flags & REF_MEMBER == 0
+            };
+        let needs_member_call_scan =
+            refs.iter().any(|(id, r)| {
+                is_unqual_unresolved_expr(id, r.entity, r.flags, refs.route_state(id))
+            }) || refs.specs().any(|(_, r)| {
+                is_unqual_unresolved_expr(r.entry, r.entity, r.flags, refs.spec_route_state(r))
+            }) || refs.subst_keys().any(|(kid, _)| {
+                refs.subst_rows(kid).iter().any(|r| {
+                    is_unqual_unresolved_expr(r.entry, r.entity, r.flags, refs.subst_route_state(r))
+                })
+            });
+        let failed_implicit_member_calls = if needs_member_call_scan {
+            self.ast.failed_unqualified_member_call_locs(sm)
+        } else {
+            FxHashSet::default()
+        };
         for (id, r) in refs.iter() {
             self.check_failed_route_presence(
                 "entry",
@@ -1658,6 +1690,7 @@ impl Sema<'_, '_> {
                 refs.adl_set(id).is_some(),
                 false,
                 refs.route_state(id),
+                &failed_implicit_member_calls,
             );
         }
         for (_, r) in refs.specs() {
@@ -1670,6 +1703,7 @@ impl Sema<'_, '_> {
                 refs.spec_adl_set(r).is_some(),
                 r.naming_class.is_some(),
                 refs.spec_route_state(r),
+                &failed_implicit_member_calls,
             );
         }
         for (kid, _) in refs.subst_keys() {
@@ -1683,6 +1717,7 @@ impl Sema<'_, '_> {
                     refs.subst_adl_set(r).is_some(),
                     r.naming_class.is_some(),
                     refs.subst_route_state(r),
+                    &failed_implicit_member_calls,
                 );
             }
         }
@@ -1720,6 +1755,7 @@ impl Sema<'_, '_> {
         has_adl: bool,
         class_lookup: bool,
         state: kiln_ast::written_refs::RouteState,
+        failed_implicit_member_calls: &FxHashSet<Loc>,
     ) {
         use kiln_ast::written_refs::{
             REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RouteState, SPEC_BUILTIN,
@@ -1736,6 +1772,7 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
         let r = refs.get(w);
+        let expr_loc = refs.lead(w).filter(|l| l.expr.is_valid()).map_or(r.range.lo, |l| l.expr);
         let allocation_syntax = r.role == RefRole::Operator
             && sm
                 .span_text(r.range)
@@ -1750,7 +1787,8 @@ impl Sema<'_, '_> {
                 || matches!(how, RefLookup::Adl | RefLookup::Both)
                 || refs
                     .found_at_definition(w)
-                    .is_some_and(|set| set.adl() || !set.dependent_base()));
+                    .is_some_and(|set| set.adl() || !set.dependent_base())
+                || failed_implicit_member_calls.contains(&expr_loc));
         let qualified = !class_lookup
             && !allocation_syntax
             && r.flags & REF_MEMBER == 0

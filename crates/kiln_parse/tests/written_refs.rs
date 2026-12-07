@@ -13616,3 +13616,177 @@ static_assert(!CanAdd<legacy::WithAdl>);
         });
     }
 }
+
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified implicit-`this`
+/// overloaded member calls record empty `Complete` route sets (`routes=none`)
+/// on non-template entry rows, class-template specialization rows, and
+/// SFINAE / substitution-key rows, with zero `KILN_VERIFY_WRITTEN_REFS`
+/// invariant P faults at both clang-compat 19 and 22.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies entry, spec, subst-key, and negative cases at compat 19 and 22"
+)]
+fn failed_implicit_this_member_calls_carry_empty_complete_routes() {
+    use kiln_ast::written_refs::{REF_UNRESOLVED, RefRole, RouteState, SubstKind, SubstOutcome};
+
+    const REPRO: &str = "\
+struct M { int f(char); int f(short); void t(int* p) { f(p); } };
+template<class T> struct MT { int f(char); int f(short); void t(T* p) { f(p); } };
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        // Expect exactly 2 overload-resolution errors (`M::t` and `MT<int>::t`)
+        // and 0 `drv_verify_written_refs` faults.
+        with_ast_options(REPRO, &opts, 2, |ast, sm| {
+            let refs = &ast.written_refs;
+            let entry_f = entry_at(refs, sm, (1, 56));
+            let er = refs.get(entry_f);
+            assert!(er.entity.is_none(), "compat={clang_compat}");
+            assert_ne!(er.flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(refs.route_state(entry_f), RouteState::Complete, "compat={clang_compat}");
+            assert!(refs.routes(entry_f).is_empty(), "compat={clang_compat}");
+
+            let pat_f = entry_at(refs, sm, (2, 73));
+            let specs: Vec<_> =
+                refs.specs().filter(|(_, s)| s.entry == pat_f).map(|(_, s)| *s).collect();
+            assert_eq!(specs.len(), 1, "compat={clang_compat}");
+            assert!(specs[0].entity.is_none(), "compat={clang_compat}");
+            assert_ne!(specs[0].flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(
+                refs.spec_route_state(&specs[0]),
+                RouteState::Complete,
+                "compat={clang_compat}"
+            );
+            assert!(refs.spec_routes(&specs[0]).is_empty(), "compat={clang_compat}");
+
+            // `failed_unqualified_member_call_locs` matches both call sites.
+            let locs = ast.failed_unqualified_member_call_locs(sm);
+            assert!(locs.contains(&er.range.lo), "M::t entry call loc must be recognized");
+        });
+    }
+
+    // SFINAE / substitution-key variants (unsatisfied `requires` clauses on
+    // non-static member function templates in both a non-template class and a
+    // class template, where implicit `this` is in scope).
+    let sfinae_src = r"
+struct M {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(int* p) { (void)req_f(p); }
+};
+template<class T> struct MT {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(T* p) { (void)req_f(p); }
+};
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(sfinae_src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let mut satisfaction_hits = 0usize;
+            for (kid, k) in refs.subst_keys() {
+                if k.kind != SubstKind::Satisfaction || k.outcome != SubstOutcome::Unsatisfied {
+                    continue;
+                }
+                for row in refs.subst_rows(kid) {
+                    let e = refs.get(row.entry);
+                    if row.entity.is_none()
+                        && row.flags & REF_UNRESOLVED != 0
+                        && e.role == RefRole::Expr
+                        && sm.span_text(e.range) == Some("f")
+                    {
+                        assert!(row.naming_class.is_none(), "compat={clang_compat}");
+                        assert_eq!(
+                            refs.subst_route_state(row),
+                            RouteState::Complete,
+                            "compat={clang_compat}"
+                        );
+                        assert!(refs.subst_routes(row).is_empty(), "compat={clang_compat}");
+                        satisfaction_hits += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                satisfaction_hits, 2,
+                "compat={clang_compat}: expected unsatisfied Satisfaction rows for both M::req_f and MT<int>::req_f"
+            );
+        });
+    }
+
+    // Negative check: uncalled `f;`, undeclared `unknown_var;`, explicit
+    // `this->f(p);`, and qualified `B::g(p);` stay `NotInScope` with zero
+    // `drv_verify_written_refs` faults.
+    let neg_src = "\
+struct B { int g(char); int g(short); };
+struct M : B {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    this->f(p);
+    B::g(p);
+    f;
+    unknown_var;
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("neg.cpp", neg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let verify_errs = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .count();
+        assert_eq!(verify_errs, 0, "compat={clang_compat}: unexpected invariant P fault");
+        let refs = &tu.ast.written_refs;
+        assert!(
+            tu.ast.failed_unqualified_member_call_locs(&sm).is_empty(),
+            "compat={clang_compat}: non-call/explicit/qualified rows must not match"
+        );
+        for (line, col) in [(6, 11), (7, 8), (8, 5), (9, 5)] {
+            let id = entry_at(refs, &sm, (line, col));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:{col}"
+            );
+        }
+    }
+}

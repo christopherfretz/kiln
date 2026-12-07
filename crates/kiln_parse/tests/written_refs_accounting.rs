@@ -2177,14 +2177,23 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
 /// `host`: parse with the host's libstdc++ (`-std=c++26`).
-#[allow(
-    clippy::too_many_lines,
-    reason = "checks all six route invariants across all four row tables"
-)]
 fn verify_routes_and_bringers_in(
     path: &Path,
     src: &str,
     host: Option<&Host>,
+) -> Option<RouteCheck> {
+    verify_routes_and_bringers_with(path, src, host, false)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks all six route invariants across all four row tables"
+)]
+fn verify_routes_and_bringers_with(
+    path: &Path,
+    src: &str,
+    host: Option<&Host>,
+    allow_errors: bool,
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
@@ -2209,12 +2218,42 @@ fn verify_routes_and_bringers_in(
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
-    if engine.error_count() > 0 {
+    if !allow_errors && engine.error_count() > 0 {
         return None;
     }
 
     let ast = &tu.ast;
     let refs = &ast.written_refs;
+    let failed_implicit_member_calls = {
+        let has_unqual_unresolved_expr = refs.iter().any(|(_, r)| {
+            r.entity.is_none()
+                && r.flags & REF_UNRESOLVED != 0
+                && r.role == RefRole::Expr
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+        }) || refs.specs().any(|(_, r)| {
+            let pat = refs.get(r.entry);
+            r.entity.is_none()
+                && r.flags & REF_UNRESOLVED != 0
+                && pat.role == RefRole::Expr
+                && pat.qualifier.link() == QualLink::None
+                && pat.flags & REF_MEMBER == 0
+        }) || refs.subst_keys().any(|(kid, _)| {
+            refs.subst_rows(kid).iter().any(|r| {
+                let pat = refs.get(r.entry);
+                r.entity.is_none()
+                    && r.flags & REF_UNRESOLVED != 0
+                    && pat.role == RefRole::Expr
+                    && pat.qualifier.link() == QualLink::None
+                    && pat.flags & REF_MEMBER == 0
+            })
+        });
+        if has_unqual_unresolved_expr {
+            ast.failed_unqualified_member_call_locs(&sm)
+        } else {
+            kiln_source::fx::FxHashSet::default()
+        }
+    };
     let mut bad = Vec::new();
     let mut adl_checked = 0usize;
     let mut route_checked = 0usize;
@@ -2428,6 +2467,8 @@ fn verify_routes_and_bringers_in(
             }
             let failed_oper =
                 matches!(r.role, RefRole::Operator | RefRole::UdSuffix) && !allocation_syntax;
+            let expr_loc =
+                refs.lead(w).filter(|l| l.expr.is_valid()).map_or(r.range.lo, |l| l.expr);
             let failed_unqual_call = r.role == RefRole::Expr
                 && r.qualifier.link() == QualLink::None
                 && r.flags & REF_MEMBER == 0
@@ -2436,7 +2477,8 @@ fn verify_routes_and_bringers_in(
                     || matches!(how, RefLookup::Adl | RefLookup::Both)
                     || refs
                         .found_at_definition(w)
-                        .is_some_and(|set| set.adl() || !set.dependent_base()));
+                        .is_some_and(|set| set.adl() || !set.dependent_base())
+                    || failed_implicit_member_calls.contains(&expr_loc));
             if !failed_oper && !failed_unqual_call && !qualified {
                 return;
             }
@@ -3348,4 +3390,43 @@ void run() {
         .expect("source must compile without errors");
     assert!(c.found_decl >= 20, "too few FoundDecl/Route pairs checked ({})", c.found_decl);
     assert!(c.bad.is_empty(), "WP-4083 invariant violations:\n{}", c.bad.join("\n"));
+}
+
+/// WP-4730: invariant P covers failed unqualified implicit-`this` member
+/// calls on both non-template entry rows and class-template specialization
+/// rows, without false-positiving on non-call unresolved `Expr` rows or
+/// explicit/qualified member calls.
+#[test]
+fn invariant_p_covers_failed_implicit_this_member_calls() {
+    let src = "\
+struct B { int g(char); int g(short); };
+struct M : B {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(p);
+    (f)(p);
+    this->f(p);
+    B::g(p);
+    f;
+    unknown_var;
+  }
+};
+template<class T> struct MT {
+  int f(char);
+  int f(short);
+  void t(T* p) { f(p); }
+};
+template struct MT<int>;
+";
+    let c = verify_routes_and_bringers_with(
+        Path::new("wp4730_implicit_member_fail.cpp"),
+        src,
+        None,
+        true,
+    )
+    .expect("verification result");
+    assert!(c.bad.is_empty(), "invariant P violations:\n{}", c.bad.join("\n"));
+    // Entry rows for `f(p)` and `(f)(p)` in `M::t` plus spec row for `f(p)` in `MT<int>::t`.
+    assert!(c.presence >= 3, "expected >= 3 presence checks, got {}", c.presence);
 }
