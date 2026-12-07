@@ -777,6 +777,7 @@ impl Sema<'_, '_> {
             Spliced::Error => return None,
             Spliced::Dependent => {
                 let n = self.ast.types.nns(Nns::Splice(e));
+                self.note_written_loc(crate::templ::written::WrittenKey::Nns(n), loc);
                 return Some((self.decltype_scope_marker(), n));
             }
             Spliced::Entity(r, _) => r,

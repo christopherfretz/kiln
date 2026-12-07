@@ -160,7 +160,10 @@ impl Substituter<'_, '_, '_> {
             return Ok(q);
         }
         self.check_stack(|_| loc)?;
-        let inner = self.ty_node(q.without_quals(), loc, use_)?;
+        let carry_mark = self.sema.attempt_carry_mark();
+        let inner = self.ty_node(q.without_quals(), loc, use_);
+        self.sema.finish_carry_node(carry_mark, false);
+        let inner = inner?;
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);
         }
@@ -863,6 +866,7 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.tag_type(i))
             }
             TypeView::DependentName { keyword, nns, name } => {
+                let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = self.take_failed_nns();
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
@@ -898,7 +902,7 @@ impl Substituter<'_, '_, '_> {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
                     let r = self.sema.ast.types.dependent_name(keyword, n, name);
-                    self.rebuilt_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
                     return Ok(r);
                 }
                 let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
@@ -1235,6 +1239,7 @@ impl Substituter<'_, '_, '_> {
                     TypeUse::Type => (false, None),
                     TypeUse::Qualifier { rebuilt_prefix } => (true, rebuilt_prefix),
                 };
+                let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = if as_nns { None } else { self.take_failed_nns() };
                 let n = match rebuilt_prefix.map_or_else(|| self.nns(nns, loc), Ok) {
                     Ok(n) => {
@@ -1309,7 +1314,7 @@ impl Substituter<'_, '_, '_> {
                         .ast
                         .types
                         .dependent_template_specialization(keyword, n, name, args);
-                    self.rebuilt_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
                     return Ok(r);
                 }
                 // `T::template X<args>` ([temp.names]/5): the member

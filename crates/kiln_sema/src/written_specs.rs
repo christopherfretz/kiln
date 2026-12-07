@@ -39,6 +39,23 @@ enum WrittenSpecContext {
     GuideMiss(DeclId),
 }
 
+/// Snapshot of an active attempt's bound/recorded/charged lookup counters taken
+/// before substituting a carried occurrence so still-dependent carries fail
+/// closed by construction whenever any lookup bound without recording a concrete
+/// row (WP-4670 PR 5 F7, WP-4761 F8).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CarryLookupMark {
+    attempt_len: usize,
+    node_id: u32,
+    bound: u32,
+    recorded: u32,
+    charged: u32,
+    /// Verifier-only snapshot of effective concrete rows from the row store
+    /// (`attempt_store_concrete_rows - verifier_surplus_rows`), independent of
+    /// `recorded_lookups` and `charged_lookups` (WP-4761 F1).
+    store_recorded: u32,
+}
+
 /// A written deduction's provisional lookup evidence. A failed attempt
 /// retains the reached occurrences and charges the key that used it.
 #[derive(Debug)]
@@ -46,7 +63,42 @@ pub(crate) struct WrittenLookupAttempt {
     owner: DeclId,
     depth: usize,
     pub(crate) occurrences: Vec<WrittenRefId>,
+    /// Verifier-only record of occurrences covered by nested keys and removed
+    /// from `occurrences` (empty unless verification is enabled; WP-4670 PR 5).
+    pub(crate) covered: Vec<(SubstKeyId, WrittenRefId)>,
     pub(crate) missed_locs: Vec<Loc>,
+    /// Verifier-only record of dependent qualifier entries whose substituted
+    /// prefix bound during a still-dependent carry (empty unless verification
+    /// is enabled; WP-4670 PR 5 F6).
+    pub(crate) carried_bound_quals: Vec<WrittenRefId>,
+    /// Count of name lookups that bound in a concrete scope while directly
+    /// executing inside this attempt's frames (WP-4670 PR 5 F7).
+    bound_lookups: std::cell::Cell<u32>,
+    /// Count of actual concrete (non-`SUBST_DEPENDENT`) keyed rows pushed onto
+    /// committing key scopes inside this attempt's frames (never inflated by an
+    /// unrecorded deficit; WP-4761 F8).
+    pub(crate) recorded_lookups: u32,
+    /// Unrecorded bound lookups already charged (kept reached) by completed
+    /// child nodes inside this attempt (settled only in `finish_carry_node`
+    /// after all sibling carries on the node have run; WP-4761 F8).
+    pub(crate) charged_lookups: u32,
+    /// Verifier-only pre-order counter for `CarryLookupMark::node_id` so
+    /// Check 5 distinguishes same-node sibling carries from strictly nested
+    /// child carries without consulting `charged_lookups` or `kept_reached`
+    /// (WP-4761 F1).
+    next_carry_node_id: std::cell::Cell<u32>,
+    /// Verifier-only count of concrete non-dependent qualifying keyed rows
+    /// committed to `WrittenRefs` during this attempt's dependent frames
+    /// (independent of `recorded_lookups` / `charged_lookups`; WP-4761 F1).
+    pub(crate) verifier_committed_rows: u32,
+    /// Verifier-only clamped surplus concrete rows from completed child nodes
+    /// (such as definition-time calls that pushed a row without bumping
+    /// `bound_lookups`; WP-4761 F1).
+    pub(crate) verifier_surplus_rows: u32,
+    /// Verifier-only record of still-dependent carry `(node_id, bound,
+    /// recorded)` counts (empty unless verification is enabled; WP-4670 PR 5
+    /// F7, WP-4761).
+    pub(crate) carried_lookups: Vec<crate::written_keys::CarriedLookupCheck>,
     caller: Option<crate::written_keys::KeyScopeMark>,
     has_child_attempt: bool,
 }
@@ -450,44 +502,50 @@ impl Sema<'_, '_> {
         pattern: ExprId,
         rebuilt: ExprId,
         fallback_nns: Option<NnsId>,
-    ) {
+        carry_mark: CarryLookupMark,
+    ) -> bool {
         if rebuilt == pattern {
-            return;
+            return false;
         }
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
             self.maybe_note_expr_spec_miss(pattern, Some(rebuilt));
-            return;
+            return false;
         };
         let r = *self.ast.written_refs.get(w);
         // Resolved at the definition (a non-dependent overload set
         // patched by overload resolution).
         if r.flags & REF_DEPENDENT == 0 {
-            return;
+            return false;
         }
         let node = PatternNode::Expr(pattern);
+        let peeled = self.written_target_peeled(rebuilt);
+        let target = self.written_target(rebuilt);
         if self
             .written_current_instantiation_rebuild()
             .is_some_and(|scope| scope.entries.contains(&w.index()))
-            && let Target::Decl(entity, found) = self.written_target(rebuilt)
+            && let Target::Decl(entity, found) = target
         {
             self.resolve_written_ci_name(w, Some(node), entity, found, Some(rebuilt));
-            return;
+            return false;
+        }
+        if let Some(kept) = self.carry_still_dependent_expr(
+            w,
+            node,
+            rebuilt,
+            peeled,
+            target,
+            fallback_nns,
+            carry_mark,
+        ) {
+            return kept;
         }
         let keys = self.written_row_keys(w, Some(node));
-        let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
-        match self.written_target(rebuilt) {
-            // Still dependent (a generic lambda's body, a member template
-            // substituted with the outer arguments only): the rebuilt node
-            // stands for the entry in the next instantiation.
-            Target::Dependent(x) => {
-                self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(x));
-                return;
-            }
+        match target {
+            Target::Dependent(_) => unreachable!("handled above"),
             // An overload set awaits its use: the call that resolves it
             // records the row, whether by ordinary or by argument-dependent
             // lookup, also in a context that is itself a pattern (a
@@ -518,14 +576,6 @@ impl Sema<'_, '_> {
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
-            }
-            Target::Type(t)
-                if self.ast.types.is_dependent(t)
-                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
-            {
-                self.ast.written_refs.note_pattern_node(PatternNode::Expr(peeled), w);
-                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(peeled));
-                return;
             }
             Target::Type(t) => {
                 let e = self.written_type_entity(t, 0);
@@ -562,11 +612,47 @@ impl Sema<'_, '_> {
                 } else {
                     self.note_skip_failed_lookup(w);
                 }
-                return;
+                return false;
             }
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
         self.note_written_spec_qualifiers(w, keys, nns);
+        false
+    }
+
+    /// Still-dependent expression carry (generic lambda body, outer-only
+    /// member template substitution, or explicit-arg deduction step): carries
+    /// the pattern node forward without recording an attempted lookup for `w`,
+    /// while recording any qualifier components that actually bound during this
+    /// step (WP-4670 PR 5 F6). Returns `Some(kept_reached)` when carried.
+    #[allow(clippy::too_many_arguments, reason = "carries pattern, rebuilt, nns, and lookup mark")]
+    fn carry_still_dependent_expr(
+        &mut self,
+        w: WrittenRefId,
+        node: PatternNode,
+        rebuilt: ExprId,
+        peeled: ExprId,
+        target: Target,
+        fallback_nns: Option<NnsId>,
+        carry_mark: CarryLookupMark,
+    ) -> Option<bool> {
+        let carried = match target {
+            Target::Dependent(x) => x,
+            Target::Type(t)
+                if self.ast.types.is_dependent(t)
+                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
+            {
+                peeled
+            }
+            _ => return None,
+        };
+        let key = self.written_row_keys_still_dependent(w, Some(node)).key;
+        let next = PatternNode::Expr(carried);
+        self.ast.written_refs.note_pattern_node(next, w);
+        self.note_keyed_still_dependent(w, key, node, next);
+        let nns = self.written_expr_qualifier(rebuilt).or(fallback_nns);
+        self.note_written_spec_still_dependent_nns(w, key, nns);
+        Some(self.finish_still_dependent_carry(w, carry_mark))
     }
 
     fn failed_pattern_expr_routes(
@@ -655,7 +741,7 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
             return;
         }
-        let keys = self.written_row_keys(w, None);
+        let keys = self.written_row_keys_still_dependent(w, None);
         self.note_keyed_designator_still_dependent(w, keys.key);
     }
 
@@ -1017,6 +1103,7 @@ impl Sema<'_, '_> {
         {
             // An independent partial match is not part of a caller's alias
             // lookup memo, even though its frame has already been popped.
+            self.note_verifier_non_attempt_spec_miss(miss.spec, miss.at);
             self.ast.written_refs.note_spec_miss(miss);
         }
     }
@@ -1040,11 +1127,41 @@ impl Sema<'_, '_> {
             owner,
             depth,
             occurrences: Vec::new(),
+            covered: Vec::new(),
             missed_locs: Vec::new(),
+            carried_bound_quals: Vec::new(),
+            bound_lookups: std::cell::Cell::new(0),
+            recorded_lookups: 0,
+            charged_lookups: 0,
+            next_carry_node_id: std::cell::Cell::new(1),
+            verifier_committed_rows: 0,
+            verifier_surplus_rows: 0,
+            carried_lookups: Vec::new(),
             caller,
             has_child_attempt: false,
         });
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_test_written_attempt(&mut self, owner: DeclId) {
+        self.key_scopes.substitution_attempts.push(WrittenLookupAttempt {
+            owner,
+            depth: self.inst.stack.len(),
+            occurrences: Vec::new(),
+            covered: Vec::new(),
+            missed_locs: Vec::new(),
+            carried_bound_quals: Vec::new(),
+            bound_lookups: std::cell::Cell::new(0),
+            recorded_lookups: 0,
+            charged_lookups: 0,
+            next_carry_node_id: std::cell::Cell::new(1),
+            verifier_committed_rows: 0,
+            verifier_surplus_rows: 0,
+            carried_lookups: Vec::new(),
+            caller: None,
+            has_child_attempt: false,
+        });
     }
 
     /// Snapshot of the innermost active substitution attempt's occurrences so
@@ -1069,6 +1186,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.substitution_attempts.len() != len {
             return;
         }
+        let record_covered = self.key_scopes.failed_attempts.is_some();
         let Some(attempt) = self.key_scopes.substitution_attempts.last_mut() else { return };
         if from > attempt.occurrences.len() {
             return;
@@ -1079,8 +1197,12 @@ impl Sema<'_, '_> {
         let mut i = from;
         let mut removed = false;
         while i < attempt.occurrences.len() {
-            if attempt_rows_cover(rows, attempt.occurrences[i]) {
+            let w = attempt.occurrences[i];
+            if attempt_rows_cover(rows, w) {
                 attempt.occurrences.remove(i);
+                if record_covered {
+                    attempt.covered.push((key, w));
+                }
                 removed = true;
             } else {
                 i += 1;
@@ -1126,7 +1248,10 @@ impl Sema<'_, '_> {
         let Some(WrittenLookupAttempt {
             owner: spec,
             occurrences,
+            covered,
             missed_locs,
+            carried_bound_quals,
+            carried_lookups,
             caller,
             has_child_attempt,
             ..
@@ -1134,6 +1259,23 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        if let Some(checks) = &mut self.key_scopes.failed_attempts
+            && (!occurrences.is_empty()
+                || !covered.is_empty()
+                || !missed_locs.is_empty()
+                || !carried_bound_quals.is_empty()
+                || !carried_lookups.is_empty())
+        {
+            checks.push(crate::written_keys::FailedAttemptCheck {
+                owner: spec,
+                key,
+                occurrences: occurrences.clone(),
+                covered,
+                missed_locs: missed_locs.clone(),
+                carried_bound_quals,
+                carried_lookups,
+            });
+        }
         let memo_missed = memo_hit
             && key.is_none()
             && self.ast.redecls_of(spec).any(|d| self.ast.written_refs.has_spec_miss_for(d));
@@ -1251,18 +1393,16 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Keep each actual dependent occurrence as an anchor if the attempt's
-    /// rows are later discarded. Nested instantiations own their own names.
-    pub(crate) fn note_attempted_written_lookup(&mut self, w: WrittenRefId) {
+    fn should_record_attempt_occurrence(&self, w: WrittenRefId) -> bool {
         let Some(&WrittenLookupAttempt { owner, depth, .. }) =
             self.key_scopes.substitution_attempts.last()
         else {
-            return;
+            return false;
         };
         let r = self.ast.written_refs.get(w);
         let at = r.range.lo;
-        let Some(frames) = self.inst.stack.frames.get(depth..) else { return };
-        if r.flags & REF_DEPENDENT != 0
+        let Some(frames) = self.inst.stack.frames.get(depth..) else { return false };
+        r.flags & REF_DEPENDENT != 0
             && at.is_valid()
             && !self.in_written_resolution_trial()
             && !frames.iter().any(|f| f.kind.is_satisfaction_check())
@@ -1270,7 +1410,12 @@ impl Sema<'_, '_> {
                 .lexical_written_template(w)
                 .is_some_and(|d| self.ast.first(d) == self.ast.first(owner))
                 || Self::attempt_dependent_lookup(frames))
-        {
+    }
+
+    /// Keep each actual dependent occurrence as an anchor if the attempt's
+    /// rows are later discarded. Nested instantiations own their own names.
+    pub(crate) fn note_attempted_written_lookup(&mut self, w: WrittenRefId) {
+        if self.should_record_attempt_occurrence(w) {
             let occurrences = &mut self
                 .key_scopes
                 .substitution_attempts
@@ -1281,6 +1426,240 @@ impl Sema<'_, '_> {
                 occurrences.push(w);
             }
         }
+    }
+
+    fn note_verifier_carried_bound_qual(&mut self, w: WrittenRefId) {
+        if self.key_scopes.failed_attempts.is_some() && self.should_record_attempt_occurrence(w) {
+            let quals = &mut self
+                .key_scopes
+                .substitution_attempts
+                .last_mut()
+                .expect("active attempt")
+                .carried_bound_quals;
+            if quals.last() != Some(&w) {
+                quals.push(w);
+            }
+        }
+    }
+
+    /// Verifier-only count of concrete (non-`SUBST_DEPENDENT`) qualifying keyed
+    /// rows stored for `attempt`'s frames, summed directly from the row store
+    /// (committed `WrittenRefs` rows + open committing `KeyScope` buffers),
+    /// completely independent of `recorded_lookups` and `charged_lookups`
+    /// (WP-4761 F1).
+    fn attempt_store_concrete_rows(&self, attempt: &WrittenLookupAttempt) -> u32 {
+        let mut total = attempt.verifier_committed_rows;
+        for s in &self.key_scopes.scopes {
+            let c = s.concrete_row_count();
+            if c == 0 {
+                continue;
+            }
+            if s.frame != u32::MAX && (s.frame as usize) >= attempt.depth {
+                let end = (s.frame as usize + 1).min(self.inst.stack.frames.len());
+                if let Some(frames) = self.inst.stack.frames.get(attempt.depth..end)
+                    && (frames.iter().any(|f| f.kind.is_satisfaction_check())
+                        || (!frames.is_empty() && !Self::attempt_dependent_lookup(frames)))
+                {
+                    continue;
+                }
+            }
+            total = total.saturating_add(c);
+        }
+        total
+    }
+
+    /// Verifier-only hook called by `commit_recorded_key` when a committing
+    /// non-satisfaction key transfers its concrete rows into `WrittenRefs`
+    /// during the active attempt (WP-4761 F1).
+    pub(crate) fn note_attempt_committed_rows(&mut self, count: u32) {
+        if count == 0 || self.in_written_resolution_trial() {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last() else { return };
+        let Some(frames) = self.inst.stack.frames.get(attempt.depth..) else { return };
+        if !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            let a = self.key_scopes.substitution_attempts.last_mut().expect("active attempt");
+            a.verifier_committed_rows = a.verifier_committed_rows.saturating_add(count);
+        }
+    }
+
+    /// Snapshots the active attempt's bound/recorded/charged lookup counters
+    /// before substituting a potentially carried occurrence (one branch when
+    /// outside any attempt).
+    #[inline]
+    pub(crate) fn attempt_carry_mark(&self) -> CarryLookupMark {
+        let len = self.key_scopes.substitution_attempts.len();
+        match self.key_scopes.substitution_attempts.last() {
+            Some(a) => {
+                let (node_id, store_recorded) = if self.key_scopes.failed_attempts.is_some() {
+                    let id = a.next_carry_node_id.get();
+                    a.next_carry_node_id.set(id.saturating_add(1));
+                    let store =
+                        self.attempt_store_concrete_rows(a).saturating_sub(a.verifier_surplus_rows);
+                    (id, store)
+                } else {
+                    (0, 0)
+                };
+                CarryLookupMark {
+                    attempt_len: len,
+                    node_id,
+                    bound: a.bound_lookups.get(),
+                    recorded: a.recorded_lookups,
+                    charged: a.charged_lookups,
+                    store_recorded,
+                }
+            }
+            None => CarryLookupMark::default(),
+        }
+    }
+
+    /// Notes that a semantic name lookup bound in a concrete scope (one branch
+    /// outside an active substitution attempt).
+    #[inline]
+    pub(crate) fn note_attempt_bound_lookup(&self) {
+        if !self.key_scopes.substitution_attempts.is_empty()
+            && self.key_scopes.lookup_count_suspended.get() == 0
+        {
+            self.note_attempt_bound_lookup_slow();
+        }
+    }
+
+    #[cold]
+    fn note_attempt_bound_lookup_slow(&self) {
+        if self.in_written_resolution_trial() {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last() else { return };
+        let Some(frames) = self.inst.stack.frames.get(attempt.depth..) else { return };
+        if !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            attempt.bound_lookups.set(attempt.bound_lookups.get().saturating_add(1));
+        }
+    }
+
+    /// Notes that a concrete (non-`SUBST_DEPENDENT`) qualifying keyed row was
+    /// pushed onto a committing key scope during the active attempt.
+    #[inline]
+    pub(crate) fn note_attempt_recorded_lookup(&mut self) {
+        if !self.key_scopes.substitution_attempts.is_empty() {
+            self.note_attempt_recorded_lookup_slow();
+        }
+    }
+
+    #[cold]
+    fn note_attempt_recorded_lookup_slow(&mut self) {
+        if self.in_written_resolution_trial() {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last() else { return };
+        let Some(frames) = self.inst.stack.frames.get(attempt.depth..) else { return };
+        if !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            let a = self.key_scopes.substitution_attempts.last_mut().expect("active attempt");
+            a.recorded_lookups = a.recorded_lookups.saturating_add(1).min(a.bound_lookups.get());
+        }
+    }
+
+    /// Finalizes a substituted AST node after all of its sibling carries (for
+    /// example both `note_written_spec_expr` and `note_written_spec_oper`) have
+    /// run:
+    /// 1. Clamps surplus `recorded_lookups` so a definition-time call like
+    ///    `dv<Mem&>()` cannot bank credit beyond its own `bound_lookups` delta.
+    /// 2. When `kept_reached` is true, settles the node's unrecorded lookup
+    ///    deficit on `charged_lookups` (NEVER `recorded_lookups`) so an
+    ///    enclosing parent node does not double-charge a completed child's
+    ///    miss while sibling carries on the same node stay independent
+    ///    (WP-4761 F8).
+    #[inline]
+    pub(crate) fn finish_carry_node(&mut self, mark: CarryLookupMark, kept_reached: bool) {
+        if mark.attempt_len == 0 || self.key_scopes.substitution_attempts.len() != mark.attempt_len
+        {
+            return;
+        }
+        if let Some(a) = self.key_scopes.substitution_attempts.last_mut() {
+            let delta_bound = a.bound_lookups.get().saturating_sub(mark.bound);
+            let max_recorded = mark.recorded.saturating_add(delta_bound);
+            if a.recorded_lookups > max_recorded {
+                a.recorded_lookups = max_recorded;
+            }
+            if kept_reached {
+                let delta_recorded = a.recorded_lookups.saturating_sub(mark.recorded);
+                let delta_charged = a.charged_lookups.saturating_sub(mark.charged);
+                let accounted = delta_recorded.saturating_add(delta_charged);
+                if accounted < delta_bound {
+                    a.charged_lookups = a.charged_lookups.saturating_add(delta_bound - accounted);
+                }
+            }
+        }
+        if self.key_scopes.failed_attempts.is_some() {
+            let now_store = self.attempt_store_concrete_rows(
+                self.key_scopes.substitution_attempts.last().expect("active attempt"),
+            );
+            let a = self.key_scopes.substitution_attempts.last_mut().expect("active attempt");
+            let delta_bound = a.bound_lookups.get().saturating_sub(mark.bound);
+            let delta_store = now_store
+                .saturating_sub(a.verifier_surplus_rows)
+                .saturating_sub(mark.store_recorded);
+            if delta_store > delta_bound {
+                a.verifier_surplus_rows =
+                    a.verifier_surplus_rows.saturating_add(delta_store - delta_bound);
+            }
+        }
+    }
+
+    /// By-construction fail-closed check for a still-dependent carry
+    /// (`SUBST_DEPENDENT`; WP-4670 PR 5 F7, WP-4761 F8): drops `w` from the
+    /// active attempt's reached set ONLY if every name lookup that bound while
+    /// substituting `w` was recorded as a concrete row under a committing key
+    /// or already charged by a completed child node
+    /// (`delta_recorded + delta_charged >= delta_bound`). Otherwise keeps `w`
+    /// reached so the key charges `unaccounted` and preserves its `SpecMiss`.
+    /// Never mutates `recorded_lookups` or `charged_lookups` here so sibling
+    /// carries sharing `mark` on the same node remain independent; callers
+    /// settle `charged_lookups` via [`Sema::finish_carry_node`] once all
+    /// siblings finish.
+    pub(crate) fn finish_still_dependent_carry(
+        &mut self,
+        w: WrittenRefId,
+        mark: CarryLookupMark,
+    ) -> bool {
+        if mark.attempt_len == 0 || self.key_scopes.substitution_attempts.len() != mark.attempt_len
+        {
+            return false;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last() else { return false };
+        let delta_bound = attempt.bound_lookups.get().saturating_sub(mark.bound);
+        let delta_recorded = attempt.recorded_lookups.saturating_sub(mark.recorded);
+        let delta_charged = attempt.charged_lookups.saturating_sub(mark.charged);
+        let kept_reached = delta_recorded.saturating_add(delta_charged) < delta_bound;
+        if kept_reached {
+            self.note_attempted_written_lookup(w);
+        }
+        if self.key_scopes.failed_attempts.is_some() && self.should_record_attempt_occurrence(w) {
+            let attempt = self.key_scopes.substitution_attempts.last().expect("active attempt");
+            let now_store = self.attempt_store_concrete_rows(attempt);
+            let store_recorded = now_store
+                .saturating_sub(attempt.verifier_surplus_rows)
+                .saturating_sub(mark.store_recorded)
+                .min(delta_bound);
+            let checks = &mut self
+                .key_scopes
+                .substitution_attempts
+                .last_mut()
+                .expect("active attempt")
+                .carried_lookups;
+            checks.push(crate::written_keys::CarriedLookupCheck {
+                entry: w,
+                node_id: mark.node_id,
+                bound: delta_bound,
+                recorded: store_recorded,
+            });
+        }
+        kept_reached
     }
 
     /// Keep an unattributed SFINAE failure location on the active deduction
@@ -1391,6 +1770,7 @@ impl Sema<'_, '_> {
         } else {
             at
         };
+        self.note_verifier_non_attempt_spec_miss(owner, at);
         self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
         self.capture_written_memo_miss(at);
     }
@@ -1546,7 +1926,9 @@ impl Sema<'_, '_> {
                 let first = self.ast.using_shadows(i).next().map(|s| self.ast.strip_shadow(s));
                 first.or_else(|| {
                     let (_, ctx, name) = scope?;
+                    self.suspend_attempt_lookup_count(true);
                     let f = self.lookup_qualified_dn(ctx, name, crate::lookup::LookupKind::All);
+                    self.suspend_attempt_lookup_count(false);
                     f.decls.first().map(|&x| self.ast.strip_shadow(x))
                 })
             }
@@ -1725,13 +2107,20 @@ impl Sema<'_, '_> {
 
     /// The call of the rebuilt overload set `callee` (possibly
     /// parenthesized) stays dependent, in a context that is itself a
-    /// pattern: the set stands for its entry in the next instantiation (a
-    /// further node), and records no row here (§18.9.4).
+    /// pattern or a substitution key scope: the set stands for its entry in
+    /// the next instantiation (a further node), records a `SUBST_DEPENDENT`
+    /// row when the parked outcome carries a key, and records no
+    /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
         let x = self.ignore_parens(callee);
-        if let Some((w, _)) = self.ast.written_refs.take_spec_outcome(x) {
-            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-        }
+        let spec = self.ast.written_refs.take_spec_outcome(x);
+        let key = self.ast.written_refs.take_subst_pending(x);
+        let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {
+            return;
+        };
+        let node = PatternNode::Expr(x);
+        self.ast.written_refs.note_pattern_node(node, w);
+        self.note_keyed_still_dependent(w, key.map(|p| p.1), node, node);
     }
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in
@@ -2148,6 +2537,74 @@ impl Sema<'_, '_> {
             id
         });
         WrittenPush { spec, key }
+    }
+
+    /// Records keyed rows (and active-attempt reach) for any dependent
+    /// qualifier component of still-dependent rebuilt type `r` whose prefix
+    /// actually bound during this substitution step (e.g., `Sel<0>::Inner` or
+    /// `Sel<0>::Mem::Tm` in `Sel<I>::Mem::template Tm<U>::type` during
+    /// explicit-argument substitution; WP-4670 PR 5 F6).
+    pub(crate) fn note_written_spec_still_dependent_qualifiers(
+        &mut self,
+        w: WrittenRefId,
+        key: Option<ScopeRef>,
+        r: QualType,
+    ) {
+        use kiln_ast::types::TypeView;
+        let nns = match self.ast.types.view(r.ty()) {
+            TypeView::DependentName { nns, .. }
+            | TypeView::DependentTemplateSpecialization { nns, .. } => Some(nns),
+            _ => None,
+        };
+        self.note_written_spec_still_dependent_nns(w, key, nns);
+    }
+
+    /// Walks `(w.qualifier, nns)` from right to left, skipping components that
+    /// remain dependent, and records each dependent qualifier component whose
+    /// substituted NNS component bound during this step: marks it as a reached
+    /// attempt lookup (fail-closed if no key records it) and pushes its keyed
+    /// row when `key` is recording.
+    pub(crate) fn note_written_spec_still_dependent_nns(
+        &mut self,
+        w: WrittenRefId,
+        key: Option<ScopeRef>,
+        nns: Option<NnsId>,
+    ) {
+        let mut link = self.ast.written_refs.get(w).qualifier;
+        let mut cur = nns;
+        for _ in 0..64 {
+            let (QualLink::Entry(qid), Some(c)) = (link.link(), cur) else { return };
+            let q = *self.ast.written_refs.get(qid);
+            let relooked = self.templ.relooked_nns.contains(&c);
+            if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let bound = match self.ast.types.nns_view(c) {
+                    Nns::Namespace { ns, .. } => Some(Some(ns)),
+                    Nns::NamespaceAlias { alias, .. } => Some(Some(alias)),
+                    Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
+                        Some((d, _)) => Some(Some(d)),
+                        None if self.ast.types.is_dependent(ty) => None,
+                        None => Some(None),
+                    },
+                    Nns::Identifier { .. } | Nns::Splice(_) => None,
+                    Nns::Global => Some(None),
+                };
+                if let Some(entity) = bound
+                    && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
+                {
+                    self.note_attempted_written_lookup(qid);
+                    self.note_verifier_carried_bound_qual(qid);
+                    if let Some(k) = key {
+                        let prefix_cls =
+                            self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
+                        let qual_keys =
+                            RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
+                        self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                    }
+                }
+            }
+            link = q.qualifier;
+            cur = self.ast.types.nns_prefix(c);
+        }
     }
 
     /// The dependent components of entry `w`'s qualifier, paired from the

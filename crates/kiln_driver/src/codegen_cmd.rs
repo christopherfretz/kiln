@@ -609,6 +609,14 @@ impl CodegenJob<'_> {
         }
         if a.dump_written_ref_census {
             out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
+            if !tu.shadow_failed_repeat_mismatches.is_empty() {
+                use std::fmt::Write as _;
+                let _ = writeln!(
+                    out.dumps,
+                    "census-shadow-repeat-mismatches {}",
+                    tu.shadow_failed_repeat_mismatches.len()
+                );
+            }
         }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));

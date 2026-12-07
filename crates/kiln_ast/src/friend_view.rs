@@ -26,6 +26,7 @@
 
 use std::collections::HashSet;
 
+use kiln_source::Span;
 use kiln_source::symbol::Symbol;
 
 use crate::Ast;
@@ -575,8 +576,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
             && row.qualifier_loc().is_valid()
             && row.name_loc().is_valid()
         {
-            let (qlo, nlo) = (row.qualifier_loc().to_raw(), row.name_loc().to_raw());
-            (qlo < nlo).then_some((qlo, nlo))
+            Some(Span::new(row.qualifier_loc(), row.name_loc()))
         } else {
             None
         };

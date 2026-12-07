@@ -806,7 +806,7 @@ impl Sema<'_, '_> {
                     .member_spec_info(f)
                     .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization));
         if spec {
-            (self.ast.latest(f), true)
+            (self.latest_non_directive(f), true)
         } else {
             (f, self.is_recovered_deleted_redeclaration(f))
         }

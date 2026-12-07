@@ -911,6 +911,7 @@ impl<'a> Cg<'a> {
         ) && !n.has(DeclFlags::INVALID)
             && !n.has(DeclFlags::DEPENDENT_CTX)
             && !ast.templates.is_late_explicit_inst(ast.first(d))
+            && ast.decls.function(d).is_some_and(|f| f.body.is_some())
             && ast
                 .spec_info(ast.first(d))
                 .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
@@ -999,7 +1000,9 @@ impl<'a> Cg<'a> {
                     // A variable template specialization (`template int
                     // v<long>;`).
                     self.emit_global_var(ast.definition(m).unwrap_or(m))?;
-                } else if let Some(def) = ast.redecls_of(m).find(|&r| r != first) {
+                } else if let Some(def) =
+                    ast.redecls_of(m).find(|&r| r != first && ast.is_var_definition(r))
+                {
                     self.emit_global_var(def)?;
                 }
                 continue;
