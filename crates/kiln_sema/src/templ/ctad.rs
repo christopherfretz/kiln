@@ -436,6 +436,9 @@ impl Sema<'_, '_> {
         self.set_member_access(f);
         let t = self.finish_template_pattern(f);
         if let Some(t) = t {
+            if written {
+                self.note_function_template_region(t, Some(ds), d);
+            }
             self.set_member_access(t);
             if !invalid {
                 self.check_guide_deducible(t, f, sloc);

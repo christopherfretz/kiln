@@ -203,6 +203,27 @@ pub fn format_summary(counts: &Counts, total: usize, elapsed: Duration) -> Strin
     )
 }
 
+/// Default per-test duration threshold for slow-test reporting
+/// (`--slow-threshold`, `spec/harness.md` "Output").
+pub const DEFAULT_SLOW_THRESHOLD: Duration = Duration::from_secs(30);
+
+/// Lists every test whose elapsed time is at least `threshold`, slowest
+/// first (ties broken by test name), for printing after the summary line.
+/// Empty when no test reaches `threshold`.
+pub fn format_slow_tests(results: &[TestResult], threshold: Duration) -> String {
+    let mut slow: Vec<&TestResult> = results.iter().filter(|r| r.elapsed >= threshold).collect();
+    if slow.is_empty() {
+        return String::new();
+    }
+    slow.sort_by(|a, b| b.elapsed.cmp(&a.elapsed).then_with(|| a.name.cmp(&b.name)));
+    let mut s = format!("slow tests (>= {:.1}s):\n", threshold.as_secs_f64());
+    for r in slow {
+        let _ =
+            writeln!(s, "  {:>7.2}s  {} ({})", r.elapsed.as_secs_f64(), r.name, r.status.label());
+    }
+    s
+}
+
 /// The outcome of one corpus run of `cargo xtask ci` (`spec/harness.md`
 /// "CI"), as far as the gate is concerned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -509,5 +530,28 @@ mod tests {
             "# T\n\n<!-- parity:begin -->\nx\n<!-- parity:end -->\n"
         );
         assert!(splice_parity("<!-- parity:end --><!-- parity:begin -->", "x").is_err());
+    }
+
+    #[test]
+    fn slow_test_reporting() {
+        let mk = |name: &str, status, ms| TestResult {
+            name: name.into(),
+            elapsed: Duration::from_millis(ms),
+            ..r(status)
+        };
+        let threshold = Duration::from_secs(30);
+        // Below threshold: empty output.
+        assert_eq!(format_slow_tests(&[mk("tests/a.cpp", Status::Pass, 29_999)], threshold), "");
+        // Boundary (>= threshold), descending duration, name tie-breaker, mixed statuses.
+        let results = [
+            mk("tests/fast.cpp", Status::Pass, 1_500),
+            mk("tests/b.cpp", Status::Pass, 30_000),
+            mk("tests/a.cpp", Status::XFail, 30_000),
+            mk("tests/hung.cpp", Status::Fail, 120_050),
+        ];
+        assert_eq!(
+            format_slow_tests(&results, threshold),
+            "slow tests (>= 30.0s):\n   120.05s  tests/hung.cpp (FAIL)\n    30.00s  tests/a.cpp (XFAIL)\n    30.00s  tests/b.cpp (PASS)\n"
+        );
     }
 }
