@@ -51,11 +51,8 @@ use exact::{ExactPositions, LookupLimit};
 
 #[path = "ns_rename.rs"]
 mod rename;
+pub use rename::NsMerge;
 use rename::RenameLayout;
-pub use rename::{
-    NsLookupChange, NsMerge, NsMergeConflict, NsMergeConflictKind, NsRenameReport,
-    NsTokenLessLookupChange, analyze_ns_rename,
-};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -920,6 +917,14 @@ pub fn ns_closure(
     cf: &NsCounterfactual<'_>,
 ) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
     closure_complete(&View::new(ast, cf)?, ns)
+}
+
+/// Merged namespace scopes produced by the in-place renames in `cf`.
+///
+/// # Errors
+/// The view is invalid or unanswerable.
+pub fn ns_rename_merges(ast: &Ast, cf: &NsCounterfactual<'_>) -> Result<Vec<NsMerge>, NsViewError> {
+    Ok(View::new(ast, cf)?.rename_merges())
 }
 
 pub(super) fn closure_complete(
@@ -3174,8 +3179,7 @@ impl<'a, 'c> View<'a, 'c> {
             return why.map_or(Ok(()), Err);
         }
         // An in-place rename needs the opening's name location, not the
-        // cut/paste table. Clients requiring evidence of every written
-        // elaborated name use the rename report.
+        // cut/paste table.
         let Some(table) = self.layout_evidence() else { return Ok(()) };
         let Some(rows) = table.by_name.get(&name) else { return Ok(()) };
         if !self.tag_busy.borrow_mut().insert(name) {

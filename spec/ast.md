@@ -912,6 +912,10 @@ pub fn resolve_ns_path(ast: &Ast, cf: &NsCounterfactual, from: NsRef,
                        path: &[Symbol]) -> Result<Option<NsRef>, NsViewError>
 pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual)
                   -> Result<Vec<(NsRef, Vec<NsRef> /*path*/)>, NsViewError>
+pub fn ns_rename_merges(ast: &Ast, cf: &NsCounterfactual)
+                        -> Result<Vec<NsMerge>, NsViewError>
+pub struct NsMerge { pub namespace: NsRef, pub openings: Vec<NsRef>,
+                     pub wrapper_roots: Vec<DeclId> }
 pub struct NsLookup { pub found: Vec<NsFound> }
 pub struct NsFound { pub decl: NsRef, pub how: NsHow }
 pub enum NsHow { Own, Inline { via: NsRef }, UsingDecl(NsUsing),
@@ -1986,43 +1990,16 @@ at the queried position and keeps the relative order of physical
 openings. The end-of-unit queries see the complete merged scope.
 `NamespaceLookupAt::new(ast, sm, cf)` builds the namespace layout once.
 Use its `lookup_in_namespace`, `resolve_ns_path`, `ns_closure` and
-`rename_report` methods for repeated queries on the same edits. Path
+`rename_merges` methods for repeated queries on the same edits;
+`ns_rename_merges(ast, cf)` returns the same `Vec<NsMerge>` list of
+merged scopes and wrapper roots directly from the layout. Path
 queries index namespace children by name and visit only the inline
 children needed for lookup.
 
-`analyze_ns_rename(ast, sm, cf)` returns the merged scopes,
-cross-opening declaration findings, and the original written lookups
-whose candidate sets change at their source positions. Each collision
-retains both original declaration IDs, including collisions between
-ordinary functions with equal parameter lists and distinct return types.
-Compatible declarations are marked `CompatibleRedeclaration`. A pair
-whose signature relationship cannot be determined is `Unverified`.
-Collision checks include block-scope functions and `extern` variables
-that target a merged namespace. Function redeclarations are compared in
-source order, including first-declaration and definition restrictions.
-Variable redeclarations account for alignment, constant initialization,
-storage duration, inline declarations, linkage and array bounds.
-Compatible class-template and opaque enumeration declarations can merge.
-Distinct overloads have no collision entry. Function template signatures
-include the return type, template head and constraints ([temp.over.link]).
-Ordinary lookup still exposes the members from both openings so callers
-can inspect the merged scope. A lookup whose spelling or source
-evidence cannot be replayed is reported in `unverified_lookups`. The
-analysis requires the written-reference table. Calls are reported as
-unverified when an associated namespace or entity is affected or a
-dependent call could acquire candidates from a renamed namespace. This
-uses direct, specialization and keyed-substitution ADL evidence, including
-calls whose selected function came from ordinary lookup. The
-`unverified_token_less` list retains affected implicit selections
-(§18.15), including range-for, structured bindings and defaulted
-comparisons. `changed_token_less_lookups` reports ordinary nonmember
-operator candidate changes at the original site. This includes
-defaulted comparisons and implicit coroutine suspend points whose
-original lookup had no candidates. The report checks namespace qualifier
-components separately from class and local bindings.
-It reports candidate sets at using-declarations and at names found through
-using-declarations or using-directives. Overload resolution requires its
-own proof.
+The rename impact report (`NsRenameReport` / `rename_exact`, comparing
+the original and re-elaborated translation units for collisions, lookup
+changes and cross-unit exports) is planned for WP-4534 steps 2 and 3
+(see `docs/design/ns-rename-reelaboration.md`) and is not shipped yet.
 
 ##### Designator lookup on the finished unit (WP-3872)
 

@@ -10,10 +10,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-4534)
 
-- Use `NsCounterfactual::rename_ns` to rename or wrap namespace openings in
-  place and query the resulting namespace layout. Reports identify merged
-  scopes, declaration conflicts and lookup changes. They cover ordinary
-  and argument-dependent lookup for explicit and implicit calls.
+- Add the in-place namespace rename layout to `kiln_ast` counterfactual
+  views (`NsCounterfactual::rename_ns`, `NsPath`, `NsMerge`,
+  `ns_rename_merges`, and `NsViewError::{InvalidRename, OverlappingRename,
+  MacroNamespaceName}`). Supports absolute target paths, implied wrapper
+  parents, recursive merging into existing namespaces, inline-namespace
+  ordering checks, macro-origin namespace-name refusal, `NamespaceLookupAt`
+  layout reuse (`lookup_in_namespace`, `resolve_ns_path`, `ns_closure`,
+  `rename_merges`), and `RequalSession` respelling over renamed paths
+  (spec/ast.md §4.3.1).
 
 ### Fixed (WP-4728)
 
