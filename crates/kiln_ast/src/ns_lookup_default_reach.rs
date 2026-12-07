@@ -175,7 +175,6 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                     | DeclKind::Namespace
                     | DeclKind::NamespaceAlias
                     | DeclKind::UsingDirective
-                    | DeclKind::Using
                     | DeclKind::UsingShadow
                     | DeclKind::LinkageSpec
                     | DeclKind::Export
@@ -756,7 +755,6 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         let ast = self.ast;
         let d = ctx.decl;
         let n = ast.decls.get(d);
-        let check_tmpl = ctx.moved || !self.removed_tmpl.is_empty();
 
         self.seen_exprs.clear();
         self.seen_stmts.clear();
@@ -764,7 +762,12 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         self.expr_stack.clear();
         self.stmt_stack.clear();
 
-        if check_tmpl {
+        // Walk written types, qualifiers, and template arguments unconditionally
+        // so embedded expressions (decltype, array bounds, noexcept, alias/typedef
+        // targets, NTTP arguments, template-parameter defaults, locals) are always
+        // checked for function-default uses; template-id default checks gate
+        // themselves on `ctx.moved || removed_tmpl.contains_key(&ent)`.
+        {
             let mut seen_types = FxHashSet::default();
 
             // Explicit specializations and explicit instantiations writing `<...>`.
@@ -802,7 +805,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             if let Some(&t) = ast.decls.cold.conversion_spec_target.get(d) {
                 self.visit_type_at(t, None, ctx, ctx.decl_loc, &mut seen_types);
             }
-            if let Some(&q) = ast.decls.cold.decl_qualifier.get(d) {
+            if let Some(q) = ast.decl_qualifier(d) {
                 self.visit_nns_at(q, ctx, ctx.decl_loc, &mut seen_types);
             }
             if let Some(p) = ast.decls.param(d)
@@ -982,10 +985,8 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         for a in ast.lists.iter::<AnnId>(ast.annots.of_decl(d)) {
             let ann = *ast.annots.get(a);
             self.push_expr(ann.expr, ctx.decl_loc);
-            if check_tmpl {
-                let mut ann_seen = FxHashSet::default();
-                self.visit_type_at(ann.written_type, None, ctx, ctx.decl_loc, &mut ann_seen);
-            }
+            let mut ann_seen = FxHashSet::default();
+            self.visit_type_at(ann.written_type, None, ctx, ctx.decl_loc, &mut ann_seen);
         }
 
         self.drain(ctx);
@@ -1088,8 +1089,10 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             return;
         }
 
-        // Check written types, qualifiers, and explicit template arguments on `e`.
-        if check_tmpl {
+        // Check written types, qualifiers, and explicit template arguments on `e`
+        // unconditionally so embedded expressions inside types/template arguments
+        // are always walked; template-id checks gate themselves on `removed_tmpl`.
+        {
             let mut seen_types = FxHashSet::default();
             if let Some(&t) = ast.exprs.cold.cast_written.get(e) {
                 self.visit_type_at(t, None, ctx, eff_loc, &mut seen_types);
@@ -1390,9 +1393,6 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 }
                 let decl = ast.exprs.decl(callee);
                 let Some((_, spec)) = ast.spec_info(decl) else { return };
-                if spec.kind == SpecKind::ExplicitSpecialization {
-                    return;
-                }
                 let ent = primary_template_entity(ast, spec.template);
                 if ast.decls.get(ent).kind() != DeclKind::FunctionTemplate {
                     return;
@@ -1504,9 +1504,6 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         let ast = self.ast;
         let decl = ast.exprs.decl(e);
         let Some((_, spec)) = ast.spec_info(decl) else { return };
-        if spec.kind == SpecKind::ExplicitSpecialization {
-            return;
-        }
         let ent = primary_template_entity(ast, spec.template);
         if !matches!(ast.decls.get(ent).kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate)
         {
@@ -1709,7 +1706,6 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
     }
 
     fn visit_attr_word(&mut self, role: &Role, words: Words, val: u32, ctx: UseCtx, loc: Loc) {
-        let check_tmpl = ctx.moved || !self.removed_tmpl.is_empty();
         match role.resolve(words) {
             Role::Expr => {
                 if let Some(e) = ExprId::from_raw(val) {
@@ -1729,7 +1725,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                                 self.push_expr(e, loc);
                             }
                         }
-                        Role::Type if check_tmpl => {
+                        Role::Type => {
                             let mut seen = FxHashSet::default();
                             for raw in self.ast.lists.get(l) {
                                 if let Some(q) = QualType::from_raw(*raw) {
@@ -1741,13 +1737,13 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                     }
                 }
             }
-            Role::Type if check_tmpl => {
+            Role::Type => {
                 if let Some(q) = QualType::from_raw(val) {
                     let mut seen = FxHashSet::default();
                     self.visit_type_at(q, None, ctx, loc, &mut seen);
                 }
             }
-            Role::TypeId if check_tmpl => {
+            Role::TypeId => {
                 if let Some(t) = TypeId::from_raw(val) {
                     let mut seen = FxHashSet::default();
                     self.visit_type_at(QualType::new(t, 0), None, ctx, loc, &mut seen);
@@ -1792,13 +1788,25 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
     ) {
         match a.view() {
             ArgView::Type(t) => self.visit_type_at(t, None, ctx, loc, seen),
-            ArgView::Expr { expr, .. } => self.push_expr(expr, loc),
+            ArgView::Expr { expr, profile } => {
+                self.push_expr(expr, loc);
+                if let Some(p) = profile
+                    && let Some(e) = self.ast.types.profile_expr(p)
+                {
+                    self.push_expr(e, loc);
+                }
+            }
+            ArgView::Profile(p) => {
+                if let Some(e) = self.ast.types.profile_expr(p) {
+                    self.push_expr(e, loc);
+                }
+            }
             ArgView::Pack(l) => self.visit_args_at(l, ctx, loc, seen),
             ArgView::Template(tn) => self.visit_template_name_nns(tn, ctx, loc, seen),
             ArgView::TemplateExpansion { name, .. } => {
                 self.visit_template_name_nns(name, ctx, loc, seen);
             }
-            ArgView::Profile(_) | ArgView::Value { .. } | ArgView::Null => {}
+            ArgView::Value { .. } | ArgView::Null => {}
         }
     }
 
@@ -2045,9 +2053,7 @@ fn primary_fn_entity(ast: &Ast, mut d: DeclId) -> DeclId {
             d = t;
             continue;
         }
-        if let Some((_, spec)) = ast.spec_info(d)
-            && spec.kind != SpecKind::ExplicitSpecialization
-        {
+        if let Some((_, spec)) = ast.spec_info(d) {
             d = spec.template;
             continue;
         }

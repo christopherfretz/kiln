@@ -1220,7 +1220,483 @@ const CONTROL_CASES: &[ControlCase] = &[
         also_unplaced: false,
         expr_needle: Some(("N::ft(1, 2L)", 3)),
     },
+    // F1 control: decltype call passing all arguments certifies.
+    ControlCase {
+        label: "type_decltype_all_args",
+        source: "namespace N {\n\
+                     int f(int a, int b) { return a + b; }\n\
+                     int f(int, int = 10);\n\
+                     int g();\n\
+                     }\n\
+                     int N::g() { return 1; }\n\
+                     decltype(N::f(1, 2)) v = 3;\n\
+                     namespace N { /*P*/ }\n",
+        edited_prefix: "namespace N {\n\
+                            int f(int a, int b) { return a + b; }\n\
+                            int g();\n\
+                            }\n",
+        main_tail: "\ndecltype(N::f(1, 2)) v = 3;\n\
+                        namespace N { int f(int, int = 10); }\n\
+                        int main() { return (N::g() == 1 && v == 3) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1, 2)", 3)),
+    },
+    // F2 control: call to explicit specialization passing all arguments certifies.
+    ControlCase {
+        label: "explicit_spec_fn_all_args",
+        source: "namespace N {\n\
+                     template<class T> int ft(T, int = 10);\n\
+                     template<class T> int ft(T a, int b) { return a + b; }\n\
+                     template<> int ft(int a, int b) { return a + b; }\n\
+                     int g();\n\
+                     }\n\
+                     int N::g() { return 1; }\n\
+                     int h() { return N::ft(1, 2); }\n",
+        edited_prefix: "namespace N {\n\
+                            template<class T> int ft(T a, int b) { return a + b; }\n\
+                            template<> int ft(int a, int b) { return a + b; }\n\
+                            int g();\n\
+                            }\n",
+        main_tail: "\nint h() { return N::ft(1, 2); }\n\
+                        int main() { return (N::g() == 1 && h() == 3) ? 0 : 1; }\n",
+        target_name: "ft",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: Some(("N::ft(1, 2)", 3)),
+    },
+    // F2 control: variable template explicit specialization with all explicit args certifies.
+    ControlCase {
+        label: "explicit_spec_var_explicit_args",
+        source: "namespace N {\n\
+                     template<class T, class U = int> extern const int vt;\n\
+                     template<class T, class U> const int vt = 1;\n\
+                     template<> const int vt<int, int> = 2;\n\
+                     int g();\n\
+                     }\n\
+                     int N::g() { return 1; }\n\
+                     int h() { return N::vt<int, int>; }\n",
+        edited_prefix: "namespace N {\n\
+                            template<class T, class U> const int vt = 1;\n\
+                            template<> const int vt<int, int> = 2;\n\
+                            int g();\n\
+                            }\n",
+        main_tail: "\nint h() { return N::vt<int, int>; }\n\
+                        int main() { return (N::g() == 1 && h() == 2) ? 0 : 1; }\n",
+        target_name: "vt",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: None,
+    },
+    // u1 control: class template with explicit arg certifies when default decl moves after.
+    ControlCase {
+        label: "empty_tmpl_args_explicit_control",
+        source: "namespace N {\n\
+                     template<class T = int> struct C;\n\
+                     template<class T> struct C { int v = 1; };\n\
+                     C<int> x;\n\
+                     /*P*/\n\
+                     int g();\n\
+                     }\n\
+                     int N::g() { return 1; }\n",
+        edited_prefix: "namespace N {\n\
+                            template<class T> struct C { int v = 1; };\n\
+                            C<int> x;\n\
+                            template<class T = int> struct C;\n\
+                            int g();\n\
+                            }\n",
+        main_tail: "\nint main() { return (N::g() == 1 && N::x.v == 1) ? 0 : 1; }\n",
+        target_name: "C",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: None,
+    },
 ];
+
+const R2_REFUSE_CASES: &[RefuseCase] = &[
+    // F1: decltype in global variable type (move after + unplaced).
+    RefuseCase {
+        label: "f1_decltype_global_move_after",
+        source: "namespace N {\n\
+                     int f(int, int);\n\
+                     int f(int, int = 0);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     decltype(N::f(1)) v = 0;\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     int f(int, int);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     decltype(N::f(1)) v = 0;\n\
+                     namespace N { int f(int, int = 0); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: decltype in global variable type (remove-only).
+    RefuseCase {
+        label: "f1_decltype_global_remove_only",
+        source: "namespace N {\n\
+                     int f(int, int);\n\
+                     int f(int, int = 0);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     decltype(N::f(1)) v = 0;\n",
+        edited: "namespace N {\n\
+                     int f(int, int);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     decltype(N::f(1)) v = 0;\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: array bound expression in variable type.
+    RefuseCase {
+        label: "f1_array_bound",
+        source: "namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     constexpr int f(int, int = 1);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int arr[N::f(1)];\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int arr[N::f(1)];\n\
+                     namespace N { constexpr int f(int, int = 1); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: NTTP template argument expression in written type.
+    RefuseCase {
+        label: "f1_nttp_template_arg",
+        source: "template<int K> struct X {};\n\
+                     namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     constexpr int f(int, int = 1);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     X<N::f(1)> x;\n\
+                     namespace N { /*P*/ }\n",
+        edited: "template<int K> struct X {};\n\
+                     namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     X<N::f(1)> x;\n\
+                     namespace N { constexpr int f(int, int = 1); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: noexcept expression in function type.
+    RefuseCase {
+        label: "f1_noexcept_fn_type",
+        source: "namespace N {\n\
+                     int f(int, int);\n\
+                     int f(int, int = 0);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void k() noexcept(noexcept(N::f(1)));\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     int f(int, int);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void k() noexcept(noexcept(N::f(1)));\n\
+                     namespace N { int f(int, int = 0); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: alias / typedef underlying type.
+    RefuseCase {
+        label: "f1_alias_decltype",
+        source: "namespace N {\n\
+                     int f(int, int);\n\
+                     int f(int, int = 0);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     using T = decltype(N::f(1));\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     int f(int, int);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     using T = decltype(N::f(1));\n\
+                     namespace N { int f(int, int = 0); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: non-type template parameter default argument.
+    RefuseCase {
+        label: "f1_tparam_default_expr",
+        source: "namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     constexpr int f(int, int = 1);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     template<int I = N::f(1)> struct Y {};\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     template<int I = N::f(1)> struct Y {};\n\
+                     namespace N { constexpr int f(int, int = 1); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: local decltype variable inside function body.
+    RefuseCase {
+        label: "f1_local_decltype_in_body",
+        source: "namespace N {\n\
+                     int f(int, int);\n\
+                     int f(int, int = 0);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void body() { decltype(N::f(1)) x = 0; (void)x; }\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     int f(int, int);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void body() { decltype(N::f(1)) x = 0; (void)x; }\n\
+                     namespace N { int f(int, int = 0); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F1: base specifier and using-declaration qualifier with NTTP call.
+    RefuseCase {
+        label: "f1_using_qualifier_nttp",
+        source: "template<int K> struct Base { static constexpr int val = K; };\n\
+                     namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     constexpr int f(int, int = 1);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     struct D : Base<N::f(1)> { using Base<N::f(1)>::val; };\n\
+                     namespace N { /*P*/ }\n",
+        edited: "template<int K> struct Base { static constexpr int val = K; };\n\
+                     namespace N {\n\
+                     constexpr int f(int a, int b) { return a + b; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     struct D : Base<N::f(1)> { using Base<N::f(1)>::val; };\n\
+                     namespace N { constexpr int f(int, int = 1); }\n",
+        target_name: "f",
+        target_nth: 1,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::f(1)", 3)),
+    },
+    // F2: call resolving to explicit specialization relying on primary fn default (remove-only).
+    RefuseCase {
+        label: "f2_explicit_spec_fn_default_remove_only",
+        source: "namespace N {\n\
+                     template<class T> void ft(T, int = 0);\n\
+                     template<class T> void ft(T, int) {}\n\
+                     template<> void ft(int, int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n",
+        edited: "namespace N {\n\
+                     template<class T> void ft(T, int) {}\n\
+                     template<> void ft(int, int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n",
+        target_name: "ft",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: Some(("N::ft(1)", 3)),
+    },
+    // F2: call resolving to explicit specialization relying on primary fn default (move after).
+    RefuseCase {
+        label: "f2_explicit_spec_fn_default_move_after",
+        source: "namespace N {\n\
+                     template<class T> void ft(T, int = 0);\n\
+                     template<class T> void ft(T, int) {}\n\
+                     template<> void ft(int, int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     template<class T> void ft(T, int) {}\n\
+                     template<> void ft(int, int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n\
+                     namespace N { template<class T> void ft(T, int = 0); }\n",
+        target_name: "ft",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: Some(("N::ft(1)", 3)),
+    },
+    // F2: call resolving to explicit specialization relying on primary template default arg.
+    RefuseCase {
+        label: "f2_explicit_spec_fn_tmpl_default",
+        source: "namespace N {\n\
+                     template<class T, class U = int> void ft(T);\n\
+                     template<class T, class U> void ft(T) {}\n\
+                     template<> void ft<int, int>(int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n",
+        edited: "namespace N {\n\
+                     template<class T, class U> void ft(T) {}\n\
+                     template<> void ft<int, int>(int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     void h() { N::ft(1); }\n",
+        target_name: "ft",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: Some(("N::ft(1)", 3)),
+    },
+    // F2: variable template explicit specialization relying on primary template default arg.
+    RefuseCase {
+        label: "f2_explicit_spec_var_tmpl_default",
+        source: "namespace N {\n\
+                     template<class T, class U = int> extern const int vt;\n\
+                     template<class T, class U> const int vt = 1;\n\
+                     template<> const int vt<int, int> = 2;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int x = N::vt<int>;\n",
+        edited: "namespace N {\n\
+                     template<class T, class U> const int vt = 1;\n\
+                     template<> const int vt<int, int> = 2;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int x = N::vt<int>;\n",
+        target_name: "vt",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: None,
+    },
+    // Empty template argument list `C<> x` with 1st C moved after x (placed + unplaced).
+    RefuseCase {
+        label: "empty_tmpl_args_move_after",
+        source: "namespace N {\n\
+                     template<class T = int> struct C;\n\
+                     template<class T> struct C {};\n\
+                     C<> x;\n\
+                     /*P*/\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     template<class T> struct C {};\n\
+                     C<> x;\n\
+                     template<class T = int> struct C;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "C",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+        expr_needle: None,
+    },
+    // Empty template argument list `C<> x` with 1st C removed.
+    RefuseCase {
+        label: "empty_tmpl_args_remove_only",
+        source: "namespace N {\n\
+                     template<class T = int> struct C;\n\
+                     template<class T> struct C {};\n\
+                     C<> x;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     template<class T> struct C {};\n\
+                     C<> x;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "C",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+        expr_needle: None,
+    },
+];
+
+/// F1/F2 family & empty-template-arg reachability regressions (`[dcl.fct.default]/4`,
+/// `[temp.param]/14`, `[temp.expl.spec]`): function defaults inside written types
+/// and template arguments (decltype, array bounds, NTTP args, noexcept, aliases,
+/// template-parameter defaults, locals, base/using qualifiers), calls/refs
+/// resolving to explicit specializations relying on primary function or template
+/// defaults, and `C<>` empty template-id default reachability all refuse and are
+/// rejected by clang 19 and 22.
+#[test]
+fn wp4777_types_explicit_specs_and_empty_args_refuse() {
+    let scratch = Scratch::new();
+    for case in R2_REFUSE_CASES {
+        run_refuse_case(&scratch, case);
+    }
+}
 
 /// Zero-spurious-refusal controls (WP-4777): calls passing all arguments,
 /// defaults satisfied by a kept earlier declaration, moves placing the
