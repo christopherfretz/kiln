@@ -573,20 +573,26 @@ impl WrittenRefs {
             }
             let lo = (s.lo as usize).min(self.entries.len());
             let hi = (s.hi as usize).min(self.entries.len());
+            let is_template_or_var_spec = |d: DeclId| {
+                let kind = ast.decls.get(d).kind();
+                matches!(
+                    kind,
+                    DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                        | DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::FunctionTemplate
+                        | DeclKind::TemplateTemplateParm
+                        | DeclKind::VarTemplatePartialSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                ) || (kind == DeclKind::Var && ast.spec_info(d).is_some())
+            };
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
                     return false;
                 }
-                if let Some(e) = r.entity
-                    && matches!(
-                        ast.decls.get(e).kind(),
-                        DeclKind::TypeAliasTemplate
-                            | DeclKind::Concept
-                            | DeclKind::ClassTemplate
-                            | DeclKind::VarTemplate
-                            | DeclKind::FunctionTemplate
-                            | DeclKind::TemplateTemplateParm
-                    )
+                if r.entity.is_some_and(is_template_or_var_spec)
+                    || r.found.is_some_and(is_template_or_var_spec)
                 {
                     return false;
                 }

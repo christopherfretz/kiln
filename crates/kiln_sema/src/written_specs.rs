@@ -1203,10 +1203,18 @@ impl Sema<'_, '_> {
     /// those misses entirely. Preserve the caller's conservative account
     /// without rerunning selection or attaching new occurrence misses.
     pub(crate) fn note_reused_partial_selection(&mut self, spec: DeclId) {
+        let Some(caller) = self.deduction_caller_mark() else { return };
+        self.note_reused_partial_selection_for(spec, caller);
+    }
+
+    pub(crate) fn note_reused_partial_selection_for(
+        &mut self,
+        spec: DeclId,
+        caller: crate::written_keys::KeyScopeMark,
+    ) {
         use kiln_ast::templates::SpecKind;
         use kiln_ast::written_refs::Unrecorded;
 
-        let Some(caller) = self.deduction_caller_mark() else { return };
         let Some((_, info)) = self.ast.spec_info(spec) else { return };
         let ast = &self.ast;
         let refs = &ast.written_refs;

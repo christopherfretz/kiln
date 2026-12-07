@@ -12055,12 +12055,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
   `__is_unsigned`. Selecting a variable template partial specialization
   (whether constrained or SFINAE-selected, including member variable templates)
-  delegates each matched candidate's `PartialMatch` key to the active caller
-  key on both fresh selection (`deduce_partial`) and cached reuse
-  (`note_reused_partial_selection`, including cached ambiguity and evaluated
-  constant references), charging a miss on the caller if a matched variable
-  partial has no committed `PartialMatch` key (WP-4654). Each constrained
-  partial's `PartialMatch` key in turn delegates to its `Satisfaction` key.
+  delegates each matched candidate's `PartialMatch` key to the active recording
+  caller key on both fresh selection (`deduce_partial`) and cached reuse
+  (`note_reused_partial_selection`, including cached ambiguity, evaluated
+  constant references, unevaluated expression operands such as `sizeof`,
+  `alignof`, `noexcept`, and `requires`, and type/root-slot operands such as
+  `decltype` and type-trait arguments), charging a miss on the caller if a
+  matched variable partial has no committed `PartialMatch` key (WP-4654).
+  `is_delegation_trivial` treats any region naming a variable-template
+  specialization (via `entity` or `found`) as non-trivial so non-dependent
+  reads inside concepts, aliases, and defaults open and delegate their
+  `PartialMatch` keys. Each constrained partial's `PartialMatch` key in turn
+  delegates to its `Satisfaction` key.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

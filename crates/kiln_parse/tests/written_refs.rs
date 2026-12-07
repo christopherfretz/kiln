@@ -16141,11 +16141,12 @@ DefConvNttp<n1::A> dc;
     }
 }
 
-/// WP-4654: constrained and SFINAE variable-template partial specialization
-/// selection delegates each matched candidate's `PartialMatch` key to its
-/// caller key on both cold selection and warm reuse, including subsumption,
-/// type-constraints, alias/member lookups inside constraints, fail-closed
-/// constexpr helpers, and non-dependent specialization reads.
+/// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654): constrained
+/// and SFINAE variable-template partial specialization selection delegates each
+/// matched candidate's `PartialMatch` key to its caller key on both cold
+/// selection and warm reuse, including subsumption, type-constraints,
+/// alias/member lookups inside constraints, fail-closed constexpr helpers, and
+/// non-dependent specialization reads.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -16390,8 +16391,9 @@ static_assert(__is_same(decltype(f_pick2(N::X{})), long));
     }
 }
 
-/// WP-4654: member variable templates with constrained partial specializations
-/// and cached ambiguous variable-template partial selections delegate their
+/// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654): member
+/// variable templates with constrained partial specializations and cached
+/// ambiguous variable-template partial selections delegate their matched
 /// `PartialMatch` keys on both cold and warm evaluations.
 #[test]
 #[allow(
@@ -16514,7 +16516,8 @@ static_assert(AmbSecond<N::X>);
     }
 }
 
-/// WP-4654: variable-template partial selection delegates to `PartialMatch`
+/// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654):
+/// variable-template partial selection delegates to `PartialMatch`
 /// across all six caller key kinds (`Satisfaction`, `DefaultArg`, `Alias`,
 /// `PartialMatch`, `Deduction`, and `NttpType`) on both cold and warm runs.
 #[test]
@@ -16625,6 +16628,224 @@ static_assert(NttpNeg<N::X>::v == 0);
                             });
                         let pid = refs.subst_delegation_key(edge).expect("linked partial:impl");
                         assert_eq!(refs.subst_key(pid).outcome, expected_partial);
+                        assert_eq!(refs.subst_key(pid).unaccounted(), Some(0));
+                    }
+                });
+            }
+        }
+    }
+}
+
+const WP4654_F1_SRC: &str = "\
+namespace N {
+  struct X { using tag = int; };
+  struct Tag {};
+#ifdef WITH_BAR
+  void bar(Tag);
+#endif
+}
+template<class T> concept JustBar = requires(T t) { bar(t); };
+template<class T> constexpr char sel = 0;
+template<class T> requires JustBar<T> constexpr long sel<T> = 0;
+#ifdef WARM
+constexpr auto warm_sel = sizeof(sel<N::Tag>);
+#endif
+template<class T> requires (sizeof(typename T::tag) > 0 && sizeof(sel<N::Tag>) == sizeof(long))
+int f_sz(T);
+long f_sz(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && alignof(sel<N::Tag>) == alignof(long))
+int f_al(T);
+long f_al(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && sizeof(decltype(sel<N::Tag>)) == sizeof(long))
+int f_sz_dt(T);
+long f_sz_dt(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && __is_same(decltype(sel<N::Tag>), const long))
+int f_same_dt(T);
+long f_same_dt(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && noexcept(sel<N::Tag>) && sizeof(sel<N::Tag>) == sizeof(long))
+int f_noex(T);
+long f_noex(...);
+template<class T> requires (sizeof(typename T::tag) > 0 && requires { requires __is_same(decltype(sel<N::Tag>), const long); })
+int f_req(T);
+long f_req(...);
+template<class T> using AliDT = decltype(sel<N::Tag>);
+template<class T> using AliDTDep = decltype((void)sizeof(T), sel<N::Tag>);
+template<class T, class U = decltype((void)sizeof(T), sel<N::Tag>)> struct DefDTDep { using type = U; };
+using R1 = decltype(f_sz(N::X{}));
+using R2 = decltype(f_al(N::X{}));
+using R3 = decltype(f_sz_dt(N::X{}));
+using R4 = decltype(f_same_dt(N::X{}));
+using R5 = decltype(f_noex(N::X{}));
+using R6 = decltype(f_req(N::X{}));
+using A1 = AliDT<N::X>;
+using A2 = AliDTDep<N::X>;
+using A3 = DefDTDep<N::X>::type;
+#ifdef WITH_BAR
+static_assert(__is_same(R1, int) && __is_same(R2, int) && __is_same(R3, int) && __is_same(R4, int) && __is_same(R5, int) && __is_same(R6, int));
+static_assert(__is_same(A1, const long) && __is_same(A2, const long&) && __is_same(A3, const long&));
+#else
+static_assert(__is_same(R1, long) && __is_same(R2, long) && __is_same(R3, long) && __is_same(R4, long) && __is_same(R5, long) && __is_same(R6, long));
+static_assert(__is_same(A1, const char) && __is_same(A2, const char&) && __is_same(A3, const char&));
+#endif
+";
+
+/// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654 F1):
+/// non-dependent reads of a constrained variable-template specialization inside
+/// unevaluated operands (`sizeof`, `alignof`, `noexcept`, `requires`) and type
+/// or root-slot operands (`decltype`, `__is_same(decltype(...))`, `Alias` and
+/// `DefaultArg` roots) delegate the matched `PartialMatch` key to the caller
+/// across both worlds, cold and warm, at compat 19 and 22.
+#[test]
+fn wp4654_unevaluated_and_type_operand_var_template_reads_delegate_partials() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let _ = parse_written_refs_keys_parity(
+        "wp4654-f1.cpp",
+        &format!("#define WITH_BAR\n{WP4654_F1_SRC}"),
+    );
+    let checks = [
+        (SubstKind::Satisfaction, "f_sz"),
+        (SubstKind::Satisfaction, "f_al"),
+        (SubstKind::Satisfaction, "f_sz_dt"),
+        (SubstKind::Satisfaction, "f_same_dt"),
+        (SubstKind::Satisfaction, "f_noex"),
+        (SubstKind::Satisfaction, "f_req"),
+        (SubstKind::Alias, "AliDT"),
+        (SubstKind::Alias, "AliDTDep"),
+        (SubstKind::DefaultArg, "DefDTDep"),
+    ];
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{WP4654_F1_SRC}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let name =
+                        |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                    let want_pm =
+                        if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+                    for (kind, cname) in checks {
+                        let (cid, ckey) = refs
+                            .subst_keys()
+                            .find(|(_, k)| k.kind == kind && name(k.template) == Some(cname))
+                            .unwrap_or_else(|| panic!("missing {kind:?} {cname}"));
+                        assert_eq!(ckey.unaccounted(), Some(0), "{cname} c{compat}");
+                        let edge = refs
+                            .subst_delegations(cid)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::PartialMatch && name(d.template) == Some("sel")
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("{cname} missing partial:sel (bar={with_bar} warm={warm} c{compat})")
+                            });
+                        let pid = refs.subst_delegation_key(edge).expect("linked partial:sel");
+                        assert_eq!(refs.subst_key(pid).outcome, want_pm);
+                        assert_eq!(refs.subst_key(pid).unaccounted(), Some(0));
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654 F2): a
+/// concept whose constraint reads a constrained variable-template
+/// specialization non-dependently with no dependent written name (`CV`,
+/// `CV_sz`, `CV_dt`) is NOT trivial under `is_delegation_trivial`, opens its
+/// own `Satisfaction` key, and links caller -> concept -> `PartialMatch` ->
+/// `JustBar` across both worlds, cold and warm, at compat 19 and 22.
+#[test]
+fn wp4654_non_dependent_var_template_concept_not_trivial_and_delegates() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const SRC: &str = "\
+namespace N {
+  struct X {};
+  struct Tag {};
+#ifdef WITH_BAR
+  void bar(Tag);
+#endif
+}
+template<class T> concept JustBar = requires(T t) { bar(t); };
+template<class T> constexpr bool impl = false;
+template<class T> requires JustBar<T> constexpr bool impl<T> = true;
+template<class T> constexpr char sel = 0;
+template<class T> requires JustBar<T> constexpr long sel<T> = 0;
+#ifdef WARM
+constexpr bool warm_impl = impl<N::Tag>;
+constexpr auto warm_sel = sizeof(sel<N::Tag>);
+#endif
+template<class T> concept CV = impl<N::Tag> && sizeof(T) > 0;
+template<class T> requires CV<T> int f_cv(T);
+long f_cv(...);
+template<class T> concept CV_sz = sizeof(sel<N::Tag>) == sizeof(long) && sizeof(T) > 0;
+template<class T> requires CV_sz<T> int f_cv_sz(T);
+long f_cv_sz(...);
+template<class T> concept CV_dt = __is_same(decltype(sel<N::Tag>), const long) && sizeof(T) > 0;
+template<class T> requires CV_dt<T> int f_cv_dt(T);
+long f_cv_dt(...);
+using R1 = decltype(f_cv(N::X{}));
+using R2 = decltype(f_cv_sz(N::X{}));
+using R3 = decltype(f_cv_dt(N::X{}));
+#ifdef WITH_BAR
+static_assert(__is_same(R1, int) && __is_same(R2, int) && __is_same(R3, int));
+#else
+static_assert(__is_same(R1, long) && __is_same(R2, long) && __is_same(R3, long));
+#endif
+";
+    let _ = parse_written_refs_keys_parity("wp4654-f2.cpp", &format!("#define WITH_BAR\n{SRC}"));
+    for compat in [19, 22] {
+        for with_bar in [false, true] {
+            for warm in [false, true] {
+                let pfx = format!(
+                    "{}{}",
+                    if with_bar { "#define WITH_BAR\n" } else { "" },
+                    if warm { "#define WARM\n" } else { "" }
+                );
+                with_keys_in_compat(&format!("{pfx}{SRC}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let name =
+                        |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                    let want_pm =
+                        if with_bar { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+                    for (fname, cname, pname) in [
+                        ("f_cv", "CV", "impl"),
+                        ("f_cv_sz", "CV_sz", "sel"),
+                        ("f_cv_dt", "CV_dt", "sel"),
+                    ] {
+                        let (fid, fkey) = refs
+                            .subst_keys()
+                            .find(|(_, k)| {
+                                k.kind == SubstKind::Satisfaction && name(k.template) == Some(fname)
+                            })
+                            .unwrap_or_else(|| panic!("missing sat:{fname}"));
+                        assert_eq!(fkey.unaccounted(), Some(0), "{fname} c{compat}");
+                        let c_edge = refs
+                            .subst_delegations(fid)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::Satisfaction && name(d.template) == Some(cname)
+                            })
+                            .unwrap_or_else(|| panic!("{fname} missing sat:{cname} delegation"));
+                        let cid = refs.subst_delegation_key(c_edge).expect("committed concept key");
+                        assert_eq!(refs.subst_key(cid).unaccounted(), Some(0), "{cname}");
+                        let p_edge = refs
+                            .subst_delegations(cid)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::PartialMatch && name(d.template) == Some(pname)
+                            })
+                            .unwrap_or_else(|| panic!("{cname} missing partial:{pname}"));
+                        let pid = refs.subst_delegation_key(p_edge).expect("linked partial key");
+                        assert_eq!(refs.subst_key(pid).outcome, want_pm);
                         assert_eq!(refs.subst_key(pid).unaccounted(), Some(0));
                     }
                 });

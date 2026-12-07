@@ -853,12 +853,14 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
+        self.note_key_root_var_partial_refs(id, slots);
     }
 
     /// Adds the non-type parameter type slots after a partial match's arguments.
     pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
         if self.key_scope_records(id) {
             self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
+            self.note_key_root_var_partial_refs(id, slots);
         }
     }
 
@@ -1563,6 +1565,7 @@ impl Sema<'_, '_> {
         if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
+        self.note_key_var_partial_refs(root);
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let dependent = match self.ast.exprs.get(e).kind() {
@@ -1571,13 +1574,6 @@ impl Sema<'_, '_> {
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    if owner.is_some() {
-                        let decl = self.ast.exprs.decl(e);
-                        if self.kind_of(decl) == DeclKind::Var && self.ast.spec_info(decl).is_some()
-                        {
-                            self.note_reused_partial_selection(decl);
-                        }
-                    }
                     if let Some(owner) = satisfaction {
                         self.note_satisfaction_var_template_init(owner, e);
                     }
@@ -1605,6 +1601,57 @@ impl Sema<'_, '_> {
                 }
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
+        }
+        self.put_walk_stack(pending);
+    }
+
+    /// Walks both evaluated and unevaluated subexpressions (including type
+    /// operands of `sizeof`/`alignof`/`decltype`/type-traits/casts/`requires`)
+    /// under `root` and delegates any referenced variable-template
+    /// specialization's partial selection to the active caller key (WP-4654).
+    fn note_key_var_partial_refs(&mut self, root: ExprId) {
+        let Some(caller) = self.deduction_caller_mark() else { return };
+        let pending = self.take_walk_stack(root);
+        self.note_key_var_partial_refs_from(pending, caller);
+    }
+
+    /// Walks written expressions embedded in a key's root slots (e.g.
+    /// `decltype(sel<N::Tag>)` in an `Alias`, `DefaultArg`, or `NttpType` key)
+    /// and delegates any referenced variable-template specialization's partial
+    /// selection to `id` (WP-4654).
+    fn note_key_root_var_partial_refs(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
+        let mut pending = Vec::new();
+        for slot in slots {
+            if let Some(e) = slot.as_expr() {
+                pending.push(e);
+            } else if let Some(q) = slot.as_type() {
+                self.ast.types.written_exprs(q, &mut pending);
+            } else if let Some(args) = slot.as_args() {
+                self.ast.types.written_arg_exprs(args, &mut pending);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let caller = self.key_scope_mark_for(id);
+        self.note_key_var_partial_refs_from(pending, caller);
+    }
+
+    fn note_key_var_partial_refs_from(&mut self, mut pending: Vec<ExprId>, caller: KeyScopeMark) {
+        let mut seen = FxHashSet::default();
+        while let Some(e) = pending.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            if matches!(self.ast.exprs.get(e).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+            {
+                let decl = self.ast.exprs.decl(e);
+                if self.kind_of(decl) == DeclKind::Var && self.ast.spec_info(decl).is_some() {
+                    self.note_reused_partial_selection_for(decl, caller);
+                }
+            }
+            self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
+            self.ast.expr_written_exprs(e, &mut pending);
         }
         self.put_walk_stack(pending);
     }
@@ -7198,9 +7245,10 @@ mod tests {
         });
     }
 
-    /// WP-4654: when a matched variable-template partial has no committed
-    /// `PartialMatch` key, `record_matched_var_partial` charges a miss on the
-    /// active caller key scope so the caller fails closed.
+    /// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654): when a
+    /// matched variable-template partial has no committed `PartialMatch` key,
+    /// `record_matched_var_partial` charges a miss on the active recording
+    /// caller key scope so the caller fails closed.
     #[test]
     fn record_matched_var_partial_charges_caller_miss_when_partial_key_missing() {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
