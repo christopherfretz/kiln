@@ -190,6 +190,13 @@ impl RefRole {
         matches!(self, Self::Redecl | Self::SpecTarget | Self::Elaborated)
     }
 
+    /// Whether this role can be the primary destructor entry linked from a
+    /// companion destructor `Type` row (`p->~T()`, `p->N::T::~T()`, `T::~T()`,
+    /// spec/ast.md §18.4, WP-4721).
+    pub const fn supports_dtor_primary(self) -> bool {
+        matches!(self, Self::Member | Self::Expr)
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -1494,6 +1501,12 @@ pub struct WrittenRefs {
     /// The leading `::` and `~` tokens of the entries that have one, by
     /// entry (§18.11.2).
     leads: Vec<RefLead>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows: `(companion, primary)` pairs, strictly sorted by
+    /// `companion` with `primary < companion` and strictly ascending `primary`
+    /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
+    /// no class destructor call has a companion type row.
+    dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
@@ -2751,6 +2764,61 @@ impl WrittenRefs {
         if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
             self.declared.insert(id, declared);
             self.declared_max_owner = self.declared_max_owner.max(declared.index());
+        }
+    }
+
+    /// The primary destructor `Member` (or `Expr` for `X::~X()`) entry that
+    /// companion destructor `Type` row `companion` belongs to (spec/ast.md
+    /// §18.4, WP-4721). Returns `None` for genuine pseudo-destructor `Type`
+    /// terminals (`p->~T()`, `p->N::T::~T()` on a scalar or dependent type)
+    /// and every other entry.
+    pub fn dtor_primary(&self, companion: WrittenRefId) -> Option<WrittenRefId> {
+        let at = self.dtor_companions.binary_search_by_key(&companion, |&(c, _)| c).ok()?;
+        Some(self.dtor_companions[at].1)
+    }
+
+    /// The companion destructor `Type` entry of primary destructor `Member`
+    /// (or `Expr`) row `primary`, if one was recorded (spec/ast.md §18.4,
+    /// WP-4721).
+    pub fn dtor_companion(&self, primary: WrittenRefId) -> Option<WrittenRefId> {
+        let at = self.dtor_companions.binary_search_by_key(&primary, |&(_, p)| p).ok()?;
+        Some(self.dtor_companions[at].0)
+    }
+
+    /// True when `id` is a companion destructor `Type` row linked to a primary
+    /// class destructor row ([`Self::dtor_primary`]).
+    #[inline]
+    pub fn is_dtor_companion(&self, id: WrittenRefId) -> bool {
+        self.dtor_primary(id).is_some()
+    }
+
+    /// All `(companion, primary)` destructor-companion links, strictly sorted
+    /// by `companion` (and by `primary`, with `primary < companion`).
+    pub fn dtor_companions(&self) -> &[(WrittenRefId, WrittenRefId)] {
+        &self.dtor_companions
+    }
+
+    /// Links companion destructor `Type` row `companion` to its primary
+    /// destructor `Member`/`Expr` row `primary` (spec/ast.md §18.4, WP-4721).
+    /// No-op when recording is off or roles/ordering do not satisfy the
+    /// companion invariant.
+    pub fn set_dtor_companion(&mut self, companion: WrittenRefId, primary: WrittenRefId) {
+        if !self.on || primary >= companion {
+            return;
+        }
+        let valid = self.entries.get(companion.index()).is_some_and(|r| r.role == RefRole::Type)
+            && self.entries.get(primary.index()).is_some_and(|r| r.role.supports_dtor_primary());
+        if !valid {
+            return;
+        }
+        if self.dtor_companions.last().is_none_or(|&(c, p)| c < companion && p < primary) {
+            self.dtor_companions.push((companion, primary));
+        } else if let Err(at) = self.dtor_companions.binary_search_by_key(&companion, |&(c, _)| c) {
+            let prev_ok = at == 0 || self.dtor_companions[at - 1].1 < primary;
+            let next_ok = at == self.dtor_companions.len() || primary < self.dtor_companions[at].1;
+            if prev_ok && next_ok {
+                self.dtor_companions.insert(at, (companion, primary));
+            }
         }
     }
 
@@ -4796,6 +4864,10 @@ impl WrittenRefs {
         self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
+        if !self.dtor_companions.is_empty() {
+            let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
+            self.dtor_companions.truncate(k);
+        }
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
@@ -5010,6 +5082,7 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
+        let dtor_comp = size_of::<(WrittenRefId, WrittenRefId)>() as u64;
         let colon = size_of::<Loc>() as u64;
         let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
         let type_qual = (size_of::<RefQualifier>() as u64) * 2;
@@ -5031,6 +5104,7 @@ impl WrittenRefs {
                 + self.pending.len() as u64 * pend
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
+                + self.dtor_companions.len() as u64 * dtor_comp
                 + self.colons.len() as u64 * colon
                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
                 + self.dependent_type_qualifiers.len() as u64 * type_qual
@@ -5049,6 +5123,7 @@ impl WrittenRefs {
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
+                + self.dtor_companions.capacity() as u64 * dtor_comp
                 + self.colons.capacity() as u64 * colon
                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
                     * spec_ns
@@ -5277,6 +5352,13 @@ impl WrittenRefs {
         if let Some(t) = self.tilde(id) {
             out.push_str(" tilde=");
             out.push_str(&pos(t));
+        }
+        if let Some(primary) = self.dtor_primary(id) {
+            let p = self.get(primary);
+            out.push_str(" dtor-of=");
+            out.push_str(p.role.spelling());
+            out.push('@');
+            out.push_str(&pos(p.range.lo));
         }
         if let Some(e) = self.expr_lo(id) {
             out.push_str(" expr=");
@@ -7032,5 +7114,41 @@ mod tests {
         if let Some(after) = crate::expr::search_steps() {
             assert_eq!(after - before, 50, "missed replace_token_less_cause must be O(1)");
         }
+    }
+
+    #[test]
+    fn dtor_companion_links_and_truncate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(None) };
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let mem = t.push(mk(RefRole::Member)).unwrap();
+        let comp = t.push(mk(RefRole::Type)).unwrap();
+        let mark_mid = t.mark(0);
+        let expr_dtor = t.push(mk(RefRole::Expr)).unwrap();
+        let expr_comp = t.push(mk(RefRole::Type)).unwrap();
+        let pseudo = t.push(mk(RefRole::Type)).unwrap();
+
+        t.set_dtor_companion(comp, mem);
+        t.set_dtor_companion(expr_comp, expr_dtor);
+        // Invalid links are ignored: wrong roles or primary >= companion.
+        t.set_dtor_companion(pseudo, nns);
+        t.set_dtor_companion(mem, comp);
+        t.set_dtor_companion(nns, mem);
+
+        assert_eq!(t.dtor_primary(comp), Some(mem));
+        assert_eq!(t.dtor_companion(mem), Some(comp));
+        assert!(t.is_dtor_companion(comp));
+        assert!(!t.is_dtor_companion(mem));
+        assert_eq!(t.dtor_primary(expr_comp), Some(expr_dtor));
+        assert_eq!(t.dtor_companion(expr_dtor), Some(expr_comp));
+        assert_eq!(t.dtor_primary(pseudo), None);
+        assert!(!t.is_dtor_companion(pseudo));
+        assert_eq!(t.dtor_companions(), &[(comp, mem), (expr_comp, expr_dtor)]);
+
+        t.truncate(mark_mid);
+        assert_eq!(t.dtor_primary(comp), Some(mem));
+        assert_eq!(t.dtor_primary(expr_comp), None);
+        assert_eq!(t.dtor_companions(), &[(comp, mem)]);
     }
 }

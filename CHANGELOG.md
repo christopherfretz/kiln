@@ -13,7 +13,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Keep `DeclNameView::Conversion` canonical while carrying
   instantiation-dependent conversion-function-id written target types in
   `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
-  266) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 172), so
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 173), so
   substitution matches their written pattern nodes and SFINAE behavior
   across member accesses, qualified-ids, reflections, aliases, and
   requirements without breaking template redeclaration matching or
@@ -25,6 +25,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   scope and deduction attempt (and poisoned partial matches on the active
   deduction attempt) so callers fail closed instead of reporting
   `unaccounted=0` without evidence.
+
+### Added (WP-4725)
+
+- Infer `-fclang-compat=<major>` from versioned clang driver names
+  (`clang-NN`, `clang++-NN`, `clang-cpp-NN`, stripping path and `.exe`)
+  when no explicit `-fclang-compat=` flag is present on the command line
+  (unversioned names, non-clang names, and unsupported majors keep `22`
+  silently). Report `Clang compat: <major> (flag|program name|default)`
+  under `-v`, and preserve the inferred `-fclang-compat=<major>` in `-MJ`
+  compilation-database fragments and `-grecord-command-line`
+  (spec/driver.md).
 
 ### Added (WP-4670)
 

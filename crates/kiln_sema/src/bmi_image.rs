@@ -164,8 +164,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// for explicit destructor calls when written references are enabled.
 /// Version 170 (WP-4702) carries function-prototype `ParmVar`s and their canonical text owners in `refs`.
 /// Version 171 (WP-4670) records failed alias and default-argument attempts.
-/// Version 172 (WP-4704) adds `COLD_CONV_WRITTEN` carrying `ColdExprData::conv_written_type`.
-pub(crate) const IMAGE_VERSION: u32 = 172;
+/// Version 172 (WP-4721) carries typed destructor-companion links (`dtor_companions`) in `refs`.
+/// Version 173 (WP-4704) adds `COLD_CONV_WRITTEN` carrying `ColdExprData::conv_written_type`.
+pub(crate) const IMAGE_VERSION: u32 = 173;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

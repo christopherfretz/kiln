@@ -487,8 +487,9 @@ impl std::error::Error for FrontEndError {
 /// Parses the one input of `command_line` (the arguments after the
 /// program name, GNU `@file`s expanded unless `options.response_files` is
 /// off) as `kiln -fsyntax-only` would and
-/// calls `f` when the AST is final. `argv0` picks the driver mode as the
-/// executable's name does (`kiln++` is C++).
+/// calls `f` when the AST is final. `argv0` picks the driver mode and any
+/// inferred `-fclang-compat` level as the executable's name does
+/// (`kiln++` is C++, `clang++-19` infers `-fclang-compat=19`).
 ///
 /// # Errors
 ///
@@ -1064,7 +1065,11 @@ pub(crate) fn prepare<R>(
         return None;
     }
     if args.verbose {
-        crate::print_version(&mut stderr.clone(), &tc, true);
+        crate::print_version(
+            &mut stderr.clone(),
+            &tc,
+            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
+        );
     }
     let inputs = crate::existing_inputs(args, overlay, &drv);
     let refuse = |drv: &DiagEngine<'_>| {

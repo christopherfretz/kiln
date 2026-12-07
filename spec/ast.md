@@ -6496,14 +6496,24 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   template name as the entity, both dependent under a dependent `S`;
 - a class destructor call's written type name (`p->~X()`, `p->~error_type()`,
   `p->N::~X()`, `p->N::S::~Alias()`, `p->~X<args>()`, `X::~X()`,
-  WP-4668): alongside the tilde `member` (or `expr` for `X::~X()`) row
+  WP-4668, WP-4721): alongside the tilde `member` (or `expr` for `X::~X()`) row
   naming the `CXXDestructor` (which remains first and keeps the §18.11.1
   `MemberExpr` join unchanged), a companion `type` row at the same range
   and `tilde` lead carrying the written type's entity (typedef, alias,
   class, or template), any using-shadow `found`, the qualifier and
   `REF_MEMBER` flag matching the lookup step that found the type
   (qualifier, qualifier prefix, object class, or lexical scope), lookup
-  provenance (`how`, `udir`, routes), and the same lookup-time mark;
+  provenance (`how`, `udir`, routes), and the same lookup-time mark.
+  `WrittenRefs` persists an explicit typed companion-to-primary link
+  (`WrittenRefs::dtor_primary`, `dtor_companion`, `is_dtor_companion`,
+  `dtor_companions`) from the companion `type` row to its primary
+  `member`/`expr` row (`primary < companion`, both carrying `tilde`,
+  one-to-one and strictly sorted in both columns). Genuine
+  pseudo-destructor `type` terminals (`p->~T()`, `p->N::T::~T()` on a
+  scalar or dependent type) have `dtor_primary(id) == None`. Consumers
+  and qualifier-chain walkers (such as `RequalSession`) use
+  `is_dtor_companion` / `dtor_primary` rather than offset or text
+  matching so companion rows never fork a qualifier chain;
 - a pack-index-specifier that begins a nested-name-specifier
   (`typename Ts...[0]::type`, WP-1934): the pack's name, role `nns`,
   entity the pack, qualifying the next component;
@@ -6859,7 +6869,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -6876,7 +6886,10 @@ for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `expr=` the
+and `tilde=` gives the `~` of a destructor name; `dtor-of=<role>@<pos>`
+links a companion destructor `type` row to its primary `member` or
+`expr` destructor row (absent on genuine pseudo-destructors, §18.4,
+WP-4721); `expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, `would-be-dep` an entry carrying
@@ -8628,7 +8641,11 @@ names to be carried.
   entity on import), and `proto_params` (carried function-prototype
   `ParmVar`s with their canonical non-`ParmVar`, non-scope text owners,
   referenced via the `PROTO_PARAM` declaration word tag, §18.3.2, WP-4702,
-  `IMAGE_VERSION` 170, validated on import). The
+  `IMAGE_VERSION` 170, validated on import), and `dtor_companions`
+  (sorted `[companion, primary]` pairs linking companion destructor
+  `type` rows to their primary `member`/`expr` destructor rows, §18.4,
+  WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
+  and `tilde` leads on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
