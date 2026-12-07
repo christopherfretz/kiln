@@ -1288,6 +1288,9 @@ impl Writer<'_, '_, '_> {
         decls.sort_unstable_by_key(|&(d, _)| d);
         for (decl, dw) in decls {
             let canon = ast.first(decl);
+            if kiln_ast::written_refs::is_sel_scope_container(ast.decls.get(canon).kind()) {
+                continue;
+            }
             let mut direct = Vec::new();
             let mut unknown = t.sel_unknown_units().contains(&decl);
             if decl == canon {
@@ -1322,7 +1325,10 @@ impl Writer<'_, '_, '_> {
             let mut work = direct;
             while let Some(x) = work.pop() {
                 let xc = ast.first(x);
-                if x == decl || xc == canon {
+                if x == decl
+                    || xc == canon
+                    || kiln_ast::written_refs::is_sel_scope_container(ast.decls.get(xc).kind())
+                {
                     continue;
                 }
                 if !visited.insert(xc) {

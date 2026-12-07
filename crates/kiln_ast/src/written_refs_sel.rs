@@ -823,6 +823,20 @@ fn sel_resolve_impl(
     sel_resolve_inner(ast, range_cache, None, roots, limits, sm)
 }
 
+/// Scope-container declarations (`namespace`, `extern "C"`, `export { ... }`,
+/// translation unit) group unrelated declarations across the translation unit
+/// and are never evaluated as units when named as qualifiers.
+pub fn is_sel_scope_container(kind: DeclKind) -> bool {
+    matches!(
+        kind,
+        DeclKind::TranslationUnit
+            | DeclKind::Namespace
+            | DeclKind::NamespaceAlias
+            | DeclKind::LinkageSpec
+            | DeclKind::Export
+    )
+}
+
 #[allow(clippy::too_many_lines, reason = "single closure walk implementing doc R4")]
 fn sel_resolve_inner(
     ast: &Ast,
@@ -851,6 +865,9 @@ fn sel_resolve_inner(
             work.push(stripped);
         }
         let canon = ast.first(raw_d);
+        if is_sel_scope_container(ast.decls.get(canon).kind()) {
+            continue;
+        }
         if !visited.insert(canon) {
             continue;
         }

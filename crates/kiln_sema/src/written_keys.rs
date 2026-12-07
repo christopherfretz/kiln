@@ -1334,6 +1334,9 @@ impl Sema<'_, '_> {
                 }
                 _ => false,
             };
+            let prev_delegs = refs.subst_delegations(existing);
+            let same_delegs = prev_delegs.len() == s.delegations.len()
+                && s.delegations.iter().all(|d| prev_delegs.contains(d));
             let differs = prev.outcome != outcome
                 || !stable
                 || dependent
@@ -1341,7 +1344,7 @@ impl Sema<'_, '_> {
                 || self.inst.fatal
                 || self.diags.error_count() != s.errors
                 || refs.subst_rows(existing) != s.rows.as_slice()
-                || refs.subst_delegations(existing) != s.delegations.as_slice()
+                || !same_delegs
                 || !same_failure;
             if differs {
                 refs.mark_subst_diverged(existing);
@@ -3672,6 +3675,9 @@ impl Sema<'_, '_> {
             }
             if let Some(f) = row.found {
                 s.push_sel_root(f);
+            }
+            if let Some(nc) = row.naming_class {
+                s.push_sel_root(nc);
             }
         }
     }

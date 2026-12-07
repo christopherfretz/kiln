@@ -49,7 +49,8 @@ pub use search::{
 };
 pub use sel::{
     SEL_EDGE_MAX, SEL_WALK_MAX, SelEvent, SelGapCounts, SelGapReasons, SelInterval, SelLimits,
-    SelRange, SelRecord, SelResolution, note_sel_lookup_step, sel_lookup_steps,
+    SelRange, SelRecord, SelResolution, is_sel_scope_container, note_sel_lookup_step,
+    sel_lookup_steps,
 };
 
 /// The id of a table entry (index + 1).
