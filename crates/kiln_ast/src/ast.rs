@@ -1799,6 +1799,13 @@ impl Ast {
         std::iter::successors(Some(self.latest(d)), move |&x| self.prev(x))
     }
 
+    /// The latest declaration in `d`'s redeclaration chain that is not an
+    /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
+    #[must_use]
+    pub fn latest_non_directive(&self, d: DeclId) -> DeclId {
+        self.redecls_of(d).find(|&r| !self.decls.get(r).misc().expl_inst_directive()).unwrap_or(d)
+    }
+
     /// `d` and the declarations of its entity before it, `d` first: the
     /// declarations whose alignment attributes `d` carries (clang
     /// `mergeAlignedAttrs` gives each redeclaration the strictest earlier

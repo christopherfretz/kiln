@@ -662,3 +662,66 @@ static_assert(vt<int> == 9);
     let (_, _, errors) = parse_any(src);
     assert_eq!(errors, 0);
 }
+
+#[test]
+fn explicit_inst_directive_does_not_steal_deleted_or_non_constexpr_notes() {
+    let parse_diags = |src: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions::default();
+        let target = Target::for_arch(Arch::X86_64);
+        let _tu =
+            parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        drop(engine);
+        let diags = sink.take();
+        let mut lines = Vec::new();
+        for d in diags {
+            lines.push((sm.line_col(d.span.lo).map_or(0, |lc| lc.line), d.message));
+            for n in d.notes {
+                lines.push((sm.line_col(n.span.lo).map_or(0, |lc| lc.line), n.message));
+            }
+        }
+        lines
+    };
+
+    // 1. Deleted explicit specialization followed by no-effect explicit instantiation:
+    // the candidate-deleted note must point at line 2 (the explicit specialization),
+    // not line 3 (the directive).
+    let deleted_src = "\
+template<class T> void f(T) {}
+template<> void f<int>(int) = delete;
+template void f<int>(int);
+void g() { f(1); }
+";
+    let deleted_diags = parse_diags(deleted_src);
+    assert!(
+        deleted_diags
+            .iter()
+            .any(|(line, msg)| *line == 2 && msg.contains("has been implicitly deleted")),
+        "expected deleted note on line 2: {deleted_diags:?}"
+    );
+    assert!(
+        !deleted_diags.iter().any(|(line, msg)| *line == 3 && msg.contains("deleted")),
+        "directive on line 3 must not receive deleted note: {deleted_diags:?}"
+    );
+
+    // 2. Non-constexpr function template followed by `extern template` directive:
+    // the `declared here` note must point at line 1 (the template), not line 2 (the directive).
+    let non_constexpr_src = "\
+template<class T> int h(T) { return 0; }
+extern template int h<int>(int);
+constexpr int x = h(0);
+";
+    let nc_diags = parse_diags(non_constexpr_src);
+    assert!(
+        nc_diags.iter().any(|(line, msg)| *line == 1 && msg == "declared here"),
+        "expected 'declared here' note on line 1: {nc_diags:?}"
+    );
+    assert!(
+        !nc_diags.iter().any(|(line, msg)| *line == 2 && msg == "declared here"),
+        "directive on line 2 must not receive 'declared here' note: {nc_diags:?}"
+    );
+}

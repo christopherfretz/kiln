@@ -4390,10 +4390,7 @@ impl Sema<'_, '_> {
     /// The latest declaration in `d`'s redeclaration chain that is not an
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
-        self.ast
-            .redecls_of(d)
-            .find(|&r| !self.ast.decls.get(r).misc().expl_inst_directive())
-            .unwrap_or(d)
+        self.ast.latest_non_directive(d)
     }
 
     /// The declarations of `dname` in namespace `ctx` an unqualified friend
