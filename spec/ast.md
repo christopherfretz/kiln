@@ -11136,12 +11136,19 @@ specializations, aliases reached by a real instantiation, and nested
 aliases. When instantiating the enclosing class already resolved a
 dependent name in a member alias's type-id, the concrete alias key
 records that binding from the exact enclosing specialization, preserving
-the written qualifier link, substituted naming class, and routes
-(including member routes, ADL/operator routes, and built-in or direct
-enumerator bindings without a naming class or using-shadow declaration).
-An uncovered dependent type-member lookup with no outer binding, or an
-outer binding whose required route cannot be recorded, adds a key-scoped
-miss (WP-4657, WP-4765). Other occurrences without an outer binding use
+the written qualifier link, substituted naming class, and routes.
+Built-in (`SPEC_BUILTIN`) bindings and direct qualified
+enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
+`naming_class == None` and `found == None`) have no route and require
+none because qualified lookup into an enumeration finds only its own
+enumerators (`[basic.lookup.qual]`). Every other replayed outer
+binding—including class-member enumerators (`naming_class.is_some()`)
+and using-shadowed enumerators without a naming class (such as
+unqualified lookup through `using T::V;` in the enclosing class, where
+`found.is_some()`)—requires a complete route and adds a key-scoped miss
+(`unaccounted += 1`) when none is recorded; an uncovered dependent
+type-member lookup with no outer binding likewise adds a key-scoped miss
+(WP-4657, WP-4765). Other occurrences without an outer binding use
 the ordinary region account. The specialization table indexes these rows
 by written occurrence and exact specialization, so each key visits only
 the rows relevant to its class.
@@ -11188,11 +11195,18 @@ resolved a dependent lookup in a member template's default template
 argument (across one or more enclosing class levels), the `DefaultArg`
 key records that binding from the exact enclosing specialization,
 preserving the written qualifier link, substituted naming class, and
-routes (including member routes, ADL/operator routes, and
-built-in or direct enumerator bindings without a naming class or
-using-shadow declaration). An uncovered dependent type-member lookup
-with no outer binding, or an outer binding whose required route cannot
-be recorded, adds a key-scoped miss (WP-4659, WP-4765).
+routes. Built-in (`SPEC_BUILTIN`) bindings and direct qualified
+enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
+`naming_class == None` and `found == None`) have no route and require
+none because qualified lookup into an enumeration finds only its own
+enumerators (`[basic.lookup.qual]`). Every other replayed outer
+binding—including class-member enumerators (`naming_class.is_some()`)
+and using-shadowed enumerators without a naming class (such as
+unqualified lookup through `using T::V;` in the enclosing class, where
+`found.is_some()`)—requires a complete route and adds a key-scoped miss
+(`unaccounted += 1`) when none is recorded; an uncovered dependent
+type-member lookup with no outer binding likewise adds a key-scoped miss
+(WP-4659, WP-4765).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key

@@ -3513,6 +3513,54 @@ static_assert(Probe<ScopedE, Empty>::ok == 0);
     }
 }
 
+/// [temp.mem], [namespace.udecl] (WP-4765). An enumerator reached by
+/// unqualified lookup through a dependent `using`-declaration in the enclosing
+/// class (`using T::V; ... (int)V`) carries `naming_class == None` and
+/// `found.is_some()` (the instantiated using-shadow). Because it is not a
+/// direct qualified enumeration lookup, replaying it onto a member `Alias` or
+/// `DefaultArg` key requires a complete route and fails closed with a
+/// key-scoped miss (`unaccounted=1`, `unaccounted-misses=1`).
+#[test]
+fn member_alias_and_default_unqualified_using_enum_fails_closed() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SRC: &str = "\
+struct Base { enum { V = 6 }; };
+enum class SE { V = 2 };
+struct UseEnum { using enum SE; };
+template<class, int> struct P {};
+template<class T> struct O : T {
+  using T::V;
+  template<class U> using I = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct D {};
+};
+O<Base>::I<int> a;
+O<UseEnum>::I<int> b;
+O<Base>::D<int> c;
+O<UseEnum>::D<int> d;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let (mut aliases, mut defaults) = (0, 0);
+            for (id, key) in refs.subst_keys() {
+                match key.kind {
+                    SubstKind::Alias => aliases += 1,
+                    SubstKind::DefaultArg => defaults += 1,
+                    other => panic!("unexpected key kind {other:?}"),
+                }
+                let [row] = refs.subst_rows(id) else { panic!("expected 1 row") };
+                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("V"));
+                assert_eq!(row.naming_class, None, "compat={compat}");
+                assert!(row.found.is_some(), "expected using-shadow found decl, compat={compat}");
+                assert_eq!(key.unaccounted(), Some(1), "must fail closed, compat={compat}");
+                assert_eq!(refs.subst_misses(id), 1, "expected key-scoped miss, compat={compat}");
+            }
+            assert_eq!((aliases, defaults), (2, 2), "compat={compat}");
+        });
+    }
+}
+
 /// [temp.mem], [temp.alias]/2. Looking up one binding on each distinct
 /// enclosing specialization takes linear work in the number of aliases.
 #[test]
