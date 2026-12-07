@@ -2488,12 +2488,14 @@ impl Sema<'_, '_> {
     /// WP-4670 PR 5 (F7) & WP-4761 (F1/F8): independently verifies the
     /// by-construction fail-closed invariant on every still-dependent carry in
     /// a discarded attempt using only per-node `(node_id, bound, recorded)`
-    /// counts and actual `WrittenRefs` (`subst_rows` / `spec_misses`), never
-    /// consulting `charged_lookups` or `kept_reached`. Sibling carries on one
-    /// AST node share `node_id` and cannot excuse one another; only a strictly
-    /// nested child node (`child.node_id > node_id`, pushed earlier in
-    /// post-order) whose own carries verified against `WrittenRefs` reduces its
-    /// parent's deficit.
+    /// counts—where `recorded` is counted directly from the row store
+    /// (committed `WrittenRefs` rows and open committing `KeyScope` buffers)—
+    /// and actual `WrittenRefs` (`subst_rows` / `spec_misses`), never
+    /// consulting `recorded_lookups`, `charged_lookups`, or `kept_reached`.
+    /// Sibling carries on one AST node share `node_id` and cannot excuse one
+    /// another; only a strictly nested child node (`child.node_id > node_id`,
+    /// pushed earlier in post-order) whose own carries verified against
+    /// `WrittenRefs` reduces its parent's deficit.
     fn verify_carried_lookups(
         &self,
         attempt: &crate::written_keys::FailedAttemptCheck,

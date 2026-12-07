@@ -265,6 +265,7 @@ pub(crate) struct KeyScopeMark {
     index: u32,
     serial: u32,
     rows_len: usize,
+    concrete_dedup_hits: u32,
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
@@ -383,6 +384,9 @@ pub(crate) struct KeyScope {
     pub(crate) serial: u32,
     /// Key-scoped concrete resolution misses while this scope recorded (§2.4).
     pub(crate) misses: u16,
+    /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
+    /// can count concrete keyed rows directly from the row store (WP-4761 F1).
+    pub(crate) concrete_dedup_hits: u32,
     /// The rows, in the order the substitution reached the names.
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
@@ -399,6 +403,27 @@ pub(crate) struct KeyScope {
     /// In `Skip` mode, the first failed lookup entry observed during this run
     /// so repeat checks can match `SubstFail::entry`.
     skip_failed_entry: Option<WrittenRefId>,
+}
+
+impl KeyScope {
+    /// Count of concrete (non-`SUBST_DEPENDENT`) qualifying rows currently
+    /// stored in this scope's buffer (including identical-row dedup hits) when
+    /// it is a committing non-satisfaction scope (WP-4761 F1).
+    pub(crate) fn concrete_row_count(&self) -> u32 {
+        if self.mode != KeyMode::Record
+            || self.shadow_failed
+            || self.dependent_args
+            || self.kind == SubstKind::Satisfaction
+        {
+            return 0;
+        }
+        let buffered = self
+            .rows
+            .iter()
+            .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
+            .count() as u32;
+        buffered.saturating_add(self.concrete_dedup_hits)
+    }
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -853,6 +878,7 @@ impl Sema<'_, '_> {
             errors: self.diags.error_count(),
             serial,
             misses: 0,
+            concrete_dedup_hits: 0,
             rows,
             root,
             events,
@@ -911,6 +937,7 @@ impl Sema<'_, '_> {
             errors: self.diags.error_count(),
             serial,
             misses: 0,
+            concrete_dedup_hits: 0,
             rows,
             root,
             events,
@@ -3141,7 +3168,7 @@ impl Sema<'_, '_> {
         } else {
             s.extra
         };
-        self.ast.written_refs.commit_subst_with_account(
+        let id = self.ast.written_refs.commit_subst_with_account(
             s.kind,
             outcome,
             s.template,
@@ -3161,7 +3188,23 @@ impl Sema<'_, '_> {
                 diverged: false,
                 reach_short: &account.reach_short,
             },
-        )
+        );
+        if let Some(key_id) = id
+            && self.key_scopes.failed_attempts.is_some()
+            && !s.shadow_failed
+            && !s.dependent_args
+            && s.kind != SubstKind::Satisfaction
+        {
+            let concrete = self
+                .ast
+                .written_refs
+                .subst_rows(key_id)
+                .iter()
+                .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
+                .count() as u32;
+            self.note_attempt_committed_rows(concrete.saturating_add(s.concrete_dedup_hits));
+        }
+        id
     }
 
     fn finish_recorded_key(
@@ -3619,6 +3662,9 @@ impl Sema<'_, '_> {
             s.events.push(ScopeEvent::Credit(row.entry));
         }
         let idx = if let Some(i) = s.rows.iter().position(|r| *r == row) {
+            if counts_recorded {
+                s.concrete_dedup_hits = s.concrete_dedup_hits.saturating_add(1);
+            }
             u32::try_from(i).ok()
         } else {
             s.rows.push(row);
@@ -3744,6 +3790,7 @@ impl Sema<'_, '_> {
             index: id.0,
             serial: s.serial,
             rows_len: s.rows.len(),
+            concrete_dedup_hits: s.concrete_dedup_hits,
             events_len: s.events.len(),
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
@@ -3898,6 +3945,7 @@ impl Sema<'_, '_> {
             return;
         }
         s.rows.truncate(m.rows_len);
+        s.concrete_dedup_hits = m.concrete_dedup_hits;
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
         s.misses = m.misses;
@@ -7695,6 +7743,55 @@ mod tests {
             );
             let attempt = s.key_scopes.substitution_attempts.pop().unwrap();
             assert_eq!((attempt.recorded_lookups, attempt.charged_lookups), (0, 2));
+        });
+    }
+
+    /// WP-4761 (F1): `CarriedLookupCheck::recorded` is computed strictly from
+    /// the row store (`KeyScope::rows` + committed `WrittenRefs` rows), so even
+    /// if `recorded_lookups` or `charged_lookups` is inflated to match `bound`,
+    /// Check 5 still observes the true unrecorded row-store count and faults.
+    #[test]
+    fn carry_check_reads_row_store_ignoring_inflated_recorded_lookups() {
+        use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup, RefQualifier, RefRole, WrittenRef};
+        use kiln_source::Span;
+
+        with_diagnostics(|s, _| {
+            let f = s.diags.sm().add_virtual("f1store.cpp", "p->tm".to_owned()).unwrap();
+            let span = |a, b| Span::new(s.diags.sm().loc(f, a), s.diags.sm().loc(f, b));
+            let ft = dummy_fn_template(s, 1);
+            let w_arrow = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: span(1, 3),
+                    entity: None,
+                    found: None,
+                    enclosing: Some(ft),
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            s.set_verify_written_substitutions(true);
+            s.push_test_written_attempt(ft);
+            let mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempt_bound_lookup();
+            // Simulate Mutation A + Mutation B inflating both drop-decision
+            // counters without pushing any concrete row into the row store.
+            let attempt = s.key_scopes.substitution_attempts.last_mut().unwrap();
+            attempt.recorded_lookups = 2;
+            attempt.charged_lookups = 2;
+            let _ = s.finish_still_dependent_carry(w_arrow, mark);
+            let attempt = s.key_scopes.substitution_attempts.pop().unwrap();
+            assert_eq!(attempt.carried_lookups.len(), 1);
+            assert_eq!(attempt.carried_lookups[0].bound, 2);
+            assert_eq!(
+                attempt.carried_lookups[0].recorded, 0,
+                "Check 5 must ignore inflated recorded_lookups/charged_lookups"
+            );
         });
     }
 

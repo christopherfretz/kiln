@@ -50,6 +50,10 @@ pub(crate) struct CarryLookupMark {
     bound: u32,
     recorded: u32,
     charged: u32,
+    /// Verifier-only snapshot of effective concrete rows from the row store
+    /// (`attempt_store_concrete_rows - verifier_surplus_rows`), independent of
+    /// `recorded_lookups` and `charged_lookups` (WP-4761 F1).
+    store_recorded: u32,
 }
 
 /// A written deduction's provisional lookup evidence. A failed attempt
@@ -83,6 +87,14 @@ pub(crate) struct WrittenLookupAttempt {
     /// child carries without consulting `charged_lookups` or `kept_reached`
     /// (WP-4761 F1).
     next_carry_node_id: std::cell::Cell<u32>,
+    /// Verifier-only count of concrete non-dependent qualifying keyed rows
+    /// committed to `WrittenRefs` during this attempt's dependent frames
+    /// (independent of `recorded_lookups` / `charged_lookups`; WP-4761 F1).
+    pub(crate) verifier_committed_rows: u32,
+    /// Verifier-only clamped surplus concrete rows from completed child nodes
+    /// (such as definition-time calls that pushed a row without bumping
+    /// `bound_lookups`; WP-4761 F1).
+    pub(crate) verifier_surplus_rows: u32,
     /// Verifier-only record of still-dependent carry `(node_id, bound,
     /// recorded)` counts (empty unless verification is enabled; WP-4670 PR 5
     /// F7, WP-4761).
@@ -1122,6 +1134,8 @@ impl Sema<'_, '_> {
             recorded_lookups: 0,
             charged_lookups: 0,
             next_carry_node_id: std::cell::Cell::new(1),
+            verifier_committed_rows: 0,
+            verifier_surplus_rows: 0,
             carried_lookups: Vec::new(),
             caller,
             has_child_attempt: false,
@@ -1142,6 +1156,8 @@ impl Sema<'_, '_> {
             recorded_lookups: 0,
             charged_lookups: 0,
             next_carry_node_id: std::cell::Cell::new(1),
+            verifier_committed_rows: 0,
+            verifier_surplus_rows: 0,
             carried_lookups: Vec::new(),
             caller: None,
             has_child_attempt: false,
@@ -1426,6 +1442,49 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Verifier-only count of concrete (non-`SUBST_DEPENDENT`) qualifying keyed
+    /// rows stored for `attempt`'s frames, summed directly from the row store
+    /// (committed `WrittenRefs` rows + open committing `KeyScope` buffers),
+    /// completely independent of `recorded_lookups` and `charged_lookups`
+    /// (WP-4761 F1).
+    fn attempt_store_concrete_rows(&self, attempt: &WrittenLookupAttempt) -> u32 {
+        let mut total = attempt.verifier_committed_rows;
+        for s in &self.key_scopes.scopes {
+            let c = s.concrete_row_count();
+            if c == 0 {
+                continue;
+            }
+            if s.frame != u32::MAX && (s.frame as usize) >= attempt.depth {
+                let end = (s.frame as usize + 1).min(self.inst.stack.frames.len());
+                if let Some(frames) = self.inst.stack.frames.get(attempt.depth..end)
+                    && (frames.iter().any(|f| f.kind.is_satisfaction_check())
+                        || (!frames.is_empty() && !Self::attempt_dependent_lookup(frames)))
+                {
+                    continue;
+                }
+            }
+            total = total.saturating_add(c);
+        }
+        total
+    }
+
+    /// Verifier-only hook called by `commit_recorded_key` when a committing
+    /// non-satisfaction key transfers its concrete rows into `WrittenRefs`
+    /// during the active attempt (WP-4761 F1).
+    pub(crate) fn note_attempt_committed_rows(&mut self, count: u32) {
+        if count == 0 || self.in_written_resolution_trial() {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last() else { return };
+        let Some(frames) = self.inst.stack.frames.get(attempt.depth..) else { return };
+        if !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            let a = self.key_scopes.substitution_attempts.last_mut().expect("active attempt");
+            a.verifier_committed_rows = a.verifier_committed_rows.saturating_add(count);
+        }
+    }
+
     /// Snapshots the active attempt's bound/recorded/charged lookup counters
     /// before substituting a potentially carried occurrence (one branch when
     /// outside any attempt).
@@ -1434,12 +1493,14 @@ impl Sema<'_, '_> {
         let len = self.key_scopes.substitution_attempts.len();
         match self.key_scopes.substitution_attempts.last() {
             Some(a) => {
-                let node_id = if self.key_scopes.failed_attempts.is_some() {
+                let (node_id, store_recorded) = if self.key_scopes.failed_attempts.is_some() {
                     let id = a.next_carry_node_id.get();
                     a.next_carry_node_id.set(id.saturating_add(1));
-                    id
+                    let store =
+                        self.attempt_store_concrete_rows(a).saturating_sub(a.verifier_surplus_rows);
+                    (id, store)
                 } else {
-                    0
+                    (0, 0)
                 };
                 CarryLookupMark {
                     attempt_len: len,
@@ -1447,6 +1508,7 @@ impl Sema<'_, '_> {
                     bound: a.bound_lookups.get(),
                     recorded: a.recorded_lookups,
                     charged: a.charged_lookups,
+                    store_recorded,
                 }
             }
             None => CarryLookupMark::default(),
@@ -1533,6 +1595,20 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        if self.key_scopes.failed_attempts.is_some() {
+            let now_store = self.attempt_store_concrete_rows(
+                self.key_scopes.substitution_attempts.last().expect("active attempt"),
+            );
+            let a = self.key_scopes.substitution_attempts.last_mut().expect("active attempt");
+            let delta_bound = a.bound_lookups.get().saturating_sub(mark.bound);
+            let delta_store = now_store
+                .saturating_sub(a.verifier_surplus_rows)
+                .saturating_sub(mark.store_recorded);
+            if delta_store > delta_bound {
+                a.verifier_surplus_rows =
+                    a.verifier_surplus_rows.saturating_add(delta_store - delta_bound);
+            }
+        }
     }
 
     /// By-construction fail-closed check for a still-dependent carry
@@ -1564,6 +1640,12 @@ impl Sema<'_, '_> {
             self.note_attempted_written_lookup(w);
         }
         if self.key_scopes.failed_attempts.is_some() && self.should_record_attempt_occurrence(w) {
+            let attempt = self.key_scopes.substitution_attempts.last().expect("active attempt");
+            let now_store = self.attempt_store_concrete_rows(attempt);
+            let store_recorded = now_store
+                .saturating_sub(attempt.verifier_surplus_rows)
+                .saturating_sub(mark.store_recorded)
+                .min(delta_bound);
             let checks = &mut self
                 .key_scopes
                 .substitution_attempts
@@ -1574,7 +1656,7 @@ impl Sema<'_, '_> {
                 entry: w,
                 node_id: mark.node_id,
                 bound: delta_bound,
-                recorded: delta_recorded,
+                recorded: store_recorded,
             });
         }
         kept_reached
