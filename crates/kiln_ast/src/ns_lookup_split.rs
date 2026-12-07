@@ -1,6 +1,6 @@
 //! Exact-site lookup data for the lexical halves of an in-place namespace split.
 
-use super::super::Written;
+use super::super::{Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
 use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
 use crate::decl_order::tu_cmp;
@@ -508,6 +508,210 @@ impl OpeningSplit {
         Ok(plan.segment_at(sm, lo).ns)
     }
 
+    pub(super) fn projected_namespace_owner(
+        &self,
+        ast: &Ast,
+        decl: DeclId,
+        primary: DeclId,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        if !self.affected_primaries.contains(&primary) {
+            return Ok(Some(NsRef::Real(semantic_namespace(ast, primary))));
+        }
+        let has_real =
+            self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
+        let moved = self
+            .by_original
+            .get(&primary)
+            .copied()
+            .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
+        match (has_real, moved) {
+            (true, Some(_)) => Err(NsViewError::SplitRedeclaration(decl)),
+            (false, Some(new_ns)) => {
+                let parent = self.parent(ast, new_ns);
+                if parent == Some(NsRef::Real(ast.tu)) {
+                    Err(NsViewError::SplitRedeclaration(decl))
+                } else {
+                    Ok(parent)
+                }
+            }
+            (true, None) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
+            (false, None) => Err(NsViewError::Unanswerable(decl)),
+        }
+    }
+
+    pub(super) fn projected_entity_owner(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        entity: DeclId,
+        primary_template: Option<DeclId>,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let ast = lookup.view.ast;
+        let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+        if let Some(template) = primary_template {
+            let Some(template_owner) = self.projected_entity_owner(lookup, template, None)? else {
+                return Ok(None);
+            };
+            self.check_spec_redecls_owner(ast, exact.sm, entity, template_owner)?;
+            return Ok(Some(template_owner));
+        }
+
+        let mut saw_ordinary = false;
+        let mut owner: Option<NsRef> = None;
+        let mut attached: Vec<(DeclId, NsRef)> = Vec::new();
+        for r in ast.redecls_of(entity) {
+            let r_decl = ast.decls.get(r);
+            if r_decl.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if ast.is_block_scope_extern(r) {
+                // A block-scope function or `extern` variable declaration has
+                // the enclosing function as its semantic context and binds in
+                // the innermost enclosing namespace ([basic.link]/6,
+                // [dcl.meaning.general]/3.5). Record its lexical side when it
+                // is written in the same original namespace, and otherwise
+                // conservatively fall back to `Real(r_home)` (refusing with
+                // `SplitRedeclaration` / `QualifierUnstable` if the ordinary
+                // declarations move while a block-scope `extern` sits inside
+                // an out-of-line qualified definition in another lexical
+                // namespace; spec/ast.md §4.3.1).
+                let r_home = ast.enclosing_namespace_by_ctx(r);
+                let lexical = self.decl_scope(ast, exact.sm, r)?;
+                let scope =
+                    if self.original(lexical) == r_home { lexical } else { NsRef::Real(r_home) };
+                attached.push((r, scope));
+                continue;
+            }
+            let r_home = semantic_namespace(ast, r);
+            if !matches!(
+                ast.decls.get(r_home).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                return Ok(None);
+            }
+            if is_friend_decl(ast, r) {
+                // An unqualified friend inside the same original namespace
+                // attaches to its lexical side; reject if it disagrees with
+                // the ordinary declarations' projected side.
+                let extent = ast.decl_extent(r).or_else(|| {
+                    ast.template_info(r)
+                        .and_then(|info| info.pattern)
+                        .and_then(|p| ast.decl_extent(p))
+                });
+                let qualified = extent.is_some_and(|e| e.qual.is_valid());
+                if !qualified {
+                    let scope = self.decl_scope(ast, exact.sm, r)?;
+                    if self.original(scope) == r_home {
+                        attached.push((r, scope));
+                    }
+                }
+            } else {
+                saw_ordinary = true;
+                let scope = self.decl_scope(ast, exact.sm, r)?;
+                if self.original(scope) == r_home {
+                    if owner.is_some_and(|prev| prev != scope) {
+                        return Err(NsViewError::SplitRedeclaration(r));
+                    }
+                    owner = Some(scope);
+                }
+            }
+        }
+        if !saw_ordinary {
+            return Ok(None);
+        }
+        let Some(owner) = owner else {
+            return Err(NsViewError::Unanswerable(entity));
+        };
+        for (r, scope) in attached {
+            if scope != owner {
+                return Err(NsViewError::SplitRedeclaration(r));
+            }
+        }
+        if matches!(
+            ast.decls.get(entity).kind(),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+        ) {
+            self.check_template_specs_owner(ast, exact.sm, ast.first(entity), owner)?;
+        }
+        Ok(Some(owner))
+    }
+
+    fn check_spec_redecls_owner(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        spec: DeclId,
+        expected: NsRef,
+    ) -> Result<(), NsViewError> {
+        for r in ast.redecls_of(spec) {
+            if ast.decls.get(r).has(DeclFlags::INVALID) {
+                continue;
+            }
+            let r_home = semantic_namespace(ast, r);
+            if !matches!(
+                ast.decls.get(r_home).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                continue;
+            }
+            let scope = self.decl_scope(ast, sm, r)?;
+            if self.original(scope) == r_home && scope != expected {
+                return Err(NsViewError::SplitRedeclaration(r));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_template_specs_owner(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        primary: DeclId,
+        expected: NsRef,
+    ) -> Result<(), NsViewError> {
+        for &spec in ast.templates.specs_of(primary) {
+            let Some((_, info)) = ast.spec_info(spec) else { continue };
+            if !matches!(
+                info.kind,
+                SpecKind::ExplicitSpecialization
+                    | SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            ) {
+                continue;
+            }
+            for r in ast.redecls_of(spec) {
+                if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                {
+                    continue;
+                }
+                let r_home = semantic_namespace(ast, r);
+                let scope = self.decl_scope(ast, sm, r)?;
+                if self.original(scope) == r_home && scope != expected {
+                    return Err(NsViewError::SplitRedeclaration(r));
+                }
+            }
+        }
+        for &idx in ast.templates.partials_of(primary) {
+            let Some(partial) = ast.templates.partial(idx) else { continue };
+            for r in ast.redecls_of(partial.partial) {
+                if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                {
+                    continue;
+                }
+                let r_home = semantic_namespace(ast, r);
+                let scope = self.decl_scope(ast, sm, r)?;
+                if self.original(scope) == r_home && scope != expected {
+                    return Err(NsViewError::SplitRedeclaration(r));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn site_scope(
         &self,
         ast: &Ast,
@@ -732,7 +936,10 @@ impl OpeningSplit {
                 }
             }
             if let Some(raw) = visible {
-                if other_side {
+                if other_side
+                    && (!ast.all_redecls_c_language_linkage(raw)
+                        || ast.c_language_linkage_entity_has_default_arg(raw))
+                {
                     view.refuse(NsViewError::SplitRedeclaration(raw));
                 } else if ast.shadow_using(raw).is_some() {
                     // Use its own source point and identity, but a using
@@ -754,7 +961,11 @@ impl OpeningSplit {
     ) {
         let view = &lookup.view;
         let ast = view.ast;
-        let LookupLimit::Site(site) = limit else { return };
+        let site_opt = match limit {
+            LookupLimit::Site(site) => Some(site),
+            LookupLimit::EndOfTu => None,
+            LookupLimit::Decl(_) => return,
+        };
         let Some(exact) = &view.exact else { return };
         for holder in std::iter::once(ns).chain(self.inline_set(ast, ns)) {
             let mut written = Vec::new();
@@ -796,13 +1007,21 @@ impl OpeningSplit {
                 }
             }
             if let Some(added) = self.directives.get(&holder) {
-                out.extend(
-                    added
-                        .iter()
-                        .take_while(|d| d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at))
-                        .filter(|d| !(d.at == site.at && site.before_boundary && d.starts_segment))
-                        .map(|d| d.target),
-                );
+                if let Some(site) = site_opt {
+                    out.extend(
+                        added
+                            .iter()
+                            .take_while(|d| {
+                                d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at)
+                            })
+                            .filter(|d| {
+                                !(d.at == site.at && site.before_boundary && d.starts_segment)
+                            })
+                            .map(|d| d.target),
+                    );
+                } else {
+                    out.extend(added.iter().map(|d| d.target));
+                }
             }
         }
     }
@@ -1042,6 +1261,7 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
         LookupLimit::Site(site) => {
             loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
         }
+        LookupLimit::EndOfTu => true,
     }
 }
 

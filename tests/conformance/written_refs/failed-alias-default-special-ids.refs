@@ -1,0 +1,252 @@
+13:23-13:30  type  'Missing' -> Missing@13:8 in=Missing@13:8 how=injected
+13:18-13:22  base  'Base' -> Base@9:26 in=Missing@13:8
+43:20-43:29  base  'SameBase1' -> SameBase1@37:8 in=SameBases@43:8
+43:31-43:40  base  'SameBase2' -> SameBase2@40:8 in=SameBases@43:8
+55:19-55:27  base  'AmbBase1' -> AmbBase1@49:8 in=AmbBases@55:8
+55:29-55:37  base  'AmbBase2' -> AmbBase2@52:8 in=AmbBases@55:8
+70:45-70:46  type  'T' -> T@70:16 in=ADtor@70:25
+70:52-70:53  type  'Q' -> (dependent) tilde=70:51 in=ADtor@70:25
+70:52-70:53  type  'Q' -> (unresolved) found=NonType::Q@33:7 key=alias:ADtor@70:25<NonType> naming=NonType@29:8 failed
+70:52-70:53  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=alias:ADtor@70:25<SameBases> naming=SameBases@43:8 failed
+70:52-70:53  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=alias:ADtor@70:25<WrongType> naming=WrongType@21:8 failed
+70:52-70:53  type  'Q' -> (unresolved) key=alias:ADtor@70:25<AmbBases> naming=AmbBases@55:8 failed
+70:52-70:53  type  'Q' -> (unresolved) key=alias:ADtor@70:25<Missing> naming=Missing@13:8 failed
+71:41-71:42  type  'T' -> T@71:16 in=WDtor@71:61
+71:48-71:49  type  'Q' -> (dependent) tilde=71:47 in=WDtor@71:61
+71:48-71:49  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=default:WDtor@71:61<SameBases>#1 naming=SameBases@43:8 failed
+71:48-71:49  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=default:WDtor@71:61<WrongType>#1 naming=WrongType@21:8 failed
+71:48-71:49  type  'Q' -> (unresolved) key=default:WDtor@71:61<AmbBases>#1 naming=AmbBases@55:8 failed
+71:48-71:49  type  'Q' -> (unresolved) key=default:WDtor@71:61<Missing>#1 naming=Missing@13:8 failed
+75:32-75:33  type  'T' -> T@75:16 in=PDtor@75:26
+75:54-75:55  type  'T' -> T@75:16 in=PDtor@75:26
+75:61-75:62  type  'Q' -> (dependent) tilde=75:60 in=PDtor@75:26
+75:61-75:62  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=partial:PDtor@75:26<SameBases, void> naming=SameBases@43:8 failed
+75:61-75:62  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=partial:PDtor@75:26<WrongType, void> naming=WrongType@21:8 failed
+75:61-75:62  type  'Q' -> (unresolved) key=partial:PDtor@75:26<AmbBases, void> naming=AmbBases@55:8 failed
+75:61-75:62  type  'Q' -> (unresolved) key=partial:PDtor@75:26<Missing, void> naming=Missing@13:8 failed
+75:35-75:41  template  'void_t' -> void_t@8:26 in=PDtor@75:26
+75:26-75:31  spec-target  'PDtor' -> PDtor@72:40 in=PDtor@75:26
+78:49-78:50  type  'T' -> T@78:16 in=ADtorTmpl@78:25
+78:56-78:57  type  'M' -> (dependent) tilde=78:55 in=ADtorTmpl@78:25
+78:56-78:57  type  'M' -> (unresolved) found=WrongTmpl::M@65:26 key=alias:ADtorTmpl@78:25<WrongTmpl> naming=WrongTmpl@61:8 failed
+81:48-81:49  type  'T' -> T@81:16 in=AMemConv@81:25
+81:59-81:60  type  'T' -> T@81:16 in=AMemConv@81:25
+81:54-81:58  nns  'Base' -> Base@9:26 in=AMemConv@81:25
+81:81-81:82  nns  'T' -> T@81:16 in=AMemConv@81:25
+81:84-81:85  type  'R' -> (dependent) q=81:81 in=AMemConv@81:25 dep-lookup=type-member
+81:84-81:85  type  'R' -> (unresolved) key=alias:AMemConv@81:25<Missing> naming=Missing@13:8 failed
+81:63-81:85  member  'operator typename T::R' -> (dependent) q=81:54 in=AMemConv@81:25 dep-lookup=type-member
+82:41-82:42  type  'T' -> T@82:16 in=WMemConv@83:8
+82:52-82:53  type  'T' -> T@82:16 in=WMemConv@83:8
+82:47-82:51  nns  'Base' -> Base@9:26 in=WMemConv@83:8
+82:74-82:75  nns  'T' -> T@82:16 in=WMemConv@83:8
+82:77-82:78  type  'R' -> (dependent) q=82:74 in=WMemConv@83:8 dep-lookup=type-member
+82:77-82:78  type  'R' -> (unresolved) key=default:WMemConv@83:8<Missing>#1 naming=Missing@13:8 failed
+82:56-82:78  member  'operator typename T::R' -> (dependent) q=82:47 in=WMemConv@83:8 dep-lookup=type-member
+86:47-86:48  nns  'T' -> T@86:16 in=AQualConv@86:25
+86:68-86:69  nns  'T' -> T@86:16 in=AQualConv@86:25
+86:71-86:72  type  'R' -> (dependent) q=86:68 in=AQualConv@86:25 dep-lookup=type-member
+86:71-86:72  type  'R' -> (unresolved) key=alias:AQualConv@86:25<Missing> naming=Missing@13:8 failed
+86:50-86:72  expr  'operator typename T::R' -> (dependent) q=86:47 in=AQualConv@86:25 dep-lookup=type-member
+86:46-86:47  operator  '&' -> (dependent) in=AQualConv@86:25 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+87:39-87:40  nns  'T' -> T@87:16 in=WQualConv@87:74
+87:60-87:61  nns  'T' -> T@87:16 in=WQualConv@87:74
+87:63-87:64  type  'R' -> (dependent) q=87:60 in=WQualConv@87:74 dep-lookup=type-member
+87:63-87:64  type  'R' -> (unresolved) key=default:WQualConv@87:74<Missing>#1 naming=Missing@13:8 failed
+87:42-87:64  expr  'operator typename T::R' -> (dependent) q=87:39 in=WQualConv@87:74 dep-lookup=type-member
+87:38-87:39  operator  '&' -> (dependent) in=WQualConv@87:74 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+90:39-90:40  base  'T' -> T@90:16 in=ImplHolder@90:26
+91:9-91:10  nns  'T' -> T@90:16 in=ImplHolder::operator int@91:12
+91:12-91:24  using-decl  'operator int' -> (dependent) q=91:9 in=ImplHolder::operator int@91:12 dep-lookup=type-member
+91:12-91:24  using-decl  'operator int' -> Base<Missing>::operator int@10:3 spec=ImplHolder<Missing>@90:26 naming=Missing@13:8
+92:45-92:55  nns  'ImplHolder' -> ImplHolder@90:26 in=ImplHolder::AImpl@92:27 how=injected
+92:75-92:76  nns  'U' -> U@92:18 in=ImplHolder::AImpl@92:27
+92:78-92:79  type  'R' -> (dependent) q=92:75 in=ImplHolder::AImpl@92:27 dep-lookup=type-member
+92:78-92:79  type  'R' -> (unresolved) key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> naming=Missing@13:8 failed
+92:57-92:79  expr  'operator typename U::R' -> (dependent) q=92:45 in=ImplHolder::AImpl@92:27 dep-lookup=type-member
+92:44-92:45  operator  '&' -> (dependent) in=ImplHolder::AImpl@92:27 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+95:62-95:63  type  'T' -> T@95:16 in=CADtor@95:27
+95:56-95:61  template  'ADtor' -> ADtor@70:25 in=CADtor@95:27
+96:62-96:63  type  'T' -> T@96:16 in=CWDtor@96:27
+96:56-96:61  template  'WDtor' -> WDtor@71:61 in=CWDtor@96:27
+97:42-97:43  type  'T' -> T@97:16 in=CPDtor@97:27
+97:36-97:41  nns  'PDtor' -> PDtor@72:40 in=CPDtor@97:27
+97:46-97:47  expr  'v' -> (dependent) q=97:36 in=CPDtor@97:27 dep-lookup=type-member
+97:46-97:47  expr  'v' -> PDtor<AmbBases>::v@73:25 spec=CPDtor@97:27
+97:46-97:47  expr  'v' -> PDtor<Missing>::v@73:25 spec=CPDtor@97:27
+97:46-97:47  expr  'v' -> PDtor<SameBases>::v@73:25 spec=CPDtor@97:27
+97:46-97:47  expr  'v' -> PDtor<WrongType>::v@73:25 spec=CPDtor@97:27
+97:46-97:47  expr  'v' -> PDtor<AmbBases>::v@73:25 key=sat:CPDtor@97:27<AmbBases> unsatisfied
+97:46-97:47  expr  'v' -> PDtor<Missing>::v@73:25 key=sat:CPDtor@97:27<Missing> unsatisfied
+97:46-97:47  expr  'v' -> PDtor<SameBases>::v@73:25 key=sat:CPDtor@97:27<SameBases> unsatisfied
+97:46-97:47  expr  'v' -> PDtor<WrongType>::v@73:25 key=sat:CPDtor@97:27<WrongType> unsatisfied
+98:70-98:71  type  'T' -> T@98:16 in=CADtorTmpl@98:27
+98:60-98:69  template  'ADtorTmpl' -> ADtorTmpl@78:25 in=CADtorTmpl@98:27
+99:68-99:69  type  'T' -> T@99:16 in=CAMemConv@99:27
+99:59-99:67  template  'AMemConv' -> AMemConv@81:25 in=CAMemConv@99:27
+100:68-100:69  type  'T' -> T@100:16 in=CWMemConv@100:27
+100:59-100:67  template  'WMemConv' -> WMemConv@83:8 in=CWMemConv@100:27
+101:70-101:71  type  'T' -> T@101:16 in=CAQualConv@101:27
+101:60-101:69  template  'AQualConv' -> AQualConv@86:25 in=CAQualConv@101:27
+102:70-102:71  type  'T' -> T@102:16 in=CWQualConv@102:27
+102:60-102:69  template  'WQualConv' -> WQualConv@87:74 in=CWQualConv@102:27
+103:71-103:72  type  'T' -> T@103:16 in=CAImplConv@103:27
+103:60-103:70  nns  'ImplHolder' -> ImplHolder@90:26 in=CAImplConv@103:27
+103:90-103:91  type  'T' -> T@103:16 in=CAImplConv@103:27
+103:84-103:89  template  'AImpl' -> (dependent) q=103:60 in=CAImplConv@103:27 dep-lookup=type-member
+103:84-103:89  template  'AImpl' -> ImplHolder<Missing>::AImpl@92:27 spec=CAImplConv@103:27
+103:84-103:89  template  'AImpl' -> ImplHolder<Missing>::AImpl@92:27 key=sat:CAImplConv@103:27<Missing> unsatisfied
+116:23-116:30  type  'Missing' -> Missing@13:8 in=static_assert@116:1
+116:16-116:22  concept  'CADtor' -> CADtor@95:27 in=static_assert@116:1
+116:43-116:50  type  'Missing' -> Missing@13:8 in=static_assert@116:1
+116:36-116:42  concept  'CWDtor' -> CWDtor@96:27 in=static_assert@116:1
+116:63-116:70  type  'Missing' -> Missing@13:8 in=static_assert@116:1
+116:56-116:62  concept  'CPDtor' -> CPDtor@97:27 in=static_assert@116:1
+117:23-117:32  type  'WrongType' -> WrongType@21:8 in=static_assert@117:1
+117:16-117:22  concept  'CADtor' -> CADtor@95:27 in=static_assert@117:1
+117:45-117:54  type  'WrongType' -> WrongType@21:8 in=static_assert@117:1
+117:38-117:44  concept  'CWDtor' -> CWDtor@96:27 in=static_assert@117:1
+117:67-117:76  type  'WrongType' -> WrongType@21:8 in=static_assert@117:1
+117:60-117:66  concept  'CPDtor' -> CPDtor@97:27 in=static_assert@117:1
+118:23-118:30  type  'NonType' -> NonType@29:8 in=static_assert@118:1
+118:16-118:22  concept  'CADtor' -> CADtor@95:27 in=static_assert@118:1
+119:23-119:32  type  'SameBases' -> SameBases@43:8 in=static_assert@119:1
+119:16-119:22  concept  'CADtor' -> CADtor@95:27 in=static_assert@119:1
+119:45-119:54  type  'SameBases' -> SameBases@43:8 in=static_assert@119:1
+119:38-119:44  concept  'CWDtor' -> CWDtor@96:27 in=static_assert@119:1
+119:67-119:76  type  'SameBases' -> SameBases@43:8 in=static_assert@119:1
+119:60-119:66  concept  'CPDtor' -> CPDtor@97:27 in=static_assert@119:1
+120:23-120:31  type  'AmbBases' -> AmbBases@55:8 in=static_assert@120:1
+120:16-120:22  concept  'CADtor' -> CADtor@95:27 in=static_assert@120:1
+120:44-120:52  type  'AmbBases' -> AmbBases@55:8 in=static_assert@120:1
+120:37-120:43  concept  'CWDtor' -> CWDtor@96:27 in=static_assert@120:1
+120:65-120:73  type  'AmbBases' -> AmbBases@55:8 in=static_assert@120:1
+120:58-120:64  concept  'CPDtor' -> CPDtor@97:27 in=static_assert@120:1
+121:27-121:36  type  'WrongTmpl' -> WrongTmpl@61:8 in=static_assert@121:1
+121:16-121:26  concept  'CADtorTmpl' -> CADtorTmpl@98:27 in=static_assert@121:1
+122:26-122:33  type  'Missing' -> Missing@13:8 in=static_assert@122:1
+122:16-122:25  concept  'CAMemConv' -> CAMemConv@99:27 in=static_assert@122:1
+122:49-122:56  type  'Missing' -> Missing@13:8 in=static_assert@122:1
+122:39-122:48  concept  'CWMemConv' -> CWMemConv@100:27 in=static_assert@122:1
+123:27-123:34  type  'Missing' -> Missing@13:8 in=static_assert@123:1
+123:16-123:26  concept  'CAQualConv' -> CAQualConv@101:27 in=static_assert@123:1
+123:51-123:58  type  'Missing' -> Missing@13:8 in=static_assert@123:1
+123:40-123:50  concept  'CWQualConv' -> CWQualConv@102:27 in=static_assert@123:1
+124:27-124:34  type  'Missing' -> Missing@13:8 in=static_assert@124:1
+124:16-124:26  concept  'CAImplConv' -> CAImplConv@103:27 in=static_assert@124:1
+keys  key=alias:ADtor@70:25<AmbBases> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<AmbBases> fail=sema_ambiguous_member_types at=70:52
+keys  key=alias:ADtor@70:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<Missing> fail=sema_dtor_name_undeclared at=70:52
+keys  key=alias:ADtor@70:25<NonType> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<NonType> fail=sema_dtor_name_undeclared at=70:52
+keys  key=alias:ADtor@70:25<SameBases> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<SameBases> fail=sema_dtor_type_mismatch at=70:52
+keys  key=alias:ADtor@70:25<WrongType> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<WrongType> fail=sema_dtor_type_mismatch at=70:52
+keys  key=alias:ADtorTmpl@78:25<WrongTmpl> rows=1 unaccounted=0 failed
+keys  key=alias:ADtorTmpl@78:25<WrongTmpl> fail=sema_no_member at=78:56
+keys  key=alias:AMemConv@81:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:AMemConv@81:25<Missing> fail=sema_typename_nested_not_found at=81:84
+keys  key=alias:AMemConv@81:25<Missing> not-reached=after-failure at=81:63
+keys  key=alias:AQualConv@86:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:AQualConv@86:25<Missing> fail=sema_typename_nested_not_found at=86:71
+keys  key=alias:AQualConv@86:25<Missing> not-reached=after-failure at=86:50
+keys  key=alias:AQualConv@86:25<Missing> not-reached=after-failure at=86:46
+keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> fail=sema_typename_nested_not_found at=92:78
+keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> not-reached=after-failure at=92:57
+keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> not-reached=after-failure at=92:44
+keys  key=default:WDtor@71:61<AmbBases>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<AmbBases>#1 fail=sema_ambiguous_member_types at=71:48
+keys  key=default:WDtor@71:61<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<Missing>#1 fail=sema_dtor_name_undeclared at=71:48
+keys  key=default:WDtor@71:61<SameBases>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<SameBases>#1 fail=sema_dtor_type_mismatch at=71:48
+keys  key=default:WDtor@71:61<WrongType>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<WrongType>#1 fail=sema_dtor_type_mismatch at=71:48
+keys  key=default:WMemConv@83:8<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WMemConv@83:8<Missing>#1 fail=sema_typename_nested_not_found at=82:77
+keys  key=default:WMemConv@83:8<Missing>#1 not-reached=after-failure at=82:56
+keys  key=default:WQualConv@87:74<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WQualConv@87:74<Missing>#1 fail=sema_typename_nested_not_found at=87:63
+keys  key=default:WQualConv@87:74<Missing>#1 not-reached=after-failure at=87:42
+keys  key=default:WQualConv@87:74<Missing>#1 not-reached=after-failure at=87:38
+keys  key=partial:PDtor@75:26<AmbBases, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<AmbBases, void> fail=sema_ambiguous_member_types at=75:61
+keys  key=partial:PDtor@75:26<AmbBases, void> root[0]=AmbBases
+keys  key=partial:PDtor@75:26<AmbBases, void> root[1]=failed
+keys  key=partial:PDtor@75:26<Missing, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<Missing, void> fail=sema_dtor_name_undeclared at=75:61
+keys  key=partial:PDtor@75:26<Missing, void> root[0]=Missing
+keys  key=partial:PDtor@75:26<Missing, void> root[1]=failed
+keys  key=partial:PDtor@75:26<SameBases, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<SameBases, void> fail=sema_dtor_type_mismatch at=75:61
+keys  key=partial:PDtor@75:26<SameBases, void> root[0]=SameBases
+keys  key=partial:PDtor@75:26<SameBases, void> root[1]=failed
+keys  key=partial:PDtor@75:26<WrongType, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<WrongType, void> fail=sema_dtor_type_mismatch at=75:61
+keys  key=partial:PDtor@75:26<WrongType, void> root[0]=WrongType
+keys  key=partial:PDtor@75:26<WrongType, void> root[1]=failed
+keys  key=sat:CADtor@95:27<AmbBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<AmbBases> delegation=alias:ADtor@70:25<AmbBases>
+keys  key=sat:CADtor@95:27<AmbBases> root[0]=requires { }
+keys  key=sat:CADtor@95:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<Missing> delegation=alias:ADtor@70:25<Missing>
+keys  key=sat:CADtor@95:27<Missing> root[0]=requires { }
+keys  key=sat:CADtor@95:27<NonType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<NonType> delegation=alias:ADtor@70:25<NonType>
+keys  key=sat:CADtor@95:27<NonType> root[0]=requires { }
+keys  key=sat:CADtor@95:27<SameBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<SameBases> delegation=alias:ADtor@70:25<SameBases>
+keys  key=sat:CADtor@95:27<SameBases> root[0]=requires { }
+keys  key=sat:CADtor@95:27<WrongType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<WrongType> delegation=alias:ADtor@70:25<WrongType>
+keys  key=sat:CADtor@95:27<WrongType> root[0]=requires { }
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> delegation=alias:ADtorTmpl@78:25<WrongTmpl>
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> root[0]=requires { }
+keys  key=sat:CAImplConv@103:27<Missing> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CAImplConv@103:27<Missing> delegation=alias:ImplHolder<Missing>::AImpl@92:27<Missing>
+keys  key=sat:CAImplConv@103:27<Missing> root[0]=requires { }
+keys  key=sat:CAMemConv@99:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CAMemConv@99:27<Missing> delegation=alias:AMemConv@81:25<Missing>
+keys  key=sat:CAMemConv@99:27<Missing> root[0]=requires { }
+keys  key=sat:CAQualConv@101:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CAQualConv@101:27<Missing> delegation=alias:AQualConv@86:25<Missing>
+keys  key=sat:CAQualConv@101:27<Missing> root[0]=requires { }
+keys  key=sat:CPDtor@97:27<AmbBases> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<AmbBases> delegation=partial:PDtor@75:26<AmbBases, void>
+keys  key=sat:CPDtor@97:27<AmbBases> root[0]=PDtor<AmbBases>::v
+keys  key=sat:CPDtor@97:27<Missing> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<Missing> delegation=partial:PDtor@75:26<Missing, void>
+keys  key=sat:CPDtor@97:27<Missing> root[0]=PDtor<Missing>::v
+keys  key=sat:CPDtor@97:27<SameBases> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<SameBases> delegation=partial:PDtor@75:26<SameBases, void>
+keys  key=sat:CPDtor@97:27<SameBases> root[0]=PDtor<SameBases>::v
+keys  key=sat:CPDtor@97:27<WrongType> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<WrongType> delegation=partial:PDtor@75:26<WrongType, void>
+keys  key=sat:CPDtor@97:27<WrongType> root[0]=PDtor<WrongType>::v
+keys  key=sat:CWDtor@96:27<AmbBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<AmbBases> delegation=default:WDtor@71:61<AmbBases>#1
+keys  key=sat:CWDtor@96:27<AmbBases> root[0]=requires { }
+keys  key=sat:CWDtor@96:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<Missing> delegation=default:WDtor@71:61<Missing>#1
+keys  key=sat:CWDtor@96:27<Missing> root[0]=requires { }
+keys  key=sat:CWDtor@96:27<SameBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<SameBases> delegation=default:WDtor@71:61<SameBases>#1
+keys  key=sat:CWDtor@96:27<SameBases> root[0]=requires { }
+keys  key=sat:CWDtor@96:27<WrongType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<WrongType> delegation=default:WDtor@71:61<WrongType>#1
+keys  key=sat:CWDtor@96:27<WrongType> root[0]=requires { }
+keys  key=sat:CWMemConv@100:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWMemConv@100:27<Missing> delegation=default:WMemConv@83:8<Missing>#1
+keys  key=sat:CWMemConv@100:27<Missing> root[0]=requires { }
+keys  key=sat:CWQualConv@102:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWQualConv@102:27<Missing> delegation=default:WQualConv@87:74<Missing>#1
+keys  key=sat:CWQualConv@102:27<Missing> root[0]=requires { }
+token-less  70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
+token-less  71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
+token-less  78:52  builtin-conversion -> (builtin) in=ADtorTmpl@78:25 spec=ADtorTmpl@78:25 how=builtin
+token-less  81:51  builtin-conversion -> (builtin) in=AMemConv@81:25 spec=AMemConv@81:25 how=builtin
+token-less  82:44  builtin-conversion -> (builtin) in=WMemConv@83:8 spec=WMemConv@83:8 how=builtin

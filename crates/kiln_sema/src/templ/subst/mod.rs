@@ -279,6 +279,7 @@ pub(crate) struct FailedNns {
     pub(crate) stop_loc: Option<Loc>,
     pub(crate) prefix: Option<NnsId>,
     pub(crate) mark_unresolved: bool,
+    pub(crate) found: Option<DeclId>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -350,7 +351,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// (WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns(&mut self, fail_loc: Loc, prefix: Option<NnsId>) {
-        self.record_failed_nns(Some(fail_loc), prefix, true);
+        self.record_failed_nns(Some(fail_loc), prefix, true, None);
+    }
+
+    /// [`Self::note_failed_nns`] carrying the declaration `found` when lookup
+    /// reached a declaration that could not be used as a nested-name-specifier.
+    #[inline]
+    pub(crate) fn note_failed_nns_found(
+        &mut self,
+        fail_loc: Loc,
+        prefix: Option<NnsId>,
+        found: Option<DeclId>,
+    ) {
+        self.record_failed_nns(Some(fail_loc), prefix, true, found);
     }
 
     /// Records bound `prefix` to the left of the component at `stop_loc`
@@ -358,14 +371,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// arguments failed before the template name was reached; WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns_prefix(&mut self, stop_loc: Loc, prefix: Option<NnsId>) {
-        self.record_failed_nns(Some(stop_loc), prefix, false);
+        self.record_failed_nns(Some(stop_loc), prefix, false, None);
     }
 
     /// Records a failure on the terminal entry after its full qualifier `nns`
     /// bound (e.g. `nns_context` failed in `member_nns`; WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns_terminal(&mut self, nns: Option<NnsId>) {
-        self.record_failed_nns(None, nns, true);
+        self.record_failed_nns(None, nns, true, None);
     }
 
     #[inline]
@@ -374,13 +387,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         stop_loc: Option<Loc>,
         prefix: Option<NnsId>,
         mark_unresolved: bool,
+        found: Option<DeclId>,
     ) {
         if self.failed_nns.is_none()
             && self.pack.found.is_none()
             && self.sema.inst.stack.is_sfinae()
             && self.sema.ast.written_refs.has_pattern_nodes()
         {
-            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved });
+            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved, found });
         }
     }
 
@@ -396,18 +410,35 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if let Some(f) = self.failed_nns.take()
             && self.pack.found.is_none()
         {
-            self.sema.note_written_spec_nns_failed(node, f.stop_loc, f.prefix, f.mark_unresolved);
+            self.sema.note_written_spec_nns_failed(
+                node,
+                f.stop_loc,
+                f.prefix,
+                f.mark_unresolved,
+                f.found,
+            );
         }
         self.failed_nns = saved;
     }
 
     /// Poisons the active recording key scope when evaluating a requirement
-    /// of a `requires`-expression (WP-4254), skipped during pack-probing sweeps
-    /// (`pack.found.is_some()`).
+    /// of a `requires`-expression or a failed attempt (WP-4254 / WP-4670),
+    /// skipped during pack-probing sweeps (`pack.found.is_some()`).
     #[inline]
     pub(crate) fn poison_req_key(&mut self) {
         if self.pack.found.is_none() {
             self.sema.poison_requirement_key_scope();
+        }
+    }
+
+    /// Poisons the active recording key scope only when evaluating a
+    /// requirement of a `requires`-expression (WP-4254), skipped during
+    /// pack-probing sweeps (`pack.found.is_some()`), for sites whose failed
+    /// attempts already record their lookups and qualifier prefixes (WP-4704).
+    #[inline]
+    pub(crate) fn poison_req_only_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_requirement_only_key_scope();
         }
     }
 
@@ -591,11 +622,31 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if self.guessed(at) {
                 if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
                     self.sema.note_written_spec_miss(at, entity.is_some());
+                } else {
+                    self.sema.note_failed_sfinae_lookup_miss(at);
                 }
                 return;
             }
             let node = PatternNode::Type(q.without_quals(), at);
             self.sema.note_written_spec_node(node, entity, found, nns, naming);
+        }
+    }
+
+    /// Records a post-lookup failure position (such as an access error) on the
+    /// active failed-attempt key scope for the dependent type `q` at `loc`.
+    #[inline]
+    pub(crate) fn note_spec_type_failure(&mut self, q: QualType, loc: Loc) {
+        if self.pack.found.is_none() && self.sema.ast.written_refs.has_pattern_nodes() {
+            let at = self.pattern_loc(q, loc);
+            if !self.guessed(at)
+                && let Some(w) = self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(PatternNode::Type(q.without_quals(), at))
+            {
+                self.sema.note_written_attempt_failure(w);
+            }
         }
     }
 
@@ -637,6 +688,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Records a post-lookup failure position (such as an access error) on the
+    /// active failed-attempt key scope for dependent template name `n` at `loc`.
+    #[inline]
+    pub(crate) fn note_spec_template_name_failure(&mut self, n: TemplateNameId, loc: Loc) {
+        if self.pack.found.is_none()
+            && self.sema.ast.written_refs.has_pattern_nodes()
+            && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+        {
+            let at = self.template_name_loc(n, loc);
+            if !self.guessed(at)
+                && let Some(w) =
+                    self.sema.ast.written_refs.pattern_entry(PatternNode::Template(n, at))
+            {
+                self.sema.note_written_attempt_failure(w);
+            }
+        }
+    }
+
     /// The dependent template name `n`, substituted at anchor `loc`, was
     /// rebuilt as `r`, still dependent (a member template's template
     /// template parameter default substituted with its class's
@@ -674,6 +743,32 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .written_refs
                 .pattern_entry(PatternNode::Type(q.without_quals(), at))
                 .is_some()
+        }
+    }
+
+    /// Copies `q`'s pattern node and written location onto an immediately
+    /// substituted replacement type `r` (such as a member-rooted dependent
+    /// type after resolving its leading qualifier) without emitting a
+    /// still-dependent row.
+    pub(crate) fn alias_pattern_type(&mut self, q: QualType, loc: Loc, r: QualType) {
+        if r == q {
+            return;
+        }
+        let key = WrittenKey::Type(q);
+        let at = self.pattern_loc(q, self.written(key, loc));
+        if self.guessed(at) {
+            return;
+        }
+        if self.sema.templ.written_locs.contains_key(&key) {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
+        }
+        let refs = &mut self.sema.ast.written_refs;
+        if let Some(w) = refs.pattern_entry(PatternNode::Type(q.without_quals(), at)) {
+            refs.note_pattern_node(PatternNode::Type(r.without_quals(), at), w);
         }
     }
 
@@ -1474,8 +1569,31 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 q
             }
             Err(err) => {
-                self.failed_nns = saved_nns;
-                self.poison_req_key();
+                if self.failed_nns.is_some()
+                    && self.pack.found.is_none()
+                    && self.sema.ast.written_refs.has_pattern_nodes()
+                    && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+                    && !self.sema.written_key_scope().is_some_and(|id| {
+                        let s = &self.sema.key_scopes.scopes[id.0 as usize];
+                        let k = kiln_ast::written_refs::ScopeRef {
+                            index: id.0,
+                            serial: s.serial,
+                            flags: 0,
+                        };
+                        self.sema.in_requirement_for_scope(k)
+                    })
+                {
+                    let at = self.template_name_loc(n, loc);
+                    if self.guessed(at) {
+                        self.failed_nns = saved_nns;
+                        self.sema.poison_failed_lookup_prefix();
+                    } else {
+                        self.flush_failed_nns(PatternNode::Template(n, at), saved_nns);
+                    }
+                } else {
+                    self.failed_nns = saved_nns;
+                    self.poison_req_key();
+                }
                 return Err(err);
             }
         };
@@ -1491,19 +1609,53 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.rebuilt_template_name(n, loc, r);
             return Ok(r);
         }
+        let trapped = self.sema.sfinae_errors();
         let d = match self.member_template_named(q, name, loc) {
             Ok(d) => d,
             Err(err) => {
-                self.poison_req_key();
+                if self.pack.found.is_none()
+                    && self.sema.inst.stack.is_sfinae()
+                    && self.sema.ast.written_refs.has_pattern_nodes()
+                    && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+                    && !self.sema.written_key_scope().is_some_and(|id| {
+                        let s = &self.sema.key_scopes.scopes[id.0 as usize];
+                        let k = kiln_ast::written_refs::ScopeRef {
+                            index: id.0,
+                            serial: s.serial,
+                            flags: 0,
+                        };
+                        self.sema.in_requirement_for_scope(k)
+                    })
+                {
+                    let at = self.template_name_loc(n, loc);
+                    if self.guessed(at) {
+                        self.sema.note_failed_sfinae_lookup_miss(at);
+                    } else {
+                        let naming = self.nns_context(q, loc).ok();
+                        self.sema.note_written_spec_node(
+                            PatternNode::Template(n, at),
+                            None,
+                            None,
+                            Some(q),
+                            naming,
+                        );
+                    }
+                } else {
+                    self.poison_req_key();
+                }
                 return Err(err);
             }
         };
+        let access_failed = self.sema.sfinae_errors() > trapped;
         // Its row (spec/ast.md §18.9.4, WP-3919).
         if self.sema.ast.written_refs.has_pattern_nodes()
             && let Ok(ctx) = self.nns_context(q, loc)
         {
             let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
             self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+            if access_failed {
+                self.note_spec_template_name_failure(n, loc);
+            }
         }
         let underlying = self.sema.template_name_for(d);
         Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
@@ -1588,15 +1740,26 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
                 }
                 let nl = self.written(WrittenKey::Nns(n), loc);
+                let pat_nl = if self.written_locs {
+                    nl
+                } else {
+                    self.occurrence(WrittenKey::Nns(n), loc, false)
+                };
                 let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc)) else {
-                    self.note_failed_nns(nl, Some(p));
+                    self.note_failed_nns(pat_nl, Some(p));
                     return Err(SubstFail);
                 };
+                self.sema.key_scopes.last_failed_nns_found = None;
+                let trapped = self.sema.sfinae_errors();
                 let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl)
                 else {
-                    self.note_failed_nns(nl, Some(p));
+                    let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
+                    self.note_failed_nns_found(pat_nl, Some(p), found_decl);
                     return Err(SubstFail);
                 };
+                if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
+                    self.sema.note_written_attempt_failure_at_loc(pat_nl);
+                }
                 return Ok(self.sema.nns_component(Some(p), c, spelled));
             }
             // `[: r :]::` (spec/reflection.md §5): the scope the

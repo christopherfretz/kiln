@@ -1,0 +1,107 @@
+9:19-9:20  type  'T' -> T@9:16 in=declval@9:23
+21:16-21:17  type  'T' -> T@20:16 in=HasType@21:8
+21:35-21:36  nns  'T' -> T@20:16 in=HasType@21:8
+21:38-21:42  type  'type' -> (dependent) q=21:35 in=HasType@21:8 dep-lookup=type-member
+21:38-21:42  type  'type' -> (unresolved) found=X::type@12:7 key=partial:HasType@21:8<X, void> naming=X@11:8 failed
+21:19-21:25  template  'void_t' -> void_t@8:26 in=HasType@21:8
+21:8-21:15  spec-target  'HasType' -> HasType@19:8 in=HasType@21:8
+23:43-23:44  nns  'T' -> T@23:16 in=TypeOf@23:25
+23:46-23:50  type  'type' -> (dependent) q=23:43 in=TypeOf@23:25 dep-lookup=type-member
+23:46-23:50  type  'type' -> (unresolved) found=X::type@12:7 key=alias:TypeOf@23:25<X> naming=X@11:8 failed
+27:17-27:18  type  'T' -> T@26:16 in=HasAlias@27:8
+27:34-27:35  type  'T' -> T@26:16 in=HasAlias@27:8
+27:27-27:33  template  'TypeOf' -> TypeOf@23:25 in=HasAlias@27:8
+27:20-27:26  template  'void_t' -> void_t@8:26 in=HasAlias@27:8
+27:8-27:16  spec-target  'HasAlias' -> HasAlias@25:8 in=HasAlias@27:8
+29:36-29:37  nns  'T' -> T@29:16 in=DefaultHolder@30:8
+29:39-29:43  type  'type' -> (dependent) q=29:36 in=DefaultHolder@30:8 dep-lookup=type-member
+29:39-29:43  type  'type' -> (unresolved) found=X::type@12:7 key=default:DefaultHolder@30:8<X>#1 naming=X@11:8 failed
+34:19-34:20  type  'T' -> T@33:16 in=HasDefault@34:8
+34:43-34:44  type  'T' -> T@33:16 in=HasDefault@34:8
+34:29-34:42  template  'DefaultHolder' -> DefaultHolder@30:8 in=HasDefault@34:8
+34:22-34:28  template  'void_t' -> void_t@8:26 in=HasDefault@34:8
+34:8-34:18  spec-target  'HasDefault' -> HasDefault@32:8 in=HasDefault@34:8
+39:20-39:21  type  'T' -> T@38:16 in=HasTemplate@39:8
+39:39-39:40  nns  'T' -> T@38:16 in=HasTemplate@39:8
+39:51-39:59  template  'not_tmpl' -> (dependent) q=39:39 in=HasTemplate@39:8 dep-lookup=type-member
+39:51-39:59  template  'not_tmpl' -> (unresolved) found=X::not_tmpl@13:9 key=partial:HasTemplate@39:8<X, void> naming=X@11:8 failed
+39:23-39:29  template  'void_t' -> void_t@8:26 in=HasTemplate@39:8
+39:8-39:19  spec-target  'HasTemplate' -> HasTemplate@37:8 in=HasTemplate@39:8
+46:21-46:22  type  'T' -> T@45:16 in=HasMemberVal@46:8
+46:48-46:49  type  'T' -> T@45:16 in=HasMemberVal@46:8
+46:40-46:47  expr  'declval' -> (dependent) in=HasMemberVal@46:8 def=1+adl
+46:40-46:47  expr  'declval' def=declval@9:23
+46:40-46:47  expr  'declval' -> declval<X>@9:23 found=declval@9:23 key=partial:HasMemberVal@46:8<X, void> adl-ns= routes=ord(::->declval@9:23) failed
+46:53-46:59  member  'Nested' -> (dependent) in=HasMemberVal@46:8
+46:53-46:59  member  'Nested' -> (unresolved) found=X::Nested@14:10 key=partial:HasMemberVal@46:8<X, void> naming=X@11:8 failed
+46:24-46:30  template  'void_t' -> void_t@8:26 in=HasMemberVal@46:8
+46:8-46:20  spec-target  'HasMemberVal' -> HasMemberVal@44:8 in=HasMemberVal@46:8
+53:22-53:23  type  'T' -> T@52:16 in=HasNestedQual@53:8
+53:41-53:42  nns  'T' -> T@52:16 in=HasNestedQual@53:8
+53:44-53:48  nns  'type' -> (dependent) q=53:41 in=HasNestedQual@53:8 dep-lookup=type-member
+53:44-53:48  nns  'type' -> (unresolved) found=X::type@12:7 key=partial:HasNestedQual@53:8<X, void> naming=X@11:8 failed
+53:50-53:55  type  'inner' -> (dependent) q=53:44 in=HasNestedQual@53:8 dep-lookup=type-member
+53:25-53:31  template  'void_t' -> void_t@8:26 in=HasNestedQual@53:8
+53:8-53:21  spec-target  'HasNestedQual' -> HasNestedQual@51:8 in=HasNestedQual@53:8
+60:21-60:22  type  'T' -> T@59:16 in=HasStructTag@60:8
+60:38-60:39  nns  'T' -> T@59:16 in=HasStructTag@60:8
+60:41-60:45  type  'Kind' -> (dependent) q=60:38 in=HasStructTag@60:8 dep-lookup=type-member
+60:41-60:45  type  'Kind' -> (unresolved) found=X::Kind@15:8 key=partial:HasStructTag@60:8<X, void> naming=X@11:8 failed
+60:24-60:30  template  'void_t' -> void_t@8:26 in=HasStructTag@60:8
+60:8-60:20  spec-target  'HasStructTag' -> HasStructTag@58:8 in=HasStructTag@60:8
+64:24-64:25  type  'X' -> X@11:8 in=static_assert@64:1
+64:16-64:23  nns  'HasType' -> HasType@19:8 in=static_assert@64:1
+64:28-64:33  expr  'value' -> HasType<X>::value@19:40 q=64:16 in=static_assert@64:1
+65:25-65:26  type  'X' -> X@11:8 in=static_assert@65:1
+65:16-65:24  nns  'HasAlias' -> HasAlias@25:8 in=static_assert@65:1
+65:29-65:34  expr  'value' -> HasAlias<X>::value@25:41 q=65:16 in=static_assert@65:1
+66:27-66:28  type  'X' -> X@11:8 in=static_assert@66:1
+66:16-66:26  nns  'HasDefault' -> HasDefault@32:8 in=static_assert@66:1
+66:31-66:36  expr  'value' -> HasDefault<X>::value@32:43 q=66:16 in=static_assert@66:1
+67:28-67:29  type  'X' -> X@11:8 in=static_assert@67:1
+67:16-67:27  nns  'HasTemplate' -> HasTemplate@37:8 in=static_assert@67:1
+67:32-67:37  expr  'value' -> HasTemplate<X>::value@37:44 q=67:16 in=static_assert@67:1
+68:29-68:30  type  'X' -> X@11:8 in=static_assert@68:1
+68:16-68:28  nns  'HasMemberVal' -> HasMemberVal@44:8 in=static_assert@68:1
+68:33-68:38  expr  'value' -> HasMemberVal<X>::value@44:45 q=68:16 in=static_assert@68:1
+69:30-69:31  type  'X' -> X@11:8 in=static_assert@69:1
+69:16-69:29  nns  'HasNestedQual' -> HasNestedQual@51:8 in=static_assert@69:1
+69:34-69:39  expr  'value' -> HasNestedQual<X>::value@51:46 q=69:16 in=static_assert@69:1
+70:29-70:30  type  'X' -> X@11:8 in=static_assert@70:1
+70:16-70:28  nns  'HasStructTag' -> HasStructTag@58:8 in=static_assert@70:1
+70:33-70:38  expr  'value' -> HasStructTag<X>::value@58:45 q=70:16 in=static_assert@70:1
+keys  key=alias:TypeOf@23:25<X> rows=1 unaccounted=0 failed
+keys  key=alias:TypeOf@23:25<X> fail=sema_typename_nested_not_type at=23:46
+keys  key=default:DefaultHolder@30:8<X>#1 rows=1 unaccounted=0 failed
+keys  key=default:DefaultHolder@30:8<X>#1 fail=sema_typename_nested_not_type at=29:39
+keys  key=partial:HasAlias@27:8<X, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasAlias@27:8<X, void> fail=child child=alias:TypeOf@23:25<X>
+keys  key=partial:HasAlias@27:8<X, void> delegation=alias:TypeOf@23:25<X>
+keys  key=partial:HasAlias@27:8<X, void> root[0]=X
+keys  key=partial:HasAlias@27:8<X, void> root[1]=failed
+keys  key=partial:HasDefault@34:8<X, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasDefault@34:8<X, void> fail=child child=default:DefaultHolder@30:8<X>#1
+keys  key=partial:HasDefault@34:8<X, void> delegation=default:DefaultHolder@30:8<X>#1
+keys  key=partial:HasDefault@34:8<X, void> root[0]=X
+keys  key=partial:HasDefault@34:8<X, void> root[1]=failed
+keys  key=partial:HasMemberVal@46:8<X, void> rows=2 unaccounted=0 failed
+keys  key=partial:HasMemberVal@46:8<X, void> fail=sema_member_type_via_access at=46:53
+keys  key=partial:HasMemberVal@46:8<X, void> root[0]=X
+keys  key=partial:HasMemberVal@46:8<X, void> root[1]=failed
+keys  key=partial:HasNestedQual@53:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:HasNestedQual@53:8<X, void> fail=sema_expected_class_or_namespace at=53:44
+keys  key=partial:HasNestedQual@53:8<X, void> not-reached=after-failure at=53:50
+keys  key=partial:HasNestedQual@53:8<X, void> root[0]=X
+keys  key=partial:HasNestedQual@53:8<X, void> root[1]=failed
+keys  key=partial:HasStructTag@60:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:HasStructTag@60:8<X, void> fail=sema_use_with_wrong_tag at=60:41
+keys  key=partial:HasStructTag@60:8<X, void> root[0]=X
+keys  key=partial:HasStructTag@60:8<X, void> root[1]=failed
+keys  key=partial:HasTemplate@39:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:HasTemplate@39:8<X, void> fail=sema_template_kw_refers_to_non_template at=39:51
+keys  key=partial:HasTemplate@39:8<X, void> root[0]=X
+keys  key=partial:HasTemplate@39:8<X, void> root[1]=failed
+keys  key=partial:HasType@21:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:HasType@21:8<X, void> fail=sema_typename_nested_not_type at=21:38
+keys  key=partial:HasType@21:8<X, void> root[0]=X
+keys  key=partial:HasType@21:8<X, void> root[1]=failed

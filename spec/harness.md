@@ -2449,14 +2449,25 @@ manual / M4-gate check.
 [--unit-group <group>]` is the merge gate (`docs/AGENTS.md` rule 3). It
 runs, stopping at the first failing step:
 
-0. four in-process lints, each listing every problem it finds:
+0. five in-process lints, each listing every problem it finds:
    `cargo xtask diag-split --check` (kiln_diag's id and group tables are
    in their area files with empty tails, spec/diag.md §2.4; the failure
-   says to run `cargo xtask diag-split`), and the per-WP Landed files
+   says to run `cargo xtask diag-split`), the per-WP Landed files
    (spec/README.md "Landed sections", `xtask/src/landed.rs`): each file
    under `spec/landed/` is `<spec>/WP-NNN.md` for an existing
    `spec/<spec>.md`, starts `# WP-NNN — <title>` with its own id, and has
-   a `| WP-NNN |` row in `docs/BACKLOG.md`; the local-path lint
+   a `| WP-NNN |` row in `docs/BACKLOG.md`; the changelog fragment lint
+   (`cargo xtask changelog --check`, `xtask/src/changelog.rs`,
+   `changelog.d/README.md`): `CHANGELOG.md` carries a unique
+   `## [Unreleased]` anchor and every file under `changelog.d/` other than
+   `README.md` is a valid `.md` fragment of Keep a Changelog `### <Kind>`
+   sections (with optional space-separated parenthesized tags and optional
+   lead-in prose paragraphs before `- ` bullets) whose sections do not already
+   appear verbatim in `CHANGELOG.md`; `cargo xtask changelog`
+   also provides `--check --expect-empty` (pre-tag check failing on any
+   leftover fragment) and `--into <version>` (folding or previewing under a
+   unique `## [<version>]` / `## [<version>] - <date>` heading for late
+   release-gate fixes or patch releases); the local-path lint
    (`xtask/src/local_paths.rs`, WP-1886): no file `git ls-files` lists,
    other than binary (non-UTF-8 or NUL-holding) files, holds an absolute
    path starting `/Volumes/`, `/Users/`, `/home/<user>/` (a lower-case
@@ -2495,7 +2506,7 @@ runs, stopping at the first failing step:
    for N sites) differs from its markers, or when its row is not an
    `open` / `in progress` row of `docs/BACKLOG.md` or `excluded:
    <reason>`, or when a unit under a gap-list lead has neither a marker
-   nor an open row; line numbers play no part. All four run before `ci` fails;
+   nor an open row; line numbers play no part. All five run before `ci` fails;
 1. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
    warnings`, `cargo test --workspace`. A step that fails with rustc's
    `error[E0463]` (can't find crate) on a line of its stderr is rerun

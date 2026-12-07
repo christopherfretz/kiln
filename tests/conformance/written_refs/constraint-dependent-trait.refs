@@ -1,6 +1,6 @@
 constraint-dependent-trait.h:2:45-2:46  type  'T' -> T@constraint-dependent-trait.h:2:16 in=HasBar@constraint-dependent-trait.h:2:27
 constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-dependent-trait.h:2:27 def=0+adl
-constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> unsatisfied
+constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=none unsatisfied
 constraint-dependent-trait.h:2:56-2:57  expr  't' -> t@constraint-dependent-trait.h:2:47 in=HasBar@constraint-dependent-trait.h:2:27
 constraint-dependent-trait.h:4:25-4:26  type  'T' -> T@constraint-dependent-trait.h:3:16 in=EnumTrait::value@constraint-dependent-trait.h:4:10
 constraint-dependent-trait.h:4:18-4:24  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=EnumTrait::value@constraint-dependent-trait.h:4:10
@@ -50,22 +50,22 @@ constraint-dependent-trait.h:21:56-21:57  type  'T' -> T@constraint-dependent-tr
 constraint-dependent-trait.h:29:40-29:41  type  'T' -> T@constraint-dependent-trait.h:29:16 in=E@constraint-dependent-trait.h:29:27
 constraint-dependent-trait.h:29:47-29:48  expr  'e' -> (dependent) in=E@constraint-dependent-trait.h:29:27 def=1+adl
 constraint-dependent-trait.h:29:47-29:48  expr  'e' def=e@constraint-dependent-trait.h:18:73
-constraint-dependent-trait.h:29:47-29:48  expr  'e' -> (unresolved) key=sat:E@constraint-dependent-trait.h:29:27<N::X> unsatisfied
+constraint-dependent-trait.h:29:47-29:48  expr  'e' -> (unresolved) key=sat:E@constraint-dependent-trait.h:29:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->e@constraint-dependent-trait.h:18:73) unsatisfied
 constraint-dependent-trait.h:29:49-29:50  expr  't' -> t@constraint-dependent-trait.h:29:42 in=E@constraint-dependent-trait.h:29:27
 constraint-dependent-trait.h:30:40-30:41  type  'T' -> T@constraint-dependent-trait.h:30:16 in=I@constraint-dependent-trait.h:30:27
 constraint-dependent-trait.h:30:47-30:48  expr  'i' -> (dependent) in=I@constraint-dependent-trait.h:30:27 def=1+adl
 constraint-dependent-trait.h:30:47-30:48  expr  'i' def=i@constraint-dependent-trait.h:19:63
-constraint-dependent-trait.h:30:47-30:48  expr  'i' -> (unresolved) key=sat:I@constraint-dependent-trait.h:30:27<N::X> unsatisfied
+constraint-dependent-trait.h:30:47-30:48  expr  'i' -> (unresolved) key=sat:I@constraint-dependent-trait.h:30:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->i@constraint-dependent-trait.h:19:63) unsatisfied
 constraint-dependent-trait.h:30:49-30:50  expr  't' -> t@constraint-dependent-trait.h:30:42 in=I@constraint-dependent-trait.h:30:27
 constraint-dependent-trait.h:31:40-31:41  type  'T' -> T@constraint-dependent-trait.h:31:16 in=F@constraint-dependent-trait.h:31:27
 constraint-dependent-trait.h:31:47-31:48  expr  'f' -> (dependent) in=F@constraint-dependent-trait.h:31:27 def=1+adl
 constraint-dependent-trait.h:31:47-31:48  expr  'f' def=f@constraint-dependent-trait.h:20:56
-constraint-dependent-trait.h:31:47-31:48  expr  'f' -> (unresolved) key=sat:F@constraint-dependent-trait.h:31:27<N::X> unsatisfied
+constraint-dependent-trait.h:31:47-31:48  expr  'f' -> (unresolved) key=sat:F@constraint-dependent-trait.h:31:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->f@constraint-dependent-trait.h:20:56) unsatisfied
 constraint-dependent-trait.h:31:49-31:50  expr  't' -> t@constraint-dependent-trait.h:31:42 in=F@constraint-dependent-trait.h:31:27
 constraint-dependent-trait.h:32:40-32:41  type  'T' -> T@constraint-dependent-trait.h:32:16 in=B@constraint-dependent-trait.h:32:27
 constraint-dependent-trait.h:32:47-32:48  expr  'b' -> (dependent) in=B@constraint-dependent-trait.h:32:27 def=1+adl
 constraint-dependent-trait.h:32:47-32:48  expr  'b' def=b@constraint-dependent-trait.h:21:54
-constraint-dependent-trait.h:32:47-32:48  expr  'b' -> (unresolved) key=sat:B@constraint-dependent-trait.h:32:27<N::X> unsatisfied
+constraint-dependent-trait.h:32:47-32:48  expr  'b' -> (unresolved) key=sat:B@constraint-dependent-trait.h:32:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->b@constraint-dependent-trait.h:21:54) unsatisfied
 constraint-dependent-trait.h:32:49-32:50  expr  't' -> t@constraint-dependent-trait.h:32:42 in=B@constraint-dependent-trait.h:32:27
 constraint-dependent-trait.h:33:70-33:71  type  'T' -> T@constraint-dependent-trait.h:33:16 in=Nested@constraint-dependent-trait.h:33:27
 constraint-dependent-trait.h:33:56-33:69  nns  'FunctionTrait' -> FunctionTrait@constraint-dependent-trait.h:9:26 in=Nested@constraint-dependent-trait.h:33:27

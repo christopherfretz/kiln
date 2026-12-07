@@ -2951,7 +2951,7 @@ impl Sema<'_, '_> {
                     _ => "template template parameter",
                 };
                 self.missing_template_args(d, what, extra.and_then(|x| x.qualifier), loc);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             // [expr.prim.id.unqual]/1: a namespace (or a namespace alias,
             // printed as the namespace it names) is no expression (clang's
@@ -2962,14 +2962,14 @@ impl Sema<'_, '_> {
                     .diag(DiagId::sema_unexpected_namespace_name, loc)
                     .arg(format!("'{}'", self.decl_name(ns)));
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             k if crate::lookup::is_type_kind(k) => {
                 let msg = self
                     .diag(DiagId::sema_ref_non_value, loc)
                     .arg(format!("'{}'", self.decl_name(d)));
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
             // [expr.prim.id.unqual]/3: an id-expression names a value;
             // anything else lookup can find is not one (clang's
@@ -2981,7 +2981,7 @@ impl Sema<'_, '_> {
                     .arg(format!("'{}'", self.decl_name(d)))
                     .with_note(note);
                 self.emit(msg);
-                return self.recover_err(&[], loc);
+                return self.recover_unusable_decl(&[], loc, shadow.unwrap_or(d));
             }
         }
         // A reference to a function already invalid (its body failed to
@@ -7922,6 +7922,50 @@ impl Sema<'_, '_> {
         };
         if !rebuilt {
             self.builder().set_cast_written_type(r, ty);
+        }
+    }
+
+    /// Records the instantiation-dependent target type as written `ty` of
+    /// conversion-function-id expression `r`
+    /// ([`kiln_ast::expr::ColdExprData::conv_written_type`], spec/ast.md
+    /// §5.11, WP-4704), keeping `DeclNameView::Conversion` canonical
+    /// (spec/ast.md §3) while propagating instantiation-dependence and
+    /// unexpanded-pack bits onto `r`.
+    pub fn note_conv_written_type(&mut self, r: ExprId, ty: QualType) {
+        if self.is_error_type(ty) {
+            return;
+        }
+        let kind = self.ast.exprs.get(r).kind();
+        let target = if kind == ExprKind::CXXReflectExpr {
+            self.ast.exprs.reflect_dependent_name(r).unwrap_or(r)
+        } else {
+            r
+        };
+        let target_kind = self.ast.exprs.get(target).kind();
+        if !matches!(
+            target_kind,
+            ExprKind::MemberExpr
+                | ExprKind::DeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::UnresolvedLookupExpr
+                | ExprKind::CXXReflectExpr
+        ) {
+            return;
+        }
+        self.builder().set_conv_written_type(target, ty);
+        let flags = self.ast.types.qflags(ty);
+        if flags.contains(kiln_ast::types::TypeFlags::INSTANTIATION_DEPENDENT) {
+            self.ast.exprs.mark_instantiation_dependent(target);
+            if target != r {
+                self.ast.exprs.mark_instantiation_dependent(r);
+            }
+        }
+        if flags.contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK) {
+            self.ast.exprs.mark_unexpanded_pack(target);
+            if target != r {
+                self.ast.exprs.mark_unexpanded_pack(r);
+            }
         }
     }
 

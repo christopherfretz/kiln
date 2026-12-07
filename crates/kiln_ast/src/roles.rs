@@ -1264,6 +1264,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "cast_written", E, T),
     cold("ColdExprData", "compound_literal_written", E, T),
     cold("ColdExprData", "dtor_written_type", E, T),
+    cold("ColdExprData", "conv_written_type", E, T),
     cold(
         "ColdExprData",
         "offsetof_pattern",

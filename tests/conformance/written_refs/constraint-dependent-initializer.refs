@@ -1,6 +1,6 @@
 constraint-dependent-initializer.h:2:45-2:46  type  'T' -> T@constraint-dependent-initializer.h:2:16 in=HasBar@constraint-dependent-initializer.h:2:27
 constraint-dependent-initializer.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-dependent-initializer.h:2:27 def=0+adl
-constraint-dependent-initializer.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> unsatisfied
+constraint-dependent-initializer.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> adl-ns=N@constraint-dependent-initializer.h:1:11 adl-cls=N::X@constraint-dependent-initializer.h:1:22 adl-bring=N@constraint-dependent-initializer.h:1:11<-N::X@constraint-dependent-initializer.h:1:22 routes=none unsatisfied
 constraint-dependent-initializer.h:2:56-2:57  expr  't' -> t@constraint-dependent-initializer.h:2:47 in=HasBar@constraint-dependent-initializer.h:2:27
 constraint-dependent-initializer.h:3:68-3:69  type  'T' -> T@constraint-dependent-initializer.h:3:16 in=Tr::value@constraint-dependent-initializer.h:3:53
 constraint-dependent-initializer.h:3:61-3:67  concept  'HasBar' -> HasBar@constraint-dependent-initializer.h:2:27 in=Tr::value@constraint-dependent-initializer.h:3:53
@@ -40,7 +40,7 @@ constraint-dependent-initializer.h:16:50-16:51  member  't' -> (unresolved) key=
 constraint-dependent-initializer.h:17:41-17:42  type  'U' -> U@constraint-dependent-initializer.h:17:16 in=FT@constraint-dependent-initializer.h:17:27
 constraint-dependent-initializer.h:17:48-17:50  expr  'ft' -> (dependent) in=FT@constraint-dependent-initializer.h:17:27 def=1+adl
 constraint-dependent-initializer.h:17:48-17:50  expr  'ft' def=ft@constraint-dependent-initializer.h:10:47
-constraint-dependent-initializer.h:17:48-17:50  expr  'ft' -> (unresolved) key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> unsatisfied
+constraint-dependent-initializer.h:17:48-17:50  expr  'ft' -> (unresolved) key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> adl-ns=N@constraint-dependent-initializer.h:1:11 adl-cls=N::X@constraint-dependent-initializer.h:1:22 adl-bring=N@constraint-dependent-initializer.h:1:11<-N::X@constraint-dependent-initializer.h:1:22 routes=ord(::->ft@constraint-dependent-initializer.h:10:47) unsatisfied
 constraint-dependent-initializer.h:17:51-17:52  expr  'u' -> u@constraint-dependent-initializer.h:17:43 in=FT@constraint-dependent-initializer.h:17:27
 constraint-dependent-initializer.h:21:20-21:21  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:21:1 routes=ord(::->N@constraint-dependent-initializer.h:1:11)
 constraint-dependent-initializer.h:21:23-21:24  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:21:20 in=static_assert@constraint-dependent-initializer.h:21:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)

@@ -1,12 +1,12 @@
 15:41-15:42  type  'T' -> T@15:16 in=result@15:34
 15:60-15:64  expr  'pick' -> (dependent) in=result@15:34 def=0+adl
-15:60-15:64  expr  'pick' -> (unresolved) key=partial:result@15:34<n::X, void> how=adl adl-ns=n@6:11 adl-cls=n::X@7:8 adl-bring=n@6:11<-n::X@7:8 failed
+15:60-15:64  expr  'pick' -> (unresolved) key=partial:result@15:34<n::X, void> how=adl adl-ns=n@6:11 adl-cls=n::X@7:8 adl-bring=n@6:11<-n::X@7:8 routes=none failed
 15:65-15:66  type  'T' -> T@15:16 in=result@15:34
 15:44-15:50  template  'void_t' -> void_t@13:26 in=result@15:34
 15:34-15:40  spec-target  'result' -> result@14:48 in=result@15:34
 18:37-18:38  type  'T' -> T@18:16 in=C@19:8
 18:44-18:48  expr  'pick' -> (dependent) in=C@19:8 def=0+adl
-18:44-18:48  expr  'pick' -> (unresolved) key=sat:C@19:8@19:8<n::X> unsatisfied
+18:44-18:48  expr  'pick' -> (unresolved) key=sat:C@19:8@19:8<n::X> adl-ns=n@6:11 adl-cls=n::X@7:8 adl-bring=n@6:11<-n::X@7:8 routes=none unsatisfied
 18:49-18:50  expr  't' -> t@18:39 in=C@19:8
 19:10-19:11  type  'T' -> T@18:16 in=C@19:8
 19:8-19:9  spec-target  'C' -> C@17:40 in=C@19:8
