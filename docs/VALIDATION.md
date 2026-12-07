@@ -1089,20 +1089,37 @@ from `main`:
 
 1. `release/X.Y` branches from the last tag of that line (`vX.Y.0`, or
    the previous patch tag) and stays on the remote.
-2. Each fix is a commit on that branch with its test. A fix that is
-   already on `main` is cherry-picked (`git cherry-pick -x`); a fix that
-   is new goes onto the branch first.
-3. The branch has no pull request, so both halves of the merge gate run
+2. Each fix is a commit on that branch with its test and
+   `changelog.d/<slug>.md` fragment. A fix that is already on `main` is
+   cherry-picked (`git cherry-pick -x`), carrying its `changelog.d/<slug>.md`
+   fragment onto `release/X.Y`; a fix that is new goes onto the branch
+   first.
+3. Add the `## [X.Y.Z] - YYYY-MM-DD` heading to `CHANGELOG.md` (if not yet
+   present), bump the version, and fold the branch's fragments directly
+   into the patch release section with `cargo xtask changelog --into X.Y.Z`
+   (previewing with `--preview --into X.Y.Z`). Folding populates
+   `## [X.Y.Z] - YYYY-MM-DD` and deletes the folded `changelog.d/<slug>.md`
+   files on `release/X.Y`.
+4. The branch has no pull request, so both halves of the merge gate run
    on it as steps of the release gate (`merge-gate`: `cargo xtask ci`;
    `oracle19`: `KILN_ORACLE=19 cargo xtask ci --oracle-only --step
    kiln`).
-4. The release gate ([RELEASING.md](RELEASING.md)) runs on the branch
+5. The release gate ([RELEASING.md](RELEASING.md)) runs on the branch
    head, and `cargo xtask release-gate record` writes its results into
-   `docs/status/release-X.Y.Z.md`. The tag `vX.Y.Z` is made on the
-   branch.
-5. After the tag the branch is merged forward into `main` through one
+   `docs/status/release-X.Y.Z.md`. Before tagging `vX.Y.Z` on the branch,
+   verify `cargo xtask changelog --check --expect-empty` passes so no
+   unfolded fragment remains.
+6. After the tag the branch is merged forward into `main` through one
    pull request (a merge commit; in a conflict over the version or the
    CHANGELOG's unreleased section `main`'s side is kept and the patch
-   release's CHANGELOG section is inserted). The tag is then an ancestor
-   of `main`, so the next minor release contains every released fix, and
-   no commit on `main` is rewritten.
+   release's CHANGELOG section is inserted). For fixes originally
+   cherry-picked from `main`, git's three-way merge leaves `main`'s copy
+   of `changelog.d/<slug>.md` in place (absent in both the merge base
+   and the `release/X.Y` tip); remove those already-folded fragment files
+   (`git rm changelog.d/<slug>.md`) in the merge-forward commit so they
+   are not folded a second time into the next minor release
+   (`cargo xtask changelog --check` in CI catches and fails on any
+   leftover fragment whose section already appears verbatim in
+   `CHANGELOG.md`). The tag is then an ancestor of `main`, so the next
+   minor release contains every released fix, and no commit on `main` is
+   rewritten.

@@ -8,18 +8,39 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Added (WP-4735)
+### Added (WP-4730)
 
-- Add `RequalSession::projected_owner`, `RequalSession::projected_ref_owner`,
-  `NamespaceLookupAt::projected_owner`, and `respell_admissible_projected` so
-  downstream refactoring clients can query the projected semantic namespace
-  (`NsRef::Real` / `NsRef::New`) of a declaration or written reference directly
-  from a session's checked projection and certify respellings without manually
-  constructing or guessing `NsRef::New` indices. Fails closed on split
-  redeclarations, split templates/specializations, unqualified friends or
-  block-scope `extern`s on the opposite side, multi-namespace `extern "C"`
-  entities, ambiguous candidate sets, non-namespace members, and missing
-  evidence (spec/ast.md §4.3.1).
+- Record route sets (`RouteState::Complete` empty or populated with all
+  ordinary, ADL namespace, and ADL friend candidates found, or
+  `RouteState::Incomplete` when candidate provenance is unavailable) on
+  failed (`REF_UNRESOLVED`) unqualified/ADL call, unqualified implicit-`this`
+  member call, overloaded operator, and literal-operator written-reference rows
+  across entries, specializations, all substitution key kinds (alias,
+  default-argument, partial-match, deduction, and satisfaction), and in-scope
+  token-less selections (spec/ast.md §18.16.1).
+- Extend presence invariant P (spec/ast.md §18.16.5) to recorded failure
+  rows and in-scope token-less selections in both
+  `written_refs_accounting` and `KILN_VERIFY_WRITTEN_REFS=1` /
+  `cargo xtask written-refs census --verify`. No PCH or BMI format
+  changes (`FORMAT_VERSION` 267, BMI capsule `3`, `IMAGE_VERSION` 175).
+
+### Fixed (WP-4704)
+
+- Keep `DeclNameView::Conversion` canonical while carrying
+  instantiation-dependent conversion-function-id written target types in
+  `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 175), so
+  substitution matches their written pattern nodes and SFINAE behavior
+  across member accesses, qualified-ids, reflections, aliases, and
+  requirements without breaking template redeclaration matching or
+  definition-time lookup diagnostics.
+- Register pattern nodes for dependent pseudo-destructor names, record
+  failed dependent template-template argument lookups outside requirements,
+  scope member partial argument substitution to the partial's written
+  argument range, and record unattributed SFINAE failures on the active key
+  scope and deduction attempt (and poisoned partial matches on the active
+  deduction attempt) so callers fail closed instead of reporting
+  `unaccounted=0` without evidence.
 
 ### Added (WP-4731)
 
@@ -47,6 +68,59 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`NamespaceLookupAt::c_language_linkage_conflict_free`). Zero PCH/BMI schema
   changes.
 
+### Added (WP-4741)
+
+- Document the written-reference table consumer contract in `spec/ast.md`
+  §18.8.1 (cross-referenced from §18.1), stating what error-free TUs
+  guarantee for resolved identifier tokens (main-table `WrittenRef`,
+  definition found set, per-specialization `SpecRef` / keyed `SubstRef`,
+  and `spec_misses()` backstop), explicitly deferring to §18.9.1 / §18.9.4
+  for documented instantiation-time no-row/no-miss exemptions, recording
+  fresh identifier-accounting measurements over `tests/conformance` (4,190
+  error-free files / 426,040 main-file identifiers, 327 non-name
+  attribute-argument leftovers, 0 genuine entity leftovers; 5,550 skipped
+  with errors and 8 non-UTF-8 files) and host libstdc++ `<bits/stdc++.h>`
+  (387,763 header identifiers, 0 leftovers), and enumerating every current
+  recording gap and accounting-harness limitation.
+
+### Fixed (WP-4732)
+
+- Limit cached/memoized `SubstKind::Deduction` replay row/delegation
+  containment divergence checks (`finish_deduction_key`) to replays with
+  the same `explicit_count` as the matched key, so a replay with a
+  different explicit-argument count does not falsely mark an earlier key
+  `diverged` when its explicit-argument substitution buffers distinct
+  evidence before committing its own key. Broaden memo-key lookup
+  (`find_memo_deduction_key`) to find committed keys across any
+  explicit-argument count (including `1 -> 0`, `1 -> 2`, and parameter
+  packs) while keeping strict divergence checks on same-`explicit_count`
+  replays, and preserve cached `Post` constraint-failure replay
+  delegation in `-fclang-compat=19` (spec/ast.md §18.14.12).
+
+### Added (WP-4534)
+
+- Add the in-place namespace rename layout to `kiln_ast` counterfactual
+  views (`NsCounterfactual::rename_ns`, `NsPath`, `NsMerge`,
+  `ns_rename_merges`, and `NsViewError::{InvalidRename, OverlappingRename,
+  MacroNamespaceName}`). Supports absolute target paths, implied wrapper
+  parents, recursive merging into existing namespaces, symmetric cross-kind
+  namespace-vs-non-namespace conflict rejection, inline-namespace
+  ordering checks, macro-origin namespace-name refusal, `NamespaceLookupAt`
+  layout reuse (`lookup_in_namespace`, `resolve_ns_path`, `ns_closure`,
+  `rename_merges`), and `RequalSession` respelling over renamed paths
+  (spec/ast.md §4.3.1).
+
+### Added (WP-4720)
+
+- Record non-type template parameter type substitutions as
+  `SubstKind::NttpType` (`nttp-type`) written-reference substitution keys
+  with `(template, canonical prior args, parameter)` identity, single-type
+  roots, parent/child delegations, dependent-value miss accounting, and
+  WP-4670 SFINAE failure-key / divergence rules, retiring `unkeyed.nttp-type`
+  marks where keys commit (spec/ast.md §18.14). Carried across PCH snapshots
+  (`FORMAT_VERSION` 268) and C++20 module declaration images
+  (`IMAGE_VERSION` 176).
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced
@@ -61,6 +135,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`[class.friend]`, `[namespace.memdef]/2-3`), while refusing hidden-friend-only
   definitions, qualified friends, friends in unmoved/split/out-of-line/local/
   `extern "C"` classes, and templates (`UnsupportedForm`).
+
+### Added (WP-4729)
+
+- Extend `-fclang-compat=<major>` program-name inference to target-prefixed
+  versioned clang driver names (`<triple>-clang-NN`, `<triple>-clang++-NN`,
+  `<triple>-clang-cpp-NN`, `<triple>-clang-c++-NN`, `<triple>-clang-g++-NN`,
+  with optional `.exe`), clang's `clang-c++-NN` and `clang-g++-NN` driver
+  suffixes, and the dependency scanner aliases `[<triple>-]clang-scan-deps-NN`
+  (applying compat `NN` to entries with unversioned compilers when no
+  explicit `-fclang-compat=` is present, without overriding versioned clang
+  compilers or explicit `-fclang-compat=` flags; unsupported majors silently
+  keep `22`; spec/driver.md, spec/modules.md §11.9).
 
 ### Changed (WP-4727)
 
@@ -102,6 +188,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   snapshots (`written-reference attempt evidence` policy `3`,
   `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
   (`IMAGE_VERSION` 173).
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4670)
 
@@ -112,16 +205,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   interface units containing SFINAE-failed template deductions emit
   clean declaration images and import without error, including with
   written references and substitution keys disabled.
-
-### Added (WP-4670)
-
-- Record failed alias template substitutions and failed class, variable,
-  and alias default template argument substitutions as `Failed`
-  written-reference substitution keys, with their failure points,
-  `Skip` divergence checks, and caller delegations (spec/ast.md
-  §18.14.12). Carried across PCH snapshots (`written-reference attempt
-  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
-  module declaration images (`IMAGE_VERSION` 171).
 
 ### Fixed (WP-4711, WP-4715)
 

@@ -1,5 +1,5 @@
 14:17-14:18  using-directive  'u' -> u@11:11 in=using-directive@14:1 routes=ord(::->u@11:11)
-16:10-16:17  expr  'missing' -> (unresolved) in=f@15:5 adl-ns=u@11:11 adl-cls=u::S@12:8 adl-bring=u@11:11<-u::S@12:8
+16:10-16:17  expr  'missing' -> (unresolved) in=f@15:5 adl-ns=u@11:11 adl-cls=u::S@12:8 adl-bring=u@11:11<-u::S@12:8 routes=none
 16:18-16:19  type  'S' -> u::S@12:8 in=f@15:5 udir=u@14:1 routes=ord(::,udir=u@14:1->u::S@12:8)
 18:26-18:27  type  'T' -> T@18:17 in=t@18:28
 18:40-18:43  expr  'dep' -> (dependent) in=g@18:24 def=0+adl

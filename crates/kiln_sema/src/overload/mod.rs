@@ -426,8 +426,10 @@ pub(crate) struct SingleWrittenSpec {
     pub set: kiln_ast::ExprId,
     /// The pattern entry.
     pub entry: kiln_ast::written_refs::WrittenRefId,
-    /// The pending recording outcome once viability is known.
-    pub target: kiln_ast::written_refs::PendingSpec,
+    /// The pending specialization recording outcome once viability is known.
+    pub target: Option<kiln_ast::written_refs::PendingSpec>,
+    /// The pending substitution key scope once viability is known.
+    pub subst: Option<kiln_ast::written_refs::ScopeRef>,
     /// The candidate and its found declaration.
     pub func: DeclId,
     pub found: DeclId,

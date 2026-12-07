@@ -1612,6 +1612,9 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        if let Some(t) = self.ast.exprs.conv_written_type(e) {
+            self.type_packs(t, out, depth + 1);
+        }
         let before = out.len();
         for k in self.ast.exprs.children(e, &self.ast.lists) {
             self.expr_packs(k, out, depth + 1);

@@ -507,7 +507,7 @@ impl Sema<'_, '_> {
         self.end_set(set);
         let Some((d, f)) = won else {
             self.discard_explicit_nttp_resolutions(m.targs);
-            self.fail_written_spec(x);
+            self.fail_written_member_call(x, name, m.implicit && m.nns.is_none());
             return None;
         };
         self.resolve_written_ref(x, d, Some(f), Some(m.naming));

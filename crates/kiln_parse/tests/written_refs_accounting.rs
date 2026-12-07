@@ -2177,19 +2177,29 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
 /// `host`: parse with the host's libstdc++ (`-std=c++26`).
-#[allow(
-    clippy::too_many_lines,
-    reason = "checks all six route invariants across all four row tables"
-)]
 fn verify_routes_and_bringers_in(
     path: &Path,
     src: &str,
     host: Option<&Host>,
 ) -> Option<RouteCheck> {
+    verify_routes_and_bringers_with(path, src, host, false)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks all six route invariants across all four row tables"
+)]
+fn verify_routes_and_bringers_with(
+    path: &Path,
+    src: &str,
+    host: Option<&Host>,
+    allow_errors: bool,
+) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
-        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, RefUdirPath, Route, RouteKind,
-        RouteState, SUBST_DEPENDENT,
+        AdlSet, QualLink, QualStep, REF_BUILTIN, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
+        RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, SPEC_BUILTIN,
+        SUBST_DEPENDENT, TokenLessRole,
     };
 
     let sm = SourceManager::new();
@@ -2208,7 +2218,7 @@ fn verify_routes_and_bringers_in(
     let target = host.map_or_else(|| Target::for_arch(Arch::X86_64), Host::target);
     let limits = ConstexprLimits::default();
     let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
-    if engine.error_count() > 0 {
+    if !allow_errors && engine.error_count() > 0 {
         return None;
     }
 
@@ -2373,6 +2383,9 @@ fn verify_routes_and_bringers_in(
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
+                              flags: u8,
+                              how: RefLookup,
+                              adl: Option<&AdlSet>,
                               class_lookup: bool,
                               ordinary_udir: bool,
                               state: RouteState| {
@@ -2414,7 +2427,50 @@ fn verify_routes_and_bringers_in(
             incomplete_namespace.push(format!("{at}: {label} {:?} {spelling:?}", r.role));
         }
 
-        let Some(e) = entity else { return };
+        let Some(e) = entity else {
+            // WP-4730: presence invariant P on recorded failure rows
+            // (`entity == None`, `REF_UNRESOLVED`, not dependent or builtin).
+            if flags & REF_UNRESOLVED == 0
+                || flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
+            {
+                return;
+            }
+            let failed_oper =
+                matches!(r.role, RefRole::Operator | RefRole::UdSuffix) && !allocation_syntax;
+            let failed_unqual_call = r.role == RefRole::Expr
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+                && !class_lookup
+                && (adl.is_some()
+                    || matches!(how, RefLookup::Adl | RefLookup::Both)
+                    || refs
+                        .found_at_definition(w)
+                        .is_some_and(|set| set.adl() || !set.dependent_base())
+                    || refs.is_failed_unqual_member_call(w));
+            if !failed_oper && !failed_unqual_call && !qualified {
+                return;
+            }
+            presence_checked += 1;
+            if state == RouteState::NotInScope {
+                let what = if failed_oper {
+                    "failed operator"
+                } else if qualified {
+                    "failed namespace-qualified reference"
+                } else {
+                    "failed unqualified/ADL call"
+                };
+                let at = sm
+                    .line_col(r.range.lo)
+                    .map(|x| format!("{}:{}", x.line, x.col))
+                    .unwrap_or_default();
+                let spelling = sm.span_text(r.range).unwrap_or("");
+                bad.push(format!(
+                    "{label}: P violated: {what} {spelling:?} ({:?} {:?}) at {at} has no route set",
+                    r.role, how
+                ));
+            }
+            return;
+        };
         let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
             && !allocation_syntax
             && is_nonmember_fn(entity);
@@ -2459,6 +2515,9 @@ fn verify_routes_and_bringers_in(
             &format!("entry#{id:?}"),
             id,
             r.entity,
+            r.flags,
+            r.how,
+            refs.adl_set(id),
             false,
             ordinary_udir,
             refs.route_state(id),
@@ -2469,6 +2528,9 @@ fn verify_routes_and_bringers_in(
             &format!("spec#{id:?}"),
             r.entry,
             r.entity,
+            r.flags,
+            r.how,
+            refs.spec_adl_set(r),
             r.naming_class.is_some(),
             false,
             refs.spec_route_state(r),
@@ -2481,10 +2543,34 @@ fn verify_routes_and_bringers_in(
                     &format!("subst#{kid:?}[{i}]"),
                     r.entry,
                     r.entity,
+                    r.flags,
+                    r.how,
+                    refs.subst_adl_set(r),
                     r.naming_class.is_some(),
                     false,
                     refs.subst_route_state(r),
                 );
+            }
+        }
+    }
+    for (i, r) in refs.token_less_selections().enumerate() {
+        if matches!(
+            r.role,
+            TokenLessRole::RangeBegin
+                | TokenLessRole::RangeEnd
+                | TokenLessRole::RangeNe
+                | TokenLessRole::RangeInc
+                | TokenLessRole::RangeDeref
+                | TokenLessRole::Get
+                | TokenLessRole::OperatorCoAwait
+                | TokenLessRole::DefaultedCmpMember
+        ) {
+            presence_checked += 1;
+            if refs.token_less_route_state(r) == RouteState::NotInScope {
+                bad.push(format!(
+                    "token_less[{i}]({:?}): P violated: in-scope token-less selection has no route set",
+                    r.role
+                ));
             }
         }
     }
@@ -2516,6 +2602,7 @@ fn verify_routes_and_bringers_in(
 
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
+                         failed: bool,
                          how: RefLookup,
                          adl: Option<&AdlSet>,
                          routes: &[Route],
@@ -2571,6 +2658,7 @@ fn verify_routes_and_bringers_in(
                 && !anon_member
                 && !qualified
                 && !ordinary_udir
+                && !failed
                 && !routes.is_empty()
             {
                 bad.push(format!(
@@ -2810,6 +2898,7 @@ fn verify_routes_and_bringers_in(
         check_row(
             &format!("entry#{id:?}"),
             r.entity,
+            r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
             r.how,
             refs.adl_set(id),
             refs.routes(id),
@@ -2820,6 +2909,7 @@ fn verify_routes_and_bringers_in(
         check_row(
             &format!("spec#{id:?}"),
             r.entity,
+            r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
             r.how,
             refs.spec_adl_set(r),
             refs.spec_routes(r),
@@ -2834,6 +2924,7 @@ fn verify_routes_and_bringers_in(
             check_row(
                 &format!("subst#{kid:?}[{i}]"),
                 r.entity,
+                r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
                 r.how,
                 refs.subst_adl_set(r),
                 refs.subst_routes(r),
@@ -2845,6 +2936,7 @@ fn verify_routes_and_bringers_in(
         check_row(
             &format!("token_less[{i}]({:?})", r.role),
             r.entity,
+            false,
             r.how,
             refs.token_less_adl_set(r),
             refs.token_less_routes(r),
@@ -3266,4 +3358,53 @@ void run() {
         .expect("source must compile without errors");
     assert!(c.found_decl >= 20, "too few FoundDecl/Route pairs checked ({})", c.found_decl);
     assert!(c.bad.is_empty(), "WP-4083 invariant violations:\n{}", c.bad.join("\n"));
+}
+
+/// WP-4730: invariant P covers failed unqualified implicit-`this` member
+/// calls on both non-template entry rows and class-template specialization
+/// rows, without false-positiving on non-call unresolved `Expr` rows or
+/// explicit/qualified member calls.
+#[test]
+fn invariant_p_covers_failed_implicit_this_member_calls() {
+    let src = "\
+struct B { int g(char); int g(short); };
+struct M : B {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(p);
+    (f)(p);
+    this->f(p);
+    B::g(p);
+    f;
+    unknown_var;
+  }
+};
+template<class T> struct MT {
+  int f(char);
+  int f(short);
+  void t(T* p) { f(p); }
+};
+template struct MT<int>;
+struct E {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(undeclared_x);
+    f(p, undeclared_x);
+    f(undeclared_x + 1);
+    f((undeclared_x));
+  }
+};
+";
+    let c = verify_routes_and_bringers_with(
+        Path::new("wp4730_implicit_member_fail.cpp"),
+        src,
+        None,
+        true,
+    )
+    .expect("verification result");
+    assert!(c.bad.is_empty(), "invariant P violations:\n{}", c.bad.join("\n"));
+    // Entry rows for `f(p)` and `(f)(p)` in `M::t` plus spec row for `f(p)` in `MT<int>::t`.
+    assert!(c.presence >= 3, "expected >= 3 presence checks, got {}", c.presence);
 }

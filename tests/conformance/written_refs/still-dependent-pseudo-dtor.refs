@@ -1,0 +1,55 @@
+11:13-11:14  type  'X' -> X@10:8 in=X::Q@11:9 how=injected
+17:52-17:53  expr  'p' -> p@17:47 in=(lambda)::operator()@17:38
+17:56-17:57  type  'Q' -> (dependent) tilde=17:55 in=(lambda)::operator()@17:38
+17:56-17:57  type  'Q' -> X::Q@11:9 spec=(lambda)::operator()<X>@17:38
+17:56-17:57  type  'Q' -> (dependent) key=alias:A@17:25<X>
+17:64-17:65  type  'T' -> T@17:16 in=A@17:25
+17:62-17:63  operator  '(' -> (dependent) close=17:68 in=A@17:25 search=operator():per-instantiation(member,conversions)
+17:62-17:63  operator  '(' -> (lambda)::operator()<X>@17:38 found=(lambda)::operator()@17:38 spec=A@17:25 how=member routes=none search=operator():member+conversions
+17:62-17:63  operator  '(' -> (lambda)::operator()<X>@17:38 found=(lambda)::operator()@17:38 key=alias:A@17:25<X> how=member routes=none
+18:54-18:55  type  'T' -> T@18:16 in=CA@18:27
+18:52-18:53  template  'A' -> A@17:25 in=CA@18:27
+19:18-19:19  type  'X' -> X@10:8 in=static_assert@19:1
+19:15-19:17  concept  'CA' -> CA@18:27 in=static_assert@19:1
+22:52-22:53  expr  'p' -> p@22:47 in=(lambda)::operator()@22:38
+22:56-22:57  type  'Q' -> (dependent) tilde=22:55 in=(lambda)::operator()@22:38
+22:56-22:57  type  'Q' -> X::Q@11:9 spec=(lambda)::operator()<X>@22:38
+22:56-22:57  type  'Q' -> (dependent) key=default:Wrap@22:79<X>#1
+22:64-22:65  type  'T' -> T@22:16 in=Wrap@22:79
+22:62-22:63  operator  '(' -> (dependent) close=22:68 in=Wrap@22:79 search=operator():per-instantiation(member,conversions)
+22:62-22:63  operator  '(' -> (lambda)::operator()<X>@22:38 found=(lambda)::operator()@22:38 spec=Wrap@22:79 how=member routes=none search=operator():member+conversions
+22:62-22:63  operator  '(' -> (lambda)::operator()<X>@22:38 found=(lambda)::operator()@22:38 key=default:Wrap@22:79<X>#1 how=member routes=none
+23:57-23:58  type  'T' -> T@23:16 in=CW@23:27
+23:52-23:56  template  'Wrap' -> Wrap@22:79 in=CW@23:27
+24:18-24:19  type  'X' -> X@10:8 in=static_assert@24:1
+24:15-24:17  concept  'CW' -> CW@23:27 in=static_assert@24:1
+28:35-28:36  type  'U' -> U@28:18 in=p@28:38
+29:17-29:18  type  'T' -> T@27:16 in=p@29:20
+28:43-28:44  expr  'p' -> p@28:38 in=Box::f@28:33
+28:47-28:48  type  'Q' -> (dependent) tilde=28:46 in=Box::f@28:33
+28:47-28:48  type  'Q' -> X::Q@11:9 spec=Box<X>::f<X>@28:33
+30:19-30:20  expr  'q' -> q@30:14 in=Box::g(type-parameter-0-0 *)::(lambda)::operator()@30:5
+30:23-30:24  type  'Q' -> (dependent) tilde=30:22 in=Box::g(type-parameter-0-0 *)::(lambda)::operator()@30:5
+30:23-30:24  type  'Q' -> X::Q@11:9 spec=Box<X>::g(X *)::(lambda)::operator()<X>@30:5
+30:30-30:31  expr  'p' -> p@29:20 in=Box::g@29:15
+30:29-30:30  operator  '(' -> (dependent) close=30:31 in=Box::g@29:15 search=operator():per-instantiation(member,conversions)
+30:29-30:30  operator  '(' -> Box<X>::g(X *)::(lambda)::operator()<X>@30:5 found=Box<X>::g(X *)::(lambda)::operator()@30:5 spec=Box<X>::g@29:15 how=member routes=none search=operator():member+conversions
+34:10-34:11  type  'X' -> X@10:8 in=p@34:13
+35:7-35:8  type  'X' -> X@10:8 in=use@34:6
+35:3-35:6  nns  'Box' -> Box@27:26 in=use@34:6
+35:11-35:12  expr  'f' -> Box<X>::f<X>@28:33 found=Box<X>::f@28:33 q=35:3 in=use@34:6
+35:13-35:14  expr  'p' -> p@34:13 in=use@34:6
+36:7-36:8  type  'X' -> X@10:8 in=use@34:6
+36:3-36:6  nns  'Box' -> Box@27:26 in=use@34:6
+36:11-36:12  expr  'g' -> Box<X>::g@29:15 q=36:3 in=use@34:6
+36:13-36:14  expr  'p' -> p@34:13 in=use@34:6
+keys  key=alias:A@17:25<X> rows=2 unaccounted=0
+keys  key=alias:A@17:25<X> root[0]=decltype(...((X *)0))
+keys  key=default:Wrap@22:79<X>#1 rows=2 unaccounted=0
+keys  key=default:Wrap@22:79<X>#1 root[0]=decltype(...((X *)0))
+keys  key=sat:CA@18:27<X> rows=0 unaccounted=0
+keys  key=sat:CA@18:27<X> root[0]=requires { }
+keys  key=sat:CW@23:27<X> rows=0 unaccounted=0
+keys  key=sat:CW@23:27<X> root[0]=requires { }
+token-less  17:67  builtin-conversion -> (builtin) in=A@17:25 spec=A@17:25 how=builtin
+token-less  22:67  builtin-conversion -> (builtin) in=Wrap@22:79 spec=Wrap@22:79 how=builtin

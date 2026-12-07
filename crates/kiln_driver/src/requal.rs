@@ -312,7 +312,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     self.cf,
                     self.placements,
                 )?;
-                self.check_cut_sources()?;
+                self.check_edit_sources()?;
                 Ok(lookup)
             })
             .as_ref()
@@ -339,7 +339,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NoEvidence)
     }
 
-    fn check_cut_sources(&self) -> Result<(), NsViewError> {
+    fn check_edit_sources(&self) -> Result<(), NsViewError> {
+        let check = |d, loc| {
+            let unknown = || NsViewError::Unanswerable(d);
+            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
+            let index = self.source_index().map_err(|_| unknown())?;
+            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
+            if sources.precompiled || sources.instances.len() != 1 {
+                return Err(unknown());
+            }
+            Ok(())
+        };
         let removals = self.cf.remove.iter().map(|&(_, d)| d);
         let rehomes = self.cf.rehome_ns.iter().flat_map(|&(d, _)| self.ast.redecls_of(d));
         for d in removals.chain(rehomes) {
@@ -347,14 +357,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
-            let unknown = || NsViewError::Unanswerable(d);
-            let extent = self.ast.decl_extent(d).ok_or_else(unknown)?;
-            let loc = self.sm.expansion_loc(extent.full.lo);
-            let (file, _) = self.sm.offset_of(loc).ok_or_else(unknown)?;
-            let index = self.source_index().map_err(|_| unknown())?;
-            let sources = index.sources.files.get(&file).ok_or_else(unknown)?;
-            if sources.precompiled || sources.instances.len() != 1 {
-                return Err(unknown());
+            let extent = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?;
+            check(d, self.sm.expansion_loc(extent.full.lo))?;
+        }
+        for &(root, _) in self.cf.rename_ns {
+            for d in self.ast.redecls_of(root) {
+                if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                    continue;
+                }
+                let at = self.ast.decl_extent(d).ok_or(NsViewError::Unanswerable(d))?.name.lo;
+                check(d, at)?;
             }
         }
         Ok(())

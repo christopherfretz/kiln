@@ -44,8 +44,8 @@
 16:59-16:60  expr  'a' -> a@16:49 in=Compares@16:27
 16:56-16:58  operator  '==' -> (dependent) in=Compares@16:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 16:56-16:58  operator  '==' -> operator==@9:15 spec=Compares@16:27 how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15) search=operator==:member+member-rev+unqualified+adl(operator==@9:15) ne-search=:::()
-16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Lacks>> unsatisfied
-16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Missing>> unsatisfied
+16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Lacks>> adl-ns=:: adl-cls=S@6:26,Lacks@12:8 adl-bring=::<-S@6:26,Lacks@12:8 routes=adl-friend(S@6:26->operator==@9:15) unsatisfied
+16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Missing>> adl-ns=:: adl-cls=S@6:26,Missing@13:8 adl-bring=::<-S@6:26,Missing@13:8 routes=adl-friend(S@6:26->operator==@9:15) unsatisfied
 16:56-16:58  operator  '==' -> operator==@9:15 key=sat:Compares@16:27<S<Has>> how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15)
 17:27-17:30  type  'Has' -> Has@11:8 in=static_assert@17:1
 17:25-17:26  template  'S' -> S@6:26 in=static_assert@17:1

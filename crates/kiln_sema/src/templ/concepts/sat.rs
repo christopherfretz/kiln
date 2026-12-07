@@ -1143,20 +1143,29 @@ impl Sema<'_, '_> {
                     // frame, outside the caller's lookup scope. Keep the
                     // caller incomplete until that substitution has a key.
                     self.note_key_scope_miss();
-                } else if self.kind_of(p) == DeclKind::NonTypeTemplateParm {
-                    // If a later slot fails, this replay supplies the result
-                    // without an ordinary check of the full concept-id.
-                    unkeyed_nttp_type |= self
+                }
+                let prior = args.clone();
+                let dep_nttp = self.kind_of(p) == DeclKind::NonTypeTemplateParm
+                    && self
                         .ast
                         .decls
                         .get(p)
                         .ty()
                         .is_some_and(|ty| self.is_instantiation_dependent_type(ty));
-                }
-                let prior = args.clone();
-                self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
+                let caller = dep_nttp.then(|| self.written_key_scope()).flatten();
+                let out = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
                     s.default_template_arg(c, depth, p, def, at, &prior).ok()
-                })
+                });
+                if mask == 0 && dep_nttp {
+                    self.link_partial_concept_nttp_type(
+                        caller,
+                        c,
+                        p,
+                        &prior,
+                        &mut unkeyed_nttp_type,
+                    );
+                }
+                out
             } else {
                 if group.iter().any(|&a| poisoned(self, a)) {
                     mask |= 1 << i;
@@ -1298,9 +1307,8 @@ impl Sema<'_, '_> {
         {
             return Some((None, Ok(())));
         }
-        // The conversion frame has no key for the parameter's type.
-        // Charge the caller if this replay completes a partial mapping.
-        *unkeyed_type |= self.is_instantiation_dependent_type(ty);
+        let dep_nttp = self.is_instantiation_dependent_type(ty);
+        let caller = dep_nttp.then(|| self.written_key_scope()).flatten();
         let (a, st) = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
             if let ArgView::Pack(l) = a.view() {
                 let xs = s.ast.types.args(l).to_vec();
@@ -1317,8 +1325,41 @@ impl Sema<'_, '_> {
                 res
             }
         })?;
+        if dep_nttp {
+            self.link_partial_concept_nttp_type(caller, c, p, prior, unkeyed_type);
+        }
         let st = if a.is_none() { Ok(()) } else { st };
         Some((a, st))
+    }
+
+    fn link_partial_concept_nttp_type(
+        &mut self,
+        caller: Option<crate::written_keys::KeyScopeId>,
+        c: DeclId,
+        p: DeclId,
+        prior: &[TemplateArg],
+        unkeyed_type: &mut bool,
+    ) {
+        use kiln_ast::written_refs::{SubstDelegation, WrittenRefs};
+
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let source = WrittenRefs::subst_written_decl(&self.ast, p);
+        let prior_list = self.ast.types.arg_list(prior);
+        let d = SubstDelegation {
+            kind: SubstKind::NttpType,
+            template: self.ast.first(c),
+            args: self.ast.types.canonical_args(prior_list),
+            extra: source.raw(),
+        };
+        if self.ast.written_refs.is_delegation_linked(&self.ast, d) {
+            if let Some(scope) = caller {
+                self.key_scope_delegate_to(scope, d.kind, d.template, d.args, d.extra);
+            }
+        } else {
+            *unkeyed_type = true;
+        }
     }
 
     /// The written arguments `group` of one parameter of a concept-id in

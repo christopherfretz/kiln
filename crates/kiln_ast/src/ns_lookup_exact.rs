@@ -14,7 +14,9 @@ use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits};
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
-use crate::lookup::{LookupEdgeProvider, LookupFlags, LookupKind, NsLookupResult};
+use crate::lookup::{
+    LookupEdgeProvider, LookupFlags, LookupKind, NsLookupResult, scope_for_hiding,
+};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
@@ -319,6 +321,45 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             cuts: OnceCell::new(),
             last_site: Cell::new(None),
         })
+    }
+
+    /// Looks up `name` in `ns` with every opening visible.
+    ///
+    /// # Errors
+    /// The namespace is invalid or the lookup is unanswerable in the view.
+    pub fn lookup_in_namespace(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+    ) -> Result<super::NsLookup, NsViewError> {
+        super::lookup_complete(&self.view, ns, name)
+    }
+
+    /// Resolves the components of `path` from `from` at the end of the unit.
+    ///
+    /// # Errors
+    /// The starting namespace is invalid or the path is unanswerable in the view.
+    pub fn resolve_ns_path(
+        &self,
+        from: NsRef,
+        path: &[Symbol],
+    ) -> Result<Option<NsRef>, NsViewError> {
+        super::resolve_complete(&self.view, from, path)
+    }
+
+    /// Returns the end-of-unit using-directive closure of `ns` and its paths.
+    ///
+    /// # Errors
+    /// The namespace is invalid or the closure is unanswerable in the view.
+    pub fn ns_closure(&self, ns: NsRef) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+        super::closure_complete(&self.view, ns)
+    }
+
+    /// Returns the merged namespace scopes produced by the in-place renames
+    /// in this view.
+    #[must_use]
+    pub fn rename_merges(&self) -> Vec<super::NsMerge> {
+        self.view.rename_merges()
     }
 
     /// Projects an in-place split with a fresh root and directive insertions.
@@ -723,9 +764,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
             let symbol = match (ns, &self.split) {
-                (NsRef::Real(d), _) => ast.decls.get(d).name().as_ident(),
                 (NsRef::New(i), Some(split)) => split.name(i),
-                (NsRef::New(i), None) => Some(self.view.cf.new_ns[i as usize].name),
+                _ => self.view.namespace_name(ns).as_ident(),
             };
             let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
                 return Ok(None);
@@ -1590,7 +1630,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 .ok_or(NsViewError::Unanswerable(anchor));
         }
         Ok((
-            NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing)),
+            view.norm(NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing))),
             ExactSite { at, written: at, moved: None, member_owner: None, before_boundary: false },
         ))
     }
@@ -1607,6 +1647,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if let NsRef::Real(d) = ns
             && self.split.is_none()
             && !view.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
+            && view.rename_layout.is_none()
         {
             return ExactMatch {
                 found: view.ast.lookup_ns_qualified_with_edges(&edges, d, name, kind),
@@ -1872,16 +1913,27 @@ impl ExactEdges<'_, '_, '_> {
     }
 
     fn classify(&self, mut candidates: ExactCandidates) -> ExactMatch {
-        let ast = self.lookup.view.ast;
+        let view = &self.lookup.view;
+        let ast = view.ast;
         candidates.new.sort_unstable();
         candidates.new.dedup();
-        let filtered = ast.filter_lookup(
+        let scope = |d| {
+            scope_for_hiding(ast, d).map(|d| {
+                let ns = NsRef::Real(d);
+                if view.rename_layout.is_some() { view.norm(ns) } else { ns }
+            })
+        };
+        let filtered = ast.filter_lookup_with_scope(
             candidates.raw,
             self.kind,
             &mut |d| ast.accept_lookup(d, self.kind, ast.lang_c),
             &mut |d| ast.module_visible_redecl(d, &self.lookup.module_visibility),
+            scope,
         );
-        ExactMatch { found: ast.classify_ns_lookup(&filtered, self.kind), new: candidates.new }
+        ExactMatch {
+            found: ast.classify_ns_lookup_with_scope(&filtered, self.kind, scope),
+            new: candidates.new,
+        }
     }
 
     fn check_prior_shadows(&self, ns: NsRef, name: DeclName, entries: &[DeclId]) {
@@ -1892,8 +1944,10 @@ impl ExactEdges<'_, '_, '_> {
         // entity. A name absent after timing that final table is therefore
         // insufficient evidence when an older shadow is still visible.
         let shadows = &self.lookup.source_index().shadows;
-        for holder in std::iter::once(ns).chain(view.inline_set(ns)) {
-            let NsRef::Real(d) = holder else { continue };
+        for d in std::iter::once(ns)
+            .chain(view.inline_set(ns))
+            .flat_map(|holder| view.physical_namespaces(holder))
+        {
             let Some(shadows) = shadows.get(&(d, name)) else { continue };
             for &shadow in shadows {
                 let entity = ast.strip_shadow(shadow);
@@ -2065,6 +2119,12 @@ impl View<'_, '_> {
     fn raw_before(&self, d: DeclId, limit: LookupLimit, vis: &ModuleVisibility) -> Option<DeclId> {
         let ast = self.ast;
         let accepted = |raw| ast.module_visible_redecl(raw, vis) == Some(raw);
+        if self.rename_layout.is_some() && ast.decls.get(d).kind() == DeclKind::Namespace {
+            // The merged set already proved that at least one opening
+            // preceded the site. Its identity can be an original namespace
+            // whose own first opening was later in the unit.
+            return accepted(d).then_some(d);
+        }
         if self.exact.as_ref().is_some_and(|exact| exact.added.contains_key(&d)) {
             return accepted(d).then_some(d);
         }
