@@ -23,13 +23,13 @@ use crate::templ::args::ArgLookup;
 
 impl Substituter<'_, '_, '_> {
     /// Whether `e` must be rebuilt (§5.4). An expression with no type,
-    /// value or instantiation dependence (references to decls of a
-    /// dependent context are instantiation-dependent) and no unexpanded
-    /// pack is shared with the pattern by id; this is the substituter's
-    /// base case, so leaves need no rebuild arm (§3.3, §14 Q3).
+    /// value or instantiation dependence, no unexpanded pack, and no
+    /// reference to a template-local declaration ([`ExprDeps::LOCAL`]) is
+    /// shared with the pattern by id; this is the substituter's base case,
+    /// so leaves need no rebuild arm (§3.3, §14 Q3).
     pub(crate) fn needs_rebuild(&self, e: ExprId) -> bool {
         let deps = self.sema.ast.exprs.get(e).deps();
-        deps.intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
+        deps.intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK | ExprDeps::LOCAL)
     }
 
     /// Substitutes into the unevaluated operand `e` of `sizeof`,
@@ -3486,7 +3486,10 @@ impl Substituter<'_, '_, '_> {
         // `note_written_spec_expr` and `note_written_spec_oper` once.
         let is_ule = self.sema.ast.exprs.get(c).kind() == ExprKind::UnresolvedLookupExpr;
         let written = if is_ule { self.sema.written_spec_errors() } else { None };
-        let r = if is_ule && self.leading_occurrences.is_some() && self.writes_template_args(c) {
+        let r = if is_ule
+            && (self.written_locs || self.leading_occurrences.is_some())
+            && self.writes_template_args(c)
+        {
             // The unresolved name bypasses expr()'s template-argument scope.
             let at = self.sema.ast.exprs.get(c).loc();
             let from = self.sema.ast.templates.expr_begin.get(c).copied().unwrap_or(at);

@@ -41,6 +41,7 @@ pub use in_place::{
     InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
+use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
@@ -66,6 +67,8 @@ pub struct RequalSession<'a, 'c> {
     qualified_frames: OnceCell<Positions<Frame>>,
     written_template_scopes: OnceCell<Positions<Symbol>>,
     mangled_signature_positions: OnceCell<SignaturePositions>,
+    written_ref_coverage: OnceCell<WrittenRefCoverage>,
+    sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -101,6 +104,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             qualified_frames: OnceCell::new(),
             written_template_scopes: OnceCell::new(),
             mangled_signature_positions: OnceCell::new(),
+            written_ref_coverage: OnceCell::new(),
+            sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -400,6 +405,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         }
         id
     }
+
+    fn rows_covering(&self, decl: DeclId, full: Span) -> Option<Vec<(Loc, WrittenRefId)>> {
+        let loc_src = LocSource::Sm(self.sm);
+        let index =
+            self.written_ref_coverage.get_or_init(|| WrittenRefCoverage::build(self.ast, loc_src));
+        index.rows_covering(self.ast, loc_src, decl, full)
+    }
 }
 
 /// One using-directive inserted by an in-place namespace split plan.
@@ -458,6 +470,9 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
+    /// A name or construct in the declarator's own signature cannot be proved
+    /// to keep its binding under the counterfactual.
+    SignatureUnstable,
     /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
@@ -572,10 +587,13 @@ fn check_spelling(
         && (declarator || is_friend_function_template(session.ast, terminal))
     {
         // A qualifier's own lookup does not certify a changed declarator.
-        // Keep checking GCC portability for friend and identity queries.
+        // Keep checking GCC portability and signature stability for friend and identity queries.
         let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
         if declarator && (replaced != 0 || rooted || !path.is_empty())
-            || matches!(complete, Err(RequalReason::GccPortability))
+            || matches!(
+                complete,
+                Err(RequalReason::GccPortability | RequalReason::SignatureUnstable)
+            )
         {
             complete?;
         }
@@ -839,6 +857,7 @@ fn check_namespace_spelling_impl(
             )?;
         }
     }
+    namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
 }
 
