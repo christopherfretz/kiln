@@ -342,3 +342,177 @@ void lab() { goto done; done:; }
     })
     .expect("the exemptions compile");
 }
+
+/// WP-4756 (`[basic.scope.pdecl]`, `[class.mem]`): class-body exemption holds
+/// even when both braces of a class body come from one macro expansion (or two
+/// expansions of separate macros), for nested classes, local classes, lambdas
+/// inside class bodies, and elaborated tags / enum-bases / trailing requires
+/// spelled by macros, while keeping macro-spelled namespace bodies, free
+/// lambdas, and out-of-line member definitions in the ordered class.
+#[test]
+fn macro_spelled_class_bodies_and_exempt_regions() {
+    // 1. Repro (`whole.cpp`): both class braces from one macro expansion.
+    let whole = "\
+namespace legacy::detail {}
+#define M(decl) \\
+  namespace legacy::detail::inner { decl } \\
+  struct C { void run() { using namespace legacy::detail; } };
+M(int f();)
+";
+    with_tu_names("whole.cpp", whole, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        assert!(order.contains(find(DeclKind::Function, "f")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "C")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run")));
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 1);
+        assert!(!order.contains(udirs[0]));
+    })
+    .expect("whole.cpp compiles");
+
+    // 2. Control (`real-close.cpp`): closing brace written outside the macro.
+    let real_close = "\
+namespace legacy::detail {}
+#define M(decl) \\
+  namespace legacy::detail::inner { decl } \\
+  struct C { void run() { using namespace legacy::detail; }
+M(int f();)
+};
+";
+    with_tu_names("real-close.cpp", real_close, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        assert!(order.contains(find(DeclKind::Function, "f")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "C")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run")));
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 1);
+        assert!(!order.contains(udirs[0]));
+    })
+    .expect("real-close.cpp compiles");
+}
+
+#[test]
+fn macro_spelled_exempt_regions_matrix() {
+    // Nested class, class in hand-written namespace, split macro braces,
+    // macro namespace body, local class, lambdas, out-of-line member def,
+    // and macro-spelled elaborated tags / enum-base / trailing requires.
+    let matrix = r"
+namespace legacy::detail {}
+#define MACRO_CLASS struct HandNsC { void run_ns() { using namespace legacy::detail; } };
+namespace hand {
+  MACRO_CLASS
+}
+#define NESTED struct Outer { struct Inner { void m_in() { int loc_in = 0; (void)loc_in; } }; };
+NESTED
+#define OPEN {
+#define CLOSE }
+struct SplitBraces OPEN void run_split() { using namespace legacy::detail; } CLOSE;
+#define NS_BODY(x) namespace ns_macro { x }
+NS_BODY(int ns_a; int ns_b;)
+void host_fn() {
+  #define LOCAL_C struct Local { void loc_m() { int loc_v = 0; (void)loc_v; } };
+  LOCAL_C
+  auto free_lam = [] { int k_free = 0; return k_free; };
+  (void)free_lam;
+}
+#define CLAM struct CLam { int x = [] { int k_cls = 0; return k_cls; }(); };
+CLAM
+struct Out { void out_run(); };
+void Out::out_run() { int out_local = 0; (void)out_local; }
+#define ELAB struct Elab { void ef(int = sizeof(struct MQ1 *)); void eg(struct MQ2 *); };
+ELAB
+#define MAC_ENUM enum ME : decltype(sizeof(struct MEQ *)) { me_val };
+MAC_ENUM
+#define MAC_REQ template <class T> void mtf(T mt) requires requires(T mu) { mtf(mu); } {}
+MAC_REQ
+";
+    with_tu_names("matrix.cpp", matrix, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        assert!(order.contains(find(DeclKind::Namespace, "hand")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "HandNsC")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run_ns")));
+
+        assert!(order.contains(find(DeclKind::CXXRecord, "Outer")));
+        assert!(!order.contains(find(DeclKind::CXXRecord, "Inner")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "m_in")));
+        assert!(!order.contains(find(DeclKind::Var, "loc_in")));
+
+        assert!(order.contains(find(DeclKind::CXXRecord, "SplitBraces")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run_split")));
+
+        assert!(order.contains(find(DeclKind::Namespace, "ns_macro")));
+        assert!(order.contains(find(DeclKind::Var, "ns_a")));
+        assert!(order.contains(find(DeclKind::Var, "ns_b")));
+
+        assert!(order.contains(find(DeclKind::Function, "host_fn")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "Local")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "loc_m")));
+        assert!(!order.contains(find(DeclKind::Var, "loc_v")));
+        assert!(order.contains(find(DeclKind::Var, "k_free")));
+
+        assert!(order.contains(find(DeclKind::CXXRecord, "CLam")));
+        assert!(!order.contains(find(DeclKind::Var, "k_cls")));
+
+        assert!(order.contains(find(DeclKind::CXXRecord, "Out")));
+        assert!(order.contains(find(DeclKind::Var, "out_local")));
+
+        assert!(order.contains(find(DeclKind::CXXRecord, "Elab")));
+        assert!(!order.contains(find(DeclKind::CXXRecord, "MQ1")));
+        assert!(!order.contains(find(DeclKind::CXXRecord, "MQ2")));
+
+        assert!(order.contains(find(DeclKind::Enum, "ME")));
+        assert!(order.contains(find(DeclKind::EnumConstant, "me_val")));
+        assert!(!order.contains(find(DeclKind::CXXRecord, "MEQ")));
+
+        assert!(order.contains(find(DeclKind::FunctionTemplate, "mtf")));
+        assert!(order.contains(find(DeclKind::ParmVar, "mt")));
+        assert!(!order.contains(find(DeclKind::ParmVar, "mu")));
+
+        for udir in of_kind(tu, DeclKind::UsingDirective) {
+            assert!(!order.contains(udir), "class-body using-directive must be exempt");
+        }
+    })
+    .expect("matrix.cpp compiles");
+}
+
+/// WP-4756 (`[basic.scope.pdecl]`): declarations written outside class bodies
+/// whose `lexical_ctx` still chains to a class (base-clause lambdas, out-of-line
+/// static data member initializer lambdas, out-of-line member declarator
+/// parameters, and explicit-instantiation declarator parameters) must remain in
+/// the ordered class (`contains == true`), while a class body passed via a macro
+/// argument into macro-spelled braces stays exempt.
+#[test]
+fn out_of_line_and_base_clause_decls_stay_ordered() {
+    let src = "\
+namespace legacy::detail {}
+struct W { static int s; };
+int W::s = [] { int k_init = 0; return k_init; }();
+struct B0 {};
+struct D : decltype([] { int k_base = 0; (void)k_base; return B0{}; }()) {};
+template <class T> struct S { void g(T); };
+template <class T> void S<T>::g(T) {}
+template void S<int>::g(int p_inst);
+struct C { static int (*sfp)(int); static int id(int); };
+int C::id(int) { return 0; }
+int (*C::sfp)(int p_sfp) = &C::id;
+#define DEF_BODY(body) struct ArgBody { body };
+DEF_BODY(void run_arg() { using namespace legacy::detail; })
+";
+    with_tu_names("out_of_line_and_base.cpp", src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        assert!(order.contains(find(DeclKind::Var, "k_init")));
+        assert!(order.contains(find(DeclKind::Var, "k_base")));
+        assert!(order.contains(find(DeclKind::ParmVar, "p_inst")));
+        assert!(order.contains(find(DeclKind::ParmVar, "p_sfp")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "ArgBody")));
+        assert!(!order.contains(find(DeclKind::CXXMethod, "run_arg")));
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 1);
+        assert!(!order.contains(udirs[0]));
+    })
+    .expect("out_of_line_and_base.cpp compiles");
+}

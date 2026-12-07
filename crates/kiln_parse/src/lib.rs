@@ -192,6 +192,10 @@ pub struct ParseOptions {
     /// §2.6): every token the preprocessor delivers. Off by default; no
     /// command-line flag (`FrontEndOptions::token_table` sets it).
     pub token_table: bool,
+    /// In-place namespace token rewrites applied at the token-source push
+    /// funnel ([`kiln_ast::ns_lookup::rename_rewrites`], spec/parse.md §2.7).
+    /// Off (`None`) by default with zero overhead when unset.
+    pub ns_token_rewrites: Option<Arc<kiln_ast::ns_lookup::NsTokenRewrites>>,
     /// `-fkiln-cfg-stats` ([`kiln_sema::Sema::cfg_stats`]).
     pub cfg_stats: bool,
     /// `-fkiln-cfg-max-elems=` ([`kiln_sema::Sema::cfg_max_elems`]).
@@ -300,6 +304,7 @@ impl Default for ParseOptions {
             decl_extents: false,
             clause_extents: false,
             token_table: false,
+            ns_token_rewrites: None,
             cfg_stats: false,
             cfg_max_elems: kiln_sema::cfg::DEFAULT_MAX_ELEMS,
             permissive: false,
@@ -430,6 +435,10 @@ pub struct ParsedTu {
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
     pub ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
+    /// Verifier-only shadow-comparison mismatches on `Skip` repeats of
+    /// committed failed identities (empty unless `verify_written_refs` and
+    /// `written_ref_keys` are both on; WP-4670 PR 5).
+    pub shadow_failed_repeat_mismatches: Vec<kiln_sema::ShadowFailedRepeat>,
 }
 
 impl ParsedTu {
@@ -729,6 +738,9 @@ fn parse_to_end<'a, 'sm>(
     let mut src = TokenSource::new(pp, diags);
     src.keep_all(opts.keep_tokens);
     src.record_tokens(opts.token_table);
+    if let Some(rewrites) = &opts.ns_token_rewrites {
+        src.set_ns_token_rewrites(rewrites);
+    }
     let mut p = Parser::new(s, src, lit_opts);
     if opts.header_unit {
         p.main_header_unit();
@@ -775,6 +787,7 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
+    let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;
@@ -828,6 +841,7 @@ fn finish_tu<'a, 'sm>(
         pos_reads,
         answers,
         ordered_pragmas,
+        shadow_failed_repeat_mismatches,
     };
     (tu, src.into_preprocessor())
 }
@@ -881,6 +895,8 @@ pub fn parse_prefix<'a, 'sm>(
         Some("a module image is being recorded")
     } else if opts.record_carried {
         Some("carried constants are being recorded")
+    } else if opts.ns_token_rewrites.is_some() {
+        Some("namespace token rewrites are active")
     } else {
         None
     };
@@ -934,6 +950,9 @@ pub fn continue_preprocessed<'a, 'sm>(
     let mut src = TokenSource::new(pp, diags);
     src.keep_all(opts.keep_tokens);
     src.record_tokens(opts.token_table);
+    if let Some(rewrites) = &opts.ns_token_rewrites {
+        src.set_ns_token_rewrites(rewrites);
+    }
     let mut p = Parser::new(sema, src, lit_opts);
     // A restored snapshot's unit is its consumer's, not the producer's.
     p.s.tu_prefix = opts.prefix;

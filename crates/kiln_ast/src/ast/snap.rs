@@ -200,6 +200,7 @@ impl Snap for Ast {
             dependent_libraries,
             instance_id: _,
             eval_rejected_gen: _,
+            restored_decls: _,
             symbols,
             inst,
         } = self;
@@ -239,7 +240,7 @@ impl Snap for Ast {
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
         let symbols = timed(r, "Ast.symbols")?;
         let types = timed(r, "Ast.types")?;
-        let decls = timed(r, "Ast.decls")?;
+        let decls: DeclArena = timed(r, "Ast.decls")?;
         let exprs = timed(r, "Ast.exprs")?;
         let stmts = timed(r, "Ast.stmts")?;
         let attrs = timed(r, "Ast.attrs")?;
@@ -268,6 +269,7 @@ impl Snap for Ast {
         let eval_rejected = timed(r, "Ast.eval_rejected")?;
         let dependent_libraries = timed(r, "Ast.dependent_libraries")?;
         let inst = timed(r, "Ast.inst")?;
+        let restored_decls = u32::try_from(decls.len()).unwrap_or(u32::MAX);
         let ast = Ast {
             types,
             decls,
@@ -307,6 +309,7 @@ impl Snap for Ast {
             dependent_libraries,
             instance_id: super::next_ast_id(),
             eval_rejected_gen: 0,
+            restored_decls,
             symbols,
             inst,
         };

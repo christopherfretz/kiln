@@ -225,6 +225,7 @@ pub(super) fn try_unchanged_c_language_linkage(
     if !conflict_free {
         return Err(R::QualifierUnstable);
     }
+    lookup.check_added_conflicts().map_err(lookup_refusal)?;
     Ok(Some((UnchangedDeclarator::CLanguageLinkage(info.record), info.extent.name)))
 }
 

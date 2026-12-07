@@ -53,7 +53,7 @@ defaults:
   run: { shell: bash }
 # One architecture (x86_64), in the same container and setup as ci-lane.yml's
 # jobs, restoring the x86_64 lane's cache (`ci-x86_64`, saved by main's
-# `unit rest`; a pull request may read the default branch's cache entries).
+# `unit driver-2`; a pull request may read the default branch's cache entries).
 # The timeouts are about three times the expected duration
 # (docs/VALIDATION.md "Job timeouts").
 jobs:
@@ -70,8 +70,9 @@ jobs:
         with: { cache-key: ci-x86_64 }
       - run: cargo xtask ci --step lints
   # The library unit tests of every workspace crate (`--lib`): the crates'
-  # integration tests (`tests/*.rs`, most of `unit rest`'s 20 minutes) and
-  # xtask's own tests (the seed-corpus run) stay in the full CI.
+  # integration tests (`tests/*.rs`, sharded across `unit parse` / `driver-1`
+  # / `driver-2` / `rest`) and xtask's own tests (the seed-corpus run) stay
+  # in the full CI.
   unit:
     name: tier0 unit
     if: github.event.pull_request.head.repo.full_name != github.repository
