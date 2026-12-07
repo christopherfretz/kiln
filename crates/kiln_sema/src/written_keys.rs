@@ -2886,7 +2886,7 @@ impl Sema<'_, '_> {
             if ok {
                 for &event in &s.events {
                     if let ScopeEvent::Twin(id, kind) = event {
-                        refs.update_spec(id, |r| r.unkeyed |= kind as u8);
+                        refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                     }
                 }
             }
@@ -2947,7 +2947,7 @@ impl Sema<'_, '_> {
                     row.found,
                     row.flags & SPEC_BUILTIN != 0,
                 ) {
-                    refs.update_spec(id, |r| r.unkeyed |= kind as u8);
+                    refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                 }
             }
         }
@@ -4663,6 +4663,100 @@ mod tests {
             assert_eq!(s.key_scope_close(repeat, true), None);
             assert!(s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::Alias));
             assert_eq!(s.ast.written_refs.subst_rows(key), &[row(w, t)]);
+        });
+    }
+
+    #[test]
+    fn all_unkeyed_kinds_stay_within_spec_unkeyed_mask_on_close_and_repeat() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            RegionPart, RegionSpan, SPEC_UNKEYED_MASK, SpecRef, SpecUnkeyedKind,
+        };
+
+        // 1. Poisoned/non-committed scope close marks every SpecUnkeyedKind
+        //    within SPEC_UNKEYED_MASK and unions all kinds to SPEC_UNKEYED_MASK.
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let w = entry(s);
+            let id = s
+                .key_scope_open(SubstKind::DefaultArg, t, ArgListId::EMPTY, t.raw(), None)
+                .unwrap();
+            let scope = sref(s, id.0);
+            let ordinary = s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: t,
+                entity: Some(t),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            s.key_scope_push(scope, row(w, t)).unwrap();
+            for kind in SpecUnkeyedKind::ALL {
+                s.key_scopes.scopes[id.0 as usize]
+                    .events
+                    .push(super::ScopeEvent::Twin(ordinary, kind));
+            }
+            s.key_scope_poison(scope);
+            assert_eq!(s.key_scope_close(id, true), None);
+            let spec = s.ast.written_refs.spec(ordinary);
+            assert_eq!(spec.unkeyed & !SPEC_UNKEYED_MASK, 0);
+            assert_eq!(spec.unkeyed, SPEC_UNKEYED_MASK);
+            for kind in SpecUnkeyedKind::ALL {
+                assert!(spec.was_unkeyed(kind));
+            }
+        });
+
+        // 2. Repeated-run uncovered-twin marking stays within SPEC_UNKEYED_MASK
+        //    for every SpecUnkeyedKind.
+        with_sema(|s| {
+            s.set_verify_written_substitutions(true);
+            let t = s.ast.tu;
+            let w = entry(s);
+            let lo = w.index() as u32;
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo, hi: lo + 1, part: RegionPart::AliasType, index: 0 }],
+            );
+            let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+            let args =
+                s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+            let first = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+            s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+            let _ = s.key_scope_close(first, true).expect("first substitution commits");
+
+            let repeat = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+            let binding = SubstRef { found: Some(t), ..row(w, t) };
+            s.key_scope_push(sref(s, repeat.0), binding).unwrap();
+            let ordinary = s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: t,
+                entity: binding.entity,
+                found: binding.found,
+                adl: binding.adl,
+                routes: binding.routes,
+                udir: binding.udir,
+                naming_class: binding.naming_class,
+                flags: binding.flags,
+                how: binding.how,
+                unkeyed: 0,
+            });
+            for kind in SpecUnkeyedKind::ALL {
+                s.key_scopes.scopes[repeat.0 as usize]
+                    .events
+                    .push(super::ScopeEvent::Twin(ordinary, kind));
+            }
+            assert_eq!(s.key_scope_close(repeat, true), None);
+            let spec = s.ast.written_refs.spec(ordinary);
+            assert_eq!(spec.unkeyed & !SPEC_UNKEYED_MASK, 0);
+            assert_eq!(spec.unkeyed, SPEC_UNKEYED_MASK);
+            for kind in SpecUnkeyedKind::ALL {
+                assert!(spec.was_unkeyed(kind));
+            }
         });
     }
 
