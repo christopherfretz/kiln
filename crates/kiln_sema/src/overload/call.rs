@@ -1035,6 +1035,9 @@ impl Sema<'_, '_> {
         if let Some(end) = self.ast.exprs.end_loc(ule) {
             self.set_template_id_end(e, end);
         }
+        if let Some(ty) = self.ast.exprs.conv_written_type(ule) {
+            self.note_conv_written_type(e, ty);
+        }
         // Also a `DeclRefExpr`: `&B::f` of an overloaded member, or a
         // static member template's specialization `B::s<0>` named through
         // an implicit `this`, begins at `B` (clang's qualified

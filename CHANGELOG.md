@@ -13,16 +13,61 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Record route sets (`RouteState::Complete` empty or populated with all
   ordinary, ADL namespace, and ADL friend candidates found, or
   `RouteState::Incomplete` when candidate provenance is unavailable) on
-  failed (`REF_UNRESOLVED`) unqualified/ADL call, overloaded operator, and
-  literal-operator written-reference rows across entries, specializations,
-  all substitution key kinds (alias, default-argument, partial-match,
-  deduction, and satisfaction), and in-scope token-less selections
-  (spec/ast.md §18.16.1).
+  failed (`REF_UNRESOLVED`) unqualified/ADL call, unqualified implicit-`this`
+  member call, overloaded operator, and literal-operator written-reference rows
+  across entries, specializations, all substitution key kinds (alias,
+  default-argument, partial-match, deduction, and satisfaction), and in-scope
+  token-less selections (spec/ast.md §18.16.1).
 - Extend presence invariant P (spec/ast.md §18.16.5) to recorded failure
   rows and in-scope token-less selections in both
   `written_refs_accounting` and `KILN_VERIFY_WRITTEN_REFS=1` /
   `cargo xtask written-refs census --verify`. No PCH or BMI format
-  changes (`FORMAT_VERSION` 266, BMI capsule `3`, `IMAGE_VERSION` 174).
+  changes (`FORMAT_VERSION` 267, BMI capsule `3`, `IMAGE_VERSION` 175).
+
+### Fixed (WP-4704)
+
+- Keep `DeclNameView::Conversion` canonical while carrying
+  instantiation-dependent conversion-function-id written target types in
+  `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 175), so
+  substitution matches their written pattern nodes and SFINAE behavior
+  across member accesses, qualified-ids, reflections, aliases, and
+  requirements without breaking template redeclaration matching or
+  definition-time lookup diagnostics.
+- Register pattern nodes for dependent pseudo-destructor names, record
+  failed dependent template-template argument lookups outside requirements,
+  scope member partial argument substitution to the partial's written
+  argument range, and record unattributed SFINAE failures on the active key
+  scope and deduction attempt (and poisoned partial matches on the active
+  deduction attempt) so callers fail closed instead of reporting
+  `unaccounted=0` without evidence.
+
+### Fixed (WP-4708)
+
+- Certify in-place namespace-declarator and whole-opening renames inside braced
+  `extern "C++" { }` blocks (`[dcl.link]/4`) across `respell_out_of_line_in_place`,
+  `respell_namespace_declarator_in_place`, `respell_member_declarator_in_place`,
+  `RequalSession::with_retained_openings`, and whole-opening `with_split_segments`,
+  while keeping cut-under-linkage-block refusals (WP-4710) and `extern "C"` /
+  `export` refusals intact (`spec/ast.md`).
+- Certify in-place namespace-declarator edits for non-template functions also
+  declared (or sibling overloads defined) as unqualified non-member `friend`s
+  inside non-local classes and class templates carried by the selected openings
+  (`[class.friend]`, `[namespace.memdef]/2-3`), while refusing hidden-friend-only
+  definitions, qualified friends, friends in unmoved/split/out-of-line/local/
+  `extern "C"` classes, and templates (`UnsupportedForm`).
+
+### Added (WP-4729)
+
+- Extend `-fclang-compat=<major>` program-name inference to target-prefixed
+  versioned clang driver names (`<triple>-clang-NN`, `<triple>-clang++-NN`,
+  `<triple>-clang-cpp-NN`, `<triple>-clang-c++-NN`, `<triple>-clang-g++-NN`,
+  with optional `.exe`), clang's `clang-c++-NN` and `clang-g++-NN` driver
+  suffixes, and the dependency scanner aliases `[<triple>-]clang-scan-deps-NN`
+  (applying compat `NN` to entries with unversioned compilers when no
+  explicit `-fclang-compat=` is present, without overriding versioned clang
+  compilers or explicit `-fclang-compat=` flags; unsupported majors silently
+  keep `22`; spec/driver.md, spec/modules.md §11.9).
 
 ### Changed (WP-4727)
 

@@ -20,26 +20,69 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions};
 use kiln_lex::Interner;
 use kiln_lex::TokKind;
+use kiln_pp::ClangCompat;
 use kiln_pp::bmi::UnitKind;
 use kiln_source::{SourceManager, Span};
 
-use crate::args::{Args, Lang};
+use crate::args::{Args, Lang, program_basename, valid_optional_triple_prefix};
 use crate::pp_cmd::Job;
 use crate::{Io, SharedWriter, deps, make_engine};
 
 #[path = "scan_deps_cdb.rs"]
 mod cdb;
 
+/// Classification of a scanner program name (`kiln-scan-deps`,
+/// `[<triple>-]clang-scan-deps`, or `[<triple>-]clang-scan-deps-<version>`).
+enum ScannerName<'a> {
+    Unversioned,
+    Versioned(&'a str),
+}
+
+/// Parses a scanner program name (`kiln-scan-deps`, `[<triple>-]clang-scan-deps`,
+/// or `[<triple>-]clang-scan-deps-<major>[.<minor>...]`, stripping path and
+/// `.exe`). Returns `None` for non-scanner names.
+fn parse_scanner_name(argv0: &str) -> Option<ScannerName<'_>> {
+    let base = program_basename(argv0);
+    let base = base.strip_suffix(".exe").unwrap_or(base);
+    if base == "kiln-scan-deps" {
+        return Some(ScannerName::Unversioned);
+    }
+    if let Some(prefix) = base.strip_suffix("clang-scan-deps") {
+        return valid_optional_triple_prefix(prefix).then_some(ScannerName::Unversioned);
+    }
+    let (prefix, ver) = base.rsplit_once("clang-scan-deps-")?;
+    if !valid_optional_triple_prefix(prefix) {
+        return None;
+    }
+    if ver.is_empty()
+        || !ver.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || ver.split('.').any(str::is_empty)
+    {
+        return None;
+    }
+    Some(ScannerName::Versioned(ver))
+}
+
 /// The program names that run the scanner: `kiln-scan-deps`, and the
 /// aliases `CMake`'s `find_program` looks for beside the compiler
-/// (`clang-scan-deps`, `clang-scan-deps-<major>[.<minor>]`).
+/// (`[<triple>-]clang-scan-deps`, `[<triple>-]clang-scan-deps-<major>[.<minor>]`,
+/// with optional `.exe`).
 #[must_use]
 pub fn is_scanner_name(prog: &str) -> bool {
-    if prog == "kiln-scan-deps" || prog == "clang-scan-deps" {
-        return true;
-    }
-    prog.strip_prefix("clang-scan-deps-")
-        .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    parse_scanner_name(prog).is_some()
+}
+
+/// The clang compatibility level inferred from a versioned scanner name
+/// (`[<triple>-]clang-scan-deps-NN[.<minor>...][.exe]`, WP-4729). Unversioned
+/// scanner names (`kiln-scan-deps`, `clang-scan-deps`), non-scanner names, and
+/// unsupported majors (`clang-scan-deps-20`) return `None`.
+#[must_use]
+pub fn clang_compat_from_scanner_name(argv0: &str) -> Option<ClangCompat> {
+    let ScannerName::Versioned(ver) = parse_scanner_name(argv0)? else {
+        return None;
+    };
+    let major = ver.split('.').next()?;
+    major.parse().ok().and_then(ClangCompat::from_major)
 }
 
 /// The output format (`-format=`).
@@ -55,10 +98,10 @@ enum Format {
 }
 
 /// Which clang-scan-deps a program name stands for: under
-/// `clang-scan-deps-19[.<minor>]` (what `CMake` finds beside a compiler
-/// that says `__clang_major__ == 19`, `-fclang-compat=19`) the scanner
-/// prints clang 19's error header and `experimental-full` shape; under
-/// every other name clang 22's.
+/// `[<triple>-]clang-scan-deps-19[.<minor>]` (what `CMake` finds beside a
+/// compiler that says `__clang_major__ == 19`, `-fclang-compat=19`) the scanner
+/// prints clang 19's error header and `experimental-full` shape; under every
+/// other name clang 22's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flavour {
     V19,
@@ -67,8 +110,8 @@ enum Flavour {
 
 impl Flavour {
     fn of(prog: &str) -> Flavour {
-        match prog.strip_prefix("clang-scan-deps-19") {
-            Some(rest) if rest.is_empty() || rest.starts_with('.') => Flavour::V19,
+        match clang_compat_from_scanner_name(prog) {
+            Some(ClangCompat::Clang19) => Flavour::V19,
             _ => Flavour::V22,
         }
     }
@@ -232,7 +275,8 @@ struct Results {
 /// Returns the exit code: 0, or 1 after any error (clang-scan-deps's
 /// convention).
 pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
-    let prog = crate::args::program_basename(argv0);
+    let prog = program_basename(argv0);
+    let scanner_compat = clang_compat_from_scanner_name(prog);
     let flavour = Flavour::of(prog);
     let (opts, cmd) = match words.iter().position(|a| a == "--") {
         Some(i) => (&words[..i], &words[i + 1..]),
@@ -285,7 +329,15 @@ pub(crate) fn run(argv0: &str, words: &[String], mut io: Io) -> i32 {
     let mut results = Results::default();
     let mut rc = 0;
     for c in &commands {
-        if !scan_command(c, opts.format, flavour, cwd.as_deref(), &mut io, &mut results) {
+        if !scan_command(
+            c,
+            opts.format,
+            flavour,
+            scanner_compat,
+            cwd.as_deref(),
+            &mut io,
+            &mut results,
+        ) {
             rc = 1;
         }
     }
@@ -311,6 +363,7 @@ fn scan_command(
     c: &Command,
     format: Format,
     flavour: Flavour,
+    scanner_compat: Option<ClangCompat>,
     cwd: Option<&std::path::Path>,
     io: &mut Io,
     results: &mut Results,
@@ -341,9 +394,9 @@ fn scan_command(
     let mut args = if let Ok(expanded) =
         crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process())
     {
-        Args::parse_expanded_as(compiler, &expanded.words)
+        Args::parse_as_with_fallback_compat(compiler, &expanded.words, true, scanner_compat)
     } else {
-        let mut args = Args::parse_as(compiler, cargs);
+        let mut args = Args::parse_as_with_fallback_compat(compiler, cargs, false, scanner_compat);
         // A failed GNU expansion leaves the config evidence uncertain.
         // The Linux scanner's quoting is still GNU.
         args.errors.retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
@@ -763,14 +816,35 @@ mod tests {
     fn scanner_names() {
         for n in [
             "kiln-scan-deps",
+            "kiln-scan-deps.exe",
             "clang-scan-deps",
+            "clang-scan-deps.exe",
             "clang-scan-deps-19",
+            "clang-scan-deps-19.exe",
             "clang-scan-deps-22",
             "clang-scan-deps-22.1",
+            "x86_64-linux-gnu-clang-scan-deps",
+            "x86_64-linux-gnu-clang-scan-deps-19",
+            "x86_64-pc-linux-gnu-clang-scan-deps-19.exe",
+            "aarch64-apple-darwin24-clang-scan-deps-22.1",
+            "/usr/bin/x86_64-linux-gnu-clang-scan-deps-19",
         ] {
             assert!(is_scanner_name(n), "{n}");
         }
-        for n in ["kiln", "kiln++", "clang-scan-deps-", "clang-scan-deps-x", "clang++"] {
+        for n in [
+            "kiln",
+            "kiln++",
+            "clang-scan-deps-",
+            "clang-scan-deps-x",
+            "clang-scan-deps-.",
+            "clang-scan-deps-.19",
+            "clang-scan-deps-19.",
+            "clang-scan-deps-19..1",
+            "-clang-scan-deps-19",
+            "--clang-scan-deps-19",
+            "myclang-scan-deps-19",
+            "clang++",
+        ] {
             assert!(!is_scanner_name(n), "{n}");
         }
     }
@@ -812,12 +886,56 @@ mod tests {
 
     #[test]
     fn flavours() {
-        for n in ["clang-scan-deps-19", "clang-scan-deps-19.1"] {
+        for n in [
+            "clang-scan-deps-19",
+            "clang-scan-deps-19.1",
+            "clang-scan-deps-19.exe",
+            "x86_64-linux-gnu-clang-scan-deps-19",
+            "aarch64-apple-darwin24-clang-scan-deps-19.1.exe",
+        ] {
             assert_eq!(Flavour::of(n), Flavour::V19, "{n}");
         }
-        for n in ["clang-scan-deps-22", "clang-scan-deps-190", "clang-scan-deps", "kiln-scan-deps"]
-        {
+        for n in [
+            "clang-scan-deps-22",
+            "clang-scan-deps-20",
+            "clang-scan-deps-190",
+            "clang-scan-deps",
+            "kiln-scan-deps",
+            "x86_64-linux-gnu-clang-scan-deps",
+            "x86_64-linux-gnu-clang-scan-deps-22",
+        ] {
             assert_eq!(Flavour::of(n), Flavour::V22, "{n}");
+        }
+    }
+
+    #[test]
+    fn scanner_compat_inference() {
+        for (argv0, want) in [
+            ("clang-scan-deps-19", ClangCompat::Clang19),
+            ("clang-scan-deps-19.1", ClangCompat::Clang19),
+            ("clang-scan-deps-19.exe", ClangCompat::Clang19),
+            ("/usr/bin/clang-scan-deps-19", ClangCompat::Clang19),
+            ("x86_64-linux-gnu-clang-scan-deps-19", ClangCompat::Clang19),
+            ("aarch64-apple-darwin24-clang-scan-deps-19.exe", ClangCompat::Clang19),
+            ("clang-scan-deps-22", ClangCompat::Clang22),
+            ("clang-scan-deps-22.1", ClangCompat::Clang22),
+            ("x86_64-linux-gnu-clang-scan-deps-22", ClangCompat::Clang22),
+        ] {
+            assert_eq!(clang_compat_from_scanner_name(argv0), Some(want), "{argv0}");
+        }
+        for argv0 in [
+            "kiln-scan-deps",
+            "clang-scan-deps",
+            "x86_64-linux-gnu-clang-scan-deps",
+            "clang-scan-deps-18",
+            "clang-scan-deps-20",
+            "clang-scan-deps-190",
+            "x86_64-linux-gnu-clang-scan-deps-20",
+            "clang-scan-deps-19.",
+            "-clang-scan-deps-19",
+            "clang++-19",
+        ] {
+            assert_eq!(clang_compat_from_scanner_name(argv0), None, "{argv0}");
         }
     }
 

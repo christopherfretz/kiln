@@ -3713,7 +3713,13 @@ impl Sema<'_, '_> {
                 // lookup. Keep the key incomplete if the site lost its row.
                 s.misses = s.misses.saturating_add(1);
             } else {
+                let partial = s.kind == SubstKind::PartialMatch;
                 s.poisoned = true;
+                if partial {
+                    // A poisoned partial commits no key; mark the attempt so
+                    // a failed match still charges its caller fail-closed.
+                    self.note_attempted_written_miss(kiln_source::Loc::INVALID);
+                }
             }
         }
     }
@@ -3960,6 +3966,59 @@ impl Sema<'_, '_> {
         if self.records_unresolved_prefix(k) {
             self.key_scope_poison(k);
         }
+    }
+
+    /// Poisons the active recording key scope only when inside a requirement
+    /// of a `requires`-expression (WP-4254), for sites whose failed attempt
+    /// lookups and qualifier prefixes are already recorded outside requirements
+    /// (WP-4704).
+    pub(crate) fn poison_requirement_only_key_scope(&mut self) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let Some(id) = self.written_key_scope() else { return };
+        let serial = self.key_scopes.scopes[id.0 as usize].serial;
+        let k = ScopeRef { index: id.0, serial, flags: 0 };
+        if self.in_requirement_for_scope(k) {
+            self.key_scope_poison(k);
+        }
+    }
+
+    /// Snapshots failure evidence on the active failed-attempt key scope so a
+    /// failing expression site can verify whether its sub-substitution already
+    /// recorded a failed lookup, failed child, miss, or poison (WP-4704).
+    pub(crate) fn active_attempt_evidence_mark(
+        &self,
+    ) -> Option<(KeyScopeId, u32, usize, u16, bool)> {
+        let id = self.written_key_scope()?;
+        let s = &self.key_scopes.scopes[id.0 as usize];
+        let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        if !self.records_failed_attempt_lookup(scope) {
+            return None;
+        }
+        Some((id, s.serial, s.events.len(), s.misses, s.poisoned))
+    }
+
+    /// True if the active failed-attempt key scope recorded at least one new
+    /// failure event, miss, or poison since `mark` (WP-4704).
+    pub(crate) fn active_attempt_has_new_evidence(
+        &self,
+        mark: Option<(KeyScopeId, u32, usize, u16, bool)>,
+    ) -> bool {
+        let Some((id, serial, events, misses, poisoned)) = mark else {
+            return false;
+        };
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else {
+            return false;
+        };
+        if s.serial != serial {
+            return false;
+        }
+        s.poisoned != poisoned
+            || s.misses > misses
+            || s.events[events.min(s.events.len())..]
+                .iter()
+                .any(|ev| matches!(ev, ScopeEvent::FailedLookup(_) | ScopeEvent::FailedChild(_)))
     }
 
     /// A failed qualifier path cannot be attributed to a written entry.

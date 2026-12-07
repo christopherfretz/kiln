@@ -14050,6 +14050,112 @@ static_assert(!CanAdd<legacy::WithAdl>);
     }
 }
 
+/// WP-4704: late unqualified destructor-name failures record `naming` and
+/// `found` for found-but-unusable and ambiguous lookups across `Alias`,
+/// `DefaultArg`, and `PartialMatch` keys, while the fail-closed backstop
+/// poisons pseudo-destructor failures whose row lacks evidence (scalar `~Q()`
+/// or mismatched `~decltype(typename T::D{})()`).
+#[test]
+fn late_unqualified_destructor_failed_evidence_and_backstop() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = "\
+template<class...> using void_t = void;
+struct WrongType { using Q = int; };
+struct SameBase1 { using Q = int; };
+struct SameBase2 { using Q = int; };
+struct SameBases : SameBase1, SameBase2 {};
+struct AmbBase1 { using Q = char; };
+struct AmbBase2 { using Q = int; };
+struct AmbBases : AmbBase1, AmbBase2 {};
+struct WrongD { using D = int; };
+
+template<class T> using ADtor = decltype((*(T*)0).~Q());
+template<class T, class U = decltype((*(T*)0).~Q())> struct WDtor {};
+template<class T, class = void> struct PDtor { static constexpr bool v = false; };
+template<class T> struct PDtor<T, void_t<decltype((*(T*)0).~Q())>> {
+  static constexpr bool v = true;
+};
+template<class T> using ADtorDecltype = decltype(((T*)0)->~decltype(typename T::D{})());
+
+template<class T> concept CADtor = requires { typename ADtor<T>; };
+template<class T> concept CWDtor = requires { typename WDtor<T>; };
+template<class T> concept CPDtor = PDtor<T>::v;
+template<class T> concept CADtorDecltype = requires { typename ADtorDecltype<T>; };
+
+static_assert(!CADtor<WrongType> && !CWDtor<WrongType> && !CPDtor<WrongType>);
+static_assert(!CADtor<SameBases> && !CADtor<AmbBases>);
+static_assert(!CADtor<int>);
+static_assert(!CADtorDecltype<WrongD>);
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm, Some(file));
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+
+    // WrongType across Alias, DefaultArg, and PartialMatch: naming=WrongType + found=WrongType::Q.
+    let mut wrong_kinds = Vec::new();
+    let mut same_bases_ok = false;
+    let mut amb_bases_ok = false;
+    for (kid, k) in refs.subst_keys() {
+        if k.outcome != SubstOutcome::Failed {
+            continue;
+        }
+        let rows = refs.subst_rows(kid);
+        assert_eq!(rows.len(), 1, "expected 1 failed lookup row for {kid:?}:\n{dump}");
+        let row = rows[0];
+        let naming = row.naming_class.map(qname);
+        let found = row.found.map(qname);
+        match (naming.as_deref(), found.as_deref()) {
+            (Some("WrongType"), Some("WrongType::Q")) => wrong_kinds.push(k.kind),
+            (Some("SameBases"), Some("SameBase1::Q")) => same_bases_ok = true,
+            (Some("AmbBases"), None) => amb_bases_ok = true,
+            other => panic!("unexpected failed key row {other:?} for {kid:?}:\n{dump}"),
+        }
+    }
+    assert!(wrong_kinds.contains(&SubstKind::Alias), "missing WrongType Alias:\n{dump}");
+    assert!(wrong_kinds.contains(&SubstKind::DefaultArg), "missing WrongType DefaultArg:\n{dump}");
+    assert!(
+        wrong_kinds.contains(&SubstKind::PartialMatch),
+        "missing WrongType PartialMatch:\n{dump}"
+    );
+    assert!(same_bases_ok, "missing SameBases failed row with found=SameBase1::Q:\n{dump}");
+    assert!(amb_bases_ok, "missing AmbBases failed row with naming=AmbBases:\n{dump}");
+
+    // Fail-closed backstop: ADtor<int> and ADtorDecltype<WrongD> must NOT commit
+    // Failed keys; their caller Satisfaction keys must report unaccounted > 0.
+    assert!(
+        !dump.contains("key=alias:ADtor@11:25<int>"),
+        "ADtor<int> must fail closed (poisoned):\n{dump}"
+    );
+    assert!(
+        !dump.contains("key=alias:ADtorDecltype@17:25<WrongD>"),
+        "ADtorDecltype<WrongD> must fail closed (poisoned):\n{dump}"
+    );
+    assert!(
+        dump.contains("unaccounted-delegation=alias:ADtor@11:25<int>"),
+        "CADtor<int> must surface unaccounted delegation:\n{dump}"
+    );
+    assert!(
+        dump.contains("unaccounted-delegation=alias:ADtorDecltype@17:25<WrongD>"),
+        "CADtorDecltype<WrongD> must surface unaccounted delegation:\n{dump}"
+    );
+}
+
 #[test]
 fn pure_dependent_values_and_bases_close_key_accounts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};

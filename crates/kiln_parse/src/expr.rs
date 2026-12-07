@@ -2048,17 +2048,17 @@ impl Parser<'_, '_> {
             return self.parse_member_destructor_name(e, loc, arrow);
         }
         let nl = self.loc();
-        let name = if self.at_kw(Kw::Operator) {
+        let (name, conv_written) = if self.at_kw(Kw::Operator) {
             // `x.operator->()`, `x.operator T()`: an operator- or
             // conversion-function-id.
-            self.parse_operator_function_name()?
+            self.parse_operator_function_name_written()?
         } else {
             let Some(name) = self.ident() else {
                 self.error_here(DiagId::parse_expected_unqualified_id);
                 return None;
             };
             self.bump();
-            DeclName::ident(name)
+            (DeclName::ident(name), None)
         };
         let name_end = self.tok_at(self.pos().saturating_sub(1)).span.hi;
         self.note_wname(nl, link);
@@ -2078,9 +2078,15 @@ impl Parser<'_, '_> {
             self.s.set_lookahead_key(name_end);
             let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
             self.s.set_lookahead_key(Loc::INVALID);
+            if let Some(ty) = conv_written {
+                self.s.note_conv_written_type(r, ty);
+            }
             return Some(r);
         }
         let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
+        if let Some(ty) = conv_written {
+            self.s.note_conv_written_type(e, ty);
+        }
         // `e.f<args>` naming a member function template ([temp.names]/3).
         if self.at(Punct::Less) && self.s.is_member_template_ref(e) {
             let (args, _, _) = self.parse_template_arg_list()?;
@@ -2367,37 +2373,58 @@ impl Parser<'_, '_> {
     }
 
     fn parse_operator_id_expression_inner(&mut self, loc: Loc) -> PExpr {
-        let name = self.parse_operator_function_name()?;
+        let (name, conv_written) = self.parse_operator_function_name_written()?;
         self.note_wname(loc, RefQualifier::NONE);
         if self.at_operator_template_args(name, None, None) {
-            return self.parse_operator_template_id(name, loc, None, None);
+            let e = self.parse_operator_template_id(name, loc, None, None)?;
+            if let Some(ty) = conv_written {
+                self.s.note_conv_written_type(e, ty);
+            }
+            return Some(e);
         }
-        if self.at(Punct::LParen) {
-            Some(self.s.act_on_call_name_dn(name, loc))
+        let e = if self.at(Punct::LParen) {
+            self.s.act_on_call_name_dn(name, loc)
         } else {
-            Some(self.s.act_on_id_expression_dn(name, loc, None))
+            self.s.act_on_id_expression_dn(name, loc, None)
+        };
+        if let Some(ty) = conv_written {
+            self.s.note_conv_written_type(e, ty);
         }
+        Some(e)
     }
 
     /// An operator-function-id or conversion-function-id at `operator`
-    /// ([over.oper.general]/1, [class.conv.fct]/1), as a declaration
-    /// name. `None` after diagnosing (literal operators are not yet
-    /// supported in expressions).
-    pub(crate) fn parse_operator_function_name(&mut self) -> Option<DeclName> {
+    /// ([over.oper.general]/1, [class.conv.fct]/1), as a canonical declaration
+    /// name paired with the written conversion target type when it is
+    /// instantiation-dependent (kept in `ColdExprData::conv_written_type` so
+    /// `DeclNameView::Conversion` stays canonical, spec/ast.md §3, WP-4704).
+    pub(crate) fn parse_operator_function_name_written(
+        &mut self,
+    ) -> Option<(DeclName, Option<QualType>)> {
         let mut d = kiln_sema::Declarator::new(DeclaratorContext::TypeName, self.loc());
         self.parse_special_declarator_id(&mut d);
         if d.invalid {
             return None;
         }
         match d.special {
-            Some((SpecialName::Operator(op), _)) => Some(DeclName::operator(op)),
-            Some((SpecialName::LiteralOperator(s), _)) => Some(DeclName::literal_operator(s)),
+            Some((SpecialName::Operator(op), _)) => Some((DeclName::operator(op), None)),
+            Some((SpecialName::LiteralOperator(s), _)) => {
+                Some((DeclName::literal_operator(s), None))
+            }
             Some((SpecialName::Conversion(t), _)) => {
                 let c = self.s.ast.types.canonical(t);
-                Some(self.s.ast.names.conversion(c))
+                let written = self.s.is_instantiation_dependent_type(t).then_some(t);
+                Some((self.s.ast.names.conversion(c), written))
             }
             _ => None,
         }
+    }
+
+    /// An operator-function-id or conversion-function-id at `operator`
+    /// ([over.oper.general]/1, [class.conv.fct]/1), as a declaration
+    /// name. `None` after diagnosing.
+    pub(crate) fn parse_operator_function_name(&mut self) -> Option<DeclName> {
+        self.parse_operator_function_name_written().map(|(n, _)| n)
     }
 
     /// The arguments of a call after its `(` ([expr.call]): an
@@ -3080,13 +3107,24 @@ impl Parser<'_, '_> {
     ) -> PExpr {
         let link = self.nns_link;
         let nl = self.loc();
-        let name = self.parse_operator_function_name()?;
+        let (name, conv_written) = self.parse_operator_function_name_written()?;
         self.note_wname(nl, link);
         if self.at_operator_template_args(name, Some(q), template_kw) {
-            return self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw);
+            let e = self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw)?;
+            if let Some(ty) = conv_written {
+                self.s.note_conv_written_type(e, ty);
+            }
+            return Some(e);
         }
-        if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_member_qualifier(q.ctx) {
-            return Some(self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl));
+        if self.s.is_dependent_ctx(q.ctx)
+            || self.s.is_unentered_dependent_member_qualifier(q.ctx)
+            || self.s.is_dependent_conversion_name(name)
+        {
+            let e = self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl);
+            if let Some(ty) = conv_written {
+                self.s.note_conv_written_type(e, ty);
+            }
+            return Some(e);
         }
         // `::operator+<int>(a, b)` with `operator+` no template: as for a
         // qualified identifier, clang's `checkPotentialAngleBracket`.
@@ -3100,7 +3138,11 @@ impl Parser<'_, '_> {
             self.expr_invalid = true;
             return Some(self.s.act_on_error_expr(&[], nl));
         }
-        Some(self.s.act_on_id_expression_dn(name, nl, Some(q)))
+        let e = self.s.act_on_id_expression_dn(name, nl, Some(q));
+        if let Some(ty) = conv_written {
+            self.s.note_conv_written_type(e, ty);
+        }
+        Some(e)
     }
 
     /// Whether the `<` after the operator-function-id `name` (qualified

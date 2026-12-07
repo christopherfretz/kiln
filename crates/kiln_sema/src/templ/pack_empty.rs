@@ -639,10 +639,14 @@ impl Substituter<'_, '_, '_> {
                 if let Some(q) = NnsId::from_raw(n.a()) {
                     self.collect_nns_packs(q, loc, col, d);
                 }
-                self.collect_name_packs(self.sema.ast.dependent_scope_ref_name(e), loc, col, d);
+                if ex.conv_written_type(e).is_none() {
+                    self.collect_name_packs(self.sema.ast.dependent_scope_ref_name(e), loc, col, d);
+                }
             }
             ExprKind::CXXDependentScopeMemberExpr => {
-                self.collect_name_packs(self.sema.ast.dependent_member_name(e), loc, col, d);
+                if ex.conv_written_type(e).is_none() {
+                    self.collect_name_packs(self.sema.ast.dependent_member_name(e), loc, col, d);
+                }
             }
             ExprKind::CXXPseudoDestructorExpr => {
                 self.collect_type_packs(ex.pseudo_destructor(e).2, loc, col, d);
@@ -743,6 +747,9 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             _ => {}
+        }
+        if let Some(t) = ex.conv_written_type(e) {
+            self.collect_type_packs(t, loc, col, d);
         }
         if let Some(&l) = self.sema.ast.templates.expr_targs.get(e) {
             self.collect_arg_list_packs(l, loc, col, d);
@@ -1116,12 +1123,16 @@ impl Substituter<'_, '_, '_> {
                     let from = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                     self.written_expr_scope_from(e, (loc, from), |s| s.mark_empty_nns(q, loc, d));
                 }
-                let name = self.sema.ast.dependent_scope_ref_name(e);
-                self.written_expr_scope(e, loc, |s| s.mark_empty_name(name, loc, d));
+                if self.sema.ast.exprs.conv_written_type(e).is_none() {
+                    let name = self.sema.ast.dependent_scope_ref_name(e);
+                    self.written_expr_scope(e, loc, |s| s.mark_empty_name(name, loc, d));
+                }
             }
             ExprKind::CXXDependentScopeMemberExpr => {
-                let name = self.sema.ast.dependent_member_name(e);
-                self.written_expr_scope(e, loc, |s| s.mark_empty_name(name, loc, d));
+                if self.sema.ast.exprs.conv_written_type(e).is_none() {
+                    let name = self.sema.ast.dependent_member_name(e);
+                    self.written_expr_scope(e, loc, |s| s.mark_empty_name(name, loc, d));
+                }
             }
             ExprKind::ConceptSpecializationExpr => {
                 if let Some(args) = ArgListId::from_raw(n.b()) {
@@ -1305,6 +1316,9 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             _ => {}
+        }
+        if let Some(ty) = self.sema.ast.exprs.conv_written_type(e) {
+            self.written_expr_scope(e, loc, |s| s.mark_empty_type(ty, loc, d));
         }
         if let Some(q) = self.sema.ast.templates.expr_nns.get(e).copied() {
             let from = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);

@@ -1306,6 +1306,7 @@ impl Mangler<'_, '_> {
             | DeclKind::VarTemplateSpecialization
             | DeclKind::Function
             | DeclKind::CXXMethod
+            | DeclKind::CXXConversion
             | DeclKind::TemplateParamObject => {
                 let before = self.out.len();
                 let saved_cycle = std::mem::replace(&mut self.cycle_hit, false);
