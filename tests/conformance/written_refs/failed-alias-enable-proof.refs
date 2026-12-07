@@ -30,4 +30,5 @@ keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> root[0]=true
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> root[1]=int
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> rows=1 unaccounted=0
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> root[0]=requires { }
+keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> delegation=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int>
 token-less  failed-alias-enable.cpp:19:25  builtin-conversion -> (builtin) in=pick@failed-alias-enable.cpp:19:6 how=builtin

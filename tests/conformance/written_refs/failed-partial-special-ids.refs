@@ -240,42 +240,42 @@ keys  key=partial:PTT@108:8<X, void> fail=sema_no_member at=108:40
 keys  key=partial:PTT@108:8<X, void> root[0]=X
 keys  key=partial:PTT@108:8<X, void> root[1]=failed
 keys  key=sat:CDtorDecltype@123:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CDtorDecltype@123:27<X> delegation=partial:PDtorDecltype@40:8<X, void>
 keys  key=sat:CDtorDecltype@123:27<X> root[0]=PDtorDecltype<X>::v
+keys  key=sat:CDtorDecltype@123:27<X> delegation=partial:PDtorDecltype@40:8<X, void>
 keys  key=sat:CDtorLate@125:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CDtorLate@125:27<X> delegation=partial:PDtorLate@52:8<X, void>
 keys  key=sat:CDtorLate@125:27<X> root[0]=PDtorLate<X>::v
+keys  key=sat:CDtorLate@125:27<X> delegation=partial:PDtorLate@52:8<X, void>
 keys  key=sat:CDtorLateTmpl@127:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CDtorLateTmpl@127:27<X> delegation=partial:PDtorLateTmpl@64:8<X, void>
 keys  key=sat:CDtorLateTmpl@127:27<X> root[0]=PDtorLateTmpl<X>::v
+keys  key=sat:CDtorLateTmpl@127:27<X> delegation=partial:PDtorLateTmpl@64:8<X, void>
 keys  key=sat:CDtorQual@126:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CDtorQual@126:27<X> delegation=partial:PDtorQual@58:8<X, void>
 keys  key=sat:CDtorQual@126:27<X> root[0]=PDtorQual<X>::v
+keys  key=sat:CDtorQual@126:27<X> delegation=partial:PDtorQual@58:8<X, void>
 keys  key=sat:CDtorWrap@124:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CDtorWrap@124:27<X> delegation=partial:PDtorWrap@46:8<X, void>
 keys  key=sat:CDtorWrap@124:27<X> root[0]=PDtorWrap<X>::v
+keys  key=sat:CDtorWrap@124:27<X> delegation=partial:PDtorWrap@46:8<X, void>
 keys  key=sat:CMemOpTmpl@133:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CMemOpTmpl@133:27<X> delegation=partial:PMemOpTmpl@101:8<X, void>
 keys  key=sat:CMemOpTmpl@133:27<X> root[0]=PMemOpTmpl<X>::v
+keys  key=sat:CMemOpTmpl@133:27<X> delegation=partial:PMemOpTmpl@101:8<X, void>
 keys  key=sat:CMemberPartial@135:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CMemberPartial@135:27<X> delegation=partial:Holder<int>::Inner@117:10<X, void>
 keys  key=sat:CMemberPartial@135:27<X> root[0]=Holder<int>::Inner<X>::v
+keys  key=sat:CMemberPartial@135:27<X> delegation=partial:Holder<int>::Inner@117:10<X, void>
 keys  key=sat:COpBase@131:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:COpBase@131:27<X> delegation=partial:POpBase@89:8<X, void>
 keys  key=sat:COpBase@131:27<X> root[0]=POpBase<X>::v
+keys  key=sat:COpBase@131:27<X> delegation=partial:POpBase@89:8<X, void>
 keys  key=sat:COpEq@130:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:COpEq@130:27<X> delegation=partial:POpEq@83:8<X, void>
 keys  key=sat:COpEq@130:27<X> root[0]=POpEq<X>::v
+keys  key=sat:COpEq@130:27<X> delegation=partial:POpEq@83:8<X, void>
 keys  key=sat:COpNew@129:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:COpNew@129:27<X> delegation=partial:POpNew@77:8<X, void>
 keys  key=sat:COpNew@129:27<X> root[0]=POpNew<X>::v
+keys  key=sat:COpNew@129:27<X> delegation=partial:POpNew@77:8<X, void>
 keys  key=sat:COpPlus@128:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:COpPlus@128:27<X> delegation=partial:POpPlus@71:8<X, void>
 keys  key=sat:COpPlus@128:27<X> root[0]=POpPlus<X>::v
+keys  key=sat:COpPlus@128:27<X> delegation=partial:POpPlus@71:8<X, void>
 keys  key=sat:COpTmpl@132:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:COpTmpl@132:27<X> delegation=partial:POpTmpl@95:8<X, void>
 keys  key=sat:COpTmpl@132:27<X> root[0]=POpTmpl<X>::v
+keys  key=sat:COpTmpl@132:27<X> delegation=partial:POpTmpl@95:8<X, void>
 keys  key=sat:CTT@134:27<X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:CTT@134:27<X> delegation=partial:PTT@108:8<X, void>
 keys  key=sat:CTT@134:27<X> root[0]=PTT<X>::v
+keys  key=sat:CTT@134:27<X> delegation=partial:PTT@108:8<X, void>
 token-less  58:44  builtin-conversion -> (builtin) in=PDtorQual@58:8 how=builtin

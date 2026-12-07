@@ -1027,6 +1027,167 @@ fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
     }
 }
 
+/// WP-4510: each copy of a member default uses its own enclosing class rows,
+/// and linked delegations are visible across PCH and BMI carriage both when
+/// the enclosing class or default key is formed in the producer and when it is
+/// formed in the consumer.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers PCH and BMI cold/warm member-default carriage")]
+fn member_default_accounting_survives_precompilation() {
+    let dir = scratch("member-default-accounting");
+    let pattern = "\
+template<class X, class Y> struct Pair {};\n\
+template<class T> struct O {\n\
+  template<class U, class W = Pair<typename T::X, typename U::Y>>\n\
+  struct I { using type = W; };\n\
+};\n\
+struct A { using X = int; };\n\
+struct C { using X = long; };\n\
+struct B { using Y = short; };\n";
+    let use_pattern = "\
+static_assert(__is_same(O<A>::I<B>, O<A>::I<B, Pair<int, short>>));\n\
+static_assert(__is_same(O<C>::I<B>, O<C>::I<B, Pair<long, short>>));\n";
+    // Producer with O<A> instantiated (outer_bound carried before default key forms).
+    std::fs::write(dir.join("defs.h"), format!("{pattern}static_assert(sizeof(O<A>) > 0);\n"))
+        .unwrap();
+    // Producer with O<A>::I<B> already instantiated (both outer_bound and key carried).
+    std::fs::write(
+        dir.join("defs_warm.h"),
+        format!("{pattern}static_assert(__is_same(O<A>::I<B>::type, Pair<int, short>));\n"),
+    )
+    .unwrap();
+    // Module with neither O<A> nor O<C> instantiated.
+    std::fs::write(
+        dir.join("defaults_cold.cppm"),
+        format!("export module defaults_cold;\nexport {{\n{pattern}}}\n"),
+    )
+    .unwrap();
+    // Module with O<A> instantiated (replay path: static_assert is not carried in BMI images).
+    std::fs::write(
+        dir.join("defaults_replay.cppm"),
+        format!(
+            "export module defaults_replay;\nexport {{\n{pattern}static_assert(sizeof(O<A>) > 0);\n}}\n"
+        ),
+    )
+    .unwrap();
+    // Module with O<A>::I<B> already instantiated via an exported alias (declaration image).
+    std::fs::write(
+        dir.join("defaults_warm.cppm"),
+        format!(
+            "export module defaults_warm;\nexport {{\n{pattern}using Warm = O<A>::I<B>::type;\n}}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), use_pattern).unwrap();
+    std::fs::write(dir.join("import_cold.cpp"), format!("import defaults_cold;\n{use_pattern}"))
+        .unwrap();
+    std::fs::write(
+        dir.join("import_replay.cpp"),
+        format!("import defaults_replay;\n{use_pattern}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("import_warm.cpp"), format!("import defaults_warm;\n{use_pattern}"))
+        .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let compile = |args: &[&str]| {
+            let flags = ["-std=c++20", "-fkiln-written-ref-keys", compat];
+            let out = kiln(&dir, &[flags.as_slice(), args].concat());
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            out
+        };
+        let check_dump = |dump: &str, label: &str| {
+            assert!(!dump.contains("keys left out"), "{label} ({compat}) dropped keys:\n{dump}");
+            for outer in ["A", "C"] {
+                let entity = format!("type  'X' -> {outer}::X@");
+                let spec = format!("spec=O<{outer}>@");
+                assert!(
+                    dump.lines().any(|l| l.contains(&entity) && l.contains(&spec)),
+                    "{label} ({compat}) missing {entity} {spec}:\n{dump}"
+                );
+                let key = format!("keys  key=default:O<{outer}>::I@");
+                assert!(
+                    dump.lines()
+                        .any(|l| l.starts_with(&key) && l.ends_with("<B>#1 rows=1 unaccounted=0")),
+                    "{label} ({compat}) missing complete default key for {outer}:\n{dump}"
+                );
+            }
+        };
+
+        for (hdr, pch, label) in
+            [("defs.h", "defs.pch", "pch-outer"), ("defs_warm.h", "defs_warm.pch", "pch-warm")]
+        {
+            compile(&["-x", "c++-header", hdr, "-o", pch]);
+            let restored = compile(&[
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                pch,
+                "use.cpp",
+            ]);
+            assert!(restored.stderr.contains("snapshot-timing: restore"), "{}", restored.stderr);
+            check_dump(&restored.stdout, label);
+        }
+
+        for (mod_name, cppm, pcm, consumer, label, expect_image) in [
+            (
+                "defaults_cold",
+                "defaults_cold.cppm",
+                "defaults_cold.pcm",
+                "import_cold.cpp",
+                "bmi-cold",
+                true,
+            ),
+            (
+                "defaults_replay",
+                "defaults_replay.cppm",
+                "defaults_replay.pcm",
+                "import_replay.cpp",
+                "bmi-replay",
+                false,
+            ),
+            (
+                "defaults_warm",
+                "defaults_warm.cppm",
+                "defaults_warm.pcm",
+                "import_warm.cpp",
+                "bmi-warm",
+                false,
+            ),
+        ] {
+            let pre = compile(&[
+                "-v",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                cppm,
+                "-o",
+                pcm,
+            ]);
+            let imported = compile(&[
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                &format!("-fmodule-file={mod_name}={pcm}"),
+                consumer,
+            ]);
+            if expect_image {
+                assert!(
+                    imported
+                        .stderr
+                        .contains(&format!("imported '{mod_name}' from its declaration image")),
+                    "label={label}\nPRE:\n{}\nIMP:\n{}",
+                    pre.stderr,
+                    imported.stderr
+                );
+            }
+            check_dump(&imported.stdout, label);
+        }
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]
@@ -1063,11 +1224,15 @@ static_assert(__is_same(P<S>::Result, int));\n";
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
-        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines.len(), 7, "{}", out.stdout);
         assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
             assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
         }
+        assert_eq!(
+            lines[6],
+            format!("keys  {key} delegation=alias:Void@{source}:3:26<pack<int>...> trivial")
+        );
         lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
     };
 

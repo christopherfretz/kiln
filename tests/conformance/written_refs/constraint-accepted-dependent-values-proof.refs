@@ -204,6 +204,7 @@ keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> ro
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[1]=void
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> rows=0 unaccounted=0
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> root[0]=__is_same(Direct<X>, Direct<X, Bv<true>>)
+keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> delegation=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> rows=1 unaccounted=1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> unaccounted-misses=1

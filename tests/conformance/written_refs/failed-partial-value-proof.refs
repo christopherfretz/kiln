@@ -33,9 +33,11 @@ failed-partial-value.cpp:25:58-25:72  concept  'FromConstraint' -> FromConstrain
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> rows=0 unaccounted=0
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> root[0]=n::X
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> root[1]=void
+keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> delegation=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X>
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> rows=1 unaccounted=0
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[0]=n::X
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[1]=void_t<decltype(pick(n::X{}))>
+keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> delegation=alias:void_t@failed-partial-value.cpp:13:26<pack<int>...> trivial
 keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> rows=1 unaccounted=0
 keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> root[0]=requires (n::X t) { }
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> rows=1 unaccounted=0

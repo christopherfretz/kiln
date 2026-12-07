@@ -599,6 +599,11 @@ impl Sema<'_, '_> {
         let refs = &self.ast.written_refs;
         if refs.has_subst_region_for(written, kind) {
             Some(written)
+        } else if kind == SubstKind::DefaultArg
+            && let Some(&owner) = self.ast.templates.inherited_defaults.get(written)
+            && refs.has_subst_region_for(owner, kind)
+        {
+            Some(owner)
         } else {
             let first = self.ast.first(written);
             refs.has_subst_region_for(first, kind).then_some(first)

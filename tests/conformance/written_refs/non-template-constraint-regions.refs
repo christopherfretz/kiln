@@ -76,32 +76,44 @@
 19:65-19:73  concept  'Compares' -> Compares@16:27 in=static_assert@19:1
 keys  key=sat:Begins@15:27<S<Has>> rows=1 unaccounted=0
 keys  key=sat:Begins@15:27<S<Has>> root[0]=requires (S<Has> a) { }
+keys  key=sat:Begins@15:27<S<Has>> delegation=sat:S<Has>::begin@8:7<Has>
 keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Begins@15:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Begins@15:27<S<Lacks>> delegation=sat:S<Lacks>::begin@8:7<Lacks>
 keys  key=sat:Begins@15:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Begins@15:27<S<Missing>> root[0]=requires (S<Missing> a) { }
+keys  key=sat:Begins@15:27<S<Missing>> delegation=sat:S<Missing>::begin@8:7<Missing>
 keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0
 keys  key=sat:Compares@16:27<S<Has>> root[0]=requires (S<Has> a) { }
+keys  key=sat:Compares@16:27<S<Has>> delegation=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
 keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Compares@16:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Compares@16:27<S<Lacks>> delegation=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks>
 keys  key=sat:Compares@16:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Compares@16:27<S<Missing>> root[0]=requires (S<Missing> a) { }
+keys  key=sat:Compares@16:27<S<Missing>> delegation=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing>
 keys  key=sat:HasValue@5:27<Has> rows=1 unaccounted=0
 keys  key=sat:HasValue@5:27<Has> root[0]=requires { }
 keys  key=sat:HasValue@5:27<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:HasValue@5:27<Lacks> root[0]=requires { }
 keys  key=sat:S<Has>::S@7:3<Has> rows=1 unaccounted=0
 keys  key=sat:S<Has>::S@7:3<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Has>::S@7:3<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Has>::begin@8:7<Has> rows=1 unaccounted=0
 keys  key=sat:S<Has>::begin@8:7<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Has>::begin@8:7<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> rows=1 unaccounted=0
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Lacks>::S@7:3<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:S<Lacks>::S@7:3<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Lacks>::S@7:3<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Lacks>::begin@8:7<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Missing>::S@7:3<Missing> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<Missing>::S@7:3<Missing> root[0]=false
 keys  key=sat:S<Missing>::S@7:3<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>

@@ -52,3 +52,4 @@ keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 rows=0 unaccounted=0
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 root[0]=Settled<T, Fixed>
+keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 delegation=default:Settled@25:62<type-parameter-0-0, Fixed>#2

@@ -199,42 +199,55 @@ failed-partial-special-ids.cpp:140:25-140:39  concept  'CMemberPartial' -> CMemb
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> rows=1 unaccounted=0
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[0]=X
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[1]=void_t<typename X::Y>
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[0]=X
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[1]=void_t<decltype(((X *)0)->~X())>
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void>...> trivial
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[0]=X
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[1]=void_t<decltype((*(X *)0).~X())>
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void>...> trivial
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[0]=X
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[1]=void_t<decltype((*(X *)0).~M())>
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void>...> trivial
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> rows=2 unaccounted=0
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[0]=X
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[1]=void_t<decltype(((int *)0)->~X::SF())>
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void>...> trivial
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[0]=X
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[1]=void_t<decltype(((Wrap<X> *)0)->~Wrap())>
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void>...> trivial
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[0]=X
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[1]=void_t<decltype((*(X *)0).operator-<int>())>
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<int>...> trivial
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> rows=1 unaccounted=0
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[0]=X
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[1]=void_t<decltype((*(X *)0).operator+())>
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<int>...> trivial
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> rows=1 unaccounted=0
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[0]=X
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[1]=void_t<decltype((*(X *)0).operator==(*(X *)0))>
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<bool>...> trivial
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> rows=2 unaccounted=0
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[0]=X
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[1]=void_t<decltype(&X::operator new)>
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<void *(*)(unsigned long)>...> trivial
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> rows=2 unaccounted=0
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[0]=X
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[1]=void_t<decltype(&X::operator+)>
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<int (X::*)()>...> trivial
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> rows=2 unaccounted=0
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[0]=X
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=void_t<decltype(&X::operator-)>
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<int (X::*)()>...> trivial
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[0]=X
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template X::Box>>
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> delegation=alias:void_t@failed-partial-special-ids.cpp:9:26<pack<UseTT<X::Box>>...> trivial
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> rows=1 unaccounted=0
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> root[0]=PDtorDecltype<X>::v
 keys  key=sat:CDtorLate@failed-partial-special-ids.cpp:125:27<X> rows=1 unaccounted=0

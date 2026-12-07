@@ -655,6 +655,43 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
+    /// WP-4510: an older snapshot's member defaults can lack the enclosing-class
+    /// outer-bound evidence needed to account for member default keys.
+    #[test]
+    fn old_member_default_accounting_replays() {
+        let d = scratch("old-member-default-accounting");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-member-delegated-default.cpp"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
+        let restored = ok(&d, &args);
+        assert_eq!(note(&restored), USED);
+        let old =
+            with_identity_component(&pch, "written-reference member default accounting", None);
+        std::fs::write(d.join("h.pch"), old).unwrap();
+        let replayed = ok(&d, &args);
+        assert_eq!(
+            note(&replayed),
+            "not used: written-reference member default accounting differs"
+        );
+        assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+        assert_eq!(restored.stdout, replayed.stdout);
+        assert!(
+            restored.stdout.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
+                && l.ends_with("<B>#1 rows=1 unaccounted=0")),
+            "{}",
+            restored.stdout
+        );
+    }
+
     /// WP-4658: a snapshot without the alias coverage policy can omit
     /// marks for its definition-time bindings.
     #[test]

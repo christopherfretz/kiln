@@ -15,14 +15,17 @@
 23:26-23:27  expr  'v' -> K<double>::v@15:20 q=23:15 in=static_assert@23:1
 keys  key=partial:K@19:8<double, void> rows=1 unaccounted=0 failed
 keys  key=partial:K@19:8<double, void> fail=constraint
-keys  key=partial:K@19:8<double, void> delegation=sat:K@19:8@19:8<double>
 keys  key=partial:K@19:8<double, void> root[0]=double
 keys  key=partial:K@19:8<double, void> root[1]=decltype(void(make<double>()))
+keys  key=partial:K@19:8<double, void> delegation=sat:K@19:8@19:8<double>
 keys  key=partial:K@19:8<int, void> rows=1 unaccounted=0
 keys  key=partial:K@19:8<int, void> root[0]=int
 keys  key=partial:K@19:8<int, void> root[1]=decltype(void(make<int>()))
+keys  key=partial:K@19:8<int, void> delegation=sat:K@19:8@19:8<int>
 keys  key=sat:K@19:8@19:8<double> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:K@19:8@19:8<double> root[0]=Small<double>
+keys  key=sat:K@19:8@19:8<double> delegation=sat:Small@12:28<double> trivial
 keys  key=sat:K@19:8@19:8<int> rows=0 unaccounted=0
 keys  key=sat:K@19:8@19:8<int> root[0]=Small<int>
+keys  key=sat:K@19:8@19:8<int> delegation=sat:Small@12:28<int> trivial
 token-less  12:49  builtin-conversion -> (builtin) in=Small@12:28 how=builtin

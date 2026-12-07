@@ -72,14 +72,16 @@ keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPoli
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> rows=0 unaccounted=0
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> root[0]=user::Enabled
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> root[1]=smart::void_t<smart::Holder<user::Enabled, 0>::base_t<user::Enabled>>
+keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> delegation=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled>
+keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> delegation=alias:smart::void_t@11:26<pack<const smart::SharedBase<user::Enabled, 0> *>...> trivial
 keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> rows=0 unaccounted=0 failed
 keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> fail=child child=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain>
-keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> delegation=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain>
 keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> root[0]=user::Plain
 keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> root[1]=failed
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> delegation=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain>
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> rows=0 unaccounted=0 failed
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> fail=child child=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy>
-keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> delegation=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy>
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[0]=user::WrongPolicy
 keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[1]=failed
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> delegation=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy>
 token-less  19:7  builtin-conversion -> (builtin) in=smart::Holder<user::Enabled, 0>::base_t@17:9 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=builtin

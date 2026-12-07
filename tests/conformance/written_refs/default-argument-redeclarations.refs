@@ -106,6 +106,8 @@
 58:39-58:43  template  'Impl' -> Impl@56:58 in=static_assert@58:1
 keys  key=alias:BoxUse@10:25<long> rows=0 unaccounted=0
 keys  key=alias:BoxUse@10:25<long> root[0]=Box<long>
+keys  key=alias:BoxUse@10:25<long> delegation=default:Box@9:67<long>#1
+keys  key=alias:BoxUse@10:25<long> delegation=default:Box@9:67<long, Traits<long>>#2
 keys  key=default:Box@9:67<int, Traits<int>>#2 rows=0 unaccounted=0
 keys  key=default:Box@9:67<int, Traits<int>>#2 root[0]=Alloc<int>
 keys  key=default:Box@9:67<int>#1 rows=0 unaccounted=0

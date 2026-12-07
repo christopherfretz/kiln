@@ -76,14 +76,14 @@ keys  key=default:DefaultHolder@30:8<X>#1 rows=1 unaccounted=0 failed
 keys  key=default:DefaultHolder@30:8<X>#1 fail=sema_typename_nested_not_type at=29:39
 keys  key=partial:HasAlias@27:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasAlias@27:8<X, void> fail=child child=alias:TypeOf@23:25<X>
-keys  key=partial:HasAlias@27:8<X, void> delegation=alias:TypeOf@23:25<X>
 keys  key=partial:HasAlias@27:8<X, void> root[0]=X
 keys  key=partial:HasAlias@27:8<X, void> root[1]=failed
+keys  key=partial:HasAlias@27:8<X, void> delegation=alias:TypeOf@23:25<X>
 keys  key=partial:HasDefault@34:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasDefault@34:8<X, void> fail=child child=default:DefaultHolder@30:8<X>#1
-keys  key=partial:HasDefault@34:8<X, void> delegation=default:DefaultHolder@30:8<X>#1
 keys  key=partial:HasDefault@34:8<X, void> root[0]=X
 keys  key=partial:HasDefault@34:8<X, void> root[1]=failed
+keys  key=partial:HasDefault@34:8<X, void> delegation=default:DefaultHolder@30:8<X>#1
 keys  key=partial:HasMemberVal@46:8<X, void> rows=2 unaccounted=0 failed
 keys  key=partial:HasMemberVal@46:8<X, void> fail=sema_member_type_via_access at=46:53
 keys  key=partial:HasMemberVal@46:8<X, void> root[0]=X

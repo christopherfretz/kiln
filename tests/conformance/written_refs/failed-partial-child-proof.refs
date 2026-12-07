@@ -24,6 +24,7 @@ keys  key=alias:En@failed-partial-child.cpp:8:24<true> root[0]=typename enable_i
 keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> rows=1 unaccounted=0
 keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> root[0]=X
 keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> root[1]=En<X::ok>
+keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> delegation=alias:En@failed-partial-child.cpp:8:24<true>
 keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> rows=0 unaccounted=0
 keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> root[0]=true
 keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> root[1]=void

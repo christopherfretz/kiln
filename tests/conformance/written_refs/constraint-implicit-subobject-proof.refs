@@ -111,14 +111,18 @@ constraint-implicit-subobject.h:37:46-37:47  type  'X' -> N::X@constraint-implic
 constraint-implicit-subobject.h:37:31-37:42  concept  'Unevaluated' -> Unevaluated@constraint-implicit-subobject.h:27:27 in=static_assert@constraint-implicit-subobject.h:37:1
 keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> rows=1 unaccounted=0
 keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> delegation=sat:f@constraint-implicit-subobject.h:10:52<N::X>
 keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> rows=1 unaccounted=0
 keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> delegation=sat:g@constraint-implicit-subobject.h:11:52<N::X>
 keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> rows=1 unaccounted=0
 keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> delegation=sat:h@constraint-implicit-subobject.h:12:53<N::X>
 keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> rows=1 unaccounted=0
 keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> rows=1 unaccounted=0
 keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> delegation=sat:j@constraint-implicit-subobject.h:13:52<N::X>
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> rows=2 unaccounted=0
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> root[0]=StableOuter<X>().i.b
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=0

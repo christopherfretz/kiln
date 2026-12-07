@@ -133,12 +133,17 @@ keys  key=nttp-type:detail::Early@24:9<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:detail::Early@24:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=sat:BeforeHole@28:27<n::A> rows=1 unaccounted=0
 keys  key=sat:BeforeHole@28:27<n::A> root[0]=true
+keys  key=sat:BeforeHole@28:27<n::A> delegation=nttp-type:detail::Early@24:9<n::A>#1
+keys  key=sat:BeforeHole@28:27<n::A> delegation=sat:detail::Early@24:9<n::A, 0, (no value)> trivial
 keys  key=sat:ClassCheck@34:27<n::A> rows=2 unaccounted=1
 keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
+keys  key=sat:ClassCheck@34:27<n::A> delegation=nttp-type:Class@30:50<n::A>#1
 keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
 keys  key=sat:DefaultHole@42:27<n::A> rows=0 unaccounted=0
-keys  key=sat:DefaultHole@42:27<n::A> delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
 keys  key=sat:DefaultHole@42:27<n::A> root[0]=true
+keys  key=sat:DefaultHole@42:27<n::A> delegation=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1
+keys  key=sat:DefaultHole@42:27<n::A> delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
+keys  key=sat:DefaultHole@42:27<n::A> delegation=sat:detail::DefaultBeforeHole@40:9<n::A, 0, (no value)> trivial
 keys  key=sat:FnAgain@36:27<n::A> rows=1 unaccounted=1
 keys  key=sat:FnAgain@36:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnAgain@36:27<n::A> unaccounted-misses=1
@@ -147,8 +152,12 @@ keys  key=sat:FnCheck@35:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnCheck@35:27<n::A> unaccounted-misses=1
 keys  key=sat:Full@26:27<n::A> rows=0 unaccounted=0
 keys  key=sat:Full@26:27<n::A> root[0]=detail::CT<n::A, n::A, 0>
+keys  key=sat:Full@26:27<n::A> delegation=nttp-type:detail::CT@22:9<n::A, n::A>#2
+keys  key=sat:Full@26:27<n::A> delegation=sat:detail::CT@22:9<n::A, n::A, 0> trivial
 keys  key=sat:Hole@27:27<n::A> rows=1 unaccounted=0
 keys  key=sat:Hole@27:27<n::A> root[0]=true
+keys  key=sat:Hole@27:27<n::A> delegation=nttp-type:detail::CT@22:9<n::A, (no value)>#2
+keys  key=sat:Hole@27:27<n::A> delegation=sat:detail::CT@22:9<n::A, (no value), 0> trivial
 token-less  21:39  builtin-conversion -> (builtin) in=detail::CT@22:9 spec=detail::CT@22:9 how=builtin
 token-less  22:55  builtin-conversion -> (builtin) in=detail::CT@22:9 how=builtin
 token-less  23:30  builtin-conversion -> (builtin) in=detail::Early@24:9 spec=detail::Early@24:9 how=builtin

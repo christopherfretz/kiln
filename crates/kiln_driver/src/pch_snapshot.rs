@@ -597,6 +597,10 @@ const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
 const NTTP_TYPE_KEYS: &str = "written-reference nttp-type keys";
 const NTTP_TYPE_KEYS_POLICY: &str = "1";
 
+/// The producer captured enclosing-class rows for member template defaults (WP-4510).
+const MEMBER_DEFAULT_KEYS: &str = "written-reference member default accounting";
+const MEMBER_DEFAULT_KEY_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -636,6 +640,7 @@ fn identity_and_list(
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
+        add(MEMBER_DEFAULT_KEYS, MEMBER_DEFAULT_KEY_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1026,6 +1031,11 @@ fn cxx_policy_difference(
                 "destructor written types differ",
             ),
             (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
+            (
+                MEMBER_DEFAULT_KEYS,
+                MEMBER_DEFAULT_KEY_POLICY,
+                "written-reference member default accounting differs",
+            ),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);

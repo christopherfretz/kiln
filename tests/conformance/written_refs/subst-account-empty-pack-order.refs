@@ -46,10 +46,12 @@ keys  key=partial:PA@21:8<S, L<pack<>...>, void> rows=0 unaccounted=0
 keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PA@21:8<S, L<pack<>...>, void> delegation=alias:void_t@10:27<pack<>...> trivial
 keys  key=partial:PB@28:8<S, L<pack<>...>, void> rows=0 unaccounted=0
 keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PB@28:8<S, L<pack<>...>, void> delegation=alias:void_t@10:27<pack<>...> trivial
 keys  key=partial:PF@35:8<L<pack<>...>, true> rows=1 unaccounted=0
 keys  key=partial:PF@35:8<L<pack<>...>, true> root[0]=L<>
 keys  key=partial:PF@35:8<L<pack<>...>, true> root[1]=true

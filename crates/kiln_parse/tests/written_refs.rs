@@ -16685,3 +16685,422 @@ S<int> s;
         }
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end recursive dump consumer check for WP-4510")]
+fn dump_delegation_walk_finds_incomplete_children_and_trivial_edges() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    // Parse all `keys  key=<id> ...` blocks from a dump and check completeness
+    // recursively from `root` per spec/ast.md §18.14.11.
+    #[derive(Default)]
+    struct KeyBlock {
+        unaccounted: Option<u32>,
+        delegations: Vec<(String, bool)>,
+        unlinked: Vec<String>,
+    }
+    fn parse_key_blocks(dump: &str) -> BTreeMap<String, KeyBlock> {
+        let mut map: BTreeMap<String, KeyBlock> = BTreeMap::new();
+        for line in dump.lines() {
+            let Some(rest) = line.strip_prefix("keys  key=") else { continue };
+            if let Some((head, tail)) = rest.split_once(" rows=") {
+                let unacc =
+                    tail.split_whitespace().find_map(|tok| tok.strip_prefix("unaccounted="));
+                let entry = map.entry(head.to_owned()).or_default();
+                entry.unaccounted = unacc.and_then(|v| v.parse::<u32>().ok());
+            } else if let Some((head, target)) = rest.split_once(" delegation=") {
+                let (target, trivial) = match target.strip_suffix(" trivial") {
+                    Some(t) => (t, true),
+                    None => (target, false),
+                };
+                map.entry(head.to_owned())
+                    .or_default()
+                    .delegations
+                    .push((target.to_owned(), trivial));
+            } else if let Some((head, target)) = rest.split_once(" unaccounted-delegation=") {
+                map.entry(head.to_owned()).or_default().unlinked.push(target.to_owned());
+            }
+        }
+        map
+    }
+    fn dump_walk_complete(
+        blocks: &BTreeMap<String, KeyBlock>,
+        root: &str,
+        visited: &mut BTreeSet<String>,
+    ) -> bool {
+        if !visited.insert(root.to_owned()) {
+            return true;
+        }
+        let Some(block) = blocks.get(root) else { return false };
+        if block.unaccounted != Some(0) || !block.unlinked.is_empty() {
+            return false;
+        }
+        for (target, trivial) in &block.delegations {
+            if *trivial {
+                assert!(
+                    !blocks.contains_key(target),
+                    "trivial edge {target} unexpectedly has a committed key block"
+                );
+                continue;
+            }
+            if !dump_walk_complete(blocks, target, visited) {
+                return false;
+            }
+        }
+        true
+    }
+
+    let src = "\
+template<class...> using Void = void;
+template<class T> constexpr bool impure_fn() { return sizeof(typename T::Tag) > 0; }
+template<class T> concept ChildImpure = impure_fn<T>();
+template<class T> concept ParentOverImpure = ChildImpure<T>;
+template<class T> concept ChildPure = requires { typename T::Tag; };
+template<class T> concept ParentOverPure = ChildPure<T>;
+template<class T, class = void> struct P { static constexpr int v = 0; };
+template<class T> struct P<T, Void<typename T::Tag>> { static constexpr int v = 1; };
+struct S { using Tag = int; };
+static_assert(ParentOverImpure<S>);
+static_assert(ParentOverPure<S>);
+static_assert(P<S>::v == 1);
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("walk.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat}");
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        let blocks = parse_key_blocks(&dump);
+
+        let impure_parent = blocks
+            .keys()
+            .find(|k| k.starts_with("sat:ParentOverImpure@"))
+            .unwrap_or_else(|| panic!("missing ParentOverImpure:\n{dump}"));
+        let impure_child = blocks
+            .keys()
+            .find(|k| k.starts_with("sat:ChildImpure@"))
+            .unwrap_or_else(|| panic!("missing ChildImpure:\n{dump}"));
+        assert_eq!(blocks[impure_parent].unaccounted, Some(0), "{dump}");
+        assert!(blocks[impure_child].unaccounted.unwrap_or(0) > 0, "{dump}");
+        assert!(
+            blocks[impure_parent].delegations.iter().any(|(t, triv)| t == impure_child && !triv),
+            "ParentOverImpure must expose linked delegation to ChildImpure:\n{dump}"
+        );
+        assert!(
+            !dump_walk_complete(&blocks, impure_parent, &mut BTreeSet::new()),
+            "recursive dump walk must reject parent over incomplete child:\n{dump}"
+        );
+
+        let pure_parent = blocks
+            .keys()
+            .find(|k| k.starts_with("sat:ParentOverPure@"))
+            .unwrap_or_else(|| panic!("missing ParentOverPure:\n{dump}"));
+        let pure_child = blocks
+            .keys()
+            .find(|k| k.starts_with("sat:ChildPure@"))
+            .unwrap_or_else(|| panic!("missing ChildPure:\n{dump}"));
+        assert!(
+            blocks[pure_parent].delegations.iter().any(|(t, triv)| t == pure_child && !triv),
+            "ParentOverPure must expose linked delegation to ChildPure:\n{dump}"
+        );
+        assert!(
+            dump_walk_complete(&blocks, pure_parent, &mut BTreeSet::new()),
+            "recursive dump walk must certify complete chain:\n{dump}"
+        );
+
+        let partial = blocks
+            .keys()
+            .find(|k| k.starts_with("partial:P@"))
+            .unwrap_or_else(|| panic!("missing partial:P:\n{dump}"));
+        assert!(
+            blocks[partial]
+                .delegations
+                .iter()
+                .any(|(t, triv)| t.starts_with("alias:Void@") && *triv),
+            "partial:P must expose trivial delegation to Void:\n{dump}"
+        );
+        assert!(
+            dump_walk_complete(&blocks, partial, &mut BTreeSet::new()),
+            "recursive dump walk must certify partial with trivial delegation:\n{dump}"
+        );
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers member default outer-bound soundness matrix")]
+fn member_default_outer_bound_credits_enclosing_rows() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = "\
+template<class X, class Y> struct Pair {};
+template<class... Xs> struct Tuple {};
+template<class T> struct O {
+  template<class U, class W = Pair<typename T::X, typename U::Y>>
+  struct I { using type = W; };
+  template<
+    class U,
+    class W1 = Pair<typename T::X, typename U::Y>,
+    class W2 = Pair<typename T::Z, typename U::Y>
+  >
+  struct Two { using first = W1; using second = W2; };
+  template<class U, class W = Pair<typename T::X, typename U::Y>>
+  struct Inh;
+  template<class U, class W>
+  struct Inh { using type = W; };
+  template<class U, class W = Pair<typename T::X, typename U::Y>>
+  using MemAlias = W;
+  template<class U, class W = Pair<typename T::X, typename U::Y>>
+  static constexpr bool mem_var = __is_same(W, Pair<typename T::X, typename U::Y>);
+  template<class U, typename T::template Box<U>::Val N = T::val + U::val>
+  struct MemNttp { static constexpr int value = N; };
+};
+template<class... Ts> struct EmptyPack {
+  template<class U, class W = Tuple<typename Ts::X..., typename U::Y>>
+  struct I { using type = W; };
+};
+struct A {
+  using X = int;
+  using Z = double;
+  static constexpr int val = 3;
+  template<class U> struct Box { using Val = typename U::Val; };
+};
+struct C {
+  using X = long;
+  using Z = float;
+  static constexpr int val = 5;
+  template<class U> struct Box { using Val = typename U::Val; };
+};
+struct B { using Y = short; using Val = int; static constexpr int val = 4; };
+struct NoY {};
+template<class T, class U> concept HasI = requires { typename O<T>::template I<U>; };
+
+static_assert(__is_same(O<A>::I<B>::type, Pair<int, short>));
+static_assert(__is_same(O<C>::I<B>::type, Pair<long, short>));
+static_assert(__is_same(O<A>::Two<B>::first, Pair<int, short>));
+static_assert(__is_same(O<A>::Two<B>::second, Pair<double, short>));
+static_assert(__is_same(O<A>::Inh<B>::type, Pair<int, short>));
+static_assert(__is_same(O<A>::MemAlias<B>, Pair<int, short>));
+static_assert(O<A>::mem_var<B>);
+static_assert(O<A>::MemNttp<B>::value == 7);
+static_assert(!HasI<A, NoY>);
+static_assert(__is_same(EmptyPack<>::I<B>::type, Tuple<short>));
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("mem_def.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat}");
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, &sm, Some(file));
+
+        let mut saw_outer_a = false;
+        let mut saw_outer_c = false;
+        let mut saw_two_w1 = false;
+        let mut saw_two_w2 = false;
+        let mut saw_inh = false;
+        let mut saw_alias = false;
+        let mut saw_var = false;
+        let mut saw_nttp_def = false;
+        let mut saw_nttp_ty = false;
+        let mut saw_failed_i = false;
+        let mut saw_empty_pack = false;
+
+        for (id, key) in refs.subst_keys() {
+            let name = ast
+                .decls
+                .get(key.template)
+                .name()
+                .as_ident()
+                .map_or("", |n| ast.symbols().as_str(n));
+            let ob = refs.subst_outer_bound(id);
+            match (key.kind, name, key.outcome) {
+                (SubstKind::DefaultArg, "I", SubstOutcome::Substituted) => {
+                    let is_empty_pack = ob.is_empty()
+                        && ast
+                            .decls
+                            .get(key.template)
+                            .ctx()
+                            .and_then(|c| ast.decls.get(c).name().as_ident())
+                            .map(|n| ast.symbols().as_str(n))
+                            == Some("EmptyPack");
+                    if is_empty_pack {
+                        // Fail-closed: empty enclosing pack expansion has no outer row.
+                        assert_eq!(key.unaccounted(), Some(1), "EmptyPack:\n{dump}");
+                        saw_empty_pack = true;
+                    } else {
+                        assert_eq!(key.unaccounted(), Some(0), "O<...>::I:\n{dump}");
+                        assert_eq!(ob.len(), 1, "expected 1 outer_bound on O<...>::I:\n{dump}");
+                        let spec_ctx = ast.decls.get(key.template).ctx().unwrap();
+                        assert_eq!(ob[0].spec, spec_ctx, "{dump}");
+                        if dump.contains("keys  key=default:O<A>::I@5:10<B>#1 rows=1 unaccounted=0")
+                            && !saw_outer_a
+                        {
+                            saw_outer_a = true;
+                        } else if dump
+                            .contains("keys  key=default:O<C>::I@5:10<B>#1 rows=1 unaccounted=0")
+                        {
+                            saw_outer_c = true;
+                        }
+                    }
+                }
+                (SubstKind::DefaultArg, "I", SubstOutcome::Failed) => {
+                    assert_eq!(key.unaccounted(), Some(0), "failed O<A>::I<NoY>:\n{dump}");
+                    assert_eq!(ob.len(), 1, "failed default must keep outer_bound:\n{dump}");
+                    saw_failed_i = true;
+                }
+                (SubstKind::DefaultArg, "Two", SubstOutcome::Substituted) => {
+                    assert_eq!(key.unaccounted(), Some(0), "Two:\n{dump}");
+                    assert_eq!(ob.len(), 1, "Two param must have isolated outer_bound:\n{dump}");
+                    let spelling = sm.span_text(refs.get(ob[0].entry).range).unwrap();
+                    let param_idx =
+                        key.parameter().and_then(|p| ast.template_parm(p)).map(|p| p.index);
+                    if param_idx == Some(1) {
+                        assert_eq!(spelling, "X", "W1 must credit only T::X:\n{dump}");
+                        saw_two_w1 = true;
+                    } else if param_idx == Some(2) {
+                        assert_eq!(spelling, "Z", "W2 must credit only T::Z:\n{dump}");
+                        saw_two_w2 = true;
+                    }
+                }
+                (SubstKind::DefaultArg, "Inh", SubstOutcome::Substituted) => {
+                    assert_eq!(key.unaccounted(), Some(0), "Inh:\n{dump}");
+                    assert_eq!(ob.len(), 1, "Inh outer_bound:\n{dump}");
+                    saw_inh = true;
+                }
+                (SubstKind::DefaultArg, "MemAlias", SubstOutcome::Substituted) => {
+                    assert_eq!(key.unaccounted(), Some(0), "MemAlias:\n{dump}");
+                    assert_eq!(ob.len(), 1, "MemAlias outer_bound:\n{dump}");
+                    saw_alias = true;
+                }
+                (SubstKind::DefaultArg, "mem_var", SubstOutcome::Substituted) => {
+                    assert_eq!(key.unaccounted(), Some(0), "mem_var:\n{dump}");
+                    assert_eq!(ob.len(), 1, "mem_var outer_bound:\n{dump}");
+                    saw_var = true;
+                }
+                (SubstKind::DefaultArg, "MemNttp", SubstOutcome::Substituted) => {
+                    assert_eq!(key.unaccounted(), Some(0), "MemNttp default:\n{dump}");
+                    assert_eq!(ob.len(), 1, "MemNttp default outer_bound:\n{dump}");
+                    assert_eq!(sm.span_text(refs.get(ob[0].entry).range), Some("val"));
+                    saw_nttp_def = true;
+                }
+                (SubstKind::NttpType, "MemNttp", SubstOutcome::Substituted) => {
+                    assert!(
+                        ob.is_empty(),
+                        "NttpType must not inherit DefaultArg outer_bound:\n{dump}"
+                    );
+                    saw_nttp_ty = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            saw_outer_a
+                && saw_outer_c
+                && saw_two_w1
+                && saw_two_w2
+                && saw_inh
+                && saw_alias
+                && saw_var
+                && saw_nttp_def
+                && saw_nttp_ty
+                && saw_failed_i
+                && saw_empty_pack,
+            "missing case(s) compat={compat}: outer_a={saw_outer_a} outer_c={saw_outer_c} \
+             w1={saw_two_w1} w2={saw_two_w2} inh={saw_inh} alias={saw_alias} var={saw_var} \
+             nttp_def={saw_nttp_def} nttp_ty={saw_nttp_ty} fail={saw_failed_i} \
+             empty={saw_empty_pack}\n{dump}"
+        );
+    }
+
+    // Cold vs warm parity: instantiating O<A> before matching P<A> must give the
+    // exact same written-refs key accounts and delegations as instantiating on demand.
+    let cold = "\
+template<class T> struct O {
+  template<class U, class W = typename T::template R<typename U::X>>
+  struct I { using type = W; };
+};
+struct A { template<class> using R = void; };
+struct B { using X = int; };
+template<class T, class = void> struct P { static constexpr int v = 0; };
+template<class T> struct P<T, typename O<T>::template I<B>::type> {
+  static constexpr int v = 1;
+};
+static_assert(P<A>::v == 1);
+";
+    let warm = format!("{cold}static_assert(sizeof(O<A>) > 0);\n");
+    let warm_first = cold.replace(
+        "static_assert(P<A>::v == 1);",
+        "static_assert(sizeof(O<A>) > 0);\nstatic_assert(P<A>::v == 1);",
+    );
+    for compat in [19, 22] {
+        let key_lines = |code: &str| -> Vec<String> {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("cw.cpp", code.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0);
+            tu.ast
+                .written_refs
+                .dump(&tu.ast, &sm, Some(file))
+                .lines()
+                .filter(|l| l.starts_with("keys  "))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(key_lines(&warm), key_lines(&warm_first), "cold vs warm compat={compat}");
+    }
+}

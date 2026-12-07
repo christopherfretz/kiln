@@ -29,3 +29,4 @@ keys  key=partial:F@15:26<A, void> root[1]=failed
 keys  key=partial:P@8:26<A, void> rows=1 unaccounted=0
 keys  key=partial:P@8:26<A, void> root[0]=A
 keys  key=partial:P@8:26<A, void> root[1]=Void<typename A::type>
+keys  key=partial:P@8:26<A, void> delegation=alias:Void@6:26<pack<int>...> trivial

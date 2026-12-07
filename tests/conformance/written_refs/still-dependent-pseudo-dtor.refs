@@ -49,7 +49,9 @@ keys  key=default:Wrap@22:79<X>#1 rows=2 unaccounted=0
 keys  key=default:Wrap@22:79<X>#1 root[0]=decltype(...((X *)0))
 keys  key=sat:CA@18:27<X> rows=0 unaccounted=0
 keys  key=sat:CA@18:27<X> root[0]=requires { }
+keys  key=sat:CA@18:27<X> delegation=alias:A@17:25<X>
 keys  key=sat:CW@23:27<X> rows=0 unaccounted=0
 keys  key=sat:CW@23:27<X> root[0]=requires { }
+keys  key=sat:CW@23:27<X> delegation=default:Wrap@22:79<X>#1
 token-less  17:67  builtin-conversion -> (builtin) in=A@17:25 spec=A@17:25 how=builtin
 token-less  22:67  builtin-conversion -> (builtin) in=Wrap@22:79 spec=Wrap@22:79 how=builtin

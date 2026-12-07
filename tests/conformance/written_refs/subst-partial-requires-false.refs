@@ -840,6 +840,7 @@ keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> rows=1 unaccounted=0
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> delegation=sat:H6Same@529:37<int, int> trivial
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> rows=2 unaccounted=0
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[0]=NXX
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[1]=H4

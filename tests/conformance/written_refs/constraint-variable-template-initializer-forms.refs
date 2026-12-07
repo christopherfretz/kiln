@@ -155,8 +155,10 @@ keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=0 failed
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> fail=constraint
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> root[0]=Bad
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> delegation=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16@constraint-variable-template-initializer-forms.h:69:16<Bad> trivial
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> rows=0 unaccounted=0
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> root[0]=Good
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> delegation=sat:can_end_impl@constraint-variable-template-initializer-forms.h:69:16@constraint-variable-template-initializer-forms.h:69:16<Good> trivial
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> rows=0 unaccounted=1 unsatisfied
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> root[0]=another_call
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> unaccounted-misses=1
@@ -168,6 +170,7 @@ keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::
 keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> unaccounted-misses=1
 keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> root[0]=from_trait
+keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> delegation=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X>
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> rows=0 unaccounted=1
@@ -175,9 +178,10 @@ keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> unaccounted-misses=1
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked
+keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> delegation=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X>
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> rows=0 unaccounted=1 unsatisfied
-keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> delegation=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad>
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> root[0]=can_end
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> delegation=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad>
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> unaccounted-misses=1
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> rows=0 unaccounted=1
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> root[0]=can_end

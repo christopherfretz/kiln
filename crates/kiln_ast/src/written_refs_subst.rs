@@ -279,6 +279,11 @@ impl WrittenRefs {
         let written = Self::subst_written_decl(ast, base);
         if self.has_subst_region_for(written, kind) {
             written
+        } else if kind == SubstKind::DefaultArg
+            && let Some(&owner) = ast.templates.inherited_defaults.get(written)
+            && self.has_subst_region_for(owner, kind)
+        {
+            owner
         } else {
             let first = ast.first(written);
             if self.has_subst_region_for(first, kind) { first } else { written }
@@ -371,8 +376,9 @@ impl WrittenRefs {
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
-    /// specialization `DeclId`s) for instantiated member partial `decl`
-    /// (nothing when keys are off or `entries` is empty; WP-4245 D7).
+    /// specialization `DeclId`s) for instantiated member partial or default
+    /// parameter `decl` (nothing when keys are off or `entries` is empty;
+    /// WP-4245 D7, WP-4510).
     pub fn set_outer_bound(&mut self, decl: DeclId, entries: &[OuterBoundEntry]) {
         if !self.subst_keys_on() || entries.is_empty() {
             return;
@@ -385,7 +391,7 @@ impl WrittenRefs {
     }
 
     /// The explicit `(entry, enclosing_spec)` outer-bound records of member
-    /// partial `decl`.
+    /// partial or default parameter `decl`.
     pub fn subst_outer_bound_of(&self, decl: DeclId) -> &[OuterBoundEntry] {
         match self.subst.outer_bound.get(&decl) {
             Some(&(lo, len)) => {
@@ -805,6 +811,7 @@ impl WrittenRefs {
                 t.region_spans = new_spans;
             }
         }
+        let mut dropped_ob: HashSet<DeclId> = HashSet::new();
         if !t.outer_bound.is_empty() {
             let any_ob_dropped = t.outer_bound.values().any(|&(lo, len)| {
                 t.outer_bound_entries[lo as usize..lo as usize + len as usize]
@@ -817,6 +824,7 @@ impl WrittenRefs {
                 for (&d, &(lo, len)) in &t.outer_bound {
                     let slice = &t.outer_bound_entries[lo as usize..lo as usize + len as usize];
                     if slice.iter().any(|e| e.entry.index() >= n) {
+                        dropped_ob.insert(d);
                         continue;
                     }
                     let start = new_entries.len() as u32;
@@ -838,7 +846,12 @@ impl WrittenRefs {
                 return true;
             }
             let rdecl = t.key_region_decl.get(&id).copied().unwrap_or(k.template);
-            if dropped_regions.contains(&rdecl) || dropped_regions.contains(&k.template) {
+            if dropped_regions.contains(&rdecl)
+                || dropped_regions.contains(&k.template)
+                || k.parameter().is_some_and(|p| dropped_regions.contains(&p))
+                || dropped_ob.contains(&rdecl)
+                || dropped_ob.contains(&k.template)
+            {
                 return true;
             }
             if let Some(&(nr_lo, nr_len)) = t.key_not_reached_spans.get(&id)
@@ -1339,11 +1352,12 @@ impl WrittenRefs {
         }
     }
 
-    /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
-    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
-    /// (`unaccounted=?` when no account is available), then one line per slot
-    /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
-    /// the blocks sorted by their first line, each once.
+    /// The `keys` block (§18.14.6, WP-4245 §5.5, WP-4510), after the entries:
+    /// per key one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
+    /// (`unaccounted=?` when no account is available), failure lines, one line
+    /// per slot of its root (`root[<i>]=<text>`, as written:
+    /// [`Self::write_root_slot`]), delegation edges and explanatory account
+    /// lines; the blocks sorted by their first line, each once.
     pub(super) fn dump_key_blocks(
         &self,
         ast: &crate::Ast,
@@ -1390,8 +1404,9 @@ impl WrittenRefs {
                     Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
                 }
-                if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
-                    let mut named = 0usize;
+                let incomplete = k.unaccounted().filter(|&n| n != 0);
+                let mut named = 0usize;
+                if incomplete.is_some() {
                     let mut write_entry = |entry: WrittenRefId, short: bool| {
                         let r = self.get(entry);
                         let reason = if short { "reach-short" } else { "silent" };
@@ -1413,25 +1428,9 @@ impl WrittenRefs {
                             write_entry(entry, short);
                         }
                     }
-                    for &d in self.subst_delegations(id) {
-                        if self.is_delegation_linked(ast, d) {
-                            continue;
-                        }
-                        let _ = write!(body, "keys  {key} unaccounted-delegation=");
-                        if let Some(other) = self.subst_delegation_key(d) {
-                            body.push_str(&headers[other.index()]);
-                        } else {
-                            Self::write_key_identity(
-                                (d.kind, d.template, d.args, d.extra),
-                                ast,
-                                canon,
-                                pos,
-                                &mut body,
-                            );
-                        }
-                        body.push('\n');
-                        named += 1;
-                    }
+                }
+                named += self.dump_key_delegations(id, &key, ast, keys, pos, &mut body);
+                if let Some(count) = incomplete {
                     let misses = self.subst_misses(id);
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
@@ -1454,9 +1453,51 @@ impl WrittenRefs {
         }
     }
 
-    /// The attempt lines of key `id` (§18.14.12): its failure point, the
-    /// entries not reached after the failure, and its delegations to
-    /// failed or rejected keys (every delegation when `id` itself failed).
+    /// Prints every delegation edge of key `id` (§18.14.11, WP-4510) and
+    /// returns the count of unlinked edges.
+    fn dump_key_delegations(
+        &self,
+        id: SubstKeyId,
+        key: &str,
+        ast: &crate::Ast,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
+        pos: &dyn Fn(Loc) -> String,
+        body: &mut String,
+    ) -> usize {
+        let (canon, headers) = keys;
+        let mut unlinked = 0usize;
+        for &d in self.subst_delegations(id) {
+            let target = self.subst_delegation_key(d);
+            let linked = match target {
+                Some(other) => self.subst_key(other).unaccounted().is_some(),
+                None => self.is_delegation_trivial(ast, d),
+            };
+            let field = if linked { "delegation" } else { "unaccounted-delegation" };
+            let _ = write!(body, "keys  {key} {field}=");
+            if let Some(other) = target {
+                body.push_str(&headers[other.index()]);
+            } else {
+                Self::write_key_identity(
+                    (d.kind, d.template, d.args, d.extra),
+                    ast,
+                    canon,
+                    pos,
+                    body,
+                );
+            }
+            if linked && target.is_none() {
+                body.push_str(" trivial");
+            }
+            body.push('\n');
+            if !linked {
+                unlinked += 1;
+            }
+        }
+        unlinked
+    }
+
+    /// The attempt lines of key `id` (§18.14.12): its failure point and the
+    /// entries not reached after the failure.
     fn dump_attempt_lines(
         &self,
         id: SubstKeyId,
@@ -1472,18 +1513,6 @@ impl WrittenRefs {
         for &skipped in self.subst_after_failure(id) {
             let at = pos(self.get(skipped).range.lo);
             let _ = writeln!(body, "keys  {key} not-reached=after-failure at={at}");
-        }
-        let failed = |k: SubstKeyId| {
-            matches!(self.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-        };
-        for &d in self.subst_delegations(id) {
-            if let Some(other) = self.subst_delegation_key(d)
-                && (failed(id) || failed(other))
-            {
-                let _ = write!(body, "keys  {key} delegation=");
-                Self::write_key(self.subst_key(other), ast, canon, pos, body);
-                body.push('\n');
-            }
         }
     }
 
@@ -2436,5 +2465,178 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    /// WP-4510: the dump prints every delegation on every key (including
+    /// `unaccounted=0` and `unaccounted=?` parents), marks trivial unkeyed
+    /// targets with ` trivial`, keeps unlinked edges as
+    /// `unaccounted-delegation=` without duplicating them on failed keys,
+    /// and never prints an attempt delegation twice.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "pins every delegation edge shape in one graph")]
+    fn dump_shows_every_delegation_edge() {
+        use crate::types::TemplateArg;
+        use crate::written_refs::{FailReason, SUBST_NO_ACCOUNT};
+        use crate::{Ast, DeclHead, QualType};
+        use kiln_source::symbol::Interner;
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let file = sm
+            .add_virtual("d.cpp", "P\nC0\nC1\nTriv\nMiss\nNoAcc\nFailP\nNoAccP\n".to_owned())
+            .unwrap();
+        let mut ast = Ast::new(Arc::new(Interner::new()), crate::types::TypeContext::default());
+        let tu = ast.tu;
+        let [parent, child_ok, child_bad, triv, miss, no_acc, fail_p, no_acc_p] = [
+            ("P", 0),
+            ("C0", 2),
+            ("C1", 5),
+            ("Triv", 8),
+            ("Miss", 13),
+            ("NoAcc", 18),
+            ("FailP", 24),
+            ("NoAccP", 30),
+        ]
+        .map(|(name, offset)| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            ast.builder().namespace(DeclHead::new(tu, name, sm.loc(file, offset)), false, None)
+        });
+        let args = ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+        let mut t = table(true);
+        let e = t
+            .push(WrittenRef {
+                range: Span::new(sm.loc(file, 0), sm.loc(file, 1)),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap();
+        // Trivial alias region (empty span) vs non-trivial missing alias (no region).
+        t.set_subst_region(
+            triv,
+            &[RegionSpan { lo: 0, hi: 0, part: RegionPart::AliasType, index: 0 }],
+        );
+        t.commit_subst_with_account(
+            SubstKind::Alias,
+            SubstOutcome::Substituted,
+            child_ok,
+            args,
+            0,
+            &[],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        t.commit_subst_with_account(
+            SubstKind::Alias,
+            SubstOutcome::Substituted,
+            child_bad,
+            args,
+            0,
+            &[],
+            &[],
+            SubstAccountCommit { unaccounted: 2, misses: 2, ..Default::default() },
+        )
+        .unwrap();
+        t.commit_subst_with_account(
+            SubstKind::Alias,
+            SubstOutcome::Failed,
+            no_acc,
+            args,
+            0,
+            &[],
+            &[],
+            SubstAccountCommit {
+                unaccounted: SUBST_NO_ACCOUNT,
+                failure: Some(SubstFail {
+                    entry: Some(e),
+                    child: SubstFail::NO_CHILD,
+                    reason: FailReason::MISMATCH,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let d_ok = SubstDelegation { kind: SubstKind::Alias, template: child_ok, args, extra: 0 };
+        let d_bad = SubstDelegation { kind: SubstKind::Alias, template: child_bad, args, extra: 0 };
+        let d_triv = SubstDelegation { kind: SubstKind::Alias, template: triv, args, extra: 0 };
+        let d_miss = SubstDelegation { kind: SubstKind::Alias, template: miss, args, extra: 0 };
+        let d_no_acc = SubstDelegation { kind: SubstKind::Alias, template: no_acc, args, extra: 0 };
+        // Parent with unaccounted=0 delegating to child_ok (0), child_bad (2), and trivial.
+        t.commit_subst_with_account(
+            SubstKind::PartialMatch,
+            SubstOutcome::Substituted,
+            parent,
+            args,
+            0,
+            &[],
+            &[RootSlot::ty(QualType::INT)],
+            SubstAccountCommit {
+                unaccounted: 0,
+                delegations: &[d_ok, d_bad, d_triv],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Failed parent delegating to child_ok (linked) and no_acc (committed but unaccounted=?).
+        t.commit_subst_with_account(
+            SubstKind::PartialMatch,
+            SubstOutcome::Failed,
+            fail_p,
+            args,
+            0,
+            &[],
+            &[RootSlot::FAILED],
+            SubstAccountCommit {
+                unaccounted: 1,
+                failure: Some(SubstFail { entry: None, child: 1, reason: FailReason::CHILD }),
+                delegations: &[d_ok, d_no_acc],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Parent with unaccounted=? still shows its linked and unlinked delegations.
+        t.commit_subst_with_account(
+            SubstKind::PartialMatch,
+            SubstOutcome::Substituted,
+            no_acc_p,
+            args,
+            0,
+            &[],
+            &[],
+            SubstAccountCommit {
+                unaccounted: SUBST_NO_ACCOUNT,
+                delegations: &[d_ok, d_miss],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let out = t.dump(&ast, &sm, Some(file));
+        for want in [
+            "keys  key=partial:P@1:1<int> delegation=alias:C0@2:1<int>",
+            "keys  key=partial:P@1:1<int> delegation=alias:C1@3:1<int>",
+            "keys  key=partial:P@1:1<int> delegation=alias:Triv@4:1<int> trivial",
+            "keys  key=partial:FailP@7:1<int> delegation=alias:C0@2:1<int>",
+            "keys  key=partial:FailP@7:1<int> unaccounted-delegation=alias:NoAcc@6:1<int>",
+            "keys  key=partial:NoAccP@8:1<int> delegation=alias:C0@2:1<int>",
+            "keys  key=partial:NoAccP@8:1<int> unaccounted-delegation=alias:Miss@5:1<int>",
+        ] {
+            assert_eq!(
+                out.lines().filter(|&l| l == want).count(),
+                1,
+                "expected exactly one {want:?}\n{out}"
+            );
+        }
+        // Unlinked `NoAcc` (unaccounted=?) must NOT also print as a linked `delegation=`.
+        assert!(
+            !out.lines()
+                .any(|l| l == "keys  key=partial:FailP@7:1<int> delegation=alias:NoAcc@6:1<int>"),
+            "unlinked attempt target should not also print as linked delegation\n{out}"
+        );
     }
 }

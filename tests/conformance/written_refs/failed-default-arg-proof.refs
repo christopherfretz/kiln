@@ -18,5 +18,6 @@ keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 rows=1 unaccounted=0
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 root[0]=typename X::type
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> rows=0 unaccounted=0
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> root[0]=requires { }
+keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> delegation=default:W@failed-default-arg.cpp:13:54<X>#1
 token-less  failed-default-arg.cpp:14:37  builtin-conversion -> (builtin) in=f@failed-default-arg.cpp:14:23 spec=f<X>@failed-default-arg.cpp:14:23 how=builtin
 token-less  failed-default-arg.cpp:15:22  builtin-conversion -> (builtin) in=f@failed-default-arg.cpp:15:6 how=builtin

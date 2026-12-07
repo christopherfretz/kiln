@@ -170,36 +170,48 @@ failed-partial-conversion.cpp:109:32-109:42  concept  'CFixedVoid' -> CFixedVoid
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> rows=3 unaccounted=0
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> root[0]=X
 keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> root[1]=void_t<decltype(&X::operator Box<int>)>
+keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<X::Box<int> (X::*)()>...> trivial
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> rows=3 unaccounted=0
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[0]=X
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[1]=void_t<decltype(&Fixed::operator int)>
+keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int (Fixed::*)()>...> trivial
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[0]=X
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[1]=void_t<decltype((*(Fixed *)0).operator void *())>
+keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
+keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<void *>...> trivial
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> rows=2 unaccounted=0
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> root[0]=TypedefOnly
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> root[1]=void_t<decltype(((TypedefOnly *)0)->operator int())>
+keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> rows=2 unaccounted=0
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> root[0]=X
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> root[1]=void_t<decltype(((X *)0)->operator int())>
+keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> rows=2 unaccounted=0
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> root[0]=TypedefOnly
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> root[1]=void_t<decltype((*(TypedefOnly *)0).operator int())>
+keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> rows=2 unaccounted=0
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> root[0]=X
 keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> root[1]=void_t<decltype((*(X *)0).operator int())>
+keys  key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> rows=2 unaccounted=0
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> root[0]=X
 keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> root[1]=void_t<decltype((*(X *)0).operator int())>
+keys  key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int>...> trivial
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> rows=3 unaccounted=0
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> root[0]=TypedefOnly
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> root[1]=void_t<decltype(&TypedefOnly::operator int)>
+keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<TypedefOnly, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int (TypedefOnly::*)()>...> trivial
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> rows=3 unaccounted=0
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> root[0]=X
 keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> root[1]=void_t<decltype(&X::operator int)>
+keys  key=partial:PQual@failed-partial-conversion.cpp:42:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<int (X::*)()>...> trivial
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> rows=3 unaccounted=0
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> root[0]=X
 keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> root[1]=void_t<decltype(&X::operator Box<int>)>
+keys  key=partial:PTmplArg@failed-partial-conversion.cpp:77:8<X, void> delegation=alias:void_t@failed-partial-conversion.cpp:9:26<pack<Box<int> (X::*)()>...> trivial
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> rows=1 unaccounted=0
 keys  key=sat:CDepTmpl@failed-partial-conversion.cpp:99:27<X> root[0]=PDepTmpl<X>::v
 keys  key=sat:CFixedQual@failed-partial-conversion.cpp:101:27<X> rows=1 unaccounted=0

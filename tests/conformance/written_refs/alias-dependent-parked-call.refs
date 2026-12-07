@@ -85,6 +85,7 @@ keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 rows=0 unaccounted=0
 keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 root[0]=MixedCheck<T, Fixed>
 keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 rows=0 unaccounted=0
 keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 root[0]=GenerateCheck<ConcreteSeq>
+keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 delegation=alias:GenerateCheck@48:7<ConcreteSeq>
 keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 rows=0 unaccounted=0
 keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 root[0]=GenerateCheck<T>
 keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 rows=0 unaccounted=0

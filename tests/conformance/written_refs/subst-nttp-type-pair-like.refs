@@ -88,11 +88,13 @@ keys  key=partial:EnableIf@14:8<true, bool> root[0]=true
 keys  key=partial:EnableIf@14:8<true, bool> root[1]=bool
 keys  key=partial:HasPairGate@58:8<int, NoDef, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasPairGate@58:8<int, NoDef, void> fail=child child=nttp-type:PairGate@46:8<int, NoDef>#2
-keys  key=partial:HasPairGate@58:8<int, NoDef, void> delegation=nttp-type:PairGate@46:8<int, NoDef>#2
 keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[1]=NoDef
 keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[2]=failed
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> delegation=nttp-type:PairGate@46:8<int, NoDef>#2
 keys  key=partial:HasPairGate@58:8<int, int, void> rows=0 unaccounted=0
 keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
+keys  key=partial:HasPairGate@58:8<int, int, void> delegation=nttp-type:PairGate@46:8<int, int>#2
+keys  key=partial:HasPairGate@58:8<int, int, void> delegation=alias:VoidT@51:7<pack<PairGate<int, int, true>>...> trivial

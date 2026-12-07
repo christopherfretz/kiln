@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
     /// The parameter that supplies the default, including defaults inherited
     /// from an earlier redeclaration. Its written `=` bounds occurrences,
     /// and its region describes the default of an instantiated member.
-    fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
+    pub(super) fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
         let ast = &self.ast;
@@ -2711,8 +2711,21 @@ impl Sema<'_, '_> {
                 // keyed, its outcome is checked for divergence, and failed
                 // child defaults link to enclosing attempts.
                 if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                    let owner = self.ast.templates.inherited_defaults.get(p).copied().unwrap_or(p);
+                    let region_decl = if !refs.subst_outer_bound_of(owner).is_empty() {
+                        owner
+                    } else if !refs.subst_outer_bound_of(p).is_empty() {
+                        p
+                    } else {
+                        source
+                    };
                     default_key = self.key_scope_open_with_region(
-                        d.kind, d.template, source, d.args, d.extra, None,
+                        d.kind,
+                        d.template,
+                        region_decl,
+                        d.args,
+                        d.extra,
+                        None,
                     );
                     if let Some(key) = default_key {
                         self.key_scope_defer_parent(key, parent);
