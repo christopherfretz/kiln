@@ -852,7 +852,10 @@ static_assert(z1 == 1 && z2 == 1 && [:r2:]::v == 1);
         Arch::X86_64,
         true,
     );
+}
 
+#[test]
+fn directive_scanner_comments_and_non_raw_string_prefixes() {
     // Multi-line block comment containing a line starting with `#` must not
     // cause a following reference on the closing line to be refused as a
     // directive.
@@ -866,6 +869,32 @@ static_assert(z1 == 1 && z2 == 1 && [:r2:]::v == 1);
         Arch::X86_64,
         false,
     );
+
+    // `$`, non-ASCII UTF-8, and UCN identifiers ending in `R` before `"(` must
+    // not be misparsed as raw strings that hide a following `#pragma` directive.
+    for (label, ident) in
+        [("dollar_ident_R", "a$R"), ("utf8_ident_R", "\u{00e9}R"), ("ucn_ident_R", "\\u00e9R")]
+    {
+        let src = format!(
+            "namespace llvm {{ constexpr int tag = 8; }}\n\
+             #define {ident}\n\
+             const char *k = {ident}\"(\";\n\
+             #pragma clang attribute push(__attribute__((annotate(\"k\", llvm::tag))), apply_to = function)\n\
+             void tagged_fn();\n\
+             #pragma clang attribute pop\n\
+             const char *z = \")\";\n"
+        );
+        let u = parse(&src);
+        let target = [u.sym("mason")];
+        let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &target)], ..Default::default() };
+        assert!(
+            matches!(
+                rename_rewrites(&u.ast, &u.sm, &cf),
+                Err(NsViewError::MacroOperatorOrDirective(_))
+            ),
+            "{label}: expected MacroOperatorOrDirective refusal"
+        );
+    }
 }
 
 // --- 4. Every §4.3 refusal rule ---

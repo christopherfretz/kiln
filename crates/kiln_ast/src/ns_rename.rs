@@ -1430,6 +1430,109 @@ fn skip_raw_string(text: &[u8], quote_pos: usize) -> Option<usize> {
     None
 }
 
+fn skip_ucn(text: &[u8], i: usize) -> Option<usize> {
+    if text.get(i) != Some(&b'\\') {
+        return None;
+    }
+    let (kind, after_kind) = next_logical_byte(text, i + 1)?;
+    match kind {
+        b'u' | b'U' => {
+            if let Some((b'{', mut m)) = next_logical_byte(text, after_kind) {
+                while let Some((b, next)) = next_logical_byte(text, m) {
+                    m = next;
+                    if b == b'}' {
+                        return Some(m);
+                    }
+                    if !b.is_ascii_hexdigit() {
+                        return None;
+                    }
+                }
+                return None;
+            }
+            let digits = if kind == b'u' { 4 } else { 8 };
+            let mut k = after_kind;
+            for _ in 0..digits {
+                let (b, next) = next_logical_byte(text, k)?;
+                if !b.is_ascii_hexdigit() {
+                    return None;
+                }
+                k = next;
+            }
+            Some(k)
+        }
+        b'N' => {
+            let (b'{', mut m) = next_logical_byte(text, after_kind)? else { return None };
+            while let Some((b, next)) = next_logical_byte(text, m) {
+                m = next;
+                if b == b'}' {
+                    return Some(m);
+                }
+                if matches!(b, b'\n' | b'\r') {
+                    return None;
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn skip_pp_number(text: &[u8], mut i: usize) -> usize {
+    while i < text.len() {
+        if let Some(next) = skip_line_splice(text, i) {
+            i = next;
+        } else if let Some(next) = skip_ucn(text, i) {
+            i = next;
+        } else if matches!(
+            text[i],
+            b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'.' | b'\'' | 0x80..=0xff
+        ) {
+            let exp = matches!(text[i], b'e' | b'E' | b'p' | b'P');
+            i += 1;
+            if exp && let Some((b'+' | b'-', after)) = next_logical_byte(text, i) {
+                i = after;
+            }
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn skip_ident_or_raw_string(text: &[u8], mut i: usize) -> usize {
+    let mut prefix = [0u8; 4];
+    let mut plen = 0usize;
+    let mut pure_ascii_ident = true;
+    while i < text.len() {
+        if let Some(next) = skip_line_splice(text, i) {
+            i = next;
+        } else if let Some(next) = skip_ucn(text, i) {
+            pure_ascii_ident = false;
+            i = next;
+        } else if matches!(text[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_') {
+            if plen < prefix.len() {
+                prefix[plen] = text[i];
+            }
+            plen += 1;
+            i += 1;
+        } else if matches!(text[i], b'$' | 0x80..=0xff) {
+            pure_ascii_ident = false;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if pure_ascii_ident
+        && plen <= 3
+        && matches!(&prefix[..plen], b"R" | b"LR" | b"uR" | b"UR" | b"u8R")
+        && let Some((b'"', after_quote)) = next_logical_byte(text, i)
+        && let Some(after) = skip_raw_string(text, after_quote - 1)
+    {
+        return after;
+    }
+    i
+}
+
 /// Scans `text` from the start of the file, returning sorted half-open byte
 /// ranges `[start, end)` of preprocessing directives (respecting multi-line
 /// block comments, line comments, line splices, raw strings, and quoted
@@ -1493,35 +1596,19 @@ fn directive_ranges(text: &[u8]) -> Vec<(u32, u32)> {
             }
             b'0'..=b'9' => {
                 at_line_start = false;
-                while i < text.len() {
-                    if let Some(next) = skip_line_splice(text, i) {
-                        i = next;
-                    } else if matches!(text[i], b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'.' | b'\'')
-                    {
-                        let exp = matches!(text[i], b'e' | b'E' | b'p' | b'P');
-                        i += 1;
-                        if exp && matches!(text.get(i), Some(b'+' | b'-')) {
-                            i += 1;
-                        }
-                    } else {
-                        break;
-                    }
-                }
+                i = skip_pp_number(text, i);
             }
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+            b'.' if next_logical_byte(text, i + 1).is_some_and(|(b, _)| b.is_ascii_digit()) => {
                 at_line_start = false;
-                let start = i;
-                while i < text.len()
-                    && matches!(text[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
-                {
-                    i += 1;
-                }
-                if matches!(&text[start..i], b"R" | b"LR" | b"uR" | b"UR" | b"u8R")
-                    && text.get(i) == Some(&b'"')
-                    && let Some(after) = skip_raw_string(text, i)
-                {
-                    i = after;
-                }
+                i = skip_pp_number(text, i);
+            }
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | 0x80..=0xff => {
+                at_line_start = false;
+                i = skip_ident_or_raw_string(text, i);
+            }
+            b'\\' if skip_ucn(text, i).is_some() => {
+                at_line_start = false;
+                i = skip_ident_or_raw_string(text, i);
             }
             _ => {
                 at_line_start = false;
@@ -1716,5 +1803,21 @@ mod tests {
         let z_off = u32::try_from(src.windows(8).position(|w| w == b"define Z").unwrap()).unwrap();
         assert!(!offset_in_ranges(&ranges, not_dir));
         assert!(offset_in_ranges(&ranges, z_off));
+
+        // `$`, non-ASCII UTF-8, UCN, line-spliced, and pp-number prefixes
+        // ending in `R` before `"(` are NOT raw-string literals, so following
+        // `#pragma` directives must still be recorded.
+        for src in [
+            "const char *k = a$R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = \u{00e9}R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = \\u00e9R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = a\\\nR\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "auto k = .5R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+        ] {
+            let bytes = src.as_bytes();
+            let ranges = directive_ranges(bytes);
+            let tag_off = u32::try_from(src.find("llvm::tag").unwrap()).unwrap();
+            assert!(offset_in_ranges(&ranges, tag_off), "missed pragma in:\n{src}");
+        }
     }
 }
