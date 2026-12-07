@@ -33,7 +33,7 @@ refs_mod.cppm:20:39-20:40  expr  'p' -> p@refs_mod.cppm:20:34 in=lead@refs_mod.c
 refs_mod.cppm:20:44-20:47  nns  'geo' -> geo@refs_mod.cppm:4:18 q=::refs_mod.cppm:20:42 in=lead@refs_mod.cppm:20:20 routes=qual(::->geo@refs_mod.cppm:4:18)
 refs_mod.cppm:20:49-20:51  nns  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=refs_mod.cppm:20:44 in=lead@refs_mod.cppm:20:20 routes=qual(geo@refs_mod.cppm:4:18->geo::Pt@refs_mod.cppm:5:8)
 refs_mod.cppm:20:54-20:56  member  'Pt' -> geo::Pt::~Pt@refs_mod.cppm:5:8 q=refs_mod.cppm:20:49 tilde=refs_mod.cppm:20:53 in=lead@refs_mod.cppm:20:20
-refs_mod.cppm:20:54-20:56  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=refs_mod.cppm:20:49 tilde=refs_mod.cppm:20:53 in=lead@refs_mod.cppm:20:20 how=injected
+refs_mod.cppm:20:54-20:56  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 q=refs_mod.cppm:20:49 tilde=refs_mod.cppm:20:53 dtor-of=member@refs_mod.cppm:20:54 in=lead@refs_mod.cppm:20:20 how=injected
 refs_mod.cppm:25:40-25:41  expr  'i' -> i@refs_mod.cppm:25:22 in=geo::Grid::operator[]@refs_mod.cppm:25:7
 refs_mod.cppm:27:8-27:10  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 in=geo::operator+@refs_mod.cppm:27:11
 refs_mod.cppm:27:21-27:23  type  'Pt' -> geo::Pt@refs_mod.cppm:5:8 in=a@refs_mod.cppm:27:24

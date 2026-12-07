@@ -3667,5 +3667,101 @@ fn moved_template_and_nested_member_owner_spellings_use_inline_namespace_lookup(
     });
 }
 
+#[test]
+fn dtor_companion_rows_do_not_fork_requal_qualifier_chains() {
+    let src = concat!(
+        "namespace legacy::detail { struct Item { ~Item() {} }; }\n",
+        "namespace legacy {\n",
+        "  struct Wrapper {\n",
+        "    detail::Item member;\n",
+        "    void destroy() { member.detail::Item::~Item(); }\n",
+        "  };\n",
+        "}\n",
+        "namespace qual_ns {\n",
+        "  struct Node { ~Node() {} };\n",
+        "  using NodeAlias = Node;\n",
+        "}\n",
+        "namespace scalar_ns { using ScalarAlias = int; }\n",
+        "namespace fwd_ns {\n",
+        "  class Buf;\n",
+        "  template<class T> T as();\n",
+        "  class Buf { public: ~Buf() {} };\n",
+        "  void destroy_unqual() { as<Buf>().~Buf(); }\n",
+        "}\n",
+        "void f(qual_ns::Node *np, int *ip) {\n",
+        "  np->qual_ns::Node::~NodeAlias();\n",
+        "  ip->scalar_ns::ScalarAlias::~ScalarAlias();\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+
+        // 1. Repro: member.detail::Item::~Item() — respelling `detail` works
+        // and the companion `type 'Item'` is linked without forking.
+        let detail_id = row(fe, src.find("detail::Item::~Item").unwrap(), RefRole::Nns);
+        let item_nns = row(fe, src.find("Item::~Item").unwrap(), RefRole::Nns);
+        let item_mem = row(fe, src.find("::~Item()").unwrap() + 3, RefRole::Member);
+        let item_comp = row(fe, src.find("::~Item()").unwrap() + 3, RefRole::Type);
+        assert_eq!(refs.dtor_primary(item_comp), Some(item_mem));
+        assert_eq!(refs.dtor_companion(item_mem), Some(item_comp));
+        // Non-forked successor check for `Item` NNS when skipping companions.
+        let item_succs: Vec<WrittenRefId> = refs
+            .iter()
+            .filter(|&(id, r)| {
+                !refs.is_dtor_companion(id)
+                    && r.qualifier.link() == kiln_ast::written_refs::QualLink::Entry(item_nns)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(item_succs, vec![item_mem]);
+        let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+        let path = respell_admissible(&session, detail_id, 0, legacy_ns, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::legacy::");
+        assert_eq!(
+            respell_admissible(&session, item_comp, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::NoNameToken)
+        );
+
+        // 2. Alias-qualified class dtor: np->qual_ns::Node::~NodeAlias().
+        let qns_id = row(fe, src.find("qual_ns::Node::~NodeAlias").unwrap(), RefRole::Nns);
+        let node_nns = row(fe, src.find("Node::~NodeAlias").unwrap(), RefRole::Nns);
+        let alias_mem = row(fe, src.find("~NodeAlias").unwrap() + 1, RefRole::Member);
+        let alias_comp = row(fe, src.find("~NodeAlias").unwrap() + 1, RefRole::Type);
+        assert_eq!(refs.dtor_primary(alias_comp), Some(alias_mem));
+        let qns_succs: Vec<WrittenRefId> = refs
+            .iter()
+            .filter(|&(id, r)| {
+                !refs.is_dtor_companion(id)
+                    && r.qualifier.link() == kiln_ast::written_refs::QualLink::Entry(qns_id)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(qns_succs, vec![node_nns]);
+        let path = respell_admissible(&session, qns_id, 0, NsRef::Real(ast.tu), true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::");
+
+        // 3. Genuine scalar pseudo-destructor: ip->scalar_ns::ScalarAlias::~ScalarAlias().
+        let sns_id =
+            row(fe, src.find("scalar_ns::ScalarAlias::~ScalarAlias").unwrap(), RefRole::Nns);
+        let pseudo_tilde = row(fe, src.find("~ScalarAlias").unwrap() + 1, RefRole::Type);
+        assert_eq!(refs.dtor_primary(pseudo_tilde), None);
+        let path = respell_admissible(&session, sns_id, 0, NsRef::Real(ast.tu), true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::");
+
+        // 4. Unqualified forward-declared class dtor: as<Buf>().~Buf().
+        let buf_mem = row(fe, src.find(".~Buf()").unwrap() + 2, RefRole::Member);
+        let buf_comp = row(fe, src.find(".~Buf()").unwrap() + 2, RefRole::Type);
+        assert_eq!(refs.dtor_primary(buf_comp), Some(buf_mem));
+        assert_eq!(refs.dtor_companion(buf_mem), Some(buf_comp));
+        assert_eq!(
+            requal_admissible(&session, buf_comp, NsRef::Real(ast.tu), false),
+            Err(RequalReason::NoNameToken)
+        );
+    });
+}
+
 #[path = "ns_requal/member_declarators.rs"]
 mod member_declarators;

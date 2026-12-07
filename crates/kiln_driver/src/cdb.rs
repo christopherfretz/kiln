@@ -8,19 +8,22 @@
 //! which build systems concatenate (between `[` and `]`) into a
 //! `compile_commands.json`. The arguments are clang's
 //! (`Clang::DumpCompilationDatabase`): the driver executable, `-x<type>`,
-//! the input, `-o <out>`, `--driver-mode=g++` under `kiln++`, the command
-//! line without its inputs, `-o`, `-x` and dependency options (a valued
-//! option with a separate value rendered separately, `-target X` as
-//! `--target=X`), then `--target=<triple>`. The file is truncated once per
-//! driver run and written whatever the jobs' outcome; `-###` runs no job
-//! and writes none, as clang's.
+//! the input, `-o <out>`, `--driver-mode=g++` under `kiln++`,
+//! `-fclang-compat=<major>` when inferred from a versioned clang program name
+//! (WP-4725), the command line without its inputs, `-o`, `-x` and dependency
+//! options (a valued option with a separate value rendered separately,
+//! `-target X` as `--target=X`), then `--target=<triple>`. The file is
+//! truncated once per driver run and written whatever the jobs' outcome;
+//! `-###` runs no job and writes none, as clang's.
 
 use std::path::Path;
 
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_source::Span;
 
-use crate::args::{Args, DriverMode, Input, Lang, SEPARATE_OR_EQ, Valued, split_valued};
+use crate::args::{
+    Args, ClangCompatSource, DriverMode, Input, Lang, SEPARATE_OR_EQ, Valued, split_valued,
+};
 use crate::toolchain::Toolchain;
 
 /// One frontend job of the fragment: its input and output (`None` under
@@ -98,6 +101,9 @@ pub(crate) fn fragment(args: &Args, tc: &Toolchain, jobs: &[CdbJob<'_>]) -> Stri
         }
         if args.mode == DriverMode::Gxx {
             arg("--driver-mode=g++");
+        }
+        if args.predef.clang_compat_source == ClangCompatSource::ProgramName {
+            arg(&format!("-fclang-compat={}", args.predef.clang_compat.major()));
         }
         for a in &rest {
             arg(a);

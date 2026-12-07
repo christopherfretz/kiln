@@ -92,7 +92,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-f[no-]builtin`, `-fno-builtin-<name>` (repeatable), `-ffreestanding`, `-fhosted` | clang's library-builtin switches (WP-808): `Args::no_builtin()` is the last `-f[no-]builtin` negative or the last `-ffreestanding` / `-fhosted` freestanding (`-fbuiltin` does not cancel `-ffreestanding`); `Args::no_builtin_fns()` the sorted `-fno-builtin-<name>` names, none under `no_builtin()` (the clang driver drops them). They reach sema (`ParseOptions::no_builtin{,_fns}`: no library-builtin recognition, spec/sema.md §5.4), codegen (`CodegenOptions::no_builtin{,_fns}`, spec/codegen.md "no-builtin") and the feature queries (`__has_builtin` of a library builtin is 0, spec/pp.md) |
 | `-fsigned-char`, `-funsigned-char` (`-fno-unsigned-char`, `-fno-signed-char` are their synonyms; the last one wins) | the signedness of plain `char` ([basic.fundamental]/7), overriding the target's (signed on x86-64, unsigned on AArch64): it sets `TargetTypes::char_signed` of the `kiln_abi::Target` the parser, sema, the Oven and codegen use, the `#if` evaluator's character type ([cpp.cond]), and adds or removes `__CHAR_UNSIGNED__` as clang 19 does (see "Predefines") |
 | `-finput-charset=<v>`, `-fexec-charset=<v>` | the source and execution character sets ([lex.charset]/1, [lex.phases]/1.1): kiln reads source as UTF-8 and encodes ordinary literals as UTF-8, so, as clang's driver, it accepts only `UTF-8` (any letter case) and changes nothing; another value is the driver error `invalid value '<v>' in '-finput-charset=<v>'` (WP-726; folly passes `-finput-charset=UTF-8`) |
-| `-fclang-compat=<major>` | kiln: which clang release's observable output to reproduce, `19` or `22` (default since WP-394, the oracle switch; the library-level defaults, `ClangCompat::default()` and every crate's `clang_compat`, follow it since WP-413): predefined macros and `__has_*` answers (spec/pp.md "clang compatibility level"), diagnostic text and names, AST dump types and deprecation warnings (spec/sema.md §1.1, spec/ast-dump.md §2, spec/codegen.md); any other value is an error |
+| `-fclang-compat=<major>` | kiln: which clang release's observable output to reproduce, `19` or `22` (default `22` since WP-394, the oracle switch; the library-level defaults, `ClangCompat::default()` and every crate's `clang_compat`, follow it since WP-413; without the flag, a versioned clang driver name `clang-NN`, `clang++-NN` or `clang-cpp-NN` with a supported `NN` infers `NN`, WP-4725): predefined macros and `__has_*` answers (spec/pp.md "clang compatibility level"), diagnostic text and names, AST dump types and deprecation warnings (spec/sema.md §1.1, spec/ast-dump.md §2, spec/codegen.md); any other value is an error |
 | `-W...`, `-w`, `-pedantic`, `-ferror-limit=`, `-fdiagnostics-format=`, `-f[no-]color-diagnostics`, `-f[no-]caret-diagnostics`, ... | diagnostic options, validated and applied by `kiln_diag::DiagOptions` (`spec/diag.md`) |
 | `-fkiln-reproducible-time` | see "Reproducible time" |
 | `-fkiln-source-path-style=<clang\|gcc>` | kiln: how `__builtin_FILE()`, `__builtin_FILE_NAME()`, `std::source_location::current()` (also as a default argument) and `std::meta::source_location_of` spell a file (`SourcePathStyle`, `SourceManager::presumed_file_name`; WP-636). `clang` (the default): the presumed name as written, as clang 19 and 22 (`SourceLocExpr::EvaluateInContext`), so `-I /p//inc/./` gives `/p//inc/./x.h`; `gcc`: GCC 16.1's, an included file named by the path GCC's header search built, not normalized (`-I /p//inc/./` gives `/p//inc/./x.h`, `-I inc//` gives `inc//x.h`), and by its realpath when found through a system directory and that is shorter (`-isystem /p//inc/./` gives `/p/inc/x.h`; spec/reflection.md §3.9, WP-1262). `-fmacro-prefix-map=` applies after either; `__FILE__` and `__BASE_FILE__` keep clang's spelling under both. Any other value is an error, printed as `language not recognized: '<v>'` (the `lib.rs:146` wording defect, see `-fmacro-prefix-map=`); the last one wins |
@@ -456,7 +456,9 @@ Every `-g` flag is implemented, accepted as clang's default, or an error.
   `-gno-record-gcc-switches` wins, off by default): the compile unit's
   `flags:` field holds the command line, as clang's
   `-dwarf-debug-flags`: the executable's path (`kiln` for `kiln++`, then
-  `--driver-mode=g++`, as clang writes `clang --driver-mode=g++`), then
+  `--driver-mode=g++`, as clang writes `clang --driver-mode=g++`, and
+  `-fclang-compat=<major>` when inferred from a versioned clang program
+  name, WP-4725), then
   each argument, a space or backslash escaped with a backslash. clang
   re-renders each argument from its option table (`-DX` as `-D X`,
   `-grecord-gcc-switches` as `-grecord-command-line`); kiln writes them
@@ -980,6 +982,15 @@ C++ mode (clang's `g++` mode); every other name is `kiln` mode (clang's
 any other value is the error `unsupported argument '<v>' to option
 '--driver-mode='`. `kiln_driver::run` runs as `kiln++`;
 `kiln_driver::run_as(argv0, ...)` takes the name.
+
+The program name also supplies a default `-fclang-compat` level when no
+explicit `-fclang-compat=` appears anywhere on the command line (WP-4725,
+`clang_compat_from_program_name`): take the basename, strip `.exe`, and if
+it is `clang-NN`, `clang++-NN` or `clang-cpp-NN` where `NN` is a supported
+major (`ClangCompat::from_major`), select `NN`. Unversioned names (`clang`,
+`clang++`), non-clang names (`kiln++-0.1`, `c++-14`), and unsupported majors
+silently keep the default (`22`). An explicit `-fclang-compat=` always wins
+regardless of position.
 
 A third mode is the dependency scanner: a basename `kiln-scan-deps`,
 `clang-scan-deps` or `clang-scan-deps-<version>` runs
@@ -3339,7 +3350,9 @@ line per frontend job (`-E`, `-M`, `-fsyntax-only`, each source of `-S`,
 
 which build systems concatenate into `compile_commands.json`. `output` is
 left out under `-fsyntax-only`; a link names each source's temporary
-object; `--driver-mode=g++` only under `kiln++`. The command line is
+object; `--driver-mode=g++` only under `kiln++`; `-fclang-compat=<major>`
+is emitted after it when inferred from a versioned clang program name
+(WP-4725). The command line is
 clang's rendering: without the inputs, `-o`, `-x`, `-MJ` and the other
 dependency options, a joined or separately valued option as two
 strings (`-D`, `X=1`; `-I=inc` as `-I`, `=inc`), an `=`-joined one
@@ -4195,8 +4208,10 @@ and `codegen`.
   selected; with none, `LLVM backend: none (kiln supports LLVM 19 and
   22)`. It never says `clang version` (the identity rule, "Identity").
 
-- `-v` prints the same to standard error, plus the selected GCC
-  installation. For each input it then prints clang's search-list block:
+- `-v` prints the same to standard error, plus the selected clang
+  compatibility level and its source (`Clang compat: <major> (flag|program
+  name|default)`, WP-4725) and the selected GCC installation. For each input
+  it then prints clang's search-list block:
   the `ignoring nonexistent directory` and `ignoring duplicate directory`
   notes, the `#include "..." search starts here:` and
   `#include <...> search starts here:` sections, and

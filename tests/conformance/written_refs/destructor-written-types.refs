@@ -3,7 +3,7 @@
 29:3-29:7  type  'Impl' -> Impl@17:8 in=Expected::get@29:9
 30:17-30:20  expr  'get' -> Expected::get@29:9 in=Expected::~Expected<T>@30:3 would-be-dep routes=none
 30:25-30:35  member  'error_type' -> Impl::~Impl@19:3 tilde=30:24 in=Expected::~Expected<T>@30:3
-30:25-30:35  type  'error_type' -> Expected::error_type@27:9 tilde=30:24 in=Expected::~Expected<T>@30:3
+30:25-30:35  type  'error_type' -> Expected::error_type@27:9 tilde=30:24 dtor-of=member@30:25 in=Expected::~Expected<T>@30:3
 42:18-42:21  type  'Box' -> detail::Box@34:8 in=detail::BoxAlias@42:7
 43:21-43:24  type  'Box' -> detail::Box@34:8 in=detail::ShadowAlias@43:7
 55:24-55:25  type  'T' -> T@54:20 in=detail::WrapAlias@55:7
@@ -33,29 +33,29 @@
 91:3-91:7  type  'Impl' -> Impl@17:8 in=iv@91:8
 93:3-93:5  expr  'ip' -> ip@88:20 in=use_all@88:6
 93:8-93:12  member  'Impl' -> Impl::~Impl@19:3 tilde=93:7 in=use_all@88:6
-93:8-93:12  type  'Impl' -> Impl@17:8 tilde=93:7 in=use_all@88:6
+93:8-93:12  type  'Impl' -> Impl@17:8 tilde=93:7 dtor-of=member@93:8 in=use_all@88:6
 94:3-94:5  expr  'ip' -> ip@88:20 in=use_all@88:6
 94:8-94:17  member  'self_type' -> Impl::~Impl@19:3 tilde=94:7 in=use_all@88:6
-94:8-94:17  type  'self_type' -> Impl::self_type@18:9 tilde=94:7 in=use_all@88:6
+94:8-94:17  type  'self_type' -> Impl::self_type@18:9 tilde=94:7 dtor-of=member@94:8 in=use_all@88:6
 95:3-95:5  expr  'bp' -> bp@88:37 in=use_all@88:6
 95:8-95:16  member  'BoxAlias' -> detail::Box::~Box@35:3 tilde=95:7 in=use_all@88:6
-95:8-95:16  type  'BoxAlias' -> detail::BoxAlias@42:7 tilde=95:7 in=use_all@88:6 udir=detail@90:3 routes=ord(::,udir=detail@90:3->detail::BoxAlias@42:7)
+95:8-95:16  type  'BoxAlias' -> detail::BoxAlias@42:7 tilde=95:7 dtor-of=member@95:8 in=use_all@88:6 udir=detail@90:3 routes=ord(::,udir=detail@90:3->detail::BoxAlias@42:7)
 96:3-96:5  expr  'bp' -> bp@88:37 in=use_all@88:6
 96:8-96:19  member  'ShadowAlias' -> detail::Box::~Box@35:3 tilde=96:7 in=use_all@88:6
-96:8-96:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 tilde=96:7 in=use_all@88:6 udir=detail@90:3 routes=ord(::->ShadowAlias@60:15),ord(::,udir=detail@90:3->detail::ShadowAlias@43:7)
+96:8-96:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 tilde=96:7 dtor-of=member@96:8 in=use_all@88:6 udir=detail@90:3 routes=ord(::->ShadowAlias@60:15),ord(::,udir=detail@90:3->detail::ShadowAlias@43:7)
 97:3-97:5  expr  'wp' -> wp@88:60 in=use_all@88:6
 97:8-97:17  member  'WrapAlias' -> detail::Wrap<int>::~Wrap@48:3 tilde=97:7 in=use_all@88:6
-97:8-97:17  type  'WrapAlias' -> detail::WrapAlias@55:7 tilde=97:7 in=use_all@88:6 udir=detail@90:3 routes=ord(::,udir=detail@90:3->detail::WrapAlias@55:7)
+97:8-97:17  type  'WrapAlias' -> detail::WrapAlias@55:7 tilde=97:7 dtor-of=member@97:8 in=use_all@88:6 udir=detail@90:3 routes=ord(::,udir=detail@90:3->detail::WrapAlias@55:7)
 98:3-98:5  expr  'np' -> np@89:29 in=use_all@88:6
 98:7-98:14  nns  'qual_ns' -> qual_ns@62:11 in=use_all@88:6 routes=ord(::->qual_ns@62:11)
 98:16-98:20  nns  'Node' -> qual_ns::Node@63:8 q=98:7 in=use_all@88:6 routes=qual(qual_ns@62:11->qual_ns::Node@63:8)
 98:23-98:27  member  'Node' -> qual_ns::Node::~Node@64:3 q=98:16 tilde=98:22 in=use_all@88:6
-98:23-98:27  type  'Node' -> qual_ns::Node@63:8 q=98:16 tilde=98:22 in=use_all@88:6 how=injected
+98:23-98:27  type  'Node' -> qual_ns::Node@63:8 q=98:16 tilde=98:22 dtor-of=member@98:23 in=use_all@88:6 how=injected
 99:3-99:5  expr  'np' -> np@89:29 in=use_all@88:6
 99:7-99:14  nns  'qual_ns' -> qual_ns@62:11 in=use_all@88:6 routes=ord(::->qual_ns@62:11)
 99:16-99:20  nns  'Node' -> qual_ns::Node@63:8 q=99:7 in=use_all@88:6 routes=qual(qual_ns@62:11->qual_ns::Node@63:8)
 99:23-99:32  member  'NodeAlias' -> qual_ns::Node::~Node@64:3 q=99:16 tilde=99:22 in=use_all@88:6
-99:23-99:32  type  'NodeAlias' -> qual_ns::NodeAlias@69:7 q=99:7 tilde=99:22 in=use_all@88:6 routes=qual(qual_ns@62:11->qual_ns::NodeAlias@69:7)
+99:23-99:32  type  'NodeAlias' -> qual_ns::NodeAlias@69:7 q=99:7 tilde=99:22 dtor-of=member@99:23 in=use_all@88:6 routes=qual(qual_ns@62:11->qual_ns::NodeAlias@69:7)
 100:3-100:5  expr  'iv' -> iv@91:8 in=use_all@88:6
 100:17-100:19  expr  'iv' -> iv@91:8 in=use_all@88:6
 101:3-101:5  expr  'xv' -> xv@92:7 in=use_all@88:6
@@ -76,10 +76,10 @@
 109:26-109:29  type  'Box' -> detail::Box@34:8 q=109:18 in=bp@109:31 routes=qual(detail@33:11->detail::Box@34:8)
 110:3-110:5  expr  'bp' -> bp@109:31 in=use_shadows@109:6
 110:8-110:19  member  'ShadowAlias' -> detail::Box::~Box@35:3 tilde=110:7 in=use_shadows@109:6
-110:8-110:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 found=ShadowAlias@60:15 tilde=110:7 in=use_shadows@109:6
+110:8-110:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 found=ShadowAlias@60:15 tilde=110:7 dtor-of=member@110:8 in=use_shadows@109:6
 111:3-111:5  expr  'xp' -> xp@109:40 in=use_shadows@109:6
 111:8-111:16  type  'IntAlias' -> detail::IntAlias@44:7 found=IntAlias@59:15 tilde=111:7 in=use_shadows@109:6
 114:21-114:29  template  'Expected' -> Expected@23:8 in=e@114:36
 114:41-114:42  expr  'e' -> e@114:36 in=force_expected@114:6
 114:45-114:53  member  'Expected' -> Expected<int>::~Expected@30:3 tilde=114:44 in=force_expected@114:6
-114:45-114:53  type  'Expected' -> Expected@23:8 tilde=114:44 in=force_expected@114:6
+114:45-114:53  type  'Expected' -> Expected@23:8 tilde=114:44 dtor-of=member@114:45 in=force_expected@114:6

@@ -318,9 +318,10 @@ impl Sema<'_, '_> {
     }
 
     /// Records the written destructor type-name row (`RefRole::Type`, with
-    /// `tilde` and the same lookup mark as `member_id`) alongside the tilde
-    /// `Member` (or `Expr` for `X::~X()`) row of a class destructor
-    /// `MemberExpr` (spec/ast.md §18.4, WP-4668).
+    /// `tilde`, a typed companion link to `member_id`, and the same lookup
+    /// mark as `member_id`) alongside the tilde `Member` (or `Expr` for
+    /// `X::~X()`) row of a class destructor `MemberExpr` (spec/ast.md §18.4,
+    /// WP-4668, WP-4721).
     pub fn note_written_dtor_type(
         &mut self,
         e: Option<ExprId>,
@@ -382,6 +383,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_specifier_namespace(type_id, ns);
         }
         self.ast.written_refs.set_tilde(type_id, tilde);
+        self.ast.written_refs.set_dtor_companion(type_id, member_id);
         self.ast.written_refs.copy_mark(member_id, type_id);
     }
 
