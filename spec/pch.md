@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 270)
+u32 FORMAT_VERSION                      little-endian (now 271)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -298,6 +298,12 @@ Version 270 (WP-4742) extends `RegionPart` with `ReturnType`, `ParamType`,
 `Noexcept`, and `Explicit` so `WrittenRefs::subst_region` exposes
 pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
 §18.14.11, §18.14.12).
+
+Version 271 (WP-4786) carries dependent range-for definition-context
+ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
+still-dependent pattern origins (`stmt_pattern_origins`),
+`TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
+in `WrittenRefsSection` (spec/ast.md §18.15).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -7089,3 +7089,136 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
         }
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers both PCH 271 and BMI 180 round-trips")]
+fn wp4786_dependent_range_for_and_divergences_round_trip_through_pch_and_bmi() {
+    const HDR_BODY: &str = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 3; }
+}
+namespace op_ns {
+  bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+}
+namespace def_ns {
+  using namespace op_ns;
+  template <class C> int sum_uninst(const C &c) {
+    int s = 0;
+    for (auto x : c) s += x;
+    return s;
+  }
+  template <class Outer> auto make_lam(Outer) {
+    return [](const auto &c) {
+      int s = 0;
+      for (auto x : c) s += x;
+      return s;
+    };
+  }
+  inline int eager() { return sum_uninst(it_ns::R{}); }
+}
+";
+    const CONSUMER_BODY: &str = r"
+int use_it() {
+  it_ns::R r{};
+  int arr[2] = {1, 2};
+  auto lam = def_ns::make_lam(0);
+  return def_ns::sum_uninst(r) + def_ns::sum_uninst(arr) + lam(r);
+}
+";
+
+    // 1. PCH round-trip (FORMAT_VERSION 271).
+    {
+        let dir = scratch("wp4786-pch");
+        std::fs::write(dir.join("h.h"), format!("#pragma once\n{HDR_BODY}")).unwrap();
+        std::fs::write(dir.join("u.cpp"), format!("#include \"h.h\"\n{CONSUMER_BODY}")).unwrap();
+        let pch = kiln(
+            &dir,
+            &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+        );
+        assert_eq!(pch.code, 0, "pch build:\n{}", pch.stderr);
+        let via_pch = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.h.pch",
+                "-fkiln-dump-written-refs",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch use:\n{}", via_pch.stderr);
+        let direct =
+            kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"]);
+        assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+        assert_eq!(via_pch.stdout, direct.stdout, "PCH dump must match direct parse");
+        assert!(
+            !via_pch.stdout.contains("routes=incomplete"),
+            "PCH incomplete:\n{}",
+            via_pch.stdout
+        );
+        assert!(
+            via_pch.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_pch.stdout.contains("udir=op_ns@")
+                && via_pch.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "PCH missing expected rows/divergence:\n{}",
+            via_pch.stdout
+        );
+    }
+
+    // 2. BMI round-trip (IMAGE_VERSION 180).
+    {
+        let dir = scratch("wp4786-bmi");
+        std::fs::write(
+            dir.join("wp4786_mod.cppm"),
+            format!("export module wp4786_mod;\nexport {{\n{HDR_BODY}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("imp.cpp"), format!("import wp4786_mod;\n{CONSUMER_BODY}"))
+            .unwrap();
+        let built = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4786_mod.cppm",
+                "-o",
+                "wp4786_mod.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+        let via_bmi = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4786_mod=wp4786_mod.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi import:\n{}", via_bmi.stderr);
+        assert!(
+            !via_bmi.stdout.contains("routes=incomplete"),
+            "BMI incomplete:\n{}",
+            via_bmi.stdout
+        );
+        assert!(
+            via_bmi.stdout.contains("range-ne -> (dependent)")
+                && via_bmi.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_bmi.stdout.contains("udir=op_ns@")
+                && via_bmi.stdout.contains("spec=def_ns::sum_uninst<int[2]>")
+                && via_bmi.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "BMI missing expected rows/divergence:\n{}",
+            via_bmi.stdout
+        );
+    }
+}

@@ -57,6 +57,9 @@ pub struct RangeForHead {
     end_call: Option<ExprId>,
     deref: Option<ExprId>,
     oper_set: Option<OperSetId>,
+    /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
+    /// dependent range-for (§18.15.2, WP-4786).
+    pattern_stmt: Option<StmtId>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -105,6 +108,9 @@ struct Parts {
     /// Definition-context operator candidates (`!=`, `==`, `++`, `*`) for a
     /// dependent range-for being instantiated.
     oper_set: Option<OperSetId>,
+    /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
+    /// dependent range-for (§18.15.2, WP-4786).
+    pattern_stmt: Option<StmtId>,
 }
 
 impl Sema<'_, '_> {
@@ -271,6 +277,7 @@ impl Sema<'_, '_> {
             depth,
             build: true,
             oper_set: None,
+            pattern_stmt: None,
         };
         let name = self.intern(&format!("__range{depth}"));
         self.for_range_from_init(parts, range, name)
@@ -439,6 +446,7 @@ impl Sema<'_, '_> {
             end_call: None,
             deref: None,
             oper_set: parts.oper_set,
+            pattern_stmt: parts.pattern_stmt,
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -1069,6 +1077,7 @@ impl Sema<'_, '_> {
                 depth: parts.depth,
                 build: false,
                 oper_set: parts.oper_set,
+                pattern_stmt: parts.pattern_stmt,
             };
             s.for_range_from_init_unchecked(retry, adjusted)
         });
@@ -1124,10 +1133,11 @@ impl Sema<'_, '_> {
         };
         let stmt = self.builder().cxx_for_range_stmt(data, head.loc);
         if head.begin.is_none() {
-            self.note_dependent_range_for_opers(stmt, head.oper_set);
+            self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
             self.note_token_less_range_for(
                 stmt,
+                head.pattern_stmt,
                 head.loc,
                 head.colon,
                 head.is_array,
@@ -1159,6 +1169,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         depth: usize,
         oper_set: Option<OperSetId>,
+        pattern_stmt: Option<StmtId>,
     ) -> Option<RangeForHead> {
         let parts = Parts {
             init,
@@ -1170,6 +1181,7 @@ impl Sema<'_, '_> {
             depth,
             build: true,
             oper_set,
+            pattern_stmt,
         };
         self.for_range_from_init(parts, range, range_name)
     }

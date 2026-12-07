@@ -843,7 +843,22 @@ token-less  kiln_meta.h:403:15  builtin-conversion -> (builtin) in=std::meta::da
 token-less  kiln_meta.h:433:30  builtin-conversion -> (builtin) in=std::span::size_@kiln_meta.h:433:22 how=builtin
 token-less  kiln_meta.h:440:59  builtin-conversion -> (builtin) in=std::span::empty@kiln_meta.h:440:18 how=builtin
 token-less  kiln_meta.h:514:28  builtin-conversion -> (builtin) in=std::meta::n@kiln_meta.h:514:24 how=builtin
+token-less  kiln_meta.h:515:5  range-begin -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-end -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-ne -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:515:5  range-inc -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-deref -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
 token-less  kiln_meta.h:519:12  builtin-conversion -> (builtin) in=std::meta::p@kiln_meta.h:519:8 how=builtin
 token-less  kiln_meta.h:520:28  builtin-conversion -> (builtin) in=std::meta::i@kiln_meta.h:520:24 how=builtin
+token-less  kiln_meta.h:521:5  range-begin -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-end -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-ne -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:521:5  range-inc -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-deref -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
 token-less  kiln_meta.h:553:26  builtin-conversion -> (builtin) in=std::n@kiln_meta.h:553:22 how=builtin
+token-less  kiln_meta.h:554:3  range-begin -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-end -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-ne -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:554:3  range-inc -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-deref -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
 token-less  kiln_meta.h:558:12  builtin-conversion -> (builtin) in=std::define_static_array@kiln_meta.h:551:53 how=builtin

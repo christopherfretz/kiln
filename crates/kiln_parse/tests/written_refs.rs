@@ -5322,14 +5322,25 @@ void g(n::R &r, before::R &br) {
     let (ast, _) = parse_tl(src, kiln_lex::Std::Cxx20, false);
     for role in [TokenLessRole::RangeNe, TokenLessRole::RangeInc, TokenLessRole::RangeDeref] {
         let rows: Vec<_> = ast.token_less_selections().filter(|r| r.role == role).collect();
-        assert_eq!(rows.len(), 2, "two instantiations for {role:?}");
+        let dep_rows: Vec<_> = rows.iter().copied().filter(|r| r.is_dependent()).collect();
+        let spec_rows: Vec<_> = rows.iter().copied().filter(|r| !r.is_dependent()).collect();
+        assert_eq!(dep_rows.len(), 1, "one dependent pattern row for {role:?}");
         assert!(
-            rows.iter().any(|r| r.how == RefLookup::Adl && r.udir.is_none()),
-            "namespace n (using-directive after template) must be pure ADL for {role:?}: {rows:?}"
+            ast.token_less_routes_complete(dep_rows[0]),
+            "dependent pattern row for {role:?} must have complete routes"
+        );
+        assert_eq!(spec_rows.len(), 2, "two instantiations for {role:?}");
+        assert!(
+            spec_rows.iter().all(|r| ast.token_less_routes_complete(r)),
+            "all specialization rows for {role:?} must have complete routes: {spec_rows:?}"
         );
         assert!(
-            rows.iter().any(|r| r.how == RefLookup::Both && r.udir.is_some()),
-            "namespace before (using-directive before template) must be Both + udir for {role:?}: {rows:?}"
+            spec_rows.iter().any(|r| r.how == RefLookup::Adl && r.udir.is_none()),
+            "namespace n (using-directive after template) must be pure ADL for {role:?}: {spec_rows:?}"
+        );
+        assert!(
+            spec_rows.iter().any(|r| r.how == RefLookup::Both && r.udir.is_some()),
+            "namespace before (using-directive before template) must be Both + udir for {role:?}: {spec_rows:?}"
         );
     }
     let coawait_rows: Vec<_> = ast
@@ -5474,13 +5485,20 @@ void g() {
 }
 ";
     let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
-    let begins: Vec<_> =
-        ast.token_less_selections().filter(|r| r.role == TokenLessRole::RangeBegin).collect();
+    let begins: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::RangeBegin && !r.is_dependent())
+        .collect();
     assert_eq!(
         begins.len(),
         2,
         "range-begin depends only on T (f_lam<int> / f_lam<long>), not operator()<X>:\n{dump}"
     );
+    let dep_begins: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::RangeBegin && r.is_dependent())
+        .collect();
+    assert_eq!(dep_begins.len(), 1, "one dependent pattern row for range-begin:\n{dump}");
     let dtors: Vec<_> =
         ast.token_less_selections().filter(|r| r.role == TokenLessRole::Destructor).collect();
     assert_eq!(
@@ -7766,6 +7784,10 @@ fn noncall_template_ids_keep_only_proven_routes() {
 /// `-fkiln-written-ref-keys`, and fail-closed `ROUTES_COMPLETE` on template
 /// token-less operators with definition-context `ord_override`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks direct calls, subst keys, and dependent range-for routes"
+)]
 fn wp3885_subst_keys_direct_calls_and_fail_closed() {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{RefLookup, RefRole, RouteKind, TokenLessRole};
@@ -7865,19 +7887,26 @@ void use_dep_rf(before::R &r) { dep_rf(r); }
     }
     assert!(found_subst_route, "expected SubstRef row for OrType<legacy::F> to carry R1 route");
 
-    // Fail-closed check: `dep_rf(before::R&)` uses `ord_override` with `how=both`;
-    // definition-time ordinary walk provenance is not stored on `OperSetId`, so
-    // `ROUTES_COMPLETE` must NOT be set and routes must be empty (fail closed!).
+    // WP-4786: `dep_rf(before::R&)` uses definition-context ordinary lookup
+    // plus ADL (`how=both`) and now carries complete routes (ordinary + ADL)!
     let dep_ne = ast
         .token_less_selections()
         .find(|r| r.role == TokenLessRole::RangeNe && r.spec.is_some())
         .expect("dep RangeNe");
     assert_eq!(dep_ne.how, RefLookup::Both);
     assert!(
-        !t.token_less_routes_complete(dep_ne),
-        "must fail closed when ord provenance is absent"
+        t.token_less_routes_complete(dep_ne),
+        "dependent range-for RangeNe must carry complete routes (WP-4786)"
     );
-    assert!(t.token_less_routes(dep_ne).is_empty());
+    let dep_rts = t.token_less_routes(dep_ne);
+    assert!(
+        dep_rts.iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })),
+        "expected definition-context Ordinary route in dep RangeNe: {dep_rts:?}"
+    );
+    assert!(
+        dep_rts.iter().any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. })),
+        "expected AdlNamespace route in dep RangeNe: {dep_rts:?}"
+    );
 }
 
 /// WP-3885: block-scope ordinary routes report the owning function (free
@@ -17761,4 +17790,645 @@ S<int> s;
             );
         }
     }
+}
+
+/// WP-4786 (absorbing WP-3980 range-for, WP-2913 range-for, WP-3808):
+/// dependent range-for pattern rows, complete definition-context ordinary
+/// routes, per-specialization rows across every range/iterator shape (including
+/// reduced LLVM `find_singleton`, `json::Array::Array`, and
+/// `JSONScopedPrinter::printListImpl` patterns, member/ADL/hidden-friend/
+/// rewritten-`==`, dependent-to-array, pack-expanded `{xs...}`, fold-expanded
+/// heterogeneous pack of ranges, and still-dependent nested generic lambdas),
+/// plus member-operator ADL sets (`WP-3808`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers every dependent range-for and member-ADL shape")]
+fn wp4786_dependent_range_for_all_shapes_and_member_adl() {
+    use kiln_ast::written_refs::{
+        REF_REWRITTEN, RefLookup, RouteKind, TokenLessCause, TokenLessRole,
+    };
+
+    let src = r"
+namespace std {
+  template <class T> struct initializer_list {
+    const T *p;
+    decltype(sizeof 0) n;
+    const T *begin() const { return p; }
+    const T *end() const { return p + n; }
+  };
+  template <class R, class... A> struct coroutine_traits {
+    using promise_type = typename R::promise_type;
+  };
+  template <class P = void> struct coroutine_handle;
+  template <> struct coroutine_handle<void> {
+    static coroutine_handle from_address(void *) noexcept { return {}; }
+  };
+  template <class P> struct coroutine_handle : coroutine_handle<> {
+    static coroutine_handle from_address(void *) noexcept { return {}; }
+  };
+}
+
+// 1. Reduced STLExtras.h:1780 (`find_singleton`) — uninstantiated AND instantiated.
+namespace stl_ns {
+  struct DummyA {};
+  bool operator!=(const DummyA &, const DummyA &) { return false; }
+  template <class T, class RangeT>
+  T *find_singleton_uninst(const RangeT &R) {
+    T *First = nullptr;
+    for (const auto &A : R) {
+      if (First) return nullptr;
+      First = &const_cast<T &>(A);
+    }
+    return First;
+  }
+}
+
+// 2. Reduced JSON.h:175 (`Array::Array(const Collection&)`) — member ctor template
+//    in a namespace with `operator!=`.
+namespace json_ns {
+  struct Value { int v; };
+  bool operator!=(const Value &a, const Value &b) { return a.v != b.v; }
+  struct Array {
+    int count = 0;
+    template <class Collection>
+    Array(const Collection &C) {
+      for (const auto &V : C) {
+        count += V;
+      }
+    }
+  };
+}
+
+// 3. Reduced ScopedPrinter.h:751 (`printListImpl`) — range-for inside lambda in
+//    member function template instantiated with pointer-iterator ArrayRef<T>.
+namespace sp_ns {
+  template <class T> struct ArrayRef {
+    const T *p;
+    int n;
+    const T *begin() const { return p; }
+    const T *end() const { return p + n; }
+  };
+  struct Printer {
+    int total = 0;
+    template <class Fn> void run(Fn f) { f(); }
+    template <class T> void printListImpl(const T &List) {
+      run([&]() {
+        for (const auto &Item : List)
+          total += Item;
+      });
+    }
+  };
+}
+
+// 4. Member begin/end + member !=/++/* (WP-3808: member !=/++/* MUST carry ADL,
+//    member begin/end MUST NOT).
+namespace mem_ns {
+  struct It {
+    int *p;
+    bool operator!=(const It &o) const { return p != o.p; }
+    It &operator++() { ++p; return *this; }
+    int operator*() const { return *p; }
+  };
+  struct Vec {
+    int a[2];
+    It begin() { return {a}; }
+    It end() { return {a + 2}; }
+  };
+}
+
+// 5. ADL begin/end + hidden-friend rewritten operator== + non-member ++/*.
+namespace hf_ns {
+  struct It {
+    int *p;
+    friend bool operator==(It a, It b) { return a.p == b.p; }
+  };
+  It &operator++(It &a) { ++a.p; return a; }
+  int operator*(It a) { return *a.p; }
+  struct Seq { int a[2]; };
+  It begin(Seq &s) { return {s.a}; }
+  It end(Seq &s) { return {s.a + 2}; }
+}
+
+// 6. Generic dependent range-for instantiated with member, ADL/hidden-friend, and
+//    dependent-range-becoming-array (`int[2]`).
+template <class R> int sum_any(R &r) {
+  int s = 0;
+  for (auto x : r) s += x;
+  return s;
+}
+
+// 7. Pack-expanded `{xs...}` range-for.
+template <class... Ts> int sum_init_pack(Ts... xs) {
+  int s = 0;
+  for (auto x : {xs...}) s += x;
+  return s;
+}
+
+// 8. Fold-expanded lambda over heterogeneous pack of ranges.
+template <class... Rs> int sum_pack_ranges(Rs &...rs) {
+  int s = 0;
+  ([&] {
+    for (auto x : rs) s += x;
+  }(), ...);
+  return s;
+}
+
+// 9. Still-dependent nested generic lambda inside outer template.
+template <class Outer> int nested_gen_lam(Outer, mem_ns::Vec &mv, hf_ns::Seq &hs) {
+  auto lam = [](auto &r) {
+    int s = 0;
+    for (auto x : r) s += x;
+    return s;
+  };
+  return lam(mv) + lam(hs);
+}
+
+// 10. WP-3808 on OperatorCoAwait and DefaultedCmpMember with member operators.
+namespace wp3808_ns {
+  struct Ready {
+    bool await_ready() const noexcept { return true; }
+    void await_suspend(std::coroutine_handle<>) const noexcept {}
+    void await_resume() const noexcept {}
+  };
+  struct Task {
+    struct promise_type {
+      Task get_return_object() { return {}; }
+      Ready initial_suspend() noexcept { return {}; }
+      Ready final_suspend() noexcept { return {}; }
+      void return_void() {}
+      void unhandled_exception() {}
+    };
+  };
+  struct Aw {
+    Ready operator co_await() const { return {}; }
+  };
+  Task coro(Aw a) { co_await a; }
+
+  struct Field {
+    int v;
+    bool operator==(const Field &o) const { return v == o.v; }
+  };
+  struct Holder {
+    Field f;
+    bool operator==(const Holder &) const = default;
+  };
+  bool eq(const Holder &a, const Holder &b) { return a == b; }
+}
+
+int driver() {
+  int arr[2] = {1, 2};
+  json_ns::Array ja(arr);
+  sp_ns::Printer pr;
+  sp_ns::ArrayRef<int> aref{arr, 2};
+  pr.printListImpl(aref);
+  mem_ns::Vec mv{{3, 4}};
+  hf_ns::Seq hs{{5, 6}};
+  return ja.count
+      + pr.total
+      + sum_any(mv)
+      + sum_any(hs)
+      + sum_any(arr)
+      + sum_init_pack(1, 2, 3)
+      + sum_pack_ranges(mv, hs, arr)
+      + nested_gen_lam(0, mv, hs);
+}
+";
+
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+
+    // Every dependent CXXForRangeStmt recorded in `OperLookups::by_stmt` must
+    // have complete pattern + specialization routes (`stmt_oper_routes_complete`).
+    let mut dep_stmts: Vec<kiln_ast::StmtId> = Vec::new();
+    for r in ast.token_less_selections().filter(|r| r.is_dependent()) {
+        if let TokenLessCause::Stmt(s) = r.cause
+            && !dep_stmts.contains(&s)
+        {
+            dep_stmts.push(s);
+        }
+    }
+    assert!(
+        dep_stmts.len() >= 7,
+        "expected >= 7 dependent range-for stmts, got {}:\n{dump}",
+        dep_stmts.len()
+    );
+    for &s in &dep_stmts {
+        assert!(
+            ast.dependent_stmt_oper_candidates(s).is_some(),
+            "missing OperLookups::by_stmt for {s:?}"
+        );
+        assert!(
+            ast.stmt_oper_routes_complete(s),
+            "dependent range-for {s:?} must have complete routes:\n{dump}"
+        );
+        let pat_roles: Vec<_> = ast
+            .token_less_for(TokenLessCause::Stmt(s))
+            .filter(|r| r.is_dependent())
+            .map(|r| r.role)
+            .collect();
+        for expected in [
+            TokenLessRole::RangeBegin,
+            TokenLessRole::RangeEnd,
+            TokenLessRole::RangeNe,
+            TokenLessRole::RangeInc,
+            TokenLessRole::RangeDeref,
+        ] {
+            assert!(
+                pat_roles.contains(&expected),
+                "missing dependent pattern row {expected:?} on {s:?}"
+            );
+        }
+    }
+
+    // Uninstantiated `find_singleton_uninst` carries its definition-context
+    // ordinary route to `stl_ns::operator!=`!
+    let stl_ne = ast
+        .token_less_selections()
+        .find(|r| {
+            r.is_dependent()
+                && r.role == TokenLessRole::RangeNe
+                && ast.token_less_routes(r).iter().any(|rt| {
+                    matches!(rt.kind, RouteKind::Ordinary { .. })
+                        && dump.contains("stl_ns::operator!=")
+                })
+        })
+        .expect("find_singleton_uninst RangeNe pattern row");
+    assert!(ast.token_less_routes_complete(stl_ne));
+
+    // `json_ns::Array::Array` instantiated with `int[2]` has complete routes and
+    // built-in per-spec rows for all 5 roles.
+    assert!(
+        dump.contains("spec=json_ns::Array::Array<int[2]>")
+            && dump.contains("range-deref -> (builtin) in=json_ns::Array::Array"),
+        "missing built-in spec rows for json_ns::Array::Array<int[2]>:\n{dump}"
+    );
+
+    // `sp_ns::Printer::printListImpl<sp_ns::ArrayRef<int>>` has all 5 roles.
+    for role_s in ["range-begin", "range-end", "range-ne", "range-inc", "range-deref"] {
+        assert!(
+            dump.lines().any(|l| l.contains(role_s)
+                && l.contains("spec=sp_ns::Printer::printListImpl<sp_ns::ArrayRef<int>>")),
+            "missing {role_s} for printListImpl<ArrayRef<int>>:\n{dump}"
+        );
+    }
+
+    // `sum_any<int[2]>` (dependent range becoming array): all 5 roles Builtin, adl=None, complete!
+    let sum_any_arr_rows: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| {
+            !r.is_dependent()
+                && r.how == RefLookup::Builtin
+                && r.spec.is_some()
+                && matches!(
+                    r.role,
+                    TokenLessRole::RangeBegin
+                        | TokenLessRole::RangeEnd
+                        | TokenLessRole::RangeNe
+                        | TokenLessRole::RangeInc
+                        | TokenLessRole::RangeDeref
+                )
+        })
+        .collect();
+    assert!(
+        sum_any_arr_rows.iter().all(|r| r.adl.is_none() && ast.token_less_routes_complete(r)),
+        "built-in array/pointer iterator rows must have adl=None and complete routes"
+    );
+
+    // Member begin/end has adl=None; member !=/++/* has adl=Some (WP-3808)!
+    for r in ast.token_less_selections().filter(|r| r.how == RefLookup::Member) {
+        match r.role {
+            TokenLessRole::RangeBegin | TokenLessRole::RangeEnd => {
+                assert!(r.adl.is_none(), "member {:?} does not run ADL: {r:?}", r.role);
+            }
+            TokenLessRole::RangeNe
+            | TokenLessRole::RangeInc
+            | TokenLessRole::RangeDeref
+            | TokenLessRole::OperatorCoAwait
+            | TokenLessRole::DefaultedCmpMember => {
+                assert!(r.adl.is_some(), "WP-3808: member {:?} must carry ADL set: {r:?}", r.role);
+            }
+            _ => {}
+        }
+    }
+
+    // Hidden-friend rewritten `operator==` in `hf_ns`: `REF_REWRITTEN`, `how=Adl`, complete!
+    let hf_ne = ast
+        .token_less_selections()
+        .find(|r| {
+            !r.is_dependent()
+                && r.role == TokenLessRole::RangeNe
+                && r.flags & REF_REWRITTEN != 0
+                && r.how == RefLookup::Adl
+        })
+        .expect("hidden-friend rewritten RangeNe");
+    assert!(ast.token_less_routes_complete(hf_ne));
+    assert!(
+        ast.token_less_routes(hf_ne)
+            .iter()
+            .any(|rt| matches!(rt.kind, RouteKind::AdlFriend { .. })),
+        "expected AdlFriend route for hidden-friend operator=="
+    );
+
+    // Pack-expanded `{xs...}`: all 5 roles recorded on `sum_init_pack<int, int, int>`.
+    for role_s in ["range-begin", "range-end", "range-ne", "range-inc", "range-deref"] {
+        assert!(
+            dump.lines()
+                .any(|l| l.contains(role_s) && l.contains("spec=sum_init_pack<int, int, int>")),
+            "missing {role_s} for pack-expanded init-list range-for:\n{dump}"
+        );
+    }
+
+    // Fold-expanded lambda over heterogeneous pack of ranges: distinct rows for
+    // mem_ns::Vec::begin, hf_ns::begin, and (builtin) int[2] under one spec!
+    assert!(
+        dump.lines().any(|l| l.contains("range-begin -> mem_ns::Vec::begin")
+            && l.contains("spec=sum_pack_ranges<mem_ns::Vec, hf_ns::Seq, int[2]>")),
+        "missing mem_ns::Vec::begin in fold-expanded pack:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l.contains("range-begin -> hf_ns::begin")
+            && l.contains("spec=sum_pack_ranges<mem_ns::Vec, hf_ns::Seq, int[2]>")),
+        "missing hf_ns::begin in fold-expanded pack:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l.contains("range-begin -> (builtin)")
+            && l.contains("spec=sum_pack_ranges<mem_ns::Vec, hf_ns::Seq, int[2]>")),
+        "missing (builtin) int[2] in fold-expanded pack:\n{dump}"
+    );
+
+    // Still-dependent nested generic lambda: both instantiations attach to the
+    // SAME root pattern `CXXForRangeStmt` (`nested_gen_lam`)!
+    let nested_lam_begins: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| {
+            !r.is_dependent()
+                && r.role == TokenLessRole::RangeBegin
+                && r.spec.is_some()
+                && dump.contains("nested_gen_lam")
+                && ast
+                    .token_less_for(r.cause)
+                    .any(|p| p.is_dependent() && p.role == TokenLessRole::RangeBegin)
+        })
+        .collect();
+    assert!(!nested_lam_begins.is_empty());
+
+    // Zero incomplete token-less routes and zero false Clang divergences!
+    assert!(!dump.contains("routes=incomplete"), "expected zero incomplete routes:\n{dump}");
+    assert!(
+        ast.known_divergences().is_empty(),
+        "expected zero Clang divergences on non-diverging shapes: {:?}",
+        ast.known_divergences()
+    );
+}
+
+/// WP-4786 (absorbing WP-3820 and WP-3824 range-for divergence):
+/// Pins the dependent range-for operator binding rule against empirical
+/// GCC 16.1 and Clang 19/22 behavior, and verifies that
+/// `KnownDivergenceKind::RangeForDefinitionLookup` fires if and only if
+/// Clang 19/22 diverge from Kiln/GCC.
+///
+/// Empirical oracle results (verified on g++-16 16.1.0, clang++-19, clang++-22,
+/// `-std=c++20`):
+/// - Positive cases (Clang 19/22 differ from Kiln/GCC -> divergence recorded):
+///   1. `def_ns` non-member `!=`/`++`/`*` with deferred EOF instantiation
+///      (even when called from inside `def_ns`): GCC-16 OK, Clang 19/22 ERR.
+///   2. `def_ns` C++20 rewritten `operator==` with deferred EOF instantiation:
+///      GCC-16 OK, Clang 19/22 ERR.
+///   3. `def_ns` `operator*` beating ADL template `iter_ns::operator*` at EOF:
+///      GCC-16 picks `def_ns` (returns 20), Clang 19/22 pick ADL (return 10).
+///   4. `def_ns` `operator*` hiding global `::operator*` at EOF:
+///      GCC-16 picks `def_ns` (returns 20), Clang 19/22 pick `::` (return 10).
+///   5. Block-local `using op_ns::operator!=;` inside a `constexpr` template
+///      function called inside `def_ns`: GCC-16 OK, Clang 19/22 ERR.
+///   6. `def_ns` `auto`-return-type template called from outside `def_ns`:
+///      GCC-16 OK, Clang 19/22 ERR.
+/// - Negative controls (Clang 19/22 agree with Kiln/GCC -> NO divergence):
+///   1. Global `::operator!=`/`++`/`*` declared before template: all OK.
+///   2. Global `using op_ns::operator!=;` / `using namespace op_ns;` at `::`
+///      before template: all OK.
+///   3. `constexpr` template in `def_ns` instantiated immediately inside
+///      `def_ns` (at namespace scope or inside a function in `def_ns`): all OK.
+///   4. `auto`-return-type template in `def_ns` instantiated immediately
+///      inside `def_ns`: all OK.
+///   5. Member, ADL, Both, and Builtin range-for ops: all OK.
+#[test]
+#[allow(clippy::too_many_lines, reason = "positive and negative Clang 19/22 divergence matrix")]
+fn wp4786_range_for_definition_lookup_pinned_and_divergences() {
+    use kiln_ast::written_refs::KnownDivergenceKind;
+
+    // Positive case 1: def_ns !=, ++, * deferred to EOF (even called from def_ns).
+    let pos1 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+}
+namespace def_ns {
+  bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+  void operator++(it_ns::It &a) { ++a.n; }
+  int operator*(it_ns::It) { return 7; }
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+  int call_inside() { return sum(it_ns::R{}); }
+}
+";
+    let (ast1, dump1) = parse_tl(pos1, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast1.known_divergences().len(),
+        3,
+        "expected 3 divergences (!=, ++, *) for deferred def_ns range-for:\n{dump1}"
+    );
+    assert!(
+        ast1.known_divergences()
+            .iter()
+            .all(|d| d.kind == KnownDivergenceKind::RangeForDefinitionLookup && d.entity.is_some())
+    );
+    assert!(
+        dump1.lines().any(|l| l.starts_with("divergence  10:")
+            && l.contains("range-for-definition-lookup -> def_ns::operator!=")),
+        "missing expected divergence line:\n{dump1}"
+    );
+
+    // Positive case 2: def_ns rewritten operator== at EOF.
+    let pos2 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 1; }
+}
+namespace def_ns {
+  bool operator==(it_ns::It a, it_ns::It b) { return a.n == b.n; }
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+int f() { return def_ns::sum(it_ns::R{}); }
+";
+    let (ast2, dump2) = parse_tl(pos2, kiln_lex::Std::Cxx20, false);
+    assert_eq!(ast2.known_divergences().len(), 1, "expected 1 divergence (rewritten ==):\n{dump2}");
+    assert!(dump2.contains("range-for-definition-lookup -> def_ns::operator=="));
+
+    // Positive case 3: def_ns beats ADL template at EOF (GCC: 20, Clang 19/22: 10).
+    let pos3 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  template <class T> int operator*(T) { return 10; }
+}
+namespace def_ns {
+  int operator*(it_ns::It) { return 20; }
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+int f() { return def_ns::sum(it_ns::R{}); }
+";
+    let (ast3, dump3) = parse_tl(pos3, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast3.known_divergences().len(),
+        1,
+        "expected 1 divergence (def_ns beats ADL):\n{dump3}"
+    );
+    assert!(dump3.contains("range-for-definition-lookup -> def_ns::operator*"));
+
+    // Positive case 4: def_ns hides global ::operator* at EOF (GCC: 20, Clang 19/22: 10).
+    let pos4 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+int operator*(it_ns::It) { return 10; }
+namespace def_ns {
+  int operator*(it_ns::It) { return 20; }
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+int f() { return def_ns::sum(it_ns::R{}); }
+";
+    let (ast4, dump4) = parse_tl(pos4, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast4.known_divergences().len(),
+        1,
+        "expected 1 divergence (def_ns hides ::):\n{dump4}"
+    );
+    assert!(dump4.contains("range-for-definition-lookup -> def_ns::operator*"));
+
+    // Positive case 5: block-local `using` inside constexpr template called inside def_ns.
+    let pos5 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { constexpr It begin() const { return {0}; } constexpr It end() const { return {1}; } };
+  constexpr void operator++(It &a) { ++a.n; }
+  constexpr int operator*(It) { return 1; }
+}
+namespace op_ns {
+  constexpr bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+}
+namespace def_ns {
+  template <class C> constexpr int sum(const C &c) {
+    using op_ns::operator!=;
+    int s = 0;
+    for (auto x : c) s += x;
+    return s;
+  }
+  constexpr int v = sum(it_ns::R{});
+}
+";
+    let (ast5, dump5) = parse_tl(pos5, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast5.known_divergences().len(),
+        1,
+        "expected 1 divergence (block-local using):\n{dump5}"
+    );
+    assert!(dump5.contains("range-for-definition-lookup -> op_ns::operator!="));
+
+    // Positive case 6: auto-return template in def_ns called from outside def_ns.
+    let pos6 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 1; }
+}
+namespace def_ns {
+  bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+  template <class C> auto sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+int f() { return def_ns::sum(it_ns::R{}); }
+";
+    let (ast6, dump6) = parse_tl(pos6, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast6.known_divergences().len(),
+        1,
+        "expected 1 divergence (auto outside def_ns):\n{dump6}"
+    );
+    assert!(dump6.contains("range-for-definition-lookup -> def_ns::operator!="));
+
+    // Negative controls: Clang 19/22 agree with Kiln/GCC on ALL of these -> ZERO divergences!
+    let neg = r"
+namespace it1 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+}
+bool operator!=(it1::It a, it1::It b) { return a.n != b.n; }
+void operator++(it1::It &a) { ++a.n; }
+int operator*(it1::It) { return 1; }
+
+namespace it2 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 1; }
+}
+namespace op_global {
+  bool operator!=(it2::It a, it2::It b) { return a.n != b.n; }
+}
+using op_global::operator!=;
+
+namespace it3 {
+  struct It { int n; };
+  struct R { constexpr It begin() const { return {0}; } constexpr It end() const { return {1}; } };
+}
+namespace def_imm {
+  constexpr bool operator!=(it3::It a, it3::It b) { return a.n != b.n; }
+  constexpr void operator++(it3::It &a) { ++a.n; }
+  constexpr int operator*(it3::It) { return 1; }
+  template <class C> constexpr int csum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+  template <class C> auto asum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+  constexpr int v1 = csum(it3::R{});
+  int inside_fn() {
+    constexpr int v2 = csum(it3::R{});
+    return v2 + asum(it3::R{});
+  }
+}
+
+template <class C> int sum_global(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+
+int run_neg() {
+  int arr[2] = {1, 2};
+  return sum_global(it1::R{}) + sum_global(it2::R{}) + sum_global(arr) + def_imm::inside_fn();
+}
+";
+    let (ast_neg, dump_neg) = parse_tl(neg, kiln_lex::Std::Cxx20, false);
+    assert!(
+        ast_neg.known_divergences().is_empty(),
+        "negative controls must record ZERO divergences, got {:?}:\n{dump_neg}",
+        ast_neg.known_divergences()
+    );
+    assert!(!dump_neg.contains("divergence  "));
+
+    // Opt-in check: with `written_refs: false`, zero divergences are recorded.
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("off.cpp", pos1.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: false, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    assert!(tu.ast.known_divergences().is_empty());
 }

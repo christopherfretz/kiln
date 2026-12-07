@@ -34,16 +34,16 @@ use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, OperSearch,
-    OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
-    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SpecRef, SpecRefId, SubstAccountCommit,
-    SubstDelegation, SubstFail, SubstKind, SubstOutcome, SubstRef, TokenLessCause, TokenLessRole,
-    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
-    search_reversible,
+    AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, KnownDivergence,
+    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep,
+    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
+    REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
+    RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag,
+    Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
+    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SpecRef, SpecRefId,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath,
+    Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -96,6 +96,10 @@ const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
 const DTOR_COMPANION_BYTES: usize = 2 * 4;
+const STMT_ORD_ROUTE_BYTES: usize = 3 * 4;
+const STMT_UDIR_BYTES: usize = 3 * 4;
+const STMT_ORIGIN_BYTES: usize = 2 * 4;
+const KNOWN_DIVERGENCE_BYTES: usize = 1 + 2 * 4;
 
 /// A function-prototype `ParmVar` carried for written references together with
 /// its canonical text-owning declaration (spec/ast.md §18.3.2, WP-4702).
@@ -328,6 +332,18 @@ pub(super) struct RefsRec {
     /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
     /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
     dtor_companions: Vec<[u32; 2]>,
+    /// Dependent range-for ordinary lookup routes (`[stmt_word, cand_word, route_set_idx]`,
+    /// sorted; spec/ast.md §18.15.2, WP-4786).
+    stmt_ord_routes: Vec<[u32; 3]>,
+    /// Dependent range-for definition-context candidate using-directives
+    /// (`[stmt_word, cand_word, udir_word]`, sorted; spec/ast.md §18.15.2, WP-4786).
+    stmt_udirs: Vec<[u32; 3]>,
+    /// Still-dependent rebuilt range-for statement origins (`[rebuilt_stmt, root_stmt]`,
+    /// sorted; spec/ast.md §18.15.2, WP-4786).
+    stmt_pattern_origins: Vec<[u32; 2]>,
+    /// Unit-level known deliberate divergences from Clang (`(kind, loc, entity)`,
+    /// in recording order; spec/ast.md §18.15.6, WP-3824 / WP-4786).
+    known_divergences: Vec<(u8, u32, u32)>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -998,6 +1014,56 @@ impl Writer<'_, '_, '_> {
                 flags: r.flags,
             });
         }
+        self.ref_stmt_range_for_and_divergences(memos, out)
+    }
+
+    /// Carries dependent range-for ordinary routes/udirs/pattern origins and
+    /// unit-level known divergences (§18.15.2, §18.15.6; WP-4786).
+    fn ref_stmt_range_for_and_divergences(&self, memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
+        const UNCARRIED: &str = "a token-less selection of a declaration the image does not carry";
+        let t = &self.s.ast.written_refs;
+        let mut s_routes: Vec<[u32; 3]> = Vec::new();
+        for ((stmt, cand), rs) in t.stmt_ord_routes_iter() {
+            let Ok(sw) = self.stmt_word(stmt) else { continue };
+            let cw = self.ref_word(cand).ok_or(UNCARRIED)?;
+            let rsw = self.ref_route_set(rs, memos, out).ok_or(UNCARRIED)?;
+            s_routes.push([sw, cw, rsw]);
+        }
+        s_routes.sort_unstable();
+        out.stmt_ord_routes = s_routes;
+
+        let mut s_udirs: Vec<[u32; 3]> = Vec::new();
+        for ((stmt, cand), udir) in t.stmt_udirs_iter() {
+            let Ok(sw) = self.stmt_word(stmt) else { continue };
+            let cw = self.ref_word(cand).ok_or(UNCARRIED)?;
+            let uw = self.ref_word(udir).ok_or(UNCARRIED)?;
+            s_udirs.push([sw, cw, uw]);
+        }
+        s_udirs.sort_unstable();
+        out.stmt_udirs = s_udirs;
+
+        let mut s_origins: Vec<[u32; 2]> = Vec::new();
+        for (rebuilt, root) in t.stmt_pattern_origins_iter() {
+            let (Ok(aw), Ok(bw)) = (self.stmt_word(rebuilt), self.stmt_word(root)) else {
+                continue;
+            };
+            if aw != bw {
+                s_origins.push([aw, bw]);
+            }
+        }
+        s_origins.sort_unstable();
+        out.stmt_pattern_origins = s_origins;
+
+        for d in t.known_divergences() {
+            if self.ref_in_preamble(d.loc) {
+                continue;
+            }
+            let Some(ew) = self.ref_opt(d.entity) else {
+                continue;
+            };
+            let loc = self.ref_loc(d.loc)?;
+            out.known_divergences.push((d.kind as u8, loc, ew));
+        }
         Ok(())
     }
 
@@ -1612,32 +1678,59 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     encode_token_less(&mut b, &t.token_less);
     encode_friend_head_refs(&mut b, &t.friend_head_refs);
     encode_search(&mut b, t);
+    encode_refs_tail(&mut b, t);
+    // A recorded table always includes its list counts: the length
+    // tells it from the table off.
+    w.len(b.0.len());
+    w.0.extend_from_slice(&b.0);
+}
+
+fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     b.len(t.ref_paths.len());
     for &(entry, path) in &t.ref_paths {
         b.u32(entry);
-        path.encode(&mut b);
+        path.encode(b);
     }
     b.len(t.pattern_paths.len());
     for &(entry, decl, path) in &t.pattern_paths {
         b.u32(entry);
         b.u32(decl);
-        path.encode(&mut b);
+        path.encode(b);
     }
     b.len(t.declared.len());
     for &[entry, decl] in &t.declared {
         b.u32(entry);
         b.u32(decl);
     }
-    encode_proto_params(&mut b, &t.proto_params);
+    encode_proto_params(b, &t.proto_params);
     b.len(t.dtor_companions.len());
     for &[companion, primary] in &t.dtor_companions {
         b.u32(companion);
         b.u32(primary);
     }
-    // A recorded table always includes its list counts: the length
-    // tells it from the table off.
-    w.len(b.0.len());
-    w.0.extend_from_slice(&b.0);
+    b.len(t.stmt_ord_routes.len());
+    for &[stmt, cand, rs] in &t.stmt_ord_routes {
+        b.u32(stmt);
+        b.u32(cand);
+        b.u32(rs);
+    }
+    b.len(t.stmt_udirs.len());
+    for &[stmt, cand, udir] in &t.stmt_udirs {
+        b.u32(stmt);
+        b.u32(cand);
+        b.u32(udir);
+    }
+    b.len(t.stmt_pattern_origins.len());
+    for &[rebuilt, root] in &t.stmt_pattern_origins {
+        b.u32(rebuilt);
+        b.u32(root);
+    }
+    b.len(t.known_divergences.len());
+    for &(kind, loc, entity) in &t.known_divergences {
+        b.u8(kind);
+        b.u32(loc);
+        b.u32(entity);
+    }
 }
 
 fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
@@ -2004,6 +2097,18 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
         t.dtor_companions.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(STMT_ORD_ROUTE_BYTES)? {
+        t.stmt_ord_routes.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(STMT_UDIR_BYTES)? {
+        t.stmt_udirs.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(STMT_ORIGIN_BYTES)? {
+        t.stmt_pattern_origins.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(KNOWN_DIVERGENCE_BYTES)? {
+        t.known_divergences.push((r.u8()?, r.u32()?, r.u32()?));
     }
     Ok(())
 }
@@ -2402,7 +2507,22 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (routes == NONE || routes < nrs)
             && TokenLessRole::from_u8(r.role).is_some()
             && RefLookup::from_u8(r.how).is_some()
+            && r.flags & !(REF_REWRITTEN | REF_REVERSED | TOKEN_LESS_DEPENDENT) == 0
     });
+    let ok_stmt_ord_routes = t
+        .stmt_ord_routes
+        .iter()
+        .all(|&[stmt, cand, rs]| stmt < nstmts && word_ok(cand) && rs < nrs);
+    let ok_stmt_udirs = t
+        .stmt_udirs
+        .iter()
+        .all(|&[stmt, cand, udir]| stmt < nstmts && word_ok(cand) && word_ok(udir));
+    let ok_stmt_origins =
+        t.stmt_pattern_origins.iter().all(|&[a, b]| a < nstmts && b < nstmts && a != b);
+    let ok_divergences = t
+        .known_divergences
+        .iter()
+        .all(|&(kind, _, entity)| KnownDivergenceKind::from_u8(kind).is_some() && d_ok(entity));
     let ok_declared = t.declared.windows(2).all(|w| w[0][0] < w[1][0])
         && t.declared.iter().all(|&[entry, decl]| {
             (decl as usize) < img.decls.len()
@@ -2436,6 +2556,10 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_groups
         && ok_keys
         && ok_token_less
+        && ok_stmt_ord_routes
+        && ok_stmt_udirs
+        && ok_stmt_origins
+        && ok_divergences
         && friend_head_refs_ok(img, t, ne)
         && search_ok(t, nf, ns)
         && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
@@ -2739,6 +2863,11 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
     for r in &t.token_less {
         if r.words[1] != NONE {
             offs.push(r.words[1]);
+        }
+    }
+    for &(_, l, _) in &t.known_divergences {
+        if l != NONE {
+            offs.push(l);
         }
     }
     offs.extend(t.spec_misses.iter().map(|m| m[1]).filter(|&o| o != NONE));
@@ -3127,6 +3256,34 @@ impl Sema<'_, '_> {
                 how: RefLookup::from_u8(r.how).unwrap_or_default(),
                 flags: r.flags,
             });
+        }
+        for &[stmt, cand, rs] in &t.stmt_ord_routes {
+            if let (Some(c), Some(Some(rs))) = (dec(cand), route_ids.get(rs as usize).copied()) {
+                self.ast.written_refs.note_stmt_ord_routes(
+                    cx.built.stmt(stmt),
+                    self.ast.first(c),
+                    rs,
+                );
+            }
+        }
+        for &[stmt, cand, udir] in &t.stmt_udirs {
+            if let (Some(c), Some(u)) = (dec(cand), dec(udir)) {
+                self.ast.written_refs.note_stmt_udir(cx.built.stmt(stmt), self.ast.first(c), u);
+            }
+        }
+        for &[rebuilt, root] in &t.stmt_pattern_origins {
+            self.ast
+                .written_refs
+                .note_stmt_pattern_origin(cx.built.stmt(rebuilt), cx.built.stmt(root));
+        }
+        for &(kind, l, entity) in &t.known_divergences {
+            if let Some(kind) = KnownDivergenceKind::from_u8(kind) {
+                let _ = self.ast.written_refs.push_known_divergence(KnownDivergence {
+                    kind,
+                    loc: loc(l),
+                    entity: dec(entity).map(|d| self.ast.first(d)),
+                });
+            }
         }
     }
 
@@ -4782,6 +4939,51 @@ mod tests {
             let mut bad = img.clone();
             if let Refs::Table(t) = &mut bad.refs {
                 mutate(&mut t.token_less[0]);
+            }
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+            assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
+        }
+    }
+
+    #[test]
+    fn dependent_range_for_and_divergences_round_trip_and_validate() {
+        type Mut = fn(&mut RefsRec);
+        let mut img = sample();
+        img.refs = Refs::Table(Box::new(RefsRec {
+            route_sets: vec![RouteSetImgRec {
+                flags: ROUTES_COMPLETE,
+                names: Vec::new(),
+                routes: Vec::new(),
+            }],
+            token_less: vec![TokenLessRec {
+                cause_kind: 2,
+                words: [0, 0, NONE, NONE, NONE, NONE, NONE, 0, 0, 0],
+                role: TokenLessRole::RangeNe as u8,
+                how: RefLookup::None as u8,
+                flags: TOKEN_LESS_DEPENDENT,
+            }],
+            stmt_ord_routes: vec![[0, 1, 0]],
+            stmt_udirs: vec![[0, 1, 0]],
+            stmt_pattern_origins: vec![[1, 0]],
+            known_divergences: vec![(KnownDivergenceKind::RangeForDefinitionLookup as u8, 0, 1)],
+            ..RefsRec::default()
+        }));
+        let bytes = encode(&img);
+        assert_eq!(decode(&bytes).as_ref(), Ok(&img));
+        assert!(decode_with(&bytes, false).is_ok());
+
+        let bad_cases: [(&str, Mut); 6] = [
+            ("unknown token_less flag", |t| t.token_less[0].flags = 0x40),
+            ("stmt_ord_routes stmt oob", |t| t.stmt_ord_routes[0][0] = 99),
+            ("stmt_ord_routes route_set oob", |t| t.stmt_ord_routes[0][2] = 9),
+            ("stmt_udirs udir oob", |t| t.stmt_udirs[0][2] = 9999),
+            ("stmt_pattern_origins self cycle", |t| t.stmt_pattern_origins[0] = [0, 0]),
+            ("unknown divergence kind", |t| t.known_divergences[0].0 = 7),
+        ];
+        for (what, mutate) in bad_cases {
+            let mut bad = img.clone();
+            if let Refs::Table(t) = &mut bad.refs {
+                mutate(t);
             }
             assert!(decode(&encode(&bad)).is_err(), "{what}");
             assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
