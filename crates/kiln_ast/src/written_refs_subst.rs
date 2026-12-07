@@ -212,12 +212,14 @@ impl WrittenRefs {
         }
         self.subst.region_spans.extend_from_slice(spans);
         self.subst.regions.insert(decl, (start, len));
+        self.sel_note_region_log_hi(decl);
     }
 
     /// Removes any recorded region spans for `decl`, withholding its region
     /// (no account).
     pub fn clear_subst_region(&mut self, decl: DeclId) {
         self.subst.regions.remove(&decl);
+        self.sel_clear_region_log_hi(decl);
     }
 
     /// Whether `[lo, hi)` contains at least one `REF_DEPENDENT` entry.
@@ -571,9 +573,15 @@ impl WrittenRefs {
             if s.part.belongs_to(d.kind) {
                 saw_part = true;
             }
-            let lo = (s.lo as usize).min(self.entries.len());
             let hi = (s.hi as usize).min(self.entries.len());
-            let is_template_or_var_spec = |d: DeclId| {
+            let lo = (s.lo as usize).min(hi);
+            if !self
+                .sel_stamp_slice_capped(lo as u32, hi as u32, self.sel_region_log_hi(target))
+                .is_empty()
+            {
+                return false;
+            }
+            let is_template_or_spec = |d: DeclId| {
                 let kind = ast.decls.get(d).kind();
                 matches!(
                     kind,
@@ -585,14 +593,14 @@ impl WrittenRefs {
                         | DeclKind::TemplateTemplateParm
                         | DeclKind::VarTemplatePartialSpecialization
                         | DeclKind::ClassTemplatePartialSpecialization
-                ) || (kind == DeclKind::Var && ast.spec_info(d).is_some())
+                ) || ast.spec_info(d).is_some()
             };
             for r in &self.entries[lo..hi] {
                 if region_entry_needs_account(s.part, r) {
                     return false;
                 }
-                if r.entity.is_some_and(is_template_or_var_spec)
-                    || r.found.is_some_and(is_template_or_var_spec)
+                if r.entity.is_some_and(is_template_or_spec)
+                    || r.found.is_some_and(is_template_or_spec)
                 {
                     return false;
                 }

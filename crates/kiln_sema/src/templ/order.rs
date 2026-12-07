@@ -316,8 +316,6 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             self.record_discarded_partial(lookup, key, caller);
-        } else if self.kind_of(tmpl) == DeclKind::VarTemplate {
-            self.record_matched_var_partial(partial, canonical, key, caller);
         }
         r
     }

@@ -59,7 +59,6 @@ impl Sema<'_, '_> {
                     let _ = self.match_partial_args(tmpl, info.args, tmpl, loc);
                 }
                 self.var_spec_depends_on_itself(s, loc);
-                self.note_reused_partial_selection(s);
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
@@ -72,7 +71,6 @@ impl Sema<'_, '_> {
             {
                 self.note_anon_request(s);
             }
-            self.note_reused_partial_selection(s);
             return Ok(self.ast.latest(s));
         }
         let sugared = self.settle_inst_sugar(conv.sugared);

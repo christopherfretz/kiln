@@ -1109,29 +1109,6 @@ impl Sema<'_, '_> {
         self.record_discarded_attempt(attempt, key, caller, false);
     }
 
-    /// Link a caller key to a matched variable-template partial specialization
-    /// (WP-4654), or charge a miss on the caller when no committed
-    /// `PartialMatch` key is available so the account fails closed.
-    pub(crate) fn record_matched_var_partial(
-        &mut self,
-        partial: DeclId,
-        canonical: kiln_ast::ids::ArgListId,
-        key: Option<SubstKeyId>,
-        caller: Option<crate::written_keys::KeyScopeMark>,
-    ) {
-        let Some(caller) = caller else { return };
-        let template = self.ast.first(partial);
-        let key = key.or_else(|| {
-            self.ast.written_refs.subst_key_of(SubstKind::PartialMatch, template, canonical, 0)
-        });
-        if let Some(key) = key {
-            let k = *self.ast.written_refs.subst_key(key);
-            self.note_partial_attempt_edge(Some(caller), k.template, k.args);
-        } else {
-            self.note_rejected_deduction_miss(Some(caller));
-        }
-    }
-
     /// Replace the caller's miss with an edge to an actual attempt key
     /// (`PartialMatch` or `Deduction`, `Failed` or `Rejected`) and keep
     /// per-occurrence misses for any lookup that key does not cover.
@@ -1219,102 +1196,16 @@ impl Sema<'_, '_> {
         self.sel_consume(spec);
     }
 
-    /// Records a consumption event (E1/E2) in the selection ledger (O(1)).
+    /// Records a consumption event (E1/E2) in the selection ledger (O(1)) and
+    /// attaches `decl` as a root of the active caller recording scope (R1),
+    /// regardless of suspension.
     #[inline]
     pub(crate) fn sel_consume(&mut self, decl: DeclId) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
         self.ast.written_refs.sel_note(decl);
-    }
-
-    /// Reusing a completed selection bypasses deduction of its partials. A
-    /// compatible, unselected partial with an ordinary miss can affect this
-    /// choice. A selection completed in unrecorded source can have lost
-    /// those misses entirely. Preserve the caller's conservative account
-    /// without rerunning selection or attaching new occurrence misses.
-    pub(crate) fn note_reused_partial_selection(&mut self, spec: DeclId) {
-        let Some(caller) = self.deduction_caller_mark() else { return };
-        self.note_reused_partial_selection_for(spec, caller);
-    }
-
-    pub(crate) fn note_reused_partial_selection_for(
-        &mut self,
-        spec: DeclId,
-        caller: crate::written_keys::KeyScopeMark,
-    ) {
-        use kiln_ast::templates::SpecKind;
-        use kiln_ast::written_refs::Unrecorded;
-
-        let Some((_, info)) = self.ast.spec_info(spec) else { return };
-        let ast = &self.ast;
-        let refs = &ast.written_refs;
-        let candidates = ast.templates.partials_of(info.template);
-        if info.kind == SpecKind::ExplicitSpecialization
-            || candidates.is_empty()
-            || (refs.spec_misses().is_empty()
-                && refs.unrecorded().is_empty()
-                && !refs.subst_keys_on())
-        {
-            return;
-        }
-
-        let sm = self.diags.sm();
-        let at = if info.point_of_instantiation.is_valid() {
-            info.point_of_instantiation
-        } else {
-            ast.decls.get(spec).loc()
-        };
-        let unrecorded = sm.offset_of(sm.expansion_loc(at)).is_some_and(|(file, _)| {
-            refs.unrecorded().iter().any(|u| match u {
-                Unrecorded::Prefix { files } | Unrecorded::PrefixKeys { files } => {
-                    file.index() < *files as usize
-                }
-                Unrecorded::Module { files, .. } | Unrecorded::ModuleKeys { files, .. } => {
-                    files.contains(&file)
-                }
-                Unrecorded::ModuleKeysLeftOut { .. } => false,
-            })
-        });
-        let is_var_template = self.kind_of(info.template) == DeclKind::VarTemplate;
-        let selected = self.written_partial_pattern(info.from).map(|p| ast.first(p));
-        let canonical = ast.types.canonical_args(info.args);
-        let args = ast.types.args(canonical);
-        let mut may_have_missed = false;
-        let mut keys = Vec::new();
-        for &id in candidates {
-            let Some(p) = ast.templates.partial(id) else { continue };
-            let owner = self.written_partial_pattern(p.partial).unwrap_or(p.partial);
-            let is_selected = selected == Some(ast.first(owner));
-            if is_selected && !is_var_template {
-                continue;
-            }
-            let partial = ast.first(p.partial);
-            let keyed = refs.subst_key_of(SubstKind::PartialMatch, partial, canonical, 0).is_some();
-            let missed = (is_selected && refs.subst_keys_on())
-                || unrecorded
-                || ast.redecls_of(owner).any(|d| refs.has_spec_miss_for(d));
-            if !keyed && !missed {
-                continue;
-            }
-            let shapes = ast.templates.partial_shapes(p);
-            if shapes.len() != args.len()
-                || !shapes.iter().zip(args).all(|(s, &a)| s.admits(&ast.types, a))
-            {
-                continue;
-            }
-            if keyed {
-                keys.push(partial);
-            } else {
-                may_have_missed = true;
-            }
-        }
-        for partial in keys {
-            self.note_partial_attempt_edge(Some(caller), partial, canonical);
-        }
-        if may_have_missed {
-            self.note_cached_deduction_miss(caller);
-        }
+        self.key_scope_note_sel_root(decl);
     }
 
     /// Keep each actual dependent occurrence as an anchor if the attempt's

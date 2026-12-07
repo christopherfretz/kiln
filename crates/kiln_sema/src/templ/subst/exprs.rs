@@ -605,9 +605,6 @@ impl Substituter<'_, '_, '_> {
                     return Ok(r);
                 }
                 let i = self.find_instantiated_decl(d, loc)?;
-                if self.sema.kind_of(i) == DeclKind::Var && self.sema.ast.spec_info(i).is_some() {
-                    self.sema.note_reused_partial_selection(i);
-                }
                 let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
                 if let Some(w) = conv_written {
                     self.sema.note_conv_written_type(r, w);

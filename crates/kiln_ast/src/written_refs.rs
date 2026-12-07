@@ -1157,6 +1157,8 @@ pub struct RefMark {
     pub decls: u32,
     /// Token-less selection rows before the mark (§18.15).
     pub token_less: u32,
+    /// Selection-ledger consumption log length before the mark (§18.14.13).
+    pub sel_log: u32,
 }
 
 /// The AST node that causes a token-less selection (spec/ast.md §18.15, WP-3706).
@@ -5022,6 +5024,7 @@ impl WrittenRefs {
             entries: self.entries.len() as u32,
             decls: decls as u32,
             token_less: self.token_less.len() as u32,
+            sel_log: self.sel_mark(),
         }
     }
 
@@ -5137,11 +5140,12 @@ impl WrittenRefs {
     pub fn claim(&mut self, m: RefMark, d: DeclId) {
         let entries_end = self.entries.len();
         let tl_end = self.token_less.len();
-        self.claim_range(
+        self.claim_range_inner(
             m.entries as usize..entries_end,
             m.token_less as usize..tl_end,
             m.decls,
             d,
+            Some(m.sel_log),
         );
     }
 
@@ -5156,6 +5160,17 @@ impl WrittenRefs {
         decls: u32,
         d: DeclId,
     ) {
+        self.claim_range_inner(entries, token_less, decls, d, None);
+    }
+
+    fn claim_range_inner(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: DeclId,
+        sel_log_lo: Option<u32>,
+    ) {
         let entry_end = entries.end.min(self.entries.len());
         if entries.start < entry_end {
             for r in &mut self.entries[entries.start..entry_end] {
@@ -5163,9 +5178,9 @@ impl WrittenRefs {
                     r.enclosing = Some(d);
                 }
             }
-            if self.subst.on {
-                self.sel_record_lexical(d, entries.start as u32, entry_end as u32);
-            }
+        }
+        if self.subst.on {
+            self.sel_record_lexical(d, entries.start as u32, entry_end as u32, sel_log_lo);
         }
         let tl_end = token_less.end.min(self.token_less.len());
         for i in token_less.start..tl_end {
@@ -6725,7 +6740,7 @@ mod tests {
         assert_eq!(t.using_directive(first), None);
         t.set_how(second, RefLookup::Adl);
         assert_eq!(t.get(second).how, RefLookup::Adl);
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, sel_log: 0 });
         assert_eq!(t.using_directive(second), None);
         assert!(t.adl_set(first).is_some());
         assert!(t.provenance_mem().0 > 0);
@@ -7100,7 +7115,7 @@ mod tests {
         t.set_target(outer, None, None, REF_DEPENDENT);
         let ids: Vec<_> = t.found_rows().iter().map(|r| r.0).collect();
         assert_eq!(ids, [outer, later]);
-        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0, sel_log: 0 });
         assert_eq!(t.found_rows(), &[(outer, s)]);
         assert_eq!(t.found_set_count(), 1, "the sets stay interned");
     }
@@ -7146,7 +7161,7 @@ mod tests {
         t.note_pattern_udir(w0, DeclId::new(30), DeclId::new(31));
         t.note_pattern_udir(w1, DeclId::new(30), DeclId::new(32));
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), Some(DeclId::new(32)));
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, sel_log: 0 });
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(7))), None);
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), None);
         assert_eq!(t.pattern_udir(w0, DeclId::new(30)), Some(DeclId::new(31)));

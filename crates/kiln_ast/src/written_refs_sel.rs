@@ -73,13 +73,20 @@ pub struct SelInterval {
 }
 
 /// Half-open `[lo, hi)` range of indices in `WrittenRefs::entries` for one
-/// lexical unit (doc §2.1).
+/// lexical unit, paired with its consumption-log bounds `[log_lo, log_hi)`
+/// (when `log_lo != u32::MAX`, the exact log slice is used directly; otherwise
+/// `sel_stamp_slice_capped(lo, hi, log_hi)` is used; doc §2.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SelRange {
     /// Inclusive start index in `entries`.
     pub lo: u32,
     /// Exclusive end index in `entries`.
     pub hi: u32,
+    /// Inclusive start position in `sel.log`, or `u32::MAX` when only entry
+    /// bounds were supplied (lookahead `claim_range`).
+    pub log_lo: u32,
+    /// Exclusive end position in `sel.log` when the lexical unit was claimed.
+    pub log_hi: u32,
 }
 
 /// Selection record for one selection point `(first(template), canonical_args)`
@@ -200,6 +207,10 @@ pub(super) struct SelLedger {
     /// Declarations imported without their unit footprint or with an unmappable
     /// reference (doc §2.6 "Unknown unit").
     pub(super) unknown_units: FxHashSet<DeclId>,
+    /// Consumption-log length at the moment each pattern region was recorded
+    /// (`set_subst_region`), preventing later declarations' events from bleeding
+    /// into earlier pattern regions across a shared entry boundary.
+    pub(super) region_log_hi: FxHashMap<DeclId, u32>,
     /// Memoized deduplicated declarations extracted from a lexical `SelRange`
     /// (transient, invalidated on rollback).
     pub(super) range_cache: FxHashMap<SelRange, Box<[DeclId]>>,
@@ -215,6 +226,7 @@ impl SelLedger {
             && self.records.is_empty()
             && self.imported_roots.is_empty()
             && self.unknown_units.is_empty()
+            && self.region_log_hi.is_empty()
             && self.range_cache.is_empty()
     }
 }
@@ -289,17 +301,55 @@ impl WrittenRefs {
         self.sel.records.get(&(tmpl_first, canonical))
     }
 
-    /// Records a lexical unit entry range `[lo, hi)` for `decl` (E3, called
-    /// from [`Self::claim_range`]).
-    pub(super) fn sel_record_lexical(&mut self, decl: DeclId, lo: u32, hi: u32) {
-        if !self.subst.on || lo >= hi {
+    /// Records a lexical unit entry range `[lo, hi)` (and optional exact
+    /// consumption-log start `sel_log_lo`) for `decl` (E3, called from
+    /// [`Self::claim`] / [`Self::claim_range`]).
+    pub(super) fn sel_record_lexical(
+        &mut self,
+        decl: DeclId,
+        lo: u32,
+        hi: u32,
+        sel_log_lo: Option<u32>,
+    ) {
+        if !self.subst.on {
             return;
         }
-        let range = SelRange { lo, hi };
+        let log_hi = self.sel.log.len() as u32;
+        let log_lo = sel_log_lo.unwrap_or(u32::MAX);
+        let has_log = log_lo != u32::MAX && log_lo < log_hi;
+        if lo >= hi && !has_log {
+            return;
+        }
+        let range = SelRange { lo, hi, log_lo, log_hi };
         let list = self.sel.lexical.entry(decl).or_default();
         if !list.contains(&range) {
             list.push(range);
         }
+    }
+
+    /// Notes the current consumption-log length as the upper bound for pattern
+    /// region `decl` (called from [`Self::set_subst_region`]).
+    pub(super) fn sel_note_region_log_hi(&mut self, decl: DeclId) {
+        if self.subst.on {
+            self.sel.region_log_hi.insert(decl, self.sel.log.len() as u32);
+        }
+    }
+
+    /// Removes the recorded log upper bound for pattern region `decl`.
+    pub(super) fn sel_clear_region_log_hi(&mut self, decl: DeclId) {
+        self.sel.region_log_hi.remove(&decl);
+    }
+
+    /// Upper bound in `sel.log` for pattern region `decl` (defaults to the
+    /// current log length when not separately recorded, e.g. synthetic tests).
+    #[inline]
+    pub fn sel_region_log_hi(&self, decl: DeclId) -> u32 {
+        self.sel.region_log_hi.get(&decl).copied().unwrap_or(self.sel.log.len() as u32)
+    }
+
+    /// Region log-hi map (for carriage and tests).
+    pub fn sel_region_log_hi_map(&self) -> &FxHashMap<DeclId, u32> {
+        &self.sel.region_log_hi
     }
 
     /// Records an imported unit's resolved root footprint (from a module
@@ -382,17 +432,26 @@ impl WrittenRefs {
         &self.sel.log[lo..hi]
     }
 
-    /// Events in [`Self::sel_log`] whose stamp lies in `entry_lo <= stamp <= entry_hi`,
+    /// Events in [`Self::sel_log`] whose stamp lies in `entry_lo < stamp <= entry_hi`,
     /// clamped to `self.entries.len()`. Empty ranges (`entry_lo >= entry_hi`)
-    /// return `&[]` (doc R2).
+    /// return `&[]` (doc R2). Strict lower bound excludes trailing events
+    /// stamped at `entry_lo` after the preceding declaration's last entry.
     pub fn sel_stamp_slice(&self, entry_lo: u32, entry_hi: u32) -> &[SelEvent] {
+        self.sel_stamp_slice_capped(entry_lo, entry_hi, self.sel.log.len() as u32)
+    }
+
+    /// Like [`Self::sel_stamp_slice`], restricted to the log prefix
+    /// `..log_hi` (excluding events recorded after the region/unit closed).
+    pub fn sel_stamp_slice_capped(&self, entry_lo: u32, entry_hi: u32, log_hi: u32) -> &[SelEvent] {
         let entry_hi = entry_hi.min(self.entries.len() as u32);
-        if entry_lo >= entry_hi || self.sel.log.is_empty() {
+        let log_end = (log_hi as usize).min(self.sel.log.len());
+        let log = &self.sel.log[..log_end];
+        if entry_lo >= entry_hi || log.is_empty() {
             return &[];
         }
-        let start = self.sel.log.partition_point(|ev| ev.stamp < entry_lo);
-        let end = self.sel.log.partition_point(|ev| ev.stamp <= entry_hi);
-        &self.sel.log[start..end]
+        let start = log.partition_point(|ev| ev.stamp <= entry_lo);
+        let end = log.partition_point(|ev| ev.stamp <= entry_hi);
+        &log[start..end]
     }
 
     /// True if any non-empty span in `spans` has at least one consumption event
@@ -404,13 +463,34 @@ impl WrittenRefs {
         spans.iter().any(|s| !self.sel_stamp_slice(s.lo, s.hi).is_empty())
     }
 
-    /// Collects R2 roots for pattern-region `spans` matching `filter`:
-    /// consumption events with `lo <= stamp <= hi` (empty ranges excluded,
-    /// clamped to `entries.len()`) plus the `entity` and `found` declarations
-    /// of entries in `entries[lo..hi]` (doc R2).
+    /// Collects R2 roots for pattern-region `spans` matching `filter`
+    /// (unbounded log prefix; prefer [`Self::sel_region_roots_for`] when the
+    /// owning region declaration is known).
     pub fn sel_region_roots(
         &self,
         spans: &[RegionSpan],
+        filter: impl Fn(RegionPart) -> bool,
+        out: &mut Vec<DeclId>,
+    ) {
+        self.sel_region_roots_capped(spans, self.sel.log.len() as u32, filter, out);
+    }
+
+    /// Collects R2 roots for pattern-region `spans` of `region_decl` matching
+    /// `filter`, capped at `region_decl`'s recorded log position (doc R2).
+    pub fn sel_region_roots_for(
+        &self,
+        region_decl: DeclId,
+        spans: &[RegionSpan],
+        filter: impl Fn(RegionPart) -> bool,
+        out: &mut Vec<DeclId>,
+    ) {
+        self.sel_region_roots_capped(spans, self.sel_region_log_hi(region_decl), filter, out);
+    }
+
+    fn sel_region_roots_capped(
+        &self,
+        spans: &[RegionSpan],
+        log_hi: u32,
         filter: impl Fn(RegionPart) -> bool,
         out: &mut Vec<DeclId>,
     ) {
@@ -424,7 +504,7 @@ impl WrittenRefs {
             if lo >= hi {
                 continue;
             }
-            for ev in self.sel_stamp_slice(lo as u32, hi as u32) {
+            for ev in self.sel_stamp_slice_capped(lo as u32, hi as u32, log_hi) {
                 out.push(ev.decl);
             }
             for r in &self.entries[lo..hi] {
@@ -517,6 +597,15 @@ impl WrittenRefs {
         reserved += r;
 
         let (l, r) = map_bytes(
+            s.region_log_hi.len(),
+            s.region_log_hi.capacity(),
+            size_of::<DeclId>(),
+            size_of::<u32>(),
+        );
+        live += l;
+        reserved += r;
+
+        let (l, r) = map_bytes(
             s.range_cache.len(),
             s.range_cache.capacity(),
             size_of::<SelRange>(),
@@ -557,7 +646,7 @@ impl WrittenRefs {
             for r in ranges.iter_mut() {
                 r.hi = r.hi.min(max_stamp);
             }
-            ranges.retain(|r| r.lo < r.hi);
+            ranges.retain(|r| r.lo < r.hi || (r.log_lo != u32::MAX && r.log_lo < r.log_hi));
             !ranges.is_empty()
         });
         self.sel.range_cache.retain(|r, _| r.hi <= max_stamp);
@@ -571,6 +660,7 @@ impl WrittenRefs {
         });
         self.sel.imported_roots.retain(|d, _| d.index() <= m.decls);
         self.sel.unknown_units.retain(|d| d.index() <= m.decls);
+        self.sel.region_log_hi.retain(|d, _| d.index() <= m.decls);
     }
 
     /// Read-only resolution entry point (non-memoizing; prefer
@@ -869,19 +959,25 @@ fn sel_resolve_inner(
                 for &range in ranges {
                     let hi = (range.hi as usize).min(refs.entries.len());
                     let lo = (range.lo as usize).min(hi);
-                    if lo >= hi {
+                    let has_log = range.log_lo != u32::MAX && range.log_lo < range.log_hi;
+                    if lo >= hi && !has_log {
                         continue;
                     }
-                    let clamped = SelRange { lo: lo as u32, hi: hi as u32 };
+                    let clamped = SelRange {
+                        lo: lo as u32,
+                        hi: hi as u32,
+                        log_lo: range.log_lo,
+                        log_hi: range.log_hi,
+                    };
                     if let Some(cache) = range_cache.as_deref_mut() {
                         let decls = cache
                             .entry(clamped)
-                            .or_insert_with(|| extract_range_decls(refs, clamped.lo, clamped.hi));
+                            .or_insert_with(|| extract_range_decls(refs, clamped));
                         work.extend_from_slice(decls);
                     } else if let Some(cached) = sel.range_cache.get(&clamped) {
                         work.extend_from_slice(cached);
                     } else {
-                        let decls = extract_range_decls(refs, clamped.lo, clamped.hi);
+                        let decls = extract_range_decls(refs, clamped);
                         work.extend_from_slice(&decls);
                     }
                 }
@@ -889,19 +985,25 @@ fn sel_resolve_inner(
         }
     }
 
+    out.edges.sort_unstable();
     out
 }
 
-fn extract_range_decls(refs: &WrittenRefs, lo: u32, hi: u32) -> Box<[DeclId]> {
+fn extract_range_decls(refs: &WrittenRefs, range: SelRange) -> Box<[DeclId]> {
     let mut seen = FxHashSet::default();
     let mut out = Vec::new();
-    for ev in refs.sel_stamp_slice(lo, hi) {
+    let events = if range.log_lo == u32::MAX {
+        refs.sel_stamp_slice_capped(range.lo, range.hi, range.log_hi)
+    } else {
+        refs.sel_log_slice(range.log_lo, range.log_hi)
+    };
+    for ev in events {
         if seen.insert(ev.decl) {
             out.push(ev.decl);
         }
     }
-    let end = (hi as usize).min(refs.entries.len());
-    let start = (lo as usize).min(end);
+    let end = (range.hi as usize).min(refs.entries.len());
+    let start = (range.lo as usize).min(end);
     for r in &refs.entries[start..end] {
         if let Some(e) = r.entity
             && seen.insert(e)
@@ -1011,17 +1113,21 @@ mod tests {
         assert_eq!(ast.written_refs.sel_log()[0].stamp, 1);
         assert_eq!(ast.written_refs.sel_log()[1].stamp, 1);
 
-        // Dropped declaration d2 has no lexical unit; d1 keeps [0, 1).
+        // Dropped declaration d2 has no lexical unit; d1 keeps [0, 1) with log [0, 1).
         assert!(!ast.written_refs.sel_lexical_map().contains_key(&d2));
         assert_eq!(
             ast.written_refs.sel_lexical_map().get(&d1).map(Vec::as_slice),
-            Some(&[SelRange { lo: 0, hi: 1 }][..])
+            Some(&[SelRange { lo: 0, hi: 1, log_lo: 0, log_hi: 1 }][..])
         );
 
         // Reading spans or ranges past `entries.len()` clamps safely without panic.
         assert_eq!(ast.written_refs.sel_stamp_slice(0, 999).len(), 2);
         assert!(ast.written_refs.sel_stamp_slice(50, 999).is_empty());
         assert!(ast.written_refs.sel_stamp_slice(1, 1).is_empty());
+        // A following declaration starting at entry 1 must not absorb events
+        // stamped at 1 from the preceding declaration.
+        let _ = ast.written_refs.push(mk_entry(Some(d1), None));
+        assert!(ast.written_refs.sel_stamp_slice(1, 2).is_empty());
         let mut out = Vec::new();
         ast.written_refs.sel_region_roots(
             &[
@@ -1090,7 +1196,7 @@ mod tests {
         let d2 = DeclId::new(7);
         let ev = SelEvent { stamp: 42, decl: d1 };
         let iv = SelInterval { lo: 1, hi: 9 };
-        let rg = SelRange { lo: 2, hi: 5 };
+        let rg = SelRange { lo: 2, hi: 5, log_lo: 1, log_hi: 4 };
         let rec = SelRecord { partials: vec![d1, d2], gap: true };
 
         let mut w = Writer::new();

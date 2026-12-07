@@ -268,6 +268,7 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    sel_roots_len: usize,
     misses: u16,
 }
 
@@ -287,6 +288,7 @@ pub(crate) struct KeyedAtom {
     rows: Vec<SubstRef>,
     events: Vec<ScopeEvent>,
     delegations: Vec<SubstDelegation>,
+    sel_roots: Vec<DeclId>,
     misses: u16,
 }
 
@@ -345,12 +347,28 @@ pub(crate) struct KeyScope {
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Overload-set expressions deferred under this scope (for probe rollback).
     pub(crate) pending_exprs: Vec<ExprId>,
+    /// Selection-ledger roots consumed inside this scope (R1/R2/R3/R5,
+    /// deduplicated in O(1) via `sel_roots_seen`; WP-4654).
+    pub(crate) sel_roots: Vec<DeclId>,
+    pub(crate) sel_roots_seen: FxHashSet<DeclId>,
+    /// True once R2/R3 roots have been folded into `sel_roots` at close.
+    sel_roots_collected: bool,
     /// In `Skip` mode, the first failed child substitution observed during this
     /// run so repeat checks can match `FailReason::CHILD` and its target edge.
     skip_failed_child: Option<SubstDelegation>,
     /// In `Skip` mode, the first failed lookup entry observed during this run
     /// so repeat checks can match `SubstFail::entry`.
     skip_failed_entry: Option<WrittenRefId>,
+}
+
+impl KeyScope {
+    /// Appends `decl` to this scope's deduplicated selection-ledger roots in O(1).
+    #[inline]
+    pub(crate) fn push_sel_root(&mut self, decl: DeclId) {
+        if self.sel_roots_seen.insert(decl) {
+            self.sel_roots.push(decl);
+        }
+    }
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -396,6 +414,9 @@ pub(crate) struct KeyScopes {
     deleg_pool: Vec<Vec<SubstDelegation>>,
     /// Cleared pending-expr buffers for the next scopes.
     pending_pool: Vec<Vec<ExprId>>,
+    /// Cleared selection-ledger root buffers for the next scopes (WP-4654).
+    sel_root_pool: Vec<Vec<DeclId>>,
+    sel_root_seen_pool: Vec<FxHashSet<DeclId>>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
     /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
@@ -712,6 +733,8 @@ impl Sema<'_, '_> {
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
+        let sel_roots = self.key_scopes.sel_root_pool.pop().unwrap_or_default();
+        let sel_roots_seen = self.key_scopes.sel_root_seen_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
             kind,
             template,
@@ -733,6 +756,9 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            sel_roots,
+            sel_roots_seen,
+            sel_roots_collected: false,
             skip_failed_child: None,
             skip_failed_entry: None,
         });
@@ -770,6 +796,8 @@ impl Sema<'_, '_> {
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
+        let sel_roots = self.key_scopes.sel_root_pool.pop().unwrap_or_default();
+        let sel_roots_seen = self.key_scopes.sel_root_seen_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
             kind: SubstKind::Deduction,
             template,
@@ -791,6 +819,9 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            sel_roots,
+            sel_roots_seen,
+            sel_roots_collected: false,
             skip_failed_child: None,
             skip_failed_entry: None,
         });
@@ -853,14 +884,12 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
-        self.note_key_root_var_partial_refs(id, slots);
     }
 
     /// Adds the non-type parameter type slots after a partial match's arguments.
     pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
         if self.key_scope_records(id) {
             self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
-            self.note_key_root_var_partial_refs(id, slots);
         }
     }
 
@@ -963,6 +992,9 @@ impl Sema<'_, '_> {
             }
             (KeyMode::Skip, _) => (self.repeated_attempt_key(&s, close), false),
         };
+        if s.mode == KeyMode::Record && key.is_none() {
+            self.sel_hand_roots_to_parent(&mut s);
+        }
         if let Some(parent) = s.deferred_parent
             && !omit_parent_edge
         {
@@ -978,11 +1010,15 @@ impl Sema<'_, '_> {
         s.events.clear();
         s.delegations.clear();
         s.pending_exprs.clear();
+        s.sel_roots.clear();
+        s.sel_roots_seen.clear();
         self.key_scopes.pool.push(std::mem::take(&mut s.rows));
         self.key_scopes.root_pool.push(std::mem::take(&mut s.root));
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
+        self.key_scopes.sel_root_pool.push(std::mem::take(&mut s.sel_roots));
+        self.key_scopes.sel_root_seen_pool.push(std::mem::take(&mut s.sel_roots_seen));
     }
 
     /// Closes a function template `Deduction` key scope (§18.14.12).
@@ -1062,6 +1098,9 @@ impl Sema<'_, '_> {
                 pending_left,
             ),
         };
+        if s.mode == KeyMode::Record && key.is_none() {
+            self.sel_hand_roots_to_parent(&mut s);
+        }
         self.recycle_key_scope(s);
         key
     }
@@ -1179,6 +1218,8 @@ impl Sema<'_, '_> {
         s.args = canonical;
         s.extra = extra.encode();
         s.root.clear();
+        self.sel_resolve_into_scope(s);
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
 
         let dependent = self
             .ast
@@ -1565,7 +1606,6 @@ impl Sema<'_, '_> {
         if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
-        self.note_key_var_partial_refs(root);
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let dependent = match self.ast.exprs.get(e).kind() {
@@ -1601,57 +1641,6 @@ impl Sema<'_, '_> {
                 }
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
-        }
-        self.put_walk_stack(pending);
-    }
-
-    /// Walks both evaluated and unevaluated subexpressions (including type
-    /// operands of `sizeof`/`alignof`/`decltype`/type-traits/casts/`requires`)
-    /// under `root` and delegates any referenced variable-template
-    /// specialization's partial selection to the active caller key (WP-4654).
-    fn note_key_var_partial_refs(&mut self, root: ExprId) {
-        let Some(caller) = self.deduction_caller_mark() else { return };
-        let pending = self.take_walk_stack(root);
-        self.note_key_var_partial_refs_from(pending, caller);
-    }
-
-    /// Walks written expressions embedded in a key's root slots (e.g.
-    /// `decltype(sel<N::Tag>)` in an `Alias`, `DefaultArg`, or `NttpType` key)
-    /// and delegates any referenced variable-template specialization's partial
-    /// selection to `id` (WP-4654).
-    fn note_key_root_var_partial_refs(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
-        let mut pending = Vec::new();
-        for slot in slots {
-            if let Some(e) = slot.as_expr() {
-                pending.push(e);
-            } else if let Some(q) = slot.as_type() {
-                self.ast.types.written_exprs(q, &mut pending);
-            } else if let Some(args) = slot.as_args() {
-                self.ast.types.written_arg_exprs(args, &mut pending);
-            }
-        }
-        if pending.is_empty() {
-            return;
-        }
-        let caller = self.key_scope_mark_for(id);
-        self.note_key_var_partial_refs_from(pending, caller);
-    }
-
-    fn note_key_var_partial_refs_from(&mut self, mut pending: Vec<ExprId>, caller: KeyScopeMark) {
-        let mut seen = FxHashSet::default();
-        while let Some(e) = pending.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            if matches!(self.ast.exprs.get(e).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
-            {
-                let decl = self.ast.exprs.decl(e);
-                if self.kind_of(decl) == DeclKind::Var && self.ast.spec_info(decl).is_some() {
-                    self.note_reused_partial_selection_for(decl, caller);
-                }
-            }
-            self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
-            self.ast.expr_written_exprs(e, &mut pending);
         }
         self.put_walk_stack(pending);
     }
@@ -2950,6 +2939,7 @@ impl Sema<'_, '_> {
             }
             return None;
         }
+        self.sel_resolve_into_scope(s);
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -3058,6 +3048,7 @@ impl Sema<'_, '_> {
         let mut omit_parent_edge = false;
         let mut key = None;
         if complete {
+            self.sel_resolve_into_scope(s);
             if accounts_for_dependent_values(s.kind) {
                 self.add_dependent_value_misses(s);
             }
@@ -3609,7 +3600,133 @@ impl Sema<'_, '_> {
             events_len: s.events.len(),
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
+            sel_roots_len: s.sel_roots.len(),
             misses: s.misses,
+        }
+    }
+
+    /// Innermost open key scope still owned by its instantiation frame (or
+    /// frame-less top-level scope), ignoring suspension (doc R1, WP-4654).
+    fn active_sel_caller_index(&self) -> Option<usize> {
+        self.key_scopes
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|&(i, s)| {
+                s.frame == u32::MAX
+                    || self
+                        .inst
+                        .stack
+                        .frames
+                        .get(s.frame as usize)
+                        .is_some_and(|f| f.key_scope as usize == i + 1)
+            })
+            .map(|(i, _)| i)
+    }
+
+    /// Appends `decl` as a selection-ledger root on the active caller recording
+    /// scope (R1: pushes regardless of suspension, O(1) dedup; WP-4654).
+    pub(crate) fn key_scope_note_sel_root(&mut self, decl: DeclId) {
+        let Some(idx) = self.active_sel_caller_index() else { return };
+        let s = &mut self.key_scopes.scopes[idx];
+        if s.mode == KeyMode::Record {
+            s.push_sel_root(decl);
+        }
+    }
+
+    /// Appends R2 (pattern-region log slice and entry entities/founds) and R3
+    /// (recorded row entities/founds) roots to `s.sel_roots` once (WP-4654).
+    fn sel_collect_scope_roots(&self, s: &mut KeyScope) {
+        if s.sel_roots_collected {
+            return;
+        }
+        s.sel_roots_collected = true;
+        if let Some(region_key) = self.written_key_pattern_region(s.region_decl, s.kind) {
+            let mut region_roots = Vec::new();
+            let spans = self.ast.written_refs.subst_region_spans(region_key);
+            let kind = s.kind;
+            self.ast.written_refs.sel_region_roots_for(
+                region_key,
+                spans,
+                |part| {
+                    part.belongs_to(kind)
+                        || (kind == SubstKind::Alias && part == RegionPart::Constraint)
+                },
+                &mut region_roots,
+            );
+            for d in region_roots {
+                s.push_sel_root(d);
+            }
+        }
+        for i in 0..s.rows.len() {
+            let row = s.rows[i];
+            if let Some(e) = row.entity {
+                s.push_sel_root(e);
+            }
+            if let Some(f) = row.found {
+                s.push_sel_root(f);
+            }
+        }
+    }
+
+    /// Runs R2, R3, and R4 on `s`, appending deduplicated `PartialMatch` edges
+    /// to `s.delegations` and charging one miss when resolution reports a gap
+    /// (WP-4654).
+    fn sel_resolve_into_scope(&mut self, s: &mut KeyScope) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        self.sel_collect_scope_roots(s);
+        if s.sel_roots.is_empty() {
+            return;
+        }
+        let res = self.ast.sel_resolve(
+            &s.sel_roots,
+            kiln_ast::written_refs::SelLimits::default(),
+            Some(self.diags.sm()),
+        );
+        for (partial, canonical) in res.edges {
+            if s.kind == SubstKind::PartialMatch
+                && s.template == partial
+                && s.args == canonical
+                && s.extra == 0
+            {
+                continue;
+            }
+            let deleg = SubstDelegation {
+                kind: SubstKind::PartialMatch,
+                template: partial,
+                args: canonical,
+                extra: 0,
+            };
+            if !s.delegations.contains(&deleg) {
+                s.delegations.push(deleg);
+            }
+        }
+        if res.gap {
+            self.ast.written_refs.sel_note_gap_reasons(res.reasons);
+            s.misses = s.misses.saturating_add(1);
+        }
+    }
+
+    /// Conservation rule (R5, WP-4654): when a `Record` scope closes without
+    /// committing a key, fold its R2/R3 roots and move all of `s.sel_roots` to
+    /// the enclosing recording scope.
+    fn sel_hand_roots_to_parent(&mut self, s: &mut KeyScope) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        self.sel_collect_scope_roots(s);
+        if s.sel_roots.is_empty() {
+            return;
+        }
+        let Some(idx) = self.active_sel_caller_index() else { return };
+        let parent = &mut self.key_scopes.scopes[idx];
+        if parent.mode == KeyMode::Record {
+            for &d in &s.sel_roots {
+                parent.push_sel_root(d);
+            }
         }
     }
 
@@ -3673,15 +3790,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    pub(crate) fn note_partial_attempt_edge(
-        &mut self,
-        mark: Option<KeyScopeMark>,
-        template: DeclId,
-        args: ArgListId,
-    ) {
-        self.note_attempt_edge(mark, SubstKind::PartialMatch, template, args, 0);
-    }
-
     pub(crate) fn note_attempt_edge(
         &mut self,
         mark: Option<KeyScopeMark>,
@@ -3697,14 +3805,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Several reads of the same cached answer can reach a key. Once the
-    /// key has a miss, another projection is unnecessary for completeness.
-    pub(crate) fn note_cached_deduction_miss(&mut self, mark: KeyScopeMark) {
-        if mark.misses == 0 {
-            self.note_rejected_deduction_miss(Some(mark));
-        }
-    }
-
     /// Save the atom's contributions only when it completed all deferred
     /// lookups and its facts are independent of earlier atoms in the key.
     pub(crate) fn keyed_atom_since(&self, mark: KeyScopeMark, root: RootSlot) -> Option<KeyedAtom> {
@@ -3713,6 +3813,7 @@ impl Sema<'_, '_> {
         let events = s.events.get(mark.events_len..)?;
         let rows = s.rows.get(mark.rows_len..)?;
         if mark.delegations_len != 0
+            || mark.sel_roots_len != 0
             || self
                 .ast
                 .written_refs
@@ -3729,6 +3830,7 @@ impl Sema<'_, '_> {
             rows: rows.to_vec(),
             events: events.to_vec(),
             delegations: s.delegations[mark.delegations_len..].to_vec(),
+            sel_roots: s.sel_roots[mark.sel_roots_len..].to_vec(),
             misses: s.misses.saturating_sub(mark.misses),
         })
     }
@@ -3748,6 +3850,9 @@ impl Sema<'_, '_> {
                 s.delegations.push(delegation);
             }
         }
+        for &root in &atom.sel_roots {
+            s.push_sel_root(root);
+        }
         s.misses = s.misses.saturating_add(atom.misses);
     }
 
@@ -3762,6 +3867,12 @@ impl Sema<'_, '_> {
         s.rows.truncate(m.rows_len);
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
+        if s.sel_roots.len() > m.sel_roots_len {
+            for &d in &s.sel_roots[m.sel_roots_len..] {
+                s.sel_roots_seen.remove(&d);
+            }
+            s.sel_roots.truncate(m.sel_roots_len);
+        }
         s.misses = m.misses;
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
@@ -6313,7 +6424,7 @@ mod tests {
             let old_cursor = s.key_scopes.dep_loc_indexed;
             assert_eq!(old_cursor, 3);
             let decls = s.ast.decls.len() as u32;
-            s.ast.written_refs.truncate(RefMark { entries: 1, decls, token_less: 0 });
+            s.ast.written_refs.truncate(RefMark { entries: 1, decls, token_less: 0, sel_log: 0 });
             let w3 = push_dep(s, 300, Some(ft2));
             let w4 = push_dep(s, 400, Some(ft2));
             let w5 = push_dep(s, 500, Some(ft2));
@@ -7245,12 +7356,15 @@ mod tests {
         });
     }
 
-    /// `[temp.spec.partial.match]/2`, `[temp.constr.atomic]` (WP-4654): when a
-    /// matched variable-template partial has no committed `PartialMatch` key,
-    /// `record_matched_var_partial` charges a miss on the active recording
-    /// caller key scope so the caller fails closed.
+    /// Structural test (doc §6 "Record gap", WP-4654): when a selection point
+    /// has a selection record with `gap == true` (e.g., a matched partial whose
+    /// `PartialMatch` key was not committed), consuming that specialization
+    /// charges a miss on the caller key so it fails closed.
     #[test]
-    fn record_matched_var_partial_charges_caller_miss_when_partial_key_missing() {
+    fn sel_record_gap_charges_caller_miss_when_partial_key_missing() {
+        use kiln_ast::builder::{AstBuilder, DeclHead};
+        use kiln_ast::decl::VarSpec;
+        use kiln_ast::names::DeclName;
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
         with_sema(|s| {
             let t = s.ast.tu;
@@ -7259,15 +7373,113 @@ mod tests {
                 t,
                 &[RegionSpan { lo: 0, hi: 0, part: RegionPart::Constraint, index: 0 }],
             );
-            let caller_id = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
-            let mark = s.key_scope_mark_for(caller_id);
+            let tmpl = {
+                let tu = s.ast.tu;
+                let mut b = AstBuilder::new(&mut s.ast);
+                b.var(
+                    DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                    kiln_ast::ids::QualType::INT,
+                    VarSpec::default(),
+                    None,
+                )
+            };
+            let spec = {
+                let mut b = AstBuilder::new(&mut s.ast);
+                b.var_spec(tmpl, args, args, kiln_ast::ids::QualType::INT, VarSpec::default())
+            };
+            s.ast.written_refs.sel_set_record(tmpl, args, Vec::new(), true);
 
-            // Missing PartialMatch key -> charges 1 miss on the caller.
-            s.record_matched_var_partial(t, args, None, Some(mark));
+            let caller_id = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
+            s.sel_consume(spec);
             let k = s.key_scope_close(caller_id, true).expect("caller key commits");
             assert_eq!(s.ast.written_refs.subst_misses(k), 1);
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
             assert!(s.ast.written_refs.subst_delegations(k).is_empty());
+        });
+    }
+
+    /// Structural test (doc §6 "Conservation", R5, WP-4654): closing a
+    /// recording scope without committing a key hands its selection roots to
+    /// the enclosing recording scope; a `Skip` scope drops its roots.
+    #[test]
+    fn sel_roots_conservation_moves_to_parent_on_no_key_and_drops_on_skip() {
+        use kiln_ast::builder::{AstBuilder, DeclHead};
+        use kiln_ast::decl::VarSpec;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let args = s.ast.types.arg_list(&[]);
+            let int_args = s
+                .ast
+                .types
+                .arg_list(&[kiln_ast::types::TemplateArg::ty(kiln_ast::ids::QualType::INT)]);
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 0, part: RegionPart::Constraint, index: 0 }],
+            );
+            let (tmpl, partial, spec1, spec2) = {
+                let tu = s.ast.tu;
+                let mut b = AstBuilder::new(&mut s.ast);
+                let tmpl = b.var(
+                    DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                    kiln_ast::ids::QualType::INT,
+                    VarSpec::default(),
+                    None,
+                );
+                let partial = b.var(
+                    DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                    kiln_ast::ids::QualType::INT,
+                    VarSpec::default(),
+                    None,
+                );
+                let spec1 =
+                    b.var_spec(tmpl, args, args, kiln_ast::ids::QualType::INT, VarSpec::default());
+                let spec2 = b.var_spec(
+                    tmpl,
+                    int_args,
+                    int_args,
+                    kiln_ast::ids::QualType::INT,
+                    VarSpec::default(),
+                );
+                (tmpl, partial, spec1, spec2)
+            };
+            s.ast.written_refs.sel_set_record(tmpl, args, vec![partial], false);
+            s.ast.written_refs.sel_set_record(tmpl, int_args, vec![partial], false);
+
+            // Commit a key for (Alias, tmpl, int_args) so opening it again enters Skip mode.
+            s.ast.written_refs.set_subst_region(
+                tmpl,
+                &[RegionSpan { lo: 0, hi: 0, part: RegionPart::AliasType, index: 0 }],
+            );
+            let pre = s.key_scope_open(SubstKind::Alias, tmpl, int_args, 0, None).unwrap();
+            let _ = s.key_scope_close(pre, true).expect("pre-commit");
+
+            // Outer recording scope.
+            let outer = s.key_scope_open(SubstKind::Satisfaction, t, args, 0, None).unwrap();
+            // Inner recording scope that closes without committing a key (aborted) -> R5 moves spec1 to outer.
+            let inner_rec = s.key_scope_open(SubstKind::Alias, tmpl, args, 0, None).unwrap();
+            s.sel_consume(spec1);
+            assert!(s.key_scope_close(inner_rec, false).is_none());
+
+            // Inner Skip scope -> drops spec2 (must NOT move to outer).
+            let inner_skip = s.key_scope_open(SubstKind::Alias, tmpl, int_args, 0, None).unwrap();
+            assert_eq!(s.key_scopes.scopes[inner_skip.0 as usize].mode, KeyMode::Skip);
+            s.sel_consume(spec2);
+            assert!(s.key_scope_close(inner_skip, true).is_none());
+
+            let outer_key = s.key_scope_close(outer, true).expect("outer commits");
+            let delegs = s.ast.written_refs.subst_delegations(outer_key);
+            assert_eq!(
+                delegs,
+                &[kiln_ast::written_refs::SubstDelegation {
+                    kind: SubstKind::PartialMatch,
+                    template: partial,
+                    args,
+                    extra: 0,
+                }],
+                "outer must receive spec1's edge via R5 and NOT spec2's from Skip"
+            );
         });
     }
 }

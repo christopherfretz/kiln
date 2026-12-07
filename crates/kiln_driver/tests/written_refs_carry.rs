@@ -1008,10 +1008,13 @@ fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
             );
             assert_eq!(used.code, 0, "{}", used.stderr);
             assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+            // `DeducedDefault` and `EvaluatedDefault` carry two misses: one for
+            // the unrecorded default-argument binding and one from the selection
+            // ledger for the unrecorded `en<true, void>` partial selection.
             for (name, count) in [
                 ("Partial", 1),
-                ("DeducedDefault", 1),
-                ("EvaluatedDefault", 1),
+                ("DeducedDefault", 2),
+                ("EvaluatedDefault", 2),
                 ("Explicit", 0),
                 ("Stable", 0),
             ] {

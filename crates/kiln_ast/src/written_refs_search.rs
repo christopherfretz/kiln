@@ -606,7 +606,7 @@ mod tests {
         t.set_spec_search(sid, off);
         t.set_spec_search(sid, ne);
         assert_eq!(t.spec_search(sid), Some(&off), "a row keeps its first");
-        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0, sel_log: 0 });
         assert_eq!(t.search(a), Some(&ne));
         assert!(t.search_rows().len() == 1 && t.spec_search_rows().is_empty());
         let mut off_table = WrittenRefs::default();

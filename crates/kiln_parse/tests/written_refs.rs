@@ -16491,10 +16491,15 @@ static_assert(AmbSecond<N::X>);
                         assert_eq!(pkey.unaccounted(), Some(0));
                     }
                     // Both AmbFirst (cold) and AmbSecond (warm cached INVALID ambiguity)
-                    // must delegate to BOTH competing `amb` partial keys.
+                    // must delegate to BOTH competing `amb` partial keys; when both
+                    // match (proof=true), ambiguous selection also records a ledger gap.
                     for cname in ["AmbFirst", "AmbSecond"] {
                         let (sid, skey) = find_sat(cname);
-                        assert_eq!(skey.unaccounted(), Some(0), "{cname}");
+                        assert_eq!(
+                            skey.unaccounted(),
+                            Some(u16::from(proof)),
+                            "{cname} (proof={proof} warm={warm})"
+                        );
                         let edges = refs.subst_delegations(sid);
                         assert_eq!(
                             edges.len(),

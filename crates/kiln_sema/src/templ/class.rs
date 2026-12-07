@@ -246,9 +246,6 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(s) = self.spec_lookup(tmpl, conv.canonical) {
-            if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
-                self.note_reused_partial_selection(s);
-            }
             return Ok(s);
         }
         let tag = self
