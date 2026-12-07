@@ -29,14 +29,40 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   arguments fail closed while preserving explicit-argument unconstrained
   specializations and safe identity-only defaults (such as
   `std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`);
-  and post-front `constexpr`/namespace-scope variable dependencies are
+  post-front `constexpr`/namespace-scope variable dependencies are
   verified with session-level memoization and indexed written-reference
-  span lookups. Out-of-line
-  namespace-scope function and function-template declarators now certify
-  (or refuse with a specific named reason such as `QualifierUnstable` or
-  `SignatureUnstable`) under counterfactuals touching the translation
-  unit, owner, or owner's parent in both `respell_admissible` and
-  `respell_namespace_declarator_admissible`.
+  span lookups; and extents starting or ending inside a macro expansion
+  fail closed (`SignatureUnstable`) instead of returning an empty span.
+  Out-of-line namespace-scope function and function-template declarators
+  now certify (or refuse with a specific named reason such as
+  `QualifierUnstable` or `SignatureUnstable`) under counterfactuals
+  touching the translation unit, owner, or owner's parent in both
+  `respell_admissible` and `respell_namespace_declarator_admissible`.
+
+### Fixed (WP-4708)
+
+- Certify in-place namespace-declarator and whole-opening renames inside braced
+  `extern "C++" { }` blocks (`[dcl.link]/4`) across `respell_out_of_line_in_place`,
+  `respell_namespace_declarator_in_place`, `respell_member_declarator_in_place`,
+  `RequalSession::with_retained_openings`, and whole-opening `with_split_segments`,
+  while keeping cut-under-linkage-block refusals (WP-4710) and `extern "C"` /
+  `export` refusals intact (`spec/ast.md`).
+- Certify in-place namespace-declarator edits for non-template functions also
+  declared (or sibling overloads defined) as unqualified non-member `friend`s
+  inside non-local classes and class templates carried by the selected openings
+  (`[class.friend]`, `[namespace.memdef]/2-3`), while refusing hidden-friend-only
+  definitions, qualified friends, friends in unmoved/split/out-of-line/local/
+  `extern "C"` classes, and templates (`UnsupportedForm`).
+
+### Changed (WP-4727)
+
+- Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
+  `SpecUnkeyedKind::ALL` in a `const` loop, add exhaustive
+  `SpecUnkeyedKind::index` and `SpecUnkeyedKind::bit` methods with a
+  compile-time assertion checking that `ALL` matches `index` densely with
+  distinct power-of-two bits, and verify that all `SpecRef::unkeyed`
+  writers stay within `SPEC_UNKEYED_MASK` and round-trip losslessly across
+  PCH snapshots and native BMI declaration images (no format change).
 
 ### Fixed (WP-4728)
 
