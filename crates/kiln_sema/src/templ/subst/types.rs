@@ -160,7 +160,41 @@ impl Substituter<'_, '_, '_> {
             return Ok(q);
         }
         self.check_stack(|_| loc)?;
-        let inner = self.ty_node(q.without_quals(), loc, use_)?;
+        let saved_decl_exp = if let Some(sc) = self.written_scope
+            && sc.side == crate::templ::written::WrittenSide::DeclExpansion
+            && !matches!(
+                self.sema.ast.types.view(q.ty()),
+                TypeView::Pointer(_)
+                    | TypeView::LValueRef(_)
+                    | TypeView::RValueRef(_)
+                    | TypeView::MemberPointer { .. }
+                    | TypeView::ConstantArray(_)
+                    | TypeView::IncompleteArray(_)
+                    | TypeView::VariableArray { .. }
+                    | TypeView::DependentSizedArray { .. }
+                    | TypeView::QualifiedArray { .. }
+                    | TypeView::Function(_)
+                    | TypeView::Paren(_)
+                    | TypeView::Decayed { .. }
+                    | TypeView::Attributed { .. }
+                    | TypeView::ExtQual { .. }
+                    | TypeView::DependentAddrSpace { .. }
+                    | TypeView::PackExpansion { .. }
+            ) {
+            let prev = self.written_scope;
+            self.written_scope = Some(crate::templ::written::WrittenScope {
+                side: crate::templ::written::WrittenSide::Expansion { include_end: true },
+                ..sc
+            });
+            Some(prev)
+        } else {
+            None
+        };
+        let res = self.ty_node(q.without_quals(), loc, use_);
+        if let Some(prev) = saved_decl_exp {
+            self.written_scope = prev;
+        }
+        let inner = res?;
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);
         }
@@ -419,7 +453,23 @@ impl Substituter<'_, '_, '_> {
             }
             TypeView::MemberPointer { pointee, class } => {
                 let p = self.ty(pointee, loc)?;
-                let c = self.ty(QualType::unqual(class), loc)?;
+                let saved = if let Some(sc) = self.written_scope
+                    && sc.side == crate::templ::written::WrittenSide::DeclExpansion
+                {
+                    let prev = self.written_scope;
+                    self.written_scope = Some(crate::templ::written::WrittenScope {
+                        side: crate::templ::written::WrittenSide::Expansion { include_end: true },
+                        ..sc
+                    });
+                    Some(prev)
+                } else {
+                    None
+                };
+                let c = self.ty(QualType::unqual(class), loc);
+                if let Some(prev) = saved {
+                    self.written_scope = prev;
+                }
+                let c = c?;
                 let t = &self.sema.ast.types;
                 if t.as_record(c).is_none() && !self.sema.is_dependent_type(c) {
                     let d = self

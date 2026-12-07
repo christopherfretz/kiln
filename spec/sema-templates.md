@@ -6052,16 +6052,23 @@ formed it:
   - The scope applies only while the anchor matches. A type substituted
     at another anchor (a default argument, an initializer) falls back to
     the nearest occurrence.
-  - Under an *after* or *expansion* scope, a dependent type substituted
-    again takes its next occurrence (`Substituter::written_used`, WP-220,
-    WP-4477), so `T::type (*m)(T::type)` and macro-spelled
-    `PASS(T::type) (*m)(PASS(T::type))` report both access errors and
-    specialization rows where clang does. For a function type written inside
-    a declarator (`own_decl.is_none()`, e.g. `PASS(T::X) (*g)(PASS(T::X)),
-    (*h)(PASS(T::X));`), substituting its parameters advances an *expansion*
-    scope's floor from the shared decl-specifier start to the declarator-id
-    `loc` (ignoring cursor positions before `bound`), so a later declarator's
-    parameters find their own occurrences rather than an earlier declarator's.
+  - Under an *after*, *expansion*, or *decl-expansion* scope, a dependent
+    type substituted again takes its next occurrence
+    (`Substituter::written_used`, WP-220, WP-4477), so `T::type
+    (*m)(T::type)` and macro-spelled `PASS(T::type) (*m)(PASS(T::type))`
+    report both access errors and specialization rows where clang does.
+    Under `WrittenSide::DeclExpansion` (used by `decl_written_scope` when
+    `begin_loc` precedes the declarator-id `loc`), descending into any
+    non-declarator-chunk type (e.g. a `TemplateSpecialization` argument
+    such as `std::function<void(T::X)>`, a `TypeOf`, or a `MemberPointer`
+    class) degrades the scope to plain *expansion* so function types
+    inside decl-specifiers keep the decl-specifier floor. Only a function
+    type introduced directly by the declarator (`own_decl.is_none()` while
+    still in `DeclExpansion`, e.g. `PASS(T::X) (*g)(PASS(T::X)),
+    (*h)(PASS(T::X));`) advances its parameter-list floor to `loc`
+    (ignoring cursor positions before `bound`), so a later declarator's
+    parameters find their own occurrences rather than an earlier
+    declarator's.
     Types are substituted in written order (a leading return type, then the
     parameters). Nested-name-specifiers do not advance: one occurrence
     looks them up more than once. Each element of a pack expansion
@@ -6072,8 +6079,9 @@ formed it:
 - The rule each declaration uses (`subst/decls.rs`):
   - A parameter, field, variable, static data member or typedef whose
     decl-specifiers' start is recorded (`decls.cold.begin_loc`) and precedes
-    the declarator-id in expansion order uses *expansion* (`include_end:
-    true`, unbounded) from that start (`decl_written_scope`, WP-4477). This
+    the declarator-id in expansion order uses `WrittenSide::DeclExpansion`
+    (unbounded expansion order with `include_end: true` and declarator-chunk
+    parameter floor advancement, `decl_written_scope`, WP-4477). This
     finds `int (*p)(T::type)`'s and macro-spelled `PASS(T::type) m`'s own
     occurrences. Variables, static data members and typedefs record it only
     when their type is dependent (WP-220), and an instantiation keeps it
@@ -6108,8 +6116,9 @@ formed it:
     to its own written entry and gets its partial-specialization key (the
     NTTP-type regions, keys and completeness account of spec/ast.md
     §18.14.10–18.14.11). Otherwise it is *before* the name. A template
-    parameter's default uses *expansion* from its `=` (or from its name when
-    no `=` was recorded): when a member template's head is substituted and
+    parameter's default uses *after* its `=` (or after its name when no
+    `=` was recorded) when a member template's head is substituted
+    (`templ/member.rs`), and *expansion* from its `=` (or from its name)
     when a default is used (`default_template_arg_in`, `templ/args.rs`). A default inherited from an earlier declaration
     uses the `=` of the declaration that wrote it
     (`inherited_default_loc`), so its diagnostics point at that
@@ -6190,7 +6199,7 @@ formed it:
   expression has but does not write (a value-initialization's, an
   `std::initializer_list`'s, a parenthesized aggregate
   initialization's) takes no scope. A requires-expression's type
-  requirement uses *expansion* from its `typename`.
+  requirement uses *after* its `typename`.
 - `typename T::template Z<int>` checks the access of a member class or
   alias template when it is substituted ([class.access]/4; WP-220), as
   `typename T::type` does. A function template's access is checked by

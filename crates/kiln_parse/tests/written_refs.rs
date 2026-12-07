@@ -15769,3 +15769,68 @@ fn wp4477_many_macro_spelled_members_stay_linear() {
         assert_eq!(count, 500);
     });
 }
+
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`): function types written inside a
+/// decl-specifier (template arguments like `Fn<void(typename T::X)>`,
+/// `Id<void(*)(typename T::X)>`, `typeof(void(typename T::X))`, or combined
+/// with declarator-level function-pointer params) must keep the decl-specifier
+/// floor and never skip their parameter occurrences before the declarator-id.
+#[test]
+fn wp4477_function_type_in_decl_specifier_keeps_its_spec_rows() {
+    let src = r"
+#define PASS(x) x
+template <class F> struct Fn {};
+template <class F> struct Id { using type = F; };
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Handler {
+    Fn<void(typename T::X)> on_a;
+    Fn<void(typename T::X)> on_b;
+    Fn<void(PASS(typename T::X))> on_c;
+    Id<void(*)(typename T::X)> on_d;
+    Fn<void(typename T::X)> (*g)(typename T::X), (*h)(typename T::X);
+    Fn<void(typename T::X)> single_only;
+    typename T::X last;
+};
+template <class T> struct Solo {
+    Fn<void(typename T::X)> a;
+};
+Handler<S1> h1;
+Handler<S2> h2;
+Solo<S1> s1;
+Solo<S2> s2;
+";
+    for keys in [false, true] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "keys={keys}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut dep_x = 0usize;
+            for (id, row) in refs.iter() {
+                if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                    && row.role == RefRole::Type
+                    && sm.span_text(row.range) == Some("X")
+                {
+                    dep_x += 1;
+                    let specs: Vec<_> = refs.specs_of(id).collect();
+                    let line = sm.line_col(sm.expansion_loc(row.range.lo)).unwrap().line;
+                    assert_eq!(
+                        specs.len(),
+                        2,
+                        "keys={keys}: X at line {line} expected 2 spec rows, got {specs:?}"
+                    );
+                }
+            }
+            assert_eq!(dep_x, 10, "keys={keys}: expected 10 dependent X entries");
+        });
+    }
+}
