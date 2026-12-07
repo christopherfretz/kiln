@@ -54,9 +54,10 @@ pub use designator::{
 };
 mod requal;
 pub use requal::{
-    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal,
-    SplitSide, requal_admissible, respell_admissible, respell_admissible_projected,
+    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, LanguageLinkage,
+    LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit, MemberDeclaratorForm,
+    OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
+    UnchangedDeclarator, requal_admissible, respell_admissible, respell_admissible_projected,
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
     respell_out_of_line_in_place,
