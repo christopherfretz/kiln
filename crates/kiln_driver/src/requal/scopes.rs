@@ -32,6 +32,10 @@ impl ScopeSet {
         self.first == scope && self.second.is_none()
     }
 
+    pub(super) fn single(&self) -> Option<DeclId> {
+        self.second.is_none().then_some(self.first)
+    }
+
     fn one(first: DeclId) -> Self {
         Self { first, second: None }
     }
