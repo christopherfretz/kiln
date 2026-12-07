@@ -883,3 +883,146 @@ int main() { return legacy::detail::kept() != 42; }
         }
     }
 }
+
+/// WP-4653 (`[temp.dep.candidate]`, `[basic.lookup.argdep]`,
+/// `[over.match.oper]/3`): dependent unqualified calls written with an
+/// `operator-function-id` (`operator<=>(a, b)`) or `literal-operator-id`
+/// resolve their `DeclName` cleanly so unrelated operator calls certify while
+/// matching split-ADL operators still refuse with `DependentName`.
+#[test]
+fn wp4653_in_place_operator_function_id_certifies_and_refuses_selectively() {
+    let ok_src = "\
+struct P { int n; };
+int operator<=>(P a, P b) { return a.n - b.n; }
+template<class T> int g(T a, T b) { return operator<=>(a, b); }
+namespace legacy::detail { int f0(); }
+namespace legacy::detail { int keep(); }
+int legacy::detail::f0() { return 1; }
+int legacy::detail::keep() { return 2; }
+int main() { return (g(P{3}, P{3}) + legacy::detail::f0() + legacy::detail::keep()) != 3; }
+";
+    let ok_sources = Sources::new("", ok_src);
+    for compat in ["19", "22"] {
+        ok_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let chosen = opening_nth(fe, "detail", 0);
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            let f0 = redecl_row(fe, ok_src, "legacy::detail::f0");
+            assert_eq!(
+                respell_out_of_line_in_place(&session, f0, &[chosen], acme),
+                Ok(vec![acme, detail]),
+                "f8-min control c{compat}"
+            );
+            for form in FORMS {
+                assert!(
+                    respell_namespace_declarator_in_place(&session, f0, &[chosen], acme, form)
+                        .is_ok(),
+                    "f8-min control c{compat} {form:?}"
+                );
+            }
+        });
+    }
+
+    let bad_src = "\
+struct Fallback { int n; };
+int operator<=>(Fallback a, Fallback b) { return a.n - b.n + 100; }
+namespace legacy::detail { struct Kept { int n; operator Fallback() const { return Fallback{n}; } }; }
+namespace legacy::detail { int operator<=>(legacy::detail::Kept, legacy::detail::Kept); int anchor(); }
+int legacy::detail::operator<=>(legacy::detail::Kept a, legacy::detail::Kept b) { return a.n - b.n; }
+int legacy::detail::anchor() { return 0; }
+template<class T> int g(T a, T b) { return operator<=>(a, b); }
+int main() { return g(legacy::detail::Kept{5}, legacy::detail::Kept{5}) != 0; }
+";
+    let bad_edited = bad_src
+        .replacen(
+            "namespace legacy::detail { int operator<=>",
+            "namespace acme::detail { int operator<=>",
+            1,
+        )
+        .replacen("int legacy::detail::operator<=>", "int (::acme::detail::operator<=>)", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+    assert_silent_change_and_refuse(
+        &RefusalCase {
+            label: "f8-min-refusal",
+            source: bad_src,
+            decl_anchor: "legacy::detail::anchor",
+            sel_nth: 1,
+            forms: &FORMS,
+            expected: RequalReason::DependentName,
+        },
+        &bad_edited,
+    );
+}
+
+/// WP-4653 (`[temp.dep.candidate]`, `[basic.lookup.argdep]`): standard library
+/// headers (`<utility>` alone and an 8-header bundle including `<vector>`,
+/// `<string>`, `<algorithm>`, `<optional>`, `<tuple>`, `<memory>`, and
+/// `<functional>`) contain dependent operator-function-ids and template-ids
+/// that must not cause spurious `DependentName` refusals on unrelated splits.
+#[test]
+fn wp4653_in_place_std_headers_certify_split_rename() {
+    let cases = [
+        (
+            "std-utility",
+            "\
+#include <utility>
+namespace legacy::detail { int f0(); }
+namespace legacy::detail { int keep(); }
+int legacy::detail::f0() { return 1; }
+int legacy::detail::keep() { return 2; }
+int main() { auto p = std::make_pair(legacy::detail::f0(), legacy::detail::keep()); return p.first + p.second != 3; }
+",
+        ),
+        (
+            "std-eight-headers",
+            "\
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+namespace legacy::detail { int f0(); }
+namespace legacy::detail { int keep(); }
+int legacy::detail::f0() { return 1; }
+int legacy::detail::keep() { return 2; }
+int main() { std::vector<int> v{legacy::detail::f0(), legacy::detail::keep()}; return v.size() != 2; }
+",
+        ),
+    ];
+    for (label, source) in cases {
+        let sources = Sources::new("", source);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let chosen = opening_nth(fe, "detail", 0);
+                let acme = ast.symbols().intern("acme");
+                let detail = ast.symbols().intern("detail");
+                let f0 = redecl_row(fe, source, "legacy::detail::f0");
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, f0, &[chosen], acme),
+                    Ok(vec![acme, detail]),
+                    "{label} c{compat}"
+                );
+                for form in FORMS {
+                    assert!(
+                        respell_namespace_declarator_in_place(&session, f0, &[chosen], acme, form)
+                            .is_ok(),
+                        "{label} c{compat} {form:?}"
+                    );
+                }
+            });
+        }
+    }
+}

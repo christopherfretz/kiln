@@ -3,13 +3,15 @@
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, LinkageLang, NamespaceData};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
-use kiln_ast::names::{DeclName, DeclNameKind};
+use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, SEARCH_ADL, WrittenRef, WrittenRefId,
+    AdlSet, PatternNode, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER,
+    REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, SEARCH_ADL, WrittenRef,
+    WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
@@ -1078,6 +1080,7 @@ fn verify_retained_use_sites_uncached(
 
 enum NameProbe {
     Known(Vec<DeclName>),
+    NonAdl,
     Unknown,
 }
 
@@ -1088,6 +1091,7 @@ struct RetainedUseChecker<'a, 'b, 'c> {
     split_adl_names: HashSet<DeclName>,
     split_adl_has_ops: bool,
     selected_names: Option<HashSet<DeclName>>,
+    pattern_names: Option<HashMap<WrittenRefId, DeclName>>,
     retained_scope_memo: HashMap<DeclId, bool>,
 }
 
@@ -1104,6 +1108,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             split_adl_names: HashSet::new(),
             split_adl_has_ops: false,
             selected_names: None,
+            pattern_names: None,
             retained_scope_memo: HashMap::new(),
         };
         let split_adl_names = checker.collect_split_adl_names();
@@ -1244,6 +1249,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         let probe = self.probe_written_names(id, row);
         match probe {
             NameProbe::Unknown => return Err(R::DependentName),
+            NameProbe::NonAdl => {}
             NameProbe::Known(names) => {
                 let selected_names = self.selected_names.as_ref().expect("populated above");
                 if names.iter().any(|n| {
@@ -1274,7 +1280,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     /// under `old_root` declares a matching function or operator, or a
     /// definition-time candidate moved away, fail closed.
     fn check_dependent_tu_wide(
-        &self,
+        &mut self,
         id: WrittenRefId,
         row: &WrittenRef,
     ) -> Result<(), RequalReason> {
@@ -1325,6 +1331,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         }
         match self.probe_written_names(id, row) {
             NameProbe::Unknown => Err(R::DependentName),
+            NameProbe::NonAdl => Ok(()),
             NameProbe::Known(names) => {
                 if names.iter().any(|n| self.split_adl_names.contains(n)) {
                     Err(R::DependentName)
@@ -1732,25 +1739,209 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         names
     }
 
-    fn probe_written_names(&self, id: WrittenRefId, row: &WrittenRef) -> NameProbe {
+    fn probe_written_names(&mut self, id: WrittenRefId, row: &WrittenRef) -> NameProbe {
         let ast = self.session.ast;
         let lookup_names = ast.written_refs.lookup_names(id);
         if !lookup_names.is_empty() {
             return NameProbe::Known(lookup_names.to_vec());
         }
+        if let Some(dn) = self.pattern_expr_name(id) {
+            return match dn.kind() {
+                DeclNameKind::Constructor
+                | DeclNameKind::Destructor
+                | DeclNameKind::Conversion
+                | DeclNameKind::DeductionGuide => NameProbe::NonAdl,
+                DeclNameKind::Identifier
+                | DeclNameKind::Operator
+                | DeclNameKind::LiteralOperator => NameProbe::Known(vec![dn]),
+            };
+        }
         let Some(text) = self.session.sm.span_text(row.range) else {
             return NameProbe::Unknown;
         };
-        if !is_identifier(text) {
-            return NameProbe::Unknown;
-        }
-        let names = ast.symbols().get(text).map(DeclName::ident).into_iter().collect();
-        NameProbe::Known(names)
+        parse_written_name_text(ast, text)
+    }
+
+    fn pattern_expr_name(&mut self, id: WrittenRefId) -> Option<DeclName> {
+        let ast = self.session.ast;
+        let map = self.pattern_names.get_or_insert_with(|| {
+            let mut out = HashMap::new();
+            for (node, ref_id) in ast.written_refs.pattern_nodes() {
+                let PatternNode::Expr(expr) = node else {
+                    continue;
+                };
+                let dn = match ast.exprs.get(expr).kind() {
+                    ExprKind::UnresolvedLookupExpr => ast.unresolved_name(expr),
+                    ExprKind::CXXDependentScopeMemberExpr => ast.dependent_member_name(expr),
+                    ExprKind::DependentScopeDeclRefExpr => ast.dependent_scope_ref_name(expr),
+                    _ => DeclName::EMPTY,
+                };
+                if !dn.is_empty() {
+                    out.insert(ref_id, dn);
+                }
+            }
+            out
+        });
+        map.get(&id).copied()
     }
 
     fn is_alloc_operator_spelling(&self, row: &WrittenRef) -> bool {
         self.session.sm.span_text(row.range).is_some_and(|t| matches!(t, "new" | "delete"))
     }
+}
+
+fn parse_written_name_text(ast: &Ast, raw: &str) -> NameProbe {
+    let text = raw.trim();
+    if text.is_empty() {
+        return NameProbe::Unknown;
+    }
+    if let Some(probe) = parse_non_template_name_text(ast, text) {
+        return probe;
+    }
+    if let Some(base) = strip_trailing_template_args(text)
+        && let Some(probe) = parse_non_template_name_text(ast, base.trim_end())
+    {
+        return probe;
+    }
+    NameProbe::Unknown
+}
+
+fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
+    if is_identifier(text) {
+        let names = ast.symbols().get(text).map(DeclName::ident).into_iter().collect();
+        return Some(NameProbe::Known(names));
+    }
+    if let Some(after_op) = text.strip_prefix("operator")
+        && after_op.bytes().next().is_some_and(|b| !b.is_ascii_alphanumeric() && b != b'_')
+    {
+        let rest = after_op.trim_start();
+        if rest.is_empty() {
+            return None;
+        }
+        if let Some(after_quotes) = rest.strip_prefix("\"\"") {
+            let suffix = after_quotes.trim_start();
+            if is_identifier(suffix) {
+                let names =
+                    ast.symbols().get(suffix).map(DeclName::literal_operator).into_iter().collect();
+                return Some(NameProbe::Known(names));
+            }
+            return None;
+        }
+        if let Some(op) = parse_operator_spelling(rest) {
+            return Some(NameProbe::Known(vec![DeclName::operator(op)]));
+        }
+        if after_op.bytes().next().is_some_and(|b| b.is_ascii_whitespace()) {
+            return Some(NameProbe::NonAdl);
+        }
+        return None;
+    }
+    if let Some(dtor) = text.strip_prefix('~')
+        && is_identifier(dtor.trim_start())
+    {
+        return Some(NameProbe::NonAdl);
+    }
+    None
+}
+
+fn strip_trailing_template_args(text: &str) -> Option<&str> {
+    if !text.ends_with('>') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    for (idx, &b) in bytes.iter().enumerate().rev() {
+        match b {
+            b'>' => depth += 1,
+            b'<' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (idx > 0).then_some(&text[..idx]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_operator_spelling(raw: &str) -> Option<OverloadedOperator> {
+    use OverloadedOperator as O;
+    if let Some(after_new) = raw.strip_prefix("new") {
+        let rest = after_new.trim_start();
+        if rest.is_empty() {
+            return Some(O::New);
+        }
+        if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+            && inner.trim().is_empty()
+        {
+            return Some(O::ArrayNew);
+        }
+        return None;
+    }
+    if let Some(after_del) = raw.strip_prefix("delete") {
+        let rest = after_del.trim_start();
+        if rest.is_empty() {
+            return Some(O::Delete);
+        }
+        if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+            && inner.trim().is_empty()
+        {
+            return Some(O::ArrayDelete);
+        }
+        return None;
+    }
+    if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+        && inner.trim().is_empty()
+    {
+        return Some(O::Call);
+    }
+    if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        && inner.trim().is_empty()
+    {
+        return Some(O::Subscript);
+    }
+    let op = match raw {
+        "+" => O::Plus,
+        "-" => O::Minus,
+        "*" => O::Star,
+        "/" => O::Slash,
+        "%" => O::Percent,
+        "^" | "xor" => O::Caret,
+        "&" | "bitand" => O::Amp,
+        "|" | "bitor" => O::Pipe,
+        "~" | "compl" => O::Tilde,
+        "!" | "not" => O::Exclaim,
+        "=" => O::Equal,
+        "<" => O::Less,
+        ">" => O::Greater,
+        "+=" => O::PlusEqual,
+        "-=" => O::MinusEqual,
+        "*=" => O::StarEqual,
+        "/=" => O::SlashEqual,
+        "%=" => O::PercentEqual,
+        "^=" | "xor_eq" => O::CaretEqual,
+        "&=" | "and_eq" => O::AmpEqual,
+        "|=" | "or_eq" => O::PipeEqual,
+        "<<" => O::LessLess,
+        ">>" => O::GreaterGreater,
+        "<<=" => O::LessLessEqual,
+        ">>=" => O::GreaterGreaterEqual,
+        "==" => O::EqualEqual,
+        "!=" | "not_eq" => O::ExclaimEqual,
+        "<=" => O::LessEqual,
+        ">=" => O::GreaterEqual,
+        "<=>" => O::Spaceship,
+        "&&" | "and" => O::AmpAmp,
+        "||" | "or" => O::PipePipe,
+        "++" => O::PlusPlus,
+        "--" => O::MinusMinus,
+        "," => O::Comma,
+        "->*" => O::ArrowStar,
+        "->" => O::Arrow,
+        "co_await" => O::Coawait,
+        _ => return None,
+    };
+    Some(op)
 }
 
 fn collect_record_friends(ast: &Ast, record: DeclId, names: &mut HashSet<DeclName>) {

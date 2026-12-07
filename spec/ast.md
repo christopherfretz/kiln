@@ -3053,7 +3053,8 @@ and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
 any retained (unselected) non-implicit opening — regardless of enclosing
-`extern "C"`, `extern "C++" `, or `export` linkage blocks (`[dcl.link]`) — all
+linkage-specification blocks (`extern "C"`, `extern "C++"`) or `export`
+blocks (`[dcl.link]`) — all
 three in-place declarator queries (`respell_out_of_line_in_place`,
 `respell_namespace_declarator_in_place`, and
 `respell_member_declarator_in_place`) additionally verify that renaming the
