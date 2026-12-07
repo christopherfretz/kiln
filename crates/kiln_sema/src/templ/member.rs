@@ -771,6 +771,7 @@ impl Substituter<'_, '_, '_> {
                     self.with_written_scope(scope, |s| s.nttp_param_ty(t, pi.pack, n.loc()))?;
                 let np =
                     self.sema.builder().non_type_template_parm(h, ty, depth, pi.index, pi.pack);
+                self.sema.ast.templates.set_instantiated_from(np, p);
                 if let Some(l) = expanded {
                     self.sema.templ.expanded_packs.insert(np, l);
                 }

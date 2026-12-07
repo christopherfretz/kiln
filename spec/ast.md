@@ -10452,8 +10452,9 @@ that the keyed table does not cover all occurrences of that row.
 A `DefaultArg` mark is a unit-level refusal for comparisons that require
 complete binding evidence.
 Completed alias substitutions, concrete defaults of class, variable and
-alias templates, and concrete satisfaction checks are covered by their
-own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
+alias templates, concrete satisfaction checks, and non-type template
+parameter type substitutions are covered by their own keys (WP-4479,
+WP-4481, WP-4483, WP-4720). A repeated substitution reuses the
 coverage already committed for its identity. A semantic cache hit can
 require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
@@ -10475,16 +10476,16 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5) |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6) |
 | `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template; the function template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments; the arguments known at the deduction step |
-| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step |
+| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg` and `NttpType`: the written parameter declaration (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
 A key's **identity** is (kind, template, arguments, and the parameter of
-a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
+a `DefaultArg` or `NttpType`, or the `extra` of a `Deduction`). The outcome and a
 `PartialMatch`'s deduced list are payload. One identity has one key.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
@@ -10618,13 +10619,38 @@ produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
 differential verifier checks completed answers for keys and atomic roots.
 
+For `NttpType` (WP-4720), every completed substitution of a non-trivial
+dependent non-type template parameter type at `PriorArgSubstitution`
+(`nttp_arg_param_type`, `templ/args.rs`) for a depth-0 class, variable,
+alias, concept, or explicitly-specialized function template (outside its
+own `Deduction` scope) commits an `NttpType` key with identity
+`(template, canonical prior args, written parameter)` and a single `Type`
+root slot holding the substituted type. Holes in `args` are permitted for
+partial concept-id mappings (`sat_concept_id_partial`). Enclosing key
+scopes (including `Alias`, `DefaultArg`, `Satisfaction`, `PartialMatch`,
+`Deduction`, and outer `NttpType` scopes) delegate to the child `NttpType`
+key instead of absorbing its lookups as foreign rows; `RegionPart::NttpType`
+belongs to `SubstKind::NttpType` (and `PartialMatch`), no longer to
+`SubstKind::Alias`. When a key commits, `SpecUnkeyedKind::NttpType` marks
+are retired on the covered template-keyed rows; withheld or unkeyed
+substitutions retain the mark. Function template deduction keeps its own
+deduced/defaulted NTTP-type substitutions transparent to its enclosing
+`Deduction` key scope (recording them under the formed specialization on
+success, or under the failed `Deduction` key on SFINAE failure). Member
+template `NonTypeTemplateParm` declarations preserve `instantiated_from`
+links to their written pattern parameter so member-template `NttpType`
+keys locate their written region. Argument-conversion lookups and
+dependent-value evaluations inside an NTTP type are accounted under
+`accounts_for_dependent_values` (fail-closed on dependent constexpr
+bodies and value-dependent bindings).
+
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
 contiguous), `subst_rows_of(entry)`, `subst_rows_naming(decl)` (as
 `entity` or `found`), `subst_adl_set(row)`, `subst_keys_on()`,
-`subst_keys_complete()` (§18.14.5). A `DefaultArg`'s parameter and a
-`PartialMatch`'s deduced list are read through `SubstKey::parameter()`
-and `SubstKey::deduced()`; the partial specialization's primary template
+`subst_keys_complete()` (§18.14.5). A `DefaultArg` or `NttpType` key's
+parameter and a `PartialMatch`'s deduced list are read through
+`SubstKey::parameter()` and `SubstKey::deduced()`; the partial specialization's primary template
 through `Ast::partial_spec_info(key.template)`; the key's root through
 `subst_root(id)` (§18.14.10).
 
@@ -10740,17 +10766,17 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed `PartialMatch`, `Alias`, `DefaultArg`, and `Deduction`
-  attempts can record unresolved keyed rows (§18.14.2, §18.14.12); failing
-  sites that cannot record their failing name or qualifier prefix still
-  poison the scope.
+  and failed `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, and
+  `NttpType` attempts can record unresolved keyed rows (§18.14.2,
+  §18.14.12); failing sites that cannot record their failing name or
+  qualifier prefix still poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  `PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` substitution can
-  also commit its buffer as a `Failed` or `Rejected` attempt key
-  (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, or `NttpType`
+  substitution can also commit its buffer as a `Failed` or `Rejected`
+  attempt key (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
@@ -10860,6 +10886,7 @@ Where each kind's scope opens and closes:
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 | `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
+| `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or explicitly-specialized function template | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
 
 #### 18.14.4 Row order
 
@@ -10899,8 +10926,8 @@ be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots, with `Failed` also allowed on a failed match.
 A `Deduction` root is empty and its key has a numeric account.
 Typed ids are checked against the restored arenas. `extra` is a
-parameter declaration for `DefaultArg`, zero or a deduced argument
-list for `PartialMatch`, the encoded step, count and index for
+parameter declaration for `DefaultArg` and `NttpType`, zero or a deduced
+argument list for `PartialMatch`, the encoded step, count and index for
 `Deduction`, and zero for the other kinds. A slot's argument list,
 expression or type must be in range and its unused payload zero.
 The failure point and after-failure suffix are checked as in §18.14.12.
@@ -11153,6 +11180,7 @@ the key's pattern and the order of any substituted parameter pack elements.
 | `PartialMatch` | `Args` slots for the partial specialization's written arguments in order, followed by its non-type parameter type slots in template-head order (WP-4246) |
 | `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
+| `NttpType` | one `Type` slot holding the substituted non-type template parameter type (WP-4720) |
 | `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
 
 A partial match's argument slots cover each written argument. A written
@@ -11341,8 +11369,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobject initializations need dependent lookup (WP-4647).
   Transitive dependence through non-templated callee code, virtual
   dispatch, or a function pointer is outside this check (WP-4641).
-  A committed PartialMatch or DefaultArg key also accounts for these
-  dependent value uses. A key that binds a name supplied by an accepted
+  A committed PartialMatch, DefaultArg, or NttpType key also accounts for
+  these dependent value uses. A key that binds a name supplied by an accepted
   partial with a miss records a miss of its own. It looks up the actual
   matched partial and the specialization's canonical arguments, including
   the partial substituted into an instantiated member template. The same
@@ -11507,7 +11535,8 @@ increment `subst_withheld_defaults()` and the memory report's
 
 The table represents discarded substitutions with outcome `Failed` or
 `Rejected`. Partial specialization matching, alias template substitution,
-class/variable/alias default template argument substitution, and function
+class/variable/alias default template argument substitution, non-type
+template parameter type substitution (`NttpType`, WP-4720), and function
 template deduction commit a `Failed` key (or, for deduction, a `Rejected`
 key) when the substitution has concrete arguments and reached at least one
 lookup, delegation or miss before failing in SFINAE or being rejected. An
@@ -11527,20 +11556,20 @@ declaration lookup reached but could not use.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
-`Child` and `Memo`. When a child `Alias` or `DefaultArg` fails directly
-under a recording attempt scope (outside a `requires`-expression
+`Child` and `Memo`. When a child `Alias`, `DefaultArg`, or `NttpType` fails
+directly under a recording attempt scope (outside a `requires`-expression
 requirement) with a committed or matched `Failed` key, the parent records
 `FailReason::CHILD` and links `child` to that delegation. Rejection of a
 deduced template template argument uses `Mismatch` across compatibility
 modes. A failed partial match can use a `Failed` root slot and `NotReached`
-slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
-carry an empty root. `subst_after_failure` gives the suffix of
+slots for the remainder; failed `Alias`, `DefaultArg`, `NttpType`, and
+`Deduction` keys carry an empty root. `subst_after_failure` gives the suffix of
 `subst_not_reached` skipped after the failure. A failed attempt accounts
 the reached prefix of its region (or, for `Deduction`, its reached
 occurrences and delegations). Uncovered reached occurrences, unlinked
 delegations and pending lookups still count against the key. An attempt
 discarded before reaching any evidence needs no key. A repeat of the same
-`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+`PartialMatch`, `Alias`, `DefaultArg`, `NttpType`, or `Deduction` identity compares its
 outcome class and failure point (`entry`, `reason`, and child delegation
 target; `Skip` repeats track their first failed lookup entry and child
 delegation, and `Deduction` repeats also compare buffered rows and
