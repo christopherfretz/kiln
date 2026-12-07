@@ -27,7 +27,7 @@
 61:10-61:24  expr  'undeclared_ptr' -> (unresolved) in=use@57:6
 63:1-63:5  type  'task' -> task@37:8 in=coro@63:6
 64:12-64:15  type  'Two' -> Two@53:8 in=coro@63:6
-64:3-64:11  operator  'co_await' -> (unresolved) in=coro@63:6
+64:3-64:11  operator  'co_await' -> (unresolved) in=coro@63:6 adl-ns=:: adl-cls=Two@53:8 adl-bring=::<-Two@53:8 routes=ord(::->operator co_await@54:7),ord(::->operator co_await@55:7),adl-ns(::->operator co_await@54:7),adl-ns(::->operator co_await@55:7)
 65:12-65:26  expr  'undeclared_ptr' -> (unresolved) in=coro@63:6
 token-less  26:43  builtin-conversion -> (builtin) in=std::coroutine_handle<>::address@26:9 how=builtin
 token-less  63:6  builtin-conversion -> (builtin) in=coro@63:6 how=builtin

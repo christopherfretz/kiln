@@ -619,6 +619,13 @@ impl Sema<'_, '_> {
             OperForm::Call => "()",
         };
         let t0 = types[0];
+        let is_binary = matches!(form, OperForm::Binary(_));
+        let member_only = matches!(
+            form,
+            OperForm::Subscript
+                | OperForm::Call
+                | OperForm::Binary(BinaryOp::Assign | BinaryOp::PtrMemD)
+        );
         let r = match out {
             OvlOutcome::Success(b) => {
                 if set.cand(b).decl.is_none() {
@@ -626,12 +633,21 @@ impl Sema<'_, '_> {
                     // the operands converted ([over.match.oper]/11).
                     let conv = self.builtin_operand_conversions(&set, b, &ops);
                     self.end_set(set);
-                    return match conv {
-                        Some(mut v) => {
-                            v.truncate(args.len());
-                            OperResult::Converted(v)
+                    return if let Some(mut v) = conv {
+                        v.truncate(args.len());
+                        OperResult::Converted(v)
+                    } else {
+                        if track_prov {
+                            self.written_walk_prov.last_failed_oper =
+                                Some(crate::lookup::FailedOperWalk {
+                                    loc,
+                                    op,
+                                    is_binary,
+                                    member_only,
+                                    provs: oper_provs,
+                                });
                         }
-                        None => OperResult::Done(self.recover_err(args, loc)),
+                        OperResult::Done(self.recover_err(args, loc))
                     };
                 }
                 if set.cand(b).kind == CandidateKind::Surrogate {
@@ -752,6 +768,16 @@ impl Sema<'_, '_> {
             OvlOutcome::NoViable => match form {
                 OperForm::Binary(BinaryOp::Comma) | OperForm::Unary(_) => {
                     self.end_set(set);
+                    if track_prov {
+                        self.written_walk_prov.last_failed_oper =
+                            Some(crate::lookup::FailedOperWalk {
+                                loc,
+                                op,
+                                is_binary,
+                                member_only,
+                                provs: oper_provs,
+                            });
+                    }
                     return OperResult::Builtin;
                 }
                 OperForm::Binary(b)
@@ -766,6 +792,16 @@ impl Sema<'_, '_> {
                 OperForm::Binary(_) => {
                     let notes = self.ovl_notes(&set, false);
                     self.end_set(set);
+                    if track_prov {
+                        self.written_walk_prov.last_failed_oper =
+                            Some(crate::lookup::FailedOperWalk {
+                                loc,
+                                op,
+                                is_binary,
+                                member_only,
+                                provs: oper_provs,
+                            });
+                    }
                     return OperResult::BuiltinNotes(notes);
                 }
                 OperForm::Subscript => {
@@ -794,6 +830,15 @@ impl Sema<'_, '_> {
         };
         let _: Option<()> = r;
         self.end_set(set);
+        if track_prov {
+            self.written_walk_prov.last_failed_oper = Some(crate::lookup::FailedOperWalk {
+                loc,
+                op,
+                is_binary,
+                member_only,
+                provs: oper_provs,
+            });
+        }
         OperResult::Done(self.recover_err(args, loc))
     }
 
@@ -1240,6 +1285,14 @@ impl Sema<'_, '_> {
             order.swap(0, 1);
             brs.swap(0, 1);
         }
+        let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
+        let is_binary = matches!(form, OperForm::Binary(_));
+        let member_only = matches!(
+            form,
+            OperForm::Subscript
+                | OperForm::Call
+                | OperForm::Binary(BinaryOp::Assign | BinaryOp::PtrMemD)
+        );
         let fop = self.ast.decls.get(f).name().as_operator().unwrap_or(op);
         if rewrite != Rewrite::None && fop == OO::EqualEqual {
             let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
@@ -1261,11 +1314,30 @@ impl Sema<'_, '_> {
                 let msg = self.diag(id, loc).arg(self.ty_arg(ret)).arg(spelling).with_note(note);
                 self.emit(msg);
                 if !ext {
+                    if track_prov {
+                        self.written_walk_prov.last_failed_oper =
+                            Some(crate::lookup::FailedOperWalk {
+                                loc,
+                                op,
+                                is_binary,
+                                member_only,
+                                provs: oper_provs,
+                            });
+                    }
                     return OperResult::Done(self.recover_err(written, loc));
                 }
             }
         }
         let Some(call) = self.build_operator_call(f, found, fop, &order, brs, loc, end) else {
+            if track_prov {
+                self.written_walk_prov.last_failed_oper = Some(crate::lookup::FailedOperWalk {
+                    loc,
+                    op,
+                    is_binary,
+                    member_only,
+                    provs: oper_provs,
+                });
+            }
             return OperResult::Done(self.recover_err(written, loc));
         };
         // clang `DiagnoseUseOfDecl` of the chosen operator function at the

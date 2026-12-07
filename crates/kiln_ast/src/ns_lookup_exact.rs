@@ -14,7 +14,9 @@ use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind};
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
-use crate::lookup::{LookupEdgeProvider, LookupKind, NsLookupResult, scope_for_hiding};
+use crate::lookup::{
+    LookupEdgeProvider, LookupFlags, LookupKind, NsLookupResult, scope_for_hiding,
+};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
@@ -103,6 +105,7 @@ pub struct PositionedLookup {
 pub(crate) enum LookupLimit {
     Decl(DeclId),
     Site(ExactSite),
+    EndOfTu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -891,6 +894,342 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         })
     }
 
+    /// Checks whether keeping an unqualified C-language-linkage declaration of
+    /// `entity` (named `name`, written at `(at, enclosing)`) is free of
+    /// conflicts and ambiguities in this counterfactual view (`[dcl.link]/6-7`).
+    ///
+    /// Inspects whole-TU visibility in the edited view across `target`, every
+    /// namespace holding any redeclaration of `entity`, unqualified lookup from
+    /// `(at, enclosing)`'s edited namespace (both at `at` and whole-TU), and
+    /// global scope (`::`) for conflicting variables (`[dcl.link]/7`).
+    ///
+    /// Returns `Ok(true)` iff no redeclaration of `entity` in the translation
+    /// unit carries a default argument (`[dcl.fct.default]/4`,
+    /// `[over.match.best.general]/4`), `target` encloses at least one edited
+    /// holder of `entity`, no using-declaration naming `entity` sits in any
+    /// edited holder or target scope, and no conflicting or ambiguous same-name
+    /// declaration of a different entity is visible in any checked scope.
+    ///
+    /// # Errors
+    /// The site, namespace, or lookup evidence is unavailable in this view.
+    pub fn c_language_linkage_conflict_free(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        target: NsRef,
+        entity: DeclId,
+        name: DeclName,
+    ) -> Result<bool, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        view.take_fail();
+        view.check_decl(entity)?;
+        let entity = ast.first(ast.strip_shadow(entity));
+        let target_ns = self.namespace(target)?;
+        let (edited_lexical, exact_site) = self.edit_scope(at, enclosing)?;
+        if ast.c_language_linkage_entity_has_default_arg(entity) {
+            return Ok(false);
+        }
+
+        let Some(holders) = self.edited_c_linkage_holders(entity)? else {
+            return Ok(false);
+        };
+        if holders.is_empty() || !holders.iter().any(|&h| self.encloses(target_ns, h)) {
+            return Ok(false);
+        }
+
+        let check_scopes = self.expand_transparent_scopes(&holders, [target_ns, edited_lexical]);
+        if self.has_using_decl_for_entity(&check_scopes, name, entity)? {
+            return Ok(false);
+        }
+        if self.split.is_none()
+            && check_scopes.iter().any(|&ns| self.has_direct_other_entity(ns, name, entity))
+        {
+            return Ok(false);
+        }
+
+        for &ns in &check_scopes {
+            let require_found = holders.contains(&ns);
+            if !self.c_linkage_only_entity(
+                self.qualified(ns, name, LookupKind::Ordinary, LookupLimit::EndOfTu),
+                entity,
+                require_found,
+            )? || !self.c_linkage_only_entity(
+                self.unqualified(ns, name, LookupKind::Ordinary, LookupLimit::EndOfTu),
+                entity,
+                false,
+            )? {
+                return Ok(false);
+            }
+        }
+
+        if !self.c_linkage_only_entity(
+            self.unqualified(
+                edited_lexical,
+                name,
+                LookupKind::Ordinary,
+                LookupLimit::Site(exact_site),
+            ),
+            entity,
+            false,
+        )? {
+            return Ok(false);
+        }
+
+        // [dcl.link]/7: a global-scope variable conflicts with a C-linkage
+        // entity of the same name in any namespace.
+        if !check_scopes.contains(&NsRef::Real(ast.tu))
+            && !self.global_var_conflict_free(name, entity)?
+        {
+            return Ok(false);
+        }
+
+        Ok(true)
+    }
+
+    fn edited_c_linkage_holders(&self, entity: DeclId) -> Result<Option<Vec<NsRef>>, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        let mut holders = Vec::new();
+        if let Some(split) = &self.split {
+            let Some(exact) = view.exact.as_ref() else {
+                return Err(NsViewError::Unanswerable(entity));
+            };
+            for r in ast.redecls_of(entity) {
+                if ast.decls.get(r).has(DeclFlags::INVALID) {
+                    return Ok(None);
+                }
+                let scope = split.decl_scope(ast, exact.sm, r)?;
+                if !holders.contains(&scope) {
+                    holders.push(scope);
+                }
+            }
+        } else {
+            for r in ast.redecls_of(entity) {
+                if ast.decls.get(r).has(DeclFlags::INVALID) {
+                    return Ok(None);
+                }
+                for &(dest, d) in view.cf.add {
+                    if d == r {
+                        let ns = self.namespace(dest)?;
+                        if !holders.contains(&ns) {
+                            holders.push(ns);
+                        }
+                    }
+                }
+                if !view.in_remove(r) {
+                    let ns = self.namespace(NsRef::Real(semantic_namespace(ast, r)))?;
+                    if !holders.contains(&ns) {
+                        holders.push(ns);
+                    }
+                }
+            }
+        }
+        Ok(Some(holders))
+    }
+
+    fn expand_transparent_scopes(&self, holders: &[NsRef], extra: [NsRef; 2]) -> Vec<NsRef> {
+        let mut scopes = holders.to_vec();
+        for ns in extra {
+            if !scopes.contains(&ns) {
+                scopes.push(ns);
+            }
+        }
+        // Unnamed and inline namespaces expose their members in enclosing
+        // scopes; inspect every enclosing namespace through a transparent chain.
+        let mut idx = 0;
+        while idx < scopes.len() {
+            let ns = scopes[idx];
+            idx += 1;
+            if self.is_transparent_namespace(ns)
+                && let Some(parent) = self.parent(ns)
+                && !scopes.contains(&parent)
+            {
+                scopes.push(parent);
+            }
+        }
+        scopes
+    }
+
+    fn global_var_conflict_free(
+        &self,
+        name: DeclName,
+        entity: DeclId,
+    ) -> Result<bool, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        let tu = NsRef::Real(ast.tu);
+        if self.split.is_none() && self.has_direct_other_global_var(name, entity) {
+            return Ok(false);
+        }
+        let global =
+            view.finish(self.qualified(tu, name, LookupKind::Ordinary, LookupLimit::EndOfTu))?;
+        Ok(!matches!(global.found, NsLookupResult::Found(ref entries) if entries.iter().any(|e| {
+            let decl = ast.strip_shadow(e.decl);
+            ast.first(decl) != entity && ast.decls.get(decl).kind() == DeclKind::Var
+        })))
+    }
+
+    fn is_transparent_namespace(&self, ns: NsRef) -> bool {
+        let ast = self.view.ast;
+        match ns {
+            NsRef::Real(d) => ast.is_anonymous_namespace(d) || ast.is_inline_namespace(d),
+            NsRef::New(i) => {
+                if let Some(split) = &self.split {
+                    let orig = split.original(ns);
+                    ast.is_anonymous_namespace(orig) || ast.is_inline_namespace(orig)
+                } else {
+                    self.view.cf.new_ns.get(i as usize).is_some_and(|n| n.inline)
+                }
+            }
+        }
+    }
+
+    fn has_using_decl_for_entity(
+        &self,
+        scopes: &[NsRef],
+        name: DeclName,
+        entity: DeclId,
+    ) -> Result<bool, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        let shadows = &self.source_index().shadows;
+        if let Some(split) = &self.split {
+            let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            for &ns in scopes {
+                for holder in std::iter::once(ns).chain(split.inline_set(ast, ns)) {
+                    let original = split.original(holder);
+                    let Some(list) = shadows.get(&(original, name)) else { continue };
+                    for &shadow in list {
+                        if ast.first(ast.strip_shadow(shadow)) != entity {
+                            continue;
+                        }
+                        let written = ast.shadow_using(shadow).unwrap_or(shadow);
+                        if split.decl_scope(ast, exact.sm, written)? == holder {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+            return Ok(false);
+        }
+
+        for &ns in scopes {
+            for holder in std::iter::once(ns).chain(view.inline_set(ns)) {
+                if let NsRef::Real(real_ns) = holder
+                    && let Some(list) = shadows.get(&(real_ns, name))
+                    && list
+                        .iter()
+                        .any(|&s| !view.removed(s) && ast.first(ast.strip_shadow(s)) == entity)
+                {
+                    return Ok(true);
+                }
+                for &(dest, d) in view.cf.add {
+                    if view.norm(dest) != holder {
+                        continue;
+                    }
+                    let kind = ast.decls.get(d).kind();
+                    if kind == DeclKind::UsingShadow && ast.first(ast.strip_shadow(d)) == entity {
+                        return Ok(true);
+                    }
+                    if kind == DeclKind::Using
+                        && ast.using_shadows(d).any(|s| ast.first(ast.strip_shadow(s)) == entity)
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn has_direct_other_entity(&self, ns: NsRef, name: DeclName, entity: DeclId) -> bool {
+        let view = &self.view;
+        let ast = view.ast;
+        for holder in std::iter::once(ns).chain(view.inline_set(ns)) {
+            if let NsRef::Real(real_ns) = holder {
+                for (d, flags) in ast.lookup_local(real_ns, name).iter_with_flags() {
+                    if flags.contains(LookupFlags::VIA_INLINE)
+                        || flags.contains(LookupFlags::ADL_ONLY)
+                    {
+                        continue;
+                    }
+                    if !view.removed(d) && ast.first(ast.strip_shadow(d)) != entity {
+                        return true;
+                    }
+                }
+            }
+            for &(dest, d) in view.cf.add {
+                if view.norm(dest) == holder
+                    && ast.decls.get(d).name() == name
+                    && ast.first(ast.strip_shadow(d)) != entity
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn has_direct_other_global_var(&self, name: DeclName, entity: DeclId) -> bool {
+        let view = &self.view;
+        let ast = view.ast;
+        let tu = NsRef::Real(ast.tu);
+        for holder in std::iter::once(tu).chain(view.inline_set(tu)) {
+            if let NsRef::Real(real_ns) = holder {
+                for (d, flags) in ast.lookup_local(real_ns, name).iter_with_flags() {
+                    if flags.contains(LookupFlags::VIA_INLINE)
+                        || flags.contains(LookupFlags::ADL_ONLY)
+                    {
+                        continue;
+                    }
+                    let decl = ast.strip_shadow(d);
+                    if !view.removed(d)
+                        && ast.first(decl) != entity
+                        && ast.decls.get(decl).kind() == DeclKind::Var
+                    {
+                        return true;
+                    }
+                }
+            }
+            for &(dest, d) in view.cf.add {
+                let decl = ast.strip_shadow(d);
+                if view.norm(dest) == holder
+                    && ast.decls.get(decl).name() == name
+                    && ast.first(decl) != entity
+                    && ast.decls.get(decl).kind() == DeclKind::Var
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn c_linkage_only_entity(
+        &self,
+        matched: ExactMatch,
+        entity: DeclId,
+        require_found: bool,
+    ) -> Result<bool, NsViewError> {
+        let ast = self.view.ast;
+        let matched = self.view.finish(matched)?;
+        if !matched.new.is_empty() {
+            return Ok(false);
+        }
+        Ok(match matched.found {
+            NsLookupResult::Ambiguous(_) => false,
+            NsLookupResult::NotFound => !require_found,
+            NsLookupResult::Found(entries) => {
+                (!entries.is_empty() || !require_found)
+                    && entries.iter().all(|e| {
+                        ast.decls.get(e.decl).kind() != DeclKind::UsingShadow
+                            && ast.first(ast.strip_shadow(e.decl)) == entity
+                    })
+            }
+        })
+    }
+
     fn qualifier_scope(&self, matched: ExactMatch) -> Result<Option<NsRef>, NsViewError> {
         if !matched.new.is_empty() {
             return Ok(match (&matched.found, matched.new.as_slice()) {
@@ -1409,6 +1748,7 @@ impl View<'_, '_> {
                 }
                 self.before_site(d, site.at)
             }
+            LookupLimit::EndOfTu => true,
         }
     }
 
@@ -1446,7 +1786,8 @@ impl View<'_, '_> {
     }
 
     pub(super) fn added_before(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
-        if limit.is_none() && !self.unplaced.get() {
+        if matches!(limit, Some(LookupLimit::EndOfTu)) || (limit.is_none() && !self.unplaced.get())
+        {
             return true;
         }
         if let Some(exact) = self.exact.as_ref()
