@@ -1,6 +1,9 @@
 //! Index written spans in source order for qualifier certification.
 
+use std::cmp::Ordering;
+
 use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::written_refs::{WrittenRefId, WrittenRefs};
 use kiln_source::{Loc, SourceManager, Span};
 
 /// Most spans lie in one file instance. An inclusion can split a
@@ -57,4 +60,48 @@ impl<T: Copy> Positions<T> {
 pub(super) fn contains(sm: &SourceManager, span: Span, at: Loc) -> bool {
     (sm.expansion_loc(span.lo) == at || is_before_in_tu(sm, span.lo, at))
         && is_before_in_tu(sm, at, span.hi)
+}
+
+/// Written references sorted in exact translation-unit expansion order for
+/// `O(log N + k)` span queries.
+pub(super) struct WrittenRefPositions {
+    rows: Vec<(Loc, WrittenRefId)>,
+}
+
+fn cmp_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> Ordering {
+    if a == b {
+        return Ordering::Equal;
+    }
+    if let (Some((ba, _)), Some((bb, _))) = (sm.entry_bounds(a), sm.entry_bounds(b))
+        && ba == bb
+    {
+        return a.cmp(&b);
+    }
+    if is_before_in_tu(sm, a, b) { Ordering::Less } else { Ordering::Greater }
+}
+
+impl WrittenRefPositions {
+    pub(super) fn new(sm: &SourceManager, refs: &WrittenRefs) -> Self {
+        let mut rows = Vec::with_capacity(refs.len());
+        for (id, wref) in refs.iter() {
+            let at = sm.expansion_loc(wref.range.lo);
+            if at.is_file() {
+                rows.push((at, id));
+            }
+        }
+        rows.sort_by(|&(a, ai), &(b, bi)| cmp_in_tu(sm, a, b).then_with(|| ai.cmp(&bi)));
+        Self { rows }
+    }
+
+    pub(super) fn in_span(&self, sm: &SourceManager, span: Span) -> &[(Loc, WrittenRefId)] {
+        let lo = sm.expansion_loc(span.lo);
+        let hi = sm.expansion_loc(span.hi);
+        if !lo.is_file() || !hi.is_file() || !cmp_in_tu(sm, lo, hi).is_lt() {
+            return &[];
+        }
+        let start = self.rows.partition_point(|&(at, _)| cmp_in_tu(sm, at, lo).is_lt());
+        let end =
+            start + self.rows[start..].partition_point(|&(at, _)| cmp_in_tu(sm, at, hi).is_lt());
+        &self.rows[start..end]
+    }
 }

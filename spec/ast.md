@@ -2779,16 +2779,27 @@ exception specification, or requires-clauses; outside default arguments
 and the body) cannot be proved to keep its exact binding and meaning
 (`[dcl.meaning.general]`, `[basic.lookup.general]`,
 `[basic.lookup.argdep]`, `[temp.dep.candidate]`; WP-4707). In particular,
-a class-template specialization that uses a default template argument or
-names a constrained class template fails closed (explicit-argument
-unconstrained specializations such as `Box<int>` or `B<S, int>` certify),
-an alias-template specialization fails closed unless the alias template is
-declared before the edit front with unconstrained non-pack type parameters,
-no defaults, and an identity-only pattern free of instantiation-time ADL or
-expression/member lookup, and a kept namespace-scope variable referenced
-after the edit front (such as a `constexpr` constant) is verified through
-its written type, initializer expression, and written references (other
-non-type entities declared at or after the edit front fail closed).
+a constrained class-template specialization fails closed, and a
+class-template specialization that uses one or more default template
+arguments fails closed unless the class template is a namespace-scope,
+unconstrained template declared wholly before the edit front and every
+used default template argument (as well as every materialized template
+argument) is strictly identity-only—composed of earlier type parameters,
+built-in/pointer/reference/cv wrappers, and pre-front unconstrained class
+templates or identity-only alias templates, with no `decltype`,
+expressions, member lookup, non-type defaults, or instantiation-time ADL
+(explicit-argument unconstrained specializations such as `Box<int>` or
+`B<S, int>` and identity-only defaulted specializations such as
+`std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`
+certify). An alias-template specialization fails closed unless the alias
+template is declared before the edit front with unconstrained non-pack
+type parameters, no defaults, and an identity-only pattern free of
+instantiation-time ADL or expression/member lookup, and a kept
+namespace-scope variable referenced after the edit front (such as a
+`constexpr` constant) is verified (with memoization across DAG references)
+through its written type, initializer expression, and indexed written
+references (other non-type entities declared at or after the edit front
+fail closed).
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept

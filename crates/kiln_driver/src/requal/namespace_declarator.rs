@@ -1,10 +1,15 @@
 //! Forms for a qualified namespace function or variable declarator.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::decl_extents::DeclExtent;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{ExprFlags, ExprKind};
-use kiln_ast::ids::{ArgListId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId};
+use kiln_ast::ids::{
+    ArgListId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId,
+};
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeFlags, TypeOfOperand, TypeView};
@@ -135,10 +140,30 @@ impl<'a> NamespaceDeclarator<'a> {
 
 const SIG_DEPTH_LIMIT: u32 = 64;
 
+/// Session-wide positive memoization for own-signature verification so DAG
+/// references (such as chained `constexpr` constants or repeated templates)
+/// verify in linear time instead of exponential tree traversals.
+#[derive(Default)]
+pub(super) struct SigMemo {
+    vars: HashSet<DeclId>,
+    alias_templates: HashSet<DeclId>,
+    class_defaults: HashSet<(DeclId, Option<usize>)>,
+}
+
+/// Per-query cycle guard and verified-type set for one signature check.
+#[derive(Default)]
+struct SigActive {
+    vars: HashSet<DeclId>,
+    aliases: HashSet<DeclId>,
+    class_defaults: HashSet<(DeclId, Option<usize>)>,
+    verified_types: HashSet<(DeclId, Option<DeclId>, TypeId)>,
+}
+
 #[derive(Clone, Copy)]
 struct SigCtx<'s, 'a, 'b> {
     session: &'s RequalSession<'a, 'b>,
     lookup: &'s NamespaceLookupAt<'a, 'b>,
+    active: &'s RefCell<SigActive>,
     declared: DeclId,
     template: Option<DeclId>,
 }
@@ -194,7 +219,8 @@ pub(super) fn check_declarator_own_signature<'a, 'b>(
         return Err(R::SignatureUnstable);
     }
 
-    let ctx = SigCtx { session, lookup, declared, template };
+    let active = RefCell::new(SigActive::default());
+    let ctx = SigCtx { session, lookup, active: &active, declared, template };
     let fn_ty = ast
         .decls
         .written_decl_type(declared)
@@ -225,8 +251,8 @@ fn check_sig_written_refs(
     let refs = &ast.written_refs;
     let tu = NsRef::Real(ast.tu);
 
-    for (row_id, wref) in refs.iter() {
-        let at = sm.expansion_loc(wref.range.lo);
+    for &(at, row_id) in ctx.session.written_refs_in(extent.full) {
+        let wref = refs.get(row_id);
         if !in_signature_span(sm, extent, at) || in_default_arg(ast, sm, wref, at) {
             continue;
         }
@@ -376,13 +402,11 @@ fn check_sig_entity_stable(
                 Ok(())
             }
         }
-        DeclKind::TypeAliasTemplate => {
-            check_identity_only_alias_template(ast, lookup, target, depth + 1)
-        }
+        DeclKind::TypeAliasTemplate => check_identity_only_alias_template(ctx, target, depth + 1),
         DeclKind::Typedef | DeclKind::TypeAlias => {
             lookup.decl_stable(target).then_some(()).ok_or(R::SignatureUnstable)
         }
-        DeclKind::Var => check_sig_var_stable(ctx, target, depth + 1),
+        DeclKind::Var => check_sig_var_stable(ctx, target, depth),
         _ => all_redecls_before_edit_front(ast, lookup, target)
             .then_some(())
             .ok_or(R::SignatureUnstable),
@@ -448,8 +472,28 @@ fn check_sig_var_stable(
     if depth >= SIG_DEPTH_LIMIT {
         return Err(R::SignatureUnstable);
     }
+    let first = ctx.session.ast.first(target);
+    if ctx.session.sig_memo.borrow().vars.contains(&first) {
+        return Ok(());
+    }
+    if !ctx.active.borrow_mut().vars.insert(first) {
+        return Err(R::SignatureUnstable);
+    }
+    let res = check_sig_var_stable_inner(ctx, target, depth);
+    ctx.active.borrow_mut().vars.remove(&first);
+    if res.is_ok() {
+        ctx.session.sig_memo.borrow_mut().vars.insert(first);
+    }
+    res
+}
+
+fn check_sig_var_stable_inner(
+    ctx: SigCtx<'_, '_, '_>,
+    target: DeclId,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
     let ast = ctx.session.ast;
-    let sm = ctx.session.sm;
     let refs = &ast.written_refs;
     let tu = NsRef::Real(ast.tu);
 
@@ -484,11 +528,8 @@ fn check_sig_var_stable(
         if let Some(init) = ast.decls.var(r).and_then(|v| v.init) {
             check_sig_expr(var_ctx, init, depth + 1)?;
         }
-        for (row_id, wref) in refs.iter() {
-            let at = sm.expansion_loc(wref.range.lo);
-            if !contains(sm, ext.full, at) {
-                continue;
-            }
+        for &(_, row_id) in ctx.session.written_refs_in(ext.full) {
+            let wref = refs.get(row_id);
             if wref.role == RefRole::Redecl && refs.declared(row_id) == Some(r) {
                 continue;
             }
@@ -673,8 +714,7 @@ fn check_namespace_only_nns(ast: &Ast, mut nns: NnsId, depth: u32) -> Result<(),
 /// dependent members, or instantiation-time ADL/operator lookup:
 /// `[temp.dep.candidate]`, `[basic.lookup.argdep]`).
 fn check_identity_only_alias_template(
-    ast: &Ast,
-    lookup: &NamespaceLookupAt<'_, '_>,
+    ctx: SigCtx<'_, '_, '_>,
     tmpl: DeclId,
     depth: u32,
 ) -> Result<(), RequalReason> {
@@ -682,6 +722,29 @@ fn check_identity_only_alias_template(
     if depth >= SIG_DEPTH_LIMIT {
         return Err(R::SignatureUnstable);
     }
+    let first = ctx.session.ast.first(tmpl);
+    if ctx.session.sig_memo.borrow().alias_templates.contains(&first) {
+        return Ok(());
+    }
+    if !ctx.active.borrow_mut().aliases.insert(first) {
+        return Err(R::SignatureUnstable);
+    }
+    let res = check_identity_only_alias_template_inner(ctx, tmpl, depth);
+    ctx.active.borrow_mut().aliases.remove(&first);
+    if res.is_ok() {
+        ctx.session.sig_memo.borrow_mut().alias_templates.insert(first);
+    }
+    res
+}
+
+fn check_identity_only_alias_template_inner(
+    ctx: SigCtx<'_, '_, '_>,
+    tmpl: DeclId,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = ctx.session.ast;
+    let lookup = ctx.lookup;
     if ast.decls.get(tmpl).kind() != DeclKind::TypeAliasTemplate
         || !all_redecls_before_edit_front(ast, lookup, tmpl)
         || !is_namespace_scope(ast, tmpl)
@@ -704,20 +767,128 @@ fn check_identity_only_alias_template(
     }
     let pattern = info.pattern.ok_or(R::SignatureUnstable)?;
     let underlying = ast.decls.typedef(pattern).ok_or(R::SignatureUnstable)?.underlying;
-    check_identity_only_alias_pattern(ast, lookup, underlying, info.params, depth + 1)
+    check_identity_only_type_pattern(ctx, underlying, info.params, None, depth + 1)
 }
 
-fn check_identity_only_alias_pattern(
-    ast: &Ast,
-    lookup: &NamespaceLookupAt<'_, '_>,
-    qt: QualType,
-    params: TemplateParamListId,
+/// Verifies that every used default template argument of a pre-front,
+/// namespace-scope, unconstrained class template is strictly identity-only
+/// (e.g. `std::allocator<T>`, `std::default_delete<T>`, `std::less<K>`,
+/// `std::allocator<std::pair<const K, V>>`, or an identity-only alias
+/// template), free of `decltype`, expressions, member lookup, or
+/// instantiation-time ADL (`[temp.dep.candidate]`, `[basic.lookup.argdep]`).
+///
+/// When `omitted_from` is `Some(n)`, every non-pack parameter at index `>= n`
+/// must supply an identity-only type default. When `None` (pack expansion or
+/// template-template argument), every parameter with a default must do so.
+fn check_class_template_defaults_identity_only(
+    ctx: SigCtx<'_, '_, '_>,
+    tmpl: DeclId,
+    omitted_from: Option<usize>,
     depth: u32,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     if depth >= SIG_DEPTH_LIMIT {
         return Err(R::SignatureUnstable);
     }
+    let first = ctx.session.ast.first(tmpl);
+    let key = (first, omitted_from);
+    if ctx.session.sig_memo.borrow().class_defaults.contains(&key) {
+        return Ok(());
+    }
+    if !ctx.active.borrow_mut().class_defaults.insert(key) {
+        return Err(R::SignatureUnstable);
+    }
+    let res = check_class_template_defaults_identity_only_inner(ctx, tmpl, omitted_from, depth);
+    ctx.active.borrow_mut().class_defaults.remove(&key);
+    if res.is_ok() {
+        ctx.session.sig_memo.borrow_mut().class_defaults.insert(key);
+    }
+    res
+}
+
+fn check_class_template_defaults_identity_only_inner(
+    ctx: SigCtx<'_, '_, '_>,
+    tmpl: DeclId,
+    omitted_from: Option<usize>,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = ctx.session.ast;
+    let lookup = ctx.lookup;
+    if ast.decls.get(tmpl).kind() != DeclKind::ClassTemplate
+        || !all_redecls_before_edit_front(ast, lookup, tmpl)
+        || !is_namespace_scope(ast, tmpl)
+        || template_has_constraints(ast, tmpl)
+    {
+        return Err(R::SignatureUnstable);
+    }
+    let info = ast.template_info(tmpl).ok_or(R::SignatureUnstable)?;
+    let list = ast.templates.param_list(info.params);
+    for (idx, p) in ast.lists.iter::<DeclId>(list.params).enumerate() {
+        let is_pack = ast.template_parm(p).is_none_or(|pi| pi.pack);
+        let mut has_any_default = false;
+        for redecl in ast.redecls_of(tmpl) {
+            let rinfo = ast.template_info(redecl).ok_or(R::SignatureUnstable)?;
+            let rlist = ast.templates.param_list(rinfo.params);
+            let rp = ast.lists.iter::<DeclId>(rlist.params).nth(idx).ok_or(R::SignatureUnstable)?;
+            if ast.templates.defaults.contains(rp) || ast.templates.inherited_defaults.contains(rp)
+            {
+                has_any_default = true;
+            }
+        }
+        if is_pack {
+            if has_any_default {
+                return Err(R::SignatureUnstable);
+            }
+            continue;
+        }
+        let need_check = match omitted_from {
+            Some(n) => idx >= n,
+            None => has_any_default,
+        };
+        if !need_check {
+            continue;
+        }
+        if ast.decls.get(p).kind() != DeclKind::TemplateTypeParm {
+            return Err(R::SignatureUnstable);
+        }
+        let mut found_default = false;
+        for redecl in ast.redecls_of(tmpl) {
+            let rinfo = ast.template_info(redecl).ok_or(R::SignatureUnstable)?;
+            let rlist = ast.templates.param_list(rinfo.params);
+            let rp = ast.lists.iter::<DeclId>(rlist.params).nth(idx).ok_or(R::SignatureUnstable)?;
+            let Some(&def_arg) = ast.templates.defaults.get(rp) else {
+                continue;
+            };
+            if ast.decls.get(rp).kind() != DeclKind::TemplateTypeParm {
+                return Err(R::SignatureUnstable);
+            }
+            let ArgView::Type(def_ty) = def_arg.view() else {
+                return Err(R::SignatureUnstable);
+            };
+            check_identity_only_type_pattern(ctx, def_ty, rinfo.params, Some(idx), depth + 1)?;
+            found_default = true;
+        }
+        if !found_default {
+            return Err(R::SignatureUnstable);
+        }
+    }
+    Ok(())
+}
+
+fn check_identity_only_type_pattern(
+    ctx: SigCtx<'_, '_, '_>,
+    qt: QualType,
+    params: TemplateParamListId,
+    max_param_idx: Option<usize>,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if depth >= SIG_DEPTH_LIMIT {
+        return Err(R::SignatureUnstable);
+    }
+    let ast = ctx.session.ast;
+    let lookup = ctx.lookup;
     let next = depth + 1;
     match ast.types.view(qt.ty()) {
         TypeView::Builtin(_) => Ok(()),
@@ -725,7 +896,8 @@ fn check_identity_only_alias_pattern(
             let list = ast.templates.param_list(params);
             ast.lists
                 .iter::<DeclId>(list.params)
-                .any(|param| param == p)
+                .enumerate()
+                .any(|(i, param)| param == p && max_param_idx.is_none_or(|limit| i < limit))
                 .then_some(())
                 .ok_or(R::SignatureUnstable)
         }
@@ -734,10 +906,11 @@ fn check_identity_only_alias_pattern(
         .then_some(())
         .ok_or(R::SignatureUnstable),
         TypeView::Typedef { decl, underlying } => {
-            if !all_redecls_before_edit_front(ast, lookup, decl) {
+            if !all_redecls_before_edit_front(ast, lookup, decl) || is_in_specialization(ast, decl)
+            {
                 return Err(R::SignatureUnstable);
             }
-            check_identity_only_alias_pattern(ast, lookup, underlying, params, next)
+            check_identity_only_type_pattern(ctx, underlying, params, max_param_idx, next)
         }
         TypeView::Pointer(p)
         | TypeView::LValueRef(p)
@@ -746,35 +919,53 @@ fn check_identity_only_alias_pattern(
         | TypeView::ExtQual { base: p, .. }
         | TypeView::Attributed { modified: p, .. }
         | TypeView::Using { underlying: p, .. } => {
-            check_identity_only_alias_pattern(ast, lookup, p, params, next)
+            check_identity_only_type_pattern(ctx, p, params, max_param_idx, next)
         }
         TypeView::Elaborated { nns, named, .. } => {
             if let Some(nns) = nns {
                 check_namespace_only_nns(ast, nns, next)?;
             }
-            check_identity_only_alias_pattern(ast, lookup, named, params, next)
+            check_identity_only_type_pattern(ctx, named, params, max_param_idx, next)
         }
-        TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
+        TypeView::TemplateSpecialization { name, args, alias, .. } => {
             let resolved = unwrap_template_name(ast, name, &mut |nns| {
                 check_namespace_only_nns(ast, nns, next)
             })?;
-            let TemplateName::Template(cls_tmpl) = resolved else {
+            let TemplateName::Template(tmpl) = resolved else {
                 return Err(R::SignatureUnstable);
             };
-            let cls_tmpl = ast.strip_shadow(cls_tmpl);
-            if ast.decls.get(cls_tmpl).kind() != DeclKind::ClassTemplate
-                || !all_redecls_before_edit_front(ast, lookup, cls_tmpl)
-                || template_has_defaults(ast, cls_tmpl)
-                || template_has_constraints(ast, cls_tmpl)
-            {
-                return Err(R::SignatureUnstable);
+            let tmpl = ast.strip_shadow(tmpl);
+            match ast.decls.get(tmpl).kind() {
+                DeclKind::ClassTemplate if !alias => {
+                    if !all_redecls_before_edit_front(ast, lookup, tmpl)
+                        || !is_namespace_scope(ast, tmpl)
+                        || template_has_constraints(ast, tmpl)
+                    {
+                        return Err(R::SignatureUnstable);
+                    }
+                    if args_has_pack_or_expansion(ast, args) {
+                        return Err(R::SignatureUnstable);
+                    }
+                    if check_all_non_pack_params_explicit(ast, tmpl, args).is_err() {
+                        check_class_template_defaults_identity_only(
+                            ctx,
+                            tmpl,
+                            Some(ast.types.args(args).len()),
+                            next,
+                        )?;
+                    }
+                }
+                DeclKind::TypeAliasTemplate => {
+                    check_identity_only_alias_template(ctx, tmpl, next)?;
+                    check_all_params_explicit_no_packs(ast, tmpl, args)?;
+                }
+                _ => return Err(R::SignatureUnstable),
             }
-            check_all_params_explicit_no_packs(ast, cls_tmpl, args)?;
             for arg in ast.types.args(args) {
                 let ArgView::Type(t) = arg.view() else {
                     return Err(R::SignatureUnstable);
                 };
-                check_identity_only_alias_pattern(ast, lookup, t, params, next)?;
+                check_identity_only_type_pattern(ctx, t, params, max_param_idx, next)?;
             }
             Ok(())
         }
@@ -953,6 +1144,23 @@ fn check_sig_type(ctx: SigCtx<'_, '_, '_>, qt: QualType, depth: u32) -> Result<(
     if depth >= SIG_DEPTH_LIMIT {
         return Err(R::SignatureUnstable);
     }
+    let key = (ctx.declared, ctx.template, qt.ty());
+    if ctx.active.borrow().verified_types.contains(&key) {
+        return Ok(());
+    }
+    let res = check_sig_type_inner(ctx, qt, depth);
+    if res.is_ok() {
+        ctx.active.borrow_mut().verified_types.insert(key);
+    }
+    res
+}
+
+fn check_sig_type_inner(
+    ctx: SigCtx<'_, '_, '_>,
+    qt: QualType,
+    depth: u32,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
     let ast = ctx.session.ast;
     let next = depth + 1;
     match ast.types.view(qt.ty()) {
@@ -1012,8 +1220,8 @@ fn check_sig_type(ctx: SigCtx<'_, '_, '_>, qt: QualType, depth: u32) -> Result<(
             }
             Ok(())
         }
-        TypeView::TemplateSpecialization { name, args, alias, .. } => {
-            check_sig_template_spec(ctx, name, args, alias, next)
+        TypeView::TemplateSpecialization { name, args, underlying, alias } => {
+            check_sig_template_spec(ctx, name, args, underlying, alias, next)
         }
         TypeView::DependentName { nns, .. } => {
             nns_rooted_in_local_tparam(ast, nns, ctx.declared, ctx.template, next)
@@ -1028,6 +1236,7 @@ fn check_sig_template_spec(
     ctx: SigCtx<'_, '_, '_>,
     name: TemplateNameId,
     args: ArgListId,
+    underlying: Option<QualType>,
     alias: bool,
     depth: u32,
 ) -> Result<(), RequalReason> {
@@ -1039,15 +1248,24 @@ fn check_sig_template_spec(
             let tmpl = ast.strip_shadow(tmpl);
             match ast.decls.get(tmpl).kind() {
                 DeclKind::TypeAliasTemplate => {
-                    check_identity_only_alias_template(ast, ctx.lookup, tmpl, depth)?;
+                    check_identity_only_alias_template(ctx, tmpl, depth)?;
                     check_all_params_explicit_no_packs(ast, tmpl, args)?;
                 }
                 DeclKind::ClassTemplate if !alias => {
                     if template_has_constraints(ast, tmpl) {
                         return Err(R::SignatureUnstable);
                     }
-                    if template_has_defaults(ast, tmpl) {
-                        check_all_non_pack_params_explicit(ast, tmpl, args)?;
+                    if template_has_defaults(ast, tmpl)
+                        && check_all_non_pack_params_explicit(ast, tmpl, args).is_err()
+                    {
+                        let omitted_from = (!args_has_pack_or_expansion(ast, args))
+                            .then(|| ast.types.args(args).len());
+                        check_class_template_defaults_identity_only(
+                            ctx,
+                            tmpl,
+                            omitted_from,
+                            depth,
+                        )?;
                     }
                 }
                 _ => return Err(R::SignatureUnstable),
@@ -1066,7 +1284,15 @@ fn check_sig_template_spec(
         }
         _ => return Err(R::SignatureUnstable),
     }
-    check_sig_args(ctx, args, depth)
+    check_sig_args(ctx, args, depth)?;
+    if !alias
+        && let Some(u) = underlying
+        && let TypeView::Record(spec_decl) = ast.types.view(u.ty())
+        && let Some((_, spec)) = ast.spec_info(spec_decl)
+    {
+        check_sig_args(ctx, spec.args, depth)?;
+    }
+    Ok(())
 }
 
 fn check_sig_template_arg_name(
@@ -1081,13 +1307,16 @@ fn check_sig_template_arg_name(
         TemplateName::Template(tmpl) => {
             let tmpl = ast.strip_shadow(tmpl);
             match ast.decls.get(tmpl).kind() {
-                DeclKind::ClassTemplate => (!template_has_defaults(ast, tmpl)
-                    && !template_has_constraints(ast, tmpl))
-                .then_some(())
-                .ok_or(R::SignatureUnstable),
-                DeclKind::TypeAliasTemplate => {
-                    check_identity_only_alias_template(ast, ctx.lookup, tmpl, depth)
+                DeclKind::ClassTemplate => {
+                    if template_has_constraints(ast, tmpl) {
+                        return Err(R::SignatureUnstable);
+                    }
+                    if template_has_defaults(ast, tmpl) {
+                        check_class_template_defaults_identity_only(ctx, tmpl, None, depth)?;
+                    }
+                    Ok(())
                 }
+                DeclKind::TypeAliasTemplate => check_identity_only_alias_template(ctx, tmpl, depth),
                 _ => Err(R::SignatureUnstable),
             }
         }

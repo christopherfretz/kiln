@@ -43,7 +43,7 @@ pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
 };
 pub use namespace_declarator::respell_namespace_declarator_admissible;
-use position::Positions;
+use position::{Positions, WrittenRefPositions};
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
@@ -63,6 +63,8 @@ pub struct RequalSession<'a, 'c> {
     qualified_frames: OnceCell<Positions<Frame>>,
     written_template_scopes: OnceCell<Positions<Symbol>>,
     mangled_signature_positions: OnceCell<SignaturePositions>,
+    written_ref_positions: OnceCell<WrittenRefPositions>,
+    sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -98,6 +100,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             qualified_frames: OnceCell::new(),
             written_template_scopes: OnceCell::new(),
             mangled_signature_positions: OnceCell::new(),
+            written_ref_positions: OnceCell::new(),
+            sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -293,6 +297,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             id = next;
         }
         id
+    }
+
+    fn written_refs_in(&self, span: Span) -> &[(Loc, WrittenRefId)] {
+        let index = self
+            .written_ref_positions
+            .get_or_init(|| WrittenRefPositions::new(self.sm, &self.ast.written_refs));
+        index.in_span(self.sm, span)
     }
 }
 

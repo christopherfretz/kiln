@@ -2373,3 +2373,385 @@ fn check_constexpr_indirect_rebind(scratch: &Scratch) {
         });
     }
 }
+
+/// Deep DAG of post-front `constexpr` constants (`K0..K20` with 3x fan-out
+/// `K_{i+1} = (K_i + K_i + K_i) / 3`) verifies in linear time via memoization
+/// and indexed written-reference spans rather than `O(3^L * refs)` recursion,
+/// while still refusing when `K0` depends on a rebound name.
+#[test]
+fn namespace_declarator_counterfactual_own_signature_constexpr_chain_memo() {
+    use std::fmt::Write as _;
+
+    let scratch = Scratch::new();
+    let mut chain = String::new();
+    for i in 1..=20 {
+        let prev = i - 1;
+        let _ = writeln!(chain, "constexpr int K{i} = (K{prev} + K{prev} + K{prev}) / 3;");
+    }
+    check_constexpr_chain_ok(&scratch, &chain);
+    check_constexpr_chain_rebind(&scratch, &chain);
+}
+
+fn check_constexpr_chain_ok(scratch: &Scratch, chain: &str) {
+    use std::time::{Duration, Instant};
+
+    let ok_src = format!(
+        concat!(
+            "int g;\n",
+            "namespace plan_ok {{ using U = long; }}\n",
+            "namespace N {{\n",
+            "  void f(int (&)[4]);\n",
+            "  void f(int (&)[8]);\n",
+            "  /*Q*/\n",
+            "}}\n",
+            "constexpr int K0 = 4;\n",
+            "{chain}",
+            "void N::f(int (&a)[K20]) {{ g = a[0]; }}\n",
+            "int main() {{ int arr[4] = {{7, 0, 0, 0}}; N::f(arr); return g != 7; }}\n",
+        ),
+        chain = chain,
+    );
+    let ok_file = scratch.write("sig-constexpr-chain-ok.cpp", &ok_src);
+    for compat in [19, 22] {
+        let (compiled, elapsed) = parse_at_compat(&ok_file, &ok_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = ok_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            let ok_cf = NsCounterfactual { add: &[(owner, ok_alias)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_alias, q_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let base_edit = (q..q, "using U = long; ".to_owned());
+            let mut outputs = Vec::new();
+            let started = Instant::now();
+            check_declarator_forms(
+                fe,
+                &ok_session,
+                (&ok_file, &ok_src),
+                &[("N::f", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "constexpr-chain-K20-ok",
+                &mut outputs,
+            );
+            (outputs, started.elapsed())
+        });
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "K0..K20 certification took {elapsed:?} at compat {compat}"
+        );
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+fn check_constexpr_chain_rebind(scratch: &Scratch, chain: &str) {
+    use std::time::{Duration, Instant};
+
+    let bad_src = format!(
+        concat!(
+            "int g;\n",
+            "constexpr int M = 4;\n",
+            "namespace D {{ constexpr int M = 8; }}\n",
+            "namespace plan_bad {{ using namespace ::D; }}\n",
+            "/*P*/\n",
+            "constexpr int K0 = M;\n",
+            "{chain}",
+            "namespace N {{\n",
+            "  void f(int (&)[4]);\n",
+            "  void f(int (&)[8]);\n",
+            "}}\n",
+            "void N::f(int (&a)[K20]) {{ g = a[0]; }}\n",
+            "int main() {{ int arr[4] = {{7, 0, 0, 0}}; N::f(arr); return g != 7; }}\n",
+        ),
+        chain = chain,
+    );
+    let bad_file = scratch.write("sig-constexpr-chain-bad.cpp", &bad_src);
+    for compat in [19, 22] {
+        let elapsed = parse_at_compat(&bad_file, &bad_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let p = bad_src.find("/*P*/").unwrap();
+            let p_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(p).unwrap());
+            let bad_udir = first_using_directive(ast, &["plan_bad"]);
+            let cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+            let places = [(bad_udir, p_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let f_id = terminal(fe, (&bad_file, &bad_src), "N::f");
+            let started = Instant::now();
+            assert_signature_unstable_all_forms(
+                &session,
+                (tu, owner),
+                (f_id, None),
+                1,
+                false,
+                "constexpr-chain-K20-rebind",
+            );
+            started.elapsed()
+        });
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "K0..K20 refusal took {elapsed:?} at compat {compat}"
+        );
+    }
+}
+
+/// Pre-front unconstrained class templates whose used default template
+/// arguments are strictly identity-only (standard library containers
+/// `std::vector<int>`, `std::unique_ptr<int>`, `std::map<int, int>` and user
+/// `Al<X>` / identity-alias defaults) certify and compile/run cleanly, while
+/// non-identity defaults (`decltype`, non-identity alias, non-type expression),
+/// constrained class templates, and post-front defaulted class templates still
+/// fail closed with `SignatureUnstable`.
+#[test]
+fn namespace_declarator_counterfactual_own_signature_identity_defaulted_templates() {
+    let scratch = Scratch::new();
+    check_std_defaulted_templates(&scratch);
+    check_user_identity_defaulted_templates(&scratch);
+
+    // Non-identity alias default (`A<X>` with `decltype(h(X{}))`) refuses.
+    check_adl_template_fail_closed_case(
+        &scratch,
+        "sig-default-arg-non-identity-alias",
+        concat!(
+            "int g;\n",
+            "template<class X> int h(X);\n",
+            "template<class X> using A = decltype(h(X{}));\n",
+            "template<class X, class Y = A<X>> struct B2 {};\n",
+            "namespace N {\n",
+            "  struct S {};\n",
+            "  void f(B2<S, int>);\n",
+            "  void f(B2<S, long>);\n",
+            "  /*Q*/\n",
+            "}\n",
+            "namespace plan_bad { long h(N::S); }\n",
+            "void N::f(B2<S> x) { (void)x; g = 1; }\n",
+            "int main() { N::f(B2<N::S, int>{}); return g != 1; }\n",
+        ),
+        "long h(N::S); ",
+    );
+
+    // Non-type default expression (`sizeof(h(X{}))`) refuses.
+    check_adl_template_fail_closed_case(
+        &scratch,
+        "sig-default-arg-nttp-expr",
+        concat!(
+            "int g;\n",
+            "template<class X> char h(X);\n",
+            "template<class X, unsigned long K = sizeof(h(X{}))> struct B3 {};\n",
+            "namespace N {\n",
+            "  struct S {};\n",
+            "  void f(B3<S, sizeof(char)>);\n",
+            "  void f(B3<S, sizeof(double)>);\n",
+            "  /*Q*/\n",
+            "}\n",
+            "namespace plan_bad { double h(N::S); }\n",
+            "void N::f(B3<S> x) { (void)x; g = 1; }\n",
+            "int main() { N::f(B3<N::S, sizeof(char)>{}); return g != 1; }\n",
+        ),
+        "double h(N::S); ",
+    );
+
+    // Constrained class template and post-front defaulted class template refuse.
+    check_constrained_and_post_front_defaulted_refusals(&scratch);
+}
+
+fn check_std_defaulted_templates(scratch: &Scratch) {
+    let std_src = concat!(
+        "#include <map>\n",
+        "#include <memory>\n",
+        "#include <vector>\n",
+        "int g;\n",
+        "namespace plan_ok { using U = long; }\n",
+        "namespace N {\n",
+        "  void fv(std::vector<int>);\n",
+        "  void fu(std::unique_ptr<int>);\n",
+        "  void fm(std::map<int, int>);\n",
+        "  template<class T> void ft(std::vector<T>);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::fv(std::vector<int> v) { g += static_cast<int>(v.size()); }\n",
+        "void N::fu(std::unique_ptr<int> p) { g += *p; }\n",
+        "void N::fm(std::map<int, int> m) { g += m[1]; }\n",
+        "template<class T> void N::ft(std::vector<T> v) { g += static_cast<int>(v[0]); }\n",
+        "int main() {\n",
+        "  N::fv(std::vector<int>{1, 2});\n",
+        "  N::fu(std::make_unique<int>(10));\n",
+        "  std::map<int, int> m; m[1] = 20; N::fm(m);\n",
+        "  N::ft(std::vector<int>{10});\n",
+        "  return g != 42;\n",
+        "}\n",
+    );
+    let std_file = scratch.write("sig-std-defaulted.cpp", std_src);
+    let std_targets = [("N::fv", false), ("N::fu", false), ("N::fm", false), ("N::ft", false)];
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&std_file, std_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = std_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            let cf = NsCounterfactual { add: &[(owner, ok_alias)], ..NsCounterfactual::NONE };
+            let places = [(ok_alias, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let base_edit = (q..q, "using U = long; ".to_owned());
+            let mut outputs = Vec::new();
+            check_declarator_forms(
+                fe,
+                &session,
+                (&std_file, std_src),
+                &std_targets,
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "std-defaulted",
+                &mut outputs,
+            );
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+fn check_user_identity_defaulted_templates(scratch: &Scratch) {
+    let user_src = concat!(
+        "int g;\n",
+        "template<class X> struct Al {};\n",
+        "template<class X> using Id = Al<X>;\n",
+        "template<class X, class Y = Al<X>> struct B { int v; };\n",
+        "template<class X, class Y = Id<X>> struct BId { int v; };\n",
+        "namespace plan_ok { using U = long; }\n",
+        "namespace N {\n",
+        "  struct S {};\n",
+        "  void f1(B<S>);\n",
+        "  void f2(BId<S>);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::f1(B<S> x) { g += x.v; }\n",
+        "void N::f2(BId<S> x) { g += x.v; }\n",
+        "int main() { N::f1(B<N::S>{20}); N::f2(BId<N::S>{22}); return g != 42; }\n",
+    );
+    let user_file = scratch.write("sig-user-identity-defaulted.cpp", user_src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&user_file, user_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = user_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            let cf = NsCounterfactual { add: &[(owner, ok_alias)], ..NsCounterfactual::NONE };
+            let places = [(ok_alias, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let base_edit = (q..q, "using U = long; ".to_owned());
+            let mut outputs = Vec::new();
+            check_declarator_forms(
+                fe,
+                &session,
+                (&user_file, user_src),
+                &[("N::f1", false), ("N::f2", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "user-identity-defaulted",
+                &mut outputs,
+            );
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+fn check_constrained_and_post_front_defaulted_refusals(scratch: &Scratch) {
+    let constrained_src = concat!(
+        "template<class X> struct Al {};\n",
+        "template<class X, class Y = Al<X>> requires true struct Constrained {};\n",
+        "namespace plan_ok { using U = long; }\n",
+        "namespace N {\n",
+        "  struct S {};\n",
+        "  void f(Constrained<S>);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::f(Constrained<S>) {}\n",
+    );
+    let constrained_file = scratch.write("sig-constrained-defaulted.cpp", constrained_src);
+    for compat in [19, 22] {
+        parse_at_compat(&constrained_file, constrained_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = constrained_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&constrained_file, constrained_src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            assert_add_rebind_refused(
+                fe,
+                (owner, ok_alias, q_loc),
+                (f_id, f_nns),
+                "constrained-defaulted",
+            );
+        });
+    }
+
+    let post_front_src = concat!(
+        "template<class X> struct Al {};\n",
+        "namespace plan_ok { using U = long; }\n",
+        "/*P*/\n",
+        "template<class X, class Y = Al<X>> struct PostFront {};\n",
+        "namespace N {\n",
+        "  struct S {};\n",
+        "  void f(PostFront<S>);\n",
+        "}\n",
+        "void N::f(PostFront<S>) {}\n",
+    );
+    let post_front_file = scratch.write("sig-post-front-defaulted.cpp", post_front_src);
+    for compat in [19, 22] {
+        parse_at_compat(&post_front_file, post_front_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let p = post_front_src.find("/*P*/").unwrap();
+            let p_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(p).unwrap());
+            let ok_alias = first_type_alias(ast, &["plan_ok"]);
+            let cf = NsCounterfactual { add: &[(tu, ok_alias)], ..NsCounterfactual::NONE };
+            let places = [(ok_alias, p_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let f_id = terminal(fe, (&post_front_file, post_front_src), "N::f");
+            assert_signature_unstable_all_forms(
+                &session,
+                (tu, owner),
+                (f_id, None),
+                1,
+                false,
+                "post-front-defaulted",
+            );
+        });
+    }
+}

@@ -22,7 +22,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   namespace-scope function and function-template declarators under
   non-empty counterfactuals so a rebinding parameter type, return type,
   trailing return, template-head type, exception specification, or
-  requires-clause cannot certify a mismatched definition. Out-of-line
+  requires-clause cannot certify a mismatched definition: alias-template
+  specializations fail closed unless the alias template is pre-front,
+  unconstrained, and strictly identity-only; constrained class-template
+  specializations and specializations using non-identity default template
+  arguments fail closed while preserving explicit-argument unconstrained
+  specializations and safe identity-only defaults (such as
+  `std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`);
+  and post-front `constexpr`/namespace-scope variable dependencies are
+  verified with session-level memoization and indexed written-reference
+  span lookups. Out-of-line
   namespace-scope function and function-template declarators now certify
   (or refuse with a specific named reason such as `QualifierUnstable` or
   `SignatureUnstable`) under counterfactuals touching the translation
