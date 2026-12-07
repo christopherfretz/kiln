@@ -2762,6 +2762,57 @@ and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
 A variable gives `TrailingReturnForm`.
 
+**Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
+Because a function or variable with C language linkage names the same entity
+regardless of which namespace encloses each declaration (`[dcl.link]/6-7`),
+`respell_namespace_declarator_admissible` (under both `NsCounterfactual` and
+WP-4710 split sessions) and `respell_namespace_declarator_in_place` certify an
+unqualified `RefRole::Redecl` of a function or variable to stay verbatim as
+written by returning a `MemberDeclaratorEdit` with `namespace_prefix` empty,
+`declarator_id` equal to `extent.name`, `trailing_return: None`, and
+`unchanged: Some(UnchangedDeclarator::CLanguageLinkage(record))` (label /
+`Display`: `"unchanged: C language linkage"`). When `unchanged` is `Some(...)`,
+the caller keeps the declaration verbatim with no qualifier, parenthesization,
+or trailing-return rewrite. The certificate carries the verbatim
+`LanguageLinkageRecord` (also readable directly for any declaration via
+`Ast::language_linkage_record` and `RequalSession::language_linkage_record`).
+`respell_admissible(&session, terminal, 0, NsRef::Real(ast.tu), false)` (the
+keep-as-written test) likewise returns `Ok(vec![])` for the same certified
+declarations; rooted `respell_admissible(..., true)` and
+`respell_out_of_line_in_place` do not emit this certificate because their
+contracts unconditionally prepend `::`.
+
+The certificate is granted only when ALL of the following hold:
+- The declaration is an unqualified, kept (not removed, `edit_site == start`),
+  non-friend `DeclKind::Function` or `DeclKind::Var` with an ordinary identifier
+  name, exact editable file extent, known macro state, and `replaced == 0`.
+- **Every redeclaration in the entity's chain** (`Ast::all_redecls_c_language_linkage`)
+  individually carries C language linkage (`[dcl.link]/4-7`): each is a
+  non-template, non-specialization, non-member, non-friend, namespace-scope
+  function or variable with external formal linkage whose innermost lexically
+  enclosing `LinkageSpec` is `extern "C"` and whose own declaration has no
+  internal-linkage storage or attribute. Any declaration inside an inner
+  `extern "C++"` block, any class member (even inside `extern "C"`,
+  `[dcl.link]/4`), any template or specialization (`[dcl.link]/4`), any
+  internal-linkage variable or function (`static`, `internal_linkage`,
+  braced `const` variable without `extern`, or plain unnamed-namespace
+  variable), or any redeclaration chain where even one declaration lacks its
+  own `extern "C"` context (for example, a plain redeclaration in the same
+  namespace that only inherited C linkage from an earlier declaration) refuses
+  (`DeclaratorId` / `UnsupportedForm` / `FriendMemberDeclarator`).
+- **Counterfactual conflict and ambiguity check**
+  (`NamespaceLookupAt::c_language_linkage_conflict_free`): in the edited view
+  across the entire translation unit (not only declarations before the site),
+  `target` encloses at least one edited holder of the entity, and qualified and
+  unqualified ordinary lookup in every edited holder namespace (including
+  enclosing scopes of unnamed/inline namespaces), in `target`, and from the
+  declaration's edited lexical scope (both at the site and end-of-TU) finds no
+  other same-name entity (such as a same-name C++-linkage function, overload,
+  template, or variable in the destination namespace or brought in by a
+  using-directive) and no ambiguity, and global scope holds no conflicting
+  variable of the same name (`[dcl.link]/7`). Any conflict or ambiguity refuses
+  with `QualifierUnstable`.
+
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
 `struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
@@ -3155,7 +3206,10 @@ In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
 declaration and written `UsingDirective` resolves in the projected `NsRef`
 (`Real` or `New`) of the unique segment containing its extent while keeping its
 original translation-unit position; splitting redeclarations of one entity
-across `Real` and `New` refuses with `SplitRedeclaration`. A projected namespace
+across `Real` and `New` refuses with `SplitRedeclaration`, except when every
+redeclaration in the chain individually carries C language linkage
+(`Ast::all_redecls_c_language_linkage`, `[dcl.link]/6-7`, WP-4731), in which
+case both sides continue to name the same C-linkage entity. A projected namespace
 exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
@@ -3370,6 +3424,21 @@ translation unit, when sema is gone) ask one computation:
   `extern "C"` context keeps it, as in clang (above), a block-scope
   `extern` one in an `extern "C"` function included. In C every function and
   variable with linkage has it.
+- `Ast::language_linkage_record(d) -> LanguageLinkageRecord` (WP-4731;
+  `crates/kiln_ast/src/linkage.rs`) returns a verbatim, zero-reparse record of
+  `d`'s language linkage (`[dcl.link]/1-7`): `linkage: LanguageLinkage`
+  (effective entity language linkage), `lexical_spec: Option<LinkageLang>` and
+  `linkage_spec: Option<DeclId>` (the innermost lexically enclosing
+  `DeclKind::LinkageSpec` from `Ast::enclosing_linkage_spec`, if any),
+  `braceless: bool` (`ScopeData::LINKAGE_BRACELESS`, true for
+  `extern "C" int f();` per `[dcl.link]/7`), and `all_redecls_c_linkage: bool`
+  (`Ast::all_redecls_c_language_linkage`: true iff `d` and every redeclaration
+  in `Ast::redecls_of(d)` individually satisfy
+  `Ast::decl_has_own_c_language_linkage` — non-template, non-specialization,
+  non-member, non-friend, namespace-scope `Function`/`Var` with external formal
+  linkage, innermost lexical `extern "C"` specification, and no own
+  internal-linkage storage or attribute). Carries zero AST/PCH/BMI schema
+  change.
 - `Ast::is_file_context(d) -> bool` (WP-3945; `crates/kiln_ast/src/linkage.rs`):
   true when `d`'s semantic context (`ctx`) is a `Namespace` or
   `TranslationUnit` (or `None`, i.e. `ast.tu`), looking through

@@ -728,7 +728,7 @@ impl OpeningSplit {
                 }
             }
             if let Some(raw) = visible {
-                if other_side {
+                if other_side && !ast.all_redecls_c_language_linkage(raw) {
                     view.refuse(NsViewError::SplitRedeclaration(raw));
                 } else if ast.shadow_using(raw).is_some() {
                     // Use its own source point and identity, but a using
@@ -750,7 +750,11 @@ impl OpeningSplit {
     ) {
         let view = &lookup.view;
         let ast = view.ast;
-        let LookupLimit::Site(site) = limit else { return };
+        let site_opt = match limit {
+            LookupLimit::Site(site) => Some(site),
+            LookupLimit::EndOfTu => None,
+            LookupLimit::Decl(_) => return,
+        };
         let Some(exact) = &view.exact else { return };
         for holder in std::iter::once(ns).chain(self.inline_set(ast, ns)) {
             let mut written = Vec::new();
@@ -792,13 +796,21 @@ impl OpeningSplit {
                 }
             }
             if let Some(added) = self.directives.get(&holder) {
-                out.extend(
-                    added
-                        .iter()
-                        .take_while(|d| d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at))
-                        .filter(|d| !(d.at == site.at && site.before_boundary && d.starts_segment))
-                        .map(|d| d.target),
-                );
+                if let Some(site) = site_opt {
+                    out.extend(
+                        added
+                            .iter()
+                            .take_while(|d| {
+                                d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at)
+                            })
+                            .filter(|d| {
+                                !(d.at == site.at && site.before_boundary && d.starts_segment)
+                            })
+                            .map(|d| d.target),
+                    );
+                } else {
+                    out.extend(added.iter().map(|d| d.target));
+                }
             }
         }
     }
@@ -1022,6 +1034,7 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
         LookupLimit::Site(site) => {
             loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
         }
+        LookupLimit::EndOfTu => true,
     }
 }
 

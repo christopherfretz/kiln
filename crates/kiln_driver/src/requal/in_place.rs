@@ -15,13 +15,15 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
-use super::member::{MemberDeclarator, ReturnName, check_return_type, declarator_edit};
-use super::namespace_declarator::NamespaceDeclarator;
+use super::member::{
+    MemberDeclarator, ReturnName, UnchangedDeclarator, check_return_type, declarator_edit,
+};
+use super::namespace_declarator::{NamespaceDeclarator, inspect_unqualified_c_linkage};
 use super::{
     MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
-    found_set, lex_written_name, lookup_kind, original_found_set, written_builtin_conversion_type,
-    written_name,
+    found_set, lex_written_name, lookup_kind, lookup_refusal, original_found_set,
+    written_builtin_conversion_type, written_name,
 };
 use kiln_ast::exact_map::is_before_in_tu;
 
@@ -61,13 +63,15 @@ pub fn respell_out_of_line_in_place(
 }
 
 /// Certifies one form of a qualified namespace function or variable
-/// definition when selected outermost namespace openings are renamed in
+/// definition (or an unchanged unqualified C-language-linkage definition,
+/// `[dcl.link]/6-7`) when selected outermost namespace openings are renamed in
 /// place. Apply the opening name edits and replace the returned namespace
-/// span with the new path using the requested form.
+/// span with the new path using the requested form (or keep the declarator
+/// verbatim when `declarator.unchanged` is `Some(...)`).
 ///
 /// # Errors
-/// The selected openings, declarator lookup or requested source shape
-/// do not give enough evidence at the original position.
+/// The selected openings, declarator lookup, C-linkage conflict check, or
+/// requested source shape do not give enough evidence at the original position.
 pub fn respell_namespace_declarator_in_place(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -75,6 +79,10 @@ pub fn respell_namespace_declarator_in_place(
     new_root: Symbol,
     form: MemberDeclaratorForm,
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
+    if let Some(edit) = try_unchanged_c_language_linkage_in_place(session, id, openings, new_root)?
+    {
+        return Ok(edit);
+    }
     let definition = NamespaceDefinition::new(session, id, openings, new_root)?;
     let decl = &definition.declarator;
     let extent = decl.extent(session)?;
@@ -96,6 +104,61 @@ pub fn respell_namespace_declarator_in_place(
     )?;
     let replace_namespace = Span::new(definition.original.start, extent.name.lo);
     Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
+}
+
+fn try_unchanged_c_language_linkage_in_place(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    openings: &[DeclId],
+    new_root: Symbol,
+) -> Result<Option<InPlaceMemberDeclaratorEdit>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    if session.opening_split || !session.cf.is_empty() || openings.is_empty() {
+        return Ok(None);
+    }
+    let Some(info) = inspect_unqualified_c_linkage(session, id)? else {
+        return Ok(None);
+    };
+    let decl = ast.decls.get(info.declaration);
+    let is_definition = if decl.kind() == DeclKind::Var {
+        ast.is_var_definition(info.declaration)
+    } else {
+        decl.misc().is_definition()
+    };
+    if !is_definition {
+        return Err(R::UnsupportedForm);
+    }
+    let first_root = outer_opening(ast, openings[0])?;
+    let old_root = ast.decls.get(first_root.decl).name().as_ident().ok_or(R::UnsupportedForm)?;
+    let selected = selected_openings(session, openings, old_root, new_root)?;
+    let touches_selected = ast.redecls_of(info.entity).any(|r| {
+        namespace_parent(ast, r, true).is_some_and(|lex| under_opening(ast, lex, &selected))
+    });
+    if !touches_selected {
+        return Err(R::QualifierUnstable);
+    }
+    let original = session.original_lookup()?;
+    let conflict_free = original
+        .c_language_linkage_conflict_free(
+            info.original.start,
+            info.lexical,
+            NsRef::Real(ast.tu),
+            info.entity,
+            info.original.name,
+        )
+        .map_err(lookup_refusal)?;
+    if !conflict_free {
+        return Err(R::QualifierUnstable);
+    }
+    let declarator = MemberDeclaratorEdit {
+        namespace_prefix: Vec::new(),
+        declarator_id: info.extent.name,
+        trailing_return: None,
+        unchanged: Some(UnchangedDeclarator::CLanguageLinkage(info.record)),
+    };
+    let replace_namespace = Span::new(info.extent.name.lo, info.extent.name.lo);
+    Ok(Some(InPlaceMemberDeclaratorEdit { declarator, replace_namespace }))
 }
 
 struct NamespaceDefinition<'a> {

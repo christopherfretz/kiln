@@ -1,8 +1,11 @@
 //! Exact namespace respelling of a kept out-of-line member definition.
 
+use std::fmt;
+
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::decl_extents::DeclExtent;
+use kiln_ast::linkage::LanguageLinkageRecord;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
@@ -34,19 +37,66 @@ pub enum MemberDeclaratorForm {
     TrailingReturn,
 }
 
+/// Typed positive certificate that a declarator stays unchanged as written
+/// with no requalification or declarator-shape edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnchangedDeclarator {
+    /// Unchanged: C language linkage (`[dcl.link]/6-7`). The declaration and
+    /// every redeclaration it pairs with carry C language linkage, so it names
+    /// the same entity regardless of the enclosing namespace.
+    CLanguageLinkage(LanguageLinkageRecord),
+}
+
+impl UnchangedDeclarator {
+    /// Stable human-readable label for this certificate.
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::CLanguageLinkage(_) => "unchanged: C language linkage",
+        }
+    }
+
+    /// Verbatim language-linkage record carried by this certificate.
+    pub const fn linkage_record(&self) -> LanguageLinkageRecord {
+        match self {
+            Self::CLanguageLinkage(record) => *record,
+        }
+    }
+}
+
+impl fmt::Display for UnchangedDeclarator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 /// Evidence for one requested spelling of a member declarator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberDeclaratorEdit {
-    /// The replacement namespace components. The caller writes a leading
-    /// `::` for the two rooted forms, then retains the suffix after the
-    /// replaced components, including any class qualifier.
+    /// The replacement namespace components. Empty when `unchanged` is
+    /// `Some(...)`; otherwise the caller writes a leading `::` for the two
+    /// rooted forms, then retains the suffix after the replaced components,
+    /// including any class qualifier.
     pub namespace_prefix: Vec<Symbol>,
-    /// The original qualified declarator-id. Wrap the edited id in
-    /// parentheses for the parenthesized form.
+    /// The original qualified declarator-id, or the unqualified declarator
+    /// name when `unchanged` is `Some(...)`. Wrap the edited id in
+    /// parentheses for the parenthesized form only when `unchanged` is `None`.
     pub declarator_id: Span,
     /// For a trailing return, replace this original type with `auto`
     /// and insert its original spelling after ` -> ` at the given location.
+    /// Always `None` when `unchanged` is `Some(...)`.
     pub trailing_return: Option<(Span, Loc)>,
+    /// Typed positive certificate when the declarator stays verbatim as
+    /// written with no requalification or shape rewrite (for example, an
+    /// unqualified declaration with C language linkage, `[dcl.link]/6-7`).
+    pub unchanged: Option<UnchangedDeclarator>,
+}
+
+impl MemberDeclaratorEdit {
+    /// True when the declarator is certified to stay unchanged as written
+    /// (no qualifier, parenthesization, or trailing-return rewrite).
+    pub const fn is_unchanged(&self) -> bool {
+        self.unchanged.is_some()
+    }
 }
 
 /// Certifies one out-of-line member declarator spelling under the proposed
@@ -160,6 +210,7 @@ pub(super) fn declarator_edit(
             namespace_prefix: namespace()?,
             declarator_id,
             trailing_return: None,
+            unchanged: None,
         });
     }
 
@@ -202,7 +253,7 @@ pub(super) fn declarator_edit(
         let at = trailing_return_site(session, &suffix)?;
         trailing_return = Some((returning(at)?, at));
     }
-    Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return })
+    Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return, unchanged: None })
 }
 
 pub(super) fn check_macro(

@@ -6,9 +6,10 @@ use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef, NsViewError, SplitSegment};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::{
-    AddedUsingDirective, BoundarySide, MemberDeclaratorForm, OpeningWrapSegment, RequalReason,
-    RequalSession, SplitSegmentRefusal, SplitSide, respell_admissible,
-    respell_member_declarator_admissible, respell_namespace_declarator_admissible,
+    AddedUsingDirective, BoundarySide, LanguageLinkage, LinkageLang, MemberDeclaratorForm,
+    OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
+    UnchangedDeclarator, respell_admissible, respell_member_declarator_admissible,
+    respell_namespace_declarator_admissible,
 };
 use kiln_source::{FileId, Loc, Span};
 
@@ -1634,5 +1635,311 @@ int main() { return legacy::first() + legacy::second() - 3; }
                 .unwrap();
             }
         });
+    }
+}
+
+/// WP-4731 + WP-4710: split sessions certify all five positive C-language-
+/// linkage repros as `"unchanged: C language linkage"`, allow splitting an
+/// all-C-linkage entity across `Moved` (`acme`) and `Retained` (`legacy`)
+/// segments without `SplitRedeclaration`, and pass `clang++-19` & `clang++-22`
+/// compile+run oracles.
+#[test]
+fn split_segments_certifies_unchanged_c_language_linkage_repros() {
+    let cases = [
+        (
+            "anon-fn",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             namespace { extern \"C\" int c_fn(int x) { return x; } }\n\
+             int main() { return legacy::c_fn(7) == 7 ? 0 : 1; }\n",
+            "int c_fn(int x) { return x; }",
+            "int ".len(),
+            true,
+        ),
+        (
+            "nested-c",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             extern \"C\" { extern \"C\" { int c_fn(int x) { return x; } } }\n\
+             int main() { return legacy::c_fn(7) == 7 ? 0 : 1; }\n",
+            "int c_fn(int x) { return x; }",
+            "int ".len(),
+            false,
+        ),
+        (
+            "cxx-then-c",
+            "namespace legacy { extern \"C\" int c_fn(int); }\n\
+             extern \"C++\" { extern \"C\" int c_fn(int) { return 0; } }\n\
+             int main() { return legacy::c_fn(7); }\n",
+            "int c_fn(int) { return 0; }",
+            "int ".len(),
+            true,
+        ),
+        (
+            "file-hook",
+            "namespace legacy { extern \"C\" int c_hook(); }\n\
+             extern \"C\" int c_hook() { return 0; }\n\
+             int main() { return legacy::c_hook(); }\n",
+            "int c_hook() { return 0; }",
+            "int ".len(),
+            true,
+        ),
+        (
+            "braced-var",
+            "namespace legacy { extern \"C\" { extern int c_var; } }\n\
+             extern \"C\" { int c_var = 1; }\n\
+             int main() { return legacy::c_var == 1 ? 0 : 1; }\n",
+            "int c_var = 1;",
+            "int ".len(),
+            false,
+        ),
+    ];
+
+    for (label, source, needle, name_offset, expected_braceless) in cases {
+        let sources = Sources::new("", source);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let acme = ast.symbols().intern("acme");
+                let root = opening(fe, "main.cpp", "legacy");
+                let tu = NsRef::Real(ast.tu);
+                let session = RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[root],
+                    &[seg(root, None, None, SplitSide::Moved)],
+                    acme,
+                    &[],
+                )
+                .unwrap_or_else(|e| panic!("{label} c{compat}: {e:?}"));
+                let id = redecl_at_first(fe, source, needle, name_offset);
+                let kept_decl = ast.written_refs.declared(id).unwrap();
+                let rec = session.language_linkage_record(kept_decl);
+                assert_eq!(rec.linkage, LanguageLinkage::C, "{label}");
+                assert_eq!(rec.lexical_spec, Some(LinkageLang::C), "{label}");
+                assert!(rec.linkage_spec.is_some(), "{label}");
+                assert_eq!(rec.braceless, expected_braceless, "{label}");
+                assert!(rec.all_redecls_c_linkage, "{label}");
+
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    let edit = respell_namespace_declarator_admissible(
+                        &session,
+                        id,
+                        0,
+                        NsRef::New(0),
+                        form,
+                    )
+                    .unwrap_or_else(|e| panic!("{label} c{compat} {form:?}: {e:?}"));
+                    assert!(edit.is_unchanged(), "{label} {form:?}");
+                    assert!(edit.namespace_prefix.is_empty(), "{label} {form:?}");
+                    assert_eq!(edit.trailing_return, None, "{label} {form:?}");
+                    let cert = edit.unchanged.expect("typed unchanged certificate");
+                    assert_eq!(cert, UnchangedDeclarator::CLanguageLinkage(rec));
+                    assert_eq!(cert.label(), "unchanged: C language linkage");
+                }
+                assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]), "{label}");
+            });
+            let post = source
+                .replacen("namespace legacy", "namespace acme", 1)
+                .replace("legacy::", "acme::");
+            clang(&sources, compat, &post, None);
+        }
+    }
+}
+
+/// WP-4731 + WP-4710: splitting one physical opening of `legacy` into a Moved
+/// (`acme`) segment and a Retained (`legacy`) segment where both segments
+/// declare the same `extern "C"` function must NOT trigger
+/// `SplitRedeclaration`, and must certify both the retained declaration and
+/// file-scope definition unchanged.
+#[test]
+fn split_segments_allows_splitting_all_c_linkage_entity_across_sides() {
+    const SPLIT_C: &str = "\
+namespace legacy {
+extern \"C\" int c_fn(int x);
+extern \"C\" int c_fn(int x);
+}
+extern \"C\" int c_fn(int x) { return x; }
+int main() { return (legacy::c_fn(3) + legacy::c_fn(4) == 7) ? 0 : 1; }
+";
+    let sources = Sources::new("", SPLIT_C);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let root = opening(fe, "main.cpp", "legacy");
+            let cut = fe.sm.loc(
+                fe.main_file.unwrap(),
+                u32::try_from(SPLIT_C.rfind("extern \"C\" int c_fn(int x);").unwrap()).unwrap(),
+            );
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let retained_offset =
+                SPLIT_C.rfind("extern \"C\" int c_fn(int x);").unwrap() + "extern \"C\" int ".len();
+            let retained_loc =
+                fe.sm.loc(fe.main_file.unwrap(), u32::try_from(retained_offset).unwrap());
+            let retained_id = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Redecl && r.range.lo == retained_loc).then_some(id)
+                })
+                .unwrap();
+            let def_id =
+                redecl_at_first(fe, SPLIT_C, "int c_fn(int x) { return x; }", "int ".len());
+            for id in [retained_id, def_id] {
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    let edit = respell_namespace_declarator_admissible(
+                        &session,
+                        id,
+                        0,
+                        NsRef::New(0),
+                        form,
+                    )
+                    .unwrap_or_else(|e| panic!("split-c c{compat} {form:?}: {e:?}"));
+                    assert!(edit.is_unchanged());
+                    assert_eq!(edit.unchanged.unwrap().label(), "unchanged: C language linkage");
+                }
+            }
+        });
+        let post = "\
+namespace acme {
+extern \"C\" int c_fn(int x);
+}
+namespace legacy {
+extern \"C\" int c_fn(int x);
+}
+extern \"C\" int c_fn(int x) { return x; }
+int main() { return (acme::c_fn(3) + legacy::c_fn(4) == 7) ? 0 : 1; }
+";
+        clang(&sources, compat, post, None);
+    }
+}
+
+/// WP-4731 + WP-4710: split sessions refuse a mixed-linkage split where an
+/// `extern "C"` declaration moves while a plain redeclaration stays behind.
+#[test]
+fn split_segments_refuses_mixed_linkage_redecl_split() {
+    const MIXED: &str = "\
+namespace legacy {
+extern \"C\" int c_mix(int x);
+int c_mix(int x) { return x; }
+}
+int main() { return legacy::c_mix(0); }
+";
+    let sources = Sources::new("", MIXED);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let root = opening(fe, "main.cpp", "legacy");
+            let cut = find_loc(fe, fe.main_file.unwrap(), MIXED, "int c_mix(int x) { return x; }");
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let id = redecl_at_first(fe, MIXED, "int c_mix(int x) { return x; }", "int ".len());
+            let decl = ast.written_refs.declared(id).unwrap();
+            assert!(!session.language_linkage_record(decl).all_redecls_c_linkage);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert!(
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form)
+                        .is_err(),
+                    "mixed-linkage split must refuse ({form:?})"
+                );
+            }
+        });
+        let broken = "\
+namespace acme {
+extern \"C\" int c_mix(int x);
+}
+namespace legacy {
+int c_mix(int x) { return x; }
+}
+int main() { return acme::c_mix(0); }
+";
+        clang(&sources, compat, broken, Some("undefined"));
+    }
+}
+
+/// WP-4731 + WP-4710: an added `using namespace` directive that brings a
+/// same-name C++-linkage function into scope refuses the C-linkage certificate
+/// with `QualifierUnstable`.
+#[test]
+fn split_segments_refuses_added_directive_ambiguity_with_c_linkage() {
+    const ADDED_AMBIG: &str = "\
+namespace other { int c_fn(int x); }
+namespace legacy { extern \"C\" int c_fn(int x); }
+extern \"C\" int c_fn(int x) { return x; }
+int main() { return legacy::c_fn(0); }
+";
+    let sources = Sources::new("", ADDED_AMBIG);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let other = ast.symbols().intern("other");
+            let root = opening(fe, "main.cpp", "legacy");
+            let at = find_loc(
+                fe,
+                fe.main_file.unwrap(),
+                ADDED_AMBIG,
+                "extern \"C\" int c_fn(int x) { return x; }",
+            );
+            let added = [AddedUsingDirective {
+                at,
+                written: &[other],
+                rooted: true,
+                target: &[other],
+                at_boundary: None,
+            }];
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[seg(root, None, None, SplitSide::Moved)],
+                acme,
+                &added,
+            )
+            .unwrap();
+            let id =
+                redecl_at_first(fe, ADDED_AMBIG, "int c_fn(int x) { return x; }", "int ".len());
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form),
+                    Err(R::QualifierUnstable),
+                    "added-directive ambiguity must refuse ({form:?})"
+                );
+            }
+        });
+        let ambig_prog = "\
+namespace other { int c_fn(int x); }
+namespace acme { extern \"C\" int c_fn(int x); }
+using namespace ::other;
+extern \"C\" int c_fn(int x) { return x; }
+int main() { return c_fn(0); }
+";
+        clang(&sources, compat, ambig_prog, Some("ambiguous"));
     }
 }

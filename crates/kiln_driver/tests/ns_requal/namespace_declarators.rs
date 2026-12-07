@@ -3,8 +3,8 @@
 use super::*;
 use kiln_ast::written_refs::QualLink;
 use kiln_driver::{
-    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
-    respell_out_of_line_in_place,
+    LanguageLinkage, LinkageLang, UnchangedDeclarator, respell_namespace_declarator_admissible,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 
 const PREFIX: &str = "template<class T> struct Box { int value; };
@@ -447,6 +447,539 @@ int main() {}
             &after,
             compat,
             Some("legacy"),
+        );
+    }
+}
+
+fn unqualified_redecl(
+    fe: &FrontEnd<'_, '_>,
+    file: &Path,
+    source: &str,
+    needle: &str,
+    name_in_needle: &str,
+) -> WrittenRefId {
+    let base = source.rfind(needle).unwrap_or_else(|| panic!("missing {needle}"));
+    let offset = base + needle.find(name_in_needle).unwrap();
+    fe.ast
+        .written_refs
+        .iter()
+        .find_map(|(id, r)| {
+            if r.role != RefRole::Redecl {
+                return None;
+            }
+            let (buffer, lo) = fe.sm.offset_of(fe.sm.expansion_loc(r.range.lo))?;
+            (Path::new(fe.sm.file_name(buffer)) == file && lo as usize == offset).then_some(id)
+        })
+        .unwrap_or_else(|| panic!("missing unqualified Redecl {name_in_needle} in {needle}"))
+}
+
+fn legacy_decl_named(fe: &FrontEnd<'_, '_>, ident: &str) -> DeclId {
+    let ast = fe.ast;
+    let legacy_ns = ns(ast, &["legacy"]);
+    ast.lookup_local(legacy_ns, name(ast, ident))
+        .iter()
+        .next()
+        .unwrap_or_else(|| panic!("missing legacy::{ident}"))
+}
+
+/// WP-4731: all five positive C-language-linkage repros certify as
+/// `"unchanged: C language linkage"` with a verbatim `LanguageLinkageRecord`
+/// across all declarator forms (`Unrooted`, `ParenthesizedRooted`,
+/// `TrailingReturn`), keep-as-written `respell_admissible`, and
+/// `respell_namespace_declarator_in_place`, with `clang++-19` and `clang++-22`
+/// compile+run oracles on the edited TUs.
+#[test]
+fn c_language_linkage_positive_repros_certify_unchanged_across_forms_and_oracles() {
+    let cases = [
+        (
+            "anon-fn",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             namespace { extern \"C\" int c_fn(int x) { return x; } }\n\
+             int main() { return legacy::c_fn(7) == 7 ? 0 : 1; }\n",
+            "int c_fn(int x) { return x; }",
+            "c_fn",
+            true,
+        ),
+        (
+            "nested-c",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             extern \"C\" { extern \"C\" { int c_fn(int x) { return x; } } }\n\
+             int main() { return legacy::c_fn(7) == 7 ? 0 : 1; }\n",
+            "int c_fn(int x) { return x; }",
+            "c_fn",
+            false,
+        ),
+        (
+            "cxx-then-c",
+            "namespace legacy { extern \"C\" int c_fn(int); }\n\
+             extern \"C++\" { extern \"C\" int c_fn(int) { return 0; } }\n\
+             int main() { return legacy::c_fn(7); }\n",
+            "int c_fn(int) { return 0; }",
+            "c_fn",
+            true,
+        ),
+        (
+            "file-hook",
+            "namespace legacy { extern \"C\" int c_hook(); }\n\
+             extern \"C\" int c_hook() { return 0; }\n\
+             int main() { return legacy::c_hook(); }\n",
+            "int c_hook() { return 0; }",
+            "c_hook",
+            true,
+        ),
+        (
+            "braced-var",
+            "namespace legacy { extern \"C\" { extern int c_var; } }\n\
+             extern \"C\" { int c_var = 1; }\n\
+             int main() { return legacy::c_var == 1 ? 0 : 1; }\n",
+            "int c_var = 1;",
+            "c_var",
+            false,
+        ),
+    ];
+
+    let scratch = Scratch::new();
+    for (label, source, needle, ident, expected_braceless) in cases {
+        assert_positive_c_linkage_case(&scratch, label, source, needle, ident, expected_braceless);
+    }
+}
+
+fn assert_positive_c_linkage_case(
+    scratch: &Scratch,
+    label: &str,
+    source: &str,
+    needle: &str,
+    ident: &str,
+    expected_braceless: bool,
+) {
+    let file = scratch.write(&format!("c-link-{label}.cpp"), source);
+    for compat in [19, 22] {
+        parse_at_compat(&file, source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let legacy_decl = legacy_decl_named(fe, ident);
+            let acme_sym = ast.symbols().intern("acme");
+            let new_ns = [NewNs { parent: tu, name: acme_sym, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let id = unqualified_redecl(fe, &file, source, needle, ident);
+            let kept_decl = ast.written_refs.declared(id).unwrap();
+            let expected_record = session.language_linkage_record(kept_decl);
+            assert_eq!(expected_record, ast.language_linkage_record(kept_decl), "{label}");
+            assert_eq!(expected_record.linkage, LanguageLinkage::C, "{label}");
+            assert_eq!(expected_record.lexical_spec, Some(LinkageLang::C), "{label}");
+            assert!(expected_record.linkage_spec.is_some(), "{label}");
+            assert_eq!(expected_record.braceless, expected_braceless, "{label}");
+            assert!(expected_record.all_redecls_c_linkage, "{label}");
+
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                let edit =
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form)
+                        .unwrap_or_else(|e| panic!("{label} c{compat} {form:?}: {e:?}"));
+                assert!(edit.is_unchanged(), "{label} {form:?}");
+                assert!(edit.namespace_prefix.is_empty(), "{label} {form:?}");
+                assert_eq!(edit.trailing_return, None, "{label} {form:?}");
+                assert_eq!(edit.declarator_id, ast.written_refs.get(id).range, "{label}");
+                let cert = edit.unchanged.expect("typed unchanged certificate");
+                assert_eq!(cert, UnchangedDeclarator::CLanguageLinkage(expected_record));
+                assert_eq!(cert.label(), "unchanged: C language linkage");
+                assert_eq!(cert.to_string(), "unchanged: C language linkage");
+                assert_eq!(cert.linkage_record(), expected_record);
+            }
+
+            assert_eq!(
+                respell_namespace_declarator_admissible(&session, id, 1, NsRef::New(0), Unrooted),
+                Err(RequalReason::UnsupportedForm),
+                "{label}"
+            );
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]), "{label}");
+            assert!(respell_admissible(&session, id, 0, NsRef::New(0), true).is_err(), "{label}");
+
+            let opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let base =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                let in_place =
+                    respell_namespace_declarator_in_place(&base, id, &[opening], acme_sym, form)
+                        .unwrap_or_else(|e| panic!("in_place {label} c{compat} {form:?}: {e:?}"));
+                assert_eq!(
+                    in_place.declarator.unchanged,
+                    Some(UnchangedDeclarator::CLanguageLinkage(expected_record)),
+                    "{label} {form:?}"
+                );
+                assert_eq!(in_place.replace_namespace.lo, in_place.replace_namespace.hi, "{label}");
+            }
+        });
+
+        let edited =
+            source.replacen("namespace legacy", "namespace acme", 1).replace("legacy::", "acme::");
+        clang_compile_and_check(scratch, &format!("c-link-{label}"), &edited, compat, None);
+    }
+}
+
+/// WP-4731: inner `extern "C++"` blocks and class members inside `extern "C"`
+/// (`[dcl.link]/4`) must never certify as `"unchanged: C language linkage"`.
+#[test]
+fn c_language_linkage_refuses_inner_cxx_and_class_member() {
+    let scratch = Scratch::new();
+
+    let inner_cxx = "namespace legacy { extern \"C\" { extern \"C++\" { int f(int x); } } }\n\
+                     namespace legacy { extern \"C\" { extern \"C++\" { int f(int x) { return x; } } } }\n\
+                     int main() { return legacy::f(0); }\n";
+    let file = scratch.write("neg-inner-cxx.cpp", inner_cxx);
+    for compat in [19, 22] {
+        parse_at_compat(&file, inner_cxx, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let id = unqualified_redecl(fe, &file, inner_cxx, "int f(int x) { return x; }", "f");
+            let decl = ast.written_refs.declared(id).unwrap();
+            let first = ast.first(decl);
+            let acme = ast.symbols().intern("acme");
+            let new_ns = [NewNs { parent: tu, name: acme, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), first)],
+                remove: &[(legacy_ns, first)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let rec = session.language_linkage_record(decl);
+            assert_eq!(rec.linkage, LanguageLinkage::Cxx);
+            assert_eq!(rec.lexical_spec, Some(LinkageLang::Cxx));
+            assert!(!rec.all_redecls_c_linkage);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert!(
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form)
+                        .is_err(),
+                    "inner extern \"C++\" must refuse ({form:?})"
+                );
+            }
+        });
+        let bad = inner_cxx
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::f", "acme::f");
+        clang_compile_and_check(&scratch, "neg-inner-cxx-broken", &bad, compat, Some("undefined"));
+    }
+
+    let member_in_c = "extern \"C\" {\n\
+                       namespace legacy { struct S { int m(int x); }; }\n\
+                       int legacy::S::m(int x) { return x; }\n\
+                       }\n\
+                       int main() { legacy::S s; return s.m(0); }\n";
+    let file = scratch.write("neg-member-in-c.cpp", member_in_c);
+    for compat in [19, 22] {
+        parse_at_compat(&file, member_in_c, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let id = unqualified_redecl(fe, &file, member_in_c, "legacy::S::m(int x)", "m");
+            let decl = ast.written_refs.declared(id).unwrap();
+            let rec = ast.language_linkage_record(decl);
+            assert_eq!(rec.linkage, LanguageLinkage::Cxx);
+            assert_eq!(rec.lexical_spec, Some(LinkageLang::C));
+            assert!(!rec.all_redecls_c_linkage);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert!(
+                    respell_namespace_declarator_admissible(&session, id, 0, tu, form).is_err(),
+                    "member inside extern \"C\" must refuse ({form:?})"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4731: `static` / internal-linkage unnamed-namespace variables and
+/// templates (`[dcl.link]/4, /6`) must never certify unchanged.
+#[test]
+fn c_language_linkage_refuses_internal_linkage_vars_and_templates() {
+    let scratch = Scratch::new();
+    let cases = [
+        (
+            "static-in-c",
+            "extern \"C\" { static int s_var = 1; extern int s_var; }\n\
+             int main() { return s_var - 1; }\n",
+            "extern int s_var;",
+            "s_var",
+        ),
+        (
+            "static-fn-in-c",
+            "extern \"C\" { static int s_fn(int); static int s_fn(int x) { return x; } }\n\
+             int main() { return s_fn(0); }\n",
+            "static int s_fn(int x) { return x; }",
+            "s_fn",
+        ),
+        (
+            "anon-plain-var",
+            "namespace { extern int a_var; int a_var = 1; }\n\
+             int main() { return a_var - 1; }\n",
+            "int a_var = 1;",
+            "a_var",
+        ),
+        (
+            "anon-const-in-c",
+            "namespace { extern \"C\" { const int c_const = 1; extern const int c_const; } }\n\
+             int main() { return c_const - 1; }\n",
+            "extern const int c_const;",
+            "c_const",
+        ),
+        (
+            "template-fn",
+            "namespace legacy { template<class T> T tpl(T x); }\n\
+             namespace legacy { template<class T> T tpl(T x) { return x; } }\n\
+             int main() { return legacy::tpl(0); }\n",
+            "T tpl(T x) { return x; }",
+            "tpl",
+        ),
+    ];
+    for (label, src, needle, ident) in cases {
+        let file = scratch.write(&format!("neg-{label}.cpp"), src);
+        for compat in [19, 22] {
+            parse_at_compat(&file, src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let tu = NsRef::Real(ast.tu);
+                let id = unqualified_redecl(fe, &file, src, needle, ident);
+                let decl = ast.written_refs.declared(id).unwrap();
+                let rec = ast.language_linkage_record(decl);
+                assert!(!rec.all_redecls_c_linkage, "{label}: {rec:?}");
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    assert!(
+                        respell_namespace_declarator_admissible(&session, id, 0, tu, form).is_err(),
+                        "{label} must refuse ({form:?})"
+                    );
+                }
+            });
+        }
+    }
+    let anon_const_cross = "namespace acme { extern \"C\" { extern const int c_const; } }\n\
+                            namespace { extern \"C\" { const int c_const = 1; } }\n\
+                            int main() { return acme::c_const - 1; }\n";
+    for compat in [19, 22] {
+        clang_compile_and_check(
+            &scratch,
+            "neg-anon-const-cross",
+            anon_const_cross,
+            compat,
+            Some("undefined"),
+        );
+    }
+}
+
+/// WP-4731: a redeclaration chain where even one declaration lacks its own
+/// `extern "C"` context must refuse certification.
+#[test]
+fn c_language_linkage_refuses_mixed_linkage_redecl_chain() {
+    let scratch = Scratch::new();
+    let mixed = "namespace legacy { extern \"C\" int c_mix(int x); }\n\
+                 namespace legacy { int c_mix(int x) { return x; } }\n\
+                 int main() { return legacy::c_mix(0); }\n";
+    let file = scratch.write("neg-mixed.cpp", mixed);
+    for compat in [19, 22] {
+        parse_at_compat(&file, mixed, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let id =
+                unqualified_redecl(fe, &file, mixed, "int c_mix(int x) { return x; }", "c_mix");
+            let decl = ast.written_refs.declared(id).unwrap();
+            let first = ast.first(decl);
+            let acme = ast.symbols().intern("acme");
+            let new_ns = [NewNs { parent: tu, name: acme, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), first)],
+                remove: &[(legacy_ns, first)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert!(!session.language_linkage_record(first).all_redecls_c_linkage);
+            assert!(!session.language_linkage_record(decl).all_redecls_c_linkage);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert!(
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form)
+                        .is_err(),
+                    "mixed-linkage redecl chain must refuse ({form:?})"
+                );
+            }
+            let first_opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let base =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert!(
+                respell_namespace_declarator_in_place(&base, id, &[first_opening], acme, Unrooted)
+                    .is_err(),
+                "in-place mixed-linkage redecl chain must refuse"
+            );
+        });
+        let broken = mixed
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::c_mix", "acme::c_mix");
+        clang_compile_and_check(&scratch, "neg-mixed-broken", &broken, compat, Some("undefined"));
+    }
+}
+
+/// WP-4731: counterfactual conflict check — moving a C-linkage declaration
+/// into a target namespace holding a same-name C++-linkage function, overload,
+/// or variable MUST refuse with `QualifierUnstable`.
+#[test]
+fn c_language_linkage_refuses_target_namespace_cxx_conflicts() {
+    let scratch = Scratch::new();
+    let target_conflicts = [
+        (
+            "cxx-void-same-param",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             namespace acme { void c_fn(int); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             int main() { return legacy::c_fn(0); }\n",
+            "int c_fn(int x) { return x; }",
+            "c_fn",
+            Some("cannot be overloaded"),
+        ),
+        (
+            "cxx-same-sig",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             namespace acme { extern \"C++\" int c_fn(int); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             int main() { return legacy::c_fn(0); }\n",
+            "int c_fn(int x) { return x; }",
+            "c_fn",
+            Some("different language linkage"),
+        ),
+        (
+            "cxx-overload-after",
+            "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             namespace acme { int c_fn(double); }\n\
+             int main() { return legacy::c_fn(0); }\n",
+            "int c_fn(int x) { return x; }",
+            "c_fn",
+            None,
+        ),
+        (
+            "cxx-var-conflict",
+            "namespace acme { int c_var = 2; }\n\
+             namespace legacy { extern \"C\" { extern int c_var; } }\n\
+             extern \"C\" { int c_var = 1; }\n\
+             int main() { return legacy::c_var - 1; }\n",
+            "int c_var = 1;",
+            "c_var",
+            Some("different language linkage"),
+        ),
+    ];
+
+    for (label, source, needle, ident, expected_clang_err) in target_conflicts {
+        let file = scratch.write(&format!("conflict-{label}.cpp"), source);
+        for compat in [19, 22] {
+            parse_at_compat(&file, source, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+                let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+                let legacy_decl = legacy_decl_named(fe, ident);
+                let cf = NsCounterfactual {
+                    add: &[(acme_ns, legacy_decl)],
+                    remove: &[(legacy_ns, legacy_decl)],
+                    ..NsCounterfactual::NONE
+                };
+                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                let id = unqualified_redecl(fe, &file, source, needle, ident);
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    assert_eq!(
+                        respell_namespace_declarator_admissible(&session, id, 0, acme_ns, form),
+                        Err(RequalReason::QualifierUnstable),
+                        "{label} c{compat} {form:?}"
+                    );
+                }
+                assert_eq!(
+                    respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} keep-as-written"
+                );
+            });
+            if let Some(err) = expected_clang_err {
+                let edited = source
+                    .replacen("namespace legacy", "namespace acme", 1)
+                    .replace("legacy::", "acme::");
+                clang_compile_and_check(
+                    &scratch,
+                    &format!("conflict-{label}"),
+                    &edited,
+                    compat,
+                    Some(err),
+                );
+            }
+        }
+    }
+}
+
+/// WP-4731: a global-scope C++-linkage function makes an unnamed-namespace
+/// `extern "C"` function ambiguous and must refuse with `QualifierUnstable`.
+#[test]
+fn c_language_linkage_refuses_global_cxx_ambiguity_with_anon_c_fn() {
+    let scratch = Scratch::new();
+    let anon_global_conflict = "int c_fn(int);\n\
+                                namespace legacy { extern \"C\" int c_fn(int x); }\n\
+                                namespace { extern \"C\" int c_fn(int x) { return x; } }\n\
+                                int main() { return legacy::c_fn(0); }\n";
+    let file = scratch.write("conflict-anon-global.cpp", anon_global_conflict);
+    for compat in [19, 22] {
+        parse_at_compat(&file, anon_global_conflict, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let legacy_decl = legacy_decl_named(fe, "c_fn");
+            let acme = ast.symbols().intern("acme");
+            let new_ns = [NewNs { parent: tu, name: acme, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let id = unqualified_redecl(
+                fe,
+                &file,
+                anon_global_conflict,
+                "int c_fn(int x) { return x; }",
+                "c_fn",
+            );
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, id, 0, NsRef::New(0), form),
+                    Err(RequalReason::QualifierUnstable),
+                    "anon-global c{compat} {form:?}"
+                );
+            }
+        });
+        let ambig = anon_global_conflict
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::c_fn(0)", "c_fn(0)");
+        clang_compile_and_check(
+            &scratch,
+            "conflict-anon-global",
+            &ambig,
+            compat,
+            Some("ambiguous"),
         );
     }
 }

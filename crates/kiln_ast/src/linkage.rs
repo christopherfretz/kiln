@@ -25,7 +25,8 @@ use kiln_source::fx::FxHashMap;
 use crate::Ast;
 use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::{
-    ConstexprKind, DeclKind, FnStorage, LinkageLang, NamespaceData, TemplLinkKind, VarStorage,
+    ConstexprKind, DeclFlags, DeclKind, FnStorage, FriendKind, LinkageLang, NamespaceData,
+    ScopeData, TemplLinkKind, VarStorage,
 };
 use crate::ids::{
     ArgListId, ConstValueId, DeclId, LambdaId, QualType, RawId, ReflectionId, TemplateNameId,
@@ -94,6 +95,31 @@ pub enum LanguageLinkage {
     /// external linkage ([dcl.link]/1 gives a language linkage only to
     /// functions and variables whose names have external linkage).
     None,
+}
+
+/// Verbatim language-linkage record for a declaration ([dcl.link]/1-7).
+///
+/// Computed directly from the finished [`Ast`] without re-parsing source text.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LanguageLinkageRecord {
+    /// Effective language linkage of the entity ([dcl.link]/1, /4-6).
+    pub linkage: LanguageLinkage,
+    /// Language of the innermost lexically enclosing `extern "..."`
+    /// linkage-specification on this declaration, if any ([dcl.link]/4).
+    pub lexical_spec: Option<LinkageLang>,
+    /// Declaration ID of that innermost lexically enclosing `LinkageSpec`
+    /// (`DeclKind::LinkageSpec`), if any.
+    pub linkage_spec: Option<DeclId>,
+    /// True when `linkage_spec` is a single-declaration braceless
+    /// specification (`extern "C" int f();`, [dcl.link]/7) rather than a
+    /// braced block (`extern "C" { ... }`).
+    pub braceless: bool,
+    /// True when this declaration and every redeclaration in its
+    /// redeclaration chain individually carry C language linkage
+    /// ([dcl.link]/4-7): each is a non-template, non-member, namespace-scope
+    /// function or variable with external linkage lexically inside an
+    /// `extern "C"` specification.
+    pub all_redecls_c_linkage: bool,
 }
 
 /// How many context links a walk follows at most.
@@ -260,26 +286,104 @@ impl Ast {
             }
     }
 
-    /// True if `d` is lexically inside an `extern "C"` linkage
-    /// specification, the innermost one deciding, through any enclosing
-    /// namespaces, functions and classes (clang `isInExternCContext`).
-    pub fn in_extern_c_context(&self, d: DeclId) -> bool {
+    /// The innermost `extern "..."` linkage specification lexically enclosing
+    /// `d` ([dcl.link]/4), returning `(linkage_spec_decl, lang, braceless)`
+    /// where `braceless` is true for a single-declaration specification
+    /// (`extern "C" int f();`, [dcl.link]/7) and false for a braced block
+    /// (`extern "C" { ... }`).
+    pub fn enclosing_linkage_spec(&self, d: DeclId) -> Option<(DeclId, LinkageLang, bool)> {
         let mut c = self.decls.lexical_ctx(d);
         for _ in 0..10_000 {
-            let Some(ctx) = c else { return false };
+            let ctx = c?;
             match self.decls.get(ctx).kind() {
                 DeclKind::LinkageSpec => {
-                    return self
-                        .decls
-                        .scope(ctx)
-                        .is_some_and(|s| s.linkage_lang() == Some(LinkageLang::C));
+                    let scope = self.decls.scope(ctx)?;
+                    let lang = scope.linkage_lang()?;
+                    let braceless = scope.aux & ScopeData::LINKAGE_BRACELESS != 0;
+                    return Some((ctx, lang, braceless));
                 }
-                DeclKind::TranslationUnit => return false,
+                DeclKind::TranslationUnit => return None,
                 _ => {}
             }
             c = self.decls.lexical_ctx(ctx);
         }
+        None
+    }
+
+    /// True if `d` is lexically inside an `extern "C"` linkage
+    /// specification, the innermost one deciding, through any enclosing
+    /// namespaces, functions and classes (clang `isInExternCContext`).
+    pub fn in_extern_c_context(&self, d: DeclId) -> bool {
+        self.enclosing_linkage_spec(d).is_some_and(|(_, lang, _)| lang == LinkageLang::C)
+    }
+
+    /// True if `d`'s lexical context (through `LinkageSpec` and `Export`
+    /// blocks) is a namespace or the translation unit.
+    fn is_lexical_namespace_scope(&self, d: DeclId) -> bool {
+        let mut c = self.decls.lexical_ctx(d);
+        for _ in 0..MAX_CTX {
+            let Some(ctx) = c else { return false };
+            match self.decls.get(ctx).kind() {
+                DeclKind::TranslationUnit | DeclKind::Namespace => return true,
+                DeclKind::LinkageSpec | DeclKind::Export => c = self.decls.lexical_ctx(ctx),
+                _ => return false,
+            }
+        }
         false
+    }
+
+    /// True when declaration `d` itself (independent of any earlier
+    /// redeclaration in its namespace) establishes C language linkage
+    /// ([dcl.link]/4-7): a non-template, non-member, non-friend
+    /// namespace-scope function or variable with external linkage whose
+    /// innermost lexically enclosing linkage specification is `extern "C"`
+    /// and whose own declaration carries no internal-linkage storage or
+    /// attribute.
+    pub fn decl_has_own_c_language_linkage(&self, d: DeclId) -> bool {
+        if self.lang_c {
+            return false;
+        }
+        let n = self.decls.get(d);
+        if n.has(DeclFlags::INVALID)
+            || !matches!(n.kind(), DeclKind::Function | DeclKind::Var)
+            || n.misc().friend() != FriendKind::None
+            || self.described_template(d).is_some()
+            || self.spec_info(d).is_some()
+            || !self.is_file_context(d)
+            || !self.is_lexical_namespace_scope(d)
+            || !self.in_extern_c_context(d)
+            || self.own_internal_by_storage(d)
+        {
+            return false;
+        }
+        self.formal_linkage(d) == Linkage::External
+            && self.language_linkage(d) == LanguageLinkage::C
+            && self.is_extern_c(d)
+    }
+
+    /// True when `d` and every redeclaration in its redeclaration chain
+    /// individually carry C language linkage ([dcl.link]/4-7).
+    pub fn all_redecls_c_language_linkage(&self, d: DeclId) -> bool {
+        self.decl_has_own_c_language_linkage(d)
+            && self.redecls_of(d).all(|r| self.decl_has_own_c_language_linkage(r))
+    }
+
+    /// Verbatim language-linkage record for declaration `d` ([dcl.link]/1-7).
+    pub fn language_linkage_record(&self, d: DeclId) -> LanguageLinkageRecord {
+        let linkage = self.language_linkage(d);
+        let (linkage_spec, lexical_spec, braceless) = match self.enclosing_linkage_spec(d) {
+            Some((ls, lang, braceless)) => (Some(ls), Some(lang), braceless),
+            None => (None, None, false),
+        };
+        let all_redecls_c_linkage =
+            linkage == LanguageLinkage::C && self.all_redecls_c_language_linkage(d);
+        LanguageLinkageRecord {
+            linkage,
+            lexical_spec,
+            linkage_spec,
+            braceless,
+            all_redecls_c_linkage,
+        }
     }
 
     /// True if the namespace-scope function or variable `d` has internal
@@ -289,22 +393,27 @@ impl Ast {
     /// not attached to a named module, not directly in a braceless
     /// linkage specification, not a variable template specialization).
     pub fn internal_by_storage(&self, d: DeclId) -> bool {
-        let first = self.first(d);
-        let n = self.decls.get(first);
-        if !self.is_file_context(first) {
+        self.own_internal_by_storage(self.first(d))
+    }
+
+    /// Like [`Self::internal_by_storage`], inspecting declaration `decl`
+    /// itself rather than canonicalizing to `self.first(decl)`.
+    fn own_internal_by_storage(&self, decl: DeclId) -> bool {
+        let n = self.decls.get(decl);
+        if !self.is_file_context(decl) {
             return false;
         }
         // clang `internal_linkage` (a class's too: clang
         // `isInternalLinkageDecl` mangles it with `L`).
-        if self.has_internal_linkage_attr(first) {
+        if self.has_internal_linkage_attr(decl) {
             return true;
         }
         match n.kind() {
             DeclKind::Function => {
-                self.decls.function(first).is_some_and(|f| f.spec.storage() == FnStorage::Static)
+                self.decls.function(decl).is_some_and(|f| f.spec.storage() == FnStorage::Static)
             }
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
-                let Some(v) = self.decls.var(first) else { return false };
+                let Some(v) = self.decls.var(decl) else { return false };
                 if v.spec.storage() == VarStorage::Static {
                     return true;
                 }
@@ -318,9 +427,9 @@ impl Ast {
                 !self.lang_c
                     && self.const_non_volatile(q)
                     && !v.spec.is_inline()
-                    && (!self.modules.active || self.module_attachment(first).is_none())
+                    && (!self.modules.active || self.module_attachment(decl).is_none())
                     && v.spec.storage() != VarStorage::Extern
-                    && !self.decls.is_single_line_linkage(first)
+                    && !self.decls.is_single_line_linkage(decl)
                     && !matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)))
             }
             _ => false,
