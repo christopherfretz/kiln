@@ -11181,6 +11181,15 @@ parameter that wrote the default. Later redeclarations that inherit it
 reuse that key and its account. A default first supplied on a later
 declaration uses that declaration's parameter (WP-4651). The root
 contains the converted argument.
+When instantiating an enclosing class template specialization already
+resolved a dependent lookup in a member template's default template
+argument (across one or more enclosing class levels), the `DefaultArg`
+key records that binding from the exact enclosing specialization,
+preserving the written qualifier link, substituted naming class, and
+routes (including member routes, ADL/operator routes, and
+built-in/enumerator bindings). An uncovered dependent type-member lookup
+with no outer binding, or an outer binding whose required route cannot
+be recorded, adds a key-scoped miss (WP-4659).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key

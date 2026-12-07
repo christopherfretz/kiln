@@ -6596,3 +6596,200 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
         }
     }
 }
+
+fn assert_wp4659_member_default_complete(label: &str, dump: &str) {
+    assert!(
+        dump.lines()
+            .any(|l| l.starts_with("keys  key=default:O<A>::I@")
+                && l.ends_with(" rows=1 unaccounted=0")),
+        "{label}: expected complete default key:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l.contains("template  'Y'")
+            && l.contains("key=default:O<A>::I@")
+            && l.contains("routes=member(A@")
+            && l.contains("->A::Y@")),
+        "{label}: expected replayed member route for 'Y':\n{dump}"
+    );
+}
+
+/// WP-4659: member-template default arguments reading an enclosing template
+/// parameter carry their replayed enclosing-class route through PCH and C++20
+/// module BMI image when the enclosing specialization is instantiated in the
+/// prefix/module and the member template is instantiated in the consumer.
+#[test]
+fn wp4659_member_template_default_carries_through_pch_and_bmi() {
+    let dir = scratch("wp4659-member-default-carry");
+    let header = "\
+struct A { template<class U> struct Y { using type = U; }; };
+template<class T> struct O {
+    template<class U, class V = typename T::template Y<U>> struct I {};
+};
+inline constexpr unsigned long sz = sizeof(O<A>);
+";
+    let consumer = "using Use = O<A>::I<int>;\n";
+
+    // 1. Recorded PCH: O<A> completed in header, O<A>::I<int> in consumer.
+    std::fs::write(dir.join("hdr.h"), header).unwrap();
+    std::fs::write(dir.join("tu.cpp"), consumer).unwrap();
+    let pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "hdr.h",
+            "-o",
+            "hdr.pch",
+        ],
+    );
+    assert_eq!(pch.code, 0, "pch: {}", pch.stderr);
+    let from_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "-include-pch",
+            "hdr.pch",
+            "tu.cpp",
+        ],
+    );
+    assert_eq!(from_pch.code, 0, "from_pch: {}", from_pch.stderr);
+    assert!(from_pch.stderr.contains("snapshot-timing: restore"), "{}", from_pch.stderr);
+    assert_wp4659_member_default_complete("pch", &from_pch.stdout);
+
+    // 2. Recorded C++20 module BMI image: O<A> completed in module, O<A>::I<int> in consumer.
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("use_m.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m.cppm",
+            "-o",
+            "m.pcm",
+        ],
+    );
+    assert_eq!(bmi.code, 0, "bmi: {}", bmi.stderr);
+    let from_bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fmodule-file=m=m.pcm",
+            "use_m.cpp",
+        ],
+    );
+    assert_eq!(from_bmi.code, 0, "from_bmi: {}", from_bmi.stderr);
+    assert!(
+        from_bmi.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        from_bmi.stderr
+    );
+    assert_wp4659_member_default_complete("bmi", &from_bmi.stdout);
+}
+
+/// WP-4659: when the enclosing specialization came from an unrecorded PCH or
+/// an unrecorded BMI, the consumer's member-template default key fails closed
+/// instead of reporting unaccounted=0 without the enclosing route.
+#[test]
+fn wp4659_member_template_default_unrecorded_prefix_fails_closed() {
+    let dir = scratch("wp4659-member-default-unrecorded");
+    let header = "\
+struct A { template<class U> struct Y { using type = U; }; };
+template<class T> struct O {
+    template<class U, class V = typename T::template Y<U>> struct I {};
+};
+inline constexpr unsigned long sz = sizeof(O<A>);
+";
+    let consumer = "using Use = O<A>::I<int>;\n";
+
+    // 1. Unrecorded PCH (compiled without -fkiln-written-refs): fail closed.
+    std::fs::write(dir.join("hdr.h"), header).unwrap();
+    std::fs::write(dir.join("tu.cpp"), consumer).unwrap();
+    let unrec_pch = kiln(&dir, &["-std=c++20", "-x", "c++-header", "hdr.h", "-o", "unrec.pch"]);
+    assert_eq!(unrec_pch.code, 0, "unrec_pch: {}", unrec_pch.stderr);
+    let from_unrec = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "-include-pch",
+            "unrec.pch",
+            "tu.cpp",
+        ],
+    );
+    assert_eq!(from_unrec.code, 0, "from_unrec: {}", from_unrec.stderr);
+    assert!(from_unrec.stderr.contains("snapshot-timing: restore"), "{}", from_unrec.stderr);
+    assert!(
+        from_unrec.stdout.starts_with("unrecorded  precompiled prefix")
+            && from_unrec.stdout.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
+                && l.ends_with(" rows=0 unaccounted=?")),
+        "unrecorded pch must fail closed with unaccounted=?:\n{}",
+        from_unrec.stdout
+    );
+
+    // 2. Unrecorded BMI (compiled without -fkiln-written-refs): fail closed.
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("use_m.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let unrec_bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m.cppm",
+            "-o",
+            "m.pcm",
+        ],
+    );
+    assert_eq!(unrec_bmi.code, 0, "unrec_bmi: {}", unrec_bmi.stderr);
+    let from_unrec_bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fmodule-file=m=m.pcm",
+            "use_m.cpp",
+        ],
+    );
+    assert_eq!(from_unrec_bmi.code, 0, "from_unrec_bmi: {}", from_unrec_bmi.stderr);
+    assert!(
+        from_unrec_bmi.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        from_unrec_bmi.stderr
+    );
+    assert!(
+        from_unrec_bmi.stdout.starts_with("unrecorded  module m (")
+            && from_unrec_bmi.stdout.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
+                && l.ends_with(" rows=0 unaccounted=?")),
+        "unrecorded bmi must fail closed with unaccounted=?:\n{}",
+        from_unrec_bmi.stdout
+    );
+}

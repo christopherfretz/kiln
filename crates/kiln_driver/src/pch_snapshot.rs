@@ -530,7 +530,7 @@ const SATISFACTION_KEY_POLICY: &str = "12";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
-const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "3";
 
 /// The producer keys settled dependent aliases and marks their unkeyed bindings.
 const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";

@@ -3266,13 +3266,51 @@ impl Sema<'_, '_> {
     }
 
     /// Copies the dependent lookups already performed when the
-    /// enclosing class instantiated a member alias template's type-id.
-    /// An ordinary row for the exact enclosing specialization supplies
-    /// the target and naming class even when the alias no longer sees
-    /// the original dependent type.
+    /// enclosing class instantiated a member alias template's type-id
+    /// (WP-4657).
     pub(crate) fn replay_member_alias_type_rows(
         &mut self,
         id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::Alias,
+            RegionPart::AliasType,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Copies the dependent lookups already performed when the
+    /// enclosing class instantiated a member template's default template
+    /// argument (WP-4659).
+    pub(crate) fn replay_member_default_arg_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::DefaultArg,
+            RegionPart::DefaultArg,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Shared implementation for [`Self::replay_member_alias_type_rows`] and
+    /// [`Self::replay_member_default_arg_rows`]: copies uncovered region rows
+    /// from the exact enclosing class specialization(s) and computes member
+    /// routes for class-member bindings, charging key-scoped misses whenever a
+    /// required route is missing (fail-closed).
+    fn replay_member_enclosing_rows(
+        &mut self,
+        id: KeyScopeId,
+        kind: SubstKind,
+        part: RegionPart,
         context_pairs: &[(DeclId, DeclId)],
         failed: bool,
     ) {
@@ -3280,8 +3318,7 @@ impl Sema<'_, '_> {
             return;
         }
         let scope = &self.key_scopes.scopes[id.0 as usize];
-        let Some(region) = self.written_key_pattern_region(scope.region_decl, SubstKind::Alias)
-        else {
+        let Some(region) = self.written_key_pattern_region(scope.region_decl, kind) else {
             return;
         };
         let refs = &self.ast.written_refs;
@@ -3296,10 +3333,8 @@ impl Sema<'_, '_> {
             }))
             .collect();
         let mut entries: Vec<_> = refs
-            .subst_region_for(region, SubstKind::Alias)
-            .filter_map(|(entry, part, _)| {
-                (part == RegionPart::AliasType && !covered.contains(&entry)).then_some(entry)
-            })
+            .subst_region_for(region, kind)
+            .filter_map(|(entry, p, _)| (p == part && !covered.contains(&entry)).then_some(entry))
             .collect();
         if entries.is_empty() {
             return;
@@ -3307,9 +3342,9 @@ impl Sema<'_, '_> {
         entries.sort_unstable();
         entries.dedup();
         // An uncovered dependent type-member lookup needs a binding or a
-        // miss on a completed alias. On a failed alias, later unreached
-        // entries are accounted as after-failure, so only entries replayed
-        // from the enclosing class require complete routes.
+        // miss on a completed key. On a failed key, later unreached entries
+        // are accounted as after-failure, so only entries replayed from the
+        // enclosing class require complete routes.
         let mut needs_route: FxHashSet<_> = if failed {
             FxHashSet::default()
         } else {
@@ -3338,7 +3373,13 @@ impl Sema<'_, '_> {
         outer.sort_unstable_by_key(|&(id, _)| id);
         let mut routed = FxHashSet::default();
         for (_, mut row) in outer {
-            needs_route.insert(row.entry);
+            let is_enum_const =
+                row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
+                    && row.naming_class.is_none();
+            let requires_route = !is_enum_const && row.flags & SPEC_BUILTIN == 0;
+            if requires_route {
+                needs_route.insert(row.entry);
+            }
             if row.routes.is_none()
                 && let Some(class) = row.naming_class
             {
@@ -3347,8 +3388,7 @@ impl Sema<'_, '_> {
             }
             let scope = self.key_scope_ref(id, row.entry, None);
             if self.key_scope_push(scope, row).is_some()
-                && (row.flags & SPEC_BUILTIN != 0
-                    || self.ast.written_refs.subst_routes_complete(&row))
+                && (!requires_route || self.ast.written_refs.subst_routes_complete(&row))
             {
                 routed.insert(row.entry);
             }

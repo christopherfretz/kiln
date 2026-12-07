@@ -16121,3 +16121,286 @@ DefConvNttp<n1::A> dc;
         });
     }
 }
+
+fn parse_wp4659(
+    name: &str,
+    src: &str,
+    clang_compat: u32,
+    written_ref_keys: bool,
+    verify_written_refs: bool,
+) -> (kiln_parse::ParsedTu, SourceManager, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        clang_compat,
+        written_refs: true,
+        written_ref_keys,
+        verify_written_refs,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.take();
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        diags.is_empty(),
+        "{name} compat {clang_compat} keys={written_ref_keys} verify={verify_written_refs} diags: {diags:?}\n{dump}"
+    );
+    (tu, sm, dump)
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.param]/12`, `[temp.res.general]/6`):
+/// member class, alias, variable, and function templates whose default
+/// template argument reads an enclosing template parameter replay the
+/// enclosing specialization's concrete binding and route onto the
+/// `DefaultArg` key (`unaccounted=0`), with keys-off/on and verifier-off/on
+/// parity across clang 19 and 22.
+#[test]
+fn wp4659_member_template_defaults_record_enclosing_routes() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const MEMBER_CLASS: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+};
+O<A>::I<int> x;
+";
+    const MEMBER_ALIAS: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> using I = V;
+};
+O<A>::I<int> x;
+";
+    const MEMBER_VAR: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> static constexpr int v = 1;
+};
+int x = O<A>::v<int>;
+";
+    const MEMBER_FN: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> static V f(U);
+};
+template<class T> concept HasF = requires { O<T>::template f<int>(0); };
+static_assert(HasF<A>);
+template<class T> auto g(int) -> decltype(O<T>::template f<int>(0));
+template<class T> int g(...);
+A::Y<int> r = g<A>(0);
+";
+
+    for compat in [19, 22] {
+        for (label, src) in [
+            ("member_class.cpp", MEMBER_CLASS),
+            ("member_alias.cpp", MEMBER_ALIAS),
+            ("member_var.cpp", MEMBER_VAR),
+        ] {
+            let (tu_off, _, _) = parse_wp4659(label, src, compat, false, false);
+            assert_eq!(tu_off.ast.written_refs.subst_keys().count(), 0, "{label} keys-off");
+            let (_, _, dump_off) = parse_wp4659(label, src, compat, true, false);
+            let (tu, sm, dump_on) = parse_wp4659(label, src, compat, true, true);
+            assert_eq!(dump_off, dump_on, "{label} compat {compat}");
+            let refs = &tu.ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+            assert_eq!(keys.len(), 1, "{label} compat {compat}:\n{dump_on}");
+            let (kid, key) = keys[0];
+            assert_eq!(key.unaccounted(), Some(0), "{label} compat {compat}:\n{dump_on}");
+            assert!(
+                refs.subst_rows(kid).iter().any(|r| {
+                    sm.span_text(refs.get(r.entry).range) == Some("Y")
+                        && r.entity.is_some()
+                        && refs.subst_routes_complete(r)
+                }),
+                "{label} must replay 'Y' with complete member route:\n{dump_on}"
+            );
+        }
+
+        let (_, _, dump_off) = parse_wp4659("member_fn.cpp", MEMBER_FN, compat, true, false);
+        let (tu, _, dump_on) = parse_wp4659("member_fn.cpp", MEMBER_FN, compat, true, true);
+        assert_eq!(dump_off, dump_on, "member_fn compat {compat}");
+        for (_, k) in tu.ast.written_refs.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "member_fn compat {compat}:\n{dump_on}");
+        }
+    }
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.param]/12`, `[basic.lookup.argdep]`):
+/// enclosing-class replay covers dependent type members, static data members,
+/// built-in operators, enum constants, ADL calls, inherited base members, and
+/// `using`-declaration shadows with complete routes.
+#[test]
+fn wp4659_member_defaults_type_val_enum_adl_base_and_shadow() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const TYPE_VAL_ENUM: &str = "\
+template<class, class> struct P {};
+struct A { using X = int; static constexpr int val = 7; };
+enum class E { V = 2 };
+template<class T> struct O {
+  template<class U, class V = P<typename T::X, U>> struct It {};
+  template<class U, int N = T::val + (int)sizeof(U)> struct Iv {};
+};
+template<class T> struct Oe {
+  template<class U, int N = (int)T::V + (int)sizeof(U)> struct Ie {};
+};
+O<A>::It<long> x1;
+O<A>::Iv<int> x2;
+Oe<E>::Ie<int> x3;
+";
+    const ADL_BASE_SHADOW: &str = "\
+namespace ns { struct A {}; constexpr int helper(A) { return 3; } }
+struct Base { template<class X> struct Y {}; };
+struct Der : Base {};
+struct Shad : Base { using Base::Y; };
+template<class T> struct Oa {
+  template<class U, int N = helper(T{}) + (int)sizeof(U)> struct I {};
+};
+template<class T> struct Ob {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+};
+Oa<ns::A>::I<int> x1;
+Ob<Der>::I<int> x2;
+Ob<Shad>::I<int> x3;
+";
+
+    for compat in [19, 22] {
+        for (label, src, expect_keys, required_routed) in [
+            ("type_val_enum.cpp", TYPE_VAL_ENUM, 3usize, &["X", "val"][..]),
+            ("adl_base_shadow.cpp", ADL_BASE_SHADOW, 3usize, &["helper", "Y"][..]),
+        ] {
+            let (_, _, dump_off) = parse_wp4659(label, src, compat, true, false);
+            let (tu, sm, dump_on) = parse_wp4659(label, src, compat, true, true);
+            assert_eq!(dump_off, dump_on, "{label} compat {compat}");
+            let refs = &tu.ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+            assert_eq!(keys.len(), expect_keys, "{label} compat {compat}:\n{dump_on}");
+            for (_, key) in &keys {
+                assert_eq!(key.unaccounted(), Some(0), "{label} compat {compat}:\n{dump_on}");
+            }
+            for &tok in required_routed {
+                assert!(
+                    keys.iter().any(|&(kid, _)| {
+                        refs.subst_rows(kid).iter().any(|r| {
+                            sm.span_text(refs.get(r.entry).range) == Some(tok)
+                                && r.entity.is_some()
+                                && refs.subst_routes_complete(r)
+                        })
+                    }),
+                    "{label} missing routed '{tok}':\n{dump_on}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.spec.partial.member]`, `[temp.deduct.general]/8`):
+/// multi-level enclosing templates, non-template nested classes, out-of-line
+/// member template definitions, enclosing & member partial specializations,
+/// SFINAE failures (before & after the enclosing lookup), dependent-prior
+/// member aliases, and cache order all commit complete `unaccounted=0` keys
+/// with complete routes for enclosing-class lookups.
+#[test]
+fn wp4659_nested_out_of_line_partial_sfinae_and_cache_order() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const NESTED_OUTLINE_PARTIAL: &str = "\
+template<class, class> struct P {};
+struct A { using X = int; template<class Z> struct Y {}; };
+struct B { template<class Z> struct Y {}; };
+template<class T> struct O1 {
+  template<class S> struct O2 {
+    template<class U, class V = P<typename T::X, typename S::template Y<U>>> struct I {};
+  };
+  struct Mid {
+    template<class U, class V = typename T::template Y<U>> struct I {};
+  };
+};
+template<class T> struct Ool {
+  template<class U, class V = typename T::template Y<U>> struct I;
+};
+template<class T> template<class U, class V> struct Ool<T>::I {};
+template<class T> struct Op;
+template<class T> struct Op<T*> {
+  template<class U, class V = typename T::template Y<U>> struct I { static constexpr int k = 1; };
+  template<class U> struct I<U*, typename T::template Y<U*>> { static constexpr int k = 2; };
+};
+O1<A>::O2<B>::I<long> x1;
+O1<A>::Mid::I<int> x2;
+Ool<A>::I<int> x3;
+static_assert(Op<A*>::I<int*>::k == 2);
+static_assert(Op<A*>::I<int>::k == 1);
+";
+    const SFINAE_AND_CACHE: &str = "\
+template<class, class> struct P {};
+struct A { template<class X> struct Y {}; };
+struct B { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+  template<class W> using Use = I<W>;
+  template<class U, class V = P<typename T::template Y<U>, typename U::missing>> struct Bad1 {};
+  template<class U, class V = P<typename U::missing, typename T::template Y<U>>> struct Bad2 {};
+};
+template<class T> concept C = requires { typename O<T>::template I<int>; };
+static_assert(C<A>);
+O<A>::I<int> a;
+O<B>::I<int> b;
+static_assert(C<B>);
+O<A>::Use<int> u;
+template<class T> auto t1(int) -> typename O<T>::template Bad1<int>;
+template<class T> int t1(...);
+template<class T> auto t2(int) -> typename O<T>::template Bad2<int>;
+template<class T> int t2(...);
+int r = t1<A>(0) + t2<A>(0);
+";
+
+    for compat in [19, 22] {
+        let (_, _, off1) =
+            parse_wp4659("nested_outline_partial.cpp", NESTED_OUTLINE_PARTIAL, compat, true, false);
+        let (tu1, _, on1) =
+            parse_wp4659("nested_outline_partial.cpp", NESTED_OUTLINE_PARTIAL, compat, true, true);
+        assert_eq!(off1, on1, "nested_outline_partial compat {compat}");
+        let refs1 = &tu1.ast.written_refs;
+        let defs1: Vec<_> =
+            refs1.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+        assert_eq!(defs1.len(), 5, "nested_outline_partial compat {compat}:\n{on1}");
+        for (_, k) in refs1.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "nested_outline_partial compat {compat}:\n{on1}");
+        }
+
+        let (_, _, off2) =
+            parse_wp4659("sfinae_and_cache.cpp", SFINAE_AND_CACHE, compat, true, false);
+        let (tu2, sm2, on2) =
+            parse_wp4659("sfinae_and_cache.cpp", SFINAE_AND_CACHE, compat, true, true);
+        assert_eq!(off2, on2, "sfinae_and_cache compat {compat}");
+        let refs2 = &tu2.ast.written_refs;
+        let failed_defs: Vec<_> = refs2
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::DefaultArg && k.outcome == SubstOutcome::Failed)
+            .collect();
+        assert_eq!(failed_defs.len(), 2, "sfinae_and_cache compat {compat}:\n{on2}");
+        for (kid, key) in failed_defs {
+            assert_eq!(key.unaccounted(), Some(0), "failed default compat {compat}:\n{on2}");
+            assert!(
+                refs2.subst_rows(kid).iter().any(|r| {
+                    sm2.span_text(refs2.get(r.entry).range) == Some("Y")
+                        && r.entity.is_some()
+                        && refs2.subst_routes_complete(r)
+                }),
+                "failed default must keep routed 'Y' (compat {compat}):\n{on2}"
+            );
+        }
+        for (_, k) in refs2.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "sfinae_and_cache compat {compat}:\n{on2}");
+        }
+    }
+}

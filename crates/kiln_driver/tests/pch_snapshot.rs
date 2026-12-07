@@ -606,6 +606,7 @@ static_assert(alignof(typename [: saved :]) == 16);
         let old = [
             with_identity_component(&pch, "default argument key origins", None),
             with_identity_component(&pch, "default argument key origins", Some("1")),
+            with_identity_component(&pch, "default argument key origins", Some("2")),
         ];
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
