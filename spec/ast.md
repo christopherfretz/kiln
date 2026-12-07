@@ -5930,6 +5930,10 @@ field `Ast::written_refs`. Built in stages:
   `get(id)`, `len()`, `enclosed_by(d)` (the entries whose `enclosing` is
   `d`), `dump(ast, sm, main)` (§18.6). Entries are never removed after
   the parse except by `truncate` (§18.5).
+- **Consumer contract.** For what a fail-closed tooling client can rely
+  on over an error-free translation unit — and the explicitly enumerated
+  current gaps where recording or the `spec_misses()` backstop is not
+  yet complete — see §18.8.1 ("Consumer contract").
 
 ### 18.2 The entry (28 bytes, a `size_of` unit test)
 
@@ -7358,6 +7362,26 @@ GCC's `__attribute((...))` spelling (`__abi_tag__`, `__unused__`: 8)
 and the access mode of GCC's `access` attribute (`__read_only__`,
 `__none__`: 5).
 
+Run again over the expanded corpus (WP-4741): `tests/conformance/written_refs/`
+(294 error-free files, 117 skipped with errors, 40465 identifiers) and
+`PINNED` (864 error-free files, 83423 identifiers) have 0 leftovers, and
+host libstdc++ `<bits/stdc++.h>` (387763 identifiers) has 0 leftovers
+(and 0 route/bringer violations across 3824 ADL sets, 47018 complete
+route sets, 27964 route-presence rows, and 137547 `FoundDecl`/`Route`
+pairs). Over all of `tests/conformance` (9748 `.cpp` files total: 4190
+error-free files accounted, 5550 skipped with errors under default
+options, 8 non-UTF-8 `lex.phases/*invalid-utf8*` files unreadable as
+UTF-8; 426040 unique main-file identifiers; name-expression join 68959
+expressions, 0 mismatches), 327 identifiers are left over, with 0 panics
+and 0 genuine C++ entity references — all 327 are attribute
+keyword/tag-domain non-names not yet listed in the accounting test's
+non-name allowlist: 318 across 33 files in `dcl.attr.availability/`
+(`availability` platform names after `(`: 146, and clause keywords after
+`,`: 172) and 9 in `dcl.attr.subjects/function-typed-subjects-clang19.cpp`
+(tag-domain identifier `mpi` in `argument_with_type_tag` /
+`pointer_with_type_tag`: 7, and pool identifier `m` in `ownership_holds`
+/ `ownership_takes`: 2).
+
 **Thread-safety attribute arguments (WP-2170).** While the table
 records, the arguments of the GNU thread-safety attributes (clang's
 `LateParsed` set: `guarded_by`, `pt_guarded_by`, `acquired_after`,
@@ -7397,6 +7421,150 @@ the attribute's `(`.
 `tests/conformance/written_refs/attr-thread-safety.cpp`, the API
 test `thread_safety_arguments_are_entries` and the carry test
 `thread_safety_arguments_keep_the_image`.
+
+#### 18.8.1 Consumer contract (WP-4741)
+
+For a translation unit parsed **without errors** with
+`ParseOptions::written_refs` enabled and `WrittenRefs::unrecorded()`
+empty (§18.10.3 — no precompiled prefix or imported module compiled with
+recording off), every identifier token that reaches the parser and names
+an entity kiln resolved — including names in macro expansions (with
+token provenance in `range` mapping to both spelling and expansion
+locations via `SourceManager`, §18.5; `REF_INEXACT` when not one
+contiguous spelling run, §18.2.1), template arguments, friend
+declarations, and using-declarations/using-directives — is represented as
+follows:
+
+- **Non-dependent and definition-resolved names** have a main-table
+  `WrittenRef` entry (§18.2) carrying the resolved `entity`, `found`
+  (when distinct, e.g., a using-shadow or primary template), lookup
+  provenance (`how`, using-directive, ADL set, routes; §18.7, §18.16),
+  and token `range` (spelling and expansion locations). A
+  definition-resolved expression or member-initializer in a template
+  pattern whose specialization target may still differ carries
+  `REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1).
+- **Dependent names in template patterns** have a main-table `DEPENDENT`
+  entry carrying the definition-context found set
+  (`found_at_definition`, §18.12) whenever definition-time lookup ran,
+  and — for every **covered** instantiation recording site (§18.9.1
+  "Completeness", §18.9.4) — every concrete resolution during
+  instantiation produces either a per-specialization `SpecRef` row
+  (`specs_of`), a substitution-key `SubstRef` row (with
+  `-fkiln-written-ref-keys`, §18.14), or a fail-closed `SpecMiss` entry
+  in `spec_misses()` (§18.9.4 "Misses"; or a key-scoped miss /
+  `unaccounted() > 0` under §18.14.11).
+
+Nothing is silently omitted, **except**:
+
+1. **Declarations' own introduced names**, which declare a new entity
+   rather than referencing an existing one and are recorded in the
+   declaration-extent table (§19 `decl_extents` `name` spans; label
+   definitions `l:` as `LabelStmt` and `__label__` declarations, §18.4;
+   redeclarations, specializations, and redeclaring friends *do* have
+   `Redecl` / `SpecTarget` / `Elaborated` rows, §18.4 "Declaration
+   targets").
+2. **Tokens that never reach the parser** (macro names, preprocessor
+   directive text, `#pragma` text, and skipped conditional blocks) and
+   the **documented non-names** listed in §18.8 above (keywords, builtin
+   trait keywords, contextual keywords in keyword position, alternative
+   tokens, attribute names, attribute keyword/clause/tag-domain
+   identifier arguments including `availability` and clang
+   `attributeHasIdentifierArg` / `VariadicIdentifierArgument` operands,
+   arguments of unknown attributes warned by `parse_unknown_attribute`,
+   `asm` symbolic operand names `[name]`, and module names).
+3. **The explicitly enumerated current gaps below**, where kiln today
+   cannot promise either a written-reference row or a `spec_misses()`
+   backstop. A fail-closed consumer must treat any translation unit with
+   parse/semantic errors, non-empty `unrecorded()`, non-empty
+   `spec_misses()`, or keyed `unaccounted() != Some(0)` — as well as any
+   construct listed below — as incomplete.
+
+**Current gaps (status and scope):**
+
+- **Files with parse or semantic errors (not covered).** Error recovery
+  records what it can (`UNRESOLVED` entries, §18.2), but skipped token
+  ranges and aborted constructs can silently drop identifiers. Identifier
+  accounting skips files with errors (5550 of 9748 `.cpp` files in
+  `tests/conformance` under default options, plus 8 non-UTF-8
+  `lex.phases/*invalid-utf8*` files skipped by UTF-8 file reading).
+- **Dependent GNU thread-safety attribute arguments (main-table only; no
+  found set, no `SpecRef`, no `spec_misses()`).** The 26 `late_tsa_attr`
+  GNU attributes (§18.8, WP-2170) record main-table entries while
+  `written_refs` is on, but parse with diagnostics dropped and
+  `set_pattern_nodes(false)` (unattached from the AST). A dependent
+  argument (`guarded_by(T::mu)`) gets a `DEPENDENT` main-table entry
+  with no `found_at_definition`, no per-specialization rows, and no
+  `spec_misses()` entry (§18.8, §18.9.4, §18.12.1).
+- **`callback(...)` attribute parameter-name arguments (resolved by sema,
+  not recorded).** `Sema::callback_llvm_indices`
+  (`crates/kiln_sema/src/class_b_attrs.rs`) resolves written parameter
+  names (`__attribute__((callback(cb, arg)))`) to the function's
+  `ParmVar` declarations, but records no `written_refs` entry (masked in
+  the error-free conformance pass because the existing `callback`
+  conformance tests carry `expected-error` diagnostics on other lines
+  and were skipped).
+- **Other known attributes whose arguments kiln skips unparsed (not
+  recorded, no `spec_misses()`).** Known attributes marked `F_LATE` or
+  `F_CUSTOM` in `crates/kiln_sema/src/attr_args_table.rs` that are
+  outside `takes_expr_args`, `late_tsa_attr`, and dedicated parsers in
+  `crates/kiln_parse/src/attr.rs` — including bounds-safety attributes
+  (`counted_by`, `counted_by_or_null`, `sized_by`, `sized_by_or_null`)
+  and custom-parsed attributes (`lifetime_capture_by`, `preferred_type`,
+  `type_tag_for_datatype`, `vec_type_hint`, `sycl_kernel_entry_point`,
+  `swift_newtype`, `swift_wrapper`, `external_source_symbol`,
+  `iboutletcollection`, `objc_bridge_related`, `ptrauth_vtable_pointer`,
+  `atomic`) — skip their argument tokens with `skip_until`, so any
+  declaration or type name inside them receives neither an entry nor a
+  miss.
+- **Repeated dependent names in member variable template specializations
+  and module-image parameter types (silent `SpecRef` drops, no
+  `spec_misses()`).** Member variable template specializations can
+  silently drop repeated names from the in-class declaration (§18.9.1,
+  WP-4377), and module declaration images drop repeated dependent names
+  in a function parameter type (keeping one row and noting no miss on
+  import, §18.9.4, WP-4378).
+- **Non-first redeclaration `noexcept`-specifiers, class-template friend
+  function templates, and uncovered dependent roles (no `SpecRef`, no
+  `spec_misses()`).** Instantiation substitutes only the first
+  declaration's `noexcept`-specifier and substitutes a class-template
+  friend's types only with the class's arguments; dependent names in a
+  later redeclaration's `noexcept` or a hidden friend function
+  template's own parameters get no rows and no miss (§18.9.1). Beyond
+  the covered type, template, using, elaborated, friend, designator,
+  expression, and operator sites listed in §18.9.1 and §18.9.4, "no
+  rows" is not proof of non-substitution; partial-specialization
+  deduction with substitution keys off is also temporarily exempt when
+  pattern occurrences are known (§18.9.1).
+- **Dependent data-member functor `operator()` calls (no entry or row).**
+  For `t.f(x)` or `T::f(x)` where `f` resolves in a specialization to a
+  data member of class type, `f` records its `SpecRef` row naming the
+  member, but the `operator()` call at `(` has no entry and no row
+  (§18.13.6, WP-3080).
+- **Class-scope `operator new` / `operator delete` through a
+  using-declaration (`found` omitted).** `using B::operator new;` records
+  the `operator` entry naming the function, but leaves `found` empty
+  instead of recording the using-shadow (§18.13.6).
+- **Dependent destructor template-id lookup-time mark (mark omitted).**
+  A destructor template-id after `->` on a dependent object
+  (`p->~_Rb_tree_node<_Val>()`) currently lacks a lookup-time mark
+  (§18.17, WP-3932).
+- **Substitution-key completeness gaps (keyed mode).** With
+  `-fkiln-written-ref-keys`, constrained variable template
+  partial-specialization selection (WP-4654), typedef/alias dependence
+  on a partial specialization's value (WP-4649), and remaining silent /
+  miss counts tracked in `tests/written_refs_census/` remain open
+  (§18.14.11).
+- **Accounting-harness coverage gaps (test limitations, not missing
+  entity rows).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
+  (1) the non-name allowlist omits `availability` and 26 of the 40
+  `F_IDENT` attributes in `attr_args_table.rs`, causing the 327
+  non-name leftovers in the full `tests/conformance` run; (2) the
+  `contextual` excuse skips `final`, `override`, `pre`, `post`,
+  `import`, and `module` unconditionally even in non-keyword identifier
+  positions (kiln records them, but the harness would not catch a
+  regression on those six spellings); and (3) `seen_offs` deduplicates
+  by spelling offset, so a macro defined in the main file and expanded
+  multiple times is checked only for at least one covered expansion.
 
 ### 18.9 Stage 4: per-specialization entries (WP-1933)
 

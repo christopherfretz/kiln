@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4741)
+
+- Document the written-reference table consumer contract in `spec/ast.md`
+  §18.8.1 (cross-referenced from §18.1), stating what error-free TUs
+  guarantee for resolved identifier tokens (main-table `WrittenRef`,
+  definition found set, per-specialization `SpecRef` / keyed `SubstRef`,
+  and `spec_misses()` backstop), recording fresh identifier-accounting
+  measurements over `tests/conformance` (4,190 error-free files / 426,040
+  identifiers, 327 non-name attribute-argument leftovers, 0 genuine
+  entity leftovers; 5,550 skipped with errors and 8 non-UTF-8 files) and
+  host libstdc++ `<bits/stdc++.h>` (387,763 identifiers, 0 leftovers),
+  and enumerating every current gap in recording and harness coverage.
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced
