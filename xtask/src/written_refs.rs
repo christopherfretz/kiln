@@ -70,6 +70,7 @@ pub(crate) struct KindStats {
     pub reason_deleg_alias: u64,
     pub reason_deleg_sat: u64,
     pub reason_deleg_default: u64,
+    pub reason_deleg_nttp: u64,
     pub reason_deleg_attempt: u64,
     pub reason_ttp_head: u64,
     pub reason_nttp_type: u64,
@@ -120,6 +121,7 @@ impl CensusReport {
             let mut unlinked_alias = 0u64;
             let mut unlinked_sat = 0u64;
             let mut unlinked_default = 0u64;
+            let mut unlinked_nttp = 0u64;
             let mut attempt = KindStats::default();
             let mut silent = Vec::new();
             let mut ttp_head = Vec::new();
@@ -142,6 +144,7 @@ impl CensusReport {
                     "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
                     "unlinked_sat" => unlinked_sat = v.parse().unwrap_or(0),
                     "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
+                    "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
                     "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
                     "failed" => attempt.failed = v.parse().unwrap_or(0),
                     "rejected" => attempt.rejected = v.parse().unwrap_or(0),
@@ -171,6 +174,7 @@ impl CensusReport {
             st.reason_deleg_alias += unlinked_alias;
             st.reason_deleg_sat += unlinked_sat;
             st.reason_deleg_default += unlinked_default;
+            st.reason_deleg_nttp += unlinked_nttp;
             st.reason_deleg_attempt += attempt.reason_deleg_attempt;
             st.failed += attempt.failed;
             st.rejected += attempt.rejected;
@@ -237,6 +241,9 @@ impl CensusReport {
                 st.reason_nttp_type,
                 st.reason_reach_short
             );
+            if st.reason_deleg_nttp != 0 {
+                let _ = write!(out, "  delegation:nttp {}", st.reason_deleg_nttp);
+            }
             if st.reason_deleg_attempt != 0 {
                 let _ = write!(out, "  delegation:attempt {}", st.reason_deleg_attempt);
             }
@@ -314,6 +321,7 @@ impl CensusReport {
                         "delegation:alias" => st.reason_deleg_alias = v,
                         "delegation:sat" => st.reason_deleg_sat = v,
                         "delegation:default" => st.reason_deleg_default = v,
+                        "delegation:nttp" => st.reason_deleg_nttp = v,
                         "delegation:attempt" => st.reason_deleg_attempt = v,
                         "ttp-head" => st.reason_ttp_head = v,
                         "nttp-type" => st.reason_nttp_type = v,
@@ -362,6 +370,7 @@ impl CensusReport {
                 ("delegation:alias", got.reason_deleg_alias, base.reason_deleg_alias),
                 ("delegation:sat", got.reason_deleg_sat, base.reason_deleg_sat),
                 ("delegation:default", got.reason_deleg_default, base.reason_deleg_default),
+                ("delegation:nttp", got.reason_deleg_nttp, base.reason_deleg_nttp),
                 ("delegation:attempt", got.reason_deleg_attempt, base.reason_deleg_attempt),
                 ("diverged", got.diverged, base.diverged),
                 ("ttp-head", got.reason_ttp_head, base.reason_ttp_head),

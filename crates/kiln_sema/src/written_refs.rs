@@ -1835,6 +1835,13 @@ impl Sema<'_, '_> {
                     let msg = "completed DefaultArg key does not hold one converted argument";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
                 }
+                if d.kind == SubstKind::NttpType
+                    && !matches!(refs.subst_root(id), [root] if root.as_type().is_some())
+                {
+                    let at = self.ast.decls.get(d.parameter().unwrap_or(d.template)).loc();
+                    let msg = "completed NttpType key does not hold one substituted type";
+                    self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                }
                 if d.kind == SubstKind::Satisfaction
                     && (refs.subst_root(id).is_empty()
                         || refs.subst_root(id).iter().any(|slot| {
@@ -1862,6 +1869,15 @@ impl Sema<'_, '_> {
                     p,
                     format!(
                         "completed substitution of a default argument of '{name}' has no DefaultArg key"
+                    ),
+                )
+            } else if d.kind == SubstKind::NttpType
+                && let Some(p) = d.parameter()
+            {
+                (
+                    p,
+                    format!(
+                        "completed substitution of a non-type parameter type of '{name}' has no NttpType key"
                     ),
                 )
             } else if d.kind == SubstKind::Satisfaction {
@@ -1892,7 +1908,7 @@ impl Sema<'_, '_> {
                 refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
             let Some((_, first)) = rows.next() else { continue };
             let kind = match part {
-                RegionPart::NttpType | RegionPart::TtpParams => SpecUnkeyedKind::NttpType,
+                RegionPart::TtpParams => SpecUnkeyedKind::NttpType,
                 _ => SpecUnkeyedKind::Alias,
             };
             if first.was_unkeyed(kind) || rows.any(|(_, row)| row.was_unkeyed(kind)) {

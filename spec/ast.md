@@ -896,11 +896,13 @@ declarations asks what lookup would find after the move; kiln applies the
 hiding, the closure and the using-declarations, the client does not):
 
 ```rust
-pub enum NsRef { Real(DeclId), New(u32 /* index into cf.new_ns */) }
+pub enum NsRef { Real(DeclId), New(u32 /* explicit or implied namespace index */) }
 pub struct NewNs { pub parent: NsRef, pub name: Symbol, pub inline: bool }
+pub type NsPath<'a> = &'a [Symbol];
 pub struct NsCounterfactual<'a> {
     pub new_ns: &'a [NewNs],
     pub rehome_ns: &'a [(DeclId /*namespace*/, NsRef /*new parent*/)],
+    pub rename_ns: &'a [(DeclId /*root namespace*/, NsPath<'a>)],
     pub add: &'a [(NsRef /*namespace*/, DeclId)],
     pub remove: &'a [(NsRef /*namespace*/, DeclId)],
 }                                   // Default / NsCounterfactual::NONE: the unit
@@ -910,6 +912,10 @@ pub fn resolve_ns_path(ast: &Ast, cf: &NsCounterfactual, from: NsRef,
                        path: &[Symbol]) -> Result<Option<NsRef>, NsViewError>
 pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual)
                   -> Result<Vec<(NsRef, Vec<NsRef> /*path*/)>, NsViewError>
+pub fn ns_rename_merges(ast: &Ast, cf: &NsCounterfactual)
+                        -> Result<Vec<NsMerge>, NsViewError>
+pub struct NsMerge { pub namespace: NsRef, pub openings: Vec<NsRef>,
+                     pub wrapper_roots: Vec<DeclId> }
 pub struct NsLookup { pub found: Vec<NsFound> }
 pub struct NsFound { pub decl: NsRef, pub how: NsHow }
 pub enum NsHow { Own, Inline { via: NsRef }, UsingDecl(NsUsing),
@@ -920,6 +926,8 @@ pub struct NsUsing { pub using_decl: Option<DeclId>, pub shadow: Option<DeclId>,
 pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
+                       InvalidRename(DeclId), OverlappingRename(DeclId),
+                       MacroNamespaceName { decl: DeclId, at: Loc },
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
                        NotPlainText(DeclId), MacroStateDiffers(Symbol),
                        PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
@@ -1944,6 +1952,58 @@ pub enum MacroState { Undefined, Defined(u32) }
   cycles included; `resolve_ns_path`; `ns_closure`; every plain query
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
+
+##### In-place namespace rename (WP-4534)
+
+`NsCounterfactual::rename_ns` replaces the absolute path of every
+opening of a named namespace. Paths are nonempty lists of interned
+namespace names, starting at the translation unit. Renaming `llvm` to
+`[mason]` changes its name. Renaming it to `[mason, llvm]` wraps each
+opening. A nested rename root must retain its lexical parent as a
+path prefix or the view returns `InvalidRename`. For example,
+`llvm::yaml` can become `llvm::mason::yaml` by wrapping it under
+`llvm`. A `rehome_ns` on a descendant can override that descendant's
+parent.
+Duplicate or nested rename roots and re-homing a rename root or its
+ancestor yield `OverlappingRename`.
+
+Missing parents are implied. The view assigns them `NsRef::New` indices
+after the explicit `new_ns` entries, in path order. An existing
+namespace at the target path gains the renamed openings and becomes
+the representative of the merged scope. The same rule applies to
+descendant paths, including `mason::yaml` and `llvm::yaml` when `llvm`
+is renamed to `mason`. Lookup through either original namespace ID
+uses that scope. A plain opening can extend an inline namespace when
+the inline namespace's first opening precedes it, including when the
+plain opening is an implied wrapper. The layout name checks reject
+conflicts between namespace openings and incompatible declarations
+symmetrically (`[basic.scope.scope]/4`), whether a moved opening meets
+an existing non-namespace declaration or an existing namespace opening in
+a merged scope meets a non-namespace declaration carried in by the
+renamed subtree.
+Namespace additions and re-homes that do not participate in the rename
+retain their existing layout checks.
+
+The edit preserves the source position of each opening and declaration.
+A macro-origin namespace-name token in a renamed opening is a
+`MacroNamespaceName` error at that token. The in-place edit has no cut
+or paste, so PP1, PP2 and PP3 do not examine the rest of its body.
+Those checks still apply to composed cut and paste edits.
+`NamespaceLookupAt` follows renamed paths, merges declarations visible
+at the queried position and keeps the relative order of physical
+openings. The end-of-unit queries see the complete merged scope.
+`NamespaceLookupAt::new(ast, sm, cf)` builds the namespace layout once.
+Use its `lookup_in_namespace`, `resolve_ns_path`, `ns_closure` and
+`rename_merges` methods for repeated queries on the same edits;
+`ns_rename_merges(ast, cf)` returns the same `Vec<NsMerge>` list of
+merged scopes and wrapper roots directly from the layout. Path
+queries index namespace children by name and visit only the inline
+children needed for lookup.
+
+The rename impact report (`NsRenameReport` / `rename_exact`, comparing
+the original and re-elaborated translation units for collisions, lookup
+changes and cross-unit exports) is planned for WP-4534 steps 2 and 3
+(see `docs/design/ns-rename-reelaboration.md`) and is not shipped yet.
 
 ##### Designator lookup on the finished unit (WP-3872)
 
@@ -3272,6 +3332,74 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Projected semantic namespace ownership (WP-4735)
+
+`RequalSession::projected_owner(&self, decl)` reads directly from the session's
+checked `NamespaceLookupAt` projection (`NamespaceLookupAt::projected_owner`)
+and returns the unique projected semantic namespace (`NsRef::Real` or
+`NsRef::New`) owning `decl` as a namespace member in the edited program,
+uniformly across all session constructors (`new`, `with_placements`,
+`with_retained_openings`, and `with_split_segments`). It never recomputes or
+duplicates projection logic. Returned `NsRef::New(i)` indices are deterministic
+for the same translation unit and edit plan (assigned in `Ast::namespace_defs`
+traversal order for split projections, or directly indexing
+`NsCounterfactual::new_ns`), and are scoped to the session that produced them;
+they can be passed directly to `requal_admissible` or `respell_admissible` on
+that session.
+
+`RequalSession::projected_ref_owner(&self, row)` resolves written reference
+`row` to its target entity (and, when `RouteState::Complete`, every recorded
+candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
+row) and delegates to `projected_owner`. `respell_admissible_projected(&session,
+row, replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
+`respell_admissible` with that projected target directly so clients never need
+to construct or guess `NsRef::New` indices.
+
+Ownership projection fails closed:
+- Non-namespace declarations (class members, local variables, parameters,
+  scoped enumerators, `TranslationUnit`, `LinkageSpec`, `Export`,
+  `UsingDirective`, `Friend` wrapper nodes, hidden friends or block-scope
+  `extern` declarations with no ordinary namespace declaration, and entities
+  removed from all namespaces without re-addition) refuse with
+  `NotNamespaceMember` (`Ok(None)` in `NamespaceLookupAt::projected_owner`).
+- Entities whose declarations project to more than one namespace — including
+  redeclarations split across moved and retained openings or wrap segments,
+  unqualified friend or block-scope `extern` declarations on the opposite side
+  of the same namespace, explicit/partial template specializations or explicit
+  instantiations stranded on the opposite side, `extern "C"` redeclarations in
+  distinct namespaces, split namespaces, partial `NsCounterfactual` moves, or
+  written references whose overload candidate set spans multiple projected
+  namespaces — refuse with `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
+- `UsingShadow` and `UsingEnum` follow their underlying target entity, and
+  `Using` checks every introduced shadow's target (never returning the
+  using-declaration's own namespace when the underlying entity moved elsewhere,
+  and refusing with `QualifierUnstable` if its shadows diverge).
+- Members of an inline namespace return their direct enclosing inline namespace
+  (`Real` or `New`), matching the target expected by `respell_admissible` and
+  direct template ownership rules.
+- Template patterns and implicit/undeclared template specializations normalize
+  to their primary template; ordinary out-of-line qualified
+  definitions/redeclarations whose lexical namespace differs from their semantic
+  namespace do not create a second owner. However, in split sessions
+  (`with_retained_openings` / `with_split_segments`), a block-scope `extern`
+  inside an out-of-line qualified definition written in a different lexical
+  namespace (for example, `int legacy::user() { extern int le(); return le(); }`
+  at translation-unit scope while `legacy`'s opening moves to `mason`) is
+  conservatively refused with `QualifierUnstable`
+  (`NsViewError::SplitRedeclaration`), because the split projection assigns the
+  block-scope `extern` from its lexical scope (`Real(legacy)`) rather than the
+  enclosing function's moved semantic side; identity views still return
+  `Ok(Real(legacy))`. Under explicit `NsCounterfactual` views, block-scope
+  `extern` enclosers resolve through template patterns and specializations,
+  class-template member specializations, lambda `closure_owner` links, and
+  inline friend definitions to their top-level namespace member, refusing
+  fail-closed with `QualifierUnstable` whenever the encloser cannot be resolved
+  to a top-level namespace member.
+- Invalid, dependent, unresolved, inexact, ambiguous, injected-class, or
+  incomplete-evidence inputs refuse with their corresponding closed
+  `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
+  `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
@@ -10815,8 +10943,9 @@ that the keyed table does not cover all occurrences of that row.
 A `DefaultArg` mark is a unit-level refusal for comparisons that require
 complete binding evidence.
 Completed alias substitutions, concrete defaults of class, variable and
-alias templates, and concrete satisfaction checks are covered by their
-own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
+alias templates, concrete satisfaction checks, and non-type template
+parameter type substitutions are covered by their own keys (WP-4479,
+WP-4481, WP-4483, WP-4720). A repeated substitution reuses the
 coverage already committed for its identity. A semantic cache hit can
 require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
@@ -10838,16 +10967,16 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5) |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6) |
 | `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template; the function template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments; the arguments known at the deduction step |
-| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step |
+| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg` and `NttpType`: the written parameter declaration (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
 A key's **identity** is (kind, template, arguments, and the parameter of
-a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
+a `DefaultArg` or `NttpType`, or the `extra` of a `Deduction`). The outcome and a
 `PartialMatch`'s deduced list are payload. One identity has one key.
 Keys generally use concrete arguments. Default and alias substitutions
 can also record a completed definition-time run with dependent
@@ -10981,13 +11110,40 @@ produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
 differential verifier checks completed answers for keys and atomic roots.
 
+For `NttpType` (WP-4720), every completed substitution of a non-trivial
+dependent non-type template parameter type at `PriorArgSubstitution`
+(`nttp_arg_param_type`, `templ/args.rs`) for a depth-0 class, variable,
+alias, concept, or function template outside its own `Deduction` scope
+(including calls with explicitly specified template arguments, not only
+`template<>` explicit specializations) commits an `NttpType` key with identity
+`(template, canonical prior args, written parameter)` and a single `Type`
+root slot holding the substituted type. Holes in `args` are permitted for
+partial concept-id mappings (`sat_concept_id_partial`). Enclosing key
+scopes (including `Alias`, `DefaultArg`, `Satisfaction`, `PartialMatch`,
+`Deduction`, and outer `NttpType` scopes) delegate to the child `NttpType`
+key instead of absorbing its lookups as foreign rows; `RegionPart::NttpType`
+belongs to `SubstKind::NttpType` (and `PartialMatch`), no longer to
+`SubstKind::Alias`. When a key commits, `SpecUnkeyedKind::NttpType` marks
+are retired on the covered template-keyed rows; withheld or unkeyed
+substitutions retain the mark. Function template deduction keeps its own
+deduced/defaulted NTTP-type substitutions transparent to its enclosing
+`Deduction` key scope (recording them under the formed specialization on
+success, or under the failed `Deduction` key on SFINAE failure). Member
+template `NonTypeTemplateParm` declarations preserve `instantiated_from`
+links to their written pattern parameter so member-template `NttpType`
+keys locate their written region. Dependent-value evaluations inside an
+NTTP type are accounted under `accounts_for_dependent_values` (fail-closed
+on dependent constexpr bodies and value-dependent bindings); argument-conversion
+lookups for the NTTP argument run after the `NttpType` key closes and are
+charged to the enclosing key or specialization.
+
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
 contiguous), `subst_rows_of(entry)`, `subst_rows_naming(decl)` (as
 `entity` or `found`), `subst_adl_set(row)`, `subst_keys_on()`,
-`subst_keys_complete()` (§18.14.5). A `DefaultArg`'s parameter and a
-`PartialMatch`'s deduced list are read through `SubstKey::parameter()`
-and `SubstKey::deduced()`; the partial specialization's primary template
+`subst_keys_complete()` (§18.14.5). A `DefaultArg` or `NttpType` key's
+parameter and a `PartialMatch`'s deduced list are read through
+`SubstKey::parameter()` and `SubstKey::deduced()`; the partial specialization's primary template
 through `Ast::partial_spec_info(key.template)`; the key's root through
 `subst_root(id)` (§18.14.10).
 
@@ -11103,17 +11259,17 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed `PartialMatch`, `Alias`, `DefaultArg`, and `Deduction`
-  attempts can record unresolved keyed rows (§18.14.2, §18.14.12); failing
-  sites that cannot record their failing name or qualifier prefix still
-  poison the scope.
+  and failed `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, and
+  `NttpType` attempts can record unresolved keyed rows (§18.14.2,
+  §18.14.12); failing sites that cannot record their failing name or
+  qualifier prefix still poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  `PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` substitution can
-  also commit its buffer as a `Failed` or `Rejected` attempt key
-  (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, or `NttpType`
+  substitution can also commit its buffer as a `Failed` or `Rejected`
+  attempt key (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
@@ -11223,6 +11379,7 @@ Where each kind's scope opens and closes:
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 | `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
+| `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or function template outside its own `Deduction` scope (including calls with explicitly specified template arguments) | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
 
 #### 18.14.4 Row order
 
@@ -11262,8 +11419,8 @@ be known. A `PartialMatch` root has `Args` slots followed by `Type`
 or `NotReached` slots, with `Failed` also allowed on a failed match.
 A `Deduction` root is empty and its key has a numeric account.
 Typed ids are checked against the restored arenas. `extra` is a
-parameter declaration for `DefaultArg`, zero or a deduced argument
-list for `PartialMatch`, the encoded step, count and index for
+parameter declaration for `DefaultArg` and `NttpType`, zero or a deduced
+argument list for `PartialMatch`, the encoded step, count and index for
 `Deduction`, and zero for the other kinds. A slot's argument list,
 expression or type must be in range and its unused payload zero.
 The failure point and after-failure suffix are checked as in §18.14.12.
@@ -11516,6 +11673,7 @@ the key's pattern and the order of any substituted parameter pack elements.
 | `PartialMatch` | `Args` slots for the partial specialization's written arguments in order, followed by its non-type parameter type slots in template-head order (WP-4246) |
 | `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
+| `NttpType` | one `Type` slot holding the substituted non-type template parameter type (WP-4720) |
 | `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
 
 A partial match's argument slots cover each written argument. A written
@@ -11704,8 +11862,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobject initializations need dependent lookup (WP-4647).
   Transitive dependence through non-templated callee code, virtual
   dispatch, or a function pointer is outside this check (WP-4641).
-  A committed PartialMatch or DefaultArg key also accounts for these
-  dependent value uses. A key that binds a name supplied by an accepted
+  A committed PartialMatch, DefaultArg, or NttpType key also accounts for
+  these dependent value uses. A key that binds a name supplied by an accepted
   partial with a miss records a miss of its own. It looks up the actual
   matched partial and the specialization's canonical arguments, including
   the partial substituted into an instantiated member template. The same
@@ -11870,7 +12028,8 @@ increment `subst_withheld_defaults()` and the memory report's
 
 The table represents discarded substitutions with outcome `Failed` or
 `Rejected`. Partial specialization matching, alias template substitution,
-class/variable/alias default template argument substitution, and function
+class/variable/alias default template argument substitution, non-type
+template parameter type substitution (`NttpType`, WP-4720), and function
 template deduction commit a `Failed` key (or, for deduction, a `Rejected`
 key) when the substitution has concrete arguments and reached at least one
 lookup, delegation or miss before failing in SFINAE or being rejected. An
@@ -11883,21 +12042,40 @@ per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 prevent committing an attempt key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
-unqualified call can carry its ADL set. The `found` field can identify a
-declaration lookup reached but could not use.
+unqualified call can carry its ADL set. The `found` field records the
+declaration lookup reached when it was found but unusable in that
+syntactic context (WP-4705): a non-type or non-CTAD class template found
+by `typename T::name`, a wrong tag kind found by an elaborated
+`struct`/`class`/`union`/`enum` `T::name`, a non-template found before
+`<...>` (`T::template f<...>`, `t.template f<...>`, or a single
+non-template callee with explicit template arguments), a type, template
+or namespace found in expression position (`T::Type`, `t.Type`,
+`T::template Box<...>`, or missing template arguments), or a non-class /
+non-namespace declaration found as a nested-name-specifier component.
+Member-expression recoveries for a type named by member access (`t.Type`) and
+for an unrelated-class member (including a static member) reached through an
+instance (`t.Other::m`) route through `recover_member_lookup`, so their
+`(unresolved)` attempt rows also record `naming=<class>` alongside `found=`.
 
 `WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
+The failing dependent entry (`at=<position>`) is populated both for failed
+name lookups and for post-lookup SFINAE failures on a dependent entry
+whose lookup succeeded (WP-4705): access failures on dependent members,
+types, templates, nested-name-specifier components, operators, and
+dependent-type constructors; call-arity failures (too few or too many
+arguments); and single-candidate overload failures (parameter-type
+conversion or implicit-object qualification mismatches).
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
-`Child` and `Memo`. When a child `Alias` or `DefaultArg` fails directly
-under a recording attempt scope (outside a `requires`-expression
+`Child` and `Memo`. When a child `Alias`, `DefaultArg`, or `NttpType` fails
+directly under a recording attempt scope (outside a `requires`-expression
 requirement) with a committed or matched `Failed` key, the parent records
 `FailReason::CHILD` and links `child` to that delegation. Rejection of a
 deduced template template argument uses `Mismatch` across compatibility
 modes. A failed partial match can use a `Failed` root slot and `NotReached`
-slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
-carry an empty root. `subst_after_failure` gives the suffix of
+slots for the remainder; failed `Alias`, `DefaultArg`, `NttpType`, and
+`Deduction` keys carry an empty root. `subst_after_failure` gives the suffix of
 `subst_not_reached` skipped after the failure. A failed attempt accounts
 the reached prefix of its region (or, for `Deduction`, its reached
 occurrences and delegations). Ordinarily a reached occurrence is covered
@@ -11916,7 +12094,7 @@ occurrence) records a miss on the active key scope and marks the active
 deduction attempt, and a poisoned partial match marks the active deduction
 attempt, so the caller never reports `unaccounted=0` without evidence
 (WP-4704). A repeat of the same
-`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+`PartialMatch`, `Alias`, `DefaultArg`, `NttpType`, or `Deduction` identity compares its
 outcome class and failure point (`entry`, `reason`, and child delegation
 target; `Skip` repeats track their first failed lookup entry and child
 delegation, and `Deduction` repeats also compare buffered rows and
@@ -12000,8 +12178,9 @@ a diagnostic failure reason validates the ordered diagnostic table
 before interpreting its identifier.
 
 Attempt records add `failed` or `rejected` to the row and key summary.
-The summary shows `diverged` when set. An unresolved row prints its
-`naming` when available. A failed key prints
+The summary shows `diverged` when set. An unresolved row prints `found=`
+when lookup reached an unusable declaration and `naming=` when available.
+A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
 and `delegation=<header>` for a linked edge to or from a committed attempt.
