@@ -506,6 +506,7 @@ impl WrittenRefs {
     /// keys-off prefix) or a relevant span contains an entry that needs an
     /// account or a template/concept reference that could itself delegate,
     /// returns `false`.
+    #[allow(clippy::too_many_lines, reason = "checks every delegation kind and span")]
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         let target = match d.kind {
             SubstKind::DefaultArg => {
@@ -556,6 +557,11 @@ impl WrittenRefs {
             }
             SubstKind::PartialMatch | SubstKind::Deduction => return false,
         };
+        if self.sel_imported_roots_map().contains_key(&target)
+            || self.sel_unknown_units().contains(&target)
+        {
+            return false;
+        }
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
         // `AliasType` recorded even when empty).

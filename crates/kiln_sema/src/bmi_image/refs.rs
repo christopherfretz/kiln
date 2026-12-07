@@ -296,6 +296,12 @@ pub(super) struct RefsRec {
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
     key_outer_bounds: Vec<OuterBoundRec>,
+    /// Carried selection-ledger partial-selection records (spec/ast.md
+    /// §18.14.13, WP-4654).
+    sel_records: Vec<SelRecordRec>,
+    /// Carried selection-ledger per-unit resolved footprints (spec/ast.md
+    /// §18.14.13, WP-4654).
+    sel_units: Vec<SelUnitRec>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -414,6 +420,26 @@ pub(super) struct RegionSpanRec {
 pub(super) struct OuterBoundRec {
     decl: u32,
     entries: Vec<[u32; 2]>,
+}
+
+/// One carried selection-ledger partial-selection record (spec/ast.md
+/// §18.14.13, WP-4654).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct SelRecordRec {
+    template: u32,
+    args: Vec<ArgRec>,
+    partials: Vec<u32>,
+    gap: bool,
+}
+
+/// One carried selection-ledger unit footprint (spec/ast.md §18.14.13,
+/// WP-4654): declaration word, its mapped direct roots, and whether any
+/// consumed declaration could not be mapped (marks the unit unknown on import).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct SelUnitRec {
+    decl: u32,
+    roots: Vec<u32>,
+    unknown: bool,
 }
 
 /// One root slot (spec/ast.md §18.14.10) by its tag: an argument list as
@@ -1224,6 +1250,138 @@ impl Writer<'_, '_, '_> {
                 out.key_outer_bounds.push(OuterBoundRec { decl: dw, entries: out_entries });
             }
         }
+        self.ref_sel_ledger(out);
+    }
+
+    /// Carries selection-ledger partial-selection records and resolved unit
+    /// footprints (spec/ast.md §18.14.13, WP-4654).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "collects both selection records and resolved unit footprints"
+    )]
+    fn ref_sel_ledger(&mut self, out: &mut RefsRec) {
+        let ast = &self.s.ast;
+        let t = &ast.written_refs;
+
+        // 1. Partial-selection records, sorted deterministically by (tmpl, args).
+        let mut records: Vec<_> = t.sel_records_map().iter().map(|(&k, v)| (k, v)).collect();
+        records.sort_unstable_by_key(|&(k, _)| k);
+        for ((tmpl, args), rec) in records {
+            let Some(tw) = self.ref_word(tmpl) else { continue };
+            let Ok(arg_recs) = self.spec_arg_recs(args) else { continue };
+            let mut partials = Vec::with_capacity(rec.partials.len());
+            let mut gap = rec.gap;
+            for &p in &rec.partials {
+                if let Some(pw) = self.ref_word(p) {
+                    if !partials.contains(&pw) {
+                        partials.push(pw);
+                    }
+                } else {
+                    gap = true;
+                }
+            }
+            out.sel_records.push(SelRecordRec { template: tw, args: arg_recs, partials, gap });
+        }
+
+        // 2. Per-declaration and per-pattern-region resolved footprints.
+        let mut decls: Vec<(DeclId, u32)> = self.recs.iter().map(|(&d, &w)| (d, w)).collect();
+        decls.sort_unstable_by_key(|&(d, _)| d);
+        for (decl, dw) in decls {
+            let canon = ast.first(decl);
+            let mut direct = Vec::new();
+            let mut unknown = t.sel_unknown_units().contains(&decl);
+            if decl == canon {
+                if t.sel_unknown_units().contains(&canon) {
+                    unknown = true;
+                }
+                if let Some(ivs) = t.sel_elab_map().get(&canon) {
+                    for &iv in ivs {
+                        for ev in t.sel_log_slice(iv.lo, iv.hi) {
+                            direct.push(ev.decl);
+                        }
+                    }
+                }
+            }
+            if let Some(imp) = t.sel_imported_roots_map().get(&decl) {
+                direct.extend_from_slice(imp);
+            }
+            if let Some(ranges) = t.sel_lexical_map().get(&decl) {
+                for &range in ranges {
+                    t.sel_range_decls(range, &mut direct);
+                }
+            }
+            if t.has_subst_region(decl) {
+                t.sel_region_roots_for(decl, t.subst_region_spans(decl), |_| true, &mut direct);
+            }
+            if direct.is_empty() && !unknown {
+                continue;
+            }
+            let mut visited: FxHashSet<DeclId> = FxHashSet::default();
+            let mut root_words: Vec<u32> = Vec::new();
+            let mut root_seen: FxHashSet<u32> = FxHashSet::default();
+            let mut work = direct;
+            while let Some(x) = work.pop() {
+                let xc = ast.first(x);
+                if x == decl || xc == canon {
+                    continue;
+                }
+                if !visited.insert(xc) {
+                    continue;
+                }
+                if visited.len() > kiln_ast::written_refs::SEL_WALK_MAX {
+                    unknown = true;
+                    break;
+                }
+                if t.sel_unknown_units().contains(&xc) {
+                    unknown = true;
+                }
+                if let Some((_, info)) = ast.spec_info(xc) {
+                    let tmpl_first = ast.first(info.template);
+                    let canonical = ast.types.canonical_args(info.args);
+                    let is_sel_point = t.sel_record(tmpl_first, canonical).is_some()
+                        || !ast.templates.partials_of(info.template).is_empty();
+                    if is_sel_point {
+                        if let Some(w) = self.ref_word(x).or_else(|| self.ref_word(xc)) {
+                            if root_seen.insert(w) {
+                                root_words.push(w);
+                            }
+                        } else {
+                            unknown = true;
+                        }
+                    }
+                    if let Some(ivs) = t.sel_elab_map().get(&xc) {
+                        for &iv in ivs {
+                            for ev in t.sel_log_slice(iv.lo, iv.hi) {
+                                work.push(ev.decl);
+                            }
+                        }
+                    }
+                    if let Some(pat) = ast.instantiated_from(xc) {
+                        work.push(pat);
+                    }
+                }
+                if let Some(tmpl) = ast.described_template(xc) {
+                    work.push(tmpl);
+                }
+                for rd in ast.redecls_of(xc) {
+                    if t.sel_unknown_units().contains(&rd) {
+                        unknown = true;
+                    }
+                    if let Some(imp) = t.sel_imported_roots_map().get(&rd) {
+                        work.extend_from_slice(imp);
+                    }
+                    if let Some(ranges) = t.sel_lexical_map().get(&rd) {
+                        for &range in ranges {
+                            t.sel_range_decls(range, &mut work);
+                        }
+                    }
+                }
+            }
+            root_words.sort_unstable();
+            if !root_words.is_empty() || unknown {
+                out.sel_units.push(SelUnitRec { decl: dw, roots: root_words, unknown });
+            }
+        }
     }
 
     /// The record of root slot `x` (spec/ast.md §18.14.10); `None` when
@@ -1805,6 +1963,25 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(spec);
         }
     }
+    b.len(t.sel_records.len());
+    for sr in &t.sel_records {
+        b.u32(sr.template);
+        b.args(&sr.args);
+        b.len(sr.partials.len());
+        for &p in &sr.partials {
+            b.u32(p);
+        }
+        b.u8(u8::from(sr.gap));
+    }
+    b.len(t.sel_units.len());
+    for su in &t.sel_units {
+        b.u32(su.decl);
+        b.len(su.roots.len());
+        for &w in &su.roots {
+            b.u32(w);
+        }
+        b.u8(u8::from(su.unknown));
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -2136,6 +2313,33 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             entries.push([r.u32()?, r.u32()?]);
         }
         t.key_outer_bounds.push(OuterBoundRec { decl, entries });
+    }
+    for _ in 0..r.count(9)? {
+        let template = r.u32()?;
+        let args = r.args()?;
+        let mut partials = Vec::new();
+        for _ in 0..r.count(4)? {
+            partials.push(r.u32()?);
+        }
+        let gap = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return bad("bad selection record gap flag"),
+        };
+        t.sel_records.push(SelRecordRec { template, args, partials, gap });
+    }
+    for _ in 0..r.count(9)? {
+        let decl = r.u32()?;
+        let mut roots = Vec::new();
+        for _ in 0..r.count(4)? {
+            roots.push(r.u32()?);
+        }
+        let unknown = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return bad("bad selection unit unknown flag"),
+        };
+        t.sel_units.push(SelUnitRec { decl, roots, unknown });
     }
     Ok(())
 }
@@ -2713,11 +2917,23 @@ fn keys_ok(
                 && !ob.entries.is_empty()
                 && ob.entries.iter().all(|&[e, spec]| e < ne && word_ok(spec))
         })
+        && t.sel_records.iter().all(|sr| {
+            word_ok(sr.template)
+                && list_ok(&sr.args, false)
+                && sr.partials.iter().all(|&p| word_ok(p))
+        })
+        && t.sel_units.iter().all(|su| {
+            word_ok(su.decl)
+                && (!su.roots.is_empty() || su.unknown)
+                && su.roots.iter().all(|&w| word_ok(w))
+        })
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
                 && t.key_regions.is_empty()
-                && t.key_outer_bounds.is_empty()))
+                && t.key_outer_bounds.is_empty()
+                && t.sel_records.is_empty()
+                && t.sel_units.is_empty()))
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -3286,6 +3502,42 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_outer_bound(decl, &entries);
             }
         }
+        // Restore selection-ledger partial-selection records and resolved unit
+        // footprints (spec/ast.md §18.14.13, WP-4654).
+        for sr in &t.sel_records {
+            let Some(tmpl) = dec(sr.template).map(|d| self.ast.first(d)) else { continue };
+            let Some(args) = self.image_key_args(img, tys, cx.ids, &sr.args, false) else {
+                continue;
+            };
+            let mut partials = Vec::with_capacity(sr.partials.len());
+            let mut gap = sr.gap;
+            for &pw in &sr.partials {
+                if let Some(p) = dec(pw) {
+                    partials.push(self.ast.first(p));
+                } else {
+                    gap = true;
+                }
+            }
+            self.ast.written_refs.sel_set_record(tmpl, args, partials, gap);
+        }
+        for su in &t.sel_units {
+            let Some(decl) = dec(su.decl) else { continue };
+            let mut roots = Vec::with_capacity(su.roots.len());
+            let mut unknown = su.unknown;
+            for &rw in &su.roots {
+                if let Some(r) = dec(rw) {
+                    roots.push(r);
+                } else {
+                    unknown = true;
+                }
+            }
+            if !roots.is_empty() {
+                self.ast.written_refs.sel_set_imported_roots(decl, roots.into_boxed_slice());
+            }
+            if unknown {
+                self.ast.written_refs.sel_mark_unknown_unit(decl);
+            }
+        }
         let [mut left_keys, mut left_rows] = t.keys_left_out;
         let mut at = 0usize;
         let mut rows = Vec::new();
@@ -3824,6 +4076,13 @@ mod tests {
                 ],
             }],
             key_outer_bounds: vec![OuterBoundRec { decl: 7, entries: vec![[1, 7]] }],
+            sel_records: vec![SelRecordRec {
+                template: 7,
+                args: vec![ArgRec::Type(int)],
+                partials: vec![1],
+                gap: false,
+            }],
+            sel_units: vec![SelUnitRec { decl: 7, roots: vec![1], unknown: false }],
             proto_params: vec![ProtoParamRec {
                 ctx: LEX_TU,
                 owner: 7,
@@ -4657,6 +4916,22 @@ mod tests {
             ("outer_bound empty entries", |t| {
                 t.key_outer_bounds[0].entries.clear();
             }),
+            ("sel_record template past records", |t| {
+                t.sel_records[0].template = 1000;
+            }),
+            ("sel_record partial past records", |t| {
+                t.sel_records[0].partials[0] = 1000;
+            }),
+            ("sel_unit decl past records", |t| {
+                t.sel_units[0].decl = 1000;
+            }),
+            ("sel_unit root past records", |t| {
+                t.sel_units[0].roots[0] = 1000;
+            }),
+            ("sel_unit empty and not unknown", |t| {
+                t.sel_units[0].roots.clear();
+                t.sel_units[0].unknown = false;
+            }),
             // Function-prototype parameter owners (WP-4702).
             ("proto_param ctx past records", |t| t.proto_params[0].ctx = 1000),
             ("proto_param ctx is PARAM", |t| t.proto_params[0].ctx = PARAM),
@@ -4693,6 +4968,8 @@ mod tests {
         t.key_rows.clear();
         t.key_regions.clear();
         t.key_outer_bounds.clear();
+        t.sel_records.clear();
+        t.sel_units.clear();
         let off = encode(&img);
         assert_eq!(decode(&off).as_ref(), Ok(&img));
         assert!(off.len() < encode(&with_table()).len());

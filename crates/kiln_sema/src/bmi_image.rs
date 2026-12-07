@@ -174,8 +174,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// references to non-dependent template locals instead of `ExprDeps::INSTANTIATION`.
 /// Version 178 (WP-4742) carries function template `Deduction` region spans
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
-/// Version 179 (WP-4654) delegates matched variable-template partial
-/// specializations to their caller substitution keys.
+/// Version 179 (WP-4654) carries the selection ledger (partial-selection
+/// records and resolved unit footprints) in `refs`.
 pub(crate) const IMAGE_VERSION: u32 = 179;
 
 /// "None" in an index or offset field.

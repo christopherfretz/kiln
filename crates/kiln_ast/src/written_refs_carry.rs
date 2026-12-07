@@ -39,6 +39,7 @@ use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
+use super::sel::{SelEvent, SelInterval, SelLedger, SelRange, SelRecord};
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeductionExtra, FailReason, FoundDecl, FoundKey,
     FoundSetId, FoundSetRec, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink,
@@ -52,7 +53,7 @@ use super::{
 };
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::ids::{DeclId, ExprId, TemplateParamListId};
+use crate::ids::{ArgListId, DeclId, ExprId, TemplateParamListId};
 use crate::names::{DeclName, DeclNameKind};
 
 /// The snapshot form of a recorded table: its state fields, each map as
@@ -152,6 +153,20 @@ pub struct WrittenRefsSection {
     spec_marks: Vec<u32>,
     /// The runs of declarations instantiations made, with `marks_on`.
     inst_decls: Vec<(u32, u32)>,
+    /// Selection-ledger consumption log (§18.14.13, WP-4654).
+    sel_log: Vec<SelEvent>,
+    /// Selection-ledger elaboration intervals, sorted by `DeclId`.
+    sel_elab: Vec<(DeclId, Vec<SelInterval>)>,
+    /// Selection-ledger lexical ranges, sorted by `DeclId`.
+    sel_lexical: Vec<(DeclId, Vec<SelRange>)>,
+    /// Selection-ledger partial-selection records, sorted by `(DeclId, ArgListId)`.
+    sel_records: Vec<((DeclId, ArgListId), SelRecord)>,
+    /// Selection-ledger imported module unit footprints, sorted by `DeclId`.
+    sel_imported_roots: Vec<(DeclId, Box<[DeclId]>)>,
+    /// Selection-ledger unknown imported units, sorted.
+    sel_unknown_units: Vec<DeclId>,
+    /// Selection-ledger pattern-region log upper bounds, sorted by `DeclId`.
+    sel_region_log_hi: Vec<(DeclId, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -184,6 +199,7 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 }
 
 impl WrittenRefs {
+    #[allow(clippy::too_many_lines, reason = "serializes every state field of WrittenRefs")]
     fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         WrittenRefsSection {
@@ -254,6 +270,42 @@ impl WrittenRefs {
             marks,
             spec_marks,
             inst_decls,
+            sel_log: self.sel.log.clone(),
+            sel_elab: {
+                let mut v: Vec<_> =
+                    self.sel.elab.iter().map(|(&k, val)| (k, val.clone())).collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
+            sel_lexical: {
+                let mut v: Vec<_> =
+                    self.sel.lexical.iter().map(|(&k, val)| (k, val.clone())).collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
+            sel_records: {
+                let mut v: Vec<_> =
+                    self.sel.records.iter().map(|(&k, val)| (k, val.clone())).collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
+            sel_imported_roots: {
+                let mut v: Vec<_> =
+                    self.sel.imported_roots.iter().map(|(&k, val)| (k, val.clone())).collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
+            sel_unknown_units: {
+                let mut v: Vec<_> = self.sel.unknown_units.iter().copied().collect();
+                v.sort_unstable();
+                v
+            },
+            sel_region_log_hi: {
+                let mut v: Vec<_> =
+                    self.sel.region_log_hi.iter().map(|(&k, &val)| (k, val)).collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
         }
     }
 
@@ -514,18 +566,89 @@ impl WrittenRefs {
         Ok(())
     }
 
+    fn sel_from_section(s: &mut WrittenRefsSection) -> Result<SelLedger, &'static str> {
+        let n = s.entries.len();
+        let log_len = s.sel_log.len();
+        if !s.keys_on {
+            if !s.sel_log.is_empty()
+                || !s.sel_elab.is_empty()
+                || !s.sel_lexical.is_empty()
+                || !s.sel_records.is_empty()
+                || !s.sel_imported_roots.is_empty()
+                || !s.sel_unknown_units.is_empty()
+                || !s.sel_region_log_hi.is_empty()
+            {
+                return Err("selection ledger data present when substitution keys were off");
+            }
+            return Ok(SelLedger::default());
+        }
+        if !s.sel_log.windows(2).all(|w| w[0].stamp <= w[1].stamp)
+            || !s.sel_log.iter().all(|ev| ev.stamp as usize <= n)
+        {
+            return Err("selection ledger consumption log out of order or out of range");
+        }
+        if !s.sel_elab.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.sel_elab.iter().all(|(_, ivs)| {
+                !ivs.is_empty() && ivs.iter().all(|iv| iv.lo < iv.hi && iv.hi as usize <= log_len)
+            })
+        {
+            return Err("selection ledger elaboration intervals out of order or out of range");
+        }
+        if !s.sel_lexical.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.sel_lexical.iter().all(|(_, rgs)| {
+                !rgs.is_empty()
+                    && rgs.iter().all(|r| {
+                        r.lo <= r.hi
+                            && r.hi as usize <= n
+                            && r.log_hi as usize <= log_len
+                            && (r.log_lo == u32::MAX || r.log_lo <= r.log_hi)
+                    })
+            })
+        {
+            return Err("selection ledger lexical ranges out of order or out of range");
+        }
+        if !s.sel_records.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("selection ledger records out of order or duplicate");
+        }
+        if !s.sel_imported_roots.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.sel_imported_roots.iter().all(|(_, roots)| !roots.is_empty())
+        {
+            return Err("selection ledger imported roots out of order or empty");
+        }
+        if !s.sel_unknown_units.windows(2).all(|w| w[0] < w[1]) {
+            return Err("selection ledger unknown units out of order or duplicate");
+        }
+        if !s.sel_region_log_hi.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s.sel_region_log_hi.iter().all(|&(_, hi)| hi as usize <= log_len)
+        {
+            return Err("selection ledger region log bounds out of order or out of range");
+        }
+        Ok(SelLedger {
+            log: std::mem::take(&mut s.sel_log),
+            elab: std::mem::take(&mut s.sel_elab).into_iter().collect(),
+            lexical: std::mem::take(&mut s.sel_lexical).into_iter().collect(),
+            records: std::mem::take(&mut s.sel_records).into_iter().collect(),
+            imported_roots: std::mem::take(&mut s.sel_imported_roots).into_iter().collect(),
+            unknown_units: std::mem::take(&mut s.sel_unknown_units).into_iter().collect(),
+            region_log_hi: std::mem::take(&mut s.sel_region_log_hi).into_iter().collect(),
+            range_cache: FxHashMap::default(),
+            gap_counts: super::sel::SelGapCounts::default(),
+        })
+    }
+
     /// The table a section decodes to, checked against itself (every
     /// entry, row and set id in range, every qualifier before the entry
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let subst = Self::subst_from_section(&mut s)?;
+        let sel = Self::sel_from_section(&mut s)?;
         let marks = (
             s.marks_on,
             std::mem::take(&mut s.marks),
             std::mem::take(&mut s.spec_marks),
             std::mem::take(&mut s.inst_decls),
         );
-        let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        let mut t = WrittenRefs { subst, sel, ..Self::from_section_main(s, on)? };
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
     }
@@ -1062,11 +1185,13 @@ impl WrittenRefs {
         let producer = self.subst.on;
         if !keys {
             self.subst = SubstTable::default();
+            self.sel = SelLedger::default();
             self.unrecorded.retain(|u| !u.keys_only());
             return;
         }
         if !producer {
             self.subst = SubstTable { on: true, ..SubstTable::default() };
+            self.sel = SelLedger::default();
             self.unrecorded.push(Unrecorded::PrefixKeys { files });
         }
     }
@@ -2049,7 +2174,7 @@ mod tests {
 
     /// An AST with one argument list (`<>`), for keys (ids are
     /// range-checked against the reading AST).
-    fn with_args() -> (Ast, crate::ids::ArgListId) {
+    fn with_args() -> (Ast, ArgListId) {
         let mut ast = new_ast();
         let l = ast.types.arg_list(&[]);
         (ast, l)
@@ -2235,7 +2360,7 @@ mod tests {
         }
     }
 
-    fn with_deduction_template() -> (Ast, crate::ids::ArgListId, DeclId) {
+    fn with_deduction_template() -> (Ast, ArgListId, DeclId) {
         let (mut ast, args) = with_args();
         let head = crate::DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
         let param = ast.builder().template_type_parm(head, 0, 0, false, false);
@@ -2504,7 +2629,7 @@ mod tests {
         // argument lists, expressions or types; payload bits a tag does
         // not use.
         let bad_slots = [
-            RootSlot::args(crate::ids::ArgListId::new(999)),
+            RootSlot::args(ArgListId::new(999)),
             RootSlot { tag: RootTag::Args, a: l.index(), b: 1 },
             RootSlot { tag: RootTag::NotReached, a: 1, b: 0 },
         ];

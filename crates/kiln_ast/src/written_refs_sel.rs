@@ -454,6 +454,29 @@ impl WrittenRefs {
         &log[start..end]
     }
 
+    /// Appends every declaration referenced by lexical unit `range` (its log
+    /// slice plus entry `entity` and `found` fields) to `out`.
+    pub fn sel_range_decls(&self, range: SelRange, out: &mut Vec<DeclId>) {
+        let events = if range.log_lo == u32::MAX {
+            self.sel_stamp_slice_capped(range.lo, range.hi, range.log_hi)
+        } else {
+            self.sel_log_slice(range.log_lo, range.log_hi)
+        };
+        for ev in events {
+            out.push(ev.decl);
+        }
+        let end = (range.hi as usize).min(self.entries.len());
+        let start = (range.lo as usize).min(end);
+        for r in &self.entries[start..end] {
+            if let Some(e) = r.entity {
+                out.push(e);
+            }
+            if let Some(f) = r.found {
+                out.push(f);
+            }
+        }
+    }
+
     /// True if any non-empty span in `spans` has at least one consumption event
     /// in its clamped stamp slice (doc §2.6 "Triviality").
     pub fn sel_spans_have_log_events(&self, spans: &[RegionSpan]) -> bool {

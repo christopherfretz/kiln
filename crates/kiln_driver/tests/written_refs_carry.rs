@@ -6809,3 +6809,233 @@ static_assert(__is_same(decltype(f_post(N::Y{})), long));
     .unwrap();
     assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
 }
+
+/// Doc §6 "Carriage" (WP-4654): D1, L1, T1, P1, C1 with the prelude (including
+/// warmed specializations and pattern templates) in a PCH and in a module
+/// interface; PCH vs direct and BMI image vs replay dumps and delegations agree.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests D1, L1, T1, P1, C1 carriage through PCH and BMI")]
+fn wp4654_selection_ledger_carries_d1_l1_t1_p1_c1_through_pch_and_bmi() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let prelude_pch = r"
+namespace N {
+  struct X { using tag = int; };
+  struct Tag {};
+  void bar(Tag);
+}
+template<class T> concept JustBar = requires(T t) { bar(t); };
+template<class T> constexpr bool impl = false;
+template<class T> requires JustBar<T> constexpr bool impl<T> = true;
+template<class T> constexpr char sel = 0;
+template<class T> requires JustBar<T> constexpr long sel<T> = 0;
+template<class T> constexpr auto outer2 = sel<T>;
+template<class T> constexpr bool v2 = impl<N::Tag>;
+template<class T> struct cimpl { static constexpr bool value = false; using type = char; };
+template<class T> requires JustBar<T> struct cimpl<T> { static constexpr bool value = true; using type = long; };
+constexpr bool warm_d1 = impl<N::Tag>;
+constexpr auto warm_t1 = sizeof(outer2<N::Tag>);
+constexpr bool warm_c1 = cimpl<N::Tag>::value;
+";
+    let prelude_bmi = r"
+namespace N {
+  struct X { using tag = int; };
+  struct Tag { using marker = int; };
+}
+template<class...> using void_t = void;
+template<class T, class = void> constexpr bool impl = false;
+template<class T> constexpr bool impl<T, void_t<typename T::marker>> = true;
+template<class T, class = void> constexpr char sel = 0;
+template<class T> constexpr long sel<T, void_t<typename T::marker>> = 0;
+template<class T> constexpr auto outer2 = sel<T>;
+template<class T> constexpr bool v2 = impl<N::Tag>;
+template<class T, class = void> struct cimpl { static constexpr bool value = false; using type = char; };
+template<class T> struct cimpl<T, void_t<typename T::marker>> { static constexpr bool value = true; using type = long; };
+inline constexpr bool warm_d1 = impl<N::Tag>;
+inline constexpr long warm_t1 = sel<N::Tag>;
+inline constexpr bool warm_c1 = cimpl<N::Tag>::value;
+";
+    let consumer = r"
+#define G sizeof(typename T::tag) > 0 &&
+template<class T> requires (G impl<N::Tag>) int f_d1(T);
+long f_d1(...);
+template<class T> requires (G []{ return impl<N::Tag>; }()) int f_l1(T);
+long f_l1(...);
+template<class T> requires (G sizeof(outer2<N::Tag>) == sizeof(long)) int f_t1(T);
+long f_t1(...);
+template<class T> requires (G v2<T>) int f_p1(T);
+long f_p1(...);
+template<class T> requires (G cimpl<N::Tag>::value) int f_c1(T);
+long f_c1(...);
+
+using R_d1 = decltype(f_d1(N::X{}));
+using R_l1 = decltype(f_l1(N::X{}));
+using R_t1 = decltype(f_t1(N::X{}));
+using R_p1 = decltype(f_p1(N::X{}));
+using R_c1 = decltype(f_c1(N::X{}));
+static_assert(__is_same(R_d1, int) && __is_same(R_l1, int) && __is_same(R_t1, int));
+static_assert(__is_same(R_p1, int) && __is_same(R_c1, int));
+";
+
+    let check_ast = |ast: &kiln_ast::Ast| {
+        let refs = &ast.written_refs;
+        let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+        for (fname, pname) in [
+            ("f_d1", "impl"),
+            ("f_l1", "impl"),
+            ("f_t1", "sel"),
+            ("f_p1", "impl"),
+            ("f_c1", "cimpl"),
+        ] {
+            let (sid, skey) = refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Satisfaction && name(k.template) == Some(fname))
+                .unwrap_or_else(|| panic!("missing sat:{fname}"));
+            assert_eq!(skey.unaccounted(), Some(0), "{fname} unaccounted");
+            let found = refs.subst_delegations(sid).iter().any(|&edge| {
+                edge.kind == SubstKind::PartialMatch
+                    && refs.subst_delegation_key(edge).is_some_and(|pid| {
+                        let pk = refs.subst_key(pid);
+                        name(pk.template) == Some(pname)
+                            && pk.outcome == SubstOutcome::Substituted
+                            && pk.unaccounted() == Some(0)
+                    })
+            });
+            assert!(found, "{fname} missing PartialMatch delegation to {pname}");
+        }
+    };
+
+    // 1. PCH snapshot vs direct -include parity.
+    let pch_dir = scratch("wp4654-carriage-pch");
+    std::fs::write(pch_dir.join("prelude.h"), prelude_pch).unwrap();
+    std::fs::write(pch_dir.join("use.cpp"), consumer).unwrap();
+    let made = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "prelude.h",
+            "-o",
+            "prelude.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "prelude.pch",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "prelude.h",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH vs direct dump parity");
+
+    let direct_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-include",
+        pch_dir.join("prelude.h").to_str().unwrap(),
+        pch_dir.join("use.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+
+    // 2. Module interface BMI image vs replay parity.
+    let bmi_dir = scratch("wp4654-carriage-bmi");
+    std::fs::write(
+        bmi_dir.join("prelude_m.cppm"),
+        format!("export module prelude_m;\nexport {{\n{prelude_bmi}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("use_m.cpp"), format!("import prelude_m;\n{consumer}")).unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "prelude_m.cppm",
+            "-o",
+            "prelude_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=prelude_m=prelude_m.pcm",
+            "use_m.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'prelude_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=prelude_m=prelude_m.pcm",
+            "use_m.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+
+    let bmi_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        &format!("-fmodule-file=prelude_m={}", bmi_dir.join("prelude_m.pcm").display()),
+        bmi_dir.join("use_m.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        check_ast(fe.ast);
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+}

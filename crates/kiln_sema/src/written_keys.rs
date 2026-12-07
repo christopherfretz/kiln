@@ -3655,6 +3655,12 @@ impl Sema<'_, '_> {
                 },
                 &mut region_roots,
             );
+            if let Some(imp) = self.ast.written_refs.sel_imported_roots_map().get(&region_key) {
+                region_roots.extend_from_slice(imp);
+            }
+            if self.ast.written_refs.sel_unknown_units().contains(&region_key) {
+                region_roots.push(region_key);
+            }
             for d in region_roots {
                 s.push_sel_root(d);
             }
