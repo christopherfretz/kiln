@@ -15472,6 +15472,178 @@ static_assert(__is_same(decltype(after_adl), long));
     }
 }
 
+/// WP-4670 PR 5 (F1): repeating a failed `Alias` that instantiates a class
+/// template whose body runs a discarded function template deduction (and nested
+/// failed partial match) reuses the cached class specialization on the second
+/// attempt, omitting those `Deduction`/`PartialMatch` delegations; shadow
+/// comparison treats that cached-reuse omission as consistent (0 mismatches)
+/// while keeping the `WrittenRefs` dump byte-identical with the verifier on/off.
+#[test]
+fn shadow_failed_repeat_cached_class_reuse_has_zero_mismatches() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const SOURCE: &str = r"
+struct Tag {};
+template<class T> T&& declval();
+
+template<class T> auto inner_probe(T) -> typename T::no_such_member;
+char inner_probe(...);
+
+template<class T, class = void> struct InnerTrait { static constexpr int v = 1; };
+template<class T> struct InnerTrait<T, typename T::no_such_type> { static constexpr int v = 2; };
+
+template<class T> struct CachedBox {
+    static constexpr int v = sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v;
+};
+
+template<class T> using OuterFail = decltype(CachedBox<T>::v, missing_fn(declval<T>()));
+
+template<class T, class = OuterFail<T>> int check(int);
+template<class T> long check(...);
+
+long r1 = check<Tag>(0);
+long r2 = check<Tag>(0);
+static_assert(__is_same(decltype(r1), long));
+static_assert(__is_same(decltype(r2), long));
+";
+
+    for clang_compat in [19, 22] {
+        let run_case = |verify_written_refs: bool| {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("shadow_cached_class.cpp", SOURCE.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                clang_compat,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let diags = sink.take();
+            assert!(
+                diags.is_empty(),
+                "compat {clang_compat} verify={verify_written_refs} unexpected diags: {diags:?}"
+            );
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            let outer_has_attempt_deleg =
+                tu.ast.written_refs.subst_keys().any(|(id, k)| {
+                    k.kind == SubstKind::Alias
+                        && k.outcome == SubstOutcome::Failed
+                        && tu
+                            .ast
+                            .decls
+                            .get(k.template)
+                            .name()
+                            .as_ident()
+                            .map(|s| tu.ast.symbols().as_str(s))
+                            == Some("OuterFail")
+                        && tu.ast.written_refs.subst_delegations(id).iter().any(|d| {
+                            matches!(d.kind, SubstKind::Deduction | SubstKind::PartialMatch)
+                        })
+                });
+            (dump, tu.shadow_failed_repeat_mismatches, outer_has_attempt_deleg)
+        };
+
+        let (dump_off, mm_off, has_deleg_off) = run_case(false);
+        let (dump_on, mm_on, has_deleg_on) = run_case(true);
+        assert!(has_deleg_off && has_deleg_on, "compat {clang_compat}:\n{dump_on}");
+        assert_eq!(
+            dump_off, dump_on,
+            "verifier must not alter WrittenRefs dump (compat {clang_compat})"
+        );
+        assert!(mm_off.is_empty());
+        assert!(
+            mm_on.is_empty(),
+            "cached class reuse must produce 0 shadow repeat mismatches (compat {clang_compat}): {mm_on:?}"
+        );
+    }
+}
+
+/// WP-4670 PR 5 (F2): an explicit-argument function template deduction whose
+/// return type carries a still-dependent `::type` (or dependent alias /
+/// multi-dependent `enable_if`) during `ExplicitArgSubstitution` did not
+/// perform a lookup yet; rejecting at `Deduce` or delegating to a failed alias
+/// at `Signature` must leave 0 `SpecMiss`es and `unaccounted=0` on every
+/// `Deduction` key.
+#[test]
+fn explicit_arg_rejected_deduction_still_dependent_no_miss() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SOURCE: &str = r"
+template<bool B, class T = void> struct EnableIf {};
+template<class T> struct EnableIf<true, T> { using type = T; };
+template<bool B, class T = void> using EnableIfT = typename EnableIf<B, T>::type;
+
+template<int I, class T> struct Elem { using type = T; };
+template<class T> struct Pair {};
+template<class... Ts> struct Tuple {};
+
+// Pattern 1: explicit-arg rejected deduction with dependent ::type in return type (std::get<0>(pair) vs tuple)
+template<int I, class T> typename Elem<I, Pair<T>>::type& get_val(Pair<T>&);
+template<int I, class... Ts> EnableIfT<(I >= sizeof...(Ts))> get_val(const Tuple<Ts...>&) = delete;
+template<int I, class... Ts> int& get_val(Tuple<Ts...>&);
+
+// Pattern 2: multi-dependent return type with explicit bool arg (std::__copy_move_a2)
+template<class T> struct IsChar { static constexpr bool value = false; };
+template<class T> struct Iter {};
+template<bool Move, class T>
+typename EnableIf<IsChar<T>::value, T*>::type copy_impl(Iter<T>, Iter<T>, T*);
+template<bool Move, class In, class Out>
+Out copy_impl(In, In, Out);
+
+int& use_get(Tuple<int, long>& t) { return get_val<0>(t); }
+char* use_copy(char* a, char* b, char* out) { return copy_impl<false>(a, b, out); }
+";
+
+    for clang_compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("explicit_dep_ret.cpp", SOURCE.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(diags.is_empty(), "compat {clang_compat} unexpected diags: {diags:?}\n{dump}");
+        assert!(
+            tu.shadow_failed_repeat_mismatches.is_empty(),
+            "compat {clang_compat} unexpected shadow mismatches: {:?}",
+            tu.shadow_failed_repeat_mismatches
+        );
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "compat {clang_compat} unexpected spec misses:\n{dump}"
+        );
+        let mut deduce_count = 0usize;
+        for (_, k) in tu.ast.written_refs.subst_keys() {
+            if k.kind == SubstKind::Deduction {
+                deduce_count += 1;
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "compat {clang_compat} deduction key unaccounted != 0:\n{dump}"
+                );
+            }
+        }
+        assert!(deduce_count >= 3, "compat {clang_compat} expected >= 3 deduce keys:\n{dump}");
+    }
+}
+
 /// WP-4705: `Deduction` NNS-access failures record `at=` on the failing
 /// dependent qualifier entry across both unconstrained and constrained
 /// (`requires`) function templates, using the incremental `KeyScopes` index.

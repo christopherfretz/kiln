@@ -834,7 +834,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         self.sema.ast.written_refs.note_pattern_node(new, w);
         // Its keyed row and expanded mark (spec/ast.md §18.14.2).
         if self.sema.ast.written_refs.subst_keys_on() {
-            let key = self.sema.written_row_keys(w, Some(old)).key;
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
             self.sema.note_keyed_still_dependent(w, key, old, new);
         }
     }

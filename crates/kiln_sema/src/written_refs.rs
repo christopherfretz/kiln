@@ -2321,7 +2321,7 @@ impl Sema<'_, '_> {
     /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
     ///    no uncovered attempt or non-attempt miss justifies it.
     fn verify_failed_attempt_evidence(&self) {
-        use kiln_ast::written_refs::SubstOutcome;
+        use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
         let Some(attempts) = &self.key_scopes.failed_attempts else { return };
         let wr = &self.ast.written_refs;
@@ -2350,8 +2350,20 @@ impl Sema<'_, '_> {
             for &w in &attempt.occurrences {
                 let at = wr.get(w).range.lo;
                 let key_covers = attempt.key.is_some_and(|k| {
-                    matches!(wr.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-                        && crate::written_keys::attempt_rows_cover(wr.subst_rows(k), w)
+                    let sk = wr.subst_key(k);
+                    matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                        && if sk.kind == SubstKind::Deduction {
+                            crate::written_keys::deduction_key_covers_occurrence(
+                                wr,
+                                sk.template,
+                                sk.args,
+                                wr.subst_rows(k),
+                                wr.subst_delegations(k),
+                                w,
+                            )
+                        } else {
+                            crate::written_keys::attempt_rows_cover(wr.subst_rows(k), w)
+                        }
                 });
                 if key_covers {
                     covered_by_key.insert((owner_first, at));

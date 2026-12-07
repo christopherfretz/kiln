@@ -737,12 +737,17 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return;
         };
-        let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
         } else {
             self.written_oper_sels(w, pattern, rebuilt, operands)
+        };
+        let node = Some(PatternNode::Oper(pattern, 0));
+        let keys = if !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent)) {
+            self.written_row_keys_still_dependent(w, node)
+        } else {
+            self.written_row_keys(w, node)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
@@ -767,11 +772,16 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(r));
             return;
         };
-        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
             self.written_oper_sels(w0, pattern, r, operands)
+        };
+        let node = Some(PatternNode::Oper(pattern, 0));
+        let keys = if !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent)) {
+            self.written_row_keys_still_dependent(w0, node)
+        } else {
+            self.written_row_keys(w0, node)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {

@@ -468,29 +468,26 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
+        let peeled = self.written_target_peeled(rebuilt);
+        let target = self.written_target(rebuilt);
         if self
             .written_current_instantiation_rebuild()
             .is_some_and(|scope| scope.entries.contains(&w.index()))
-            && let Target::Decl(entity, found) = self.written_target(rebuilt)
+            && let Target::Decl(entity, found) = target
         {
             self.resolve_written_ci_name(w, Some(node), entity, found, Some(rebuilt));
             return;
         }
+        if self.carry_still_dependent_expr(w, node, peeled, target) {
+            return;
+        }
         let keys = self.written_row_keys(w, Some(node));
-        let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
-        match self.written_target(rebuilt) {
-            // Still dependent (a generic lambda's body, a member template
-            // substituted with the outer arguments only): the rebuilt node
-            // stands for the entry in the next instantiation.
-            Target::Dependent(x) => {
-                self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(x));
-                return;
-            }
+        match target {
+            Target::Dependent(_) => unreachable!("handled above"),
             // An overload set awaits its use: the call that resolves it
             // records the row, whether by ordinary or by argument-dependent
             // lookup, also in a context that is itself a pattern (a
@@ -521,14 +518,6 @@ impl Sema<'_, '_> {
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
-            }
-            Target::Type(t)
-                if self.ast.types.is_dependent(t)
-                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
-            {
-                self.ast.written_refs.note_pattern_node(PatternNode::Expr(peeled), w);
-                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(peeled));
-                return;
             }
             Target::Type(t) => {
                 let e = self.written_type_entity(t, 0);
@@ -570,6 +559,33 @@ impl Sema<'_, '_> {
             Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
         self.note_written_spec_qualifiers(w, keys, nns);
+    }
+
+    /// Still-dependent expression carry (generic lambda body, outer-only
+    /// member template substitution, or explicit-arg deduction step): carries
+    /// the pattern node forward without recording an attempted lookup.
+    fn carry_still_dependent_expr(
+        &mut self,
+        w: WrittenRefId,
+        node: PatternNode,
+        peeled: ExprId,
+        target: Target,
+    ) -> bool {
+        let carried = match target {
+            Target::Dependent(x) => x,
+            Target::Type(t)
+                if self.ast.types.is_dependent(t)
+                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
+            {
+                peeled
+            }
+            _ => return false,
+        };
+        let key = self.written_row_keys_still_dependent(w, Some(node)).key;
+        let next = PatternNode::Expr(carried);
+        self.ast.written_refs.note_pattern_node(next, w);
+        self.note_keyed_still_dependent(w, key, node, next);
+        true
     }
 
     fn failed_pattern_expr_routes(
@@ -658,7 +674,7 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
             return;
         }
-        let keys = self.written_row_keys(w, None);
+        let keys = self.written_row_keys_still_dependent(w, None);
         self.note_keyed_designator_still_dependent(w, keys.key);
     }
 

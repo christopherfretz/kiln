@@ -452,10 +452,10 @@ pub(crate) struct KeyScopes {
     /// Incremental index of dependent `WrittenRefs` entries keyed by `range.lo`
     /// (first entry per location), populated lazily on demand so `Deduction`
     /// failure-site lookups run in amortized O(1).
-    dep_entry_by_loc: FxHashMap<kiln_source::Loc, WrittenRefId>,
+    dep_entry_by_loc: FxHashMap<Loc, WrittenRefId>,
     /// Additional dependent `WrittenRefs` entries sharing a `range.lo` already
     /// present in `dep_entry_by_loc`.
-    dep_entry_by_loc_extra: FxHashMap<kiln_source::Loc, Vec<WrittenRefId>>,
+    dep_entry_by_loc_extra: FxHashMap<Loc, Vec<WrittenRefId>>,
     /// Unusable declaration found by the most recent failed nested-name lookup
     /// in a failed-attempt scope (transient scratch, cleared by its consumer).
     pub(crate) last_failed_nns_found: Option<DeclId>,
@@ -624,6 +624,28 @@ fn rows_cover_written_binding(
     })
 }
 
+/// Whether a shadow `Skip` repeat's buffered delegations are consistent with
+/// the committed failed key's delegations: `repeat` must be an ordered
+/// subsequence of `committed`, and any omitted committed delegation must be a
+/// `SubstKind::Deduction` or `SubstKind::PartialMatch` attempt delegation
+/// (the two kinds `deduction_caller_mark` attaches across nested class/variable
+/// instantiations, which a repeat omits when reusing a cached specialization
+/// without re-instantiating its body).
+fn shadow_repeat_delegations_consistent(
+    committed: &[SubstDelegation],
+    repeat: &[SubstDelegation],
+) -> bool {
+    let mut ri = 0;
+    for &c in committed {
+        if repeat.get(ri) == Some(&c) {
+            ri += 1;
+        } else if !matches!(c.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return false;
+        }
+    }
+    ri == repeat.len()
+}
+
 /// Where the rows of a dependent name resolved now go (§18.14.3): the
 /// per-specialization table's key (§18.9.2) and the key scope that
 /// records, either or both.
@@ -763,7 +785,13 @@ impl Sema<'_, '_> {
             && verifier_on
             && !open
             && !image
-            && matches!(kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
+            && matches!(
+                kind,
+                SubstKind::PartialMatch
+                    | SubstKind::Alias
+                    | SubstKind::DefaultArg
+                    | SubstKind::NttpType
+            )
             && existing_key.is_some_and(|k| {
                 matches!(
                     self.ast.written_refs.subst_key(k).outcome,
@@ -2969,6 +2997,15 @@ impl Sema<'_, '_> {
     /// `KILN_VERIFY_WRITTEN_REFS=1` (WP-4670 PR 5). Records any row or
     /// delegation mismatch that production `Skip` did not already flag as
     /// `diverged`, without mutating `WrittenRefs` or failing valid code.
+    ///
+    /// A repeat can legitimately omit `SubstKind::Deduction` or
+    /// `SubstKind::PartialMatch` delegations that only ran during the first
+    /// attempt's uncached class/variable instantiation (the repeat reuses that
+    /// cached specialization without re-instantiating its body). Every
+    /// delegation the repeat does record must appear in the committed
+    /// delegation list in the same relative order, and omitting any
+    /// `Alias`/`DefaultArg`/`Satisfaction`/`NttpType` delegation still reports
+    /// a mismatch.
     fn compare_shadow_failed_repeat(
         &mut self,
         s: &KeyScope,
@@ -2982,7 +3019,10 @@ impl Sema<'_, '_> {
         }
         let refs = &self.ast.written_refs;
         let rows_differ = refs.subst_rows(existing) != s.rows.as_slice();
-        let delegations_differ = refs.subst_delegations(existing) != s.delegations.as_slice();
+        let delegations_differ = !shadow_repeat_delegations_consistent(
+            refs.subst_delegations(existing),
+            s.delegations.as_slice(),
+        );
         if rows_differ || delegations_differ {
             self.key_scopes.shadow_failed_repeats.push(ShadowFailedRepeat {
                 key: existing,
@@ -4156,13 +4196,17 @@ impl Sema<'_, '_> {
         if !self.records_failed_attempt_lookup(scope) {
             return;
         }
-        self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+        let s = &mut self.key_scopes.scopes[scope.index as usize];
+        s.events.push(ScopeEvent::FailedSite(w));
+        if s.shadow_failed {
+            s.skip_failed_entry.get_or_insert(w);
+        }
     }
 
     /// Records the failing dependent entry at `loc` in the active
     /// failed-attempt key scope's region (e.g. a nested-name-specifier
     /// component whose access check failed after lookup succeeded).
-    pub(crate) fn note_written_attempt_failure_at_loc(&mut self, loc: kiln_source::Loc) {
+    pub(crate) fn note_written_attempt_failure_at_loc(&mut self, loc: Loc) {
         if !loc.is_valid()
             || !self.ast.written_refs.subst_keys_on()
             || !self.inst.stack.is_sfinae()
@@ -4184,8 +4228,13 @@ impl Sema<'_, '_> {
             return;
         }
         if mode == KeyMode::Skip
-            && (!matches!(kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
-                || self.in_requirement_for_scope(scope))
+            && (!matches!(
+                kind,
+                SubstKind::PartialMatch
+                    | SubstKind::Alias
+                    | SubstKind::DefaultArg
+                    | SubstKind::NttpType
+            ) || self.in_requirement_for_scope(scope))
         {
             return;
         }
@@ -4203,7 +4252,11 @@ impl Sema<'_, '_> {
             if mode == KeyMode::Skip {
                 self.note_skip_failed_lookup(w);
             } else {
-                self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedSite(w));
+                let s = &mut self.key_scopes.scopes[scope.index as usize];
+                s.events.push(ScopeEvent::FailedSite(w));
+                if s.shadow_failed {
+                    s.skip_failed_entry.get_or_insert(w);
+                }
             }
         }
     }
@@ -4211,11 +4264,7 @@ impl Sema<'_, '_> {
     /// Looks up a dependent `WrittenRefs` entry whose `range.lo == loc` using
     /// an incremental per-`KeyScopes` cursor index so repeated `Deduction`
     /// failure-site lookups run in amortized O(1) without scanning the table.
-    fn dependent_entry_at_loc(
-        &mut self,
-        loc: kiln_source::Loc,
-        region_decl: DeclId,
-    ) -> Option<WrittenRefId> {
+    fn dependent_entry_at_loc(&mut self, loc: Loc, region_decl: DeclId) -> Option<WrittenRefId> {
         let len = self.ast.written_refs.len();
         let tgen = self.ast.written_refs.entries_truncation_gen();
         if len < self.key_scopes.dep_loc_indexed || tgen != self.key_scopes.dep_loc_truncation_gen {
@@ -4671,6 +4720,21 @@ impl Sema<'_, '_> {
         node: Option<PatternNode>,
     ) -> RowKeys {
         self.note_attempted_written_lookup(w);
+        self.written_row_keys_inner(w, node)
+    }
+
+    /// Like [`Self::written_row_keys`], for an occurrence carried forward as
+    /// still dependent (`SUBST_DEPENDENT`) without performing a lookup, so it
+    /// is not recorded as a reached lookup on an enclosing deduction attempt.
+    pub(crate) fn written_row_keys_still_dependent(
+        &mut self,
+        w: WrittenRefId,
+        node: Option<PatternNode>,
+    ) -> RowKeys {
+        self.written_row_keys_inner(w, node)
+    }
+
+    fn written_row_keys_inner(&mut self, w: WrittenRefId, node: Option<PatternNode>) -> RowKeys {
         let owner = self.written_key_owner();
         let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
             (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))
@@ -7563,5 +7627,163 @@ mod tests {
         assert!(mm_on[0].rows_differ);
         assert!(!mm_on[0].delegations_differ);
         assert_eq!(mm_on[0].kind, SubstKind::Alias);
+    }
+
+    /// WP-4670 PR 5 (F1): shadow repeat delegation comparison treats
+    /// committed-superset `Deduction`/`PartialMatch` omissions (cached class
+    /// instantiation reuse) as consistent while catching repeat-only,
+    /// reordered, and non-attempt omitted delegations.
+    #[test]
+    fn shadow_repeat_delegations_consistency() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::SubstDelegation;
+
+        with_diagnostics(|s, _| {
+            let tu = s.ast.tu;
+            let a1 = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let a2 = s.ast.types.arg_list(&[TemplateArg::ty(QualType::LONG)]);
+            let ded1 =
+                SubstDelegation { kind: SubstKind::Deduction, template: tu, args: a1, extra: 1 };
+            let ded2 =
+                SubstDelegation { kind: SubstKind::Deduction, template: tu, args: a2, extra: 1 };
+            let alias1 =
+                SubstDelegation { kind: SubstKind::Alias, template: tu, args: a1, extra: 0 };
+            let partial1 =
+                SubstDelegation { kind: SubstKind::PartialMatch, template: tu, args: a1, extra: 0 };
+
+            assert!(super::shadow_repeat_delegations_consistent(&[alias1, ded1], &[alias1, ded1]));
+            assert!(
+                super::shadow_repeat_delegations_consistent(
+                    &[alias1, partial1, ded1, ded2],
+                    &[alias1],
+                ),
+                "omitted Deduction/PartialMatch delegations from cached class reuse are consistent"
+            );
+            assert!(
+                !super::shadow_repeat_delegations_consistent(&[alias1], &[alias1, ded1]),
+                "repeat-only Deduction delegation must report mismatch"
+            );
+            assert!(
+                !super::shadow_repeat_delegations_consistent(&[alias1], &[alias1, partial1]),
+                "repeat-only PartialMatch delegation must report mismatch"
+            );
+            assert!(
+                !super::shadow_repeat_delegations_consistent(&[alias1, ded1], &[ded1]),
+                "omitted non-attempt (Alias) delegation must report mismatch"
+            );
+            assert!(
+                !super::shadow_repeat_delegations_consistent(&[ded1, ded2], &[ded2, ded1]),
+                "reordered Deduction delegations must report mismatch"
+            );
+        });
+    }
+
+    /// WP-4670 PR 5 (F3): `SubstKind::NttpType` failed `Skip` repeats
+    /// participate in shadow comparison under `KILN_VERIFY_WRITTEN_REFS=1`.
+    #[test]
+    fn shadow_compare_nttp_type_repeat_reports_mismatch() {
+        use kiln_ast::names::DeclName;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{FailReason, RegionPart, RegionSpan, SubstOutcome};
+        use kiln_ast::{DeclHead, QualType};
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("nttp.cpp", "a b c".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let span = |a, b| Span::new(lo(a), lo(b));
+            let tu = s.ast.tu;
+            let sym = s.ast.symbols().intern("other");
+            let head = DeclHead::new(tu, DeclName::ident(sym), lo(0));
+            let d2 = s.ast.builder().namespace(head, false, None);
+            let a1 = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+
+            let w1 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: span(0, 1),
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            let w2 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: span(2, 3),
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[RegionSpan {
+                    lo: w1.index() as u32,
+                    hi: w2.index() as u32 + 1,
+                    part: RegionPart::NttpType,
+                    index: 0,
+                }],
+            );
+            s.set_verify_written_substitutions(true);
+
+            let first = s
+                .key_scope_open_with_region(SubstKind::NttpType, tu, tu, a1, tu.raw(), None)
+                .unwrap();
+            let _ = s.key_scope_push(sref(s, first.0), row(w1, tu));
+            s.key_scope_unresolved_or_poison(w2, sref(s, first.0));
+            let k = s
+                .close_attempt_key(
+                    first,
+                    super::CloseKind::Failed {
+                        reason: FailReason::MISMATCH,
+                        reached: &[],
+                        stable: true,
+                    },
+                )
+                .expect("failed nttp-type commits");
+            assert_eq!(s.ast.written_refs.subst_key(k).outcome, SubstOutcome::Failed);
+
+            assert!(s.push_inst_frame(FrameKind::PriorArgSubstitution, tu, tu, lo(0)));
+            let rep = s
+                .key_scope_open_with_region(SubstKind::NttpType, tu, tu, a1, tu.raw(), None)
+                .unwrap();
+            assert!(s.key_scope_records(rep), "NttpType failed repeat must shadow-record");
+            let _ = s.key_scope_push(sref(s, rep.0), row(w1, d2));
+            s.key_scope_unresolved_or_poison(w2, sref(s, rep.0));
+            assert_eq!(
+                s.close_attempt_key(
+                    rep,
+                    super::CloseKind::Failed {
+                        reason: FailReason::MISMATCH,
+                        reached: &[],
+                        stable: true,
+                    },
+                ),
+                Some(k)
+            );
+            s.pop_inst_frame();
+
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
+            assert!(!s.ast.written_refs.subst_diverged(k));
+            let mm = s.shadow_failed_repeat_mismatches();
+            assert_eq!(mm.len(), 1);
+            assert_eq!(mm[0].kind, SubstKind::NttpType);
+            assert!(mm[0].rows_differ);
+            assert!(!mm[0].delegations_differ);
+        });
     }
 }

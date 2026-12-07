@@ -358,9 +358,16 @@ impl CensusReport {
         Ok(rep)
     }
 
-    /// Checks that no unaccounted count rose relative to `baseline`.
+    /// Checks that no unaccounted count or shadow-repeat mismatch count rose
+    /// relative to `baseline`.
     pub(crate) fn check_regressions(&self, baseline: &Self, name: &str) -> Vec<String> {
         let mut errs = Vec::new();
+        if self.shadow_repeat_mismatches > baseline.shadow_repeat_mismatches {
+            errs.push(format!(
+                "{name}: shadow-repeat-mismatches rose from {} to {}",
+                baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
+            ));
+        }
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
             let pairs = [
@@ -830,5 +837,11 @@ census-shadow-repeat-mismatches 1
         let regs = worse.check_regressions(&rep, "test");
         assert_eq!(regs.len(), 1);
         assert!(regs[0].contains("silent rose from 1 to 2"));
+
+        let mut worse_shadow = rep.clone();
+        worse_shadow.shadow_repeat_mismatches += 1;
+        let sregs = worse_shadow.check_regressions(&rep, "test");
+        assert_eq!(sregs.len(), 1);
+        assert!(sregs[0].contains("shadow-repeat-mismatches rose from 1 to 2"));
     }
 }

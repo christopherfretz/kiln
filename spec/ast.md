@@ -12194,10 +12194,13 @@ key's failure-point presence, reason, child delegation bounds, and
 discarded attempt has either a covering keyed row or a `SpecMiss`; rejects
 spurious `SpecMiss` rows at occurrences covered by failed keys when no
 uncovered attempt or non-attempt miss justifies them; and shadow-compares
-`Skip` repeats of committed failed identities, reporting row or delegation
-mismatches (e.g. `census-shadow-repeat-mismatches` under
-`-fkiln-dump-written-ref-census`) without altering `WrittenRefs` or failing
-valid code.
+`Skip` repeats of committed failed `PartialMatch`, `Alias`, `DefaultArg`, and
+`NttpType` identities, reporting row mismatches, repeat-only or reordered
+delegations, or omitted non-`Deduction` delegations (e.g.
+`census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
+committed-superset `Deduction` and `PartialMatch` delegations omitted due to
+cached class or variable specialization reuse are consistent) without altering
+`WrittenRefs` or failing valid code.
 
 ### 18.15 Token-less selections (WP-3706)
 
