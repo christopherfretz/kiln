@@ -1,128 +1,152 @@
-9:42-9:43  type  'A' -> A@9:16 in=Pair::first@9:44
-9:51-9:52  type  'B' -> B@9:25 in=Pair::second@9:53
-20:17-20:18  nns  'T' -> T@19:16 in=Body::a@20:23 exp=20:3
-20:20-20:21  type  'X' -> (dependent) q=20:17 in=Body::a@20:23 dep-lookup=type-member exp=20:3
-20:20-20:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-20:20-20:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-21:17-21:18  nns  'T' -> T@19:16 in=Body::b@21:23 exp=21:3
-21:20-21:21  type  'X' -> (dependent) q=21:17 in=Body::b@21:23 dep-lookup=type-member exp=21:3
-21:20-21:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-21:20-21:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-16:24-16:25  nns  'T' -> T@19:16 in=Body::c@22:9 exp=22:3
-16:27-16:28  type  'X' -> (dependent) q=16:24 in=Body::c@22:9 dep-lookup=type-member exp=22:3
-16:27-16:28  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-16:27-16:28  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-16:24-16:25  nns  'T' -> T@19:16 in=Body::d@23:9 exp=23:3
-16:27-16:28  type  'X' -> (dependent) q=16:24 in=Body::d@23:9 dep-lookup=type-member exp=23:3
-16:27-16:28  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-16:27-16:28  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-24:12-24:13  nns  'T' -> T@19:16 in=Body::plain_first@24:17
-24:15-24:16  type  'X' -> (dependent) q=24:12 in=Body::plain_first@24:17 dep-lookup=type-member
-24:15-24:16  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-24:15-24:16  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-25:17-25:18  nns  'T' -> T@19:16 in=Body::macro_second@25:23 exp=25:3
-25:20-25:21  type  'X' -> (dependent) q=25:17 in=Body::macro_second@25:23 dep-lookup=type-member exp=25:3
-25:20-25:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-25:20-25:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-26:17-26:18  nns  'T' -> T@19:16 in=Body::p1@26:23 exp=26:3
-26:20-26:21  type  'X' -> (dependent) q=26:17 in=Body::p1@26:23 dep-lookup=type-member exp=26:3
-26:20-26:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-26:20-26:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-26:17-26:18  nns  'T' -> T@19:16 in=Body::p1@26:23 exp=26:3
-26:20-26:21  type  'X' -> (dependent) q=26:17 in=Body::p1@26:23 dep-lookup=type-member exp=26:3
-26:20-26:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-26:20-26:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-17:17-17:21  template  'Pair' -> Pair@9:35 in=Body::p1@26:23 exp=26:3
-27:17-27:18  nns  'T' -> T@19:16 in=Body::p2@27:23 exp=27:3
-27:20-27:21  type  'X' -> (dependent) q=27:17 in=Body::p2@27:23 dep-lookup=type-member exp=27:3
-27:20-27:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-27:20-27:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-27:17-27:18  nns  'T' -> T@19:16 in=Body::p2@27:23 exp=27:3
-27:20-27:21  type  'X' -> (dependent) q=27:17 in=Body::p2@27:23 dep-lookup=type-member exp=27:3
-27:20-27:21  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-27:20-27:21  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-17:17-17:21  template  'Pair' -> Pair@9:35 in=Body::p2@27:23 exp=27:3
-28:28-28:29  nns  'T' -> T@19:16 in=Body::U1@28:9 exp=28:14
-28:31-28:32  type  'X' -> (dependent) q=28:28 in=Body::U1@28:9 dep-lookup=type-member exp=28:14
-28:31-28:32  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-28:31-28:32  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-29:28-29:29  nns  'T' -> T@19:16 in=Body::U2@29:9 exp=29:14
-29:31-29:32  type  'X' -> (dependent) q=29:28 in=Body::U2@29:9 dep-lookup=type-member exp=29:14
-29:31-29:32  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-29:31-29:32  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-30:25-30:26  nns  'T' -> T@19:16 in=x@30:31 exp=30:11
-30:28-30:29  type  'X' -> (dependent) q=30:25 in=x@30:31 dep-lookup=type-member exp=30:11
-30:28-30:29  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-30:28-30:29  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-30:51-30:52  nns  'T' -> T@19:16 in=Body::f1@30:8 exp=30:37
-30:54-30:55  type  'X' -> (dependent) q=30:51 in=Body::f1@30:8 dep-lookup=type-member exp=30:37
-30:54-30:55  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-30:54-30:55  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-31:25-31:26  nns  'T' -> T@19:16 in=x@31:31 exp=31:11
-31:28-31:29  type  'X' -> (dependent) q=31:25 in=x@31:31 dep-lookup=type-member exp=31:11
-31:28-31:29  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-31:28-31:29  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-31:51-31:52  nns  'T' -> T@19:16 in=Body::f2@31:8 exp=31:37
-31:54-31:55  type  'X' -> (dependent) q=31:51 in=Body::f2@31:8 dep-lookup=type-member exp=31:37
-31:54-31:55  type  'X' -> n::S1::X@11:20 spec=Body<n::S1>@19:26
-31:54-31:55  type  'X' -> n::S2::X@12:20 spec=Body<n::S2>@19:26
-35:34-35:35  type  'T' -> T@35:16 in=Partial@35:26
-35:51-35:52  nns  'T' -> T@35:16 in=Partial@35:26
-35:54-35:55  type  'X' -> (dependent) q=35:51 in=Partial@35:26 dep-lookup=type-member
-35:54-35:55  type  'X' -> n::S1::X@11:20 key=partial:Partial@35:26<n::S1, void>
-35:54-35:55  type  'X' -> n::S2::X@12:20 key=partial:Partial@35:26<n::S2, void>
-35:37-35:41  template  'Void' -> Void@8:26 in=Partial@35:26
-35:26-35:33  spec-target  'Partial' -> Partial@34:40 in=Partial@35:26
-36:17-36:18  nns  'T' -> T@35:16 in=Partial::m1@36:23 exp=36:3
-36:20-36:21  type  'X' -> (dependent) q=36:17 in=Partial::m1@36:23 dep-lookup=type-member exp=36:3
-36:20-36:21  type  'X' -> n::S1::X@11:20 spec=Partial<n::S1>@35:26
-36:20-36:21  type  'X' -> n::S2::X@12:20 spec=Partial<n::S2>@35:26
-37:17-37:18  nns  'T' -> T@35:16 in=Partial::m2@37:23 exp=37:3
-37:20-37:21  type  'X' -> (dependent) q=37:17 in=Partial::m2@37:23 dep-lookup=type-member exp=37:3
-37:20-37:21  type  'X' -> n::S1::X@11:20 spec=Partial<n::S1>@35:26
-37:20-37:21  type  'X' -> n::S2::X@12:20 spec=Partial<n::S2>@35:26
-41:39-41:40  type  'T' -> T@41:16 in=PartialMacro@41:26
-41:61-41:62  nns  'T' -> T@41:16 in=PartialMacro@41:26 exp=41:47
-41:64-41:65  type  'X' -> (dependent) q=41:61 in=PartialMacro@41:26 dep-lookup=type-member exp=41:47
-41:64-41:65  type  'X' -> n::S1::X@11:20 key=partial:PartialMacro@41:26<n::S1, void>
-41:64-41:65  type  'X' -> n::S2::X@12:20 key=partial:PartialMacro@41:26<n::S2, void>
-41:42-41:46  template  'Void' -> Void@8:26 in=PartialMacro@41:26
-41:26-41:38  spec-target  'PartialMacro' -> PartialMacro@40:40 in=PartialMacro@41:26
-42:17-42:18  nns  'T' -> T@41:16 in=PartialMacro::m1@42:23 exp=42:3
-42:20-42:21  type  'X' -> (dependent) q=42:17 in=PartialMacro::m1@42:23 dep-lookup=type-member exp=42:3
-42:20-42:21  type  'X' -> n::S1::X@11:20 spec=PartialMacro<n::S1>@41:26
-42:20-42:21  type  'X' -> n::S2::X@12:20 spec=PartialMacro<n::S2>@41:26
-43:17-43:18  nns  'T' -> T@41:16 in=PartialMacro::m2@43:23 exp=43:3
-43:20-43:21  type  'X' -> (dependent) q=43:17 in=PartialMacro::m2@43:23 dep-lookup=type-member exp=43:3
-43:20-43:21  type  'X' -> n::S1::X@11:20 spec=PartialMacro<n::S1>@41:26
-43:20-43:21  type  'X' -> n::S2::X@12:20 spec=PartialMacro<n::S2>@41:26
-46:6-46:7  nns  'n' -> n@10:11 in=b1@46:13 routes=ord(::->n@10:11)
-46:9-46:11  type  'S1' -> n::S1@11:8 q=46:6 in=b1@46:13 routes=qual(n@10:11->n::S1@11:8)
-46:1-46:5  template  'Body' -> Body@19:26 in=b1@46:13
-47:6-47:7  nns  'n' -> n@10:11 in=b2@47:13 routes=ord(::->n@10:11)
-47:9-47:11  type  'S2' -> n::S2@12:8 q=47:6 in=b2@47:13 routes=qual(n@10:11->n::S2@12:8)
-47:1-47:5  template  'Body' -> Body@19:26 in=b2@47:13
-48:9-48:10  nns  'n' -> n@10:11 in=p1@48:16 routes=ord(::->n@10:11)
-48:12-48:14  type  'S1' -> n::S1@11:8 q=48:9 in=p1@48:16 routes=qual(n@10:11->n::S1@11:8)
-48:1-48:8  template  'Partial' -> Partial@34:40 in=p1@48:16
-49:9-49:10  nns  'n' -> n@10:11 in=p2@49:16 routes=ord(::->n@10:11)
-49:12-49:14  type  'S2' -> n::S2@12:8 q=49:9 in=p2@49:16 routes=qual(n@10:11->n::S2@12:8)
-49:1-49:8  template  'Partial' -> Partial@34:40 in=p2@49:16
-50:14-50:15  nns  'n' -> n@10:11 in=pm1@50:21 routes=ord(::->n@10:11)
-50:17-50:19  type  'S1' -> n::S1@11:8 q=50:14 in=pm1@50:21 routes=qual(n@10:11->n::S1@11:8)
-50:1-50:13  template  'PartialMacro' -> PartialMacro@40:40 in=pm1@50:21
-51:14-51:15  nns  'n' -> n@10:11 in=pm2@51:21 routes=ord(::->n@10:11)
-51:17-51:19  type  'S2' -> n::S2@12:8 q=51:14 in=pm2@51:21 routes=qual(n@10:11->n::S2@12:8)
-51:1-51:13  template  'PartialMacro' -> PartialMacro@40:40 in=pm2@51:21
-keys  key=partial:Partial@35:26<n::S1, void> rows=1 unaccounted=0
-keys  key=partial:Partial@35:26<n::S1, void> root[0]=n::S1
-keys  key=partial:Partial@35:26<n::S1, void> root[1]=Void<typename n::S1::X>
-keys  key=partial:Partial@35:26<n::S2, void> rows=1 unaccounted=0
-keys  key=partial:Partial@35:26<n::S2, void> root[0]=n::S2
-keys  key=partial:Partial@35:26<n::S2, void> root[1]=Void<typename n::S2::X>
-keys  key=partial:PartialMacro@41:26<n::S1, void> rows=1 unaccounted=0
-keys  key=partial:PartialMacro@41:26<n::S1, void> root[0]=n::S1
-keys  key=partial:PartialMacro@41:26<n::S1, void> root[1]=Void<typename n::S1::X>
-keys  key=partial:PartialMacro@41:26<n::S2, void> rows=1 unaccounted=0
-keys  key=partial:PartialMacro@41:26<n::S2, void> root[0]=n::S2
-keys  key=partial:PartialMacro@41:26<n::S2, void> root[1]=Void<typename n::S2::X>
+11:42-11:43  type  'A' -> A@11:16 in=Pair::first@11:44
+11:51-11:52  type  'B' -> B@11:25 in=Pair::second@11:53
+23:17-23:18  nns  'T' -> T@22:16 in=Body::a@23:23 exp=23:3
+23:20-23:21  type  'X' -> (dependent) q=23:17 in=Body::a@23:23 dep-lookup=type-member exp=23:3
+23:20-23:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+23:20-23:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+24:17-24:18  nns  'T' -> T@22:16 in=Body::b@24:23 exp=24:3
+24:20-24:21  type  'X' -> (dependent) q=24:17 in=Body::b@24:23 dep-lookup=type-member exp=24:3
+24:20-24:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+24:20-24:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+18:24-18:25  nns  'T' -> T@22:16 in=Body::c@25:9 exp=25:3
+18:27-18:28  type  'X' -> (dependent) q=18:24 in=Body::c@25:9 dep-lookup=type-member exp=25:3
+18:27-18:28  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+18:27-18:28  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+18:24-18:25  nns  'T' -> T@22:16 in=Body::d@26:9 exp=26:3
+18:27-18:28  type  'X' -> (dependent) q=18:24 in=Body::d@26:9 dep-lookup=type-member exp=26:3
+18:27-18:28  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+18:27-18:28  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+27:12-27:13  nns  'T' -> T@22:16 in=Body::plain_first@27:17
+27:15-27:16  type  'X' -> (dependent) q=27:12 in=Body::plain_first@27:17 dep-lookup=type-member
+27:15-27:16  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+27:15-27:16  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+28:17-28:18  nns  'T' -> T@22:16 in=Body::macro_second@28:23 exp=28:3
+28:20-28:21  type  'X' -> (dependent) q=28:17 in=Body::macro_second@28:23 dep-lookup=type-member exp=28:3
+28:20-28:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+28:20-28:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+29:17-29:18  nns  'T' -> T@22:16 in=Body::p1@29:23 exp=29:3
+29:20-29:21  type  'X' -> (dependent) q=29:17 in=Body::p1@29:23 dep-lookup=type-member exp=29:3
+29:20-29:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+29:20-29:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+29:17-29:18  nns  'T' -> T@22:16 in=Body::p1@29:23 exp=29:3
+29:20-29:21  type  'X' -> (dependent) q=29:17 in=Body::p1@29:23 dep-lookup=type-member exp=29:3
+29:20-29:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+29:20-29:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p1@29:23 exp=29:3
+30:17-30:18  nns  'T' -> T@22:16 in=Body::p2@30:23 exp=30:3
+30:20-30:21  type  'X' -> (dependent) q=30:17 in=Body::p2@30:23 dep-lookup=type-member exp=30:3
+30:20-30:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+30:20-30:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+30:17-30:18  nns  'T' -> T@22:16 in=Body::p2@30:23 exp=30:3
+30:20-30:21  type  'X' -> (dependent) q=30:17 in=Body::p2@30:23 dep-lookup=type-member exp=30:3
+30:20-30:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+30:20-30:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+19:17-19:21  template  'Pair' -> Pair@11:35 in=Body::p2@30:23 exp=30:3
+31:28-31:29  nns  'T' -> T@22:16 in=Body::U1@31:9 exp=31:14
+31:31-31:32  type  'X' -> (dependent) q=31:28 in=Body::U1@31:9 dep-lookup=type-member exp=31:14
+31:31-31:32  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+31:31-31:32  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+32:28-32:29  nns  'T' -> T@22:16 in=Body::U2@32:9 exp=32:14
+32:31-32:32  type  'X' -> (dependent) q=32:28 in=Body::U2@32:9 dep-lookup=type-member exp=32:14
+32:31-32:32  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+32:31-32:32  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+33:25-33:26  nns  'T' -> T@22:16 in=x@33:31 exp=33:11
+33:28-33:29  type  'X' -> (dependent) q=33:25 in=x@33:31 dep-lookup=type-member exp=33:11
+33:28-33:29  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+33:28-33:29  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+33:51-33:52  nns  'T' -> T@22:16 in=Body::f1@33:8 exp=33:37
+33:54-33:55  type  'X' -> (dependent) q=33:51 in=Body::f1@33:8 dep-lookup=type-member exp=33:37
+33:54-33:55  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+33:54-33:55  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+34:25-34:26  nns  'T' -> T@22:16 in=x@34:31 exp=34:11
+34:28-34:29  type  'X' -> (dependent) q=34:25 in=x@34:31 dep-lookup=type-member exp=34:11
+34:28-34:29  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+34:28-34:29  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+34:51-34:52  nns  'T' -> T@22:16 in=Body::f2@34:8 exp=34:37
+34:54-34:55  type  'X' -> (dependent) q=34:51 in=Body::f2@34:8 dep-lookup=type-member exp=34:37
+34:54-34:55  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+34:54-34:55  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+35:17-35:18  nns  'T' -> T@22:16 in=Body::g1@35:25 shared=Body::h1@35:53 exp=35:3
+35:20-35:21  type  'X' -> (dependent) q=35:17 in=Body::g1@35:25 shared=Body::h1@35:53 dep-lookup=type-member exp=35:3
+35:20-35:21  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+35:20-35:21  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+35:43-35:44  nns  'T' -> T@22:16 in=(anonymous)@35:48 exp=35:29
+35:46-35:47  type  'X' -> (dependent) q=35:43 in=(anonymous)@35:48 dep-lookup=type-member exp=35:29
+35:46-35:47  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+35:46-35:47  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+35:71-35:72  nns  'T' -> T@22:16 in=(anonymous)@35:76 exp=35:57
+35:74-35:75  type  'X' -> (dependent) q=35:71 in=(anonymous)@35:76 dep-lookup=type-member exp=35:57
+35:74-35:75  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+35:74-35:75  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+20:26-20:27  nns  'T' -> T@22:16 in=Body::g2@36:8 shared=Body::h2@36:19 exp=36:3
+20:29-20:30  type  'X' -> (dependent) q=20:26 in=Body::g2@36:8 shared=Body::h2@36:19 dep-lookup=type-member exp=36:3
+20:29-20:30  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+20:29-20:30  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+20:26-20:27  nns  'T' -> T@22:16 in=(anonymous)@36:14 exp=36:12
+20:29-20:30  type  'X' -> (dependent) q=20:26 in=(anonymous)@36:14 dep-lookup=type-member exp=36:12
+20:29-20:30  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+20:29-20:30  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+20:26-20:27  nns  'T' -> T@22:16 in=(anonymous)@36:25 exp=36:23
+20:29-20:30  type  'X' -> (dependent) q=20:26 in=(anonymous)@36:25 dep-lookup=type-member exp=36:23
+20:29-20:30  type  'X' -> n::S1::X@13:20 spec=Body<n::S1>@22:26
+20:29-20:30  type  'X' -> n::S2::X@14:20 spec=Body<n::S2>@22:26
+40:34-40:35  type  'T' -> T@40:16 in=Partial@40:26
+40:51-40:52  nns  'T' -> T@40:16 in=Partial@40:26
+40:54-40:55  type  'X' -> (dependent) q=40:51 in=Partial@40:26 dep-lookup=type-member
+40:54-40:55  type  'X' -> n::S1::X@13:20 key=partial:Partial@40:26<n::S1, void>
+40:54-40:55  type  'X' -> n::S2::X@14:20 key=partial:Partial@40:26<n::S2, void>
+40:37-40:41  template  'Void' -> Void@10:26 in=Partial@40:26
+40:26-40:33  spec-target  'Partial' -> Partial@39:40 in=Partial@40:26
+41:17-41:18  nns  'T' -> T@40:16 in=Partial::m1@41:23 exp=41:3
+41:20-41:21  type  'X' -> (dependent) q=41:17 in=Partial::m1@41:23 dep-lookup=type-member exp=41:3
+41:20-41:21  type  'X' -> n::S1::X@13:20 spec=Partial<n::S1>@40:26
+41:20-41:21  type  'X' -> n::S2::X@14:20 spec=Partial<n::S2>@40:26
+42:17-42:18  nns  'T' -> T@40:16 in=Partial::m2@42:23 exp=42:3
+42:20-42:21  type  'X' -> (dependent) q=42:17 in=Partial::m2@42:23 dep-lookup=type-member exp=42:3
+42:20-42:21  type  'X' -> n::S1::X@13:20 spec=Partial<n::S1>@40:26
+42:20-42:21  type  'X' -> n::S2::X@14:20 spec=Partial<n::S2>@40:26
+46:39-46:40  type  'T' -> T@46:16 in=PartialMacro@46:26
+46:61-46:62  nns  'T' -> T@46:16 in=PartialMacro@46:26 exp=46:47
+46:64-46:65  type  'X' -> (dependent) q=46:61 in=PartialMacro@46:26 dep-lookup=type-member exp=46:47
+46:64-46:65  type  'X' -> n::S1::X@13:20 key=partial:PartialMacro@46:26<n::S1, void>
+46:64-46:65  type  'X' -> n::S2::X@14:20 key=partial:PartialMacro@46:26<n::S2, void>
+46:42-46:46  template  'Void' -> Void@10:26 in=PartialMacro@46:26
+46:26-46:38  spec-target  'PartialMacro' -> PartialMacro@45:40 in=PartialMacro@46:26
+47:17-47:18  nns  'T' -> T@46:16 in=PartialMacro::m1@47:23 exp=47:3
+47:20-47:21  type  'X' -> (dependent) q=47:17 in=PartialMacro::m1@47:23 dep-lookup=type-member exp=47:3
+47:20-47:21  type  'X' -> n::S1::X@13:20 spec=PartialMacro<n::S1>@46:26
+47:20-47:21  type  'X' -> n::S2::X@14:20 spec=PartialMacro<n::S2>@46:26
+48:17-48:18  nns  'T' -> T@46:16 in=PartialMacro::m2@48:23 exp=48:3
+48:20-48:21  type  'X' -> (dependent) q=48:17 in=PartialMacro::m2@48:23 dep-lookup=type-member exp=48:3
+48:20-48:21  type  'X' -> n::S1::X@13:20 spec=PartialMacro<n::S1>@46:26
+48:20-48:21  type  'X' -> n::S2::X@14:20 spec=PartialMacro<n::S2>@46:26
+51:6-51:7  nns  'n' -> n@12:11 in=b1@51:13 routes=ord(::->n@12:11)
+51:9-51:11  type  'S1' -> n::S1@13:8 q=51:6 in=b1@51:13 routes=qual(n@12:11->n::S1@13:8)
+51:1-51:5  template  'Body' -> Body@22:26 in=b1@51:13
+52:6-52:7  nns  'n' -> n@12:11 in=b2@52:13 routes=ord(::->n@12:11)
+52:9-52:11  type  'S2' -> n::S2@14:8 q=52:6 in=b2@52:13 routes=qual(n@12:11->n::S2@14:8)
+52:1-52:5  template  'Body' -> Body@22:26 in=b2@52:13
+53:9-53:10  nns  'n' -> n@12:11 in=p1@53:16 routes=ord(::->n@12:11)
+53:12-53:14  type  'S1' -> n::S1@13:8 q=53:9 in=p1@53:16 routes=qual(n@12:11->n::S1@13:8)
+53:1-53:8  template  'Partial' -> Partial@39:40 in=p1@53:16
+54:9-54:10  nns  'n' -> n@12:11 in=p2@54:16 routes=ord(::->n@12:11)
+54:12-54:14  type  'S2' -> n::S2@14:8 q=54:9 in=p2@54:16 routes=qual(n@12:11->n::S2@14:8)
+54:1-54:8  template  'Partial' -> Partial@39:40 in=p2@54:16
+55:14-55:15  nns  'n' -> n@12:11 in=pm1@55:21 routes=ord(::->n@12:11)
+55:17-55:19  type  'S1' -> n::S1@13:8 q=55:14 in=pm1@55:21 routes=qual(n@12:11->n::S1@13:8)
+55:1-55:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm1@55:21
+56:14-56:15  nns  'n' -> n@12:11 in=pm2@56:21 routes=ord(::->n@12:11)
+56:17-56:19  type  'S2' -> n::S2@14:8 q=56:14 in=pm2@56:21 routes=qual(n@12:11->n::S2@14:8)
+56:1-56:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm2@56:21
+keys  key=partial:Partial@40:26<n::S1, void> rows=1 unaccounted=0
+keys  key=partial:Partial@40:26<n::S1, void> root[0]=n::S1
+keys  key=partial:Partial@40:26<n::S1, void> root[1]=Void<typename n::S1::X>
+keys  key=partial:Partial@40:26<n::S2, void> rows=1 unaccounted=0
+keys  key=partial:Partial@40:26<n::S2, void> root[0]=n::S2
+keys  key=partial:Partial@40:26<n::S2, void> root[1]=Void<typename n::S2::X>
+keys  key=partial:PartialMacro@46:26<n::S1, void> rows=1 unaccounted=0
+keys  key=partial:PartialMacro@46:26<n::S1, void> root[0]=n::S1
+keys  key=partial:PartialMacro@46:26<n::S1, void> root[1]=Void<typename n::S1::X>
+keys  key=partial:PartialMacro@46:26<n::S2, void> rows=1 unaccounted=0
+keys  key=partial:PartialMacro@46:26<n::S2, void> root[0]=n::S2
+keys  key=partial:PartialMacro@46:26<n::S2, void> root[1]=Void<typename n::S2::X>

@@ -575,6 +575,27 @@ impl Substituter<'_, '_, '_> {
                 // check), each parameter is expanded on its own: a pack's
                 // elements carry its ABI (clang `TransformFunctionTypeParams`'
                 // `ExtParameterInfoBuilder`).
+                // For a function type written inside a declarator (e.g.
+                // `PASS(T::X) (*g)(PASS(T::X)), (*h)(PASS(T::X));`), its
+                // parameter list always follows the declarator-id `loc`.
+                // Advancing an Expansion scope's floor from the shared
+                // decl-specifier start to `loc` ensures a later declarator's
+                // parameters skip earlier declarators' occurrences (WP-4477).
+                let saved_param_scope = if own_decl.is_none()
+                    && let Some(sc) = self.written_scope
+                    && sc.anchor == loc
+                    && sc.side == crate::templ::written::WrittenSide::DeclExpansion
+                {
+                    let prev = self.written_scope;
+                    self.written_scope = Some(crate::templ::written::WrittenScope {
+                        side: crate::templ::written::WrittenSide::Expansion { include_end: true },
+                        bound: loc,
+                        ..sc
+                    });
+                    Some(prev)
+                } else {
+                    None
+                };
                 let mut info = p.info();
                 let (out, abis, origin) =
                     if info.param_abis() == 0 && nested.is_none() && own_decl.is_none() {
@@ -609,6 +630,9 @@ impl Substituter<'_, '_, '_> {
                         }
                         (res.map(|()| out), abis, origin)
                     };
+                if let Some(prev) = saved_param_scope {
+                    self.written_scope = prev;
+                }
                 (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
                 let out = out?;
                 if let Some(nested) = &nested {

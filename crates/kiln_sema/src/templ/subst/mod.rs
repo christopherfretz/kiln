@@ -803,7 +803,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             }
                         }
                         WrittenSide::After => r < sc.bound,
-                        WrittenSide::Expansion { .. } => false,
+                        WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -909,8 +909,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             );
         }
         let Some(sc) = self.written_scope.filter(|sc| {
-            matches!(sc.side, WrittenSide::After | WrittenSide::Expansion { .. })
-                && sc.anchor == loc
+            matches!(
+                sc.side,
+                WrittenSide::After | WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion
+            ) && sc.anchor == loc
                 && matches!(key, WrittenKey::Type(_))
         }) else {
             let r = self.sema.written_loc_in(key, loc, self.written_scope);
@@ -921,9 +923,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             return r;
         };
-        let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
+        let is_expansion =
+            matches!(sc.side, WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion);
+        let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at).filter(|&p| {
+            if is_expansion {
+                !crate::templ::written::token_cmp(self.sema.diags.sm(), p, sc.bound).is_lt()
+            } else {
+                p >= sc.bound
+            }
+        });
         let found = if let Some(p) = prev {
-            let l = if matches!(sc.side, WrittenSide::Expansion { .. }) {
+            let l = if is_expansion {
                 let l = self.sema.written_loc_in_expansion(key, sc, Some(p));
                 if self.in_partial_head && sc.limit.is_valid() && remember && l == loc {
                     self.written_guessed.borrow_mut().insert(loc);
@@ -944,8 +954,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 l
             };
             // None after the previous one: it stays.
-            let advances =
-                if matches!(sc.side, WrittenSide::Expansion { .. }) { l != loc } else { l > p };
+            let advances = if is_expansion { l != loc } else { l > p };
             let l = if advances { l } else { p };
             self.unguess(l);
             l

@@ -15523,6 +15523,7 @@ namespace n {
 #define PASS(x) x
 #define PASS2(x) PASS(x)
 #define WHOLE typename T::X
+#define TY PASS(typename T::X)
 #define FIELD(name) typename T::X name;
 #define TWO_FIELDS typename T::X m1; typename T::X m2;
 #define PAIR(x) Pair<x, x>
@@ -15546,6 +15547,8 @@ template <class T> struct Body {
     PAIR(typename T::X) p1;
     PAIR(typename T::X) p2;
     PASS(typename T::X) md1, (*md2)(PASS(typename T::X));
+    PASS(typename T::X) (*md_g)(PASS(typename T::X)), (*md_h)(PASS(typename T::X));
+    TY (*ty_g)(TY), (*ty_h)(TY);
     static PASS(typename T::X) s1;
     static PASS(typename T::X) s2;
     typedef PASS(typename T::X) TD1;
@@ -15621,6 +15624,10 @@ auto *vt_ptr = &vt<n::S>;
 auto *vt_ptr2 = &vt<n::S2>;
 ";
 
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`, `[temp.spec.partial.match]`,
+/// `[temp.arg.general]`): macro-spelled repeated dependent names across member
+/// declarations, shared multi-declarator decl-specifiers, and partial
+/// specialization bodies each get their own distinct per-specialization rows.
 #[test]
 fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
     let src = WP4477_SRC;
@@ -15643,6 +15650,8 @@ fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
 
                 let src_lines: Vec<&str> = src.lines().collect();
                 let mut dep_entries = 0usize;
+                let mut vt_partial_specs = 0usize;
+                let mut vt_partial_entries = 0usize;
                 for (id, row) in refs.iter() {
                     if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
                         continue;
@@ -15679,13 +15688,21 @@ fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
                             );
                         }
                     } else if line_text.contains("vt<T,") {
-                        // Variable template partial has its return type (2 specs)
-                        // and its Void<typename T::X> arg (2 partial keyed rows).
+                        // Variable template partial has its declared type (2 specs)
+                        // and its Void<typename T::X> arg (2 partial keyed rows
+                        // when keys are on, 0 spec rows when keys are off).
+                        vt_partial_entries += 1;
+                        vt_partial_specs += specs.len();
                         if keys {
                             assert_eq!(
                                 specs.len() + keyed.len(),
                                 2,
                                 "compat {compat} keys={keys}: var partial '{text}' at line {exp_line} expected 2 rows, got specs={specs:?} keyed={keyed:?}"
+                            );
+                        } else {
+                            assert!(
+                                specs.is_empty() || specs.len() == 2,
+                                "compat {compat} keys={keys}: var partial '{text}' at line {exp_line} expected 0 or 2 spec rows, got {specs:?}"
                             );
                         }
                     } else {
@@ -15696,11 +15713,59 @@ fn wp4477_macro_spelled_member_decls_get_distinct_spec_rows() {
                         );
                     }
                 }
+                assert_eq!(
+                    vt_partial_entries, 2,
+                    "compat {compat} keys={keys}: vt partial entries"
+                );
+                assert_eq!(vt_partial_specs, 2, "compat {compat} keys={keys}: vt partial specs");
                 assert!(
-                    dep_entries >= 48,
-                    "compat {compat} keys={keys}: expected >= 48 dependent entries, got {dep_entries}"
+                    dep_entries >= 54,
+                    "compat {compat} keys={keys}: expected >= 54 dependent entries, got {dep_entries}"
                 );
             });
         }
     }
+}
+
+/// WP-4477 (`[temp.inst]`): many macro-spelled members repeating the same
+/// dependent type key must resolve in `O(log N)` per lookup via the cached
+/// expansion-order index rather than scanning all recorded occurrences.
+#[test]
+fn wp4477_many_macro_spelled_members_stay_linear() {
+    use std::fmt::Write as _;
+
+    let mut src = String::from("#define PASS(x) x\n");
+    for i in 1..=8 {
+        let _ = writeln!(src, "struct S{i} {{ struct X {{}}; }};");
+    }
+    src.push_str("template <class T> struct B {\n");
+    for i in 1..=500 {
+        let _ = writeln!(src, "  PASS(typename T::X) m{i};");
+    }
+    src.push_str("};\n");
+    for i in 1..=8 {
+        let _ = writeln!(src, "B<S{i}> b{i};");
+    }
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    with_ast_options(&src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+        let mut count = 0usize;
+        for (id, row) in refs.iter() {
+            if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                && row.role == RefRole::Type
+                && sm.span_text(row.range) == Some("X")
+            {
+                assert_eq!(refs.specs_of(id).count(), 8);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 500);
+    });
 }

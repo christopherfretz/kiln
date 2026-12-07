@@ -1,6 +1,8 @@
-// WP-4477: macro-spelled repeated dependent names in class template and
-// partial specialization bodies each get their own per-specialization row
-// without colliding with earlier members or a partial's argument list.
+// WP-4477 ([temp.inst], [dcl.decl], [temp.spec.partial.match]): macro-spelled
+// repeated dependent names in class template bodies, shared multi-declarator
+// decl-specifiers, and partial specialization bodies each get their own
+// per-specialization row without colliding with earlier members or a partial's
+// argument list.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: subst-member-macro-occurrences.refs
@@ -15,6 +17,7 @@ struct S2 { struct X {}; };
 #define PASS(x) x
 #define WHOLE typename T::X
 #define PAIR(x) Pair<x, x>
+#define TY PASS(typename T::X)
 
 template<class T> struct Body {
   PASS(typename T::X) a;
@@ -29,6 +32,8 @@ template<class T> struct Body {
   using U2 = PASS(typename T::X);
   auto f1(PASS(typename T::X) x) -> PASS(typename T::X);
   auto f2(PASS(typename T::X) x) -> PASS(typename T::X);
+  PASS(typename T::X) (*g1)(PASS(typename T::X)), (*h1)(PASS(typename T::X));
+  TY (*g2)(TY), (*h2)(TY);
 };
 
 template<class T, class = void> struct Partial {};

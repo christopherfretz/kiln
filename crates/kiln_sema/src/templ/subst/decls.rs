@@ -808,7 +808,7 @@ impl Substituter<'_, '_, '_> {
             Some(&begin) if crate::templ::written::token_cmp(sm, begin, loc).is_lt() => {
                 WrittenScope {
                     anchor: loc,
-                    side: WrittenSide::Expansion { include_end: true },
+                    side: WrittenSide::DeclExpansion,
                     bound: begin,
                     limit: Loc::INVALID,
                 }
