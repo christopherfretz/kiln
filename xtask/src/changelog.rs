@@ -28,22 +28,27 @@ const README: &str = "README.md";
 const UNRELEASED: &str = "## [Unreleased]";
 
 const USAGE: &str = "\
-usage: cargo xtask changelog [--check | --preview | --write]
+usage: cargo xtask changelog [--check [--expect-empty] | --expect-empty | --preview [--into <version>] | [--write] [--into <version>]]
 
 Folds changelog.d/*.md fragments into CHANGELOG.md under `## [Unreleased]`
-(changelog.d/README.md).
+or a specific release heading `## [<version>]` (changelog.d/README.md).
 
-  (no option)   validate all fragments in changelog.d/, fold them into
-                CHANGELOG.md in deterministic order (Keep a Changelog kind,
-                ascending WP number, filename), and remove the folded
-                fragment files (keeps changelog.d/README.md; no-op if none)
-  --write       explicit alias for the default fold mode
-  --check       validate all fragments in changelog.d/ and the `## [Unreleased]`
-                anchor in CHANGELOG.md without modifying any file
-                (`cargo xtask ci --step lints` runs this)
-  --preview     validate all fragments and print the resulting CHANGELOG.md
-                to stdout without modifying any file or deleting fragments
-  -h, --help    print this message
+  (no option)      validate all fragments in changelog.d/, fold them into
+                   CHANGELOG.md in deterministic order (Keep a Changelog kind,
+                   ascending WP number, filename), and remove the folded
+                   fragment files (keeps changelog.d/README.md; no-op if none)
+  --write          explicit alias for the default fold mode
+  --into <version> fold (or preview) into `## [<version>]` /
+                   `## [<version>] - <date>` instead of `## [Unreleased]`
+                   (for late release-gate fixes or patch releases)
+  --check          validate all fragments in changelog.d/ and the `## [Unreleased]`
+                   anchor in CHANGELOG.md without modifying any file
+                   (`cargo xtask ci --step lints` runs this)
+  --expect-empty   with --check (or standalone, implying --check), fail naming
+                   any leftover fragment files in changelog.d/ (pre-tag check)
+  --preview        validate all fragments and print the resulting CHANGELOG.md
+                   to stdout without modifying any file or deleting fragments
+  -h, --help       print this message
 ";
 
 /// Keep a Changelog section kinds, in canonical output order.
@@ -105,10 +110,33 @@ enum Mode {
     Preview,
 }
 
+/// Which `## [...]` heading in `CHANGELOG.md` fragments fold into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target<'a> {
+    Unreleased,
+    Release(&'a str),
+}
+
+impl Target<'_> {
+    fn display_heading(self) -> String {
+        match self {
+            Self::Unreleased => UNRELEASED.to_owned(),
+            Self::Release(ver) => format!("## [{ver}]"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Args {
+    mode: Mode,
+    expect_empty: bool,
+    into: Option<String>,
+}
+
 /// Entry point for `cargo xtask changelog`.
 pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
-    let mode = match parse_args(args) {
-        Ok(Some(mode)) => mode,
+    let args = match parse_args(args) {
+        Ok(Some(args)) => args,
         Ok(None) => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -119,8 +147,15 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
         }
     };
     let root = crate::util::repo_root();
-    match mode {
-        Mode::Check => match load_and_plan(&root) {
+    match args.mode {
+        Mode::Check if args.expect_empty => match check_empty(&root) {
+            Ok(()) => {
+                eprintln!("xtask changelog: {DIR}/ is empty (0 fragments)");
+                ExitCode::SUCCESS
+            }
+            Err(problems) => fail(&problems),
+        },
+        Mode::Check => match load_and_plan(&root, Target::Unreleased, false) {
             Ok(plan) => {
                 eprintln!(
                     "xtask changelog: {} fragment(s) valid ({} section(s))",
@@ -131,33 +166,53 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
             }
             Err(problems) => fail(&problems),
         },
-        Mode::Preview => match preview(&root) {
-            Ok(rendered) => {
-                let mut stdout = std::io::stdout().lock();
-                if let Err(err) = stdout.write_all(rendered.as_bytes())
-                    && err.kind() != std::io::ErrorKind::BrokenPipe
-                {
-                    eprintln!("xtask changelog: write stdout failed: {err}");
-                    return ExitCode::FAILURE;
+        Mode::Preview => {
+            let res = match args.into.as_deref() {
+                Some(ver) => preview_into(&root, ver),
+                None => preview(&root),
+            };
+            match res {
+                Ok(rendered) => {
+                    let mut stdout = std::io::stdout().lock();
+                    if let Err(err) = stdout.write_all(rendered.as_bytes())
+                        && err.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        eprintln!("xtask changelog: write stdout failed: {err}");
+                        return ExitCode::FAILURE;
+                    }
+                    ExitCode::SUCCESS
                 }
-                ExitCode::SUCCESS
+                Err(problems) => fail(&problems),
             }
-            Err(problems) => fail(&problems),
-        },
-        Mode::Write => match fold(&root) {
-            Ok(summary) if summary.fragments == 0 => {
-                eprintln!("xtask changelog: no fragments to fold in {DIR}/");
-                ExitCode::SUCCESS
+        }
+        Mode::Write => {
+            let res = match args.into.as_deref() {
+                Some(ver) => fold_into(&root, ver),
+                None => fold(&root),
+            };
+            match res {
+                Ok(summary) if summary.fragments == 0 => {
+                    eprintln!("xtask changelog: no fragments to fold in {DIR}/");
+                    ExitCode::SUCCESS
+                }
+                Ok(summary) => {
+                    match args.into.as_deref() {
+                        None => eprintln!(
+                            "xtask changelog: folded {} fragment(s) ({} section(s)) into \
+                             {CHANGELOG}",
+                            summary.fragments, summary.sections
+                        ),
+                        Some(ver) => eprintln!(
+                            "xtask changelog: folded {} fragment(s) ({} section(s)) into \
+                             {CHANGELOG} under `## [{ver}]`",
+                            summary.fragments, summary.sections
+                        ),
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(problems) => fail(&problems),
             }
-            Ok(summary) => {
-                eprintln!(
-                    "xtask changelog: folded {} fragment(s) ({} section(s)) into {CHANGELOG}",
-                    summary.fragments, summary.sections
-                );
-                ExitCode::SUCCESS
-            }
-            Err(problems) => fail(&problems),
-        },
+        }
     }
 }
 
@@ -168,18 +223,68 @@ fn fail(problems: &[String]) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, String> {
+fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String> {
     let mut mode: Option<Mode> = None;
-    for arg in args {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(None),
-            "--check" => set_mode(&mut mode, Mode::Check)?,
-            "--preview" => set_mode(&mut mode, Mode::Preview)?,
-            "--write" => set_mode(&mut mode, Mode::Write)?,
-            other => return Err(format!("unknown argument `{other}`")),
+    let mut expect_empty = false;
+    let mut into: Option<String> = None;
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f.to_owned(), Some(v.to_owned())),
+            _ => (arg.clone(), None),
+        };
+        match flag.as_str() {
+            "-h" | "--help" if inline.is_none() => return Ok(None),
+            "--check" if inline.is_none() => set_mode(&mut mode, Mode::Check)?,
+            "--preview" if inline.is_none() => set_mode(&mut mode, Mode::Preview)?,
+            "--write" if inline.is_none() => set_mode(&mut mode, Mode::Write)?,
+            "--expect-empty" if inline.is_none() => expect_empty = true,
+            "--into" => {
+                if into.is_some() {
+                    return Err("`--into` may only be specified once".to_owned());
+                }
+                let ver = inline.or_else(|| it.next()).ok_or_else(|| {
+                    "`--into` requires a version (for example, `1.5.1`)".to_owned()
+                })?;
+                validate_into_version(&ver)?;
+                into = Some(ver);
+            }
+            _ => return Err(format!("unknown argument `{arg}`")),
         }
     }
-    Ok(Some(mode.unwrap_or(Mode::Write)))
+    if expect_empty {
+        if into.is_some() {
+            return Err("`--expect-empty` cannot be combined with `--into`".to_owned());
+        }
+        if let Some(m) = mode
+            && m != Mode::Check
+        {
+            return Err(
+                "`--expect-empty` can only be used with `--check` (or standalone)".to_owned()
+            );
+        }
+        return Ok(Some(Args { mode: Mode::Check, expect_empty: true, into: None }));
+    }
+    let resolved = mode.unwrap_or(Mode::Write);
+    if into.is_some() && resolved == Mode::Check {
+        return Err(
+            "`--into` cannot be combined with `--check` (use default `--write` or `--preview`)"
+                .to_owned(),
+        );
+    }
+    Ok(Some(Args { mode: resolved, expect_empty: false, into }))
+}
+
+fn validate_into_version(ver: &str) -> Result<(), String> {
+    if ver.is_empty()
+        || ver.starts_with('-')
+        || ver.contains(|c: char| c.is_whitespace() || c == '[' || c == ']')
+    {
+        return Err(format!(
+            "invalid `--into` version `{ver}`: expected a release version such as `1.5.1`"
+        ));
+    }
+    Ok(())
 }
 
 fn set_mode(slot: &mut Option<Mode>, next: Mode) -> Result<(), String> {
@@ -193,13 +298,29 @@ fn set_mode(slot: &mut Option<Mode>, next: Mode) -> Result<(), String> {
 /// Validates every fragment in `changelog.d/` and the `## [Unreleased]` anchor
 /// in `CHANGELOG.md` without modifying any file. Used by `cargo xtask ci --step lints`.
 pub fn check(root: &Path) -> Result<(), Vec<String>> {
-    load_and_plan(root).map(|_| ())
+    load_and_plan(root, Target::Unreleased, false).map(|_| ())
+}
+
+/// Validates the `## [Unreleased]` anchor and confirms `changelog.d/` contains
+/// no leftover fragment files (only `README.md` or empty). Used as a pre-tag check.
+pub fn check_empty(root: &Path) -> Result<(), Vec<String>> {
+    load_and_plan(root, Target::Unreleased, true).map(|_| ())
 }
 
 /// Returns the exact resulting `CHANGELOG.md` after folding all fragments in
-/// `changelog.d/`, without touching disk.
+/// `changelog.d/` under `## [Unreleased]`, without touching disk.
 pub fn preview(root: &Path) -> Result<String, Vec<String>> {
-    load_and_plan(root).map(|plan| plan.rendered)
+    preview_target(root, Target::Unreleased)
+}
+
+/// Returns the exact resulting `CHANGELOG.md` after folding all fragments in
+/// `changelog.d/` under `## [<version>]`, without touching disk.
+pub fn preview_into(root: &Path, version: &str) -> Result<String, Vec<String>> {
+    preview_target(root, Target::Release(version))
+}
+
+fn preview_target(root: &Path, target: Target<'_>) -> Result<String, Vec<String>> {
+    load_and_plan(root, target, false).map(|plan| plan.rendered)
 }
 
 /// Validates all fragments in `changelog.d/`, folds them into `CHANGELOG.md`
@@ -207,7 +328,18 @@ pub fn preview(root: &Path) -> Result<String, Vec<String>> {
 /// `changelog.d/README.md`). Zero fragments is a no-op that leaves
 /// `CHANGELOG.md` untouched.
 pub fn fold(root: &Path) -> Result<FoldSummary, Vec<String>> {
-    let plan = load_and_plan(root)?;
+    fold_target(root, Target::Unreleased)
+}
+
+/// Validates all fragments in `changelog.d/`, folds them into `CHANGELOG.md`
+/// under `## [<version>]` (matching `## [<version>]` or `## [<version>] - <date>`),
+/// and deletes the folded fragment files (preserving `changelog.d/README.md`).
+pub fn fold_into(root: &Path, version: &str) -> Result<FoldSummary, Vec<String>> {
+    fold_target(root, Target::Release(version))
+}
+
+fn fold_target(root: &Path, target: Target<'_>) -> Result<FoldSummary, Vec<String>> {
+    let plan = load_and_plan(root, target, false)?;
     if plan.fragment_paths.is_empty() {
         return Ok(FoldSummary { fragments: 0, sections: 0 });
     }
@@ -233,7 +365,7 @@ struct Plan {
     rendered: String,
 }
 
-fn load_and_plan(root: &Path) -> Result<Plan, Vec<String>> {
+fn load_and_plan(root: &Path, target: Target<'_>, expect_empty: bool) -> Result<Plan, Vec<String>> {
     let mut problems = Vec::new();
 
     let changelog_path = root.join(CHANGELOG);
@@ -245,7 +377,7 @@ fn load_and_plan(root: &Path) -> Result<Plan, Vec<String>> {
         }
     };
     if let Some(ref text) = changelog
-        && let Err(errs) = find_unreleased_anchor(text)
+        && let Err(errs) = find_anchor(text, target)
     {
         problems.extend(errs);
     }
@@ -274,6 +406,29 @@ fn load_and_plan(root: &Path) -> Result<Plan, Vec<String>> {
         }
     }
 
+    if let Some(ref text) = changelog {
+        for section in &sections {
+            let rendered_section = format!("{}\n\n{}", section.heading, section.body);
+            if changelog_contains_section(text, &rendered_section) {
+                problems.push(format!(
+                    "{DIR}/{}: section `{}` already appears verbatim in {CHANGELOG} (remove this \
+                     fragment if it was already folded, e.g. after merging a patch release branch)",
+                    section.filename, section.heading
+                ));
+            }
+        }
+    }
+
+    if expect_empty {
+        for path in &fragment_paths {
+            let rel = path.strip_prefix(root).unwrap_or(path).display();
+            problems.push(format!(
+                "{rel}: unexpected leftover fragment in {DIR}/ (`--expect-empty` requires no \
+                 fragments; fold before tagging)"
+            ));
+        }
+    }
+
     if !problems.is_empty() {
         return Err(problems);
     }
@@ -292,7 +447,7 @@ fn load_and_plan(root: &Path) -> Result<Plan, Vec<String>> {
             ))
         });
         let folded = render_sections(&sections);
-        insert_folded(&changelog, &folded)?
+        insert_folded(&changelog, &folded, target)?
     };
 
     Ok(Plan { fragment_paths, section_count, rendered })
@@ -522,23 +677,44 @@ fn parse_fragment(rel: &str, filename: &str, text: &str) -> Result<Vec<Section>,
                 continue;
             }
 
+            let had_blank = prev_blank;
             if prev_blank {
                 body.push("");
                 prev_blank = false;
             }
 
-            if let Some(after_dash) = l.strip_prefix("- ") {
+            if l.starts_with('#') {
+                problems.push(format!(
+                    "{rel}:{lno}: unexpected markdown heading `{l}`; fragments may only contain \
+                     `### <Kind>` headings"
+                ));
+                body.push(l);
+            } else if let Some(after_dash) = l.strip_prefix("- ") {
+                if !saw_bullet && !body.is_empty() && !had_blank {
+                    problems.push(format!(
+                        "{rel}:{lno}: missing blank line between lead-in prose and first `- ` \
+                         bullet"
+                    ));
+                }
                 if after_dash.trim().is_empty() {
                     problems.push(format!("{rel}:{lno}: empty bullet item"));
                 }
                 saw_bullet = true;
                 body.push(l);
-            } else if l.starts_with("  ") {
+            } else if l.starts_with(' ') || l.starts_with('\t') {
                 if !saw_bullet {
                     problems.push(format!(
                         "{rel}:{lno}: indented continuation line before any `- ` bullet item"
                     ));
+                } else if !l.starts_with("  ") {
+                    problems.push(format!(
+                        "{rel}:{lno}: expected a `- ` bullet item or 2-space-indented \
+                         continuation line, found `{l}`"
+                    ));
                 }
+                body.push(l);
+            } else if !saw_bullet {
+                // Optional lead-in prose paragraph(s) before the first `- ` bullet.
                 body.push(l);
             } else {
                 problems.push(format!(
@@ -552,6 +728,10 @@ fn parse_fragment(rel: &str, filename: &str, text: &str) -> Result<Vec<Section>,
 
         if body.is_empty() {
             problems.push(format!("{rel}:{heading_line_no}: section `{heading}` has no bullets"));
+        } else if !saw_bullet {
+            problems.push(format!(
+                "{rel}:{heading_line_no}: section `{heading}` has no `- ` bullet items"
+            ));
         } else {
             let index = sections.len();
             sections.push(Section {
@@ -589,40 +769,62 @@ fn parse_heading(line: &str) -> Result<(Kind, Option<&str>), String> {
     let Some(tail) = tag else {
         return Ok((kind, None));
     };
-    if !tail.starts_with('(') || !tail.ends_with(')') || !balanced_outer_parens(tail) {
+    if !validate_tag_groups(tail) {
         return Err(format!(
-            "invalid heading tag `{tail}`; expected parenthesized tag like `(WP-4737)`"
+            "invalid heading tag `{tail}`; expected one or more space-separated parenthesized \
+             tags like `(WP-4737)` or `(performance) (WP-3802)`"
         ));
     }
-    let inner = &tail[1..tail.len() - 1];
-    if inner.is_empty() || inner != inner.trim() {
-        return Err(format!(
-            "invalid heading tag `{tail}`; tag inside parentheses must be trimmed"
-        ));
-    }
-    Ok((kind, Some(inner)))
+    Ok((kind, Some(tail)))
 }
 
-/// Whether `s` starts with `(`, ends with the matching `)`, and never closes
-/// back to depth 0 before the final byte.
-fn balanced_outer_parens(s: &str) -> bool {
-    let mut depth = 0usize;
-    for (idx, b) in s.bytes().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                if depth == 0 {
-                    return false;
+/// Whether `s` consists of one or more single-space-separated `(<trimmed>)`
+/// groups with balanced parentheses and non-empty trimmed interiors.
+fn validate_tag_groups(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut pos = 0;
+    while pos < bytes.len() {
+        if bytes[pos] != b'(' {
+            return false;
+        }
+        let start = pos;
+        let mut depth = 0usize;
+        let mut close = None;
+        for (offset, &b) in bytes[start..].iter().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(start + offset);
+                        break;
+                    }
                 }
-                depth -= 1;
-                if depth == 0 && idx + 1 != s.len() {
-                    return false;
-                }
+                _ => {}
             }
-            _ => {}
+        }
+        let Some(end) = close else {
+            return false;
+        };
+        let inner = &s[start + 1..end];
+        if inner.is_empty() || inner != inner.trim() {
+            return false;
+        }
+        pos = end + 1;
+        if pos < bytes.len() {
+            if bytes[pos] != b' ' {
+                return false;
+            }
+            pos += 1;
+            if pos >= bytes.len() {
+                return false;
+            }
         }
     }
-    depth == 0
+    true
 }
 
 fn extract_wp_key(tag: Option<&str>) -> WpKey {
@@ -671,33 +873,72 @@ fn render_sections(sections: &[Section]) -> String {
     out
 }
 
-/// Returns `(heading_end, line_end)` byte offsets of the unique
-/// `## [Unreleased]` heading line in `changelog`.
-fn find_unreleased_anchor(changelog: &str) -> Result<(usize, usize), Vec<String>> {
+/// Whether `changelog` already contains `rendered_section` on exact line
+/// boundaries (catches duplicate fragments left behind on `main` after a
+/// cherry-picked fix is folded on a patch release branch and merged forward).
+fn changelog_contains_section(changelog: &str, rendered_section: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = changelog[start..].find(rendered_section) {
+        let idx = start + rel;
+        let end = idx + rendered_section.len();
+        let left_ok = idx == 0 || changelog.as_bytes()[idx - 1] == b'\n';
+        let right_ok = end == changelog.len()
+            || changelog.as_bytes()[end] == b'\n'
+            || changelog.as_bytes()[end] == b'\r';
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+/// Whether `line` is the target `## [...]` heading in `CHANGELOG.md`.
+fn matches_target_heading(line: &str, target: Target<'_>) -> bool {
+    match target {
+        Target::Unreleased => line == UNRELEASED,
+        Target::Release(version) => {
+            let Some(rest) = line.strip_prefix("## [") else {
+                return false;
+            };
+            let Some(after) = rest.strip_prefix(version) else {
+                return false;
+            };
+            let Some(after) = after.strip_prefix(']') else {
+                return false;
+            };
+            after.is_empty()
+                || after.strip_prefix(" - ").is_some_and(|date| !date.trim().is_empty())
+        }
+    }
+}
+
+/// Returns `(heading_end, line_end)` byte offsets of the unique target
+/// heading line in `changelog`.
+fn find_anchor(changelog: &str, target: Target<'_>) -> Result<(usize, usize), Vec<String>> {
     let mut found: Vec<(usize, usize, usize)> = Vec::new();
     let mut offset = 0;
     for (idx, chunk) in changelog.split_inclusive('\n').enumerate() {
         let line = chunk.strip_suffix('\n').unwrap_or(chunk);
         let line = line.strip_suffix('\r').unwrap_or(line);
-        if line == UNRELEASED {
+        if matches_target_heading(line, target) {
             found.push((idx + 1, offset + line.len(), offset + chunk.len()));
         }
         offset += chunk.len();
     }
+    let heading = target.display_heading();
     match found.as_slice() {
-        [] => Err(vec![format!("{CHANGELOG}: missing `{UNRELEASED}` heading")]),
+        [] => Err(vec![format!("{CHANGELOG}: missing `{heading}` heading")]),
         [(_, heading_end, line_end)] => Ok((*heading_end, *line_end)),
         [_, rest @ ..] => Err(rest
             .iter()
-            .map(|(line_no, _, _)| {
-                format!("{CHANGELOG}:{line_no}: duplicate `{UNRELEASED}` heading")
-            })
+            .map(|(line_no, _, _)| format!("{CHANGELOG}:{line_no}: duplicate `{heading}` heading"))
             .collect()),
     }
 }
 
-fn insert_folded(changelog: &str, folded: &str) -> Result<String, Vec<String>> {
-    let (heading_end, line_end) = find_unreleased_anchor(changelog)?;
+fn insert_folded(changelog: &str, folded: &str, target: Target<'_>) -> Result<String, Vec<String>> {
+    let (heading_end, line_end) = find_anchor(changelog, target)?;
     if folded.is_empty() {
         return Ok(changelog.to_owned());
     }
@@ -960,18 +1201,33 @@ All notable changes to kiln are documented in this file.
                     b"## [Unreleased]\n\n### Added (WP-1)\n\n- Stray.\n",
                 ),
                 ("changelog.d/no-blank.md", b"### Added (WP-1)\n- Missing blank.\n"),
-                ("changelog.d/non-bullet.md", b"### Added (WP-1)\n\nPlain prose line.\n"),
+                ("changelog.d/prose-only.md", b"### Added (WP-1)\n\nPlain prose line.\n"),
+                (
+                    "changelog.d/prose-after-bullet.md",
+                    b"### Added (WP-1)\n\n- A bullet.\n\nStray prose after bullet.\n",
+                ),
+                (
+                    "changelog.d/prose-no-blank.md",
+                    b"### Added (WP-1)\n\nLead-in without blank:\n- Bullet.\n",
+                ),
+                (
+                    "changelog.d/h4-heading.md",
+                    b"### Added (WP-1)\n\n#### Subheading\n\n- Bullet.\n",
+                ),
                 (
                     "changelog.d/conflict.md",
                     b"### Added (WP-1)\n\n<<<<<<< HEAD\n- A\n=======\n- B\n>>>>>>> main\n",
                 ),
                 ("changelog.d/non-utf8.md", &[0xff, 0xfe, b'\n']),
+                ("changelog.d/nul-byte.md", b"### Added (WP-1)\n\n- Has\0nul.\n"),
                 ("changelog.d/stray.txt", b"### Added\n\n- Wrong ext.\n"),
                 ("changelog.d/.hidden.md", b"### Added\n\n- Hidden.\n"),
                 ("changelog.d/bad name.md", b"### Added\n\n- Space in name.\n"),
                 ("changelog.d/sub/nested.md", b"### Added\n\n- Nested.\n"),
                 ("changelog.d/empty-section.md", b"### Added (WP-1)\n"),
                 ("changelog.d/bad-tag.md", b"### Added (WP-1\n\n- Unclosed paren.\n"),
+                ("changelog.d/bad-multi-tag.md", b"### Added (perf)(WP-1)\n\n- Missing space.\n"),
+                ("changelog.d/bad-tag-extra.md", b"### Added (perf) extra\n\n- Bare word.\n"),
                 ("changelog.d/double-blank.md", b"### Added (WP-1)\n\n\n- Double blank.\n"),
                 ("changelog.d/crlf.md", b"### Added (WP-1)\r\n\r\n- Windows newline.\r\n"),
                 ("changelog.d/leading-blank.md", b"\n### Added (WP-1)\n\n- Leading blank.\n"),
@@ -997,15 +1253,21 @@ All notable changes to kiln are documented in this file.
         expect("bad-kind.md:1:", "unknown heading kind `Foo`");
         expect("stray-unreleased.md:1:", "unexpected heading `## [Unreleased]`");
         expect("no-blank.md:2:", "missing blank line after heading");
-        expect("non-bullet.md:3:", "expected a `- ` bullet item");
+        expect("prose-only.md:1:", "has no `- ` bullet items");
+        expect("prose-after-bullet.md:5:", "expected a `- ` bullet item");
+        expect("prose-no-blank.md:4:", "missing blank line between lead-in prose");
+        expect("h4-heading.md:3:", "unexpected markdown heading `#### Subheading`");
         expect("conflict.md:3:", "contains git conflict marker");
         expect("non-utf8.md:", "not valid UTF-8");
+        expect("nul-byte.md:", "contains NUL bytes");
         expect("stray.txt:", "must end in `.md`");
         expect(".hidden.md:", "hidden files are not allowed");
         expect("bad name.md:", "invalid fragment filename");
         expect("changelog.d/sub:", "subdirectories are not allowed");
         expect("empty-section.md:1:", "has no bullets");
         expect("bad-tag.md:1:", "invalid heading tag");
+        expect("bad-multi-tag.md:1:", "invalid heading tag");
+        expect("bad-tag-extra.md:1:", "invalid heading tag");
         expect("double-blank.md:3:", "consecutive blank lines");
         expect("crlf.md:1:", "CRLF");
         expect("leading-blank.md:1:", "unexpected leading blank line");
@@ -1040,15 +1302,348 @@ All notable changes to kiln are documented in this file.
     #[test]
     fn cli_argument_parsing() {
         let p = |v: &[&str]| parse_args(v.iter().map(|s| (*s).to_owned()));
-        assert_eq!(p(&[]), Ok(Some(Mode::Write)));
-        assert_eq!(p(&["--write"]), Ok(Some(Mode::Write)));
-        assert_eq!(p(&["--check"]), Ok(Some(Mode::Check)));
-        assert_eq!(p(&["--preview"]), Ok(Some(Mode::Preview)));
+        let mk = |mode, expect_empty, into: Option<&str>| {
+            Ok(Some(Args { mode, expect_empty, into: into.map(str::to_owned) }))
+        };
+        assert_eq!(p(&[]), mk(Mode::Write, false, None));
+        assert_eq!(p(&["--write"]), mk(Mode::Write, false, None));
+        assert_eq!(p(&["--check"]), mk(Mode::Check, false, None));
+        assert_eq!(p(&["--check", "--expect-empty"]), mk(Mode::Check, true, None));
+        assert_eq!(p(&["--expect-empty", "--check"]), mk(Mode::Check, true, None));
+        assert_eq!(p(&["--expect-empty"]), mk(Mode::Check, true, None));
+        assert_eq!(p(&["--preview"]), mk(Mode::Preview, false, None));
+        assert_eq!(p(&["--into", "1.5.1"]), mk(Mode::Write, false, Some("1.5.1")));
+        assert_eq!(p(&["--into=1.5.1"]), mk(Mode::Write, false, Some("1.5.1")));
+        assert_eq!(p(&["--write", "--into", "1.5.0"]), mk(Mode::Write, false, Some("1.5.0")));
+        assert_eq!(p(&["--preview", "--into", "1.5.1"]), mk(Mode::Preview, false, Some("1.5.1")));
+        assert_eq!(p(&["--into=1.5.1", "--preview"]), mk(Mode::Preview, false, Some("1.5.1")));
         assert_eq!(p(&["-h"]), Ok(None));
         assert_eq!(p(&["--help"]), Ok(None));
         assert!(p(&["--check", "--preview"]).is_err());
         assert!(p(&["--write", "--check"]).is_err());
+        assert!(p(&["--check", "--into", "1.5.1"]).is_err());
+        assert!(p(&["--write", "--expect-empty"]).is_err());
+        assert!(p(&["--preview", "--expect-empty"]).is_err());
+        assert!(p(&["--expect-empty", "--into", "1.5.1"]).is_err());
+        assert!(p(&["--into"]).is_err());
+        assert!(p(&["--into="]).is_err());
+        assert!(p(&["--into", "--preview"]).is_err());
+        assert!(p(&["--into", "1.5.1]"]).is_err());
+        assert!(p(&["--into", "1.5.1", "--into", "1.5.2"]).is_err());
         assert!(p(&["--bogus"]).is_err());
+    }
+
+    #[test]
+    fn expect_empty_passes_when_only_readme_and_fails_listing_leftovers() {
+        let empty = tree(
+            "expect-empty-ok",
+            &[
+                ("CHANGELOG.md", BASE_CHANGELOG.as_bytes()),
+                ("changelog.d/README.md", b"# Readme\n"),
+            ],
+        );
+        assert_eq!(check_empty(&empty), Ok(()));
+        std::fs::remove_dir_all(&empty).unwrap();
+
+        let no_dir = tree("expect-empty-nodir", &[("CHANGELOG.md", BASE_CHANGELOG.as_bytes())]);
+        assert_eq!(check_empty(&no_dir), Ok(()));
+        std::fs::remove_dir_all(&no_dir).unwrap();
+
+        let nonempty = tree(
+            "expect-empty-fail",
+            &[
+                ("CHANGELOG.md", BASE_CHANGELOG.as_bytes()),
+                ("changelog.d/README.md", b"# Readme\n"),
+                ("changelog.d/wp-10.md", b"### Added (WP-10)\n\n- Entry A.\n"),
+                ("changelog.d/wp-20.md", b"### Fixed (WP-20)\n\n- Entry B.\n"),
+            ],
+        );
+        let errs = check_empty(&nonempty).unwrap_err();
+        assert_eq!(errs.len(), 2, "{errs:#?}");
+        assert!(errs.iter().any(|e| e.contains("changelog.d/wp-10.md")), "{errs:#?}");
+        assert!(errs.iter().any(|e| e.contains("changelog.d/wp-20.md")), "{errs:#?}");
+        std::fs::remove_dir_all(&nonempty).unwrap();
+    }
+
+    #[test]
+    fn fold_into_targets_dated_and_undated_release_headings() {
+        // Late fragment folded into an existing minor release heading (`## [1.4.0] - 2026-12-01`).
+        let dir = tree(
+            "into-minor",
+            &[
+                ("CHANGELOG.md", BASE_CHANGELOG.as_bytes()),
+                ("changelog.d/README.md", b"# Readme\n"),
+                ("changelog.d/wp-4999.md", b"### Fixed (WP-4999)\n\n- Late release-gate fix.\n"),
+            ],
+        );
+        let expected = "\
+# Changelog
+
+All notable changes to kiln are documented in this file.
+
+## [Unreleased]
+
+### Fixed (WP-4700)
+
+- Existing unreleased bullet line one
+  and continuation line two.
+
+## [1.4.0] - 2026-12-01
+
+### Fixed (WP-4999)
+
+- Late release-gate fix.
+
+### Added
+
+- Previous release entry.
+";
+        assert_eq!(preview_into(&dir, "1.4.0").unwrap(), expected);
+        // Preview must not mutate disk.
+        assert_eq!(std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap(), BASE_CHANGELOG);
+        assert!(dir.join("changelog.d/wp-4999.md").is_file());
+
+        assert_eq!(fold_into(&dir, "1.4.0").unwrap(), FoldSummary { fragments: 1, sections: 1 });
+        assert_eq!(std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap(), expected);
+        assert!(dir.join("changelog.d/README.md").is_file());
+        assert!(!dir.join("changelog.d/wp-4999.md").exists());
+        assert_eq!(check_empty(&dir), Ok(()));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Patch release fold into a newly added `## [1.5.1] - 2026-12-07` heading.
+        let patch_base = "\
+# Changelog
+
+## [Unreleased]
+
+## [1.5.1] - 2026-12-07
+
+## [1.5.0] - 2026-12-01
+
+### Added
+
+- Initial 1.5.0 entry.
+";
+        let patch_dir = tree(
+            "into-patch",
+            &[
+                ("CHANGELOG.md", patch_base.as_bytes()),
+                ("changelog.d/README.md", b"# Readme\n"),
+                ("changelog.d/wp-2.md", b"### Fixed (WP-2)\n\n- Cherry-picked patch fix.\n"),
+            ],
+        );
+        let patch_expected = "\
+# Changelog
+
+## [Unreleased]
+
+## [1.5.1] - 2026-12-07
+
+### Fixed (WP-2)
+
+- Cherry-picked patch fix.
+
+## [1.5.0] - 2026-12-01
+
+### Added
+
+- Initial 1.5.0 entry.
+";
+        assert_eq!(
+            fold_into(&patch_dir, "1.5.1").unwrap(),
+            FoldSummary { fragments: 1, sections: 1 }
+        );
+        assert_eq!(
+            std::fs::read_to_string(patch_dir.join("CHANGELOG.md")).unwrap(),
+            patch_expected
+        );
+        assert_eq!(check_empty(&patch_dir), Ok(()));
+        std::fs::remove_dir_all(&patch_dir).unwrap();
+
+        // Undated `## [1.5.1]` heading also matches.
+        let undated = tree(
+            "into-undated",
+            &[
+                ("CHANGELOG.md", b"# Changelog\n\n## [Unreleased]\n\n## [1.5.1]\n"),
+                ("changelog.d/wp-3.md", b"### Fixed (WP-3)\n\n- Undated release fix.\n"),
+            ],
+        );
+        assert_eq!(
+            preview_into(&undated, "1.5.1").unwrap(),
+            "# Changelog\n\n## [Unreleased]\n\n## [1.5.1]\n\n### Fixed (WP-3)\n\n- Undated release fix.\n"
+        );
+        std::fs::remove_dir_all(&undated).unwrap();
+    }
+
+    #[test]
+    fn into_rejects_missing_duplicate_and_prefix_collision_headings() {
+        let missing = tree(
+            "into-missing",
+            &[
+                ("CHANGELOG.md", b"# Changelog\n\n## [Unreleased]\n\n## [1.5.10] - 2026-12-07\n"),
+                ("changelog.d/wp-1.md", b"### Fixed (WP-1)\n\n- Fix.\n"),
+            ],
+        );
+        // `1.5.1` must not match `1.5.10`.
+        let errs = preview_into(&missing, "1.5.1").unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("missing `## [1.5.1]`")), "{errs:#?}");
+        assert!(fold_into(&missing, "1.5.1").is_err());
+        assert!(missing.join("changelog.d/wp-1.md").is_file());
+        std::fs::remove_dir_all(&missing).unwrap();
+
+        let dup = tree(
+            "into-dup",
+            &[
+                (
+                    "CHANGELOG.md",
+                    b"# Changelog\n\n## [Unreleased]\n\n## [1.5.1] - 2026-12-07\n\n## [1.5.1]\n",
+                ),
+                ("changelog.d/wp-1.md", b"### Fixed (WP-1)\n\n- Fix.\n"),
+            ],
+        );
+        let errs = preview_into(&dup, "1.5.1").unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("duplicate `## [1.5.1]`")), "{errs:#?}");
+        std::fs::remove_dir_all(&dup).unwrap();
+    }
+
+    #[test]
+    fn check_rejects_fragment_already_folded_into_changelog() {
+        let changelog = "\
+# Changelog
+
+## [Unreleased]
+
+## [1.5.1] - 2026-12-07
+
+### Fixed (WP-2)
+
+- Avoid crash when parsing empty patch input.
+
+## [1.5.0] - 2026-12-01
+
+### Added
+
+- Initial 1.5.0 entry.
+";
+        let dir = tree(
+            "already-folded",
+            &[
+                ("CHANGELOG.md", changelog.as_bytes()),
+                ("changelog.d/README.md", b"# Readme\n"),
+                (
+                    "changelog.d/wp-2.md",
+                    b"### Fixed (WP-2)\n\n- Avoid crash when parsing empty patch input.\n",
+                ),
+            ],
+        );
+        let errs = check(&dir).unwrap_err();
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("changelog.d/wp-2.md")
+                    && e.contains("already appears verbatim in CHANGELOG.md")
+            }),
+            "{errs:#?}"
+        );
+        assert!(preview(&dir).is_err());
+        assert!(fold(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn accepts_multi_tag_headings_and_prose_lead_in_paragraphs() {
+        let perf_frag = b"\
+### Changed (performance) (WP-3802)
+
+- Bounded the lexer's phase-2 clean-run scan.
+";
+        let prose_frag = b"\
+### Fixed (WP-3846)
+
+Regressions the 1.4.0 release gate's g++.dg row found, each fixed to
+clang 19's behaviour:
+
+Second optional lead-in paragraph.
+
+- First regression fix
+  with wrapped continuation.
+- Second regression fix.
+";
+        let earlier_changed = b"\
+### Changed (WP-3800)
+
+- Earlier changed item.
+";
+        let dir = tree(
+            "broad-grammar",
+            &[
+                ("CHANGELOG.md", b"# Changelog\n\n## [Unreleased]\n"),
+                ("changelog.d/README.md", b"# Readme\n"),
+                ("changelog.d/wp-3802.md", perf_frag),
+                ("changelog.d/wp-3846.md", prose_frag),
+                ("changelog.d/wp-3800.md", earlier_changed),
+            ],
+        );
+
+        assert_eq!(check(&dir), Ok(()));
+        let rendered = preview(&dir).unwrap();
+        let expected = "\
+# Changelog
+
+## [Unreleased]
+
+### Changed (WP-3800)
+
+- Earlier changed item.
+
+### Changed (performance) (WP-3802)
+
+- Bounded the lexer's phase-2 clean-run scan.
+
+### Fixed (WP-3846)
+
+Regressions the 1.4.0 release gate's g++.dg row found, each fixed to
+clang 19's behaviour:
+
+Second optional lead-in paragraph.
+
+- First regression fix
+  with wrapped continuation.
+- Second regression fix.
+";
+        assert_eq!(rendered, expected);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn historical_1_4_0_sections_parse_cleanly() {
+        let root = crate::util::repo_root();
+        let changelog = std::fs::read_to_string(root.join(CHANGELOG)).unwrap();
+        let lines: Vec<&str> = changelog.lines().collect();
+        let start = lines
+            .iter()
+            .position(|l| l.starts_with("## [1.4.0]"))
+            .expect("1.4.0 heading in CHANGELOG.md");
+        let end = lines[start + 1..]
+            .iter()
+            .position(|l| l.starts_with("## ["))
+            .map_or(lines.len(), |n| start + 1 + n);
+        let first_h3 = lines[start + 1..end]
+            .iter()
+            .position(|l| l.starts_with("### "))
+            .map(|n| start + 1 + n)
+            .expect("at least one ### section in 1.4.0");
+        let slice = lines[first_h3..end].join("\n").trim_end().to_owned() + "\n";
+        let parsed = parse_fragment("changelog.d/release-1.4.0.md", "release-1.4.0.md", &slice)
+            .expect("all 1.4.0 sections must satisfy fragment grammar");
+        assert!(parsed.len() >= 18, "expected all 1.4.0 sections, got {}", parsed.len());
+        assert!(
+            parsed.iter().any(|s| s.heading == "### Changed (performance) (WP-3802)"),
+            "missing multi-tag WP-3802 section"
+        );
+        assert!(
+            parsed.iter().any(|s| s.heading == "### Fixed (WP-3846)"),
+            "missing prose lead-in WP-3846 section"
+        );
     }
 
     #[test]

@@ -93,12 +93,16 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    same lines under `## [Unreleased]` (`changelog.d/README.md`). When
    multiple PRs touch the same WP (for example, `WP-4670` PR1..PR4), give
    each PR a distinct suffix such as `wp-4670-pr4.md` or
-   `wp-4670-deduce.md`. Each fragment holds one or more `### <Kind>` or
-   `### <Kind> (WP-NNN)` sections (`Added`, `Changed`, `Deprecated`,
-   `Removed`, `Fixed`, `Security`), a blank line, and `- ` bullet items
+   `wp-4670-deduce.md`. Each fragment holds one or more `### <Kind>`
+   sections (with optional space-separated parenthesized tags such as
+   `(WP-NNN)` or `(performance) (WP-NNN)`; allowed kinds: `Added`,
+   `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`), a blank line,
+   optional lead-in prose separated by a blank line, and `- ` bullet items
    (no `## [Unreleased]` header). `cargo xtask ci --step lints` runs
    `cargo xtask changelog --check`; use `cargo xtask changelog --preview`
-   to inspect the folded result. In-flight PRs that still edit
+   to inspect the folded result, `--into <version>` to fold late RC or
+   patch-release fragments into `## [<version>]`, and `--check
+   --expect-empty` before tagging. In-flight PRs that still edit
    `CHANGELOG.md` directly remain accepted until the next release.
 
 ## Review gates (supervisor)

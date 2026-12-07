@@ -2428,7 +2428,13 @@ runs, stopping at the first failing step:
    `changelog.d/README.md`): `CHANGELOG.md` carries a unique
    `## [Unreleased]` anchor and every file under `changelog.d/` other than
    `README.md` is a valid `.md` fragment of Keep a Changelog `### <Kind>`
-   sections; the local-path lint
+   sections (with optional space-separated parenthesized tags and optional
+   lead-in prose paragraphs before `- ` bullets) whose sections do not already
+   appear verbatim in `CHANGELOG.md`; `cargo xtask changelog`
+   also provides `--check --expect-empty` (pre-tag check failing on any
+   leftover fragment) and `--into <version>` (folding or previewing under a
+   unique `## [<version>]` / `## [<version>] - <date>` heading for late
+   release-gate fixes or patch releases); the local-path lint
    (`xtask/src/local_paths.rs`, WP-1886): no file `git ls-files` lists,
    other than binary (non-UTF-8 or NUL-holding) files, holds an absolute
    path starting `/Volumes/`, `/Users/`, `/home/<user>/` (a lower-case

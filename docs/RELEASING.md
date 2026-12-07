@@ -35,10 +35,10 @@ Run `cargo xtask changelog` **before** bumping the version and moving the
 `## [Unreleased]` heading above the new release section).
 
 Fix PRs that land between this fold and the final tag may add new fragments
-under `changelog.d/`. To avoid losing late fragments, verify right before
-tagging (step 8) that `cargo xtask changelog --check` passes and that
-`changelog.d/` contains only `README.md`; if any new fragment landed during
-the gate, fold it into the release section before tagging.
+under `changelog.d/`. Fold any late fragments into the release section before
+tagging with `cargo xtask changelog --into X.Y.Z` (preview first with
+`cargo xtask changelog --preview --into X.Y.Z`), and confirm right before
+tagging (step 8) that `cargo xtask changelog --check --expect-empty` passes.
 
 ## 3. The gate on the RC
 
@@ -163,16 +163,45 @@ an emptied explained list).
 
 ## 8. The tag and the announcement
 
-Before tagging, confirm `cargo xtask changelog --check` passes and
-`changelog.d/` contains only `README.md` (no unfolded fragments added by
-late gate fixes). The tag `vX.Y.Z` goes on the commit that adds the record,
-which changes only docs. `release.yml` publishes the archives from the tag.
-The announcement names the version, the CHANGELOG section and the record.
+Before tagging, run `cargo xtask changelog --check --expect-empty` to confirm
+no unfolded fragments remain in `changelog.d/`. If a late gate fix added a
+fragment after the version bump, fold it into the release section with
+`cargo xtask changelog --into X.Y.Z` (preview first with
+`cargo xtask changelog --preview --into X.Y.Z`) and re-run
+`cargo xtask changelog --check --expect-empty`. The tag `vX.Y.Z` goes on the
+commit that adds the record, which changes only docs. `release.yml` publishes
+the archives from the tag. The announcement names the version, the CHANGELOG
+section and the record.
 
 ## Patch releases
 
 A patch release (`X.Y.Z`, `Z > 0`) is cut from `release/X.Y`, as
-[VALIDATION.md](VALIDATION.md) "Patch releases" describes: the same
-gate runs on the branch head (steps 3 to 7), the hosted half from a
-`sweep/rc-X.Y.Z` push of that head, and the branch is merged forward
-into `main` after the tag.
+[VALIDATION.md](VALIDATION.md) "Patch releases" describes:
+
+1. Cherry-pick fixes from `main` (`git cherry-pick -x`) or commit new fixes on
+   `release/X.Y`; each fix carries its `changelog.d/<slug>.md` fragment.
+2. Add the `## [X.Y.Z] - YYYY-MM-DD` heading to `CHANGELOG.md` (if not yet
+   present), bump `[workspace.package] version`, and fold the branch's
+   fragments directly into that release section:
+
+   ```sh
+   cargo xtask changelog --preview --into X.Y.Z
+   cargo xtask changelog --into X.Y.Z
+   ```
+
+   Folding on `release/X.Y` populates `## [X.Y.Z] - YYYY-MM-DD` and deletes the
+   folded `changelog.d/<slug>.md` files on `release/X.Y`.
+3. Run the release gate on the branch head (steps 3 to 7), with the hosted half
+   from a `sweep/rc-X.Y.Z` push of that head.
+4. Before tagging `vX.Y.Z`, run `cargo xtask changelog --check --expect-empty`
+   to confirm no unfolded fragments remain on `release/X.Y`.
+5. Merge `release/X.Y` forward into `main` after the tag (keeping `main`'s
+   version and `[Unreleased]` section on any conflict while retaining the patch
+   release's `## [X.Y.Z]` section). For any fix that was cherry-picked from
+   `main`, git's three-way merge keeps `main`'s copy of `changelog.d/<slug>.md`
+   because the file is absent in both the merge base (`vX.Y.0`) and the
+   `release/X.Y` tip; `cargo xtask changelog --check` (run by CI) detects every
+   leftover fragment whose section already appears in `CHANGELOG.md` and fails
+   until those fragments are removed (`git rm changelog.d/<slug>.md`) in the
+   merge-forward commit so they are never folded a second time into the next
+   minor release.

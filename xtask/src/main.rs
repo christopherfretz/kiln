@@ -47,9 +47,10 @@ commands:
               (`cargo xtask test --help` for options; contract in spec/harness.md)
   bench       measure bench/ compile time and memory against bench/baselines
               (`cargo xtask bench --help` for options; contract in spec/bench.md)
-  changelog   fold changelog.d/*.md fragments into CHANGELOG.md under `## [Unreleased]`;
-              --check validates fragments (part of ci); --preview prints the folded file
-              (`cargo xtask changelog --help`; changelog.d/README.md)
+  changelog   fold changelog.d/*.md fragments into CHANGELOG.md under `## [Unreleased]`
+              (or `--into <ver>` for a release section); --check validates fragments
+              (part of ci; `--expect-empty` fails if any fragment remains); --preview
+              prints the folded file (`cargo xtask changelog --help`; changelog.d/README.md)
   clang-ast   print the oracle clang's AST of a file in the kiln dump format (spec/ast-dump.md §6;
               `cargo xtask clang-ast --help` for options)
   diag-split  move new kiln_diag id/group rows into their area files; --check fails on
