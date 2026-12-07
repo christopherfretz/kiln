@@ -83,6 +83,13 @@ crate you are changing before writing code.
   first.
 - **Diagnostic ids** go in kiln_diag's area files, sorted by name
   ([spec/diag.md](spec/diag.md) §2.4; `cargo xtask diag-split`).
+- **Changelog entries** go in per-PR files under `changelog.d/<slug>.md`
+  (use a distinct suffix such as `wp-4670-pr4.md` when multiple PRs touch
+  the same WP; see [changelog.d/README.md](changelog.d/README.md)).
+  `cargo xtask ci --step lints` validates them via `cargo xtask changelog
+  --check`, and `cargo xtask changelog --preview` shows the folded output.
+  In-flight PRs editing `CHANGELOG.md` directly remain accepted until the
+  next release.
 - **Public interfaces** between crates do not change without a spec
   update, because other work may be building against them.
 
