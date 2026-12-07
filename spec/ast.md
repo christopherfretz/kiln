@@ -10784,15 +10784,17 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed `PartialMatch`, `Alias`, and `DefaultArg` attempts can record
-  unresolved keyed rows (§18.14.2, §18.14.12); failing sites that cannot
-  record their failing name or qualifier prefix still poison the scope.
+  and failed `PartialMatch`, `Alias`, `DefaultArg`, and `Deduction`
+  attempts can record unresolved keyed rows (§18.14.2, §18.14.12); failing
+  sites that cannot record their failing name or qualifier prefix still
+  poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  `PartialMatch`, `Alias`, or `DefaultArg` substitution can also commit its
-  buffer as a `Failed` attempt key (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` substitution can
+  also commit its buffer as a `Failed` or `Rejected` attempt key
+  (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
@@ -10901,6 +10903,7 @@ Where each kind's scope opens and closes:
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
+| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
 
 #### 18.14.4 Row order
 
@@ -11274,12 +11277,97 @@ Over-reporting is acceptable; under-reporting is a defect.
   For example, a row resolving `Trait<T>::value` records its binding
   while evaluating that variable's initializer can perform dependent
   lookup outside the key's region. The miss is charged whether or not
-  the variable's initializer has been instantiated yet.
+  the variable's initializer has been instantiated yet, except when the
+  source initializer and its substituted expression form a pure constant
+  expression that cannot perform dependent lookup, invoke a function or
+  overloaded operator, or depend on a template record's layout (WP-4696,
+  WP-4712). The exempt value forms are:
+  - integer, boolean, character, floating-point, `nullptr`, and string
+    literals whose substituted expression has the same literal kind;
+  - non-pack non-type template parameters substituting to
+    `SubstNonTypeTemplateParmExpr` (dereferencing a pointer NTTP with
+    builtin `*` or reading a reference NTTP reads the bound object's
+    current value, consistent with the base model's coverage of
+    non-templated entities);
+  - non-value-dependent variable and enumerator references whose own
+    initializers are recursively pure (no dependent initializer);
+  - `sizeof...` (`SizeOfPackExpr`, outside variable-template
+    own-initializer checks) substituting to `SizeOfPackExpr` or
+    `IntegerLiteral`;
+  - `sizeof`, `alignof`, `__alignof`, and `__datasizeof` on a
+    non-dependent or non-pack type-parameter operand whose **substituted**
+    canonical type has a fixed layout: builtin, `_BitInt`, pointer,
+    reference, member pointer, `_Complex`, `_Atomic`, vector, constant
+    array of fixed-layout element, non-instantiated `enum`, or a defined
+    non-template, non-instantiated `record` whose bases and fields
+    recursively have fixed layout (a non-template record whose layout
+    depends on an unrelated template specialization, e.g. through an
+    array bound such as `struct SA { char a[Tm<4>::v]; }`, lies outside
+    this check, consistent with WP-4641's boundary for non-templated
+    code);
+  - the 28 pure builtin identity/category/qualifier type traits listed
+    below, with matching trait kind and pure type operands;
+  - transparent wrappers (`ParenExpr`, `ExprWithCleanups`,
+    `ConstantExpr`, and `ImplicitCastExpr` with a safe builtin cast kind)
+    and explicit casts (`CStyleCastExpr`, `CXXStaticCastExpr`,
+    `CXXFunctionalCastExpr`) with matching kind, pure target type, pure
+    operand, and concrete `CastKind` in `{NoOp, LValueToRValue,
+    IntegralCast, IntegralToBoolean, BooleanToSignedIntegral,
+    IntegralToFloating, FloatingToIntegral, FloatingToBoolean,
+    FloatingCast, NullToPointer, NullToMemberPointer, PointerToBoolean,
+    ToVoid}` (`CastKind::Dependent` is stripped only on the source
+    pattern, never accepted on the concrete expression); and
+  - builtin `UnaryOperator` (excluding `co_await`), `BinaryOperator`
+    (excluding `<=>`), and `ConditionalOperator` with matching source and
+    concrete operator, recursively pure operands, and every concrete
+    operand (checked both at the operand and through every `ParenExpr`,
+    `ExprWithCleanups`, `ConstantExpr`, and safe builtin
+    `ImplicitCastExpr` wrapper; non-builtin implicit conversions such as
+    user-defined conversions fail closed) having a non-dependent
+    canonical non-reference type that is neither a class (`Record`) nor
+    an enumeration (`Enum`); per `[over.match.oper]/1`, no overloaded
+    operator lookup (member, unqualified, or ADL) can occur on such
+    operands, while any enum or class operand and all
+    `CXXOperatorCallExpr` / `CXXRewrittenBinaryOperator` nodes stay
+    fail-closed.
+
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
   earlier dependent initializer. An inherited declaration contributes a
-  miss when the naming class has a dependent base in its instantiation
-  pattern. During constant evaluation, a call can contribute a miss when
+  miss when the naming class or any reachable concrete base has a
+  dependent instantiation pattern with a pack-expansion base-specifier
+  or a dependent base-specifier type that is not provably pure (WP-4696).
+  A dependent base-specifier type is pure when it is
+  non-instantiation-dependent, a non-pack type parameter, or built from
+  pure types through transparent wrappers (`Paren`, `Typedef`, `Using`,
+  `SubstTemplateTypeParm`, `Attributed`, `InjectedClassName`,
+  non-dependent `Elaborated`), pointers/references, `UnaryTransform`, an
+  unconstrained `TypeAliasTemplate` specialization with pure arguments
+  and pure underlying type, an unconstrained `ClassTemplate`
+  specialization with pure arguments (pure types, concrete values,
+  non-dependent or pure value expressions, or packs thereof) whose
+  partial specializations are all unconstrained and use only structural
+  arguments (non-dependent types, type parameters,
+  pointers/references/arrays/member pointers/unconstrained class
+  template specializations over structural arguments, concrete values,
+  bare non-type template parameters, or packs thereof), or a
+  `DependentName` member type of a non-dependent prefix and pure direct
+  class-template specialization whose primary pattern and every partial
+  specialization either defines the member locally as typedef/type-alias
+  declarations of pure types or inherits it through non-pack pure bases
+  whose member type is recursively pure (failing closed if any base
+  walk hits a cycle, step budget, depth limit, or incomplete record,
+  even when a sibling base is pure). The base-chain walk is memoized
+  per TU (invalidated when new partial specializations are declared,
+  never caching cycle-, budget-, depth-, or incomplete-record-tainted
+  results) with a per-check step budget that fails closed when
+  exhausted. This base-chain exemption is sound because a pure chain
+  performs no unconstrained or ADL lookup, constraint evaluation, base
+  pack expansion, impure value evaluation, or non-structural partial
+  selection: its base graph is a pure structural function of the
+  specialization's template arguments, so any edit that changes which
+  specialization or base is selected changes the found specialization
+  recorded in the key's row. During constant evaluation, a call can contribute a miss when
   substituting its constexpr function's pattern body can need dependent
   lookup, or when the instantiated body has no pattern body to check.
   This also covers lambda call operators, constructor bodies, written
@@ -11328,10 +11416,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   forwarding template-id needs a full plain type argument list and an
   unconstrained primary without partial specializations.
   A reference with a value-dependent initializer adds a miss when the
-  account cannot link it this way. A primary initializer consisting of a
-  pure builtin trait can be exempt when the variable template has no
-  partial specializations and the operands name its bare type parameters
-  and substitute to the key's own type arguments. The exempt traits are
+  account cannot link it this way. A primary initializer consisting of
+  one of the pure constant expression forms above (excluding
+  `sizeof...`, with every non-type parameter naming one of the variable
+  template's own non-pack parameters and every type operand naming one
+  of its bare non-pack type parameters and substituting to one of the
+  key's canonical type arguments) can be exempt when the variable
+  template has no partial specializations (WP-4629, WP-4712). The exempt
+  traits are
   `__is_same`, `__is_void`, `__is_nullptr`,
   `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
   `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,
@@ -11459,14 +11551,17 @@ increment `subst_withheld_defaults()` and the memory report's
 
 The table represents discarded substitutions with outcome `Failed` or
 `Rejected`. Partial specialization matching, alias template substitution,
-and class/variable/alias default template argument substitution commit a
-`Failed` key when the substitution has concrete arguments and reached at
-least one lookup, delegation or miss before failing in SFINAE. An
+class/variable/alias default template argument substitution, and function
+template deduction commit a `Failed` key (or, for deduction, a `Rejected`
+key) when the substitution has concrete arguments and reached at least one
+lookup, delegation or miss before failing in SFINAE or being rejected. An
 unsupported lookup that poisons its scope, a newly created closure in the
 attempt, a diagnosed error, the instantiation depth limit, a canonical-root
-replay failure on a semantically completed alias, dependent arguments, or a
-`SubstFail::child` index at or above `SubstFail::NO_CHILD` prevent
-committing a `Failed` key. A `Failed` key carries its reached rows
+replay failure on a semantically completed alias, dependent arguments, a
+`SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
+per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
+`1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
+prevent committing an attempt key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field can identify a
@@ -11482,26 +11577,54 @@ requirement) with a committed or matched `Failed` key, the parent records
 `FailReason::CHILD` and links `child` to that delegation. Rejection of a
 deduced template template argument uses `Mismatch` across compatibility
 modes. A failed partial match can use a `Failed` root slot and `NotReached`
-slots for the remainder; failed `Alias` and `DefaultArg` keys carry an
-empty root. `subst_after_failure` gives the suffix of `subst_not_reached`
-skipped after the failure. A failed attempt accounts the reached prefix of
-its region. Uncovered reached occurrences, unlinked delegations and pending
-lookups still count against the key. An attempt discarded before reaching
-any evidence needs no key. A repeat of the same `PartialMatch`, `Alias`, or
-`DefaultArg` identity whose outcome class or failure point disagrees marks
-the committed key as diverged. When a replayed written-lookup memo carries
-a miss uniquely covered by a committed `Failed` key, the replay records a
-delegation to that failed key in place of the miss.
+slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
+carry an empty root. `subst_after_failure` gives the suffix of
+`subst_not_reached` skipped after the failure. A failed attempt accounts
+the reached prefix of its region (or, for `Deduction`, its reached
+occurrences and delegations). Uncovered reached occurrences, unlinked
+delegations and pending lookups still count against the key. An attempt
+discarded before reaching any evidence needs no key. A repeat of the same
+`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+outcome class and failure point (`entry`, `reason`, and child delegation
+target; `Skip` repeats track their first failed lookup entry and child
+delegation, and `Deduction` repeats also compare buffered rows and
+delegations). Any disagreement marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss covered by the committed
+`Failed` `Alias` key matching the exact `(template, canonical args)`
+identity, the replay records a delegation to that failed key in place of
+the miss; absent or non-matching identities retain the ordinary miss.
 
-A `Deduction` key uses the function template and the canonical arguments
-known at the step that ended the attempt. Its `extra` is
-`step << 24 | explicit_count << 16 | index`. The steps are Explicit (1),
-Deduce (2), Default (3), Signature (4) and Post (5). Explicit and Default
-use a zero-based parameter index. The other steps use index zero. The
-count of explicitly supplied arguments saturates at 255. A `Deduction`
-key has an empty root and a numeric account. A `Rejected` key records
-the substituted evidence up to rejection. Call resolution decides
-whether a candidate is viable.
+A `Deduction` key uses the function template's first declaration and the
+canonical arguments known at the step that ended the attempt. Its scope
+opens lazily on the first SFINAE frame of `deduce_spec` when the template
+is a written `FunctionTemplate` (synthesized implicit deduction guides,
+partial ordering, resolution trials, and image builds open no `Deduction`
+key), stays open across the deduction's frames including the function
+template's own default template-argument frames, and commits nothing when
+a specialization forms (`Succeeded`). Its `extra` is
+`step << 24 | explicit_count << 16 | index`. The steps are `Explicit` (1),
+`Deduce` (2), `Default` (3), `Signature` (4) and `Post` (5). `Explicit` and
+`Default` use a zero-based parameter index; `DeductionExtra::try_new`
+returns `None` when an indexed step's parameter index overflows `u16`, and
+either overflow or an index at or above the template's parameter count
+withholds the key (`not_completed`). The other steps use index zero. The
+count of explicitly supplied arguments saturates at 255. A `Deduction` key
+has an empty root, zero foreign rows, and a numeric completeness account
+(`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
+`Deduction` key records its failure point (including `FailReason::CONSTRAINT`
+with a `Satisfaction` delegation when associated constraints fail after
+earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
+`FailReason::MEMO` for a memoized failure). Replaying a memoized signature
+failure from `fn_spec_failures`, or a cached specialization rejected at
+`Post` without re-substituting its signature or `explicit`-specifier,
+delegates to the already committed matching `Deduction` key without
+marking divergence when every buffered row and delegation from the
+replay's explicit-argument and default-argument steps already appears in
+that committed key; any buffered row or delegation absent from the
+committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
+to rejection (arity, deduction mismatch, conversion, or incomplete
+deduction) with no failure point. Call resolution decides whether a
+candidate is viable.
 
 A caller delegation uses the target identity. `subst_delegation_key`
 resolves it to a committed key, and an unlinked edge remains incomplete.

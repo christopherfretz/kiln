@@ -165,7 +165,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 170 (WP-4702) carries function-prototype `ParmVar`s and their canonical text owners in `refs`.
 /// Version 171 (WP-4670) records failed alias and default-argument attempts.
 /// Version 172 (WP-4721) carries typed destructor-companion links (`dtor_companions`) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 172;
+/// Version 173 (WP-4670) records failed and rejected function template deductions.
+/// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
+/// pure dependent base specifiers from dependent-value misses.
+pub(crate) const IMAGE_VERSION: u32 = 174;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
