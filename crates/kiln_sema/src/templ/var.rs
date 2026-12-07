@@ -907,7 +907,7 @@ impl Sema<'_, '_> {
                 if self.kind_of(self.ctx) == DeclKind::CXXRecord {
                     let msg =
                         self.diag(DiagId::sema_duplicate_member, loc).arg(self.decl_name(tmpl));
-                    let msg = self.note_prev(msg, self.ast.latest(spec), false);
+                    let msg = self.note_prev(msg, self.latest_non_directive(spec), false);
                     self.emit(msg);
                     return Err(());
                 }

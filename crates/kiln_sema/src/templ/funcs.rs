@@ -1111,7 +1111,7 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        let latest = self.ast.latest(s);
+        let latest = self.latest_non_directive(s);
         let note = self.diag(DiagId::note_explicit_instantiation_here, self.loc_of(latest));
         let e =
             self.diag(DiagId::sema_explicit_inst_exception_spec_mismatch, begin).with_note(note);

@@ -724,4 +724,45 @@ constexpr int x = h(0);
         !nc_diags.iter().any(|(line, msg)| *line == 2 && msg == "declared here"),
         "directive on line 2 must not receive 'declared here' note: {nc_diags:?}"
     );
+
+    // 3. Explicit instantiation definition with mismatched exception spec after
+    // one or two `extern template` directives: `explicit instantiation refers
+    // here` must point at line 1 (the template), not the directive(s).
+    let exc1 = "\
+template<class T> void ef1(T) noexcept {}
+extern template void ef1<int>(int) noexcept;
+template void ef1<int>(int) noexcept(false);
+";
+    let exc1_diags = parse_diags(exc1);
+    assert!(
+        exc1_diags
+            .iter()
+            .any(|(line, msg)| *line == 1 && msg.contains("explicit instantiation refers here")),
+        "expected 'explicit instantiation refers here' note on line 1: {exc1_diags:?}"
+    );
+    assert!(
+        !exc1_diags
+            .iter()
+            .any(|(line, msg)| *line == 2 && msg.contains("explicit instantiation refers here")),
+        "directive on line 2 must not receive note: {exc1_diags:?}"
+    );
+
+    let exc2 = "\
+template<class T> void ef2(T) noexcept {}
+extern template void ef2<int>(int) noexcept;
+extern template void ef2<int>(int) noexcept;
+template void ef2<int>(int) noexcept(false);
+";
+    let exc2_diags = parse_diags(exc2);
+    assert!(
+        exc2_diags
+            .iter()
+            .any(|(line, msg)| *line == 1 && msg.contains("explicit instantiation refers here")),
+        "expected 'explicit instantiation refers here' note on line 1: {exc2_diags:?}"
+    );
+    assert!(
+        !exc2_diags.iter().any(|(line, msg)| matches!(*line, 2 | 3)
+            && msg.contains("explicit instantiation refers here")),
+        "directives on lines 2-3 must not receive note: {exc2_diags:?}"
+    );
 }
