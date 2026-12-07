@@ -2119,7 +2119,18 @@ Nttp<n1::A, 0> argument;
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
-    assert!(refs.specs().any(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
+    let nttp_keys: Vec<_> =
+        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::NttpType).collect();
+    assert_eq!(nttp_keys.len(), 1, "{dump}");
+    assert_eq!(nttp_keys[0].1.unaccounted(), Some(0), "{dump}");
+    assert_eq!(refs.subst_root(nttp_keys[0].0).len(), 1, "{dump}");
+    assert_eq!(refs.subst_root(nttp_keys[0].0)[0].tag, RootTag::Type, "{dump}");
+    assert!(
+        dump.lines()
+            .any(|line| line.contains("'f' -> n1::f") && line.contains(" key=nttp-type:Nttp@")),
+        "{dump}"
+    );
 }
 
 /// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
@@ -15380,6 +15391,110 @@ fn record_member_type_taint_propagation_fails_closed() {
             }
             assert_eq!(untainted, 1, "compat {compat}");
             assert_eq!(closed_seen.len(), fail_closed.len(), "compat {compat}: {closed_seen:?}");
+        });
+    }
+}
+
+/// WP-4720: `SubstKind::NttpType` records distinct per-instantiation ADL
+/// bindings (`NT<n1::A, 0>` / `NT<n1::D, 0>` / `NT<n2::C, 0>`, flipping under
+/// `-DPROOF` when `A` moves from `n1` into `n2`), retires `unkeyed.nttp-type`
+/// marks, and fails closed when an NTTP type or argument conversion evaluates
+/// a dependent constexpr body.
+#[test]
+fn wp4720_nttp_type_keys_rebind_adl_and_fail_closed_on_dependent_values() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+
+    let base = include_str!("../../../tests/conformance/written_refs/subst-nttp-type-keys.cpp");
+    for (proof, expected_a_ns) in [(false, "n1"), (true, "n2")] {
+        let src = if proof { format!("#define PROOF 1\n{base}") } else { base.to_owned() };
+        let (ast, _, dump) = parse_written_refs_keys_parity("wp4720-proof.cpp", &src);
+        let refs = &ast.written_refs;
+        assert!(
+            refs.specs().all(|(_, r)| !r.was_unkeyed(SpecUnkeyedKind::NttpType)),
+            "proof={proof}: unexpected unkeyed nttp-type row:\n{dump}"
+        );
+        let nt_keys: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| {
+                k.kind == SubstKind::NttpType
+                    && ast.decls.get(k.template).name().as_ident().map(|s| ast.symbols().as_str(s))
+                        == Some("NT")
+            })
+            .collect();
+        assert_eq!(nt_keys.len(), 3, "proof={proof}:\n{dump}");
+        for (id, k) in &nt_keys {
+            assert_eq!(k.unaccounted(), Some(0), "proof={proof}:\n{dump}");
+            assert_eq!(refs.subst_root(*id).len(), 1, "proof={proof}:\n{dump}");
+            assert_eq!(refs.subst_root(*id)[0].tag, RootTag::Type, "proof={proof}:\n{dump}");
+        }
+        let a_arg = format!("{expected_a_ns}::A");
+        for (arg, ns) in [(a_arg.as_str(), expected_a_ns), ("n1::D", "n1"), ("n2::C", "n2")] {
+            assert!(
+                dump.lines().any(|line| {
+                    line.contains(&format!("'f' -> {ns}::f"))
+                        && line.contains(" key=nttp-type:NT@")
+                        && line.contains(&format!("<{arg}>#1"))
+                }),
+                "proof={proof} arg={arg} ns={ns}:\n{dump}"
+            );
+        }
+    }
+
+    let dep_val_src = r"
+struct Base0 {};
+template <class T> T mk();
+namespace n1 {
+    struct A : Base0 {};
+    char f(Base0);
+    int g(Base0);
+}
+template <class T> constexpr int pick_sz() { return sizeof(f(mk<T>())); }
+template <class T, int (*P)[pick_sz<T>()]> struct ArrPtr {};
+int arr1[1];
+ArrPtr<n1::A, &arr1> ap;
+
+template <class T> struct Wrap {
+    constexpr operator int() const { return sizeof(f(mk<T>())); }
+};
+template <class T, decltype(g(mk<T>())) N> struct ConvNttp { static constexpr int v = N; };
+template <class T> concept CheckConv = ConvNttp<T, Wrap<T>{}>::v > 0;
+static_assert(CheckConv<n1::A>);
+template <class T, decltype(g(mk<T>())) N = Wrap<T>{}> struct DefConvNttp {
+    static constexpr int v = N;
+};
+DefConvNttp<n1::A> dc;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(dep_val_src, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut saw_arr = false;
+            let mut saw_check = false;
+            let mut saw_def = false;
+            for (id, key) in refs.subst_keys() {
+                match (key.kind, name(key.template)) {
+                    (SubstKind::NttpType, Some("ArrPtr")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "ArrPtr compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "ArrPtr compat {compat}");
+                        saw_arr = true;
+                    }
+                    (SubstKind::Satisfaction, Some("CheckConv")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "CheckConv compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "CheckConv compat {compat}");
+                        saw_check = true;
+                    }
+                    (SubstKind::DefaultArg, Some("DefConvNttp")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "DefConvNttp compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "DefConvNttp compat {compat}");
+                        saw_def = true;
+                    }
+                    (SubstKind::NttpType, Some("ConvNttp" | "DefConvNttp")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
     }
 }
