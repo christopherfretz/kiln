@@ -31,6 +31,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_search.rs"]
 mod search;
+#[path = "written_refs_sel.rs"]
+mod sel;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
@@ -44,6 +46,10 @@ pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
+};
+pub use sel::{
+    SEL_EDGE_MAX, SEL_WALK_MAX, SelEvent, SelGapCounts, SelGapReasons, SelInterval, SelLimits,
+    SelRange, SelRecord, SelResolution, note_sel_lookup_step, sel_lookup_steps,
 };
 
 /// The id of a table entry (index + 1).
@@ -1536,6 +1542,9 @@ pub struct WrittenRefs {
     /// The substitution keys and their rows (§18.14): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     subst: SubstTable,
+    /// Selection ledger tables (§18.14.13, WP-4654): empty, and never
+    /// allocated, unless `-fkiln-written-ref-keys` is on.
+    sel: sel::SelLedger,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -5037,6 +5046,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
+        self.truncate_sel(m);
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {
@@ -5152,6 +5162,9 @@ impl WrittenRefs {
                 if r.enclosing.is_none_or(|e| e.index() <= decls) {
                     r.enclosing = Some(d);
                 }
+            }
+            if self.subst.on {
+                self.sel_record_lexical(d, entries.start as u32, entry_end as u32);
             }
         }
         let tl_end = token_less.end.min(self.token_less.len());

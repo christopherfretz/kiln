@@ -2810,6 +2810,9 @@ impl Ast {
         for row in self.written_refs.subst_account_mem_rows().into_iter().flatten() {
             r.push(row);
         }
+        if let Some(row) = self.written_refs.sel_mem_row() {
+            r.push(row);
+        }
         if let Some(row) = self.decl_extents.mem_row() {
             r.push(row);
         }
