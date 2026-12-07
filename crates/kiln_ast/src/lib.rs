@@ -70,6 +70,7 @@ pub mod templates;
 pub mod types;
 mod var_def;
 pub mod visibility;
+pub mod written_ref_coverage;
 pub mod written_refs;
 mod x86_builtins;
 

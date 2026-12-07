@@ -1377,7 +1377,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     (`View::stable`). The *edit front* is the first declaration (in
     declaration order) the view removes or the first opening of a
     namespace it adds to (the start of the unit when it creates or
-    re-homes a namespace). *ΔNames* is every name the view adds or
+    re-homes a namespace). In an exact-position view
+    (`NamespaceLookupAt`) with no `new_ns` or `rehome_ns` where every
+    cut and paste has a known file location, the *exact edit front*
+    (`exact_edit_front`) is the earliest cut or paste location in
+    translation-unit order, and `before_edit_front` accepts a kept
+    declaration either by declaration order (`< edit_front`) or when its
+    enclosing main-unit namespace-member extent ends at or before
+    `exact_edit_front` (`before_exact_front`, WP-4707). *ΔNames* is every name the view adds or
     removes anywhere: an added or removed declaration's own name and the
     names it carries (an unscoped enumeration's enumerators, a
     using-declaration's shadows', the classes its
@@ -1393,8 +1400,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     A declaration is stable when one of these holds, and unstable
     otherwise:
     - R0, frozen prefix: a declaration the view does not move that
-      precedes the edit front (nothing before the first edit can bind
-      differently).
+      precedes the edit front (`before_edit_front`: either before
+      `edit_front` in declaration order, or `before_exact_front` when an
+      exact edit front is available; nothing before the first edit can
+      bind differently).
     - After the front (kept) or moved: a function or typedef (a function
       template is not: its template-head also decides redeclaration)
       whose signature passes table B, rule K, the elaborated rule E2,
@@ -1481,17 +1490,18 @@ pub enum MacroState { Undefined, Defined(u32) }
     The functions (and function templates) a namespace's table holds
     under the name are grouped into entities as in the unit only when
     they stay put: with two or more of their declarations left in the
-    view (redeclarations included, C language linkage aside), each must
-    be stable where it stands, else the lookup reaching that namespace
-    is `Unanswerable(the first one that is not)`. Two or more
-    declarations of one function the view adds to one namespace stay one
-    entity only when each is stable there, else
-    `Unanswerable(the first one that is not)`: `void g(struct B2*);
-    typedef B2 Base; void g(Base*);` with both `g` moved away from that
-    `Base` declares two. `void f(W<int>); void
+    view (before the lookup limit when one is supplied, excluding inline
+    members whose namespace was re-homed away; redeclarations included,
+    C language linkage aside), each must be stable where it stands, else
+    the lookup reaching that namespace is `Unanswerable(the first one
+    that is not)`. Two or more declarations of one function the view
+    adds to one namespace stay one entity only when each is stable
+    there, else `Unanswerable(the first one that is not)`: `void
+    g(struct B2*); typedef B2 Base; void g(Base*);` with both `g` moved
+    away from that `Base` declares two. `void f(W<int>); void
     f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
     class template `W` and a guide moved in before them, they declare
-    two. Memoized per `(namespace, name)`.
+    two. Memoized per `(namespace, name, limit)` (WP-4707).
 
     Route uniqueness: the program the view stands for orders an added
     (moved or added) using-declaration or using-directive against the
@@ -2820,7 +2830,103 @@ token for macro invocation. A trailing return uses a rooted
 declarator after `auto` and checks each relocated type or template name
 and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
-A variable gives `TrailingReturnForm`.
+A variable gives `TrailingReturnForm`. Under a non-empty counterfactual,
+both `respell_admissible` and `respell_namespace_declarator_admissible`
+also fail closed with `SignatureUnstable` when any name or construct in
+a kept namespace-scope function or function-template declarator's own
+signature (template head, return type, parameter types, trailing return,
+exception specification, or requires-clauses; outside default arguments
+and the body) cannot be proved to keep its exact binding and meaning
+(`[dcl.meaning.general]`, `[basic.lookup.general]`,
+`[basic.lookup.argdep]`, `[temp.dep.candidate]`; WP-4707). In particular,
+a constrained class-template specialization fails closed, and a
+class-template specialization that uses one or more default template
+arguments fails closed unless the class template is a namespace-scope,
+unconstrained template declared wholly before the edit front and every
+used default template argument (as well as every materialized template
+argument) is strictly identity-only—composed of earlier type parameters,
+built-in/pointer/reference/cv wrappers, and pre-front unconstrained class
+templates or identity-only alias templates, with no `decltype`,
+expressions, member lookup, non-type defaults, or instantiation-time ADL
+(explicit-argument unconstrained specializations such as `Box<int>` or
+`B<S, int>` and identity-only defaulted specializations such as
+`std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`
+certify). An alias-template specialization fails closed unless the alias
+template is declared before the edit front with unconstrained non-pack
+type parameters, no defaults, and an identity-only pattern free of
+instantiation-time ADL or expression/member lookup, and a kept
+namespace-scope variable referenced after the edit front (such as a
+`constexpr` constant) is verified (with memoization across DAG references)
+through its written type, initializer expression, and indexed written
+references (other non-type entities declared at or after the edit front,
+including variable templates and their specializations, fail closed).
+Written-reference collection for both `View::stable` and the driver
+own-signature check (`check_sig_written_refs`,
+`check_sig_var_stable_inner`) uses one shared superset primitive,
+`WrittenRefCoverage::rows_covering(d)`: under the two premises
+(`[lex.phases]`, `[cpp.replace]`) that
+(1) the tokens of a single declaration are contiguous in the
+preprocessed token stream and (2) outermost expansion points
+`x(loc) = expansion_loc(loc)` are non-decreasing in translation-unit
+order along that stream, every written reference of declaration `d`
+satisfies `x(full.lo) <= x(row.lo) <= x(full.hi)` (inclusive at both
+endpoints, TU order). `rows_covering(d)` takes the union of all rows in
+the inclusive interval `[x(full.lo), x(full.hi)]` with all rows whose
+holder chain (`WrittenRefs::holders`, `prototype_param_owner`,
+`closure_owner`, and lexical parents — so declarator groups share
+decl-specifier rows) reaches `d` (or its template/pattern twin),
+refusing if `x(full.lo) > x(full.hi)` or either expansion endpoint is
+not a known file location, or if any row dropped from the expansion
+index for lacking a known file location cannot be proved outside `d` by
+its holder chain. Exclusion requires proof (`[dcl.fct]/5`, `[dcl.fct.def.general]`):
+a row is skipped as a function body only when `x(body.lo) < x(row.lo) < x(body.hi)` strictly
+in TU order, as a parameter default argument only when strictly before
+`x(own.hi)` and strictly after `x(begin)` (or at `x(begin)` when
+`begin` is a literal file token of the default-argument expression), or
+as another declaration only when every holder is proved to belong to a
+disjoint non-inline-tag declaration; rows on macro boundaries are
+checked rather than skipped, and macro endpoints alone do not refuse.
+For macro-located rows (which lack an editable file position),
+`View::stable` evaluates its existing `View::row_rule` directly at the
+row's expansion point (refusing kept or qualified rows when the row's
+name is in `ΔNames` or `ΔNames` is unknown, and checking chain/tag
+rules for moved rows), while the driver own-signature check evaluates
+file-located rows by exact-site spelling verification and macro-located
+rows at their expansion point via `ΔNames` (refusing when any
+component's name is in `ΔNames`, `ΔNames` is unknown, tag lookup is
+unstable, or a post-front namespace alias appears in the qualifier
+chain). Both `View::stable` and the driver own-signature walk enforce a
+coverage tripwire: every non-local name-bearing leaf walked in the
+written signature (`Typedef`, `Record`, `Enum`, template names,
+`DeclRefExpr`, and NNS namespace/alias components) must be discharged by
+at least one checked row (or an explicitly approved declaring friend tag
+under `Friends::Detached`), else refusal (`-A:coverage` /
+`SignatureUnstable`). Both the type walk (`check_sig_type_inner`,
+`check_sig_type_content`, and `View::written_scan`) and the expression
+walk (`check_sig_expr`) are inverted to explicit safe lists so unhandled
+constructs always fail closed: the type walk admits only built-in types,
+pointers/references/member-pointers, arrays, function types, checked
+named/specialization types (`Typedef`, `Record`, `Enum`, `Elaborated`,
+`TemplateSpecialization`, local-tparam `DependentName`), and transparent
+sugar wrappers — refusing `UnaryTransform` (such as `__underlying_type`),
+`TypeOf`, `decltype`, `auto`, `_BitInt`, vectors, complex, and atomic
+types; `check_sig_expr` admits only literals, checked `DeclRefExpr`s,
+grouping/constant wrappers and pure built-in scalar `ImplicitCastExpr`s,
+built-in unary/binary/conditional operators whose result and
+pre-promotion operands are all built-in arithmetic (non-enum, non-class)
+types (`[basic.fundamental]/14`, `[over.match.oper]/3`,
+`[basic.lookup.argdep]`), and `sizeof`/`alignof` (`[expr.sizeof]`,
+`[expr.alignof]`) under the content rule — refusing enum/class operator
+operands, concept-ids (`[temp.constr.atomic]`, `[temp.dep.candidate]`),
+explicit casts, calls, `decltype`, and pack/fold expressions. Under the
+content rule (`[expr.sizeof]`, `[expr.alignof]`, `[dcl.enum]`), in value
+and expression contexts (`check_sig_expr`, `noexcept(expr)`, array
+bounds, and post-front variable types and initializers), every
+expression node's type and every `sizeof`/`alignof` type operand is
+desugared to its canonical type and every class or enumeration in it
+must have its definition before the edit front and untouched by the
+counterfactual (`SignatureUnstable` otherwise); identity-only parameter
+and return-type positions (`W`, `W*`, `Box<W>`) retain the identity rule.
 
 **Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
 Because a function or variable with C language linkage names the same entity
@@ -2901,7 +3007,12 @@ For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
 if the relative order of an addition and the use can affect its answer
-and the session has no exact position for that addition. A fresh
+and the session has no exact position for that addition. When every edit
+in the view has a known file position, the frozen prefix (R0) extends to
+kept declarations whose enclosing namespace-member extent ends at or
+before the earliest cut or paste, and an added `using`-directive or
+namespace alias verifies its written target path at its exact paste
+location in the original unit (WP-4707). A fresh
 namespace can be placed in its nearest existing parent's opening when
 all declarations supplied for its subtree share one known paste point.
 The underlying cut and paste must have reliable preprocessing
