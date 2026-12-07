@@ -21,6 +21,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-4670)
 
+- Record failed and rejected function template deductions as
+  `SubstKind::Deduction` written-reference substitution keys
+  (`DeductionExtra` step/explicit-count/index encoding, failure points,
+  caller delegations, cached/memoized replay divergence checks, and
+  per-TU attempt-key limits; spec/ast.md §18.14.12). Carried across PCH
+  snapshots (`written-reference attempt evidence` policy `3`,
+  `FORMAT_VERSION` unchanged at 265) and C++20 module declaration images
+  (`IMAGE_VERSION` 173).
+
+### Fixed (WP-4670)
+
+- Skip `DeclFlags::INVALID` specializations in BMI declaration image
+  emission (`bmi_image::varspec::var_spec_at` skips invalid function and
+  variable template specializations, and `bmi_image::spec::spec_rec`
+  refuses direct references to invalid specializations) so valid module
+  interface units containing SFINAE-failed template deductions emit
+  clean declaration images and import without error, including with
+  written references and substitution keys disabled.
+
+### Added (WP-4670)
+
 - Record failed alias template substitutions and failed class, variable,
   and alias default template argument substitutions as `Failed`
   written-reference substitution keys, with their failure points,

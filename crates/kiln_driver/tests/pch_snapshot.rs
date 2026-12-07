@@ -462,17 +462,17 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// WP-4670 PR3: snapshots from older attempt-evidence policies (missing
-    /// or policy 1) replay even with `-fno-validate-pch`.
+    /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
+    /// (missing, policy 0, 1, or 2) replay even with `-fno-validate-pch`.
     #[test]
     fn old_attempt_evidence_policy_replays() {
         let d = scratch("old-attempt-evidence");
         std::fs::write(
             d.join("h.h"),
-            "template<class T> using A = typename T::missing;\n\
+            "template<class T> typename T::missing f(T);\n\
+             long f(...);\n\
              struct X {};\n\
-             template<class T> concept C = requires { typename A<T>; };\n\
-             static_assert(!C<X>);\n",
+             inline long v = f(X{});\n",
         )
         .unwrap();
         std::fs::write(d.join("t.cpp"), "").unwrap();
@@ -480,12 +480,18 @@ static_assert(alignof(typename [: saved :]) == 16);
         ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let missing = with_identity_component(&pch, "written-reference attempt evidence", None);
+        let policy0 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("0"));
         let policy1 =
             with_identity_component(&pch, "written-reference attempt evidence", Some("1"));
+        let policy2 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("2"));
         for (bytes, why) in [
             (&pch, USED),
             (&missing, "not used: written-reference attempt evidence differs"),
+            (&policy0, "not used: written-reference attempt evidence differs"),
             (&policy1, "not used: written-reference attempt evidence differs"),
+            (&policy2, "not used: written-reference attempt evidence differs"),
         ] {
             std::fs::write(d.join("h.pch"), bytes).unwrap();
             let o = ok(
@@ -496,7 +502,7 @@ static_assert(alignof(typename [: saved :]) == 16);
             assert!(
                 o.stdout
                     .lines()
-                    .any(|l| l.starts_with("keys  key=alias:A@") && l.ends_with(" failed")),
+                    .any(|l| l.starts_with("keys  key=deduce:f(") && l.ends_with(" failed")),
                 "{}",
                 o.stdout
             );

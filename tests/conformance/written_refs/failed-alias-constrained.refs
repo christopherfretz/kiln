@@ -1,0 +1,67 @@
+14:48-14:49  nns  'T' -> T@14:16 in=Tagged@14:64
+14:51-14:54  type  'tag' -> (dependent) q=14:48 in=Tagged@14:64 dep-lookup=type-member
+14:51-14:54  type  'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
+14:51-14:54  type  'tag' -> (unresolved) key=sat:Tagged@14:64<Empty> unsatisfied
+14:51-14:54  type  'tag' -> HasTag::tag@11:9 key=sat:Tagged@14:64<HasTag>
+14:82-14:83  nns  'T' -> T@14:16 in=Tagged@14:64
+14:85-14:88  type  'tag' -> (dependent) q=14:82 in=Tagged@14:64 dep-lookup=type-member
+14:85-14:88  type  'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
+14:85-14:88  type  'tag' -> HasTag::tag@11:9 key=alias:Tagged@14:64<HasTag>
+16:45-16:46  type  'T' -> T@16:16 in=WrapTagged@16:25
+16:38-16:44  template  'Tagged' -> Tagged@14:64 in=WrapTagged@16:25
+21:30-21:31  type  'T' -> T@21:16 in=Box@21:26
+21:40-21:41  type  'T' -> T@21:16 in=Box@21:26
+21:33-21:39  template  'Tagged' -> Tagged@14:64 in=Box@21:26
+21:26-21:29  spec-target  'Box' -> Box@18:40 in=Box@21:26
+28:34-28:35  type  'T' -> T@28:16 in=WrapBox@28:26
+28:48-28:49  type  'T' -> T@28:16 in=WrapBox@28:26
+28:37-28:47  template  'WrapTagged' -> WrapTagged@16:25 in=WrapBox@28:26
+28:26-28:33  spec-target  'WrapBox' -> WrapBox@25:40 in=WrapBox@28:26
+32:66-32:67  type  'T' -> T@32:16 in=HasTagged@32:27
+32:59-32:65  template  'Tagged' -> Tagged@14:64 in=HasTagged@32:27
+33:74-33:75  type  'T' -> T@33:16 in=HasWrapTagged@33:27
+33:63-33:73  template  'WrapTagged' -> WrapTagged@16:25 in=HasWrapTagged@33:27
+35:20-35:25  type  'Empty' -> Empty@9:8 in=static_assert@35:1
+35:16-35:19  nns  'Box' -> Box@18:40 in=static_assert@35:1
+35:28-35:33  expr  'value' -> Box<Empty>::value@19:25 q=35:16 in=static_assert@35:1
+36:24-36:29  type  'Empty' -> Empty@9:8 in=static_assert@36:1
+36:16-36:23  nns  'WrapBox' -> WrapBox@25:40 in=static_assert@36:1
+36:32-36:37  expr  'value' -> WrapBox<Empty>::value@26:25 q=36:16 in=static_assert@36:1
+37:26-37:31  type  'Empty' -> Empty@9:8 in=static_assert@37:1
+37:16-37:25  concept  'HasTagged' -> HasTagged@32:27 in=static_assert@37:1
+38:30-38:35  type  'Empty' -> Empty@9:8 in=static_assert@38:1
+38:16-38:29  concept  'HasWrapTagged' -> HasWrapTagged@33:27 in=static_assert@38:1
+39:25-39:31  type  'HasTag' -> HasTag@10:8 in=static_assert@39:1
+39:15-39:24  concept  'HasTagged' -> HasTagged@32:27 in=static_assert@39:1
+40:29-40:35  type  'HasTag' -> HasTag@10:8 in=static_assert@40:1
+40:15-40:28  concept  'HasWrapTagged' -> HasWrapTagged@33:27 in=static_assert@40:1
+keys  key=alias:Tagged@14:64<HasTag> rows=1 unaccounted=0
+keys  key=alias:Tagged@14:64<HasTag> root[0]=typename HasTag::tag
+keys  key=alias:WrapTagged@16:25<Empty> rows=0 unaccounted=0 failed
+keys  key=alias:WrapTagged@16:25<Empty> fail=sema_template_constraints_not_satisfied
+keys  key=alias:WrapTagged@16:25<Empty> delegation=sat:Tagged@14:64<Empty>
+keys  key=alias:WrapTagged@16:25<HasTag> rows=0 unaccounted=0
+keys  key=alias:WrapTagged@16:25<HasTag> root[0]=Tagged<HasTag>
+keys  key=partial:Box@21:26<Empty, void> rows=0 unaccounted=0 failed
+keys  key=partial:Box@21:26<Empty, void> fail=sema_template_constraints_not_satisfied
+keys  key=partial:Box@21:26<Empty, void> delegation=sat:Tagged@14:64<Empty>
+keys  key=partial:Box@21:26<Empty, void> root[0]=Empty
+keys  key=partial:Box@21:26<Empty, void> root[1]=failed
+keys  key=partial:WrapBox@28:26<Empty, void> rows=0 unaccounted=0 failed
+keys  key=partial:WrapBox@28:26<Empty, void> fail=child child=alias:WrapTagged@16:25<Empty>
+keys  key=partial:WrapBox@28:26<Empty, void> delegation=alias:WrapTagged@16:25<Empty>
+keys  key=partial:WrapBox@28:26<Empty, void> root[0]=Empty
+keys  key=partial:WrapBox@28:26<Empty, void> root[1]=failed
+keys  key=sat:HasTagged@32:27<Empty> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:HasTagged@32:27<Empty> root[0]=requires { }
+keys  key=sat:HasTagged@32:27<HasTag> rows=0 unaccounted=0
+keys  key=sat:HasTagged@32:27<HasTag> root[0]=requires { }
+keys  key=sat:HasWrapTagged@33:27<Empty> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:HasWrapTagged@33:27<Empty> delegation=alias:WrapTagged@16:25<Empty>
+keys  key=sat:HasWrapTagged@33:27<Empty> root[0]=requires { }
+keys  key=sat:HasWrapTagged@33:27<HasTag> rows=0 unaccounted=0
+keys  key=sat:HasWrapTagged@33:27<HasTag> root[0]=requires { }
+keys  key=sat:Tagged@14:64<Empty> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Tagged@14:64<Empty> root[0]=requires { }
+keys  key=sat:Tagged@14:64<HasTag> rows=1 unaccounted=0
+keys  key=sat:Tagged@14:64<HasTag> root[0]=requires { }

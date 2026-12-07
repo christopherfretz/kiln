@@ -604,10 +604,40 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     let Some((_, target)) = row.split_once(" -> ") else { return false };
     let Some((kind, rest)) = key.split_once(':') else { return false };
     let failed = rest.ends_with(" failed");
+    let rejected = rest.ends_with(" rejected");
     let failed_partial = kind == "partial" && failed;
     let failed_child = matches!(kind, "alias" | "default") && failed;
-    if target == "(dependent)" || (target == "(unresolved)" && !failed_partial && !failed_child) {
+    let attempt_deduce = kind == "deduce" && (failed || rejected);
+    if target == "(dependent)"
+        || (target == "(unresolved)" && !failed_partial && !failed_child && !attempt_deduce)
+    {
         return false;
+    }
+    if attempt_deduce {
+        let suffix = if failed { " failed" } else { " rejected" };
+        let key_header = rest
+            .strip_suffix(suffix)
+            .unwrap_or(rest)
+            .split(" naming=")
+            .next()
+            .unwrap_or_default()
+            .split(" how=")
+            .next()
+            .unwrap_or_default()
+            .split(" adl-")
+            .next()
+            .unwrap_or_default()
+            .split(" udir=")
+            .next()
+            .unwrap_or_default()
+            .split(" routes=")
+            .next()
+            .unwrap_or_default()
+            .trim_end();
+        let summary = format!("keys  key=deduce:{key_header} ");
+        return dump
+            .lines()
+            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(suffix));
     }
     if failed_child {
         // A failed alias or default-argument key owns its own occurrence even
@@ -1275,6 +1305,77 @@ inline constexpr int def_v = ByDef<Empty>::v;
         assert!(
             o.stdout.lines().any(|l| l.starts_with("keys  key=partial:ByDef@")
                 && l.contains(" fail=child child=default:W@")),
+            "{}",
+            o.stdout
+        );
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    let pch = kiln(&dir, &[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        "snapshot matches; restoring it",
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        "imported 'm' from its declaration image",
+    );
+}
+
+/// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
+/// failure points, and caller delegations round-trip through both PCH
+/// snapshots and BMI declaration images.
+#[test]
+fn deduction_attempt_keys_round_trip_through_pch_and_bmi() {
+    let dir = scratch("deduction-attempts-carry");
+    let header = "\
+template<class T> struct rr { using type = T; };
+template<class T> struct rr<T &> { using type = T; };
+template<class T> typename T::missing fail_fn(T);
+inline long fail_fn(...) { return 0; }
+template<class T> T &&fwd_fn(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+template<class T> T &&fwd_fn(typename rr<T>::type &&t) { return static_cast<T &&>(t); }
+struct Empty {};
+inline long trigger_in_header() {
+  double d = 0;
+  fwd_fn<double &>(d);
+  return fail_fn(Empty{});
+}
+";
+    let consumer =
+        "long consumer() { double d = 0; fwd_fn<double &>(d); return fail_fn(Empty{}); }\n";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: &str| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fail_fn(")
+                && l.ends_with("<Empty>#signature/e0 rows=1 unaccounted=0 failed")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fail_fn(")
+                && l.contains(" fail=sema_typename_nested_not_found at=")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fwd_fn(")
+                && l.ends_with("<double &>#deduce/e1 rows=1 unaccounted=0 rejected")),
             "{}",
             o.stdout
         );
