@@ -2591,9 +2591,11 @@ neither `self-check` nor `kiln` selected it is a usage error.
 `cargo test -p <pkg>...` for a whole-package group of `UNIT_GROUPS`
 (`xtask/src/main.rs`: `xtask`, `codegen` = `kiln_codegen`, `parse` =
 `kiln_parse`), a two-way target partition for `kiln_driver` (`driver-1` =
-integration tests `tests/*.rs` / `tests/*/main.rs` whose target name starts
-with `a..=m`; `driver-2` = `--lib --bins`, the remaining integration tests
-`n..=z`, and `--doc`), or `rest` = `cargo test --workspace --exclude <every
+integration tests `tests/*.rs` / `tests/*/main.rs` whose non-empty target
+name starts with a byte `<= 'm'` after ASCII lowercasing, covering `a..=m`,
+`A..=M`, digits, `_`, and bytes `<= 0x6d`; `driver-2` = `--lib --bins`, all
+remaining integration tests — the exact complement, covering `n..=z`,
+`N..=Z`, bytes `> 0x7a`, non-ASCII, or empty — and `--doc`), or `rest` = `cargo test --workspace --exclude <every
 grouped package>`, so a new crate falls into `rest` and any new `kiln_driver`
 integration test falls into exactly one of `driver-1`/`driver-2` and the
 groups always cover the workspace. It needs `unit` selected and not

@@ -247,11 +247,15 @@ const ORACLE_TESTS: &[(&str, &str)] =
 enum UnitGroupKind {
     /// Run `cargo test -p <pkg>...` for every listed package.
     Packages(&'static [&'static str]),
-    /// Run the first half (`a..=m` by target name) of one package's
-    /// auto-discovered integration tests (`tests/*.rs` and `tests/*/main.rs`).
+    /// Run the first half (non-empty target names whose leading byte,
+    /// ASCII-lowercased, is `<= b'm'` — i.e., `a..=m`, `A..=M`, digits, `_`,
+    /// and any byte `<= 0x6d`) of one package's auto-discovered integration
+    /// tests (`tests/*.rs` and `tests/*/main.rs`).
     IntegrationFirstHalf(&'static str),
-    /// Run `--lib --bins`, the remaining integration tests (`n..=z` / other),
-    /// and `--doc` for one package.
+    /// Run `--lib --bins`, the remaining integration tests (the exact
+    /// complement of [`is_first_half_test`]: leading byte ASCII-lowercased
+    /// `> b'm'`, including `n..=z`, `N..=Z`, bytes `> 0x7a`, non-ASCII, or
+    /// empty), and `--doc` for one package.
     LibBinsDocAndSecondHalf(&'static str),
 }
 
@@ -261,8 +265,9 @@ enum UnitGroupKind {
 /// grouped packages, so a new crate lands in `rest` and the groups always
 /// cover exactly `cargo test --workspace`. The split balances run time
 /// (WP-692, WP-4772): `kiln_parse` (`parse`) and the two halves of
-/// `kiln_driver` (`driver-1`, `driver-2`) each run in ~10–17 min on hosted
-/// runners, matching `codegen` and the corpus shards.
+/// `kiln_driver` (`driver-1`, `driver-2`) each project to ~17–20 min median
+/// full job duration (setup + compile + tests) on hosted arm runners, well
+/// under the provisional 60-minute timeout.
 /// `.github/workflows/ci-lane.yml` lists the same names
 /// (`ci_tests::workflow_lists_the_unit_groups`).
 const UNIT_GROUPS: &[(&str, UnitGroupKind)] = &[
@@ -326,8 +331,11 @@ fn package_integration_tests(root: &std::path::Path, pkg: &str) -> Vec<String> {
 }
 
 /// Deterministic partition predicate for [`UnitGroupKind::IntegrationFirstHalf`]
-/// (`a..=m` and any non-alphabetic leading byte) vs
-/// [`UnitGroupKind::LibBinsDocAndSecondHalf`] (`n..=z`).
+/// (non-empty target names whose leading byte, ASCII-lowercased, is `<= b'm'`:
+/// `a..=m`, `A..=M`, digits, `_`, and any byte `<= 0x6d`) vs
+/// [`UnitGroupKind::LibBinsDocAndSecondHalf`] (the exact complement: leading
+/// byte ASCII-lowercased `> b'm'`, including `n..=z`, `N..=Z`, bytes `> 0x7a`,
+/// non-ASCII, or empty).
 fn is_first_half_test(name: &str) -> bool {
     name.as_bytes().first().is_some_and(|b| b.to_ascii_lowercase() <= b'm')
 }
