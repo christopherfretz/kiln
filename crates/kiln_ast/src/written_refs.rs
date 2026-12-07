@@ -1488,6 +1488,10 @@ pub struct WrittenRefs {
     /// matches `ExprId` and clears the slot so a stale value never attaches
     /// to another expression.
     last_naming: Option<(ExprId, DeclId)>,
+    /// The unusable declaration lookup found for the most recent failed
+    /// member expression built while pattern nodes are recorded, keyed by
+    /// the recovery expression (transient, never carried; WP-4704).
+    last_found: Option<(ExprId, DeclId)>,
     /// Stage 5 (§18.10): the sources whose names this table has no
     /// entries for although it is on.
     unrecorded: Vec<Unrecorded>,
@@ -4337,6 +4341,32 @@ impl WrittenRefs {
     #[inline]
     pub fn take_last_naming(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
         self.last_naming.take().and_then(|(id, naming)| (id == e || id == peeled).then_some(naming))
+    }
+
+    /// Reads the remembered naming class for `e` or `peeled` without clearing it.
+    #[inline]
+    pub fn peek_last_naming(&self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_naming.and_then(|(id, naming)| (id == e || id == peeled).then_some(naming))
+    }
+
+    /// Remembers the declaration found-but-unusable for recovery expression `e`.
+    #[inline]
+    pub fn set_last_found(&mut self, e: ExprId, found: DeclId) {
+        self.last_found = Some((e, found));
+    }
+
+    /// Consumes the remembered found declaration if it belongs to `e` or
+    /// `peeled`, clearing the slot unconditionally so a stale value never
+    /// attaches to a later expression.
+    #[inline]
+    pub fn take_last_found(&mut self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_found.take().and_then(|(id, found)| (id == e || id == peeled).then_some(found))
+    }
+
+    /// Reads the remembered found declaration for `e` or `peeled` without clearing it.
+    #[inline]
+    pub fn peek_last_found(&self, e: ExprId, peeled: ExprId) -> Option<DeclId> {
+        self.last_found.and_then(|(id, found)| (id == e || id == peeled).then_some(found))
     }
 
     /// The specializations of the live entries recorded since `mark`.

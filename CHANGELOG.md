@@ -8,46 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4707)
+### Fixed (WP-4704)
 
-- Restrict exact-site function regrouping checks in `NamespaceLookupAt`
-  (`View::check_regrouping`) to declarations visible before the lookup
-  limit (and active inline members), preserve inner refusals in
-  `regroup_memo` when another refusal is pending, extend the frozen-prefix
-  check (R0) to exact cut/paste positions when every counterfactual edit
-  has a known placement, and verify added `using`-directive and
-  namespace-alias target paths at their exact paste location rather than
-  the destination namespace's first opening. Add a fail-closed
-  own-signature check (`RequalReason::SignatureUnstable`) for kept
-  namespace-scope function and function-template declarators under
-  non-empty counterfactuals so a rebinding parameter type, return type,
-  trailing return, template-head type, exception specification, or
-  requires-clause cannot certify a mismatched definition: alias-template
-  specializations fail closed unless the alias template is pre-front,
-  unconstrained, and strictly identity-only; constrained class-template
-  specializations and specializations using non-identity default template
-  arguments fail closed while preserving explicit-argument unconstrained
-  specializations and safe identity-only defaults (such as
-  `std::vector<int>`, `std::unique_ptr<int>`, and `std::map<int, int>`);
-  post-front `constexpr`/namespace-scope variable dependencies are
-  verified with session-level memoization and shared expansion-mapped +
-  holder-attributed written-reference coverage (`WrittenRefCoverage::rows_covering`)
-  in both `View::stable` and the driver own-signature checks, with
-  dropped-row index completeness checks, proved strict-interior body and
-  default-argument exclusions (removing macro-endpoint over-refusals on
-  benign macro prefixes, return macros, and macro bodies), `ΔNames`-gated
-  evaluation of macro-located rows at their expansion point, a coverage
-  tripwire requiring every walked name-bearing leaf to be discharged by
-  a checked row, and a canonical-type content rule requiring classes and
-  enumerations in value/expression contexts (`sizeof`, `alignof`, casts,
-  `noexcept(expr)`, array bounds, and post-front variable types and
-  initializers) to have their definition before the edit front and
-  untouched by the counterfactual.
-  Out-of-line namespace-scope function and function-template declarators
-  now certify (or refuse with a specific named reason such as
-  `QualifierUnstable` or `SignatureUnstable`) under counterfactuals
-  touching the translation unit, owner, or owner's parent in both
-  `respell_admissible` and `respell_namespace_declarator_admissible`.
+- Keep `DeclNameView::Conversion` canonical while carrying
+  instantiation-dependent conversion-function-id written target types in
+  `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 175), so
+  substitution matches their written pattern nodes and SFINAE behavior
+  across member accesses, qualified-ids, reflections, aliases, and
+  requirements without breaking template redeclaration matching or
+  definition-time lookup diagnostics.
+- Register pattern nodes for dependent pseudo-destructor names, record
+  failed dependent template-template argument lookups outside requirements,
+  scope member partial argument substitution to the partial's written
+  argument range, and record unattributed SFINAE failures on the active key
+  scope and deduction attempt (and poisoned partial matches on the active
+  deduction attempt) so callers fail closed instead of reporting
+  `unaccounted=0` without evidence.
 
 ### Added (WP-4731)
 
