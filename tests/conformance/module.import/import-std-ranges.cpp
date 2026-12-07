@@ -1,12 +1,9 @@
 // [std.modules], [ranges]: `import std;` under C++26 provides std::ranges
 // algorithms and views; non-exported libc++ internals stay invisible.
-// Opts out of the harness's shared std BMI cache so direct per-test
-// source compilation of std.cppm remains covered (spec/harness.md).
 //@ expect: run
 //@ std: c++26
 //@ args: -stdlib=libc++ -Wno-reserved-module-identifier
 //@ module: std=%{libcxx_modules}/std.cppm
-//@ no-module-cache
 //@ stdout: 4 16 36
 import std;
 

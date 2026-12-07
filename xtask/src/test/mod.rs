@@ -19,7 +19,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use directives::PpCompare;
@@ -636,7 +635,6 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         pch_synthetic: opts.pch_synthetic.then(runner::SyntheticPchs::default),
         pch_extra_dir: opts.pch_extra_dir,
         pch_producers: runner::ProducerShapes::default(),
-        std_modules: runner::StdModuleCache::default(),
     };
     let jobs = opts
         .jobs
@@ -785,20 +783,22 @@ fn resolve_gcc(
 }
 
 fn run_all(cfg: &runner::Config, cases: &[discover::TestCase], jobs: usize) -> Vec<TestResult> {
-    let next = AtomicUsize::new(0);
+    let queue =
+        runner::WorkQueue::new(cases.len(), |i| runner::is_heavy_std_module_test(&cases[i].path));
     let slots: Mutex<Vec<Option<TestResult>>> = Mutex::new(vec![None; cases.len()]);
     std::thread::scope(|s| {
         for _ in 0..jobs.max(1) {
             s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(case) = cases.get(i) else { break };
+                while let Some(item) = queue.next() {
+                    let i = item.index();
+                    let case = &cases[i];
                     let r = runner::run_test(cfg, case, i);
                     // A run that failed for want of descriptors on the host
                     // runs once more, in a scratch directory of its own
                     // (spec/harness.md "Host errors").
                     let again = || runner::run_test(cfg, case, cases.len() + i);
                     let r = host_error::retry_on_host_error(r, host_error::PAUSE, again);
+                    drop(item);
                     slots.lock().expect("no worker panics while holding the lock")[i] = Some(r);
                 }
             });

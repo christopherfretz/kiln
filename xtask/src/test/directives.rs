@@ -384,11 +384,6 @@ pub struct TestSpec {
     /// `header-unit:` headers to module files (the test then imports
     /// those) instead of reading their sources. Implied for `run` tests.
     pub two_step: bool,
-    /// `no-module-cache`: opt out of the harness's per-run shared prebuilt
-    /// BMI cache for libc++'s `std` / `std.compat` `module:` units, so this
-    /// test compiles them directly from source (single-step for compile
-    /// kinds without `two-step`/`--bmi-kind`, or uncached per-test two-step).
-    pub no_module_cache: bool,
     /// `as-header-unit`: the test file itself is built as a header unit
     /// (`-fmodule-header=user -x c++-user-header`, its module file in the
     /// scratch directory) in place of `-fsyntax-only` (WP-1802).
@@ -645,8 +640,6 @@ struct Parser {
     header_unit_line: usize,
     /// Line of `two-step` (0: absent).
     two_step_line: usize,
-    /// Line of `no-module-cache` (0: absent).
-    no_module_cache_line: usize,
     as_header_unit_line: usize,
     pch: Option<PathBuf>,
     /// Line of `pch:` (0: absent).
@@ -732,7 +725,6 @@ impl Parser {
             header_units: Vec::new(),
             header_unit_line: 0,
             two_step_line: 0,
-            no_module_cache_line: 0,
             as_header_unit_line: 0,
             pch: None,
             pch_line: 0,
@@ -1049,16 +1041,6 @@ impl Parser {
                 self.err(line, "duplicate `two-step`");
             } else {
                 self.two_step_line = line;
-            }
-            return None;
-        }
-        if name == "no-module-cache" {
-            if value.is_some() {
-                self.err(line, "`no-module-cache` takes no value");
-            } else if self.no_module_cache_line != 0 {
-                self.err(line, "duplicate `no-module-cache`");
-            } else {
-                self.no_module_cache_line = line;
             }
             return None;
         }
@@ -1607,10 +1589,6 @@ impl Parser {
                 "`two-step` needs `module:` or `header-unit:` lines and is implied for `run` tests",
             );
         }
-        if self.no_module_cache_line != 0 && self.module_line == 0 {
-            let line = self.no_module_cache_line;
-            self.err(line, "`no-module-cache` needs `module:` lines");
-        }
         if self.as_header_unit_line != 0
             && (verify || !matches!(expect, Expect::CompileOk | Expect::CompileFail))
         {
@@ -1693,7 +1671,6 @@ impl Parser {
             link_fails: self.link_fail_line != 0,
             header_units: self.header_units,
             two_step: self.two_step_line != 0,
-            no_module_cache: self.no_module_cache_line != 0,
             as_header_unit: self.as_header_unit_line != 0,
             pch: self.pch,
             min_oracle: self.min_oracle,
@@ -2223,18 +2200,6 @@ mod tests {
         assert!(e.iter().any(|e| e.contains("`two-step` needs")), "{e:?}");
         let s = ok("//@ module: a=x.cppm\n//@ two-step\n");
         assert!(s.two_step);
-        let s = ok(
-            "//@ expect: run\n//@ module: std=%{libcxx_modules}/std.cppm\n//@ no-module-cache\n",
-        );
-        assert!(s.no_module_cache);
-        let s = ok("//@ module: std=%{libcxx_modules}/std.cppm\n//@ no-module-cache\n");
-        assert!(s.no_module_cache);
-        let e = errs("//@ no-module-cache\n");
-        assert!(e.iter().any(|e| e.contains("`no-module-cache` needs")), "{e:?}");
-        let e = errs("//@ module: a=x.cppm\n//@ no-module-cache: 1\n");
-        assert!(e.iter().any(|e| e.contains("`no-module-cache` takes no value")), "{e:?}");
-        let e = errs("//@ module: a=x.cppm\n//@ no-module-cache\n//@ no-module-cache\n");
-        assert!(e.iter().any(|e| e.contains("duplicate `no-module-cache`")), "{e:?}");
         let e = errs("//@ verify\n//@ module: a=x.cppm\n");
         assert!(e.iter().any(|e| e.contains("`module` only applies")), "{e:?}");
         for bad in ["0", "x", "22.1"] {

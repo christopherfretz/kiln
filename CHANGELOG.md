@@ -8,18 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4733)
+### Changed (WP-4733)
 
-- Share per-run prebuilt libc++ `std` and `std.compat` BMIs (and objects for
-  `run` tests) across `cargo xtask test` cases keyed by compiler, toolchain,
-  `-std=`, `-fclang-compat=`, resolved flags, dependency BMIs, and BMI
-  kind/image settings, with lock-free per-key condvar synchronization so
-  compile-only `std.cppm` tests (such as `import-std-hidden.cpp`) no longer
-  hit the 120 s compile timeout under single-step debug builds. Added the
-  `//@ no-module-cache` opt-out directive (applied to
-  `import-std-ranges.cpp` to retain uncached source-compile coverage) and
-  per-test slow-duration summary reporting (`--slow-threshold <secs>`,
-  default `30` s; `spec/harness.md`).
+- Serialize heavy `std.cppm` / `std.compat.cppm` tests in `cargo xtask test`
+  via a non-blocking two-queue scheduler (`runner::WorkQueue`) so at most one
+  runs at a time (started ahead of normal tests to minimize tail latency)
+  without blocking other workers on normal tests or holding jobserver tokens
+  while waiting, and add per-test slow-duration summary reporting
+  (`--slow-threshold <secs>`, default `30` s; `spec/harness.md`).
 
 ### Changed (WP-4727)
 

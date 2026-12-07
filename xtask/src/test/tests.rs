@@ -239,7 +239,6 @@ fn seed_corpus_exercises_every_directive() {
         let clang_req = s.requires_clang.is_some() || s.requires_clang_below.is_some();
         flag(clang_req, "requires-clang");
         flag(s.requires_llvm.is_some() || s.requires_llvm_below.is_some(), "requires-llvm");
-        flag(s.no_module_cache, "no-module-cache");
     }
     let want = [
         "args",
@@ -261,7 +260,6 @@ fn seed_corpus_exercises_every_directive() {
         "ir",
         "layout",
         "no-crash",
-        "no-module-cache",
         "oracle",
         "oven",
         "pp",
@@ -1316,133 +1314,173 @@ fn meta_header_directive_errors() {
     assert!(directives::parse(dup, directives::Lang::Cxx).is_err());
 }
 
-#[cfg(unix)]
-fn write_fake_std_module_kiln(
-    dir: &Path,
-    manifest: &Path,
-    precompile_log: &Path,
-    compile_log: &Path,
-) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+/// WP-4733: heavy standard-module detection matches `std.cppm` / `std.compat.cppm`
+/// tests (compile-only, run, and implicit `import std;`) and ignores ordinary
+/// module tests.
+#[test]
+fn is_heavy_std_module_detection() {
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: compile-fail\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++23\n//@ module: std=%{libcxx_modules}/std.cppm\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++20\n//@ module: std.compat=%{libcxx_modules}/std.compat.cppm\nimport std.compat;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++20\n//@ args: -stdlib=libc++\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\nexport import std.compat;\n"
+    ));
 
-    let fake_kiln = dir.join("kiln++");
-    let script = format!(
-        "#!/bin/sh\n\
-         set -e\n\
-         for a in \"$@\"; do\n\
-           if [ \"$a\" = \"--version\" ]; then echo 'kiln version 0.1.0-fake'; exit 0; fi\n\
-           if [ \"$a\" = \"-print-file-name=libc++.modules.json\" ]; then echo '{}'; exit 0; fi\n\
-         done\n\
-         precompile=0; out=''; prev=''\n\
-         for a in \"$@\"; do\n\
-           if [ \"$a\" = \"--precompile\" ]; then precompile=1; fi\n\
-           if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n\
-           prev=\"$a\"\n\
-         done\n\
-         if [ \"$precompile\" = 1 ]; then\n\
-           printf '%s\\n' \"$*\" >> '{}'\n\
-           mkdir -p \"$(dirname \"$out\")\"\n\
-           printf 'FAKEPCM' > \"$out\"\n\
-           exit 0\n\
-         fi\n\
-         printf '%s\\n' \"$*\" >> '{}'\n",
-        manifest.display(),
-        precompile_log.display(),
-        compile_log.display(),
+    // Ordinary module tests and non-std files must not be serialized.
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n//@ module: a=Inputs/a.cppm\nimport a;\n"
+    ));
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n//@ module: std=Inputs/tiny.cppm\nimport std;\n"
+    ));
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n// import std;\nint main() { return 0; }\n"
+    ));
+
+    let root = repo_root();
+    for rel in [
+        "tests/conformance/module.import/import-std-compat.cpp",
+        "tests/conformance/module.import/import-std-format.cpp",
+        "tests/conformance/module.import/import-std-hidden.cpp",
+        "tests/conformance/module.import/import-std-ranges.cpp",
+        "tests/conformance/module.import/import-std-two-step.cpp",
+        "tests/conformance/module.import/import-std-vector.cpp",
+    ] {
+        assert!(runner::is_heavy_std_module_test(&root.join(rel)), "expected heavy: {rel}");
+    }
+    assert!(
+        !runner::is_heavy_std_module_test(
+            &root.join("tests/conformance/module.import/import-order.cpp")
+        ),
+        "ordinary module test must not be heavy"
     );
-    std::fs::write(&fake_kiln, script).unwrap();
-    std::fs::set_permissions(&fake_kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
-    fake_kiln
+    assert!(!runner::is_heavy_std_module_test(&root.join("tests/does-not-exist.cpp")));
 }
 
-/// End-to-end verification of the per-run shared `std` module BMI cache and
-/// the `//@ no-module-cache` source-compile opt-out using a fake kiln driver.
-#[cfg(unix)]
+/// WP-4733: `WorkQueue` serializes heavy tests (`max_concurrent_heavy == 1`)
+/// while letting other workers run normal tests concurrently without blocking.
 #[test]
-fn shared_std_module_cache_and_opt_out() {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let dir =
-        std::env::temp_dir().join(format!("kiln-std-cache-e2e-{}-{nanos}", std::process::id()));
-    let libcxx_dir = dir.join("libcxx");
-    let cases_dir = dir.join("cases");
-    std::fs::create_dir_all(&libcxx_dir).unwrap();
-    std::fs::create_dir_all(&cases_dir).unwrap();
+fn work_queue_serializes_heavy_without_blocking_normal() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
 
-    std::fs::write(libcxx_dir.join("std.cppm"), "export module std;\n").unwrap();
-    let manifest = libcxx_dir.join("libc++.modules.json");
-    std::fs::write(
-        &manifest,
-        r#"{"version":1,"revision":1,"modules":[{"logical-name":"std","source-path":"std.cppm"}]}"#,
-    )
-    .unwrap();
+    let heavy_indices = [1_usize, 4, 7, 10];
+    let total = 12_usize;
+    let normal_count = total - heavy_indices.len();
+    let queue = runner::WorkQueue::new(total, |i| heavy_indices.contains(&i));
 
-    let precompile_log = dir.join("precompile.log");
-    let compile_log = dir.join("compile.log");
-    let fake_kiln = write_fake_std_module_kiln(&dir, &manifest, &precompile_log, &compile_log);
+    let active_heavy = AtomicUsize::new(0);
+    let max_heavy = AtomicUsize::new(0);
+    let first_heavy_done = AtomicBool::new(false);
+    let normal_before_first_heavy_done = AtomicUsize::new(0);
+    let ran = Mutex::new(vec![0_usize; total]);
 
-    for (name, body) in [
-        (
-            "a-c20.cpp",
-            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n",
-        ),
-        (
-            "b-c20.cpp",
-            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n",
-        ),
-        (
-            "c-c23.cpp",
-            "//@ expect: compile-ok\n//@ std: c++23\n//@ module: std=%{libcxx_modules}/std.cppm\n",
-        ),
-        (
-            "d-optout.cpp",
-            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n//@ no-module-cache\n",
-        ),
-    ] {
-        std::fs::write(cases_dir.join(name), body).unwrap();
-    }
+    // First heavy job holds the heavy slot until all normal jobs finish (with a
+    // bounded wait so a blocking regression fails instead of hanging).
+    let gate = (Mutex::new(0_usize), Condvar::new());
 
-    let opts = Options {
-        compiler: Some(fake_kiln),
-        no_oracle: true,
-        toolchain: Some(crate::oracle::Oracle { version: 19 }),
-        jobs: Some(4),
-        paths: vec![cases_dir],
-        ..Options::default()
-    };
-    let results = execute(&opts).expect("fake kiln run succeeds");
-    let all = report(&results);
-    assert_eq!(results.len(), 4, "{all}");
-    assert!(results.iter().all(|r| r.status == Status::Pass), "{all}");
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(item) = queue.next() {
+                    let idx = item.index();
+                    if item.is_heavy() {
+                        let now = active_heavy.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_heavy.fetch_max(now, Ordering::SeqCst);
+                        if idx == heavy_indices[0] {
+                            let (lock, cv) = &gate;
+                            let (done, _) = cv
+                                .wait_timeout_while(
+                                    lock.lock().unwrap(),
+                                    Duration::from_secs(5),
+                                    |d| *d < normal_count,
+                                )
+                                .unwrap();
+                            assert_eq!(
+                                *done, normal_count,
+                                "normal jobs were blocked by an in-flight heavy job"
+                            );
+                            first_heavy_done.store(true, Ordering::SeqCst);
+                        } else {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        active_heavy.fetch_sub(1, Ordering::SeqCst);
+                    } else {
+                        if !first_heavy_done.load(Ordering::SeqCst) {
+                            normal_before_first_heavy_done.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let (lock, cv) = &gate;
+                        let mut done = lock.lock().unwrap();
+                        *done += 1;
+                        cv.notify_all();
+                    }
+                    ran.lock().unwrap()[idx] += 1;
+                }
+            });
+        }
+    });
 
-    let pre_lines: Vec<String> =
-        std::fs::read_to_string(&precompile_log).unwrap().lines().map(str::to_owned).collect();
-    assert_eq!(pre_lines.len(), 2, "expected 2 precompiles, got: {pre_lines:#?}");
-    assert!(pre_lines.iter().any(|l| l.contains("-std=c++20")));
-    assert!(pre_lines.iter().any(|l| l.contains("-std=c++23")));
-
-    let comp_lines: Vec<String> =
-        std::fs::read_to_string(&compile_log).unwrap().lines().map(str::to_owned).collect();
-    let module_arg_for = |case: &str| -> String {
-        let line = comp_lines.iter().find(|l| l.contains(case)).expect(case);
-        line.split_whitespace()
-            .find(|tok| tok.starts_with("-fmodule-file=std="))
-            .expect("module flag")
-            .to_owned()
-    };
-    let (a_mod, b_mod, c_mod, d_mod) = (
-        module_arg_for("a-c20.cpp"),
-        module_arg_for("b-c20.cpp"),
-        module_arg_for("c-c23.cpp"),
-        module_arg_for("d-optout.cpp"),
+    assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "two heavy tests overlapped");
+    assert_eq!(active_heavy.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        normal_before_first_heavy_done.load(Ordering::SeqCst),
+        normal_count,
+        "all normal tests should complete while the first heavy test holds the heavy slot"
     );
-    assert_eq!(a_mod, b_mod, "matching c++20 tests must share the exact same prebuilt BMI");
-    assert!(a_mod.ends_with("/std.pcm"), "cached test must receive prebuilt .pcm: {a_mod}");
-    assert!(c_mod.ends_with("/std.pcm"), "c++23 test must receive prebuilt .pcm: {c_mod}");
-    assert_ne!(a_mod, c_mod, "c++20 and c++23 must not collide in the shared BMI cache");
-    assert!(
-        d_mod.ends_with("/std.cppm"),
-        "`no-module-cache` test must receive source .cppm: {d_mod}"
-    );
+    assert_eq!(*ran.lock().unwrap(), vec![1; total], "every test must run exactly once");
+}
 
-    let _ = std::fs::remove_dir_all(&dir);
+/// WP-4733: a panic inside a heavy test drops `HeavySlotGuard` so remaining
+/// heavy tests still execute without deadlocking.
+#[test]
+fn work_queue_releases_heavy_slot_on_panic() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let queue = runner::WorkQueue::new(5, |i| i < 3);
+    let active_heavy = AtomicUsize::new(0);
+    let max_heavy = AtomicUsize::new(0);
+    let completed = Mutex::new(Vec::new());
+
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(item) = queue.next() {
+                    let idx = item.index();
+                    let is_heavy = item.is_heavy();
+                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _held = item;
+                        if is_heavy {
+                            let now = active_heavy.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_heavy.fetch_max(now, Ordering::SeqCst);
+                            if idx == 0 {
+                                active_heavy.fetch_sub(1, Ordering::SeqCst);
+                                panic!("simulated panic in heavy test");
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                            active_heavy.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        idx
+                    }));
+                    if let Ok(done_idx) = res {
+                        completed.lock().unwrap().push(done_idx);
+                    }
+                }
+            });
+        }
+    });
+
+    let mut done = completed.into_inner().unwrap();
+    done.sort_unstable();
+    assert_eq!(done, vec![1, 2, 3, 4], "all non-panicking tests must finish after heavy panic");
+    assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "heavy serialization must hold after panic");
 }
