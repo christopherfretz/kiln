@@ -686,8 +686,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("12"));
-        let old_versions = [None, Some("11")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("13"));
+        let old_versions = [None, Some("12")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [

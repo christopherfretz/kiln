@@ -1027,6 +1027,148 @@ fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
     }
 }
 
+/// WP-4649: warm prefixes built with keys off or `-fkiln-written-refs` preserve
+/// accepted-side misses across SFINAE return types, alias-template keys,
+/// typedefs, outer-argument member templates, and constrained variable partials.
+#[test]
+#[allow(clippy::too_many_lines, reason = "matrix of compat, proof, and prefix modes")]
+fn warm_accepted_remaining_forms_account_for_unrecorded_prefixes() {
+    let dir = scratch("accepted-remaining-forms-keys-off");
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-remaining-forms.h"
+    );
+    let split = source.find("// Consumers (concepts").unwrap();
+    std::fs::write(dir.join("prefix.h"), &source[..split]).unwrap();
+    std::fs::write(dir.join("use.cpp"), &source[split..]).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for proof in [&[][..], &["-DPROOF"][..]] {
+            let accepted = !proof.is_empty();
+            let base: Vec<&str> =
+                ["-std=c++20", compat, "-DWARM"].into_iter().chain(proof.iter().copied()).collect();
+            for recording in
+                [&[][..], &["-fkiln-written-refs"][..], &["-fkiln-written-ref-keys"][..]]
+            {
+                let keys_on = recording == ["-fkiln-written-ref-keys"];
+                let made = kiln(
+                    &dir,
+                    &[&base[..], recording, &["-x", "c++-header", "prefix.h", "-o", "prefix.pch"]]
+                        .concat(),
+                );
+                assert_eq!(made.code, 0, "{}", made.stderr);
+                let used = kiln(
+                    &dir,
+                    &[
+                        &base[..],
+                        &[
+                            "-fsyntax-only",
+                            "-fkiln-dump-written-refs",
+                            "-fkiln-written-ref-keys",
+                            "-include-pch",
+                            "prefix.pch",
+                            "use.cpp",
+                        ],
+                    ]
+                    .concat(),
+                );
+                assert_eq!(used.code, 0, "{}", used.stderr);
+                assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+
+                let check = |name: &str, want: u32| {
+                    let key = format!("keys  key=sat:{name}@");
+                    let field = format!(" unaccounted={want}");
+                    assert!(
+                        used.stdout.lines().any(|l| {
+                            l.starts_with(&key)
+                                && (l.ends_with(&field) || l.contains(&format!("{field} ")))
+                        }),
+                        "compat={compat} proof={accepted} rec={recording:?} {name}: want unaccounted={want}\n{}",
+                        used.stdout
+                    );
+                };
+
+                // Evaluated in both PROOF and !PROOF worlds.
+                for name in [
+                    "TypedefPartialVal",
+                    "TypedefPartialC",
+                    "OuterMemberPartial",
+                    "OuterMemberVarPartial",
+                    "OuterMemberDefault",
+                    "OuterTypedefVal",
+                    "OuterTypedefPartial",
+                    "OuterMemberRet",
+                    "DeducedVarPartialDef",
+                ] {
+                    check(name, 1);
+                }
+
+                // Accepted only in PROOF world.
+                if accepted {
+                    for name in [
+                        "RetTrailingVal",
+                        "RetLeadingVal",
+                        "RetCall",
+                        "RetPartial",
+                        "RetEnT",
+                        "RetAlias",
+                        "RetTypedef",
+                        "RetDecltypeVal",
+                        "RetNestedCall",
+                        "ParamSfinae",
+                        "DeducedEnT",
+                        "DeducedAliasDef",
+                        "DeducedNestedAliasDef",
+                        "PartialViaAlias",
+                        "DeducedVarPartialDefEn",
+                        "DeducedVarPartialRet",
+                    ] {
+                        check(name, 1);
+                    }
+                    // Direct alias consumers either carry an unlinked delegation
+                    // (when keys were off in the prefix) or delegate to a keyed
+                    // alias whose own key carries unaccounted=1.
+                    for name in [
+                        "AliasDirect",
+                        "AliasCall",
+                        "AliasPartial",
+                        "AliasNested",
+                        "OuterMemberAlias",
+                    ] {
+                        check(name, u32::from(!keys_on));
+                    }
+                    if keys_on {
+                        for alias in ["en_bar_t", "en_call_t", "en_partial_t", "member_en"] {
+                            let needle = format!("{alias}@");
+                            assert!(
+                                used.stdout.lines().any(|l| {
+                                    l.starts_with("keys  key=alias:")
+                                        && l.contains(&needle)
+                                        && l.ends_with(" unaccounted=1")
+                                }),
+                                "compat={compat} proof={accepted} rec={recording:?} alias {alias}: want unaccounted=1\n{}",
+                                used.stdout
+                            );
+                        }
+                    }
+                }
+
+                // Benign controls stay unaccounted=0 whenever their prefix
+                // recorded the required keys/regions (unavailable partial keys
+                // or refs-off alias regions fail closed with unaccounted=1).
+                for name in
+                    ["StableRet", "StableTypedef", "StableOuterMemberRet", "StableVarPartialDef"]
+                {
+                    check(name, 0);
+                }
+                check("StableOuterPartial", u32::from(!keys_on));
+                for name in ["StableAlias", "StableOuterMemberAlias"] {
+                    check(name, u32::from(!keys_on));
+                }
+            }
+        }
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]

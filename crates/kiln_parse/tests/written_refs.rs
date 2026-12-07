@@ -2865,6 +2865,229 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
     }
 }
 
+/// WP-4649: charge the remaining accepted-side dependent-value forms across
+/// cold and warm compilation in both clang 19 and 22 compatibility modes:
+/// SFINAE return types, alias-template keys, typedefs depending on partials or
+/// enclosing-template dependent values, outer-argument member partials and
+/// defaults, and constrained variable-template partials read during deduction.
+#[test]
+#[allow(clippy::too_many_lines, reason = "exhaustive matrix of accepted-side forms")]
+fn accepted_remaining_forms_charge_return_alias_typedef_outer_and_var_partial() {
+    use kiln_ast::written_refs::{SubstKeyId, SubstKind, SubstOutcome};
+    use std::collections::HashSet;
+
+    fn reaches_miss(ast: &kiln_ast::Ast, id: SubstKeyId, seen: &mut HashSet<SubstKeyId>) -> bool {
+        if !seen.insert(id) {
+            return false;
+        }
+        let refs = &ast.written_refs;
+        if refs.subst_misses(id) > 0 {
+            return true;
+        }
+        for &edge in refs.subst_delegations(id) {
+            if !refs.is_delegation_linked(ast, edge) {
+                return true;
+            }
+            if let Some(child) = refs.subst_delegation_key(edge)
+                && reaches_miss(ast, child, seen)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-remaining-forms.h"
+    );
+    for compat in [19, 22] {
+        for proof in ["", "#define PROOF\n"] {
+            for warm in ["", "#define WARM\n"] {
+                let label = format!(
+                    "compat={compat} proof={} warm={}",
+                    !proof.is_empty(),
+                    !warm.is_empty()
+                );
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let accepted = !proof.is_empty();
+                    let outcome = if accepted {
+                        SubstOutcome::Substituted
+                    } else {
+                        SubstOutcome::Unsatisfied
+                    };
+                    let mut alias_keys = 0usize;
+                    let mut checked_concepts = 0usize;
+                    for (id, key) in refs.subst_keys() {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        let name_s = ast.symbols().as_str(name);
+                        match (key.kind, name_s) {
+                            (
+                                SubstKind::Alias,
+                                "en_bar_t" | "en_call_t" | "en_partial_t" | "member_en",
+                            ) if key.outcome == SubstOutcome::Substituted => {
+                                assert!(accepted, "{label} {name_s}");
+                                assert_eq!(key.unaccounted(), Some(1), "{label} {name_s}");
+                                assert_eq!(refs.subst_misses(id), 1, "{label} {name_s}");
+                                alias_keys += 1;
+                            }
+                            (SubstKind::Alias, "wrap_bar_t")
+                                if key.outcome == SubstOutcome::Substituted =>
+                            {
+                                assert!(accepted, "{label} {name_s}");
+                                assert!(
+                                    reaches_miss(ast, id, &mut HashSet::new()),
+                                    "{label} {name_s}: must charge or delegate to incomplete key"
+                                );
+                                alias_keys += 1;
+                            }
+                            (SubstKind::Alias, "id_t" | "pure_member_alias") => {
+                                assert_eq!(
+                                    key.outcome,
+                                    SubstOutcome::Substituted,
+                                    "{label} {name_s}"
+                                );
+                                assert_eq!(key.unaccounted(), Some(0), "{label} {name_s}");
+                                assert_eq!(refs.subst_misses(id), 0, "{label} {name_s}");
+                                assert!(
+                                    !reaches_miss(ast, id, &mut HashSet::new()),
+                                    "{label} {name_s} must not reach a miss"
+                                );
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "RetTrailingVal"
+                                | "RetLeadingVal"
+                                | "RetCall"
+                                | "RetPartial"
+                                | "RetEnT"
+                                | "RetAlias"
+                                | "RetTypedef"
+                                | "RetDecltypeVal"
+                                | "RetNestedCall"
+                                | "ParamSfinae"
+                                | "DeducedEnT"
+                                | "DeducedAliasDef"
+                                | "DeducedNestedAliasDef"
+                                | "PartialViaAlias"
+                                | "DeducedVarPartialDefEn"
+                                | "DeducedVarPartialRet",
+                            ) => {
+                                assert_eq!(key.outcome, outcome, "{label} {name_s}");
+                                if accepted {
+                                    assert_eq!(
+                                        key.unaccounted(),
+                                        Some(1),
+                                        "{label} {name_s}: expected unaccounted=1"
+                                    );
+                                    assert_eq!(
+                                        refs.subst_misses(id),
+                                        1,
+                                        "{label} {name_s}: expected misses=1"
+                                    );
+                                }
+                                checked_concepts += 1;
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "AliasDirect" | "AliasCall" | "AliasPartial" | "AliasNested"
+                                | "OuterMemberAlias",
+                            ) => {
+                                assert_eq!(key.outcome, outcome, "{label} {name_s}");
+                                if accepted {
+                                    assert!(
+                                        reaches_miss(ast, id, &mut HashSet::new()),
+                                        "{label} {name_s}: expected miss or incomplete delegation"
+                                    );
+                                }
+                                checked_concepts += 1;
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "TypedefPartialVal"
+                                | "TypedefPartialC"
+                                | "OuterMemberPartial"
+                                | "OuterMemberVarPartial"
+                                | "OuterMemberDefault"
+                                | "OuterTypedefVal"
+                                | "OuterTypedefPartial"
+                                | "OuterMemberRet",
+                            ) => {
+                                assert_eq!(key.outcome, outcome, "{label} {name_s}");
+                                assert_eq!(
+                                    key.unaccounted(),
+                                    Some(1),
+                                    "{label} {name_s}: expected unaccounted=1 in both worlds"
+                                );
+                                assert_eq!(
+                                    refs.subst_misses(id),
+                                    1,
+                                    "{label} {name_s}: expected misses=1 in both worlds"
+                                );
+                                checked_concepts += 1;
+                            }
+                            (SubstKind::Satisfaction, "DeducedVarPartialDef") => {
+                                assert_eq!(
+                                    key.outcome,
+                                    SubstOutcome::Substituted,
+                                    "{label} {name_s}"
+                                );
+                                assert_eq!(
+                                    key.unaccounted(),
+                                    Some(1),
+                                    "{label} {name_s}: expected unaccounted=1 in both worlds"
+                                );
+                                assert_eq!(
+                                    refs.subst_misses(id),
+                                    1,
+                                    "{label} {name_s}: expected misses=1 in both worlds"
+                                );
+                                checked_concepts += 1;
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "StableRet"
+                                | "StableAlias"
+                                | "StableTypedef"
+                                | "StableOuterPartial"
+                                | "StableOuterMemberAlias"
+                                | "StableOuterMemberRet"
+                                | "StableVarPartialDef",
+                            ) => {
+                                assert_eq!(
+                                    key.outcome,
+                                    SubstOutcome::Substituted,
+                                    "{label} {name_s}"
+                                );
+                                assert_eq!(
+                                    key.unaccounted(),
+                                    Some(0),
+                                    "{label} {name_s}: benign control must have unaccounted=0"
+                                );
+                                assert_eq!(
+                                    refs.subst_misses(id),
+                                    0,
+                                    "{label} {name_s}: benign control must have misses=0"
+                                );
+                                assert!(
+                                    !reaches_miss(ast, id, &mut HashSet::new()),
+                                    "{label} {name_s}: benign control must not reach a miss"
+                                );
+                                checked_concepts += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(alias_keys, 5 * usize::from(accepted), "{label}");
+                    assert_eq!(checked_concepts, 37, "{label}");
+                });
+            }
+        }
+    }
+}
+
 #[test]
 fn dependent_construction_misses_are_reachable_from_callers() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};

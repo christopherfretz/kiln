@@ -12119,19 +12119,33 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobject initializations need dependent lookup (WP-4647).
   Transitive dependence through non-templated callee code, virtual
   dispatch, or a function pointer is outside this check (WP-4641).
-  A committed PartialMatch, DefaultArg, or NttpType key also accounts for
-  these dependent value uses. A key that binds a name supplied by an accepted
-  partial with a miss records a miss of its own. It looks up the actual
-  matched partial and the specialization's canonical arguments, including
-  the partial substituted into an instantiated member template. The same
-  check applies when the specialization was formed earlier. An unavailable
-  match key contributes a miss. When a deduced default is accepted, its
-  recorded bindings to these partials, other dependent value bindings,
-  missed occurrences and evaluated calls can contribute a miss to the
-  caller before the default's rows are rekeyed (WP-4636).
-  Accepted-side evidence through a substituted function return type, an
-  alias-template key or a typedef that depends on a partial's value is
-  covered separately by WP-4649.
+  A committed PartialMatch, DefaultArg, NttpType, or Alias key also accounts
+  for these dependent value uses (WP-4636, WP-4649). A key that binds a name
+  supplied by an accepted partial with a miss—or reachable through delegations
+  to a key with a miss or an unlinked non-trivial delegation—records a miss of
+  its own. It looks up the actual matched partial and the specialization's
+  canonical arguments, including the partial substituted into an instantiated
+  member template. The same check applies when the specialization was formed
+  earlier. An unavailable match key contributes a miss. A binding to an
+  instantiated typedef or type alias whose pattern underlying type is not a
+  pure dependent type also contributes a miss (including typedefs depending on
+  a partial specialization's value or type, and typedefs in an enclosing
+  specialization `O<A>` with no partial). Likewise, a binding to an
+  instantiated member template specialization whose pattern partial arguments,
+  partial constraints, or used defaults depend on an outer template parameter
+  in an impure way, or an instantiated member alias template whose pattern
+  right-hand side uses an outer template parameter in an impure way,
+  contributes a miss even when the outer value was collapsed during enclosing
+  class instantiation. When an accepted function template deduction completes,
+  its default template arguments, substituted signature (return type,
+  parameter types, and explicit-specifier), recorded rows, delegations,
+  constexpr calls, and reads of variable templates with constrained or
+  non-structural partial specializations can contribute a miss to the caller
+  before the deduction's rows are rekeyed; on warm reuse of an already-formed
+  function specialization (including from a keys-off prefix) or an
+  instantiated member function template, the specialization's pattern chain
+  and concrete signature are checked directly so warm and cold accounts agree
+  while pure signatures remain clean (WP-4636, WP-4649).
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved

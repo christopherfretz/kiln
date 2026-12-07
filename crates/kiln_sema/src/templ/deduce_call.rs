@@ -76,6 +76,7 @@ struct DeductionScope {
     scope: Option<KeyScopeId>,
     explicit_count: usize,
     lambdas: usize,
+    spec_cached: bool,
     outcome: Option<DeductionScopeOutcome>,
 }
 
@@ -555,12 +556,18 @@ impl Sema<'_, '_> {
             scope: None,
             explicit_count: 0,
             lambdas: self.ast.exprs.lambdas.len(),
+            spec_cached: false,
             outcome: None,
         };
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
-        self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let Ok(spec) = r
+            && (dscope.spec_cached || self.is_instantiated_member_fn_spec(spec))
+        {
+            self.note_cached_accepted_deduction_miss(spec);
+        }
+        self.end_deduced_default_attempt(default_attempt, r.is_ok());
         if r.is_err() {
             self.record_discarded_attempt(lookup, key, caller, memo_hit);
         }
@@ -1844,6 +1851,7 @@ impl Sema<'_, '_> {
         // Whether this deduction forms the specialization (its own
         // held-back warnings then stored with it, `get_function_spec_signature`).
         let spec_cached = self.has_live_function_spec(ft, canonical);
+        dscope.spec_cached = spec_cached;
         let fresh = held.is_empty() || !spec_cached;
         let r = self.in_deduction_sfinae_frame(
             FrameKind::DeducedArgSubstitution,

@@ -195,8 +195,9 @@ keys  key=nttp-type:NestedNT@95:8<Bad>#1 rows=0 unaccounted=0 failed
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 not-reached=after-failure at=94:39
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
-keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=0
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=1
 keys  key=nttp-type:NestedNT@95:8<n1::A>#1 root[0]=typename NT<A, 0>::type
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 unaccounted-misses=1
 keys  key=nttp-type:Pack@122:8<n1::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:Pack@122:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed

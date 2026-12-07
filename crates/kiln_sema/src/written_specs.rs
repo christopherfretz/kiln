@@ -2421,7 +2421,7 @@ impl Sema<'_, '_> {
         let (smark, tlmark) = mark;
         let ft = self.ast.first(ft);
         if spec.is_some() {
-            self.note_accepted_default_miss(ft, smark);
+            self.note_accepted_default_miss(ft, spec, smark);
         }
         let own: Vec<DeclId> = self
             .ast

@@ -50,6 +50,7 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
             | SubstKind::PartialMatch
             | SubstKind::DefaultArg
             | SubstKind::NttpType
+            | SubstKind::Alias
     )
 }
 
@@ -142,6 +143,7 @@ struct PurityWalk {
     active_class_templates: FxHashSet<DeclId>,
     active_template_members: FxHashSet<(DeclId, Symbol)>,
     active_records: FxHashSet<(DeclId, Symbol)>,
+    active_fn_templates: FxHashSet<DeclId>,
 }
 
 impl PurityWalk {
@@ -1009,7 +1011,12 @@ impl Sema<'_, '_> {
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
         let key = match close {
-            DeductionClose::Succeeded => None,
+            DeductionClose::Succeeded => {
+                if self.accepted_deduction_scope_has_miss(&s) {
+                    self.note_accepted_deduction_caller_miss();
+                }
+                None
+            }
             DeductionClose::Aborted => {
                 if !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0 {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
@@ -1422,20 +1429,43 @@ impl Sema<'_, '_> {
         cache: &mut PurityCache,
     ) -> bool {
         self.has_dependent_initializer(entity)
+            || self.has_dependent_typedef_underlying(entity, cache)
             || naming_class
                 .is_some_and(|class| self.lookup_may_need_dependent_base(class, entity, cache))
+    }
+
+    fn has_dependent_typedef_underlying(&self, entity: DeclId, cache: &mut PurityCache) -> bool {
+        let decls = &self.ast.decls;
+        if decls.typedef(entity).is_none() {
+            return false;
+        }
+        let mut cur = entity;
+        let mut walk = PurityWalk::default();
+        while let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) {
+            if let Some(td) = decls.typedef(pattern)
+                && self.is_instantiation_dependent_type(td.underlying)
+                && !self.dependent_base_type_is_pure(td.underlying, 0, cache, &mut walk)
+            {
+                return true;
+            }
+            cur = pattern;
+        }
+        false
     }
 
     fn binding_uses_incomplete_partial(
         &self,
         entity: DeclId,
         naming_class: Option<DeclId>,
+        cache: &mut PurityCache,
     ) -> bool {
-        self.accepted_partial_has_miss(entity)
-            || self
-                .decl_class_owner(entity)
-                .is_some_and(|owner| self.accepted_partial_has_miss(owner))
-            || naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
+        let check = |spec: DeclId, cache: &mut PurityCache| {
+            self.accepted_partial_has_miss(spec)
+                || self.instantiated_member_template_has_outer_impure_head(spec, cache)
+        };
+        check(entity, cache)
+            || self.decl_class_owner(entity).is_some_and(|owner| check(owner, cache))
+            || naming_class.is_some_and(|class| check(class, cache))
     }
 
     /// Reads the account of the exact selected partial, including when the
@@ -1472,7 +1502,517 @@ impl Sema<'_, '_> {
                 0,
             )
         });
-        key.is_none_or(|key| refs.subst_misses(key) != 0)
+        key.is_none_or(|key| self.subst_key_has_miss(key))
+    }
+
+    /// True when `key`, or any key reachable from it through delegations,
+    /// carries a miss, unaccounted gap, or an unlinked non-trivial delegation.
+    fn subst_key_has_miss(&self, root: SubstKeyId) -> bool {
+        let refs = &self.ast.written_refs;
+        let mut stack = vec![root];
+        let mut seen = FxHashSet::default();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if refs.subst_misses(id) != 0
+                || refs.subst_key(id).unaccounted().is_some_and(|u| u != 0)
+            {
+                return true;
+            }
+            for &edge in refs.subst_delegations(id) {
+                if let Some(child) = refs.subst_delegation_key(edge) {
+                    stack.push(child);
+                } else if !refs.is_delegation_trivial(&self.ast, edge) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True when delegation `edge` recorded inside an accepted function
+    /// deduction represents an incomplete account, an unlinked non-trivial
+    /// key (such as an alias formed in a keys-off prefix), or a failed
+    /// partial-match attempt (such as a constrained variable-template partial).
+    fn delegation_has_accepted_deduction_miss(&self, edge: SubstDelegation) -> bool {
+        let refs = &self.ast.written_refs;
+        match refs.subst_delegation_key(edge) {
+            Some(child) => {
+                let outcome = refs.subst_key(child).outcome;
+                (edge.kind == SubstKind::PartialMatch && outcome == SubstOutcome::Failed)
+                    || self.subst_key_has_miss(child)
+            }
+            None => !refs.is_delegation_trivial(&self.ast, edge),
+        }
+    }
+
+    /// Member partial specializations (and member template defaults) whose
+    /// written pattern arguments or constraints use an outer template level
+    /// have their outer-level values evaluated when the enclosing class
+    /// template is instantiated rather than during `PartialMatch` (WP-4649).
+    fn instantiated_member_template_has_outer_impure_head(
+        &self,
+        spec: DeclId,
+        cache: &mut PurityCache,
+    ) -> bool {
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        let mut tmpl = ast.first(info.template);
+        let mut is_instantiated_member = false;
+        while let Some(orig) = ast.templates.instantiated_from_map(tmpl).filter(|&p| p != tmpl) {
+            is_instantiated_member = true;
+            tmpl = ast.first(orig);
+        }
+        if !is_instantiated_member {
+            return false;
+        }
+        let Some(tinfo) = ast.template_info(tmpl) else { return false };
+        let pl = ast.templates.param_list(tinfo.params);
+        let own_depth = pl.depth;
+        if own_depth == 0 {
+            return false;
+        }
+        let mut walk = PurityWalk::default();
+        if ast.templates.partials_of(tmpl).iter().any(|&idx| {
+            let Some(p) = ast.templates.partial(idx) else { return true };
+            let ppl = ast.templates.param_list(p.params);
+            let constrained = ppl.requires.is_some()
+                || ast.lists.iter::<DeclId>(ppl.params).any(|param| {
+                    ast.template_parm(param).is_some_and(|tp| tp.constraint.is_some())
+                });
+            let structural = ast
+                .types
+                .args(p.args)
+                .iter()
+                .all(|&a| self.pure_structural_partial_arg(a, 0, &mut walk));
+            (!structural && self.args_use_outer_level(p.args, own_depth, 0))
+                || (constrained && self.partial_constraints_use_outer_level(p, own_depth))
+        }) {
+            return true;
+        }
+        let inst_params: Vec<DeclId> = ast
+            .template_info(ast.first(info.template))
+            .map(|ti| {
+                ast.lists.iter::<DeclId>(ast.templates.param_list(ti.params).params).collect()
+            })
+            .unwrap_or_default();
+        for (i, p) in ast.lists.iter::<DeclId>(pl.params).enumerate() {
+            let used_default = i >= 64 || ((info.defaulted >> i) & 1) != 0;
+            if !used_default {
+                continue;
+            }
+            if let Some(&def_arg) = ast.templates.defaults.get(p) {
+                if self.arg_has_impure_outer_value_expr(def_arg, own_depth, 0) {
+                    return true;
+                }
+                let collapsed = inst_params
+                    .get(i)
+                    .and_then(|&ip| ast.templates.defaults.get(ip).copied())
+                    .is_some_and(|inst_def| !self.arg_is_instantiation_dependent(inst_def));
+                if collapsed
+                    && !self.pure_template_arg_for_base(def_arg, 0, cache, &mut walk)
+                    && self.arg_uses_outer_level(def_arg, own_depth, 0)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn arg_is_instantiation_dependent(&self, arg: TemplateArg) -> bool {
+        match arg.view() {
+            ArgView::Type(t) => self.is_instantiation_dependent_type(t),
+            ArgView::Expr { expr, .. } => self.ast.exprs.get(expr).deps().intersects(
+                kiln_ast::expr::ExprDeps::INSTANTIATION
+                    .with(kiln_ast::expr::ExprDeps::TYPE)
+                    .with(kiln_ast::expr::ExprDeps::VALUE),
+            ),
+            ArgView::Pack(inner) => {
+                self.ast.types.args(inner).iter().any(|&a| self.arg_is_instantiation_dependent(a))
+            }
+            ArgView::Template(tn) => self
+                .ast
+                .types
+                .template_name_flags(tn)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION),
+            ArgView::Value { .. } => false,
+            _ => true,
+        }
+    }
+
+    fn arg_has_impure_outer_value_expr(
+        &self,
+        arg: TemplateArg,
+        own_depth: u16,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        match arg.view() {
+            ArgView::Type(t) => self.type_has_impure_outer_value_expr(t, own_depth, depth + 1),
+            ArgView::Expr { expr, .. } => {
+                self.expr_is_value_dependent(expr)
+                    && !self.is_pure_dependent_value_expr(expr, None, None, 0)
+                    && self.expr_uses_outer_level(expr, own_depth, depth + 1)
+            }
+            ArgView::Pack(inner) => self
+                .ast
+                .types
+                .args(inner)
+                .iter()
+                .any(|&a| self.arg_has_impure_outer_value_expr(a, own_depth, depth + 1)),
+            _ => false,
+        }
+    }
+
+    fn type_has_impure_outer_value_expr(&self, ty: QualType, own_depth: u16, depth: u32) -> bool {
+        if !self.is_instantiation_dependent_type(ty) {
+            return false;
+        }
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        match ast.types.view(ty.ty()) {
+            TypeView::Paren(inner)
+            | TypeView::Typedef { underlying: inner, .. }
+            | TypeView::Using { underlying: inner, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: inner, .. }
+            | TypeView::Attributed { equivalent: inner, .. }
+            | TypeView::InjectedClassName { injected: inner, .. }
+            | TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::UnaryTransform { base: inner, .. }
+            | TypeView::PackExpansion { pattern: inner, .. }
+            | TypeView::Decayed { original: inner, .. }
+            | TypeView::IncompleteArray(inner) => {
+                self.type_has_impure_outer_value_expr(inner, own_depth, depth + 1)
+            }
+            TypeView::ConstantArray(a) => {
+                self.type_has_impure_outer_value_expr(a.elem, own_depth, depth + 1)
+            }
+            TypeView::DependentSizedArray { elem, size } => {
+                self.type_has_impure_outer_value_expr(elem, own_depth, depth + 1)
+                    || self.expr_operand_id(size).is_some_and(|e| {
+                        self.expr_is_value_dependent(e)
+                            && !self.is_pure_dependent_value_expr(e, None, None, 0)
+                            && self.expr_uses_outer_level(e, own_depth, depth + 1)
+                    })
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.type_has_impure_outer_value_expr(pointee, own_depth, depth + 1)
+                    || self.type_has_impure_outer_value_expr(
+                        QualType::unqual(class),
+                        own_depth,
+                        depth + 1,
+                    )
+            }
+            TypeView::Function(p) => {
+                self.type_has_impure_outer_value_expr(p.ret(), own_depth, depth + 1)
+                    || ast
+                        .types
+                        .params(&p)
+                        .iter()
+                        .any(|&pt| self.type_has_impure_outer_value_expr(pt, own_depth, depth + 1))
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                nns.is_some_and(|q| self.nns_has_impure_outer_value_expr(q, own_depth, depth + 1))
+                    || self.type_has_impure_outer_value_expr(named, own_depth, depth + 1)
+            }
+            TypeView::DependentName { nns, .. } => {
+                self.nns_has_impure_outer_value_expr(nns, own_depth, depth + 1)
+            }
+            TypeView::TemplateSpecialization { args, .. } => ast
+                .types
+                .args(args)
+                .iter()
+                .any(|&a| self.arg_has_impure_outer_value_expr(a, own_depth, depth + 1)),
+            _ => false,
+        }
+    }
+
+    fn nns_has_impure_outer_value_expr(&self, nns: NnsId, own_depth: u16, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        if !ast.types.nns_flags(nns).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            return false;
+        }
+        match ast.types.nns_view(nns) {
+            Nns::Type { ty, prefix, .. } => {
+                self.type_has_impure_outer_value_expr(ty, own_depth, depth + 1)
+                    || prefix.is_some_and(|p| {
+                        self.nns_has_impure_outer_value_expr(p, own_depth, depth + 1)
+                    })
+            }
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix
+                .is_some_and(|p| self.nns_has_impure_outer_value_expr(p, own_depth, depth + 1)),
+            _ => false,
+        }
+    }
+
+    fn partial_constraints_use_outer_level(
+        &self,
+        p: &kiln_ast::templates::PartialSpecInfo,
+        own_depth: u16,
+    ) -> bool {
+        let ast = &self.ast;
+        let ppl = ast.templates.param_list(p.params);
+        if ppl.requires.is_some_and(|e| self.expr_uses_outer_level(e, own_depth, 0)) {
+            return true;
+        }
+        ast.lists.iter::<DeclId>(ppl.params).any(|param| {
+            ast.template_parm(param)
+                .and_then(|tp| tp.constraint)
+                .is_some_and(|c| self.expr_uses_outer_level(c, own_depth, 0))
+        })
+    }
+
+    fn args_use_outer_level(&self, args: ArgListId, own_depth: u16, depth: u32) -> bool {
+        self.ast
+            .types
+            .args(args)
+            .iter()
+            .any(|&a| self.arg_uses_outer_level(a, own_depth, depth + 1))
+    }
+
+    fn arg_uses_outer_level(&self, arg: TemplateArg, own_depth: u16, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        match arg.view() {
+            ArgView::Type(t) => self.type_uses_outer_level(t, own_depth, depth + 1),
+            ArgView::Expr { expr, .. } => self.expr_uses_outer_level(expr, own_depth, depth + 1),
+            ArgView::Pack(inner) => self.args_use_outer_level(inner, own_depth, depth + 1),
+            ArgView::Template(tn) => self.template_name_uses_outer_level(tn, own_depth, depth + 1),
+            ArgView::Value { .. } => false,
+            _ => true,
+        }
+    }
+
+    fn template_name_uses_outer_level(
+        &self,
+        tn: kiln_ast::ids::TemplateNameId,
+        own_depth: u16,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        if let Some(d) = ast.types.template_decl(tn)
+            && self.kind_of(d) == DeclKind::TemplateTemplateParm
+        {
+            return ast.template_parm(d).is_none_or(|tp| tp.depth < own_depth);
+        }
+        match ast.types.template_name_view(tn) {
+            kiln_ast::types::TemplateName::Qualified { nns, underlying, .. } => {
+                self.nns_uses_outer_level(nns, own_depth, depth + 1)
+                    || self.template_name_uses_outer_level(underlying, own_depth, depth + 1)
+            }
+            kiln_ast::types::TemplateName::DependentIdentifier { nns, .. }
+            | kiln_ast::types::TemplateName::DependentOperator { nns, .. } => {
+                self.nns_uses_outer_level(nns, own_depth, depth + 1)
+            }
+            kiln_ast::types::TemplateName::TemplateTemplateParm { depth: d, .. }
+            | kiln_ast::types::TemplateName::CanonTemplateTemplateParm { depth: d, .. } => {
+                d < u32::from(own_depth)
+            }
+            _ => false,
+        }
+    }
+
+    fn nns_uses_outer_level(&self, nns: NnsId, own_depth: u16, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        if !ast.types.nns_flags(nns).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            return false;
+        }
+        match ast.types.nns_view(nns) {
+            Nns::Type { ty, prefix, .. } => {
+                self.type_uses_outer_level(ty, own_depth, depth + 1)
+                    || prefix.is_some_and(|p| self.nns_uses_outer_level(p, own_depth, depth + 1))
+            }
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                prefix.is_some_and(|p| self.nns_uses_outer_level(p, own_depth, depth + 1))
+            }
+            Nns::Global => false,
+            _ => true,
+        }
+    }
+
+    fn expr_operand_id(&self, op: kiln_ast::types::ExprOperand) -> Option<ExprId> {
+        match op {
+            kiln_ast::types::ExprOperand::Expr(e) => Some(e),
+            kiln_ast::types::ExprOperand::Profile(p) => self.ast.types.profile_expr(p),
+        }
+    }
+
+    fn type_uses_outer_level(&self, ty: QualType, own_depth: u16, depth: u32) -> bool {
+        if !self.is_instantiation_dependent_type(ty) {
+            return false;
+        }
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        match ast.types.view(ty.ty()) {
+            TypeView::Builtin(_) | TypeView::Record(_) | TypeView::Enum(_) => false,
+            TypeView::TemplateTypeParm(d) => {
+                ast.template_parm(d).is_none_or(|tp| tp.depth < own_depth)
+            }
+            TypeView::CanonTemplateTypeParm { depth: d, .. } => d < u32::from(own_depth),
+            TypeView::Paren(inner)
+            | TypeView::Typedef { underlying: inner, .. }
+            | TypeView::Using { underlying: inner, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: inner, .. }
+            | TypeView::Attributed { equivalent: inner, .. }
+            | TypeView::InjectedClassName { injected: inner, .. }
+            | TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::UnaryTransform { base: inner, .. }
+            | TypeView::PackExpansion { pattern: inner, .. }
+            | TypeView::Decayed { original: inner, .. }
+            | TypeView::IncompleteArray(inner) => {
+                self.type_uses_outer_level(inner, own_depth, depth + 1)
+            }
+            TypeView::ConstantArray(a) => self.type_uses_outer_level(a.elem, own_depth, depth + 1),
+            TypeView::DependentSizedArray { elem, size } => {
+                self.type_uses_outer_level(elem, own_depth, depth + 1)
+                    || self
+                        .expr_operand_id(size)
+                        .is_none_or(|e| self.expr_uses_outer_level(e, own_depth, depth + 1))
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.type_uses_outer_level(pointee, own_depth, depth + 1)
+                    || self.type_uses_outer_level(QualType::unqual(class), own_depth, depth + 1)
+            }
+            TypeView::Function(p) => {
+                self.type_uses_outer_level(p.ret(), own_depth, depth + 1)
+                    || ast
+                        .types
+                        .params(&p)
+                        .iter()
+                        .any(|&pt| self.type_uses_outer_level(pt, own_depth, depth + 1))
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                nns.is_some_and(|q| self.nns_uses_outer_level(q, own_depth, depth + 1))
+                    || self.type_uses_outer_level(named, own_depth, depth + 1)
+            }
+            TypeView::DependentName { nns, .. } => {
+                self.nns_uses_outer_level(nns, own_depth, depth + 1)
+            }
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                self.template_name_uses_outer_level(name, own_depth, depth + 1)
+                    || self.args_use_outer_level(args, own_depth, depth + 1)
+            }
+            TypeView::Decltype { expr, .. } => {
+                self.expr_uses_outer_level(expr, own_depth, depth + 1)
+            }
+            TypeView::TypeOf { operand, .. } => match operand {
+                kiln_ast::types::TypeOfOperand::Expr(e) => {
+                    self.expr_uses_outer_level(e, own_depth, depth + 1)
+                }
+                kiln_ast::types::TypeOfOperand::Type(t) => {
+                    self.type_uses_outer_level(t, own_depth, depth + 1)
+                }
+                kiln_ast::types::TypeOfOperand::Profile(p) => ast
+                    .types
+                    .profile_expr(p)
+                    .is_none_or(|e| self.expr_uses_outer_level(e, own_depth, depth + 1)),
+            },
+            _ => true,
+        }
+    }
+
+    fn expr_uses_outer_level(&self, root: ExprId, own_depth: u16, depth: u32) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let mut stack = vec![root];
+        let mut steps = 0u32;
+        while let Some(e) = stack.pop() {
+            steps += 1;
+            if steps > 256 {
+                return true;
+            }
+            let node = ex.get(e);
+            if self.type_uses_outer_level(node.ty(), own_depth, depth + 1) {
+                return true;
+            }
+            match node.kind() {
+                ExprKind::DeclRefExpr | ExprKind::SizeOfPackExpr => {
+                    let d = ex.decl(e);
+                    if matches!(
+                        self.kind_of(d),
+                        DeclKind::NonTypeTemplateParm
+                            | DeclKind::TemplateTypeParm
+                            | DeclKind::TemplateTemplateParm
+                    ) && ast.template_parm(d).is_none_or(|tp| tp.depth < own_depth)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    if let Some(nns) = NnsId::from_raw(node.a())
+                        && self.nns_uses_outer_level(nns, own_depth, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr => {
+                    if let Some(t) = ex.trait_type_arg(e)
+                        && self.type_uses_outer_level(t, own_depth, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::TypeTraitExpr => {
+                    if ast
+                        .lists
+                        .iter::<QualType>(ex.type_trait_args(e))
+                        .any(|t| self.type_uses_outer_level(t, own_depth, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXReinterpretCastExpr
+                | ExprKind::CXXConstCastExpr
+                | ExprKind::CXXDynamicCastExpr => {
+                    if let Some(t) = ex.cast_written_type(e)
+                        && self.type_uses_outer_level(t, own_depth, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(&nns) = ast.templates.expr_nns.get(e)
+                && self.nns_uses_outer_level(nns, own_depth, depth + 1)
+            {
+                return true;
+            }
+            if let Some(&targs) = ast.templates.expr_targs.get(e)
+                && self.args_use_outer_level(targs, own_depth, depth + 1)
+            {
+                return true;
+            }
+            ex.children_into(e, &ast.lists, &mut stack);
+        }
+        false
     }
 
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
@@ -1509,9 +2049,7 @@ impl Sema<'_, '_> {
         self.key_scope_records(KeyScopeId(attempt.caller.index))
             && matches!(
                 self.inst.stack.frames.get(attempt.depth..),
-                Some([arg, default, ..])
-                    if arg.kind == FrameKind::DeducedArgSubstitution
-                        && default.kind == FrameKind::DefaultTemplateArg
+                Some([arg, ..]) if arg.kind == FrameKind::DeducedArgSubstitution
             )
     }
 
@@ -1523,10 +2061,669 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn note_accepted_deduction_caller_miss(&mut self) {
+        if let Some(caller_index) =
+            self.key_scopes.deduced_default_attempts.last().map(|a| a.caller.index)
+            && self.key_scope_records(KeyScopeId(caller_index))
+        {
+            if let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut() {
+                attempt.missed = true;
+            }
+            return;
+        }
+        if let Some(owner) = self.written_key_scope() {
+            let index = owner.0 as usize;
+            if accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
+                && self.key_scopes.scopes[index].misses == 0
+            {
+                self.key_scopes.scopes[index].misses = 1;
+            }
+        }
+    }
+
+    fn accepted_deduction_scope_has_miss(&mut self, s: &KeyScope) -> bool {
+        if s.misses != 0
+            || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_)))
+            || s.delegations.iter().any(|&d| self.delegation_has_accepted_deduction_miss(d))
+        {
+            return true;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let missed = s.rows.iter().any(|row| {
+            row.entity.is_some_and(|d| {
+                self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
+                    || self.binding_uses_incomplete_partial(d, row.naming_class, &mut cache)
+            })
+        });
+        self.key_scopes.purity_cache = cache;
+        missed
+    }
+
+    /// When an accepted function deduction reuses a cached specialization
+    /// (`get_function_spec_signature` hit the memo cache), its return type,
+    /// parameter types, and explicit-specifier were not re-substituted into
+    /// `dscope`; check the pattern signature and concrete return type so warm
+    /// and keys-off prefix hits match cold runs (WP-4649).
+    pub(crate) fn is_instantiated_member_fn_spec(&self, spec: DeclId) -> bool {
+        self.ast.spec_info(spec).is_some_and(|(_, info)| {
+            self.ast.instantiated_from(info.from).is_some_and(|p| p != info.from)
+        })
+    }
+
+    pub(crate) fn note_cached_accepted_deduction_miss(&mut self, spec: DeclId) {
+        let active = self
+            .key_scopes
+            .deduced_default_attempts
+            .last()
+            .is_some_and(|a| !a.missed && self.key_scope_records(KeyScopeId(a.caller.index)))
+            || self.written_key_scope().is_some_and(|owner| {
+                let s = &self.key_scopes.scopes[owner.0 as usize];
+                accounts_for_dependent_values(s.kind) && s.misses == 0
+            });
+        if !active {
+            return;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let missed = self.function_spec_signature_has_dependent_value_miss(spec, &mut cache);
+        self.key_scopes.purity_cache = cache;
+        if missed {
+            self.note_accepted_deduction_caller_miss();
+        }
+    }
+
+    fn function_spec_signature_has_dependent_value_miss(
+        &self,
+        spec: DeclId,
+        cache: &mut PurityCache,
+    ) -> bool {
+        let ast = &self.ast;
+        if let Some(ty) = ast.decls.get(spec).ty()
+            && let Some(proto) = ast.types.proto(ty)
+            && self.concrete_type_uses_impure_binding(proto.ret(), 0, cache)
+        {
+            return true;
+        }
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        let mut pat = info.from;
+        let mut walk = PurityWalk::default();
+        loop {
+            if let Some(ty) = ast.decls.get(pat).ty()
+                && let Some(proto) = ast.types.proto(ty)
+                && (self.signature_type_may_need_dependent_value(proto.ret(), 0, cache, &mut walk)
+                    || ast.types.params(proto).iter().any(|&pt| {
+                        self.signature_type_may_need_dependent_value(pt, 0, cache, &mut walk)
+                    }))
+            {
+                return true;
+            }
+            if let Some(&expl) = ast.decls.cold.explicit_expr.get(pat)
+                && self.signature_expr_may_need_dependent_value(expl, 0, cache, &mut walk)
+            {
+                return true;
+            }
+            let Some(next) = ast.instantiated_from(pat).filter(|&p| p != pat) else {
+                break;
+            };
+            pat = next;
+        }
+        false
+    }
+
+    fn concrete_type_uses_impure_binding(
+        &self,
+        ty: QualType,
+        depth: u32,
+        cache: &mut PurityCache,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = &self.ast;
+        match ast.types.view(ty.ty()) {
+            TypeView::Typedef { decl, underlying } => {
+                self.has_dependent_typedef_underlying(decl, cache)
+                    || self.binding_uses_incomplete_partial(decl, None, cache)
+                    || self.concrete_type_uses_impure_binding(underlying, depth + 1, cache)
+            }
+            TypeView::Using { shadow, underlying } => {
+                let decl = ast.strip_shadow(shadow);
+                self.has_dependent_typedef_underlying(decl, cache)
+                    || self.binding_uses_incomplete_partial(decl, None, cache)
+                    || self.concrete_type_uses_impure_binding(underlying, depth + 1, cache)
+            }
+            TypeView::Record(d) => self.binding_uses_incomplete_partial(d, None, cache),
+            TypeView::Paren(inner)
+            | TypeView::Attributed { equivalent: inner, .. }
+            | TypeView::Elaborated { named: inner, .. }
+            | TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::IncompleteArray(inner) => {
+                self.concrete_type_uses_impure_binding(inner, depth + 1, cache)
+            }
+            TypeView::ConstantArray(a) => {
+                self.concrete_type_uses_impure_binding(a.elem, depth + 1, cache)
+            }
+            _ => false,
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exhaustive TypeView match for signature dependent-value purity"
+    )]
+    fn signature_type_may_need_dependent_value(
+        &self,
+        ty: QualType,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if !self.is_instantiation_dependent_type(ty) {
+            return false;
+        }
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        let ast = &self.ast;
+        match ast.types.view(ty.ty()) {
+            TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { .. } => false,
+            TypeView::Paren(inner)
+            | TypeView::Typedef { underlying: inner, .. }
+            | TypeView::Using { underlying: inner, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: inner, .. }
+            | TypeView::Attributed { equivalent: inner, .. }
+            | TypeView::InjectedClassName { injected: inner, .. }
+            | TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::UnaryTransform { base: inner, .. }
+            | TypeView::PackExpansion { pattern: inner, .. }
+            | TypeView::Decayed { original: inner, .. }
+            | TypeView::IncompleteArray(inner) => {
+                self.signature_type_may_need_dependent_value(inner, depth + 1, cache, walk)
+            }
+            TypeView::ConstantArray(a) => {
+                self.signature_type_may_need_dependent_value(a.elem, depth + 1, cache, walk)
+            }
+            TypeView::DependentSizedArray { elem, size } => {
+                self.signature_type_may_need_dependent_value(elem, depth + 1, cache, walk)
+                    || self.expr_operand_id(size).is_none_or(|e| {
+                        self.signature_expr_may_need_dependent_value(e, depth + 1, cache, walk)
+                    })
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.signature_type_may_need_dependent_value(pointee, depth + 1, cache, walk)
+                    || self.signature_type_may_need_dependent_value(
+                        QualType::unqual(class),
+                        depth + 1,
+                        cache,
+                        walk,
+                    )
+            }
+            TypeView::Function(p) => {
+                self.signature_type_may_need_dependent_value(p.ret(), depth + 1, cache, walk)
+                    || ast.types.params(&p).iter().any(|&pt| {
+                        self.signature_type_may_need_dependent_value(pt, depth + 1, cache, walk)
+                    })
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                nns.is_some_and(|q| {
+                    self.signature_nns_may_need_dependent_value(q, depth + 1, cache, walk)
+                }) || self.signature_type_may_need_dependent_value(named, depth + 1, cache, walk)
+            }
+            TypeView::TemplateSpecialization { name, args, underlying, alias } => self
+                .signature_template_spec_may_need_dependent_value(
+                    name,
+                    args,
+                    underlying,
+                    alias,
+                    depth + 1,
+                    cache,
+                    walk,
+                ),
+            TypeView::DependentName { nns, name, .. } => {
+                let Nns::Type { ty: qual_ty, prefix, .. } = ast.types.nns_view(nns) else {
+                    return true;
+                };
+                if prefix.is_some_and(|q| {
+                    self.signature_nns_may_need_dependent_value(q, depth + 1, cache, walk)
+                }) || self.signature_type_may_need_dependent_value(
+                    qual_ty,
+                    depth + 1,
+                    cache,
+                    walk,
+                ) {
+                    return true;
+                }
+                if let Some(tmpl) = self.direct_class_template_of_type(qual_ty) {
+                    self.class_template_member_type_may_need_dependent_value(
+                        tmpl,
+                        name,
+                        depth + 1,
+                        cache,
+                        walk,
+                    )
+                } else {
+                    false
+                }
+            }
+            TypeView::Decltype { expr, .. } => {
+                self.unevaluated_expr_has_dependent_value_type(expr, depth + 1, cache, walk)
+            }
+            TypeView::TypeOf { operand, .. } => match operand {
+                kiln_ast::types::TypeOfOperand::Expr(e) => {
+                    self.unevaluated_expr_has_dependent_value_type(e, depth + 1, cache, walk)
+                }
+                kiln_ast::types::TypeOfOperand::Type(t) => {
+                    self.signature_type_may_need_dependent_value(t, depth + 1, cache, walk)
+                }
+                kiln_ast::types::TypeOfOperand::Profile(p) => {
+                    ast.types.profile_expr(p).is_none_or(|e| {
+                        self.unevaluated_expr_has_dependent_value_type(e, depth + 1, cache, walk)
+                    })
+                }
+            },
+            _ => true,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "internal purity walk helper")]
+    fn signature_template_spec_may_need_dependent_value(
+        &self,
+        name: kiln_ast::ids::TemplateNameId,
+        args: ArgListId,
+        underlying: Option<QualType>,
+        alias: bool,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        let ast = &self.ast;
+        if ast
+            .types
+            .args(args)
+            .iter()
+            .any(|&a| self.signature_arg_may_need_dependent_value(a, depth, cache, walk))
+        {
+            return true;
+        }
+        let Some(tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+            return true;
+        };
+        if !self.pure_template_head(tmpl) {
+            return true;
+        }
+        if let Some(info) = ast.template_info(tmpl) {
+            let pl = ast.templates.param_list(info.params);
+            let given = ast.types.args(args).len();
+            for p in ast.lists.iter::<DeclId>(pl.params).skip(given) {
+                if let Some(&def_arg) = ast.templates.defaults.get(p)
+                    && self.signature_arg_may_need_dependent_value(def_arg, depth, cache, walk)
+                {
+                    return true;
+                }
+            }
+        }
+        if alias {
+            let rhs = underlying.or_else(|| {
+                ast.template_info(tmpl).and_then(|i| i.pattern).and_then(|p| ast.decls.get(p).ty())
+            });
+            rhs.is_none_or(|u| self.signature_type_may_need_dependent_value(u, depth, cache, walk))
+        } else {
+            self.kind_of(tmpl) != DeclKind::ClassTemplate
+                || !self.class_template_selection_is_pure(tmpl, depth, cache, walk)
+        }
+    }
+
+    fn class_template_member_type_may_need_dependent_value(
+        &self,
+        tmpl: DeclId,
+        name: Symbol,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        if !walk.active_template_members.insert((tmpl, name)) {
+            return false;
+        }
+        let ast = &self.ast;
+        let may_need = (|| {
+            if let Some(pat) = ast.template_info(tmpl).and_then(|i| i.pattern)
+                && self.record_member_type_may_need_dependent_value(
+                    pat,
+                    name,
+                    depth + 1,
+                    cache,
+                    walk,
+                )
+            {
+                return true;
+            }
+            ast.templates.partials_of(tmpl).iter().any(|&idx| {
+                ast.templates.partial(idx).is_none_or(|p| {
+                    self.record_member_type_may_need_dependent_value(
+                        p.partial,
+                        name,
+                        depth + 1,
+                        cache,
+                        walk,
+                    )
+                })
+            })
+        })();
+        walk.active_template_members.remove(&(tmpl, name));
+        may_need
+    }
+
+    fn record_member_type_may_need_dependent_value(
+        &self,
+        class: DeclId,
+        name: Symbol,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        let ast = &self.ast;
+        let def = ast
+            .definition(class)
+            .or_else(|| ast.spec_info(class).and_then(|(_, info)| ast.definition(info.from)));
+        let Some(def) = def else {
+            return false;
+        };
+        if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
+            return false;
+        }
+        if !walk.active_records.insert((def, name)) {
+            return false;
+        }
+        let may_need = (|| {
+            let mut found_local = false;
+            for d in ast.lookup_local(def, DeclName::ident(name)).iter() {
+                found_local = true;
+                if !matches!(self.kind_of(d), DeclKind::Typedef | DeclKind::TypeAlias) {
+                    return true;
+                }
+                if ast.decls.get(d).ty().is_none_or(|ty| {
+                    self.signature_type_may_need_dependent_value(ty, depth + 1, cache, walk)
+                }) {
+                    return true;
+                }
+            }
+            if found_local {
+                return false;
+            }
+            for base in ast.decls.bases(def, &ast.lists) {
+                if base.pack_expansion
+                    || self.signature_type_may_need_dependent_value(base.ty, depth + 1, cache, walk)
+                {
+                    return true;
+                }
+                if self.is_dependent_type(base.ty) {
+                    if let Some(btmpl) = self.direct_class_template_of_type(base.ty)
+                        && self.class_template_member_type_may_need_dependent_value(
+                            btmpl,
+                            name,
+                            depth + 1,
+                            cache,
+                            walk,
+                        )
+                    {
+                        return true;
+                    }
+                } else if let Some(base_rec) = ast.types.as_record(base.ty)
+                    && self.record_member_type_may_need_dependent_value(
+                        base_rec,
+                        name,
+                        depth + 1,
+                        cache,
+                        walk,
+                    )
+                {
+                    return true;
+                }
+            }
+            false
+        })();
+        walk.active_records.remove(&(def, name));
+        may_need
+    }
+
+    fn signature_nns_may_need_dependent_value(
+        &self,
+        nns: NnsId,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        let ast = &self.ast;
+        if !ast.types.nns_flags(nns).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            return false;
+        }
+        match ast.types.nns_view(nns) {
+            Nns::Type { ty, prefix, .. } => {
+                self.signature_type_may_need_dependent_value(ty, depth + 1, cache, walk)
+                    || prefix.is_some_and(|p| {
+                        self.signature_nns_may_need_dependent_value(p, depth + 1, cache, walk)
+                    })
+            }
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix
+                .is_some_and(|p| {
+                    self.signature_nns_may_need_dependent_value(p, depth + 1, cache, walk)
+                }),
+            Nns::Global => false,
+            _ => true,
+        }
+    }
+
+    fn signature_arg_may_need_dependent_value(
+        &self,
+        arg: TemplateArg,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        match arg.view() {
+            ArgView::Type(t) => {
+                self.signature_type_may_need_dependent_value(t, depth + 1, cache, walk)
+            }
+            ArgView::Value { .. } => false,
+            ArgView::Expr { expr, .. } => {
+                self.signature_expr_may_need_dependent_value(expr, depth + 1, cache, walk)
+            }
+            ArgView::Pack(inner) => {
+                self.ast.types.args(inner).iter().any(|&a| {
+                    self.signature_arg_may_need_dependent_value(a, depth + 1, cache, walk)
+                })
+            }
+            _ => true,
+        }
+    }
+
+    fn signature_expr_may_need_dependent_value(
+        &self,
+        expr: ExprId,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        if self.expr_is_value_dependent(expr)
+            && !self.is_pure_dependent_value_expr(expr, None, None, 0)
+        {
+            return true;
+        }
+        self.unevaluated_expr_has_dependent_value_type(expr, depth + 1, cache, walk)
+    }
+
+    /// Scans an unevaluated expression (`decltype(...)`) for nested dependent
+    /// types or template arguments that evaluate dependent values (e.g.
+    /// `decltype(en<Tr<T>::value, int>::type{})`), while treating ordinary
+    /// unevaluated calls (`decltype(h(t), g(t), 0)`) as pure.
+    fn unevaluated_expr_has_dependent_value_type(
+        &self,
+        root: ExprId,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 {
+            walk.tainted = true;
+            return true;
+        }
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let mut stack = vec![root];
+        let mut steps = 0u32;
+        while let Some(e) = stack.pop() {
+            steps += 1;
+            if steps > 256 || !walk.tick() {
+                walk.tainted = true;
+                return true;
+            }
+            let node = ex.get(e);
+            match node.kind() {
+                ExprKind::DependentScopeDeclRefExpr => {
+                    if let Some(nns) = NnsId::from_raw(node.a())
+                        && self.signature_nns_may_need_dependent_value(nns, depth + 1, cache, walk)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXReinterpretCastExpr
+                | ExprKind::CXXConstCastExpr
+                | ExprKind::CXXDynamicCastExpr => {
+                    if let Some(t) = ex.cast_written_type(e)
+                        && self.signature_type_may_need_dependent_value(t, depth + 1, cache, walk)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXTemporaryObjectExpr | ExprKind::CXXScalarValueInitExpr => {
+                    if self.signature_type_may_need_dependent_value(
+                        node.ty(),
+                        depth + 1,
+                        cache,
+                        walk,
+                    ) {
+                        return true;
+                    }
+                }
+                ExprKind::UnresolvedLookupExpr => {
+                    for cand in ast.lists.iter::<DeclId>(ListId::new(node.b())) {
+                        let cand = ast.first(ast.strip_shadow(cand));
+                        if self.kind_of(cand) == DeclKind::FunctionTemplate
+                            && self.function_template_signature_may_need_dependent_value(
+                                cand,
+                                depth + 1,
+                                cache,
+                                walk,
+                            )
+                        {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some(&nns) = ast.templates.expr_nns.get(e)
+                && self.signature_nns_may_need_dependent_value(nns, depth + 1, cache, walk)
+            {
+                return true;
+            }
+            if let Some(&targs) = ast.templates.expr_targs.get(e)
+                && ast.types.args(targs).iter().any(|&a| {
+                    self.signature_arg_may_need_dependent_value(a, depth + 1, cache, walk)
+                })
+            {
+                return true;
+            }
+            ex.children_into(e, &ast.lists, &mut stack);
+        }
+        false
+    }
+
+    fn function_template_signature_may_need_dependent_value(
+        &self,
+        ft: DeclId,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if depth > 16 || !walk.tick() {
+            walk.tainted = true;
+            return true;
+        }
+        if !walk.active_fn_templates.insert(ft) {
+            return false;
+        }
+        let ast = &self.ast;
+        let result = (|| {
+            let Some(info) = ast.template_info(ft) else { return false };
+            let pl = ast.templates.param_list(info.params);
+            for p in ast.lists.iter::<DeclId>(pl.params) {
+                if let Some(&def_arg) = ast.templates.defaults.get(p)
+                    && self.signature_arg_may_need_dependent_value(def_arg, depth + 1, cache, walk)
+                {
+                    return true;
+                }
+            }
+            let Some(pat) = info.pattern else { return false };
+            if let Some(ty) = ast.decls.get(pat).ty()
+                && let Some(proto) = ast.types.proto(ty)
+                && (self.signature_type_may_need_dependent_value(
+                    proto.ret(),
+                    depth + 1,
+                    cache,
+                    walk,
+                ) || ast.types.params(proto).iter().any(|&pt| {
+                    self.signature_type_may_need_dependent_value(pt, depth + 1, cache, walk)
+                }))
+            {
+                return true;
+            }
+            ast.decls.cold.explicit_expr.get(pat).is_some_and(|&expl| {
+                self.signature_expr_may_need_dependent_value(expl, depth + 1, cache, walk)
+            })
+        })();
+        walk.active_fn_templates.remove(&ft);
+        result
+    }
+
     /// Function deduction keeps an accepted default's rows under the
     /// template until it forms the specialization (spec/ast.md §18.9.3).
     /// Project the missing value evidence to its caller before rekeying.
-    pub(crate) fn note_accepted_default_miss(&mut self, template: DeclId, mark: u32) {
+    pub(crate) fn note_accepted_default_miss(
+        &mut self,
+        template: DeclId,
+        spec: Option<DeclId>,
+        mark: u32,
+    ) {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
         if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
@@ -1538,10 +2735,10 @@ impl Sema<'_, '_> {
         cache.sync(self.ast.templates.partial_count());
         let missed = self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
-                && self.ast.first(row.spec) == template
+                && (self.ast.first(row.spec) == template || spec.is_some_and(|s| row.spec == s))
                 && row.entity.is_some_and(|d| {
                     self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                        || self.binding_uses_incomplete_partial(d, row.naming_class, &mut cache)
                 })
         });
         self.key_scopes.purity_cache = cache;
@@ -1558,8 +2755,7 @@ impl Sema<'_, '_> {
         let owner = scope
             .map(|owner| owner.0 as usize)
             .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
-        let satisfaction =
-            scope.filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
+        let owner_id = owner.map(|i| KeyScopeId(i as u32));
         if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
@@ -1571,9 +2767,7 @@ impl Sema<'_, '_> {
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    if let Some(owner) = satisfaction {
-                        self.note_satisfaction_var_template_init(owner, e);
-                    }
+                    self.note_var_template_eval(owner_id, e);
                     false
                 }
                 ExprKind::CallExpr
@@ -1602,13 +2796,57 @@ impl Sema<'_, '_> {
         self.put_walk_stack(pending);
     }
 
-    /// Recover the account of an evaluated variable template initializer,
-    /// including when the specialization was instantiated before the caller.
-    /// A definition-time binding can reach it without a dependent row.
-    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+    /// Recover the account of an evaluated variable template initializer or
+    /// impure partial selection, including when the specialization was
+    /// instantiated before the caller. A definition-time binding can reach it
+    /// without a dependent row.
+    fn note_var_template_eval(&mut self, owner: Option<KeyScopeId>, e: ExprId) {
         let var = self.ast.exprs.decl(e);
         let Some((_, info)) = self.ast.spec_info(var) else { return };
         if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            return;
+        }
+        let var_tmpl = self.ast.first(info.template);
+        // Inside an accepted deduction attempt (default template argument or
+        // return type), reading a variable template with constrained or
+        // non-structural partial specializations leaves no variable row on the
+        // caller; charge the deduction attempt (WP-4649).
+        if owner.is_none() {
+            if !self.ast.templates.partials_of(var_tmpl).is_empty() {
+                let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+                cache.sync(self.ast.templates.partial_count());
+                let mut walk = PurityWalk::default();
+                let pure =
+                    self.class_template_selection_is_pure(var_tmpl, 0, &mut cache, &mut walk);
+                self.key_scopes.purity_cache = cache;
+                if !pure {
+                    self.note_deduced_default_miss();
+                    return;
+                }
+            }
+            let pattern = self.var_pattern_def(var).unwrap_or(info.from);
+            let source = self.written_var_initializer(pattern);
+            let concrete = self.written_var_initializer(var);
+            if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
+                return;
+            }
+            if let Some((source, concrete)) = source.zip(concrete)
+                && info.from_args.is_none()
+                && self.ast.templates.partials_of(var_tmpl).is_empty()
+                && self.is_pure_dependent_value_expr(source, Some(concrete), None, 0)
+            {
+                return;
+            }
+            self.note_deduced_default_miss();
+            return;
+        }
+        let owner = owner.unwrap();
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let outer_impure = self.instantiated_member_template_has_outer_impure_head(var, &mut cache);
+        self.key_scopes.purity_cache = cache;
+        if outer_impure {
+            self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
             return;
         }
         let pattern = self.var_pattern_def(var).unwrap_or(info.from);
@@ -1630,7 +2868,7 @@ impl Sema<'_, '_> {
             }
             let args = self.key_scopes.scopes[owner.0 as usize].args;
             if info.from_args.is_none()
-                && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
+                && self.ast.templates.partials_of(var_tmpl).is_empty()
                 && self.initializer_is_pure_own_expr(info.template, args, source, concrete)
             {
                 return;
@@ -3078,15 +4316,43 @@ impl Sema<'_, '_> {
                 s.misses = s.misses.saturating_add(1);
             }
         }
-        self.key_scopes.purity_cache = cache;
         if s.misses == 0
             && s.rows.iter().any(|row| {
-                row.entity
-                    .is_some_and(|d| self.binding_uses_incomplete_partial(d, row.naming_class))
+                row.entity.is_some_and(|d| {
+                    self.binding_uses_incomplete_partial(d, row.naming_class, &mut cache)
+                })
             })
         {
             s.misses = 1;
         }
+        if s.misses == 0
+            && s.kind == SubstKind::Alias
+            && self.instantiated_member_alias_has_outer_impure_rhs(s.template)
+        {
+            s.misses = 1;
+        }
+        self.key_scopes.purity_cache = cache;
+    }
+
+    fn instantiated_member_alias_has_outer_impure_rhs(&self, tmpl: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut cur = ast.first(tmpl);
+        let mut is_instantiated_member = false;
+        while let Some(orig) = ast.templates.instantiated_from_map(cur).filter(|&p| p != cur) {
+            is_instantiated_member = true;
+            cur = ast.first(orig);
+        }
+        if !is_instantiated_member {
+            return false;
+        }
+        let Some(info) = ast.template_info(cur) else { return false };
+        let own_depth = ast.templates.param_list(info.params).depth;
+        if own_depth == 0 {
+            return false;
+        }
+        let Some(pat) = info.pattern else { return false };
+        let Some(ty) = ast.decls.get(pat).ty() else { return false };
+        self.type_has_impure_outer_value_expr(ty, own_depth, 0)
     }
 
     fn mark_uncovered_repeated_rows(&mut self, s: &KeyScope, existing: SubstKeyId, withheld: bool) {

@@ -625,7 +625,9 @@ impl Sema<'_, '_> {
             {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if has_alias_key || !need_alias_key {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
