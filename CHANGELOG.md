@@ -49,6 +49,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   touching the translation unit, owner, or owner's parent in both
   `respell_admissible` and `respell_namespace_declarator_admissible`.
 
+### Added (WP-4731)
+
+- Certify unqualified C-language-linkage function and variable declarations
+  (`[dcl.link]/4, /6-7`) to stay verbatim as written in exact-site declarator
+  queries (`respell_namespace_declarator_admissible` under both
+  `NsCounterfactual` and WP-4710 split sessions,
+  `respell_namespace_declarator_in_place` for definitions, and keep-as-written
+  `respell_admissible`), returning the typed positive certificate
+  `UnchangedDeclarator::CLanguageLinkage(LanguageLinkageRecord)` (display label
+  `"unchanged: C language linkage"`) on `MemberDeclaratorEdit::unchanged` with
+  a verbatim `LanguageLinkageRecord` readable via
+  `Ast::language_linkage_record` and `RequalSession::language_linkage_record`
+  (spec/ast.md §4.3.1, §4.5). Certifies only when the declaration and every
+  redeclaration in its chain individually carry C language linkage (refusing
+  inner `extern "C++"` blocks, class members, `static`/internal-linkage/`const`
+  variables, templates/specializations, and mixed-linkage chains), when no
+  redeclaration of the function in the TU carries a default argument
+  (`Ast::c_language_linkage_entity_has_default_arg`, `[dcl.fct.default]/4`,
+  `[over.match.best.general]/4` — also refusing the C-linkage partial-move and
+  split-redeclaration relaxations), when no using-declaration naming the entity
+  sits in any edited holder or target scope (across counterfactual, split, and
+  `in_place` paths), and when no conflicting or ambiguous same-name declaration
+  is visible in any destination/holder/lexical/global scope
+  (`NamespaceLookupAt::c_language_linkage_conflict_free`). Zero PCH/BMI schema
+  changes.
+
 ### Fixed (WP-4708)
 
 - Certify in-place namespace-declarator and whole-opening renames inside braced

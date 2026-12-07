@@ -2126,11 +2126,14 @@ impl<'a, 'c> View<'a, 'c> {
         if !editable_members && self.friends().out_of_line.contains(&d) {
             return true;
         }
-        if ast.redecls_of(d).any(|r| {
-            r != d
-                && !self.in_remove(r)
-                && !(friends == Friends::Detached && is_friend_decl(ast, r))
-        }) {
+        if (!ast.all_redecls_c_language_linkage(d)
+            || ast.c_language_linkage_entity_has_default_arg(d))
+            && ast.redecls_of(d).any(|r| {
+                r != d
+                    && !self.in_remove(r)
+                    && !(friends == Friends::Detached && is_friend_decl(ast, r))
+            })
+        {
             return true;
         }
         self.keeps_template_move_declaration(d, editable_members, |r| self.in_remove(r))
