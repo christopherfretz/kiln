@@ -4969,4 +4969,55 @@ mod tests {
         assert!(contiguous_friend_head_range(&ids, 0, 0).is_err());
         assert!(contiguous_friend_head_range(&ids, 3, 5).is_err());
     }
+
+    #[test]
+    fn spec_unkeyed_mask_round_trip_and_validation() {
+        use kiln_ast::written_refs::{SPEC_UNKEYED_MASK, SpecUnkeyedKind};
+
+        let mut img = with_table();
+        // Full SPEC_UNKEYED_MASK round-trips losslessly.
+        table(&mut img).specs[0].unkeyed = SPEC_UNKEYED_MASK;
+        let decoded = decode(&encode(&img)).expect("SPEC_UNKEYED_MASK round trip");
+        assert_eq!(decoded, img);
+        if let Refs::Table(t) = &decoded.refs {
+            assert_eq!(t.specs[0].unkeyed, SPEC_UNKEYED_MASK);
+        } else {
+            panic!("expected Refs::Table");
+        }
+
+        // Every SpecUnkeyedKind bit individually round-trips losslessly.
+        for kind in SpecUnkeyedKind::ALL {
+            let mut one = img.clone();
+            table(&mut one).specs[0].unkeyed = kind.bit();
+            assert_eq!(decode(&encode(&one)).as_ref(), Ok(&one));
+        }
+
+        // Exact bitset check: BMI validation accepts and preserves a single
+        // bit if and only if it belongs to SPEC_UNKEYED_MASK.
+        let mut accepted_mask = 0u8;
+        for shift in 0..8u8 {
+            let bit = 1u8 << shift;
+            let mut probe = img.clone();
+            table(&mut probe).specs[0].unkeyed = bit;
+            let bytes = encode(&probe);
+            if let Ok(restored) = decode(&bytes) {
+                assert_eq!(restored, probe);
+                accepted_mask |= bit;
+            } else {
+                assert_eq!(bit & SPEC_UNKEYED_MASK, 0, "valid bit {bit:#x} rejected");
+                assert!(decode_with(&bytes, false).is_ok());
+            }
+            if bit & SPEC_UNKEYED_MASK == 0 {
+                let mut combined = img.clone();
+                table(&mut combined).specs[0].unkeyed = SPEC_UNKEYED_MASK | bit;
+                let bytes = encode(&combined);
+                assert!(
+                    decode(&bytes).is_err(),
+                    "out-of-mask bit {bit:#x} combined with SPEC_UNKEYED_MASK must fail"
+                );
+                assert!(decode_with(&bytes, false).is_ok());
+            }
+        }
+        assert_eq!(accepted_mask, SPEC_UNKEYED_MASK);
+    }
 }

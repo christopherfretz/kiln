@@ -1896,8 +1896,48 @@ pub enum SpecUnkeyedKind {
 }
 
 impl SpecUnkeyedKind {
-    /// All the closing marks reported by the census.
+    /// All the closing marks reported by the census, in [`Self::index`] order.
     pub const ALL: [Self; 4] = [Self::Alias, Self::DefaultArg, Self::Satisfaction, Self::NttpType];
+
+    /// The single bit this kind occupies in [`SpecRef::unkeyed`].
+    #[inline]
+    pub const fn bit(self) -> u8 {
+        self as u8
+    }
+
+    /// Dense `0..Self::ALL.len()` index of this kind in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        // Each arm emits a non-generic `const` item asserting both that
+        // `$slot` is in bounds of `Self::ALL` and that `Self::ALL[$slot]` is
+        // this exact variant. Because the `const` item is non-generic, rustc
+        // checks it unconditionally (including under `cargo check`, `clippy`,
+        // and optimized profiles), so adding a variant without updating `ALL`
+        // fails to compile whether the new arm reuses an existing slot or
+        // picks a new one.
+        macro_rules! index_match {
+            ($($variant:ident => $slot:literal,)+) => {
+                match self {
+                    $(
+                        Self::$variant => {
+                            const _: () = assert!(
+                                $slot < SpecUnkeyedKind::ALL.len()
+                                    && SpecUnkeyedKind::ALL[$slot].bit()
+                                        == SpecUnkeyedKind::$variant.bit(),
+                                "SpecUnkeyedKind::ALL must list every variant at its SpecUnkeyedKind::index slot",
+                            );
+                            $slot
+                        }
+                    )+
+                }
+            };
+        }
+        index_match! {
+            Alias => 0,
+            DefaultArg => 1,
+            Satisfaction => 2,
+            NttpType => 3,
+        }
+    }
 
     /// The census spelling of the kind.
     pub const fn spelling(self) -> &'static str {
@@ -1910,11 +1950,31 @@ impl SpecUnkeyedKind {
     }
 }
 
-/// Bits used by [`SpecRef::unkeyed`].
-pub const SPEC_UNKEYED_MASK: u8 = SpecUnkeyedKind::Alias as u8
-    | SpecUnkeyedKind::DefaultArg as u8
-    | SpecUnkeyedKind::Satisfaction as u8
-    | SpecUnkeyedKind::NttpType as u8;
+/// Bits used by [`SpecRef::unkeyed`], folded from [`SpecUnkeyedKind::ALL`].
+pub const SPEC_UNKEYED_MASK: u8 = {
+    let mut mask = 0u8;
+    let mut i = 0;
+    while i < SpecUnkeyedKind::ALL.len() {
+        mask |= SpecUnkeyedKind::ALL[i].bit();
+        i += 1;
+    }
+    mask
+};
+
+const _: () = {
+    let mut i = 0;
+    let mut seen_bits = 0u8;
+    while i < SpecUnkeyedKind::ALL.len() {
+        let kind = SpecUnkeyedKind::ALL[i];
+        assert!(kind.index() == i, "SpecUnkeyedKind::ALL must match SpecUnkeyedKind::index");
+        let bit = kind.bit();
+        assert!(bit.is_power_of_two(), "SpecUnkeyedKind bit must be a single power of two");
+        assert!(seen_bits & bit == 0, "SpecUnkeyedKind bits must be distinct");
+        seen_bits |= bit;
+        i += 1;
+    }
+    assert!(seen_bits == SPEC_UNKEYED_MASK);
+};
 
 impl SpecRef {
     pub(super) const fn identity(self) -> Self {
@@ -1923,7 +1983,7 @@ impl SpecRef {
 
     /// Whether the row was recorded outside a key of this kind.
     pub const fn was_unkeyed(&self, kind: SpecUnkeyedKind) -> bool {
-        self.unkeyed & kind as u8 != 0
+        self.unkeyed & kind.bit() != 0
     }
 
     /// The `how` the dump leaves out (spec/ast.md §18.7.5), with the
@@ -4017,6 +4077,12 @@ impl WrittenRefs {
     /// Records `r`, or returns the live entry with the same content
     /// (one resolution is kept once, §18.9.1).
     pub fn push_spec(&mut self, r: SpecRef) -> SpecRefId {
+        debug_assert_eq!(
+            r.unkeyed & !SPEC_UNKEYED_MASK,
+            0,
+            "SpecRef::unkeyed bit outside SPEC_UNKEYED_MASK: {:#x}",
+            r.unkeyed,
+        );
         let r = SpecRef { flags: r.flags & !SPEC_DEAD, ..r };
         let identity = r.identity();
         if let Some(&i) = self.spec_seen.get(&identity) {
@@ -4044,6 +4110,12 @@ impl WrittenRefs {
         }
         let mut new = old;
         f(&mut new);
+        debug_assert_eq!(
+            new.unkeyed & !SPEC_UNKEYED_MASK,
+            0,
+            "SpecRef::unkeyed bit outside SPEC_UNKEYED_MASK: {:#x}",
+            new.unkeyed,
+        );
         new.flags &= !SPEC_DEAD;
         if new == old {
             return id;
@@ -7183,5 +7255,67 @@ mod tests {
         assert_eq!(t.dtor_primary(comp), Some(mem));
         assert_eq!(t.dtor_primary(expr_comp), None);
         assert_eq!(t.dtor_companions(), &[(comp, mem)]);
+    }
+
+    #[test]
+    fn spec_unkeyed_kind_mask_and_table_operations() {
+        let mut folded = 0u8;
+        for (i, &kind) in SpecUnkeyedKind::ALL.iter().enumerate() {
+            assert_eq!(kind.index(), i);
+            let bit = kind.bit();
+            assert_eq!(bit, kind as u8);
+            assert!(bit.is_power_of_two());
+            assert_eq!(folded & bit, 0, "duplicate bit for {kind:?}");
+            assert_eq!(bit & SPEC_UNKEYED_MASK, bit);
+            folded |= bit;
+        }
+        assert_eq!(folded, SPEC_UNKEYED_MASK);
+        assert_eq!(SPEC_UNKEYED_MASK.count_ones() as usize, SpecUnkeyedKind::ALL.len());
+
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+
+        // Pushing each SpecUnkeyedKind onto the same row identity unions into
+        // the exact SPEC_UNKEYED_MASK without leaking any outside bits.
+        let mut first = None;
+        for kind in SpecUnkeyedKind::ALL {
+            let row = SpecRef { unkeyed: kind.bit(), ..spec_row(w, 10, 20) };
+            for other in SpecUnkeyedKind::ALL {
+                assert_eq!(row.was_unkeyed(other), other == kind);
+            }
+            let id = t.push_spec(row);
+            if let Some(prev) = first {
+                assert_eq!(id, prev);
+            } else {
+                first = Some(id);
+            }
+        }
+        let merged = first.unwrap();
+        assert_eq!(t.spec(merged).unkeyed, SPEC_UNKEYED_MASK);
+        assert_eq!(t.spec(merged).unkeyed & !SPEC_UNKEYED_MASK, 0);
+        for kind in SpecUnkeyedKind::ALL {
+            assert!(t.spec(merged).was_unkeyed(kind));
+        }
+
+        // Merging two distinct rows via `update_spec` unions their unkeyed bits.
+        let a =
+            t.push_spec(SpecRef { unkeyed: SpecUnkeyedKind::Alias.bit(), ..spec_row(w, 11, 21) });
+        let b = t
+            .push_spec(SpecRef { unkeyed: SpecUnkeyedKind::NttpType.bit(), ..spec_row(w, 11, 22) });
+        let kept = t.update_spec(b, |r| r.entity = Some(DeclId::new(21)));
+        assert_eq!(kept, a);
+        assert_eq!(
+            t.spec(kept).unkeyed,
+            SpecUnkeyedKind::Alias.bit() | SpecUnkeyedKind::NttpType.bit()
+        );
+        assert_eq!(t.spec(kept).unkeyed & !SPEC_UNKEYED_MASK, 0);
+
+        // Rekeying clears unkeyed bits.
+        t.rekey_specs_since(0, DeclId::new(11), DeclId::new(12));
+        assert_eq!(t.spec(kept).unkeyed, 0);
+        for kind in SpecUnkeyedKind::ALL {
+            assert!(!t.spec(kept).was_unkeyed(kind));
+        }
     }
 }
