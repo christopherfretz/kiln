@@ -11555,6 +11555,10 @@ non-template callee with explicit template arguments), a type, template
 or namespace found in expression position (`T::Type`, `t.Type`,
 `T::template Box<...>`, or missing template arguments), or a non-class /
 non-namespace declaration found as a nested-name-specifier component.
+Member-expression recoveries for a type named by member access (`t.Type`) and
+for an unrelated-class member (including a static member) reached through an
+instance (`t.Other::m`) route through `recover_member_lookup`, so their
+`(unresolved)` attempt rows also record `naming=<class>` alongside `found=`.
 
 `WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
 `SubstFail` holds the failing dependent entry when available, the index of

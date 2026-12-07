@@ -14,11 +14,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   lookup reached a declaration that could not be used (such as `typename T::type`
   naming a data member, wrong elaborated tag kinds, non-templates before `<...>`,
   types/templates/namespaces in expression position, and non-nested-name
-  qualifier components), and populate the failure position `at=` on `Failed`
-  substitution keys for access failures, call-arity failures, and
-  single-candidate overload failures in addition to failed lookups (spec/ast.md
-  §18.14.12). Carried through existing PCH snapshot and BMI native image fields
-  with no schema bump.
+  qualifier components), with member-expression recoveries for a type named by
+  member access (`t.Type`) and for an unrelated-class/static member reached
+  through an instance routing through `recover_member_lookup` so their
+  `(unresolved)` attempt rows also record `naming=<class>` alongside `found=`,
+  and populate the failure position `at=` on `Failed` substitution keys for
+  access failures, call-arity failures, and single-candidate overload failures
+  in addition to failed lookups (spec/ast.md §18.14.12). Carried through existing
+  PCH snapshot and BMI native image fields with no schema bump.
 
 ### Fixed (WP-4708)
 
