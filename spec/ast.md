@@ -8982,6 +8982,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   a function parameter type: an importer of
   `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
   rows and notes no miss, where capsule replay keeps all three (WP-4378).
+  Module declaration images carry no declaration type spans
+  (`TemplState::decl_type_spans`, WP-4477; WP-4768), so imported patterns fall
+  back to the span-less occurrence rule.
 
 #### 18.9.5 The dump
 
@@ -11488,7 +11491,16 @@ interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
 (WP-4456). Each copy of a repeated macro argument has its own
 occurrence. A spelling in the body, base list or requires-clause cannot
-supply an argument's row. The scope leaves the key's argument roots and
+supply an argument's row. Declaration-level scopes (class members,
+parameters, typedefs, type aliases, variables, trailing return types,
+conversion functions, fixed enum bases, friends, base-specifiers, alias
+templates, default template arguments, and expression scopes) use the
+same token expansion order (`WrittenSide::Extent` / `WrittenSide::Expansion`)
+so repeated plain and macro-spelled dependent names in declarator chains,
+shared decl-specifiers, template bodies, and partial specialization bodies
+each resolve to their own written occurrence rather than colliding with an
+earlier declaration or a partial specialization's argument list (WP-4477).
+The scope leaves the key's argument roots and
 the body's separate `specs()` rows intact. Substitution uses the same
 scope to select locations for implicit instantiation with or without
 written-reference recording (WP-4646). PCH snapshots and declaration

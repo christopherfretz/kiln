@@ -405,6 +405,7 @@ impl Sema<'_, '_> {
         // locations (§5.8): `static int (*s)(typename T::type);`.
         if ds.loc.is_valid() && ds.loc != loc && self.is_instantiation_dependent_type(ty) {
             let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            self.note_decl_type_span(v, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(v, ds, loc);
         }
         self.note_ref_loc(v, d, ty);

@@ -339,7 +339,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 269 (WP-4734) carries `ExprDeps::LOCAL` (bit 5, value 32) for
 /// non-dependent template-local references instead of `ExprDeps::INSTANTIATION`.
 /// Version 270 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
-pub(crate) const FORMAT_VERSION: u32 = 270;
+/// Version 271 (WP-4477) adds `TemplState::decl_type_spans`.
+pub(crate) const FORMAT_VERSION: u32 = 271;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

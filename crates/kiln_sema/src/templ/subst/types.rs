@@ -451,6 +451,9 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.ast.types.member_pointer(p, c.ty()))
             }
             TypeView::ConstantArray(a) => {
+                if let Some(s) = self.sema.ast.types.inst_bound(&a) {
+                    self.written_hole_expr(s);
+                }
                 let e = self.ty(a.elem, loc)?;
                 // The written innermost `[` ([`Self::chunk_loc`]).
                 let at = self.chunk_loc.take().unwrap_or(loc);
@@ -511,6 +514,7 @@ impl Substituter<'_, '_, '_> {
                 self.chunk(e, Chunk::Array { size: None, loc: at }, loc)
             }
             TypeView::VariableArray { elem, size } => {
+                self.written_hole_expr(size);
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.expr(size)?;
@@ -525,12 +529,22 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.expr(s)?;
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
+                match self.sema.ast.types.exc_spec(&p) {
+                    ExcSpec::NoexceptExpr { expr, .. } => self.written_hole_expr(expr),
+                    ExcSpec::DependentNoexcept(pr) => {
+                        if let Some(expr) = self.sema.ast.types.profile_expr(pr) {
+                            self.written_hole_expr(expr);
+                        }
+                    }
+                    _ => {}
+                }
                 // A function declaration's own type: each part at its
                 // written occurrence (§5.8).
                 let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
@@ -1189,6 +1203,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let e = self.ty(elem, loc)?;
                 // Diagnosed at the attribute, as clang does.
                 let at = match self.sema.inst.type_attr_locs.get(&s) {
@@ -1216,6 +1231,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let p = self.ty(pointee, loc)?;
                 let at = match self.sema.inst.type_attr_locs.get(&s) {
                     Some(&l) => l,
