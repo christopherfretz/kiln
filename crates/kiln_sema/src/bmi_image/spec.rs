@@ -217,6 +217,9 @@ impl Writer<'_, '_, '_> {
         let ast = &self.s.ast;
         let d = ast.first(d);
         let Some((_, si)) = ast.spec_info(d) else { return Ok(None) };
+        if ast.decls.get(d).has(DeclFlags::INVALID) {
+            return Err("an invalid specialization");
+        }
         if let Some(&r) = self.recs.get(&d) {
             return Ok(Some(r));
         }
