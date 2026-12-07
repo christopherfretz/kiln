@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4728)
+
+- Read the process command line via `std::env::args_os()` in `kiln_driver`
+  entry and crash-hook paths instead of panicking in `std::env::args()` on
+  non-UTF-8 bytes. `argv[0]` is decoded lossily so non-UTF-8 symlink paths
+  or basenames never abort the driver, while non-UTF-8 arguments after
+  `argv[0]` emit a clean `<program>: error: command-line argument '...' is
+  not valid UTF-8` diagnostic and exit 1 (spec/driver.md).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
