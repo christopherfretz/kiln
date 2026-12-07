@@ -270,6 +270,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             if d != kiln_ast::expr::ExprDeps::INSTANTIATION
+                || self.ast.exprs.conv_written_type(x).is_some()
                 || self.ast.types.qflags(n.ty()).intersects(
                     TypeFlags::DEPENDENT_INSTANTIATION
                         | TypeFlags::UNEXPANDED_PACK

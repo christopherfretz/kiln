@@ -242,14 +242,6 @@ impl Sema<'_, '_> {
             Target::Dependent(_) => (None, None, REF_DEPENDENT, None),
             Target::Unresolved => (None, None, REF_UNRESOLVED, None),
         };
-        // The pattern node a dependent name is rebuilt from, for its
-        // per-specialization entries (stage 4, spec/ast.md §18.9.4).
-        let node = match target {
-            Target::Dependent(x) => Some(x),
-            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => Some(x),
-            Target::Type(_) if flags & REF_DEPENDENT != 0 => peeled_expr,
-            _ => None,
-        };
         // A member (or member template) name after `.`/`->` is found by
         // class member lookup (spec/ast.md §18.7.2); a pseudo-destructor's
         // type name is not.
@@ -281,13 +273,50 @@ impl Sema<'_, '_> {
             }
             self.note_function_name_routes(id, x, None);
         }
+        self.note_written_name_pattern_node(
+            id,
+            target,
+            flags,
+            peeled_expr,
+            resolved_dep_node,
+            range.lo,
+        );
+        Some(id)
+    }
+
+    /// Registers the pattern node a dependent name is rebuilt from, for its
+    /// per-specialization entries (stage 4, spec/ast.md §18.9.4).
+    fn note_written_name_pattern_node(
+        &mut self,
+        id: WrittenRefId,
+        target: Target,
+        flags: u8,
+        peeled_expr: Option<ExprId>,
+        resolved_dep_node: Option<ExprId>,
+        at: Loc,
+    ) {
+        let (node, dtor_dep_ty) = match target {
+            Target::Dependent(x) => (Some(x), None),
+            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => (Some(x), None),
+            Target::Type(t) if flags & REF_DEPENDENT != 0 => {
+                if peeled_expr.is_some_and(|x| self.ast.templates.pseudo_dtor_name.get(x).is_some())
+                {
+                    (peeled_expr, None)
+                } else {
+                    (None, Some(t))
+                }
+            }
+            _ => (None, None),
+        };
         if let Some(x) = node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+        } else if let Some(t) = dtor_dep_ty {
+            self.note_written_type_pattern_node(id, t, at);
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), at);
         }
-        Some(id)
     }
 
     /// Consumes parse-time lookup provenance for a pseudo-destructor

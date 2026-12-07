@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4704)
+
+- Keep `DeclNameView::Conversion` canonical while carrying
+  instantiation-dependent conversion-function-id written target types in
+  `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
+  267) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 175), so
+  substitution matches their written pattern nodes and SFINAE behavior
+  across member accesses, qualified-ids, reflections, aliases, and
+  requirements without breaking template redeclaration matching or
+  definition-time lookup diagnostics.
+- Register pattern nodes for dependent pseudo-destructor names, record
+  failed dependent template-template argument lookups outside requirements,
+  scope member partial argument substitution to the partial's written
+  argument range, and record unattributed SFINAE failures on the active key
+  scope and deduction attempt (and poisoned partial matches on the active
+  deduction attempt) so callers fail closed instead of reporting
+  `unaccounted=0` without evidence.
+
 ### Added (WP-4731)
 
 - Certify unqualified C-language-linkage function and variable declarations

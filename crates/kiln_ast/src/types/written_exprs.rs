@@ -939,6 +939,9 @@ impl crate::Ast {
         if let Some(&l) = self.exprs.cold.splice_args.get(e) {
             self.types.written_arg_exprs(l, out);
         }
+        if let Some(t) = self.exprs.conv_written_type(e) {
+            self.types.written_exprs(t, out);
+        }
         if let Some(&l) = self.templates.size_of_pack_partial.get(e) {
             self.types.written_arg_exprs(l, out);
         }

@@ -4375,6 +4375,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
 | a destructor call's written destroyed type | `MemberExpr`, `CXXPseudoDestructorExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784, WP-4668, WP-4715): on a destructor `MemberExpr`, stored when the destroyed type contains a written expression (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) or when written references are enabled (`has_written_exprs(destroyed) || records_written_refs()`), preserved across derived-to-base/qualification `MemberExpr` rebuilds (`bind_object_argument`) and template instantiation without mutating declaration flags; on a `CXXPseudoDestructorExpr`, reads its resolved destroyed type directly (not `QualType::DEPENDENT`); AST dumps stay unchanged |
+| a conversion-function-id's written target type | `MemberExpr`, `DeclRefExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr`, `UnresolvedLookupExpr`, `CXXReflectExpr` | `ExprArena::conv_written_type(e)` (`ColdExprData::conv_written_type`, WP-4704), recorded when the target type (`s.operator void_t<typename T::conv>*()`, `&S::operator ptr<T>`) is instantiation-dependent so `DeclNameView::Conversion` stays canonical (§3) |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -11654,16 +11655,21 @@ carry an empty root. `subst_after_failure` gives the suffix of
 the reached prefix of its region (or, for `Deduction`, its reached
 occurrences and delegations). Uncovered reached occurrences, unlinked
 delegations and pending lookups still count against the key. An attempt
-discarded before reaching any evidence needs no key. A repeat of the same
-`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
-outcome class and failure point (`entry`, `reason`, and child delegation
-target; `Skip` repeats track their first failed lookup entry and child
-delegation, and `Deduction` repeats also compare buffered rows and
-delegations). Any disagreement marks the committed key as diverged. When a
-replayed written-lookup memo carries a miss covered by the committed
-`Failed` `Alias` key matching the exact `(template, canonical args)`
-identity, the replay records a delegation to that failed key in place of
-the miss; absent or non-matching identities retain the ordinary miss.
+discarded before reaching any evidence needs no key. An unattributed SFINAE
+lookup failure (such as a missing pattern node or a distance-guessed
+occurrence) records a miss on the active key scope and marks the active
+deduction attempt, and a poisoned partial match marks the active deduction
+attempt, so the caller never reports `unaccounted=0` without evidence
+(WP-4704). A repeat of the same `PartialMatch`, `Alias`, `DefaultArg`, or
+`Deduction` identity compares its outcome class and failure point (`entry`,
+`reason`, and child delegation target; `Skip` repeats track their first
+failed lookup entry and child delegation, and `Deduction` repeats also
+compare buffered rows and delegations). Any disagreement marks the
+committed key as diverged. When a replayed written-lookup memo carries a
+miss covered by the committed `Failed` `Alias` key matching the exact
+`(template, canonical args)` identity, the replay records a delegation to
+that failed key in place of the miss; absent or non-matching identities
+retain the ordinary miss.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope

@@ -122,11 +122,11 @@ impl Parser<'_, '_> {
     ) -> PExpr {
         if self.at_kw(Kw::Operator) {
             let nl = self.loc();
-            let name = self.parse_operator_function_name()?;
+            let (name, conv_written) = self.parse_operator_function_name_written()?;
             if let Some(q) = dependent {
                 let targs = self.reflect_dependent_targs(template_kw).ok()?;
                 let end = self.prev_end();
-                return Some(self.s.act_on_reflect_dependent(
+                let r = self.s.act_on_reflect_dependent(
                     (q.nns, q.loc),
                     name,
                     targs,
@@ -134,7 +134,11 @@ impl Parser<'_, '_> {
                     nl,
                     loc,
                     end,
-                ));
+                );
+                if let Some(ty) = conv_written {
+                    self.s.note_conv_written_type(r, ty);
+                }
+                return Some(r);
             }
             // `^^ns::operator== <int>`, `^^operator""_x<'1'>`: an
             // operator- or literal-operator-id template-id ([temp.names]/1)
@@ -153,7 +157,11 @@ impl Parser<'_, '_> {
                 return Some(self.s.act_on_reflect_template_id(r, nl, loc, end));
             }
             let end = self.prev_end();
-            return Some(self.s.act_on_reflect_dn(qual, name, nl, loc, end));
+            let r = self.s.act_on_reflect_dn(qual, name, nl, loc, end);
+            if let Some(ty) = conv_written {
+                self.s.note_conv_written_type(r, ty);
+            }
+            return Some(r);
         }
         if self.at(Punct::Tilde) {
             self.bump();

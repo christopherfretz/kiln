@@ -147,6 +147,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "compound_literal_written",
     "contract_sites",
     "contracts",
+    "conv_written_type",
     "conversion_spec_target",
     "ctor_inits",
     "ctor_shadow_nominated",

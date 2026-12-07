@@ -46,6 +46,7 @@ pub(crate) struct WrittenLookupAttempt {
     owner: DeclId,
     depth: usize,
     pub(crate) occurrences: Vec<WrittenRefId>,
+    pub(crate) missed_locs: Vec<Loc>,
     caller: Option<crate::written_keys::KeyScopeMark>,
     has_child_attempt: bool,
 }
@@ -475,6 +476,7 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
+        let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match self.written_target(rebuilt) {
@@ -517,6 +519,14 @@ impl Sema<'_, '_> {
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
             }
+            Target::Type(t)
+                if self.ast.types.is_dependent(t)
+                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
+            {
+                self.ast.written_refs.note_pattern_node(PatternNode::Expr(peeled), w);
+                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(peeled));
+                return;
+            }
             Target::Type(t) => {
                 let e = self.written_type_entity(t, 0);
                 self.push_written_spec(
@@ -536,7 +546,7 @@ impl Sema<'_, '_> {
                     let qualifier = nns.or(fallback_nns);
                     let naming =
                         last_naming.or_else(|| qualifier.and_then(|n| self.written_nns_class(n)));
-                    let _ = self.key_scope_unresolved_lookup(w, k, naming, None);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming, last_found);
                     if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
                             w,
@@ -753,6 +763,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            self.note_failed_sfinae_lookup_miss(self.ast.exprs.get(pattern).loc());
             return;
         };
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
@@ -835,8 +846,12 @@ impl Sema<'_, '_> {
             self.poison_failed_lookup_prefix();
             return;
         };
-        let keys = self.written_row_keys(qid, Some(node));
-        if let Some(k) = keys.key
+        let key = if mark_unresolved {
+            self.written_row_keys(qid, Some(node)).key
+        } else {
+            self.written_key_scope().map(|id| self.key_scope_ref(id, qid, Some(node)))
+        };
+        if let Some(k) = key
             && self.records_unresolved_prefix(k)
         {
             if mark_unresolved {
@@ -852,7 +867,7 @@ impl Sema<'_, '_> {
                 RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 prefix,
             );
-        } else if keys.key.is_none() && mark_unresolved {
+        } else if key.is_none() && mark_unresolved {
             self.note_skip_failed_lookup(qid);
         }
     }
@@ -1000,6 +1015,7 @@ impl Sema<'_, '_> {
             owner,
             depth,
             occurrences: Vec::new(),
+            missed_locs: Vec::new(),
             caller,
             has_child_attempt: false,
         });
@@ -1083,7 +1099,12 @@ impl Sema<'_, '_> {
             self.note_attempt_edge(caller, k.kind, k.template, k.args, k.extra);
         }
         let Some(WrittenLookupAttempt {
-            owner: spec, occurrences, caller, has_child_attempt, ..
+            owner: spec,
+            occurrences,
+            missed_locs,
+            caller,
+            has_child_attempt,
+            ..
         }) = attempt
         else {
             return;
@@ -1091,11 +1112,16 @@ impl Sema<'_, '_> {
         let memo_missed = memo_hit
             && key.is_none()
             && self.ast.redecls_of(spec).any(|d| self.ast.written_refs.has_spec_miss_for(d));
-        if key.is_none() && (!occurrences.is_empty() || has_child_attempt || memo_missed) {
+        if key.is_none()
+            && (!occurrences.is_empty()
+                || has_child_attempt
+                || !missed_locs.is_empty()
+                || memo_missed)
+        {
             self.note_rejected_deduction_miss(caller);
         }
         let refs = &mut self.ast.written_refs;
-        for w in occurrences {
+        for &w in &occurrences {
             if key.is_some_and(|k| {
                 matches!(refs.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
                     && attempt_rows_cover(refs.subst_rows(k), w)
@@ -1103,6 +1129,11 @@ impl Sema<'_, '_> {
                 continue;
             }
             refs.note_spec_miss(SpecMiss { spec, at: refs.get(w).range.lo });
+        }
+        if key.is_none() && occurrences.is_empty() {
+            for at in missed_locs {
+                refs.note_spec_miss(SpecMiss { spec, at });
+            }
         }
     }
 
@@ -1213,6 +1244,47 @@ impl Sema<'_, '_> {
                 occurrences.push(w);
             }
         }
+    }
+
+    /// Keep an unattributed SFINAE failure location on the active deduction
+    /// attempt so a discarded partial or function deduction cannot fail open
+    /// without charging its caller (WP-4704).
+    pub(crate) fn note_attempted_written_miss(&mut self, at: Loc) {
+        let Some(&WrittenLookupAttempt { owner, depth, .. }) =
+            self.key_scopes.substitution_attempts.last()
+        else {
+            return;
+        };
+        let Some(frames) = self.inst.stack.frames.get(depth..) else { return };
+        if !self.in_written_resolution_trial()
+            && !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            let at = if at.is_valid() { at } else { self.ast.decls.get(owner).loc() };
+            if at.is_valid() {
+                let misses = &mut self
+                    .key_scopes
+                    .substitution_attempts
+                    .last_mut()
+                    .expect("active attempt")
+                    .missed_locs;
+                if misses.last() != Some(&at) {
+                    misses.push(at);
+                }
+            }
+        }
+    }
+
+    /// Fail-closed backstop when a SFINAE dependent lookup fails without a
+    /// matching pattern entry (or at a distance-guessed occurrence): counts a
+    /// miss on the active key scope and marks any active deduction attempt so
+    /// the caller never reports `unaccounted=0` without evidence (WP-4704).
+    pub(crate) fn note_failed_sfinae_lookup_miss(&mut self, at: Loc) {
+        if !self.records_written_refs() || self.in_written_resolution_trial() {
+            return;
+        }
+        let _ = self.note_key_scope_miss();
+        self.note_attempted_written_miss(at);
     }
 
     /// Aliases and default arguments can perform lookups on behalf of
@@ -1356,9 +1428,13 @@ impl Sema<'_, '_> {
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
-            // Failed SFINAE lookups have no specialization row (§18.9.3).
+            // Failed SFINAE lookups have no specialization row (§18.9.3),
+            // but an unattributed failure must still mark the active key scope
+            // and deduction attempt fail-closed (WP-4704).
             if entity.is_some() || !self.inst.stack.is_sfinae() {
                 self.note_written_spec_miss(loc, entity.is_some());
+            } else {
+                self.note_failed_sfinae_lookup_miss(loc);
             }
             return;
         };
@@ -1980,6 +2056,54 @@ impl Sema<'_, '_> {
             let first = self.ast.first(naming);
             self.ast.written_refs.set_last_naming(e, first);
         }
+    }
+
+    /// Remembers the found-but-unusable declaration of recovery expression `e`
+    /// when pattern nodes are recorded (WP-4704).
+    #[inline]
+    pub(crate) fn note_last_found(&mut self, e: ExprId, found: DeclId) {
+        if self.ast.written_refs.has_pattern_nodes() {
+            let first = self.ast.first(found);
+            self.ast.written_refs.set_last_found(e, first);
+        }
+    }
+
+    /// True when `note_written_spec_expr` will record a failed-attempt
+    /// `(unresolved)` row for `pattern` with at least a `naming_class` or
+    /// `found` declaration (WP-4704 fail-closed backstop).
+    pub(crate) fn has_unresolved_expr_evidence(
+        &self,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        fallback_nns: Option<NnsId>,
+    ) -> bool {
+        if !self.ast.written_refs.has_pattern_nodes() || !self.in_failed_attempt_scope() {
+            return false;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            return false;
+        };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return false;
+        }
+        let peeled = self.written_target_peeled(rebuilt);
+        if self.ast.written_refs.peek_last_found(rebuilt, peeled).is_some() {
+            return true;
+        }
+        let nns = self.written_expr_qualifier(rebuilt).or(fallback_nns);
+        let naming = self
+            .ast
+            .written_refs
+            .peek_last_naming(rebuilt, peeled)
+            .or_else(|| nns.and_then(|n| self.written_nns_class(n)));
+        naming.is_some_and(|d| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            )
+        })
     }
 
     /// The class named by `nns` when it is a type specifier naming a class.
