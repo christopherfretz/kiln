@@ -7363,24 +7363,26 @@ and the access mode of GCC's `access` attribute (`__read_only__`,
 `__none__`: 5).
 
 Run again over the expanded corpus (WP-4741): `tests/conformance/written_refs/`
-(294 error-free files, 117 skipped with errors, 40465 identifiers) and
-`PINNED` (864 error-free files, 83423 identifiers) have 0 leftovers, and
-host libstdc++ `<bits/stdc++.h>` (387763 identifiers) has 0 leftovers
-(and 0 route/bringer violations across 3824 ADL sets, 47018 complete
-route sets, 27964 route-presence rows, and 137547 `FoundDecl`/`Route`
-pairs). Over all of `tests/conformance` (9748 `.cpp` files total: 4190
-error-free files accounted, 5550 skipped with errors under default
-options, 8 non-UTF-8 `lex.phases/*invalid-utf8*` files unreadable as
-UTF-8; 426040 unique main-file identifiers; name-expression join 68959
-expressions, 0 mismatches), 327 identifiers are left over, with 0 panics
-and 0 genuine C++ entity references — all 327 are attribute
-keyword/tag-domain non-names not yet listed in the accounting test's
-non-name allowlist: 318 across 33 files in `dcl.attr.availability/`
-(`availability` platform names after `(`: 146, and clause keywords after
-`,`: 172) and 9 in `dcl.attr.subjects/function-typed-subjects-clang19.cpp`
-(tag-domain identifier `mpi` in `argument_with_type_tag` /
-`pointer_with_type_tag`: 7, and pool identifier `m` in `ownership_holds`
-/ `ownership_takes`: 2).
+(294 error-free files, 117 skipped with errors, 40465 unique main-file
+identifier spelling offsets under `Scope::Main`) and `PINNED` (864
+error-free files, 83423 unique main-file identifier spelling offsets)
+have 0 leftovers, and host libstdc++ `<bits/stdc++.h>` (387763 unique
+on-disk header identifier spelling offsets under `Scope::Headers`) has 0
+leftovers (and 0 route/bringer violations across 3824 ADL sets, 47018
+complete route sets, 27964 route-presence rows, and 137547
+`FoundDecl`/`Route` pairs). Over all of `tests/conformance` (9748 `.cpp`
+files total: 4190 error-free files accounted, 5550 skipped with errors
+under default options, 8 non-UTF-8 `lex.phases/*invalid-utf8*` files
+unreadable as UTF-8; 426040 unique main-file identifier spelling
+offsets; name-expression/operator join 68959 main-file expressions, 0
+mismatches), 327 identifiers are left over, with 0 panics and 0 genuine
+C++ entity references — all 327 are attribute keyword/tag-domain
+non-names not yet listed in the accounting test's non-name allowlist:
+318 across 33 files in `dcl.attr.availability/` (`availability` platform
+names after `(`: 146, and clause keywords after `,`: 172) and 9 in
+`dcl.attr.subjects/function-typed-subjects-clang19.cpp` (tag-domain
+identifier `mpi` in `argument_with_type_tag` / `pointer_with_type_tag`:
+7, and pool identifier `m` in `ownership_holds` / `ownership_takes`: 2).
 
 **Thread-safety attribute arguments (WP-2170).** While the table
 records, the arguments of the GNU thread-safety attributes (clang's
@@ -7472,14 +7474,27 @@ Nothing is silently omitted, **except**:
    `attributeHasIdentifierArg` / `VariadicIdentifierArgument` operands,
    arguments of unknown attributes warned by `parse_unknown_attribute`,
    `asm` symbolic operand names `[name]`, and module names).
-3. **The explicitly enumerated current gaps below**, where kiln today
+3. **Documented instantiation-time exemptions in §18.9.1 and §18.9.4**,
+   where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
+   a `spec_misses()` entry even at covered recording sites — including a
+   non-first redeclaration's template-head and trailing `requires`-clause
+   (which a consumer must map by position to the first declaration),
+   friends naming a member of a class template in a non-template class,
+   dependent qualifier components of a friend function template
+   specialization, failed SFINAE substitutions, and discarded
+   partial-ordering / pack-sweep trials (enumerated in the gap list
+   below). For instantiation-time completeness, §18.9.1's full exemption
+   list and §18.9.4's site-level rules govern wherever they are more
+   specific than this summary.
+4. **The explicitly enumerated current gaps below**, where kiln today
    cannot promise either a written-reference row or a `spec_misses()`
    backstop. A fail-closed consumer must treat any translation unit with
    parse/semantic errors, non-empty `unrecorded()`, non-empty
    `spec_misses()`, or keyed `unaccounted() != Some(0)` — as well as any
-   construct listed below — as incomplete.
+   construct listed in item 3 (absent its documented position mapping)
+   or below — as incomplete.
 
-**Current gaps (status and scope):**
+**Current gaps and documented no-row/no-miss sites (status and scope):**
 
 - **Files with parse or semantic errors (not covered).** Error recovery
   records what it can (`UNRESOLVED` entries, §18.2), but skipped token
@@ -7487,6 +7502,45 @@ Nothing is silently omitted, **except**:
   accounting skips files with errors (5550 of 9748 `.cpp` files in
   `tests/conformance` under default options, plus 8 non-UTF-8
   `lex.phases/*invalid-utf8*` files skipped by UTF-8 file reading).
+- **Non-first redeclaration's template-head (by design: no `SpecRef`, no
+  `spec_misses()`; §18.9.1 "Completeness").** An entry in the
+  template-head of any redeclaration that is not the first declaration
+  (`ast.first(D) != D`, e.g., an out-of-line member template definition
+  or a function template declared in a header and defined in a `.cpp`)
+  gets no specialization rows and no miss: instantiation substitutes the
+  first declaration's template-head, whose entries get the rows. A
+  fail-closed consumer cannot read "no rows, no miss" on a later
+  redeclaration's template-head as "never substituted" and must map each
+  entry to the first declaration's template-head by parameter position.
+- **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
+  no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
+  trailing `requires`-clause gets no specialization rows and no miss: it
+  is equivalent to the first declaration's (`[temp.over.link]/7`), whose
+  check records the rows. As with the template-head, a consumer must map
+  it to the first declaration by position.
+- **Friend naming a member of a class template in a non-template class
+  (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
+  declaration such as `template<class T> friend typename T::Y C<T>::m();`
+  inside a non-template class is not a redeclaration (in clang
+  `-Wunsupported-friend` or kiln) and gets no row and no miss.
+- **Dependent qualifier components of a friend function template
+  specialization (no `SpecRef`, no `spec_misses()`; §18.9.4
+  "Friends").** In `friend void Q<T>::f<int>(int);`, the befriended
+  function template specialization itself records a `SpecRef` row keyed
+  by the enclosing class template specialization, but the qualifier's
+  dependent components get no rows and no miss.
+- **Failed (SFINAE / hard-error) substitutions and discarded
+  partial-ordering / pack-sweep trials (exempt; §18.9.1
+  "Completeness").** Failed substitutions and discarded partial-ordering
+  or pack-sweep trials are exempt from recording specialization rows
+  (rejected partial matches and function deductions can still report a
+  miss per §18.9.3, and a distinct instantiation started during a trial
+  still records its resolutions). Separately, a member template's
+  declaration substituted only by its enclosing class's instantiation
+  records nothing yet for names that still depend on the member
+  template's own parameters (§18.9.1, §18.9.4 "Further nodes"); those
+  carry their pattern nodes forward to the member template's own
+  instantiation.
 - **Dependent GNU thread-safety attribute arguments (main-table only; no
   found set, no `SpecRef`, no `spec_misses()`).** The 26 `late_tsa_attr`
   GNU attributes (§18.8, WP-2170) record main-table entries while
@@ -7554,17 +7608,43 @@ Nothing is silently omitted, **except**:
   on a partial specialization's value (WP-4649), and remaining silent /
   miss counts tracked in `tests/written_refs_census/` remain open
   (§18.14.11).
-- **Accounting-harness coverage gaps (test limitations, not missing
-  entity rows).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
-  (1) the non-name allowlist omits `availability` and 26 of the 40
-  `F_IDENT` attributes in `attr_args_table.rs`, causing the 327
-  non-name leftovers in the full `tests/conformance` run; (2) the
-  `contextual` excuse skips `final`, `override`, `pre`, `post`,
-  `import`, and `module` unconditionally even in non-keyword identifier
-  positions (kiln records them, but the harness would not catch a
-  regression on those six spellings); and (3) `seen_offs` deduplicates
-  by spelling offset, so a macro defined in the main file and expanded
-  multiple times is checked only for at least one covered expansion.
+- **Accounting-harness scope and limitations (what the test actually
+  checks).** In `crates/kiln_parse/tests/written_refs_accounting.rs`:
+  (1) **File and macro scope (`Scope`):** directory runs
+  (`written_refs/`, `PINNED`, `KILN_REFS_DIR`) use `Scope::Main(main)`,
+  counting only identifier tokens whose *spelling location* lies in the
+  main file (macro arguments spelled in the main file are counted,
+  whereas macro-body tokens spelled in headers or predefined macros are
+  not); `<bits/stdc++.h>` uses `Scope::Headers` (`!sm.is_virtual(f)`),
+  counting only on-disk headers and excluding the virtual main TU and
+  predefined macros.
+  (2) **Main-table span coverage only (`covered()`):** the identifier
+  pass checks only that each identifier's spelling offset falls inside
+  some main-table `WrittenRef::range` (`[spelled(lo), spelled(hi))`,
+  marking every identifier offset inside that span) or is the first
+  identifier of a `decl_extents` `name` span. It does *not* verify that
+  the covering `WrittenRef` has a resolved `entity` (vs `UNRESOLVED` or
+  `DEPENDENT`), that `found` / lookup provenance / routes are populated,
+  or that a `DEPENDENT` entry receives `SpecRef`/`SubstRef` rows or a
+  `spec_misses()` backstop (entity matching for main-file
+  `DeclRefExpr`/`MemberExpr`/`CXXOperatorCallExpr`/`CXXNewExpr`/`CXXDeleteExpr`
+  is checked by the separate `join` pass, and ADL/route invariants on
+  `<bits/stdc++.h>` by the route-audit tests).
+  (3) **Spelling-offset deduplication (`seen_offs`):** identifiers are
+  deduplicated by `(FileId, u32)` spelling offset, so a macro defined in
+  a counted file and expanded multiple times is checked only for at
+  least one expansion covering that spelling offset.
+  (4) **Syntactic excuses and allowlist omissions (`account_tu()`):**
+  `contextual` unconditionally excuses `final`, `override`, `pre`,
+  `post`, `import`, and `module` (plus the 11 alternative tokens) even
+  in ordinary identifier positions; `Place::Attr` unconditionally
+  excuses every identifier at `depth == 0` or immediately followed by
+  `::` inside an attribute argument list (so a dropped qualifier inside
+  an attribute argument would not be reported); `Place::Module` and
+  `Place::LocalLabels` excuse all tokens up to `;`; and `keyword_args`
+  omits `availability` and 26 of the 40 `F_IDENT` attributes in
+  `attr_args_table.rs`, causing the 327 non-name leftovers in the full
+  `tests/conformance` run.
 
 ### 18.9 Stage 4: per-specialization entries (WP-1933)
 

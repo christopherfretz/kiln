@@ -14,12 +14,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   §18.8.1 (cross-referenced from §18.1), stating what error-free TUs
   guarantee for resolved identifier tokens (main-table `WrittenRef`,
   definition found set, per-specialization `SpecRef` / keyed `SubstRef`,
-  and `spec_misses()` backstop), recording fresh identifier-accounting
-  measurements over `tests/conformance` (4,190 error-free files / 426,040
-  identifiers, 327 non-name attribute-argument leftovers, 0 genuine
-  entity leftovers; 5,550 skipped with errors and 8 non-UTF-8 files) and
-  host libstdc++ `<bits/stdc++.h>` (387,763 identifiers, 0 leftovers),
-  and enumerating every current gap in recording and harness coverage.
+  and `spec_misses()` backstop), explicitly deferring to §18.9.1 / §18.9.4
+  for documented instantiation-time no-row/no-miss exemptions, recording
+  fresh identifier-accounting measurements over `tests/conformance` (4,190
+  error-free files / 426,040 main-file identifiers, 327 non-name
+  attribute-argument leftovers, 0 genuine entity leftovers; 5,550 skipped
+  with errors and 8 non-UTF-8 files) and host libstdc++ `<bits/stdc++.h>`
+  (387,763 header identifiers, 0 leftovers), and enumerating every current
+  recording gap and accounting-harness limitation.
 
 ### Fixed (WP-4708)
 
