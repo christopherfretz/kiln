@@ -34,6 +34,7 @@ cargo xtask test [options] [paths...]
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
 | `--timeout <secs>` | Run-time limit for test binaries (float seconds, default 10). Compiles have a fixed 120 s limit. Every process runs in its own process group, and a timeout kills the group, so a compiler's subprocess (clang's `cc1`) cannot outlive it. `cargo xtask libcxx` takes the same option for its test binaries (default 30 s; its compile limit is `--compile-timeout`, 120 s, 300 s with `--profile debug`, `spec/libcxx.md` "Build profiles"); a long libc++ test, such as `rand.dist.bern.negbin/eval.pass.cpp` (about 31 s even as clang's `-O0` binary, `REQUIRES: long_tests`), gets `--run-timeout-long` instead (default 240 s, `spec/libcxx.md` "Timeouts and retries"). |
+| `--slow-threshold <secs>` | Report every test whose elapsed time is at least `<secs>` seconds (float seconds, default `30`; `0` disables) in a `slow tests (>= <secs>s):` block after the summary line (see "Output"). WP-4733. |
 | `--mem-limit <MiB>` | Address-space cap of every process a test runs: compiler, oracle and the built binaries. Default 8192; `0` disables the default cap (a test's `mem<=N` still applies). See "Resource limits". |
 | `-v, --verbose` | Print every result and every command that was run. |
 | `-h, --help` | Usage. |
@@ -116,6 +117,7 @@ directives are also ERRORs.
 | `link: fail` | The program of a `run` test with `unit:` / `clang-unit:` lines must not link (WP-1523): every compile succeeds and its diags match, then the link fails, and nothing runs. A link that succeeds FAILs the test (makes it ERROR for the oracle, which must fail to link as well). Needs a `unit:` or `clang-unit:` line, and no `stdout:`, `stdout-file:` or `exit:` (an ERROR otherwise). |
 | `header-unit: "<path>"` / `header-unit: <name>` | A header unit the test imports (`import "<path>";` / `import <name>;`), for the same kinds as `module:`; repeatable, each spelling once; a quoted path is relative to the test's directory (absolute is an ERROR). Single-step, kiln gets nothing: it builds a header unit in-process at its import (spec/modules.md §3). Two-step (`two-step`, a `run` test, and `--bmi-kind`; WP-1802), kiln builds each the way a clang does (below, with its `-fclang-compat=`, `-fkiln-bmi-kind=N` and, under `--bmi-image`, `-fkiln-bmi-image`), into a header-unit module file (spec/modules.md §11.6), and gets the same `-fmodule-file=` flags. A clang (the compiler under test or the oracle) first builds each, in order, with `<clang> -std=<std> <args> -fmodule-header=user -x c++-user-header <test dir>/<path> -o <scratch>/[oracle-]hu<N>.pcm` (an angled name: `-fmodule-header=system -x c++-system-header <name>`, found on the include path), before any `module:` unit, and every later compile of the test (module units, the test file, `unit:` files) gets `-fmodule-file=<that file>` ahead of the `module:` flags. A `run` test with a `header-unit:` line is two-step (its test file is compiled with `-c`, then linked). A header unit the compiler under test rejects fails the test, one the oracle rejects or a missing file makes it ERROR; a compiler that is neither kiln nor clang SKIPs, and the GCC oracle is not run. clang warns `-Wexperimental-header-units` at the import, so tests pass `-Wno-experimental-header-units` in `args:` (kiln accepts and ignores it). WP-986. |
 | `two-step` | No value. Compile kinds with `module:` or `header-unit:` lines only (a `run` test is always two-step; anything else is an ERROR): kiln compiles the units and header units to module files and imports those instead of the sources, so the test exercises the module file reader (spec/modules.md §11). WP-917, WP-1802. |
+| `no-module-cache` | No value. Tests with `module:` lines only (else an ERROR): opt out of the harness's per-run shared prebuilt BMI cache for libc++'s `std` / `std.compat` modules ("Shared standard module cache"), so the test compiles them directly from source (single-step for compile kinds without `two-step` / `--bmi-kind`, or uncached per-test two-step). WP-4733. |
 | `as-header-unit` | No value. `compile-ok` and `compile-fail` (not `verify`) only, else an ERROR: the test file itself is built as a header unit, so the rules that apply only while one is built ([module.import]/6) are checked. Every compiler's `-fsyntax-only` becomes `-fmodule-header=user`, the test file is given as `-x c++-user-header <file>` (a `.h` test gets no `-x c++`), and the module file goes to `<scratch>/[oracle-]main-hu.pcm`; the diags are checked as for any compile. Needs kiln or clang (any other compiler SKIPs). WP-1802. |
 | `pch: <path>` | A precompiled-header test (WP-1023): `compile-ok`, `compile-fail` and `run` only (anything else is an ERROR), at most once, `<path>` relative to the test's directory. Before anything else the compiler under test, and a clang (or kiln) oracle (not for a test that is not compared with it, `oracle: none` or `skip(clang)`, WP-1462), each build `<program> -std=<std> [-fclang-compat=N] <args> -x c++-header <path> -o <scratch>/[oracle-]test.pch` (`-x c-header` for C); the test file's compile then adds `-include-pch <that file>` after the `module:` flags (`unit:` files do not get it). A producer the compiler under test rejects FAILs the test (so `xfail` applies); one the oracle rejects, or a missing header, is an ERROR. Needs kiln or clang as the compiler (else SKIP); no GCC comparison. The two steps are clang's own PCH workflow, so the oracle checks the same build shape kiln does. |
 | `requires: llvm>=N` / `requires: llvm<N` | Run only when every LLVM backend that consumes the test's IR has major version at least `N` (`>=`) or below `N` (`<`); `N` is a bare major (`llvm>=22.1` is an ERROR), each form at most once. The backends are kiln's when kiln is the compiler under test or the compared oracle (the major of the oracle release whose `/usr/lib/llvm-N` kiln gets as `KILN_LLVM_DIR`, "Oracle toolchain") and every clang the test runs (as for `clang>=`; a clang's LLVM major is its own major, an unreadable version never meets it). Otherwise **SKIP** with the reason `requires llvm>=N; kiln's backend is LLVM <M>` (or `the compiler`/`the oracle`; `... has no known LLVM`). Checked after the `clang` requirements. For IR goldens whose syntax an older LLVM rejects (clang 22's `dead_on_return`, AArch64 `"frame-pointer"="non-leaf-no-reserve"`; spec/codegen.md §6a) and for a workaround only an older backend needs. Unlike `clang>=`, it is never met vacuously by kiln: kiln's backend always counts. WP-386. |
@@ -124,7 +126,7 @@ directives are also ERRORs.
 | `meta-header: skip <reason>` | **SKIP** the test in the header-differential mode (`--meta-header`), with the reason `meta-header mode: <reason>`, and under GCC as the compiler under test (reason `GCC under test: <reason>`, WP-1249); no effect otherwise. For a test whose answer through GCC's library code is known to differ from kiln's built-in one (a step budget the real `std::vector` exceeds, wording that names a `kiln_meta.h` signature). A missing reason, or any other value, is an ERROR. WP-484. |
 
 `expect`, `std`, `stdout-file`, `run-stdin-file`, `exit`, `oracle`,
-`pp-compare`, `pp-linemarkers`, `ast-filter`, `ast-implicit`, `inst-report`, `written-refs`, `decl-extents`, `fn-names`, `pp-record`, `mem<=`, `meta-header`, each `requires` kind (`target-`, `host-`, `clang>=`, `clang<`, `sanitizer-runtime`), `min-oracle`, `verify`, `two-step`, `as-header-unit`, each `module` name, `unit` path and `header-unit` spelling, and each `skip`/`xfail` qualifier may appear
+`pp-compare`, `pp-linemarkers`, `ast-filter`, `ast-implicit`, `inst-report`, `written-refs`, `decl-extents`, `fn-names`, `pp-record`, `mem<=`, `meta-header`, each `requires` kind (`target-`, `host-`, `clang>=`, `clang<`, `sanitizer-runtime`), `min-oracle`, `verify`, `two-step`, `no-module-cache`, `as-header-unit`, each `module` name, `unit` path and `header-unit` spelling, and each `skip`/`xfail` qualifier may appear
 at most once; `oven` at most once per
 location (and once without one). If both a qualified marker
 and an unqualified marker apply, the qualified one's reason is reported.
@@ -147,6 +149,30 @@ An unknown name or a `%{` without a closing `}` is an ERROR at parse time.
 `XDG_CACHE_HOME=<target>/xdg-cache`. So kiln's `std` module cache
 (spec/driver.md "Module cache") is shared by the runs and never writes
 to the user's `~/.cache` (`util::isolate_caches`, WP-984).
+
+**Shared standard module cache (WP-4733).** When a test's leading
+`module:` lines name libc++'s `std` (`%{libcxx_modules}/std.cppm`) or
+`std.compat` (`%{libcxx_modules}/std.compat.cppm`) — and the test carries
+neither `no-module-cache`, nor `header-unit:` lines, nor a per-test
+`mem<=N` budget — the runner builds each distinct configuration once per
+run into `<scratch>/std-modules/m<N>/` and hands the prebuilt `.pcm` (and
+`.o` for `run` tests) to every matching test (including kiln compile-only
+tests that would otherwise compile `std.cppm` single-step in-process).
+The cache key includes every input that can affect the built module:
+canonical compiler executable path (preserving driver symlink name),
+compiler kind, canonical `KILN_LLVM_DIR` (for kiln), module name,
+canonical module source path, `-std=`, `-fclang-compat=`, the full
+resolved `args:` list (target triple, `-stdlib=`, defines, warning and
+feature flags, include paths), preceding module dependency BMIs,
+`--bmi-kind`, `--bmi-image`, written-refs verification, and whether an
+object file is emitted. Concurrent worker threads requesting the same
+unbuilt key synchronize per key on a condvar without holding the cache
+map lock or any jobserver token, while distinct keys build concurrently;
+transient host descriptor errors (`EMFILE`/`ENFILE`) and panics do not
+poison a slot. Tests marked `//@ no-module-cache` (such as
+`tests/conformance/module.import/import-std-ranges.cpp`) bypass the
+shared cache so direct source-module compilation remains covered.
+
 There is no escape for a literal `%{`. Values are absolute paths, so a
 `pp-linemarkers` test whose golden must not depend on the checkout location
 should name include directories repo-relative instead (cwd is the repo root).
@@ -2114,7 +2140,18 @@ with both has one entry, and both notes joined by `; `.
 
 The parity report ("Parity report") counts KILLED in its fail column.
 
-Scratch files live in `<target>/xtask-test/run-<pid>-<nanos>/t<index>/`. Each
+When `--slow-threshold <secs>` is enabled (default `30` s; `0` disables)
+and at least one test's elapsed time is at least the threshold, a slow-test
+block follows the summary line, sorted slowest first (ties broken by test
+name):
+
+```
+slow tests (>= 30.0s):
+   120.05s  tests/conformance/module.import/import-std-hidden.cpp (FAIL)
+```
+
+Scratch files live in `<target>/xtask-test/run-<pid>-<nanos>/t<index>/`
+(with per-run shared standard module builds in `std-modules/m<slot>/`). Each
 test's directory is removed when the test finishes, and the run directory is
 removed at the end of the run.
 

@@ -93,6 +93,9 @@ options:
                       bound when MAKEFLAGS names a jobserver fifo, whose tokens
                       every spawned process then also holds (spec/harness.md)
   --timeout <secs>    run-time limit for test binaries (default: 10)
+  --slow-threshold <secs>
+                      report tests taking at least <secs> seconds in the summary
+                      (default: 30; 0 disables)
   --mem-limit <MiB>   address-space cap of every compiler, oracle and test
                       binary process (default: 8192; 0 disables it, leaving
                       only `mem<=N` budgets); kiln's stack reservation is added
@@ -219,6 +222,9 @@ pub struct Options {
     pub update: bool,
     pub jobs: Option<usize>,
     pub run_timeout: Duration,
+    /// `--slow-threshold <secs>`: report tests taking at least this long in the
+    /// summary (`None` when disabled via `0`).
+    pub slow_threshold: Option<Duration>,
     /// `--mem-limit`, in MiB; `0` disables the default cap.
     pub mem_limit_mib: u64,
     pub verbose: bool,
@@ -258,6 +264,7 @@ impl Default for Options {
             update: false,
             jobs: None,
             run_timeout: Duration::from_secs(10),
+            slow_threshold: Some(report::DEFAULT_SLOW_THRESHOLD),
             mem_limit_mib: process::DEFAULT_MEM_LIMIT_MIB,
             verbose: false,
             pp_compare: None,
@@ -321,6 +328,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Optio
                     .filter(|s: &f64| s.is_finite() && *s > 0.0)
                     .ok_or_else(|| format!("bad --timeout `{v}`"))?;
                 o.run_timeout = Duration::from_secs_f64(secs);
+            }
+            "--slow-threshold" => {
+                let v = value("--slow-threshold")?;
+                let secs: f64 =
+                    v.parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.0).ok_or_else(
+                        || format!("bad --slow-threshold `{v}` (seconds; 0 disables)"),
+                    )?;
+                o.slow_threshold = (secs > 0.0).then(|| Duration::from_secs_f64(secs));
             }
             "--mem-limit" => {
                 let v = value("--mem-limit")?;
@@ -621,6 +636,7 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         pch_synthetic: opts.pch_synthetic.then(runner::SyntheticPchs::default),
         pch_extra_dir: opts.pch_extra_dir,
         pch_producers: runner::ProducerShapes::default(),
+        std_modules: runner::StdModuleCache::default(),
     };
     let jobs = opts
         .jobs
@@ -655,6 +671,9 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
     }
     let counts = report::Counts::of(&results);
     text.push_str(&report::format_summary(&counts, results.len(), start.elapsed()));
+    if let Some(threshold) = opts.slow_threshold {
+        text.push_str(&report::format_slow_tests(&results, threshold));
+    }
     if let Some(mode) = opts.pch_diff {
         text.push_str(&report::format_pch_accounting(mode, &results));
         text.push_str(&cfg.pch_producers.format());

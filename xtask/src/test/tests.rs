@@ -25,6 +25,8 @@ fn cli_parsing() {
         "-v",
         "--timeout",
         "2.5",
+        "--slow-threshold",
+        "12.5",
         "--oracle",
         "clang++",
         "--gcc=/opt/g++",
@@ -57,6 +59,7 @@ fn cli_parsing() {
             update: true,
             jobs: Some(3),
             run_timeout: Duration::from_millis(2500),
+            slow_threshold: Some(Duration::from_millis(12500)),
             mem_limit_mib: 512,
             verbose: true,
             pp_compare: Some(PpCompare::Text),
@@ -78,13 +81,22 @@ fn cli_parsing() {
     assert_eq!(parse_args(strings(&["--help"])).unwrap(), None);
     assert_eq!(parse_args(Vec::new()).unwrap().unwrap(), Options::default());
     assert_eq!(Options::default().mem_limit_mib, 8192, "the cap is on by default");
+    assert_eq!(
+        Options::default().slow_threshold,
+        Some(Duration::from_secs(30)),
+        "slow-test reporting defaults to 30s"
+    );
     assert_eq!(parse_args(strings(&["--mem-limit=0"])).unwrap().unwrap().mem_limit_mib, 0);
+    assert_eq!(parse_args(strings(&["--slow-threshold=0"])).unwrap().unwrap().slow_threshold, None);
     for bad in [
         &["--jobs", "0"][..],
         &["--compiler"],
         &["--bogus"],
         &["--update=1"],
         &["--timeout", "-1"],
+        &["--slow-threshold", "-1"],
+        &["--slow-threshold", "NaN"],
+        &["--slow-threshold"],
         &["--pp-compare", "bytes"],
         &["--mem-limit", "-1"],
         &["--mem-limit", "8G"],
@@ -227,6 +239,7 @@ fn seed_corpus_exercises_every_directive() {
         let clang_req = s.requires_clang.is_some() || s.requires_clang_below.is_some();
         flag(clang_req, "requires-clang");
         flag(s.requires_llvm.is_some() || s.requires_llvm_below.is_some(), "requires-llvm");
+        flag(s.no_module_cache, "no-module-cache");
     }
     let want = [
         "args",
@@ -248,6 +261,7 @@ fn seed_corpus_exercises_every_directive() {
         "ir",
         "layout",
         "no-crash",
+        "no-module-cache",
         "oracle",
         "oven",
         "pp",
@@ -1300,4 +1314,135 @@ fn meta_header_directive_errors() {
     }
     let dup = "//@ expect: compile-ok\n//@ meta-header: skip a\n//@ meta-header: skip b\n";
     assert!(directives::parse(dup, directives::Lang::Cxx).is_err());
+}
+
+#[cfg(unix)]
+fn write_fake_std_module_kiln(
+    dir: &Path,
+    manifest: &Path,
+    precompile_log: &Path,
+    compile_log: &Path,
+) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fake_kiln = dir.join("kiln++");
+    let script = format!(
+        "#!/bin/sh\n\
+         set -e\n\
+         for a in \"$@\"; do\n\
+           if [ \"$a\" = \"--version\" ]; then echo 'kiln version 0.1.0-fake'; exit 0; fi\n\
+           if [ \"$a\" = \"-print-file-name=libc++.modules.json\" ]; then echo '{}'; exit 0; fi\n\
+         done\n\
+         precompile=0; out=''; prev=''\n\
+         for a in \"$@\"; do\n\
+           if [ \"$a\" = \"--precompile\" ]; then precompile=1; fi\n\
+           if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n\
+           prev=\"$a\"\n\
+         done\n\
+         if [ \"$precompile\" = 1 ]; then\n\
+           printf '%s\\n' \"$*\" >> '{}'\n\
+           mkdir -p \"$(dirname \"$out\")\"\n\
+           printf 'FAKEPCM' > \"$out\"\n\
+           exit 0\n\
+         fi\n\
+         printf '%s\\n' \"$*\" >> '{}'\n",
+        manifest.display(),
+        precompile_log.display(),
+        compile_log.display(),
+    );
+    std::fs::write(&fake_kiln, script).unwrap();
+    std::fs::set_permissions(&fake_kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_kiln
+}
+
+/// End-to-end verification of the per-run shared `std` module BMI cache and
+/// the `//@ no-module-cache` source-compile opt-out using a fake kiln driver.
+#[cfg(unix)]
+#[test]
+fn shared_std_module_cache_and_opt_out() {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir =
+        std::env::temp_dir().join(format!("kiln-std-cache-e2e-{}-{nanos}", std::process::id()));
+    let libcxx_dir = dir.join("libcxx");
+    let cases_dir = dir.join("cases");
+    std::fs::create_dir_all(&libcxx_dir).unwrap();
+    std::fs::create_dir_all(&cases_dir).unwrap();
+
+    std::fs::write(libcxx_dir.join("std.cppm"), "export module std;\n").unwrap();
+    let manifest = libcxx_dir.join("libc++.modules.json");
+    std::fs::write(
+        &manifest,
+        r#"{"version":1,"revision":1,"modules":[{"logical-name":"std","source-path":"std.cppm"}]}"#,
+    )
+    .unwrap();
+
+    let precompile_log = dir.join("precompile.log");
+    let compile_log = dir.join("compile.log");
+    let fake_kiln = write_fake_std_module_kiln(&dir, &manifest, &precompile_log, &compile_log);
+
+    for (name, body) in [
+        (
+            "a-c20.cpp",
+            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n",
+        ),
+        (
+            "b-c20.cpp",
+            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n",
+        ),
+        (
+            "c-c23.cpp",
+            "//@ expect: compile-ok\n//@ std: c++23\n//@ module: std=%{libcxx_modules}/std.cppm\n",
+        ),
+        (
+            "d-optout.cpp",
+            "//@ expect: compile-ok\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\n//@ no-module-cache\n",
+        ),
+    ] {
+        std::fs::write(cases_dir.join(name), body).unwrap();
+    }
+
+    let opts = Options {
+        compiler: Some(fake_kiln),
+        no_oracle: true,
+        toolchain: Some(crate::oracle::Oracle { version: 19 }),
+        jobs: Some(4),
+        paths: vec![cases_dir],
+        ..Options::default()
+    };
+    let results = execute(&opts).expect("fake kiln run succeeds");
+    let all = report(&results);
+    assert_eq!(results.len(), 4, "{all}");
+    assert!(results.iter().all(|r| r.status == Status::Pass), "{all}");
+
+    let pre_lines: Vec<String> =
+        std::fs::read_to_string(&precompile_log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(pre_lines.len(), 2, "expected 2 precompiles, got: {pre_lines:#?}");
+    assert!(pre_lines.iter().any(|l| l.contains("-std=c++20")));
+    assert!(pre_lines.iter().any(|l| l.contains("-std=c++23")));
+
+    let comp_lines: Vec<String> =
+        std::fs::read_to_string(&compile_log).unwrap().lines().map(str::to_owned).collect();
+    let module_arg_for = |case: &str| -> String {
+        let line = comp_lines.iter().find(|l| l.contains(case)).expect(case);
+        line.split_whitespace()
+            .find(|tok| tok.starts_with("-fmodule-file=std="))
+            .expect("module flag")
+            .to_owned()
+    };
+    let (a_mod, b_mod, c_mod, d_mod) = (
+        module_arg_for("a-c20.cpp"),
+        module_arg_for("b-c20.cpp"),
+        module_arg_for("c-c23.cpp"),
+        module_arg_for("d-optout.cpp"),
+    );
+    assert_eq!(a_mod, b_mod, "matching c++20 tests must share the exact same prebuilt BMI");
+    assert!(a_mod.ends_with("/std.pcm"), "cached test must receive prebuilt .pcm: {a_mod}");
+    assert!(c_mod.ends_with("/std.pcm"), "c++23 test must receive prebuilt .pcm: {c_mod}");
+    assert_ne!(a_mod, c_mod, "c++20 and c++23 must not collide in the shared BMI cache");
+    assert!(
+        d_mod.ends_with("/std.cppm"),
+        "`no-module-cache` test must receive source .cppm: {d_mod}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

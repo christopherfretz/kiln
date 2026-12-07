@@ -1,5 +1,6 @@
 //! Executing one test (`spec/harness.md` "Test kinds").
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,9 @@ mod oracle_retry;
 #[path = "pch_diff.rs"]
 mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
+#[path = "std_modules.rs"]
+mod std_modules;
+pub use std_modules::StdModuleCache;
 
 /// Everything a worker needs; shared read-only between threads.
 #[derive(Debug)]
@@ -108,6 +112,9 @@ pub struct Config {
     /// Under `--pch-diff snapshot`, the shapes the run's producers took
     /// (WP-1404, [`crate::util::pch_diff::producer_shape`]).
     pub pch_producers: ProducerShapes,
+    /// Per-run shared prebuilt BMI cache for libc++'s `std` and `std.compat`
+    /// modules (`spec/harness.md` "Shared standard module cache").
+    pub std_modules: StdModuleCache,
 }
 
 /// The debug-info sweep's configuration.
@@ -225,6 +232,7 @@ pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {
         pch_src: None,
         pch_path: None,
         pch_consumer: PchConsumer::default(),
+        resolved_bmis: HashMap::new(),
     };
     let (status, reason, details) = t.evaluate();
     if t.dir.exists() {
@@ -272,6 +280,9 @@ struct Test<'a> {
     pch_path: Option<String>,
     /// How the PCH differential's copy is compiled while `pch_src` is set.
     pch_consumer: PchConsumer,
+    /// Resolved BMI paths of `module:` units built or reused from
+    /// [`Config::std_modules`] for this test, keyed by `(is_oracle, name)`.
+    resolved_bmis: HashMap<(bool, String), PathBuf>,
 }
 
 /// How the PCH differential's copy of the test file is compiled.
@@ -289,6 +300,37 @@ impl Default for PchConsumer {
     fn default() -> Self {
         Self { snapshot_timing: false, iquote: true }
     }
+}
+
+/// Inputs for resolving or building one shared standard module unit.
+struct SharedStdRequest<'a> {
+    index: usize,
+    name: &'a str,
+    src: &'a Path,
+    canon_src: PathBuf,
+    objects: bool,
+}
+
+/// Output target for compiling one `module:` unit.
+struct ModuleBuildTarget<'a> {
+    index: usize,
+    name: &'a str,
+    src: &'a Path,
+    bmi: &'a Path,
+    obj: Option<&'a Path>,
+}
+
+/// Canonicalizes `program`'s parent directory while keeping its basename
+/// unchanged, so symlinked driver names (such as `kiln++` -> `kiln` or
+/// `clang++-19` -> `clang-19`) remain distinct in cache keys.
+fn canonical_program_path(program: &Path) -> PathBuf {
+    let Some(name) = program.file_name() else {
+        return program.to_path_buf();
+    };
+    let Some(parent) = program.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return program.to_path_buf();
+    };
+    fs::canonicalize(parent).map_or_else(|_| program.to_path_buf(), |d| d.join(name))
 }
 
 impl Test<'_> {
@@ -855,7 +897,10 @@ impl Test<'_> {
         });
         let mut flags: Vec<std::ffi::OsString> = hu
             .chain(spec.modules[..n].iter().map(|(name, path)| {
-                let file = if source { self.module_source(path) } else { self.bmi(name, oracle) };
+                let file =
+                    self.resolved_bmis.get(&(oracle, name.clone())).cloned().unwrap_or_else(|| {
+                        if source { self.module_source(path) } else { self.bmi(name, oracle) }
+                    });
                 let mut f = std::ffi::OsString::from(format!("-fmodule-file={name}="));
                 f.push(file);
                 f
@@ -953,12 +998,164 @@ impl Test<'_> {
         self.dir.join(if oracle { format!("oracle-{stem}.o") } else { format!("{stem}.o") })
     }
 
+    /// Compiles one `module:` unit at index `i` into `bmi` (and `obj` when
+    /// `Some`).
+    fn compile_one_module(
+        &mut self,
+        program: &Path,
+        spec: &TestSpec,
+        target: &ModuleBuildTarget<'_>,
+    ) -> Result<(), Problem> {
+        let oracle = program != self.cfg.compiler;
+        let who = if oracle { "the oracle" } else { "the compiler" };
+        let kiln = self.is_kiln(program);
+        let base = |c: &mut Command| {
+            c.current_dir(&self.cfg.root);
+            if kiln {
+                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.verify_written_refs(c, spec);
+            }
+            c.arg(format!("-std={}", spec.std));
+            c.args(self.no_crash_reports(program));
+            if let Some(n) = self.clang_compat(program, spec) {
+                c.arg(format!("-fclang-compat={n}"));
+            }
+            c.args(self.args_for(program, spec));
+            c.args(self.module_flags(program, spec, target.index));
+            if let (true, Some(k)) = (kiln, self.cfg.bmi_kind) {
+                c.arg(format!("-fkiln-bmi-kind={k}"));
+            }
+        };
+        let mut steps = Vec::new();
+        let mut c = Command::new(program);
+        crate::util::isolate_caches(&mut c);
+        base(&mut c);
+        if let (true, Some(obj)) = (kiln, target.obj) {
+            let mut f = std::ffi::OsString::from("-fmodule-output=");
+            f.push(target.bmi);
+            c.arg(f).args(["-c", "-x", "c++-module"]).arg(target.src).arg("-o").arg(obj);
+            steps.push(c);
+        } else {
+            c.args(["--precompile", "-x", "c++-module"]).arg(target.src).arg("-o").arg(target.bmi);
+            steps.push(c);
+            if let Some(obj) = target.obj {
+                let mut c = Command::new(program);
+                crate::util::isolate_caches(&mut c);
+                base(&mut c);
+                c.arg("-c").arg(target.bmi).arg("-o").arg(obj);
+                steps.push(c);
+            }
+        }
+        for c in &steps {
+            let o = self.exec(who, c, self.cfg.compile_timeout)?;
+            let crashed = o.stderr_str().contains("panicked at");
+            if !o.success() || crashed {
+                let msg = format!(
+                    "{who} could not build module `{}` ({})\n{}",
+                    target.name,
+                    o.describe_end(),
+                    indent(&o.stderr_str())
+                );
+                return Err(if oracle { Problem::Broken(msg) } else { Problem::Fail(msg) });
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves or builds one shared libc++ `std` / `std.compat` unit via
+    /// [`Config::std_modules`], recording its BMI in [`Self::resolved_bmis`].
+    fn build_shared_std_module(
+        &mut self,
+        program: &Path,
+        spec: &TestSpec,
+        req: SharedStdRequest<'_>,
+    ) -> Result<Option<PathBuf>, Problem> {
+        let kiln = self.is_kiln(program);
+        let single_step_kiln = kiln && !self.two_step(spec);
+        let oracle = program != self.cfg.compiler;
+        let compiler_kind = if oracle { self.cfg.oracle_kind } else { self.cfg.compiler_kind };
+        let deps: Vec<(String, PathBuf)> = spec.modules[..req.index]
+            .iter()
+            .map(|(dep_name, _)| {
+                let dep_bmi = self
+                    .resolved_bmis
+                    .get(&(oracle, dep_name.clone()))
+                    .cloned()
+                    .unwrap_or_else(|| self.bmi(dep_name, oracle));
+                (dep_name.clone(), dep_bmi)
+            })
+            .collect();
+        let key = std_modules::StdModuleKey {
+            program: canonical_program_path(program),
+            compiler_kind,
+            llvm_dir: kiln.then(|| {
+                fs::canonicalize(&self.cfg.llvm_dir).unwrap_or_else(|_| self.cfg.llvm_dir.clone())
+            }),
+            module_name: req.name.to_owned(),
+            source_path: req.canon_src,
+            std: spec.std.clone(),
+            clang_compat: self.clang_compat(program, spec),
+            args: self.args_for(program, spec),
+            deps,
+            bmi_kind: kiln.then_some(self.cfg.bmi_kind).flatten(),
+            bmi_image: kiln && !oracle && !single_step_kiln && self.cfg.bmi_image,
+            verify_written_refs: kiln && spec.written_refs.is_some() && self.cfg.pch_diff.is_none(),
+            need_object: req.objects,
+        };
+        let (res, built_here) = self.cfg.std_modules.get_or_build(key, |slot_id| {
+            let dir = self.cfg.scratch.join("std-modules").join(format!("m{slot_id}"));
+            fs::create_dir_all(&dir).map_err(|e| {
+                std_modules::CachedBuildError::Broken(format!(
+                    "cannot create {}: {e}",
+                    dir.display()
+                ))
+            })?;
+            let stem = req.name.replace(':', "-");
+            let bmi = dir.join(format!("{stem}.pcm"));
+            let obj_path = dir.join(format!("{stem}.o"));
+            let target = ModuleBuildTarget {
+                index: req.index,
+                name: req.name,
+                src: req.src,
+                bmi: &bmi,
+                obj: req.objects.then_some(obj_path.as_path()),
+            };
+            self.compile_one_module(program, spec, &target)
+                .map_err(std_modules::CachedBuildError::from_problem)?;
+            Ok(std_modules::CachedStdModule { bmi, obj: req.objects.then_some(obj_path) })
+        });
+        let cached = res.map_err(std_modules::CachedBuildError::into_problem)?;
+        if !built_here {
+            if let Some(obj) = &cached.obj {
+                self.log.push(format!(
+                    "# reused shared module `{}`: {}, {}",
+                    req.name,
+                    cached.bmi.display(),
+                    obj.display()
+                ));
+            } else {
+                self.log.push(format!(
+                    "# reused shared module `{}`: {}",
+                    req.name,
+                    cached.bmi.display()
+                ));
+            }
+        }
+        self.resolved_bmis.insert((oracle, req.name.to_owned()), cached.bmi);
+        Ok(cached.obj)
+    }
+
     /// Compiles each `module:` unit in order, with the test's `-std` and
     /// `args:` and the earlier units' module files, into the scratch
     /// directory: a module file (`--precompile -x c++-module`), and with
     /// `objects` also its object (kiln: `-c -fmodule-output=`; clang: `-c`
-    /// of the module file, its two-phase build). Kiln builds nothing
-    /// unless the test is [two-step](Self::two_step). Returns the objects.
+    /// of the module file, its two-phase build).
+    ///
+    /// A leading prefix of libc++ `std` / `std.compat` units is built once
+    /// per distinct configuration into [`Config::std_modules`] and shared
+    /// across tests in the run (including kiln single-step tests, unless
+    /// `//@ no-module-cache` opts out). Other units are built by kiln only
+    /// when the test is [two-step](Self::two_step). Returns the objects.
     /// A unit the compiler under test rejects fails the test; one the
     /// oracle rejects makes it broken.
     fn build_modules(
@@ -968,16 +1165,36 @@ impl Test<'_> {
         objects: bool,
     ) -> Result<Vec<PathBuf>, Problem> {
         self.build_header_units(program, spec)?;
-        if spec.modules.is_empty() || (self.is_kiln(program) && !self.two_step(spec)) {
+        if spec.modules.is_empty() {
             return Ok(Vec::new());
         }
-        self.scratch()?;
+        let single_step_kiln = self.is_kiln(program) && !self.two_step(spec);
         let oracle = program != self.cfg.compiler;
-        let who = if oracle { "the oracle" } else { "the compiler" };
-        let kiln = self.is_kiln(program);
         let mut out = Vec::new();
+        let mut shared_prefix = true;
         for (i, (name, path)) in spec.modules.iter().enumerate() {
             let src = self.module_source(path);
+            let shared_src = if shared_prefix {
+                std_modules::shared_std_module_source(
+                    spec,
+                    name,
+                    &src,
+                    self.cfg.libcxx_modules.as_deref(),
+                )
+            } else {
+                None
+            };
+            if let Some(canon_src) = shared_src {
+                let req = SharedStdRequest { index: i, name, src: &src, canon_src, objects };
+                if let Some(obj) = self.build_shared_std_module(program, spec, req)? {
+                    out.push(obj);
+                }
+                continue;
+            }
+            shared_prefix = false;
+            if single_step_kiln {
+                continue;
+            }
             if !src.is_file() {
                 return Err(Problem::Broken(format!(
                     "`module: {name}={}`: no such file {}",
@@ -985,59 +1202,20 @@ impl Test<'_> {
                     src.display()
                 )));
             }
+            self.scratch()?;
             let bmi = self.bmi(name, oracle);
-            let obj = self.unit_object(&name.replace(':', "-"), oracle);
-            let base = |c: &mut Command| {
-                c.current_dir(&self.cfg.root);
-                if kiln {
-                    c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
-                    self.verify_written_refs(c, spec);
-                }
-                c.arg(format!("-std={}", spec.std));
-                c.args(self.no_crash_reports(program));
-                if let Some(n) = self.clang_compat(program, spec) {
-                    c.arg(format!("-fclang-compat={n}"));
-                }
-                c.args(self.args_for(program, spec));
-                c.args(self.module_flags(program, spec, i));
-                if let (true, Some(k)) = (kiln, self.cfg.bmi_kind) {
-                    c.arg(format!("-fkiln-bmi-kind={k}"));
-                }
+            let obj_path = self.unit_object(&name.replace(':', "-"), oracle);
+            let target = ModuleBuildTarget {
+                index: i,
+                name,
+                src: &src,
+                bmi: &bmi,
+                obj: objects.then_some(obj_path.as_path()),
             };
-            let mut steps = Vec::new();
-            let mut c = Command::new(program);
-            crate::util::isolate_caches(&mut c);
-            base(&mut c);
-            if kiln && objects {
-                let mut f = std::ffi::OsString::from("-fmodule-output=");
-                f.push(&bmi);
-                c.arg(f).args(["-c", "-x", "c++-module"]).arg(&src).arg("-o").arg(&obj);
-                steps.push(c);
-            } else {
-                c.args(["--precompile", "-x", "c++-module"]).arg(&src).arg("-o").arg(&bmi);
-                steps.push(c);
-                if objects {
-                    let mut c = Command::new(program);
-                    crate::util::isolate_caches(&mut c);
-                    base(&mut c);
-                    c.arg("-c").arg(&bmi).arg("-o").arg(&obj);
-                    steps.push(c);
-                }
-            }
-            for c in &steps {
-                let o = self.exec(who, c, self.cfg.compile_timeout)?;
-                let crashed = o.stderr_str().contains("panicked at");
-                if !o.success() || crashed {
-                    let msg = format!(
-                        "{who} could not build module `{name}` ({})\n{}",
-                        o.describe_end(),
-                        indent(&o.stderr_str())
-                    );
-                    return Err(if oracle { Problem::Broken(msg) } else { Problem::Fail(msg) });
-                }
-            }
+            self.compile_one_module(program, spec, &target)?;
+            self.resolved_bmis.insert((oracle, name.clone()), bmi);
             if objects {
-                out.push(obj);
+                out.push(obj_path);
             }
         }
         Ok(out)
