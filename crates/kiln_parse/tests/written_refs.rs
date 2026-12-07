@@ -1924,6 +1924,126 @@ fn a_default_omits_edges_for_accounted_dependent_children() {
     }
 }
 
+/// WP-4672: a parked overload-set call that stays dependent inside a dependent
+/// alias records `SUBST_DEPENDENT` and registers its rebuilt node, so withheld
+/// alias children omit spurious `DefaultArg -> Alias` edges while concrete
+/// bindings and later instantiations still detect rebinding across worlds.
+#[test]
+fn withheld_dependent_alias_with_parked_call_omits_spurious_default_edge() {
+    use kiln_ast::written_refs::{RefLookup, SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-parked-call.cpp");
+    let rebound = format!("#define REBIND 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, rebind) in [(SOURCE, false), (&rebound, true)] {
+            with_ast_options(source, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+
+                assert!(refs.spec_misses().is_empty(), "unexpected spec misses:\n{dump}");
+
+                let mut defaults = Vec::new();
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg)
+                {
+                    assert_eq!(
+                        key.unaccounted(),
+                        Some(0),
+                        "default key should be accounted:\n{dump}"
+                    );
+                    let tmpl = name(key.template);
+                    let edges = refs.subst_delegations(id);
+                    defaults.push((tmpl, edges.len()));
+                    if edges.is_empty() {
+                        assert!(
+                            matches!(tmpl, "IfSeedSeq" | "IfMixed" | "Wrapper" | "Holder"),
+                            "unexpected default key {tmpl} with no edges:\n{dump}"
+                        );
+                    } else {
+                        assert_eq!(tmpl, "IfSeedSeq", "only concrete IfSeedSeq delegates:\n{dump}");
+                        let [edge] = edges else { panic!("one edge expected: {edges:?}\n{dump}") };
+                        assert_eq!(edge.kind, SubstKind::Alias);
+                        assert_eq!(name(edge.template), "GenerateCheck");
+                        assert!(refs.subst_delegation_key(*edge).is_some(), "{dump}");
+                    }
+                }
+                defaults.sort_unstable();
+                assert_eq!(
+                    defaults,
+                    [
+                        ("Holder", 0),
+                        ("IfMixed", 0),
+                        ("IfSeedSeq", 0),
+                        ("IfSeedSeq", 1),
+                        ("Wrapper", 0),
+                    ],
+                    "{dump}"
+                );
+
+                // Only concrete alias runs commit; withheld dependent aliases stay unkeyed.
+                let mut aliases: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|(_, k)| k.kind == SubstKind::Alias)
+                    .map(|(id, k)| {
+                        assert_eq!(k.unaccounted(), Some(0), "{dump}");
+                        (name(k.template), id)
+                    })
+                    .collect();
+                aliases.sort_unstable_by_key(|&(n, _)| n);
+                assert_eq!(
+                    aliases.iter().map(|&(n, _)| n).collect::<Vec<_>>(),
+                    ["AdlCheck", "GenerateCheck"],
+                    "{dump}"
+                );
+
+                // Concrete lookups inside withheld `MixedCheck` stay marked unkeyed=Alias
+                // and reflect the rebind between worlds.
+                let mut mixed_marked: Vec<_> = refs
+                    .specs()
+                    .filter(|(_, r)| {
+                        r.was_unkeyed(SpecUnkeyedKind::Alias) && name(r.spec) == "MixedCheck"
+                    })
+                    .map(|(_, r)| (sm.span_text(refs.get(r.entry).range), r.entity, r.found))
+                    .collect();
+                mixed_marked.sort_unstable_by_key(|&(tok, _, _)| tok);
+                assert_eq!(
+                    mixed_marked.iter().map(|&(tok, _, _)| tok).collect::<Vec<_>>(),
+                    [Some("declval"), Some("tag_of"), Some("type")],
+                    "{dump}"
+                );
+                let tag_row = mixed_marked
+                    .iter()
+                    .find(|&&(tok, _, _)| tok == Some("tag_of"))
+                    .expect("tag_of row");
+                assert!(tag_row.1.is_some(), "{dump}");
+                // World 0 resolves `tag_of` to the function template (`found` = template);
+                // World 1 rebinds to the non-template `long tag_of(long*)` (`found` = None).
+                assert_eq!(tag_row.2.is_some(), !rebind, "{dump}");
+
+                // Dependent parked call `probe(declval<S&>())` instantiated via
+                // `UseAdl<ns::Item>::R` tracks rebinding from ordinary to ADL.
+                let adl_id = aliases.iter().find(|&&(n, _)| n == "AdlCheck").unwrap().1;
+                let probe_row = refs
+                    .subst_rows(adl_id)
+                    .iter()
+                    .find(|r| sm.span_text(refs.get(r.entry).range) == Some("probe"))
+                    .expect("probe row in AdlCheck<ns::Item>");
+                let expected_how = if rebind { RefLookup::Adl } else { RefLookup::Unqualified };
+                assert_eq!(probe_row.how, expected_how, "{dump}");
+                assert_eq!(probe_row.found.is_some(), !rebind, "{dump}");
+            });
+        }
+    }
+}
+
 /// §18.14.3: repeated dependent defaults can bind different ADL candidates
 /// with the same key identity.
 #[test]
@@ -16119,5 +16239,449 @@ DefConvNttp<n1::A> dc;
             }
             assert!(saw_arr && saw_check && saw_def, "compat {compat}");
         });
+    }
+}
+
+#[test]
+fn wp4698_concrete_alias_root_replay_preserves_keys_and_failed_specs() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+struct true_type { static constexpr bool value = true; };
+struct false_type { static constexpr bool value = false; };
+template<class...> using expand_to_true = true_type;
+template<class... P> expand_to_true<enable_if_t<P::value>...> and_helper(int);
+template<class...> false_type and_helper(...);
+template<class... P> using And = decltype(and_helper<P...>(0));
+template<class T> struct is_class : false_type {};
+template<class T> struct Fancy { static constexpr bool value = T::nope; };
+template<class P, enable_if_t<And<is_class<P>, Fancy<P>>::value, int> = 0>
+void to_address(const P&);
+template<class P> void to_address(P*);
+typedef char *CharPtr;
+void use(char *p, const char *q, CharPtr r) {
+    to_address(p);
+    to_address(p);
+    to_address(q);
+    to_address(r);
+}
+";
+    let count_and_helper_specs = |ast: &kiln_ast::Ast| {
+        ast.decls
+            .ids()
+            .filter(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Function
+                    && ast.spec_info(d).is_some()
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|n| ast.symbols().as_str(n) == "and_helper")
+            })
+            .count()
+    };
+    for compat in [19, 22] {
+        let mut baseline_specs = 0usize;
+        let base_opts = ParseOptions { clang_compat: compat, ..ParseOptions::default() };
+        with_ast_options(src, &base_opts, 0, |ast, _sm| {
+            baseline_specs = count_and_helper_specs(ast);
+        });
+        let key_opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &key_opts, 0, |ast, _sm| {
+            assert_eq!(
+                count_and_helper_specs(ast),
+                baseline_specs,
+                "compat {compat}: extra and_helper specializations with keys on"
+            );
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat {compat}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut saw_and = 0usize;
+            let mut saw_to_address = 0usize;
+            for (id, key) in refs.subst_keys() {
+                let name =
+                    ast.decls.get(key.template).name().as_ident().map(|n| ast.symbols().as_str(n));
+                match (key.kind, name) {
+                    (SubstKind::Alias, Some("And")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "And compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "And compat {compat}");
+                        saw_and += 1;
+                    }
+                    (SubstKind::Deduction, Some("to_address")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "to_address compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "to_address compat {compat}");
+                        saw_to_address += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(saw_and, 2, "compat {compat}");
+            assert_eq!(saw_to_address, 2, "compat {compat}");
+        });
+    }
+}
+
+#[test]
+fn wp4687_member_using_nns_written_spec_rows() {
+    // 1. Inheriting constructor (with injected-class-name `S` and `S<T>`) and
+    //    member using-declarations sharing the same dependent type with
+    //    base-specifiers and across consecutive using-declarations (including
+    //    a long member name closer to the next qualifier than to its own).
+    let src = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class A, class B> struct Common {
+    Common() = default;
+    Common(int) {}
+};
+template <class B> struct Base {
+    using inner_type = B;
+    int a_very_long_inherited_member_name() { return 1; }
+    int g() { return 2; }
+};
+template <class T>
+struct S : Common<S, typename TupleOf<T>::type>, Base<typename TupleOf<T>::type> {
+    using Common<S, typename TupleOf<T>::type>::Common;
+    using Base<typename TupleOf<T>::type>::a_very_long_inherited_member_name;
+    using Base<typename TupleOf<T>::type>::g;
+    using typename Base<typename TupleOf<T>::type>::inner_type;
+};
+S<int> s(1);
+int r = s.a_very_long_inherited_member_name() + s.g();
+S<int>::inner_type p = nullptr;
+";
+    let (_, dump, _) = run_src(src, true, |_| {});
+    assert!(!dump.contains("spec-miss"), "unexpected spec-miss:\n{dump}");
+    let type_spec_rows = dump
+        .lines()
+        .filter(|l| l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>"))
+        .count();
+    // 2 in base-specifiers + 4 in member using-declarations.
+    assert_eq!(type_spec_rows, 6, "expected 6 spec rows for `type`:\n{dump}");
+}
+
+#[test]
+fn wp4687_member_using_nns_nested_pack_and_alias_qualifiers() {
+    // Multi-component qualifiers, repeated dependent types inside one
+    // qualifier, conversion/operator using-declarations, alias-template
+    // qualifiers with concrete underlying class, and pack expansions (both
+    // non-empty and empty).
+    let rich = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class A, class B> struct PairBase {
+    int h() { return 1; }
+};
+template <class A> struct Outer {
+    template <class B> struct Inner {
+        int f() { return 2; }
+    };
+};
+template <class B> struct ConvBase {
+    operator B() const { return nullptr; }
+    ConvBase& operator=(int) { return *this; }
+};
+struct ConcreteBase {
+    int k() { return 3; }
+};
+template <class> using AlwaysBase = ConcreteBase;
+template <class X, class B> struct PackBase {
+    int p(X) { return 4; }
+};
+
+template <class T>
+struct Rich
+    : PairBase<typename TupleOf<T>::type, typename TupleOf<T>::type>,
+      Outer<typename TupleOf<T>::type>::template Inner<typename TupleOf<T>::type>,
+      ConvBase<typename TupleOf<T>::type>,
+      AlwaysBase<typename TupleOf<T>::type> {
+    using PairBase<typename TupleOf<T>::type, typename TupleOf<T>::type>::h;
+    using Outer<typename TupleOf<T>::type>::template Inner<typename TupleOf<T>::type>::f;
+    using ConvBase<typename TupleOf<T>::type>::operator T*;
+    using ConvBase<typename TupleOf<T>::type>::operator=;
+    using AlwaysBase<typename TupleOf<T>::type>::k;
+};
+
+template <class T, class... Ts>
+struct Variadic : PackBase<Ts, typename TupleOf<T>::type>... {
+    using PackBase<Ts, typename TupleOf<T>::type>::p...;
+};
+
+Rich<int> r1;
+int v1 = r1.h() + r1.f() + r1.k();
+int* cv = r1;
+Variadic<char, int, long> v2;
+int v3 = v2.p(1) + v2.p(2L);
+Variadic<double> v_empty;
+";
+    let (_, dump_rich, _) = run_src(rich, true, |_| {});
+    assert!(!dump_rich.contains("spec-miss"), "unexpected spec-miss in rich:\n{dump_rich}");
+    let rich_rows = dump_rich
+        .lines()
+        .filter(|l| {
+            l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=Rich<int>")
+        })
+        .count();
+    // Base-specifiers: 2 + 2 + 1 + 1 = 6
+    // Using-declarations: 2 + 2 + 1 (operator T*) + 1 (operator=) + 1 (AlwaysBase) = 7
+    assert_eq!(rich_rows, 13, "expected 13 spec rows for `Rich<int>`:\n{dump_rich}");
+    let variadic_rows = dump_rich
+        .lines()
+        .filter(|l| {
+            l.contains("type  'type' -> TupleOf<char>::type")
+                && l.contains("spec=Variadic<char, int, long>")
+        })
+        .count();
+    // 1 in base pack expansion + 1 in using pack expansion.
+    assert_eq!(variadic_rows, 2, "expected 2 spec rows for `Variadic`:\n{dump_rich}");
+}
+
+#[test]
+fn wp4687_member_using_nns_macros_decltype_local_and_lambda() {
+    // Macro-expanded qualifiers/declarators, decltype(...) qualifiers,
+    // block-scope using-declarations, and still-dependent qualifiers rebuilt
+    // in a generic lambda local class.
+    let macros_and_local = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    int g() { return 1; }
+    enum E { Val = 7 };
+};
+#define BASE_QUAL Base<typename TupleOf<T>::type>
+#define USE_G(B) using B::g;
+template <class T>
+struct MacroS : Base<typename TupleOf<T>::type> {
+    using BASE_QUAL::g;
+};
+template <class T>
+struct MacroArgS : Base<typename TupleOf<T>::type> {
+    USE_G(Base<typename TupleOf<T>::type>)
+};
+template <class B> Base<B> make_base();
+template <class T>
+struct DecltypeS : Base<typename TupleOf<T>::type> {
+    using decltype(make_base<typename TupleOf<T>::type>())::g;
+};
+template <class T> int local_fn() {
+    using E1 = typename Base<typename TupleOf<T>::type>::E;
+    using Base<typename TupleOf<T>::type>::E::Val;
+    return static_cast<int>(E1::Val) + Val;
+}
+template <class A, class B> struct TwoBase {
+    int m() { return 5; }
+};
+template <class T> int nested_lambda() {
+    auto lam = [](auto x) {
+        struct Local
+            : TwoBase<typename TupleOf<T>::type, typename TupleOf<decltype(x)>::type> {
+            using TwoBase<typename TupleOf<T>::type, typename TupleOf<decltype(x)>::type>::m;
+        };
+        Local l;
+        return l.m();
+    };
+    return lam(1L);
+}
+MacroS<int> ms;
+MacroArgS<int> mas;
+DecltypeS<int> ds;
+int ml = ms.g() + mas.g() + ds.g() + local_fn<int>() + nested_lambda<int>();
+";
+    let (_, dump_ml, _) = run_src(macros_and_local, true, |_| {});
+    assert!(!dump_ml.contains("spec-miss"), "unexpected spec-miss in macros_and_local:\n{dump_ml}");
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=MacroS<int>")
+            })
+            .count(),
+        2,
+        "MacroS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type")
+                    && l.contains("spec=MacroArgS<int>")
+            })
+            .count(),
+        2,
+        "MacroArgS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type")
+                    && l.contains("spec=DecltypeS<int>")
+            })
+            .count(),
+        2,
+        "DecltypeS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=local_fn<int>")
+            })
+            .count(),
+        2,
+        "local_fn<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml.lines().filter(|l| l.contains("type  'type' -> TupleOf<long>::type")).count(),
+        2,
+        "generic lambda local class TupleOf<long>::type:\n{dump_ml}"
+    );
+}
+
+#[test]
+fn wp4687_reappearing_leading_qualifier_per_occurrence_rows() {
+    // p15: leading `Base<typename TupleOf<T>::type>` reappears inside `X<...>`,
+    // plus multi-declarator `using` and `using typename` in the same shape.
+    let p15 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    using inner = B;
+    template <class U> struct X {
+        using t = U;
+        int f() { return 1; }
+        int g() { return 2; }
+    };
+};
+template <class T>
+struct S : Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner> {
+    using Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::f,
+          Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::g;
+    using typename Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::t;
+};
+S<int> s;
+int r = s.f() + s.g();
+S<int>::t v = nullptr;
+";
+    let (_, dump_p15, _) = run_src(p15, true, |_| {});
+    assert!(!dump_p15.contains("spec-miss"), "unexpected spec-miss in p15:\n{dump_p15}");
+    for expected in [
+        "11:38-11:42  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "11:91-11:95  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "11:98-11:103  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "11:54-11:55  base  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "12:37-12:41  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "12:90-12:94  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "12:97-12:102  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "12:53-12:54  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "12:105-12:106  using-decl  'f' -> Base<int *>::X<int *>::f@6:13 spec=S<int>@11:8",
+        "13:37-13:41  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "13:90-13:94  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "13:97-13:102  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "13:53-13:54  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "13:105-13:106  using-decl  'g' -> Base<int *>::X<int *>::g@7:13 spec=S<int>@11:8",
+        "14:46-14:50  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "14:99-14:103  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@11:8",
+        "14:106-14:111  type  'inner' -> Base<int *>::inner@3:11 spec=S<int>@11:8",
+        "14:62-14:63  nns  'X' -> Base<int *>::X@4:31 spec=S<int>@11:8",
+        "14:114-14:115  using-decl  't' -> Base<int *>::X<int *>::t@5:15 spec=S<int>@11:8",
+    ] {
+        assert!(
+            dump_p15.lines().any(|l| l == expected),
+            "missing exact row `{expected}` in p15:\n{dump_p15}"
+        );
+    }
+
+    // p17: leading `A<T>` reappears inside `X<typename TupleOf<T>::type, typename A<T>::inner>`.
+    let p17 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class T> struct A {
+    using inner = T;
+    template <class U, class V> struct X { int g() { return 1; } };
+};
+template <class T>
+struct S : A<T>::template X<typename TupleOf<T>::type, typename A<T>::inner> {
+    using A<T>::template X<typename TupleOf<T>::type, typename A<T>::inner>::g;
+};
+S<int> s;
+int r = s.g();
+";
+    let (_, dump_p17, _) = run_src(p17, true, |_| {});
+    assert!(!dump_p17.contains("spec-miss"), "unexpected spec-miss in p17:\n{dump_p17}");
+    for expected in [
+        "7:50-7:54  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@7:8",
+        "7:71-7:76  type  'inner' -> A<int>::inner@3:11 spec=S<int>@7:8",
+        "7:27-7:28  base  'X' -> A<int>::X@4:40 spec=S<int>@7:8",
+        "8:49-8:53  type  'type' -> TupleOf<int>::type@1:43 spec=S<int>@7:8",
+        "8:70-8:75  type  'inner' -> A<int>::inner@3:11 spec=S<int>@7:8",
+        "8:26-8:27  nns  'X' -> A<int>::X@4:40 spec=S<int>@7:8",
+        "8:78-8:79  using-decl  'g' -> A<int>::X<int *, int>::g@4:48 spec=S<int>@7:8",
+    ] {
+        assert!(
+            dump_p17.lines().any(|l| l == expected),
+            "missing exact row `{expected}` in p17:\n{dump_p17}"
+        );
+    }
+}
+
+#[test]
+fn wp4687_reappearing_leading_qualifier_diag_loc() {
+    // p18: `Base<int*>` explicitly specialized without `X` reports the error
+    // at `X` (9:53, matching clang 19/22), not at the inner `Base` (9:64).
+    let p18 = "\
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    using inner = B;
+    template <class U> struct X { int g() { return 1; } };
+};
+template <> struct Base<int*> { using inner = int*; };
+template <class T>
+struct S {
+    using Base<typename TupleOf<T>::type>::template X<typename Base<typename TupleOf<T>::type>::inner>::g;
+};
+S<int> s;
+";
+    for compat in [19, 22] {
+        for written_refs in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("p18.cpp", p18.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(
+                &sm,
+                &DiagOptions { clang_compat: compat, ..DiagOptions::default() },
+                sink.clone(),
+            );
+            let opts =
+                ParseOptions { written_refs, clang_compat: compat, ..ParseOptions::default() };
+            let target = Target::for_arch(Arch::X86_64);
+            let _tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let rendered: Vec<String> = sink
+                .diagnostics()
+                .iter()
+                .map(|d| {
+                    let (line, col) = sm.line_col(d.span.lo).map_or((0, 0), |lc| (lc.line, lc.col));
+                    format!("{line}:{col} {:?} {}", d.level, d.message)
+                })
+                .collect();
+            assert!(
+                rendered
+                    .iter()
+                    .any(|m| m.starts_with("9:53 ") && m.contains("no member named 'X'")),
+                "compat={compat} written_refs={written_refs}: expected error at 9:53 (X), got:\n{}",
+                rendered.join("\n")
+            );
+        }
     }
 }

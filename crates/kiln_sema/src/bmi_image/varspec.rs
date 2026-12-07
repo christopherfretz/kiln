@@ -47,7 +47,7 @@ impl FnExplDecls {
         self.recs.retain(|&r| r < n);
     }
 
-    fn contains(&self, r: u32) -> bool {
+    pub(super) fn contains(&self, r: u32) -> bool {
         self.recs.binary_search(&r).is_ok()
     }
 }
@@ -113,10 +113,22 @@ impl Writer<'_, '_, '_> {
     pub(super) fn var_spec_at(&mut self, d: DeclId) -> W<bool> {
         let ast = &self.s.ast;
         let func = ast.decls.function(d).is_some();
-        if (ast.decls.var(d).is_none() && !func)
-            || ast.first(d) != d
-            || ast.decls.get(d).has(kiln_ast::decl::DeclFlags::INVALID)
-        {
+        if ast.decls.get(d).has(kiln_ast::decl::DeclFlags::INVALID) {
+            return Ok(false);
+        }
+        if func && ast.first(d) != d {
+            let first = ast.first(d);
+            if let Some((_, si)) = ast.spec_info(first)
+                && si.kind == SpecKind::ExplicitInstantiationDeclaration
+                && self.recs.contains_key(&first)
+                && ast.decls.lexical_ctx(d) == ast.decls.lexical_ctx(first)
+                && ast.decls.written_ns(d) == ast.decls.written_ns(first)
+            {
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if (ast.decls.var(d).is_none() && !func) || ast.first(d) != d {
             return Ok(false);
         }
         let Some((_, si)) = ast.spec_info(d) else { return Ok(false) };
@@ -231,14 +243,24 @@ impl Writer<'_, '_, '_> {
     }
 
     /// Whether function template specialization `d` (`si`), an explicit
-    /// instantiation, is carried: a declaration is; a definition is
-    /// refused.
+    /// instantiation, is carried: a declaration (including repeated ones in
+    /// the same lexical/written opening) is; a definition or a redeclaration
+    /// in a different namespace opening is refused.
     pub(super) fn fn_explicit_inst(&self, d: DeclId, si: &SpecInfo) -> W<bool> {
-        if self.s.ast.decls.function(d).is_none() {
+        let ast = &self.s.ast;
+        if ast.decls.function(d).is_none() {
             return Ok(false);
         }
         if si.kind == SpecKind::ExplicitInstantiationDefinition {
             return Err(FN_EXPL_DEF);
+        }
+        let lex = ast.decls.lexical_ctx(d);
+        let wns = ast.decls.written_ns(d);
+        if ast
+            .redecls_of(d)
+            .any(|r| r != d && (ast.decls.lexical_ctx(r) != lex || ast.decls.written_ns(r) != wns))
+        {
+            return Err("a redeclared explicit instantiation declaration in a reopened namespace");
         }
         Ok(true)
     }
@@ -313,9 +335,17 @@ impl Sema<'_, '_> {
 
     /// Specialization `s` of reference record `i`: an explicit
     /// instantiation declaration when the image lists it there, its kind
-    /// and point of instantiation the directive's (`loc`), as
-    /// `act_on_explicit_function_inst` records them.
-    pub(super) fn image_fn_expl_decl(&mut self, img: &Image, i: u32, s: DeclId, loc: Loc) {
+    /// and point of instantiation the directive's (`loc`), and its lexical
+    /// and written namespace openings restored as
+    /// `act_on_explicit_function_inst` records them (WP-4738).
+    pub(super) fn image_fn_expl_decl(
+        &mut self,
+        img: &Image,
+        i: u32,
+        s: DeclId,
+        loc: Loc,
+        lexical: Option<DeclId>,
+    ) {
         if s == self.ast.tu || !img.fexpl.contains(i) {
             return;
         }
@@ -324,5 +354,24 @@ impl Sema<'_, '_> {
             x.kind = SpecKind::ExplicitInstantiationDeclaration;
             x.point_of_instantiation = loc;
         });
+        let s_ctx = self.ast.decls.get(s).ctx().unwrap_or(self.ast.tu);
+        let lex = lexical.unwrap_or(s_ctx);
+        if lex != s_ctx && !self.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::HAS_LEXICAL_CTX) {
+            let _ = self.ast.decls.set_lexical_ctx(s, lex);
+        }
+        let qualified =
+            img.explicit_inst_qualifiers.binary_search_by_key(&i, |&(r, _)| r).ok().is_some_and(
+                |idx| {
+                    img.explicit_inst_qualifiers[idx]
+                        .1
+                        .first()
+                        .is_some_and(|(_, steps)| !steps.is_empty())
+                },
+            );
+        self.note_spec_written_ns(s, qualified.then_some(s_ctx), lex);
+        let ty = self.ast.decls.get(s).ty().unwrap_or(QualType::ERROR);
+        let fspec = self.ast.decls.function(s).map(|x| x.spec).unwrap_or_default();
+        let redecl = self.builder().function_inst_redecl(s, lex, loc, ty, fspec);
+        self.note_spec_written_ns(redecl, qualified.then_some(s_ctx), lex);
     }
 }
