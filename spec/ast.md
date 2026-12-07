@@ -5329,6 +5329,21 @@ unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
 
+### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+When unqualified lookup inside a template finds an `UnresolvedUsingValue`
+member (alone, beside the class's own overloads, or beside its member
+function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
+(`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
+declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
+ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
+that name) via `Ast::note_dependent_using_owner`. At instantiation,
+substitution resolves that owner to its specialization and looks the name up
+there while keeping the result unqualified (`nns == None`), so a nested
+class template's newly-concrete dependent base cannot shadow the enclosing
+class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
+automatically; native module declaration images carry it per node via
+`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**

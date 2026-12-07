@@ -453,6 +453,14 @@ pub struct TemplateTables {
     /// using-shadow. Read with [`Ast::unresolved_shadow`] and
     /// [`Ast::unresolved_found_pairs`].
     pub unresolved_found: ColdMap<ExprId, ListId>,
+    /// The enclosing class (`CXXRecord`) whose `UnresolvedUsingValue` an
+    /// unqualified implicit `CXXDependentScopeMemberExpr` (`base == None`,
+    /// `expr_nns == None`) found at template definition time
+    /// ([temp.dep.general]/4, WP-4773): instantiation looks the name up in
+    /// that class's specialization rather than starting from the current
+    /// context, so a nested template's newly-concrete dependent base cannot
+    /// shadow the enclosing class's `using`-declaration.
+    pub dependent_using_owner: ColdMap<ExprId, DeclId>,
     /// The templated declaration (pattern) whose template-head declares
     /// a concept template parameter: its semantic parent for mangling a
     /// type-constraint that names it (clang 22's `N <owner> <name> E`,
@@ -637,6 +645,7 @@ impl Default for TemplateTables {
             pseudo_dtor_first: ColdMap::new("pseudo_dtor_first"),
             template_kw: ColdMap::new("template_kw"),
             unresolved_found: ColdMap::new("unresolved_found"),
+            dependent_using_owner: ColdMap::new("dependent_using_owner"),
             ttp_owner: ColdMap::new("ttp_owner"),
             member_like_friend: ColdMap::new("member_like_friend"),
             anon_window_tags: ColdMap::new("anon_window_tags"),
@@ -1103,6 +1112,7 @@ impl HeapSize for TemplateTables {
         r.push(self.pseudo_dtor_first.mem_row());
         r.push(self.template_kw.mem_row());
         r.push(self.unresolved_found.mem_row());
+        r.push(self.dependent_using_owner.mem_row());
         r.push(self.anon_window_tags.mem_row());
         r.push(self.expr_nns.mem_row());
         self.oper_lookups.mem_rows(&mut r);
@@ -1774,6 +1784,20 @@ impl Ast {
         }
         let l = self.lists.push(&kept);
         self.templates.unresolved_found.insert(e, l).is_ok()
+    }
+
+    /// Records the enclosing class (`CXXRecord`) whose `UnresolvedUsingValue`
+    /// an unqualified implicit `CXXDependentScopeMemberExpr` found at template
+    /// definition time ([temp.dep.general]/4, WP-4773).
+    pub fn note_dependent_using_owner(&mut self, e: ExprId, owner: DeclId) {
+        let n = self.exprs.get(e);
+        if n.kind() == ExprKind::CXXDependentScopeMemberExpr
+            && ExprId::from_raw(n.a()).is_none()
+            && !self.templates.expr_nns.contains(e)
+            && self.decls.get(owner).kind() == DeclKind::CXXRecord
+        {
+            let _ = self.templates.dependent_using_owner.insert(e, owner);
+        }
     }
 
     /// The requires-expression record of `RequiresExpr` `e`.

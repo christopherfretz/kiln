@@ -174,7 +174,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// references to non-dependent template locals instead of `ExprDeps::INSTANTIATION`.
 /// Version 178 (WP-4742) carries function template `Deduction` region spans
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 178;
+pub(crate) const IMAGE_VERSION: u32 = 179;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

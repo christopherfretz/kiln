@@ -1030,7 +1030,11 @@ impl Sema<'_, '_> {
             // (`Sema::act_on_id_expression_dn`; WP-3846).
             let n = *self.ast.exprs.get(e);
             let targs = self.ast.templates.expr_targs.get(e).copied();
-            return self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
+            let r = self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
+            if let Some(owner) = self.unresolved_using_owner(&found) {
+                self.ast.note_dependent_using_owner(r, owner);
+            }
+            return r;
         }
         let decls: Vec<DeclId> = found
             .decls
