@@ -14531,12 +14531,17 @@ is set (`aux != 0`), or an unqualified `DeclRefExpr` naming a non-member,
 non-builtin, non-block-scope function or function template (after stripping
 using-shadows); and (3) either at least one written (non-`CXXDefaultArgExpr`)
 argument is type-dependent (`ExprDeps::TYPE` — including pack expansions
-`args...`, `*this` in a class template, and braced-init-list arguments
-containing a type-dependent initializer, while excluding value-dependent-only
-arguments such as a non-type template parameter `N` of non-dependent type), or
+`args...`, `*this` in a class template, braced-init-list arguments containing
+a type-dependent initializer, and inherited members of the current
+instantiation reached through a class with a dependent base per WP-4785,
+while excluding value-dependent-only arguments such as a non-type template
+parameter `N` of non-dependent type), or
 the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
 function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
-argument, whose overload resolution and ADL run at instantiation). `DESIGNATED` marks a semantic sublist
+argument, whose overload resolution and ADL run at instantiation). Controls
+without a dependent base or naming direct members, direct non-dependent
+`using`-declarations, or non-dependent-base qualifiers (`Base::m`) stay bound
+at definition time and return `false`. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

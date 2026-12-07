@@ -3143,9 +3143,12 @@ impl Sema<'_, '_> {
             self.contract_constify(d, ty, flags == ExprFlags::REFERS_TO_ENCLOSING)
         };
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
-        if flags == ExprFlags::REFERS_TO_ENCLOSING
+        if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
-            && self.captured_by_copy_in_dependent_object_lambda(d)
+            && self.captured_by_copy_in_dependent_object_lambda(d))
+            || extra.and_then(|x| x.qualifier).is_some_and(|q| {
+                self.nns_traverses_dependent_base_inherited(q, self.ast.decls.get(d).name())
+            })
         {
             self.ast.exprs.mark_type_dependent(e);
         }
@@ -3795,7 +3798,13 @@ impl Sema<'_, '_> {
             e
         };
         let t0 = self.ety(e);
-        if self.is_dependent_overloadable(t0) {
+        let qualified_member_addr =
+            op == UnaryOp::AddrOf && self.member_refs.get(&e).is_some_and(|r| r.qualified);
+        if self.is_dependent_overloadable(t0)
+            || (!qualified_member_addr
+                && self.expr_is_type_dependent(e)
+                && !self.ast.types.is_dependent(t0))
+        {
             // `&C::m` of a member of dependent type: formed at
             // instantiation, where the qualified name is rebuilt.
             if op == UnaryOp::AddrOf && self.member_refs.get(&e).is_some_and(|r| r.qualified) {

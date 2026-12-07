@@ -34,7 +34,11 @@ map CompoundAssignOperator CXXOperatorCallExpr
 # instantiation (`get()->~Alias()` in a template) is resolved in kiln's
 # pattern (a member access and a member call); clang keeps the object
 # type-dependent and builds a pseudo-destructor in a plain call there.
-map MemberExpr UnresolvedMemberExpr,CXXDependentScopeMemberExpr,CXXPseudoDestructorExpr
+# A qualified inherited member accessed via implicit `this` in a class with
+# a dependent base (`Small::field`, `Small::mf()`) resolves to a `MemberExpr`
+# in kiln's pattern ([temp.dep.type]/5.4), while clang builds a
+# `DependentScopeDeclRefExpr`.
+map MemberExpr UnresolvedMemberExpr,CXXDependentScopeMemberExpr,CXXPseudoDestructorExpr,DependentScopeDeclRefExpr
 map CXXMemberCallExpr CallExpr
 # A name of a dependent scope or an overload set kiln has resolved.
 map DeclRefExpr DependentScopeDeclRefExpr,UnresolvedLookupExpr

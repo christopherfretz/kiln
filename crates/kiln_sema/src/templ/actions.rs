@@ -1474,13 +1474,124 @@ impl Sema<'_, '_> {
             ExprKind::UnresolvedLookupExpr | ExprKind::ConceptSpecializationExpr
         ) {
             let _ = self.ast.templates.expr_nns.insert(e, nns);
+            if self.ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr {
+                let name = self.ast.unresolved_name(e);
+                if self.nns_traverses_dependent_base_inherited(nns, name) {
+                    self.ast.exprs.mark_type_dependent(e);
+                }
+            }
         } else if self.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
             && self.ast.exprs.decl_ref_extra(e).is_some()
         {
             // A variable template specialization (`N::v<int>`) keeps its
             // qualifier as written (clang's `DeclRefExpr` qualifier).
             let _ = self.ast.exprs.set_decl_ref_qualifier(e, nns);
+            let name = self.ast.decls.get(self.ast.exprs.decl(e)).name();
+            if self.nns_traverses_dependent_base_inherited(nns, name) {
+                self.ast.exprs.mark_type_dependent(e);
+            }
         }
+    }
+
+    /// Whether `class` declares `name` directly (own member, direct
+    /// non-dependent using-shadow, unscoped enumerator, anonymous-record
+    /// member, or own injected-class-name) without searching base classes.
+    fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
+        let Some(def) = self.ast.definition(class) else { return false };
+        if self.ast.decls.get(def).name() == name {
+            return true;
+        }
+        self.ast.lookup_local(def, name).iter_ordinary().any(|d| {
+            !matches!(
+                self.kind_of(self.ast.strip_shadow(d)),
+                DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename
+            )
+        })
+    }
+
+    /// The written identifier of a nested-name-specifier component following
+    /// a class with a dependent base (mirrors `mangle/dep.rs::nns_step`).
+    fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
+        match self.ast.types.nns_view(nns) {
+            Nns::Identifier { name, .. } => Some(name),
+            Nns::Type { mut ty, .. } => {
+                for _ in 0..8 {
+                    match self.ast.types.view(ty.ty()) {
+                        TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
+                            ty = named;
+                        }
+                        _ => break,
+                    }
+                }
+                match self.ast.types.view(ty.ty()) {
+                    TypeView::Record(d)
+                    | TypeView::Enum(d)
+                    | TypeView::Typedef { decl: d, .. }
+                    | TypeView::InjectedClassName { pattern: d, .. } => {
+                        self.ast.decls.get(d).name().as_ident()
+                    }
+                    TypeView::Using { shadow, .. } => self.ast.decls.get(shadow).name().as_ident(),
+                    TypeView::TemplateSpecialization { name, .. } => {
+                        let d = self.ast.types.template_decl(name)?;
+                        self.ast.decls.get(d).name().as_ident()
+                    }
+                    TypeView::DependentName { name, .. }
+                    | TypeView::DependentTemplateSpecialization { name, .. } => Some(name),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the qualified name `nns::final_name` traverses a class with a
+    /// dependent base into a member inherited from a non-dependent base
+    /// (standard lookup resolves it under `[temp.dep.type]/5.4`, whereas clang
+    /// 19 and clang 22 treat it as type-dependent via
+    /// `CXXRecordDecl::hasAnyDependentBases`; WP-4785).
+    pub(crate) fn nns_traverses_dependent_base_inherited(
+        &self,
+        nns: NnsId,
+        final_name: DeclName,
+    ) -> bool {
+        if self.ast.types.nns_prefix(nns).is_none() {
+            let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return false };
+            let Some(class) =
+                self.nns_current_instantiation(ty).or_else(|| self.ast.types.as_record(ty))
+            else {
+                return false;
+            };
+            return self.has_dependent_bases(class)
+                && !self.class_has_direct_member(class, final_name);
+        }
+        let mut chain = Vec::new();
+        let mut cur = Some(nns);
+        while let Some(id) = cur {
+            chain.push(id);
+            cur = self.ast.types.nns_prefix(id);
+        }
+        chain.reverse();
+        for (i, &step_nns) in chain.iter().enumerate() {
+            let Nns::Type { ty, .. } = self.ast.types.nns_view(step_nns) else { continue };
+            let Some(class) =
+                self.nns_current_instantiation(ty).or_else(|| self.ast.types.as_record(ty))
+            else {
+                continue;
+            };
+            if !self.has_dependent_bases(class) {
+                continue;
+            }
+            let member = if i + 1 < chain.len() {
+                let Some(sym) = self.nns_step_ident(chain[i + 1]) else { continue };
+                DeclName::ident(sym)
+            } else {
+                final_name
+            };
+            if !self.class_has_direct_member(class, member) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Records the `template` keyword at `kw` (if written) after the

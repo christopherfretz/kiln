@@ -1929,10 +1929,14 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   bases found by standard lookup.
   `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) and
   `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703) expose
-  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
+  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP` (and, under
+  WP-4785, for unqualified calls whose lookup is deferred to instantiation via
+  `Ast::call_lookup_deferred_to_instantiation` because a dependent-base
+  inherited member argument is type-dependent). The
   bit contributes to the spelling when it is set, the callee after
   transparent wrappers is a `DeclRefExpr`, and an argument other than a
-  default argument is type-dependent through a dependent base.
+  default argument is type-dependent through a dependent base, or when the
+  call itself is deferred to instantiation (`call_lookup_deferred_to_instantiation`).
   `CallSpellingContext` distinguishes three cases:
   - `Owner(decl)` (the `Some(decl)` case of
     `call_spelling_uses_dependent_lookup`): recorded declarations known
@@ -1944,15 +1948,16 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     operators (such as a lambda inside a field or static-member
     initializer, or the synthesized closure of a `consteval` block) —
     run the mangler's exact decision using the owner's enclosing class
-    scope and partial specializations.
+    scope and partial specializations (and return `true` for calls deferred
+    to instantiation).
   - `NonSignature`: returns `false` directly when the caller knows the
     occurrence contributes no ABI signature bytes (for example a
     `static_assert`, variable initializer, or a context whose innermost
     holder contributes no signature bytes).
   - `Unknown` (the `None` case of
     `call_spelling_uses_dependent_lookup`): conservatively returns
-    `true` for a flagged call with a `DeclRefExpr` callee after
-    transparent wrappers.
+    `true` for a deferred call or a flagged call with a `DeclRefExpr` callee
+    after transparent wrappers.
   Verifiers hash this evidence for the conditional ABI bit
   (spec/ast.md §20.1). Calls with the same ordinary binding encode
   `f()` and `::f()` identically when the encoding uses the resolved

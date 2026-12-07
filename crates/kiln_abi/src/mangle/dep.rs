@@ -155,7 +155,11 @@ pub fn call_spelling_uses_dependent_lookup_in(
     clang_compat: u32,
 ) -> bool {
     let node = ast.exprs.get(call);
-    if node.kind() != ExprKind::CallExpr || !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
+    if node.kind() != ExprKind::CallExpr {
+        return false;
+    }
+    let deferred = ast.call_lookup_deferred_to_instantiation(call);
+    if !deferred && !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
         return false;
     }
     let owner = match context {
@@ -168,6 +172,9 @@ pub fn call_spelling_uses_dependent_lookup_in(
         }
         CallSpellingContext::Unknown => None,
     };
+    if deferred {
+        return true;
+    }
     let mut anon = AnonIds::new().with_clang_compat(clang_compat);
     let mut mangler = Mangler::new_unsuppressed(ast, &mut anon, "");
     let Some(owner) = owner else {
