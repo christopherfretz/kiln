@@ -991,9 +991,25 @@ impl Substituter<'_, '_, '_> {
                 Ok(r)
             }
             ExprKind::CXXPseudoDestructorExpr => {
+                let before = self.sema.active_attempt_evidence_mark();
                 let r = self.pseudo_destructor_expr(e, loc);
-                if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_only_key();
+                match r {
+                    Err(_) => {
+                        if self.sema.active_attempt_has_new_evidence(before) {
+                            self.poison_req_only_key();
+                        } else {
+                            self.poison_req_key();
+                        }
+                    }
+                    Ok(x) if self.sema.is_err_expr(x) => {
+                        let nns = self.subst_expr_nns.filter(|(p, _)| *p == e).map(|(_, n)| n);
+                        if self.sema.has_unresolved_expr_evidence(e, x, nns) {
+                            self.poison_req_only_key();
+                        } else {
+                            self.poison_req_key();
+                        }
+                    }
+                    Ok(_) => {}
                 }
                 r
             }

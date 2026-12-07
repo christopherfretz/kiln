@@ -2519,6 +2519,43 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Snapshots failure evidence on the active failed-attempt key scope so a
+    /// failing expression site can verify whether its sub-substitution already
+    /// recorded a failed lookup, failed child, miss, or poison (WP-4704).
+    pub(crate) fn active_attempt_evidence_mark(
+        &self,
+    ) -> Option<(KeyScopeId, u32, usize, u16, bool)> {
+        let id = self.written_key_scope()?;
+        let s = &self.key_scopes.scopes[id.0 as usize];
+        let scope = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        if !self.records_failed_attempt_lookup(scope) {
+            return None;
+        }
+        Some((id, s.serial, s.events.len(), s.misses, s.poisoned))
+    }
+
+    /// True if the active failed-attempt key scope recorded at least one new
+    /// failure event, miss, or poison since `mark` (WP-4704).
+    pub(crate) fn active_attempt_has_new_evidence(
+        &self,
+        mark: Option<(KeyScopeId, u32, usize, u16, bool)>,
+    ) -> bool {
+        let Some((id, serial, events, misses, poisoned)) = mark else {
+            return false;
+        };
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else {
+            return false;
+        };
+        if s.serial != serial {
+            return false;
+        }
+        s.poisoned != poisoned
+            || s.misses > misses
+            || s.events[events.min(s.events.len())..]
+                .iter()
+                .any(|ev| matches!(ev, ScopeEvent::FailedLookup(_) | ScopeEvent::FailedChild(_)))
+    }
+
     /// A failed qualifier path cannot be attributed to a written entry.
     pub(crate) fn poison_failed_lookup_prefix(&mut self) {
         let Some(id) = self.written_key_scope() else { return };

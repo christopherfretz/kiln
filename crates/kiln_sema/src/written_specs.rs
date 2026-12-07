@@ -476,6 +476,7 @@ impl Sema<'_, '_> {
         let keys = self.written_row_keys(w, Some(node));
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
+        let last_found = self.ast.written_refs.take_last_found(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);
         let nns_class = nns.and_then(|n| self.written_nns_class(n));
         match self.written_target(rebuilt) {
@@ -518,6 +519,14 @@ impl Sema<'_, '_> {
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
             }
+            Target::Type(t)
+                if self.ast.types.is_dependent(t)
+                    || self.ast.templates.pseudo_dtor_name.contains(peeled) =>
+            {
+                self.ast.written_refs.note_pattern_node(PatternNode::Expr(peeled), w);
+                self.note_keyed_still_dependent(w, keys.key, node, PatternNode::Expr(peeled));
+                return;
+            }
             Target::Type(t) => {
                 let e = self.written_type_entity(t, 0);
                 self.push_written_spec(
@@ -537,7 +546,7 @@ impl Sema<'_, '_> {
                     let qualifier = nns.or(fallback_nns);
                     let naming =
                         last_naming.or_else(|| qualifier.and_then(|n| self.written_nns_class(n)));
-                    let _ = self.key_scope_unresolved_lookup(w, k, naming, None);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming, last_found);
                     if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
                             w,
@@ -2022,6 +2031,54 @@ impl Sema<'_, '_> {
             let first = self.ast.first(naming);
             self.ast.written_refs.set_last_naming(e, first);
         }
+    }
+
+    /// Remembers the found-but-unusable declaration of recovery expression `e`
+    /// when pattern nodes are recorded (WP-4704).
+    #[inline]
+    pub(crate) fn note_last_found(&mut self, e: ExprId, found: DeclId) {
+        if self.ast.written_refs.has_pattern_nodes() {
+            let first = self.ast.first(found);
+            self.ast.written_refs.set_last_found(e, first);
+        }
+    }
+
+    /// True when `note_written_spec_expr` will record a failed-attempt
+    /// `(unresolved)` row for `pattern` with at least a `naming_class` or
+    /// `found` declaration (WP-4704 fail-closed backstop).
+    pub(crate) fn has_unresolved_expr_evidence(
+        &self,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        fallback_nns: Option<NnsId>,
+    ) -> bool {
+        if !self.ast.written_refs.has_pattern_nodes() || !self.in_failed_attempt_scope() {
+            return false;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            return false;
+        };
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return false;
+        }
+        let peeled = self.written_target_peeled(rebuilt);
+        if self.ast.written_refs.peek_last_found(rebuilt, peeled).is_some() {
+            return true;
+        }
+        let nns = self.written_expr_qualifier(rebuilt).or(fallback_nns);
+        let naming = self
+            .ast
+            .written_refs
+            .peek_last_naming(rebuilt, peeled)
+            .or_else(|| nns.and_then(|n| self.written_nns_class(n)));
+        naming.is_some_and(|d| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            )
+        })
     }
 
     /// The class named by `nns` when it is a type specifier naming a class.
