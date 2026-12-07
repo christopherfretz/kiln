@@ -27,7 +27,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   caller delegations, cached/memoized replay divergence checks, and
   per-TU attempt-key limits; spec/ast.md §18.14.12). Carried across PCH
   snapshots (`written-reference attempt evidence` policy `3`,
-  `FORMAT_VERSION` unchanged at 265) and C++20 module declaration images
+  `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
   (`IMAGE_VERSION` 173).
 
 ### Fixed (WP-4670)

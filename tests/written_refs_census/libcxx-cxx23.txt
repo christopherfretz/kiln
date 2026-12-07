@@ -10,9 +10,9 @@ kind=deduce keys=149 complete=141 no-account=0 rows=209 unkeyed=0 failed=108 rej
   unaccounted by reason: silent 0  miss 8  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=377 complete=291 no-account=0 rows=144 unkeyed=0 failed=22 rejected=0 diverged=0
+kind=default keys=377 complete=349 no-account=0 rows=144 unkeyed=0 failed=22 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 98  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 40  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
@@ -25,8 +25,8 @@ kind=partial keys=376 complete=371 no-account=0 rows=180 unkeyed=0 failed=78 rej
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 19
   foreign: 0  expanded: 0
-kind=sat keys=782 complete=529 no-account=1 rows=475 unkeyed=0
+kind=sat keys=782 complete=576 no-account=1 rows=475 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 213  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 166  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
