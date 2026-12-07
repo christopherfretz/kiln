@@ -1406,3 +1406,311 @@ fn block_scope_extern_counterfactual_and_extern_only() {
         });
     }
 }
+
+/// Checks moving `encloser` alone (refused with `QualifierUnstable`), moving
+/// `le` alone (refused with `QualifierUnstable`), keeping both (returns
+/// `Real(legacy)`), and moving both together (returns `New(0)`) across every
+/// declaration of `le`, including its block-scope `extern` declarations.
+fn assert_counterfactual_encloser_cases(
+    fe: &FrontEnd<'_, '_>,
+    legacy_primary: DeclId,
+    encloser: DeclId,
+    le_decls: &[DeclId],
+    le_ref: Option<WrittenRefId>,
+) {
+    assert!(le_decls.len() >= 2, "expected ordinary + block-scope extern decls for `le`");
+    let ast = fe.ast;
+    let pp = fe.pp.record().unwrap();
+    let mason = ast.symbols().intern("mason");
+    let new_ns = [NewNs { parent: NsRef::Real(ast.tu), name: mason, inline: false }];
+    let ordinary_le = le_decls[0];
+
+    let cf_move_encloser = NsCounterfactual {
+        new_ns: &new_ns,
+        remove: &[(NsRef::Real(legacy_primary), encloser)],
+        add: &[(NsRef::New(0), encloser)],
+        ..Default::default()
+    };
+    let s_move_encloser = RequalSession::new(ast, fe.sm, pp, &cf_move_encloser);
+    for &d in le_decls {
+        assert_eq!(s_move_encloser.projected_owner(d), Err(R::QualifierUnstable));
+    }
+    if let Some(row) = le_ref {
+        assert_eq!(s_move_encloser.projected_ref_owner(row), Err(R::QualifierUnstable));
+    }
+
+    let cf_move_le = NsCounterfactual {
+        new_ns: &new_ns,
+        remove: &[(NsRef::Real(legacy_primary), ordinary_le)],
+        add: &[(NsRef::New(0), ordinary_le)],
+        ..Default::default()
+    };
+    let s_move_le = RequalSession::new(ast, fe.sm, pp, &cf_move_le);
+    for &d in le_decls {
+        assert_eq!(s_move_le.projected_owner(d), Err(R::QualifierUnstable));
+    }
+    if let Some(row) = le_ref {
+        assert_eq!(s_move_le.projected_ref_owner(row), Err(R::QualifierUnstable));
+    }
+
+    let s_id = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+    for &d in le_decls {
+        assert_eq!(s_id.projected_owner(d), Ok(NsRef::Real(legacy_primary)));
+    }
+    if let Some(row) = le_ref {
+        assert_eq!(s_id.projected_ref_owner(row), Ok(NsRef::Real(legacy_primary)));
+    }
+
+    let cf_move_both = NsCounterfactual {
+        new_ns: &new_ns,
+        remove: &[
+            (NsRef::Real(legacy_primary), ordinary_le),
+            (NsRef::Real(legacy_primary), encloser),
+        ],
+        add: &[(NsRef::New(0), ordinary_le), (NsRef::New(0), encloser)],
+        ..Default::default()
+    };
+    let s_move_both = RequalSession::new(ast, fe.sm, pp, &cf_move_both);
+    for &d in le_decls {
+        assert_eq!(s_move_both.projected_owner(d), Ok(NsRef::New(0)));
+    }
+    if let Some(row) = le_ref {
+        assert_eq!(s_move_both.projected_ref_owner(row), Ok(NsRef::New(0)));
+    }
+}
+
+/// Block-scope `extern` inside a function template moved via its
+/// `FunctionTemplate` declaration ([basic.link]/6, [dcl.meaning.general]/3.5):
+/// moving `FunctionTemplate tuser` alone fails closed with `QualifierUnstable`
+/// for every `le` declaration (including the block-scope `extern`s), both
+/// uninstantiated and instantiated, while keeping both on the same side
+/// succeeds (verified with clang 19 & 22).
+#[test]
+fn block_scope_extern_counterfactual_function_template_encloser() {
+    let uninst = concat!(
+        "namespace legacy {\n",
+        "  int le();\n",
+        "  template<class T> int tuser() { extern int le(); return le(); }\n",
+        "}\n",
+    );
+    let source = concat!(
+        "namespace legacy {\n",
+        "  int le() { return 17; }\n",
+        "  template<class T> int tuser() { extern int le(); return le(); }\n",
+        "}\n",
+        "int call() { return legacy::tuser<int>() + legacy::le(); }\n",
+    );
+    let uninst_sources = Sources::new("", uninst);
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        uninst_sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let tuser = decl_by_name(fe, "tuser", DeclKind::FunctionTemplate)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            assert_counterfactual_encloser_cases(fe, legacy_primary, tuser, &le_decls, None);
+        });
+        sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let tuser = decl_by_name(fe, "tuser", DeclKind::FunctionTemplate)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            let le_call = ref_after(fe, source, "+ legacy::le()", "le", RefRole::Expr);
+            assert_counterfactual_encloser_cases(
+                fe,
+                legacy_primary,
+                tuser,
+                &le_decls,
+                Some(le_call),
+            );
+
+            let edited = source
+                .replacen("namespace legacy", "namespace mason", 1)
+                .replace("legacy::", "::mason::");
+            let program = format!("{edited}\nint main() {{ return call() == 34 ? 0 : 1; }}\n");
+            clang(&sources, compat, &program, None);
+        });
+    }
+}
+
+/// Block-scope `extern` inside a lambda initializing a namespace-scope
+/// variable or variable template ([basic.link]/6, [expr.prim.lambda.closure]):
+/// resolving the closure through `Ast::closure_owner` catches moves of `lam`
+/// and `VarTemplate vlam` and fails closed with `QualifierUnstable`, while
+/// keeping both on the same side succeeds (verified with clang 19 & 22).
+#[test]
+fn block_scope_extern_counterfactual_lambda_var_and_var_template_encloser() {
+    let var_src = concat!(
+        "namespace legacy {\n",
+        "  int le() { return 23; }\n",
+        "  inline int (*lam)() = [] { extern int le(); return le(); };\n",
+        "}\n",
+        "int call() { return legacy::lam() + legacy::le(); }\n",
+    );
+    let var_sources = Sources::new("", var_src);
+    let vtmpl_src = concat!(
+        "namespace legacy {\n",
+        "  int le() { return 29; }\n",
+        "  template<class T> inline int (*vlam)() = [] { extern int le(); return le(); };\n",
+        "}\n",
+        "int call() { return legacy::vlam<int>() + legacy::le(); }\n",
+    );
+    let vtmpl_sources = Sources::new("", vtmpl_src);
+    for compat in ["19", "22"] {
+        var_sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let lam = decl_by_name(fe, "lam", DeclKind::Var)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            let le_call = ref_after(fe, var_src, "+ legacy::le()", "le", RefRole::Expr);
+            assert_counterfactual_encloser_cases(fe, legacy_primary, lam, &le_decls, Some(le_call));
+
+            let edited = var_src
+                .replacen("namespace legacy", "namespace mason", 1)
+                .replace("legacy::", "::mason::");
+            let program = format!("{edited}\nint main() {{ return call() == 46 ? 0 : 1; }}\n");
+            clang(&var_sources, compat, &program, None);
+        });
+        vtmpl_sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let vlam = decl_by_name(fe, "vlam", DeclKind::VarTemplate)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            let le_call = ref_after(fe, vtmpl_src, "+ legacy::le()", "le", RefRole::Expr);
+            assert_counterfactual_encloser_cases(
+                fe,
+                legacy_primary,
+                vlam,
+                &le_decls,
+                Some(le_call),
+            );
+
+            let edited = vtmpl_src
+                .replacen("namespace legacy", "namespace mason", 1)
+                .replace("legacy::", "::mason::");
+            let program = format!("{edited}\nint main() {{ return call() == 58 ? 0 : 1; }}\n");
+            clang(&vtmpl_sources, compat, &program, None);
+        });
+    }
+}
+
+/// Block-scope `extern` inside a class-template member function moved via its
+/// `ClassTemplate` declaration ([basic.link]/6, [temp.mem.func]): moving
+/// `ClassTemplate Box` alone fails closed with `QualifierUnstable` for every
+/// `le` declaration, both uninstantiated and instantiated, while keeping both
+/// on the same side succeeds (verified with clang 19 & 22).
+#[test]
+fn block_scope_extern_counterfactual_class_template_member_encloser() {
+    let uninst = concat!(
+        "namespace legacy {\n",
+        "  int le();\n",
+        "  template<class T> struct Box { int m() { extern int le(); return le(); } };\n",
+        "}\n",
+    );
+    let source = concat!(
+        "namespace legacy {\n",
+        "  int le() { return 31; }\n",
+        "  template<class T> struct Box {\n",
+        "    int m() { extern int le(); return le(); }\n",
+        "  };\n",
+        "}\n",
+        "int call() { return legacy::Box<int>().m() + legacy::le(); }\n",
+    );
+    let uninst_sources = Sources::new("", uninst);
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        uninst_sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let box_tmpl = decl_by_name(fe, "Box", DeclKind::ClassTemplate)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            assert_counterfactual_encloser_cases(fe, legacy_primary, box_tmpl, &le_decls, None);
+        });
+        sources.check(compat, |fe| {
+            let legacy_primary = fe.ast.primary_context(opening_nth(fe, "legacy", 0));
+            let box_tmpl = decl_by_name(fe, "Box", DeclKind::ClassTemplate)[0];
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            let le_call = ref_after(fe, source, "+ legacy::le()", "le", RefRole::Expr);
+            assert_counterfactual_encloser_cases(
+                fe,
+                legacy_primary,
+                box_tmpl,
+                &le_decls,
+                Some(le_call),
+            );
+
+            let edited = source
+                .replacen("namespace legacy", "namespace mason", 1)
+                .replace("legacy::", "::mason::");
+            let program = format!("{edited}\nint main() {{ return call() == 62 ? 0 : 1; }}\n");
+            clang(&sources, compat, &program, None);
+        });
+    }
+}
+
+/// Fail-closed rule for unresolvable block-scope `extern` enclosers under
+/// explicit `NsCounterfactual` views: a closure whose `closure_owner` is the
+/// enclosing namespace (e.g., inside `static_assert`) cannot be resolved to a
+/// movable top-level namespace member, so `projected_owner` refuses with
+/// `QualifierUnstable`.
+#[test]
+fn block_scope_extern_counterfactual_unresolvable_encloser_fails_closed() {
+    let source = concat!(
+        "namespace legacy {\n",
+        "  int le();\n",
+        "  static_assert(sizeof([] { extern int le(); return le(); }()) > 0);\n",
+        "}\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            assert!(le_decls.len() >= 2, "expected ordinary + block-scope extern decls");
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for d in le_decls {
+                assert_eq!(session.projected_owner(d), Err(R::QualifierUnstable));
+            }
+        });
+    }
+}
+
+/// Pinning test for conservative fail-closed refusal in split sessions when a
+/// block-scope `extern` sits inside an out-of-line qualified definition at a
+/// different lexical namespace (spec/ast.md §4.3.1): moving the opening with
+/// `with_retained_openings` returns `Err(QualifierUnstable)`, while identity
+/// returns `Ok(Real(legacy))`.
+#[test]
+fn block_scope_extern_out_of_line_qualified_def_split_fails_closed() {
+    let source = concat!(
+        "namespace legacy { int le(); int user(); }\n",
+        "namespace legacy { int stayed(); }\n",
+        "int legacy::user() { extern int le(); return le(); }\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let op0 = opening_nth(fe, "legacy", 0);
+            let legacy_primary = ast.primary_context(op0);
+            let le_decls = decl_by_name(fe, "le", DeclKind::Function);
+            assert!(le_decls.len() >= 2, "expected ordinary + block-scope extern decls");
+
+            let split = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[op0],
+                mason,
+                &[],
+            )
+            .unwrap();
+            for &d in &le_decls {
+                assert_eq!(split.projected_owner(d), Err(R::QualifierUnstable));
+            }
+
+            let id =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for &d in &le_decls {
+                assert_eq!(id.projected_owner(d), Ok(NsRef::Real(legacy_primary)));
+            }
+        });
+    }
+}

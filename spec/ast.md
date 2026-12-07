@@ -3319,9 +3319,23 @@ Ownership projection fails closed:
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
 - Template patterns and implicit/undeclared template specializations normalize
-  to their primary template; out-of-line qualified definitions/redeclarations
-  whose lexical namespace differs from their semantic namespace do not create a
-  second owner.
+  to their primary template; ordinary out-of-line qualified
+  definitions/redeclarations whose lexical namespace differs from their semantic
+  namespace do not create a second owner. However, in split sessions
+  (`with_retained_openings` / `with_split_segments`), a block-scope `extern`
+  inside an out-of-line qualified definition written in a different lexical
+  namespace (for example, `int legacy::user() { extern int le(); return le(); }`
+  at translation-unit scope while `legacy`'s opening moves to `mason`) is
+  conservatively refused with `QualifierUnstable`
+  (`NsViewError::SplitRedeclaration`), because the split projection assigns the
+  block-scope `extern` from its lexical scope (`Real(legacy)`) rather than the
+  enclosing function's moved semantic side; identity views still return
+  `Ok(Real(legacy))`. Under explicit `NsCounterfactual` views, block-scope
+  `extern` enclosers resolve through template patterns and specializations,
+  class-template member specializations, lambda `closure_owner` links, and
+  inline friend definitions to their top-level namespace member, refusing
+  fail-closed with `QualifierUnstable` whenever the encloser cannot be resolved
+  to a top-level namespace member.
 - Invalid, dependent, unresolved, inexact, ambiguous, injected-class, or
   incomplete-evidence inputs refuse with their corresponding closed
   `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,

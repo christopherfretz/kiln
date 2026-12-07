@@ -567,9 +567,13 @@ impl OpeningSplit {
                 // A block-scope function or `extern` variable declaration has
                 // the enclosing function as its semantic context and binds in
                 // the innermost enclosing namespace ([basic.link]/6,
-                // [dcl.meaning.general]/3.5). Record its projected enclosing
-                // side and reject if it disagrees with the ordinary
-                // declarations' projected side.
+                // [dcl.meaning.general]/3.5). Record its lexical side when it
+                // is written in the same original namespace, and otherwise
+                // conservatively fall back to `Real(r_home)` (refusing with
+                // `SplitRedeclaration` / `QualifierUnstable` if the ordinary
+                // declarations move while a block-scope `extern` sits inside
+                // an out-of-line qualified definition in another lexical
+                // namespace; spec/ast.md §4.3.1).
                 let r_home = ast.enclosing_namespace_by_ctx(r);
                 let lexical = self.decl_scope(ast, exact.sm, r)?;
                 let scope =
