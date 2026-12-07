@@ -242,16 +242,95 @@ test whose clangs find no UBSan/ASan runtime (compiler-rt) is an ERROR, not a SK
 const ORACLE_TESTS: &[(&str, &str)] =
     &[("kiln_codegen", "ir_vs_clang"), ("kiln_codegen", "linkage_ir_sweep")];
 
+/// How one named entry of [`UNIT_GROUPS`] selects cargo test targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnitGroupKind {
+    /// Run `cargo test -p <pkg>...` for every listed package.
+    Packages(&'static [&'static str]),
+    /// Run the first half (`a..=m` by target name) of one package's
+    /// auto-discovered integration tests (`tests/*.rs` and `tests/*/main.rs`).
+    IntegrationFirstHalf(&'static str),
+    /// Run `--lib --bins`, the remaining integration tests (`n..=z` / other),
+    /// and `--doc` for one package.
+    LibBinsDocAndSecondHalf(&'static str),
+}
+
 /// The unit-test groups of GitHub CI's fan-out (`ci --step unit
-/// --unit-group <name>`, spec/harness.md "CI"): each named group is
-/// `cargo test` of its packages, and [`UNIT_REST`] is the workspace without
-/// all of them, so a new crate lands in `rest` and the groups always cover
-/// exactly `cargo test --workspace`. The split balances run time (WP-692):
-/// xtask's own tests (the seed-corpus run, about 75 s) and `kiln_codegen`'s
-/// clang-differential tests are each about as long as all the rest.
+/// --unit-group <name>`, spec/harness.md "CI"): each named group runs its
+/// packages or package shard, and [`UNIT_REST`] is the workspace without all
+/// grouped packages, so a new crate lands in `rest` and the groups always
+/// cover exactly `cargo test --workspace`. The split balances run time
+/// (WP-692, WP-4772): `kiln_parse` (`parse`) and the two halves of
+/// `kiln_driver` (`driver-1`, `driver-2`) each run in ~10–17 min on hosted
+/// runners, matching `codegen` and the corpus shards.
 /// `.github/workflows/ci-lane.yml` lists the same names
 /// (`ci_tests::workflow_lists_the_unit_groups`).
-const UNIT_GROUPS: &[(&str, &[&str])] = &[("xtask", &["xtask"]), ("codegen", &["kiln_codegen"])];
+const UNIT_GROUPS: &[(&str, UnitGroupKind)] = &[
+    ("xtask", UnitGroupKind::Packages(&["xtask"])),
+    ("codegen", UnitGroupKind::Packages(&["kiln_codegen"])),
+    ("parse", UnitGroupKind::Packages(&["kiln_parse"])),
+    ("driver-1", UnitGroupKind::IntegrationFirstHalf("kiln_driver")),
+    ("driver-2", UnitGroupKind::LibBinsDocAndSecondHalf("kiln_driver")),
+];
+
+/// Every distinct package covered by [`UNIT_GROUPS`], in declaration order.
+fn grouped_packages() -> Vec<&'static str> {
+    let mut pkgs = Vec::new();
+    for &(_, kind) in UNIT_GROUPS {
+        match kind {
+            UnitGroupKind::Packages(list) => {
+                for &p in list {
+                    if !pkgs.contains(&p) {
+                        pkgs.push(p);
+                    }
+                }
+            }
+            UnitGroupKind::IntegrationFirstHalf(p) | UnitGroupKind::LibBinsDocAndSecondHalf(p) => {
+                if !pkgs.contains(&p) {
+                    pkgs.push(p);
+                }
+            }
+        }
+    }
+    pkgs
+}
+
+/// Auto-discovered integration test targets (`tests/*.rs` and `tests/*/main.rs`)
+/// of workspace package `pkg`, sorted deterministically.
+fn package_integration_tests(root: &std::path::Path, pkg: &str) -> Vec<String> {
+    let dir = if pkg == "xtask" {
+        root.join("xtask/tests")
+    } else {
+        root.join("crates").join(pkg).join("tests")
+    };
+    let mut names = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path.extension().is_some_and(|e| e == "rs")
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            names.push(stem.to_owned());
+        } else if path.is_dir()
+            && path.join("main.rs").is_file()
+            && let Some(name) = path.file_name().and_then(|s| s.to_str())
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Deterministic partition predicate for [`UnitGroupKind::IntegrationFirstHalf`]
+/// (`a..=m` and any non-alphabetic leading byte) vs
+/// [`UnitGroupKind::LibBinsDocAndSecondHalf`] (`n..=z`).
+fn is_first_half_test(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(|b| b.to_ascii_lowercase() <= b'm')
+}
 
 /// The Itanium mangling differential (`crates/kiln_codegen/tests/
 /// mangle_vs_clang.rs`, WP-980) as `(package, test target, test name)`.
@@ -358,7 +437,7 @@ fn parse_ci_args(args: impl IntoIterator<Item = String>) -> Result<Option<CiArgs
     Ok(Some(args))
 }
 
-/// `xtask, codegen, rest`: the `--unit-group` values.
+/// `xtask, codegen, parse, driver-1, driver-2, rest`: the `--unit-group` values.
 fn unit_group_names() -> String {
     let mut names: Vec<&str> = UNIT_GROUPS.iter().map(|&(g, _)| g).collect();
     names.push(UNIT_REST);
@@ -389,31 +468,59 @@ fn ci_unit_steps(oracle_only: bool, group: Option<&str>) -> Vec<Vec<String>> {
             .map(|&(pkg, t)| own(&["test", "-p", pkg, "--test", t]))
             .collect();
     }
-    let mut step = own(&["test"]);
     let named = group.and_then(|g| UNIT_GROUPS.iter().find(|&&(name, _)| name == g));
-    if let Some((_, pkgs)) = named {
-        for p in *pkgs {
-            step.extend(own(&["-p", p]));
-        }
-    } else {
-        // The whole workspace, or `rest`: the workspace without the groups.
-        step.push("--workspace".into());
-        if group.is_some() {
-            for p in UNIT_GROUPS.iter().flat_map(|&(_, pkgs)| pkgs) {
-                step.extend(own(&["--exclude", p]));
+    let (mut step, extra_step, has_mangle) = match named {
+        Some(&(_, UnitGroupKind::Packages(pkgs))) => {
+            let mut step = own(&["test"]);
+            for &p in pkgs {
+                step.extend(own(&["-p", p]));
             }
+            (step, None, pkgs.contains(&MANGLE_TEST.0))
+        }
+        Some(&(_, UnitGroupKind::IntegrationFirstHalf(pkg))) => {
+            let mut step = own(&["test", "-p", pkg]);
+            for t in package_integration_tests(&util::repo_root(), pkg) {
+                if is_first_half_test(&t) {
+                    step.push("--test".into());
+                    step.push(t);
+                }
+            }
+            (step, None, false)
+        }
+        Some(&(_, UnitGroupKind::LibBinsDocAndSecondHalf(pkg))) => {
+            let mut step = own(&["test", "-p", pkg, "--lib", "--bins"]);
+            for t in package_integration_tests(&util::repo_root(), pkg) {
+                if !is_first_half_test(&t) {
+                    step.push("--test".into());
+                    step.push(t);
+                }
+            }
+            (step, Some(own(&["test", "-p", pkg, "--doc"])), false)
+        }
+        None => {
+            // The whole workspace, or `rest`: the workspace without the grouped packages.
+            let mut step = own(&["test", "--workspace"]);
+            if group.is_some() {
+                for p in grouped_packages() {
+                    step.extend(own(&["--exclude", p]));
+                }
+            }
+            (step, None, group.is_none())
+        }
+    };
+    let mut steps = Vec::new();
+    if has_mangle {
+        let (pkg, target, name) = MANGLE_TEST;
+        step.extend(own(&["--", "--skip", name]));
+        steps.push(step);
+        steps.push(own(&["test", "-p", pkg, "--test", target, "--", "--nocapture"]));
+    } else {
+        steps.push(step);
+        if let Some(extra) = extra_step {
+            steps.push(extra);
         }
     }
-    let (pkg, target, name) = MANGLE_TEST;
-    let has_mangle = match named {
-        Some((_, pkgs)) => pkgs.contains(&pkg),
-        None => group.is_none(),
-    };
-    if !has_mangle {
-        return vec![step];
-    }
-    step.extend(own(&["--", "--skip", name]));
-    vec![step, own(&["test", "-p", pkg, "--test", target, "--", "--nocapture"])]
+    steps
 }
 
 /// `cargo xtask ci`: the steps, then the total time (also after a failed
@@ -769,7 +876,8 @@ fn ci_step(step: &[String]) -> bool {
 #[cfg(test)]
 mod ci_tests {
     use super::{
-        CiArgs, CiStep, ORACLE_TESTS, UNIT_GROUPS, UNIT_REST, ci_lint_steps, ci_unit_steps,
+        CiArgs, CiStep, ORACLE_TESTS, UNIT_GROUPS, UNIT_REST, UnitGroupKind, ci_lint_steps,
+        ci_unit_steps, grouped_packages, is_first_half_test, package_integration_tests,
         parse_ci_args, test, util,
     };
     use std::path::{Path, PathBuf};
@@ -843,36 +951,122 @@ mod ci_tests {
             [own(&[&["test", "--workspace"][..], &skip].concat()), own(&mangle)]
         );
         assert_eq!(ci_unit_steps(false, Some("xtask")), [["test", "-p", "xtask"]]);
+        assert_eq!(ci_unit_steps(false, Some("parse")), [["test", "-p", "kiln_parse"]]);
         assert_eq!(
             ci_unit_steps(false, Some("codegen")),
             [own(&[&["test", "-p", "kiln_codegen"][..], &skip].concat()), own(&mangle)]
         );
         assert_eq!(
             ci_unit_steps(false, Some(UNIT_REST)),
-            [["test", "--workspace", "--exclude", "xtask", "--exclude", "kiln_codegen"]]
+            [[
+                "test",
+                "--workspace",
+                "--exclude",
+                "xtask",
+                "--exclude",
+                "kiln_codegen",
+                "--exclude",
+                "kiln_parse",
+                "--exclude",
+                "kiln_driver",
+            ]]
         );
         let lints = ci_lint_steps();
         assert_eq!(lints.len(), 2);
         assert_eq!(lints[0], ["fmt", "--all", "--check"]);
     }
 
-    /// The unit groups partition the workspace: no package is in two named
-    /// groups, every named package exists, and `rest` excludes exactly
-    /// the named ones (so a new crate runs in `rest`).
+    /// The unit groups partition the workspace: each grouped package appears
+    /// either in one whole-package group or as an exact
+    /// `(IntegrationFirstHalf, LibBinsDocAndSecondHalf)` pair covering 100% of
+    /// its auto-discovered `tests/` targets plus `--lib`, `--bins`, and
+    /// `--doc`, every named package exists, and `rest` excludes every grouped
+    /// package once (so a new crate runs in `rest`).
     #[test]
     fn unit_groups_partition_the_workspace() {
         let root = util::repo_root();
-        let mut named = std::collections::BTreeSet::new();
-        for &(group, pkgs) in UNIT_GROUPS {
+        let mut whole = std::collections::BTreeSet::new();
+        let mut first_half = std::collections::BTreeSet::new();
+        let mut second_half = std::collections::BTreeSet::new();
+        for &(group, kind) in UNIT_GROUPS {
             assert_ne!(group, UNIT_REST);
-            for p in pkgs {
-                assert!(named.insert(*p), "{p} is in two unit groups");
-                let dir =
-                    if *p == "xtask" { root.join("xtask") } else { root.join("crates").join(p) };
-                assert!(dir.join("Cargo.toml").is_file(), "unit group {group}: no package {p}");
+            match kind {
+                UnitGroupKind::Packages(pkgs) => {
+                    for &p in pkgs {
+                        assert!(whole.insert(p), "{p} is in two whole-package unit groups");
+                        let dir = if p == "xtask" {
+                            root.join("xtask")
+                        } else {
+                            root.join("crates").join(p)
+                        };
+                        assert!(
+                            dir.join("Cargo.toml").is_file(),
+                            "unit group {group}: no package {p}"
+                        );
+                    }
+                }
+                UnitGroupKind::IntegrationFirstHalf(p) => {
+                    assert!(first_half.insert(p), "{p} appears in two IntegrationFirstHalf groups");
+                }
+                UnitGroupKind::LibBinsDocAndSecondHalf(p) => {
+                    assert!(
+                        second_half.insert(p),
+                        "{p} appears in two LibBinsDocAndSecondHalf groups"
+                    );
+                }
             }
         }
-        assert!(!named.is_empty());
+        assert_eq!(
+            first_half, second_half,
+            "every split package must have both IntegrationFirstHalf and LibBinsDocAndSecondHalf"
+        );
+        for &p in &first_half {
+            assert!(!whole.contains(p), "{p} cannot be both whole-package and split");
+            let manifest = root.join("crates").join(p).join("Cargo.toml");
+            assert!(manifest.is_file(), "split package {p} has no Cargo.toml");
+            let toml = std::fs::read_to_string(&manifest).unwrap();
+            for manual in ["[[test]]", "[[example]]", "[[bench]]"] {
+                assert!(
+                    !toml.contains(manual),
+                    "{p}/Cargo.toml defines {manual}; update unit-group sharding to include it"
+                );
+            }
+            let all = package_integration_tests(&root, p);
+            let h1: Vec<&String> = all.iter().filter(|t| is_first_half_test(t)).collect();
+            let h2: Vec<&String> = all.iter().filter(|t| !is_first_half_test(t)).collect();
+            assert!(!h1.is_empty() && !h2.is_empty(), "{p} halves must both be non-empty");
+            assert_eq!(h1.len() + h2.len(), all.len());
+
+            // Verify generated commands cover 100% of targets without overlap.
+            let g1 = UNIT_GROUPS
+                .iter()
+                .find(|&&(_, k)| k == UnitGroupKind::IntegrationFirstHalf(p))
+                .unwrap()
+                .0;
+            let g2 = UNIT_GROUPS
+                .iter()
+                .find(|&&(_, k)| k == UnitGroupKind::LibBinsDocAndSecondHalf(p))
+                .unwrap()
+                .0;
+            let steps1 = ci_unit_steps(false, Some(g1));
+            let steps2 = ci_unit_steps(false, Some(g2));
+            assert_eq!(steps1.len(), 1);
+            assert_eq!(steps2.len(), 2);
+            assert!(steps2[0].contains(&"--lib".to_owned()));
+            assert!(steps2[0].contains(&"--bins".to_owned()));
+            assert_eq!(steps2[1], ["test", "-p", p, "--doc"]);
+            let extract_tests = |cmd: &[String]| -> Vec<String> {
+                cmd.windows(2).filter(|w| w[0] == "--test").map(|w| w[1].clone()).collect()
+            };
+            let t1 = extract_tests(&steps1[0]);
+            let t2 = extract_tests(&steps2[0]);
+            let mut combined: Vec<String> = t1.into_iter().chain(t2).collect();
+            let unique: std::collections::BTreeSet<&String> = combined.iter().collect();
+            assert_eq!(unique.len(), combined.len(), "{p} shards overlap");
+            combined.sort();
+            assert_eq!(combined, all, "{p} shards do not cover all integration tests");
+        }
+        assert!(!grouped_packages().is_empty());
     }
 
     fn args(v: &[&str]) -> Result<Option<CiArgs>, String> {

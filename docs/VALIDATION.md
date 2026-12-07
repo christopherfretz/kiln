@@ -467,32 +467,39 @@ Sharding is round-robin over the sorted test list (test `i` runs in shard
 over all shards. The fan-in jobs `check` (needs `arm`) and `check-x86_64`
 (needs `x86_64`) run `if: always()` and pass only when the lane's result
 is `success`, so a failed, cancelled or skipped job fails them; they are
-the status checks branch rules name. That is 18 jobs per architecture
-(19 on aarch64 with `guard`) plus the fan-in, 39 per run: on a plan with a 60-job concurrency limit two
-overlapping runs queue each other's jobs.
+the status checks branch rules name. That is 21 jobs per architecture
+(22 on aarch64 with `guard`) plus the fan-in and `kiln-hod`, 46 per full run:
+on a plan with a 60-job concurrency limit two overlapping runs queue each
+other's jobs.
 
-**Job timeouts** (WP-1600). Every job has a `timeout-minutes` of about
+**Job timeouts** (WP-1600, WP-4772). Every job has a `timeout-minutes` of about
 three times its usual duration, so a hung runner fails its job instead of
 holding the merge queue for GitHub's default six hours (on 2026-11-17
 `arm / kiln-19 4/6` sat 34 minutes without a log line until it was
-cancelled by hand). The data: the 30 latest successful `merge_group` and
-the 30 latest successful `pull_request` runs of `ci.yml` (2026-11-16 to
-11-17; 2280 jobs, each from its start, so time spent waiting for a runner
-is not counted), in minutes. A matrix job gets the timeout of its slowest
-leg; the rule is three times that leg's median rounded up to 5 minutes,
-and at least twice the longest run seen (10 minutes at least for a job
-that checks out, 5 for the fan-in jobs). The 80 successful runs before
-those (to 2026-11-11) stay under the same maxima (11.3 for `kiln-22`).
+cancelled by hand). The original baseline was 30 successful `merge_group` and
+30 successful `pull_request` runs of `ci.yml` (2026-11-16 to 11-17; 2280 jobs,
+each from its start, so time spent waiting for a runner is not counted), in
+minutes. A matrix job gets the timeout of its slowest leg; the rule is three
+times that leg's median rounded up to 5 minutes, and at least twice the longest
+run seen (10 minutes at least for a job that checks out, 5 for the fan-in
+jobs). In WP-4772, `unit rest` had grown to 29.7–50.1 minutes on hosted
+runners (cancelling at 50 min on arm64 because `kiln_driver` alone took
+14.8–22.8 min of test runtime and `kiln_parse` 8.4–13.6 min); splitting
+`unit` into six groups (`xtask`, `codegen`, `parse`, `driver-1`, `driver-2`,
+`rest`) brings every heavy leg into the 10–17 minute band (slowest-leg median
+~14 min, max ~16.6 min across `parse`, `driver-1`, `driver-2`, and `codegen`),
+giving `unit <group>` a 45-minute timeout (`3 × 14 = 42` rounded up to 45, and
+`>= 2 × 16.6`).
 
 | job (`ci-lane.yml`, both lanes) | slowest leg | median | maximum | timeout |
 |---|---|---:|---:|---:|
 | `lints` | x86_64 | 2.2 | 3.0 | 10 |
-| `unit <group>` | arm `rest` | 15.6 | 18.1 | 50 |
+| `unit <group>` (WP-4772: 6 groups) | arm `parse` / `driver-2` / `codegen` | ~14.0 | ~16.6 | 45 |
 | `self-check K/2` | arm 2/2 | 3.0 | 3.8 | 10 |
 | `kiln-22 K/6` | arm 1/6 | 8.3 | 11.0 (x86_64 1/6) | 25 |
 | `kiln-19 K/6` | arm 6/6 | 7.2 | 10.1 (x86_64 6/6) | 25 |
 | `check`, `check-x86_64` (`ci.yml`) | | 0.1 | 0.1 | 5 |
-| `guard` (arm only, WP-1901) | arm | (no run yet) | | 25 |
+| `guard` (arm only, WP-1901) | arm | 2.7 | 3.0 | 25 |
 
 `guard` had no hosted run when it landed; it is a kiln build plus a
 traced slice of 108 tests, shorter than a `kiln-22` shard, so it got
@@ -538,7 +545,7 @@ remeasure and raise the timeouts with the table.
 **Cache policy.** `Swatinem/rust-cache` keeps `~/.cargo` and the
 dependency builds under one `shared-key` per architecture (`ci-arm`,
 `ci-x86_64`), so every job of a lane restores the same entry (about 12 MB,
-a couple of seconds). Only `unit rest` saves it (`save-if`), with
+a couple of seconds). Only `unit driver-2` saves it (`save-if`), with
 `cache-on-failure`; an exact hit is not saved again, so the entry changes
 only with `Cargo.lock`, the toolchain or the environment. Workspace
 crates are deliberately not cached (`cache-workspace-crates` stays off):
