@@ -127,6 +127,11 @@ impl Substituter<'_, '_, '_> {
         // A dependent name's resolution in this specialization (spec/ast.md
         // §18.9): one test of the switch while nothing is recorded.
         let written = self.sema.written_spec_errors();
+        let carry_mark = if written.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
@@ -154,13 +159,14 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.subst_expr_depth -= 1;
         if let Some(errors) = written {
-            match r {
-                Ok(r) => {
-                    self.sema.note_written_spec_expr(e, r, expr_nns);
-                    let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                    self.sema.note_written_spec_oper(e, r, ops);
-                }
-                Err(_) => self.sema.note_written_spec_failed(e, errors),
+            if let Ok(r) = r {
+                let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
+                let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
+                let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+            } else {
+                self.sema.note_written_spec_failed(e, errors);
+                self.sema.finish_carry_node(carry_mark, false);
             }
         }
         let r = r?;
@@ -3486,7 +3492,15 @@ impl Substituter<'_, '_, '_> {
         // `note_written_spec_expr` and `note_written_spec_oper` once.
         let is_ule = self.sema.ast.exprs.get(c).kind() == ExprKind::UnresolvedLookupExpr;
         let written = if is_ule { self.sema.written_spec_errors() } else { None };
-        let r = if is_ule && self.leading_occurrences.is_some() && self.writes_template_args(c) {
+        let carry_mark = if written.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
+        let r = if is_ule
+            && (self.written_locs || self.leading_occurrences.is_some())
+            && self.writes_template_args(c)
+        {
             // The unresolved name bypasses expr()'s template-argument scope.
             let at = self.sema.ast.exprs.get(c).loc();
             let from = self.sema.ast.templates.expr_begin.get(c).copied().unwrap_or(at);
@@ -3498,12 +3512,13 @@ impl Substituter<'_, '_, '_> {
             self.inherit_written_extent(c, r);
         }
         if let Some(errors) = written {
-            match r {
-                Ok(r) => {
-                    self.sema.note_written_spec_expr(c, r, None);
-                    self.sema.note_written_spec_oper(c, r, None);
-                }
-                Err(_) => self.sema.note_written_spec_failed(c, errors),
+            if let Ok(r) = r {
+                let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
+                let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+            } else {
+                self.sema.note_written_spec_failed(c, errors);
+                self.sema.finish_carry_node(carry_mark, false);
             }
         }
         r
@@ -4856,7 +4871,12 @@ impl Substituter<'_, '_, '_> {
     ) -> T {
         use crate::templ::written::{WrittenScope, WrittenSide};
         let limit = self.sema.ast.exprs.end_loc(e).unwrap_or(Loc::INVALID);
-        let scope = WrittenScope { anchor, side: WrittenSide::After, bound: from, limit };
+        let scope = WrittenScope {
+            anchor,
+            side: WrittenSide::Expansion { include_end: true, or_nearest: !limit.is_valid() },
+            bound: from,
+            limit,
+        };
         self.with_written_expr_scope(scope, f)
     }
 

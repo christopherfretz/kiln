@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 270)
+u32 FORMAT_VERSION                      little-endian (now 271)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -299,6 +299,10 @@ Version 270 (WP-4742) extends `RegionPart` with `ReturnType`, `ParamType`,
 pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
 §18.14.11, §18.14.12).
 
+Version 271 (WP-4477) adds `TemplState::decl_type_spans`, the declarator
+type extents written-reference substitution uses (spec/sema-templates.md
+§5.8).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -423,9 +427,9 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
-| default argument key origins | `2` since WP-4651(c), present in C++ (`1` in WP-4651(a)/(b)) | the written parameter owns inherited default-argument keys. Definition-time defaults can commit, and an incomplete child account leaves its parent's delegation in place (spec/ast.md §18.14) |
+| default argument key origins | `4` since WP-4767, present in C++ (`1` in WP-4651(a)/(b), `2` in WP-4651(c), `3` in WP-4659) | the written parameter owns inherited default-argument keys; definition-time defaults can commit, incomplete child accounts keep parent delegations, and member-template default keys include enclosing-class bindings and routes including enclosing using-shadow member routes (spec/ast.md §18.14) |
 | partial specialization argument ranges | `1` since WP-4646, present for C++ | the partial's template-id bound used to choose source locations during substitution in every recording mode (spec/ast.md §18.14.3) |
-| written-reference member alias keys | `2` since WP-4657, for C++ | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation (spec/ast.md §18.14.1) |
+| written-reference member alias keys | `4` since WP-4767, for C++ (`2` in WP-4657, `3` in WP-4765) | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation, including direct enumerator/built-in bindings and enclosing using-shadow member routes (spec/ast.md §18.14.1) |
 | dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
 | destructor written types | `1` since WP-4668, present in C++ | explicit destructor calls record `ColdExprData::dtor_written_type` and companion written destructor `type` rows when written references are enabled (spec/ast.md §5.11, §18.4) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |

@@ -54,6 +54,9 @@ impl Ast {
         if self.is_member_spec_declaration(v) {
             return false;
         }
+        if self.decls.get(v).misc().expl_inst_directive() {
+            return false;
+        }
         let ext = |x: &crate::decl::VarData| {
             (x.spec.storage() == VarStorage::Extern || self.decls.is_single_line_linkage(v))
                 && !self.has_own_selectany(v)

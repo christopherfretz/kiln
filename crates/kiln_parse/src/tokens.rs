@@ -19,9 +19,11 @@
 
 use std::collections::VecDeque;
 
+use kiln_ast::ns_lookup::{NsTokenAction, NsTokenRewrites};
 use kiln_diag::DiagEngine;
-use kiln_lex::{LexOptions, Punct, TokKind, Token};
+use kiln_lex::{LexOptions, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{Marker, PpItem, Preprocessor};
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
@@ -304,6 +306,33 @@ pub const KEEP_BEHIND: usize = 8;
 /// them (in one `drain`, so the cost is amortized).
 const RELEASE_BATCH: usize = 256;
 
+/// Pre-interned namespace token rewrites for one [`TokenSource`]
+/// ([`crate::ParseOptions::ns_token_rewrites`], spec/parse.md §2.7).
+struct CompiledRewrites {
+    actions: FxHashMap<Loc, CompiledAction>,
+    kw_inline: Symbol,
+    kw_namespace: Symbol,
+}
+
+enum CompiledAction {
+    /// Replace an identifier with one symbol in place.
+    Swap(Symbol),
+    /// Replace an identifier with `s0 :: ... :: sk` (or `... :: inline sk`).
+    Path { symbols: Box<[Symbol]>, inline_last: bool },
+    /// Drop the token from the parser's stream.
+    Drop,
+    /// Prepend `namespace w0 :: ... {` before the token.
+    WrapOpen(Box<[Symbol]>),
+    /// Append `}` after the token.
+    WrapClose,
+}
+
+enum RewriteOutcome {
+    Untouched(Token),
+    Pushed,
+    Dropped,
+}
+
 /// The parser's view of the preprocessed token stream.
 pub struct TokenSource<'a, 'sm> {
     pp: Preprocessor<'sm, 'a>,
@@ -322,6 +351,9 @@ pub struct TokenSource<'a, 'sm> {
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
+    /// In-place namespace token rewrites
+    /// ([`crate::ParseOptions::ns_token_rewrites`]); `None` when off.
+    ns_rewrites: Option<Box<CompiledRewrites>>,
     /// Sorted byte offsets inside `<built-in>` right after each `#include`
     /// ending a replayed PCH prefix in a single or chained PCH (WP-4099);
     /// each offset is popped once [`Event::EndPchPrefix`] has been queued
@@ -362,6 +394,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             alternatives,
             keep_all: false,
             rows: None,
+            ns_rewrites: None,
             pch_replay_end_offsets,
         }
     }
@@ -426,6 +459,45 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// WP-055), for measurements.
     pub fn keep_all(&mut self, keep: bool) {
         self.keep_all = keep;
+    }
+
+    /// Installs in-place namespace token rewrites
+    /// ([`crate::ParseOptions::ns_token_rewrites`], spec/parse.md §2.7).
+    /// Spellings are interned once into this source's interner; an empty
+    /// rewrite set leaves the hot path disabled.
+    pub fn set_ns_token_rewrites(&mut self, rewrites: &NsTokenRewrites) {
+        if rewrites.is_empty() {
+            self.ns_rewrites = None;
+            return;
+        }
+        let interner = self.pp.interner();
+        let kw_inline = interner.intern("inline");
+        let kw_namespace = interner.intern("namespace");
+        let mut actions = FxHashMap::with_capacity_and_hasher(
+            rewrites.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for (loc, action) in rewrites.iter() {
+            let compiled = match action {
+                NsTokenAction::Replace { symbols, inline_last } => {
+                    if symbols.len() == 1 && !inline_last {
+                        CompiledAction::Swap(interner.intern(&symbols[0]))
+                    } else {
+                        let syms: Box<[Symbol]> =
+                            symbols.iter().map(|s| interner.intern(s)).collect();
+                        CompiledAction::Path { symbols: syms, inline_last: *inline_last }
+                    }
+                }
+                NsTokenAction::Drop => CompiledAction::Drop,
+                NsTokenAction::WrapOpen { wrappers } => {
+                    let syms: Box<[Symbol]> = wrappers.iter().map(|s| interner.intern(s)).collect();
+                    CompiledAction::WrapOpen(syms)
+                }
+                NsTokenAction::WrapClose => CompiledAction::WrapClose,
+            };
+            actions.insert(loc, compiled);
+        }
+        self.ns_rewrites = Some(Box::new(CompiledRewrites { actions, kw_inline, kw_namespace }));
     }
 
     /// The lexer options of the stream (for spellings).
@@ -552,32 +624,145 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     }
                     if t.kind == TokKind::Eof {
                         self.eof = Some(next);
-                    }
-                    // A loop hint applies to the statement this token
-                    // starts, an FP pragma at it.
-                    for (at, e) in self.events.iter_mut().rev() {
-                        if *at != next {
-                            break;
-                        }
-                        if let Event::LoopHints { before, .. }
-                        | Event::FpPragma { before, .. }
-                        | Event::PragmaUnused { before, .. }
-                        | Event::PragmaUnusedDiag { before, .. } = e
-                            && *before == Loc::INVALID
-                        {
-                            *before = t.span.lo;
+                    } else if self.ns_rewrites.is_some() {
+                        match self.apply_ns_rewrite(t, next) {
+                            RewriteOutcome::Untouched(orig) => t = orig,
+                            RewriteOutcome::Pushed => return,
+                            RewriteOutcome::Dropped => continue,
                         }
                     }
-                    // The token table: one branch per token when off.
-                    if let Some(rows) = &mut self.rows
-                        && t.kind != TokKind::Eof
-                    {
-                        rows.push(TokenRow::of(&t));
-                    }
-                    self.toks.push(t);
+                    self.stamp_events(next, t.span.lo);
+                    self.push_delivered(t);
                     return;
                 }
                 PpItem::Marker(m) => self.marker(m, next),
+            }
+        }
+    }
+
+    #[inline]
+    fn stamp_events(&mut self, next: usize, lo: Loc) {
+        // A loop hint applies to the statement this token starts, an FP
+        // pragma at it.
+        for (at, e) in self.events.iter_mut().rev() {
+            if *at != next {
+                break;
+            }
+            if let Event::LoopHints { before, .. }
+            | Event::FpPragma { before, .. }
+            | Event::PragmaUnused { before, .. }
+            | Event::PragmaUnusedDiag { before, .. } = e
+                && *before == Loc::INVALID
+            {
+                *before = lo;
+            }
+        }
+    }
+
+    #[inline]
+    fn push_delivered(&mut self, t: Token) {
+        // The token table: one branch per token when off.
+        if let Some(rows) = &mut self.rows
+            && t.kind != TokKind::Eof
+        {
+            rows.push(TokenRow::of(&t));
+        }
+        self.toks.push(t);
+    }
+
+    /// Cold path for [`crate::ParseOptions::ns_token_rewrites`] (spec/parse.md
+    /// §2.7): swaps or splices tokens while preserving `t.span`.
+    #[cold]
+    #[inline(never)]
+    fn apply_ns_rewrite(&mut self, mut t: Token, next: usize) -> RewriteOutcome {
+        let Some(rewrites) = self.ns_rewrites.as_deref() else {
+            return RewriteOutcome::Untouched(t);
+        };
+        let Some(action) = rewrites.actions.get(&t.span.lo) else {
+            return RewriteOutcome::Untouched(t);
+        };
+        match action {
+            CompiledAction::Swap(sym) => {
+                t.kind = TokKind::Identifier(*sym);
+                self.stamp_events(next, t.span.lo);
+                self.push_delivered(t);
+                RewriteOutcome::Pushed
+            }
+            CompiledAction::Drop => RewriteOutcome::Dropped,
+            CompiledAction::Path { symbols, inline_last } => {
+                let syms = symbols.clone();
+                let inline_last = *inline_last;
+                let kw_inline = rewrites.kw_inline;
+                let span = t.span;
+                let first_flags = t.flags;
+                self.stamp_events(next, span.lo);
+                for (i, &sym) in syms.iter().enumerate() {
+                    if i > 0 {
+                        self.push_delivered(Token {
+                            kind: TokKind::Punct(Punct::ColonColon),
+                            span,
+                            flags: TokFlags::empty(),
+                        });
+                        if inline_last && i + 1 == syms.len() {
+                            self.push_delivered(Token {
+                                kind: TokKind::Identifier(kw_inline),
+                                span,
+                                flags: TokFlags::empty(),
+                            });
+                        }
+                    }
+                    self.push_delivered(Token {
+                        kind: TokKind::Identifier(sym),
+                        span,
+                        flags: if i == 0 { first_flags } else { TokFlags::empty() },
+                    });
+                }
+                RewriteOutcome::Pushed
+            }
+            CompiledAction::WrapOpen(wrappers) => {
+                let wrappers = wrappers.clone();
+                let kw_namespace = rewrites.kw_namespace;
+                let span = t.span;
+                let first_flags = t.flags;
+                self.stamp_events(next, span.lo);
+                self.push_delivered(Token {
+                    kind: TokKind::Identifier(kw_namespace),
+                    span,
+                    flags: first_flags,
+                });
+                for (i, &sym) in wrappers.iter().enumerate() {
+                    if i > 0 {
+                        self.push_delivered(Token {
+                            kind: TokKind::Punct(Punct::ColonColon),
+                            span,
+                            flags: TokFlags::empty(),
+                        });
+                    }
+                    self.push_delivered(Token {
+                        kind: TokKind::Identifier(sym),
+                        span,
+                        flags: TokFlags::empty(),
+                    });
+                }
+                self.push_delivered(Token {
+                    kind: TokKind::Punct(Punct::LBrace),
+                    span,
+                    flags: TokFlags::empty(),
+                });
+                t.flags = TokFlags::empty();
+                self.push_delivered(t);
+                RewriteOutcome::Pushed
+            }
+            CompiledAction::WrapClose => {
+                let span = t.span;
+                self.stamp_events(next, span.lo);
+                self.push_delivered(t);
+                self.push_delivered(Token {
+                    kind: TokKind::Punct(Punct::RBrace),
+                    span,
+                    flags: TokFlags::empty(),
+                });
+                RewriteOutcome::Pushed
             }
         }
     }

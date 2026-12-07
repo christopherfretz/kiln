@@ -3156,6 +3156,7 @@ impl Sema<'_, '_> {
 
     /// A parameter-declaration ([dcl.fct]/3): its type, adjusted
     /// ([dcl.fct]/5: arrays and functions become pointers).
+    #[allow(clippy::too_many_lines, reason = "parameter declaration checks and ParamInfo assembly")]
     pub fn act_on_param_declarator(&mut self, ds: &DeclSpec, d: &Declarator) -> ParamInfo {
         // [dcl.stc]/2: no storage class but `register`, which C++17
         // removed and clang accepts as an extension (an error by default,
@@ -3286,6 +3287,7 @@ impl Sema<'_, '_> {
                 Some(l) if nttp => l,
                 _ => ds.type_loc.unwrap_or(ds.loc),
             },
+            type_after: d.after,
             ref_loc: if d.ellipsis.is_none() { Self::outer_ref_loc(d) } else { Loc::INVALID },
             chunk_loc: if d.ellipsis.is_none() { Self::inner_chunk_loc(d) } else { Loc::INVALID },
             decl: None,
@@ -3965,6 +3967,23 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the namespace opening a template specialization or explicit
+    /// instantiation `x` is written in (or that namespace qualifier `q`
+    /// names) in `DeclArena::written_ns` (spec/ast.md §4.1; WP-2626,
+    /// WP-4738).
+    pub(crate) fn note_spec_written_ns(&mut self, x: DeclId, q: Option<DeclId>, lexical: DeclId) {
+        if let Some(q) = q
+            && self.kind_of(q) == DeclKind::Namespace
+        {
+            self.note_written_ns(x, Some(q));
+        } else {
+            let ns = self.ast.redecl_context(lexical);
+            if self.kind_of(ns) == DeclKind::Namespace {
+                self.ast.decls.set_written_ns(x, ns);
+            }
+        }
+    }
+
     /// The context a declarator declares into, and its lexical context.
     pub(crate) fn decl_contexts(&self, d: &Declarator) -> (DeclId, DeclId) {
         if let Some(q) = d.qualifier {
@@ -4368,6 +4387,12 @@ impl Sema<'_, '_> {
             }
         }
         p
+    }
+
+    /// The latest declaration in `d`'s redeclaration chain that is not an
+    /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
+    pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
+        self.ast.latest_non_directive(d)
     }
 
     /// The declarations of `dname` in namespace `ctx` an unqualified friend
@@ -5934,6 +5959,7 @@ impl Sema<'_, '_> {
             && self.is_instantiation_dependent_type(underlying)
         {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
+            self.note_decl_type_span(td, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(td, ds, d.name_loc());
         } else if ds.loc.is_valid() && ds.loc != d.name_loc() && self.in_unnamed_class() {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
@@ -7912,6 +7938,7 @@ impl Sema<'_, '_> {
                 default_loc: Loc::INVALID,
                 range: (loc, loc),
                 type_loc: loc,
+                type_after: Loc::INVALID,
                 ref_loc: Loc::INVALID,
                 chunk_loc: Loc::INVALID,
                 decl: None,
@@ -8028,6 +8055,9 @@ impl Sema<'_, '_> {
             self.ast.decls.set_param_static_array(pd, p.array_static);
             if p.range.0.is_valid() && p.range.0 != p.loc {
                 let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+                if self.is_instantiation_dependent_type(p.ty) {
+                    self.note_decl_type_span(pd, p.range.0, p.range.0, p.range.0, p.type_after);
+                }
                 if p.type_loc.is_valid()
                     && p.type_loc != p.loc
                     && self.is_instantiation_dependent_type(p.ty)
@@ -8509,6 +8539,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.decls.cold.begin_loc.insert(f, ds.loc);
         }
         if self.is_instantiation_dependent_type(ty) {
+            self.note_decl_type_span(f, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(f, ds, d.name_loc());
             self.note_ref_loc(f, d, ty);
         }
@@ -9523,7 +9554,15 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
-        self.note_written_ns(v, d.qualifier);
+        if prev_ok.is_some_and(|p| {
+            self.ast.member_spec_info(self.ast.first(p)).is_some_and(|(_, i)| {
+                i.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+            })
+        }) {
+            self.note_spec_written_ns(v, d.qualifier, lexical);
+        } else {
+            self.note_written_ns(v, d.qualifier);
+        }
         if let Some(p) = attr_prev {
             self.after_def_prev = Some((v, Some(p)));
         }
@@ -9538,6 +9577,7 @@ impl Sema<'_, '_> {
         // As for a typedef (§5.8): `static int (*s)(typename T::type);`.
         if ds.loc.is_valid() && ds.loc != d.name_loc() && self.is_instantiation_dependent_type(ty) {
             let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            self.note_decl_type_span(v, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(v, ds, d.name_loc());
         } else if ds.loc.is_valid()
             && ds.loc != d.name_loc()
@@ -11401,7 +11441,8 @@ impl Sema<'_, '_> {
     /// instantiated on use (WP-3819).
     pub(crate) fn instantiated_friend_definition(&self, f: DeclId) -> Option<DeclId> {
         self.ast.redecls_of(f).filter(|&y| y != f).find(|&y| {
-            self.ast.decls.get(y).misc().friend() != FriendKind::None
+            !self.ast.decls.get(y).misc().expl_inst_directive()
+                && self.ast.decls.get(y).misc().friend() != FriendKind::None
                 && !self.is_dependent_friend_fn(y)
                 && self.ast.instantiated_from(y).is_some_and(|p| {
                     self.ast.decls.function(p).is_some_and(|x| x.body.is_some())
@@ -12170,6 +12211,7 @@ impl Sema<'_, '_> {
             self.ast.templates.update_member_spec(i, |m| {
                 m.kind = kiln_ast::templates::SpecKind::ExplicitSpecialization;
             });
+            self.note_spec_written_ns(d, None, self.ctx);
         }
     }
 
@@ -12427,10 +12469,10 @@ impl Sema<'_, '_> {
             // a reference).
             let p =
                 self.act_on_tag(keyword, name, qualifier, TagUse::Reference, scoped, fixed, loc);
-            if !self.act_on_explicit_member_class_inst(p, qual_nns, nloc)
-                && self.templ.explicit_inst.take().is_some()
-                && !self.is_invalid_decl(p)
-            {
+            if let Some(inst) = self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc) {
+                return inst;
+            }
+            if self.templ.explicit_inst.take().is_some() && !self.is_invalid_decl(p) {
                 let t = self.qualified_decl_name(p);
                 let n = self.diag(
                     DiagId::note_nontemplate_decl_here,
@@ -12632,8 +12674,11 @@ impl Sema<'_, '_> {
                 {
                     // `[extern] template struct C<args>::I;` explicitly
                     // instantiates a member class ([temp.explicit]/3).
-                    let inst = qualifier.is_some()
-                        && self.act_on_explicit_member_class_inst(p, qual_nns, nloc);
+                    let inst = if qualifier.is_some() {
+                        self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc)
+                    } else {
+                        None
+                    };
                     if head.is_none() {
                         self.check_member_tag_redeclared(p, nloc);
                     }
@@ -12644,9 +12689,9 @@ impl Sema<'_, '_> {
                     // class redeclaration `struct N; struct N;` and an
                     // enumeration redeclaration `enum class E : int;` (clang
                     // `ActOnTag`, WP-3874): all join `p`'s chain (below).
-                    if inst {
+                    if let Some(inst) = inst {
                         self.module_merge_hidden_redecl(p);
-                        return p;
+                        return inst;
                     }
                     if head.is_none() && is_enum {
                         self.module_merge_hidden_redecl(p);

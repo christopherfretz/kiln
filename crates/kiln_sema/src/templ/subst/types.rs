@@ -160,7 +160,10 @@ impl Substituter<'_, '_, '_> {
             return Ok(q);
         }
         self.check_stack(|_| loc)?;
-        let inner = self.ty_node(q.without_quals(), loc, use_)?;
+        let carry_mark = self.sema.attempt_carry_mark();
+        let inner = self.ty_node(q.without_quals(), loc, use_);
+        self.sema.finish_carry_node(carry_mark, false);
+        let inner = inner?;
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);
         }
@@ -451,6 +454,9 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.ast.types.member_pointer(p, c.ty()))
             }
             TypeView::ConstantArray(a) => {
+                if let Some(s) = self.sema.ast.types.inst_bound(&a) {
+                    self.written_hole_expr(s);
+                }
                 let e = self.ty(a.elem, loc)?;
                 // The written innermost `[` ([`Self::chunk_loc`]).
                 let at = self.chunk_loc.take().unwrap_or(loc);
@@ -511,6 +517,7 @@ impl Substituter<'_, '_, '_> {
                 self.chunk(e, Chunk::Array { size: None, loc: at }, loc)
             }
             TypeView::VariableArray { elem, size } => {
+                self.written_hole_expr(size);
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.expr(size)?;
@@ -525,12 +532,22 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
                 let s = self.expr(s)?;
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
+                match self.sema.ast.types.exc_spec(&p) {
+                    ExcSpec::NoexceptExpr { expr, .. } => self.written_hole_expr(expr),
+                    ExcSpec::DependentNoexcept(pr) => {
+                        if let Some(expr) = self.sema.ast.types.profile_expr(pr) {
+                            self.written_hole_expr(expr);
+                        }
+                    }
+                    _ => {}
+                }
                 // A function declaration's own type: each part at its
                 // written occurrence (§5.8).
                 let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
@@ -863,6 +880,7 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.tag_type(i))
             }
             TypeView::DependentName { keyword, nns, name } => {
+                let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = self.take_failed_nns();
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
@@ -898,7 +916,7 @@ impl Substituter<'_, '_, '_> {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
                     let r = self.sema.ast.types.dependent_name(keyword, n, name);
-                    self.rebuilt_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
                     return Ok(r);
                 }
                 let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
@@ -1189,6 +1207,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let e = self.ty(elem, loc)?;
                 // Diagnosed at the attribute, as clang does.
                 let at = match self.sema.inst.type_attr_locs.get(&s) {
@@ -1216,6 +1235,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
+                self.written_hole_expr(s);
                 let p = self.ty(pointee, loc)?;
                 let at = match self.sema.inst.type_attr_locs.get(&s) {
                     Some(&l) => l,
@@ -1235,6 +1255,7 @@ impl Substituter<'_, '_, '_> {
                     TypeUse::Type => (false, None),
                     TypeUse::Qualifier { rebuilt_prefix } => (true, rebuilt_prefix),
                 };
+                let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = if as_nns { None } else { self.take_failed_nns() };
                 let n = match rebuilt_prefix.map_or_else(|| self.nns(nns, loc), Ok) {
                     Ok(n) => {
@@ -1309,7 +1330,7 @@ impl Substituter<'_, '_, '_> {
                         .ast
                         .types
                         .dependent_template_specialization(keyword, n, name, args);
-                    self.rebuilt_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
                     return Ok(r);
                 }
                 // `T::template X<args>` ([temp.names]/5): the member
