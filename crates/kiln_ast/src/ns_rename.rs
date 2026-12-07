@@ -1235,7 +1235,7 @@ fn validate_rewrite_tokens(
             return Err(NsViewError::MacroOperatorOrDirective(loc));
         }
         let exp = sm.expansion_loc(loc);
-        if !exp.is_file() || lies_in_directive(sm, exp, &mut dir_cache) {
+        if !exp.is_file() || lies_in_directive(sm, exp, lex_opts, &mut dir_cache) {
             return Err(NsViewError::MacroOperatorOrDirective(loc));
         }
         if !loc.is_macro() {
@@ -1327,15 +1327,16 @@ fn validate_rewrite_tokens(
     Ok(())
 }
 
-/// True when file location `loc` lies on a logical line whose first
-/// non-whitespace, non-comment token is `#` or `%:`.
+/// True when file location `loc` lies on a preprocessing directive line
+/// (`#` or `%:` at the start of a logical line).
 fn lies_in_directive(
     sm: &SourceManager,
     loc: Loc,
+    lex_opts: LexOptions,
     cache: &mut HashMap<FileId, Vec<(u32, u32)>>,
 ) -> bool {
     let Some((file, off)) = sm.offset_of(loc) else { return true };
-    let ranges = cache.entry(file).or_insert_with(|| directive_ranges(sm.text(file).as_bytes()));
+    let ranges = cache.entry(file).or_insert_with(|| directive_ranges(sm, file, lex_opts));
     offset_in_ranges(ranges, off)
 }
 
@@ -1344,280 +1345,47 @@ fn offset_in_ranges(ranges: &[(u32, u32)], off: u32) -> bool {
     ranges.get(idx).is_some_and(|&(start, end)| off >= start && off < end)
 }
 
-fn skip_line_splice(text: &[u8], i: usize) -> Option<usize> {
-    if text.get(i) != Some(&b'\\') {
-        return None;
-    }
-    let mut k = i + 1;
-    while k < text.len() && matches!(text[k], b' ' | b'\t') {
-        k += 1;
-    }
-    match text.get(k) {
-        Some(b'\r') => Some(if text.get(k + 1) == Some(&b'\n') { k + 2 } else { k + 1 }),
-        Some(b'\n') => Some(k + 1),
-        _ => None,
-    }
-}
-
-fn next_logical_byte(text: &[u8], mut i: usize) -> Option<(u8, usize)> {
-    while let Some(next) = skip_line_splice(text, i) {
-        i = next;
-    }
-    text.get(i).map(|&b| (b, i + 1))
-}
-
-fn skip_block_comment(text: &[u8], mut i: usize) -> usize {
-    while i < text.len() {
-        if let Some(next) = skip_line_splice(text, i) {
-            i = next;
-            continue;
-        }
-        if text[i] == b'*'
-            && let Some((b'/', after)) = next_logical_byte(text, i + 1)
-        {
-            return after;
-        }
-        i += 1;
-    }
-    text.len()
-}
-
-fn skip_quoted(text: &[u8], mut i: usize, quote: u8) -> usize {
-    while i < text.len() {
-        if let Some(next) = skip_line_splice(text, i) {
-            i = next;
-            continue;
-        }
-        match text[i] {
-            b'\n' | b'\r' => return i,
-            b'\\' => {
-                i += 1;
-                if let Some((_, after)) = next_logical_byte(text, i) {
-                    i = after;
-                }
-            }
-            b if b == quote => return i + 1,
-            _ => i += 1,
-        }
-    }
-    text.len()
-}
-
-fn skip_raw_string(text: &[u8], quote_pos: usize) -> Option<usize> {
-    let delim_start = quote_pos + 1;
-    let mut j = delim_start;
-    while j < text.len() && j - delim_start <= 16 {
-        let b = text[j];
-        if b == b'(' {
-            let delim = &text[delim_start..j];
-            let mut k = j + 1;
-            while k < text.len() {
-                if text[k] == b')'
-                    && text.get(k + 1..k + 1 + delim.len()) == Some(delim)
-                    && text.get(k + 1 + delim.len()) == Some(&b'"')
-                {
-                    return Some(k + 2 + delim.len());
-                }
-                k += 1;
-            }
-            return Some(text.len());
-        }
-        if matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r' | b'\n' | b'\\' | b')') {
-            return None;
-        }
-        j += 1;
-    }
-    None
-}
-
-fn skip_ucn(text: &[u8], i: usize) -> Option<usize> {
-    if text.get(i) != Some(&b'\\') {
-        return None;
-    }
-    let (kind, after_kind) = next_logical_byte(text, i + 1)?;
-    match kind {
-        b'u' | b'U' => {
-            if let Some((b'{', mut m)) = next_logical_byte(text, after_kind) {
-                while let Some((b, next)) = next_logical_byte(text, m) {
-                    m = next;
-                    if b == b'}' {
-                        return Some(m);
-                    }
-                    if !b.is_ascii_hexdigit() {
-                        return None;
-                    }
-                }
-                return None;
-            }
-            let digits = if kind == b'u' { 4 } else { 8 };
-            let mut k = after_kind;
-            for _ in 0..digits {
-                let (b, next) = next_logical_byte(text, k)?;
-                if !b.is_ascii_hexdigit() {
-                    return None;
-                }
-                k = next;
-            }
-            Some(k)
-        }
-        b'N' => {
-            let (b'{', mut m) = next_logical_byte(text, after_kind)? else { return None };
-            while let Some((b, next)) = next_logical_byte(text, m) {
-                m = next;
-                if b == b'}' {
-                    return Some(m);
-                }
-                if matches!(b, b'\n' | b'\r') {
-                    return None;
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-fn skip_pp_number(text: &[u8], mut i: usize) -> usize {
-    while i < text.len() {
-        if let Some(next) = skip_line_splice(text, i) {
-            i = next;
-        } else if let Some(next) = skip_ucn(text, i) {
-            i = next;
-        } else if matches!(
-            text[i],
-            b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'.' | b'\'' | 0x80..=0xff
-        ) {
-            let exp = matches!(text[i], b'e' | b'E' | b'p' | b'P');
-            i += 1;
-            if exp && let Some((b'+' | b'-', after)) = next_logical_byte(text, i) {
-                i = after;
-            }
-        } else {
-            break;
-        }
-    }
-    i
-}
-
-fn skip_ident_or_raw_string(text: &[u8], mut i: usize) -> usize {
-    let mut prefix = [0u8; 4];
-    let mut plen = 0usize;
-    let mut pure_ascii_ident = true;
-    while i < text.len() {
-        if let Some(next) = skip_line_splice(text, i) {
-            i = next;
-        } else if let Some(next) = skip_ucn(text, i) {
-            pure_ascii_ident = false;
-            i = next;
-        } else if matches!(text[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_') {
-            if plen < prefix.len() {
-                prefix[plen] = text[i];
-            }
-            plen += 1;
-            i += 1;
-        } else if matches!(text[i], b'$' | 0x80..=0xff) {
-            pure_ascii_ident = false;
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    if pure_ascii_ident
-        && plen <= 3
-        && matches!(&prefix[..plen], b"R" | b"LR" | b"uR" | b"UR" | b"u8R")
-        && let Some((b'"', after_quote)) = next_logical_byte(text, i)
-        && let Some(after) = skip_raw_string(text, after_quote - 1)
-    {
-        return after;
-    }
-    i
-}
-
-/// Scans `text` from the start of the file, returning sorted half-open byte
-/// ranges `[start, end)` of preprocessing directives (respecting multi-line
-/// block comments, line comments, line splices, raw strings, and quoted
-/// literals).
-fn directive_ranges(text: &[u8]) -> Vec<(u32, u32)> {
+/// Scans `file` with `kiln_lex::Lexer`, returning sorted half-open byte ranges
+/// `[start, end)` of preprocessing directives. Driving the scan through the
+/// real lexer ensures exact agreement on comments, raw strings, UCNs, line
+/// splices, digraphs, trigraphs, pp-numbers, and Unicode whitespace.
+fn directive_ranges(sm: &SourceManager, file: FileId, lex_opts: LexOptions) -> Vec<(u32, u32)> {
+    let base = sm.loc(file, 0);
+    let opts = LexOptions { keep_comments: false, ..lex_opts };
+    let interner = Interner::new();
+    let mut lexer = Lexer::new(sm, &interner, file, base, opts);
     let mut ranges = Vec::new();
-    let mut at_line_start = true;
     let mut dir_start: Option<u32> = None;
-    let mut i = 0;
+    let mut dir_end: u32 = 0;
 
-    while i < text.len() {
-        if let Some(next) = skip_line_splice(text, i) {
-            i = next;
+    loop {
+        let tok = lexer.next();
+        if tok.kind == TokKind::Eof {
+            break;
+        }
+        let lo = tok.span.lo.to_raw().saturating_sub(base.to_raw());
+        let hi = tok.span.hi.to_raw().saturating_sub(base.to_raw());
+        if tok.kind == TokKind::Eod {
+            if let Some(start) = dir_start.take() {
+                ranges.push((start, dir_end.max(lo)));
+            }
             continue;
         }
-        match text[i] {
-            b'\n' | b'\r' => {
-                if let Some(start) = dir_start.take() {
-                    ranges.push((start, u32::try_from(i).unwrap_or(u32::MAX)));
-                }
-                i += if text[i] == b'\r' && text.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
-                at_line_start = true;
+        if tok.has(kiln_lex::TokFlags::START_OF_LINE) {
+            if let Some(start) = dir_start.take() {
+                ranges.push((start, dir_end));
             }
-            b' ' | b'\t' | b'\x0b' | b'\x0c' => i += 1,
-            b'/' => match next_logical_byte(text, i + 1) {
-                Some((b'*', after)) => i = skip_block_comment(text, after),
-                Some((b'/', after)) => {
-                    i = after;
-                    while i < text.len() {
-                        if let Some(next) = skip_line_splice(text, i) {
-                            i = next;
-                        } else if matches!(text[i], b'\n' | b'\r') {
-                            break;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                }
-                _ => {
-                    at_line_start = false;
-                    i += 1;
-                }
-            },
-            b'#' if at_line_start => {
-                dir_start = Some(u32::try_from(i).unwrap_or(u32::MAX));
-                at_line_start = false;
-                i += 1;
+            if tok.kind == TokKind::Punct(Punct::Hash) {
+                dir_start = Some(lo);
+                dir_end = hi;
+                lexer.set_in_directive(true);
             }
-            b'%' if at_line_start => {
-                at_line_start = false;
-                if let Some((b':', after)) = next_logical_byte(text, i + 1) {
-                    dir_start = Some(u32::try_from(i).unwrap_or(u32::MAX));
-                    i = after;
-                } else {
-                    i += 1;
-                }
-            }
-            b'"' | b'\'' => {
-                at_line_start = false;
-                i = skip_quoted(text, i + 1, text[i]);
-            }
-            b'0'..=b'9' => {
-                at_line_start = false;
-                i = skip_pp_number(text, i);
-            }
-            b'.' if next_logical_byte(text, i + 1).is_some_and(|(b, _)| b.is_ascii_digit()) => {
-                at_line_start = false;
-                i = skip_pp_number(text, i);
-            }
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | 0x80..=0xff => {
-                at_line_start = false;
-                i = skip_ident_or_raw_string(text, i);
-            }
-            b'\\' if skip_ucn(text, i).is_some() => {
-                at_line_start = false;
-                i = skip_ident_or_raw_string(text, i);
-            }
-            _ => {
-                at_line_start = false;
-                i += 1;
-            }
+        } else if dir_start.is_some() {
+            dir_end = hi;
         }
     }
     if let Some(start) = dir_start {
-        ranges.push((start, u32::try_from(text.len()).unwrap_or(u32::MAX)));
+        ranges.push((start, dir_end));
     }
     ranges
 }
@@ -1772,50 +1540,57 @@ mod tests {
     }
 
     #[test]
-    fn directive_ranges_handles_multiline_comments_splices_and_raw_strings() {
+    fn directive_ranges_handles_multiline_comments_splices_raw_strings_and_unicode_ws() {
+        let scan = |src: &str| {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+            directive_ranges(&sm, file, LexOptions::new(Std::Cxx26))
+        };
+
         // Multi-line block comment containing a line starting with `#` does not
         // turn following code into a directive.
-        let src = b"namespace llvm { int v = 1; }\n/* c\n#x */ int a = llvm::v;\n";
-        let ranges = directive_ranges(src);
+        let src = "namespace llvm { int v = 1; }\n/* c\n#x */ int a = llvm::v;\n";
+        let ranges = scan(src);
         assert!(ranges.is_empty(), "{ranges:?}");
 
         // Block comment preceding `#define` keeps `#` at start of logical line.
-        let src = b"/* c\n*/ #define X llvm::v\nint ok = llvm::v;\n";
-        let ranges = directive_ranges(src);
-        let dir_off = u32::try_from(src.windows(7).position(|w| w == b"llvm::v").unwrap()).unwrap();
-        let ok_off = u32::try_from(src.windows(6).position(|w| w == b"int ok").unwrap()).unwrap();
+        let src = "/* c\n*/ #define X llvm::v\nint ok = llvm::v;\n";
+        let ranges = scan(src);
+        let dir_off = u32::try_from(src.find("llvm::v").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.find("int ok").unwrap()).unwrap();
         assert!(offset_in_ranges(&ranges, dir_off));
         assert!(!offset_in_ranges(&ranges, ok_off));
 
         // Block comment spanning lines inside a directive keeps the directive open.
-        let src = b"#define FOO /* c\n*/ bar\nint ok;\n";
-        let ranges = directive_ranges(src);
-        let bar_off = u32::try_from(src.windows(3).position(|w| w == b"bar").unwrap()).unwrap();
-        let ok_off = u32::try_from(src.windows(6).position(|w| w == b"int ok").unwrap()).unwrap();
+        let src = "#define FOO /* c\n*/ bar\nint ok;\n";
+        let ranges = scan(src);
+        let bar_off = u32::try_from(src.find("bar").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.find("int ok").unwrap()).unwrap();
         assert!(offset_in_ranges(&ranges, bar_off));
         assert!(!offset_in_ranges(&ranges, ok_off));
 
         // Raw string containing `#` at start of line, and digit separator before directive.
-        let src = b"const char* s = R\"(\n#not_dir\n)\";\nint n = 1'000;\n%:define Z 1\n";
-        let ranges = directive_ranges(src);
-        let not_dir =
-            u32::try_from(src.windows(8).position(|w| w == b"#not_dir").unwrap()).unwrap();
-        let z_off = u32::try_from(src.windows(8).position(|w| w == b"define Z").unwrap()).unwrap();
+        let src = "const char* s = R\"(\n#not_dir\n)\";\nint n = 1'000;\n%:define Z 1\n";
+        let ranges = scan(src);
+        let not_dir = u32::try_from(src.find("#not_dir").unwrap()).unwrap();
+        let z_off = u32::try_from(src.find("define Z").unwrap()).unwrap();
         assert!(!offset_in_ranges(&ranges, not_dir));
         assert!(offset_in_ranges(&ranges, z_off));
 
-        // `$`, non-ASCII UTF-8, UCN, line-spliced, and pp-number prefixes
-        // ending in `R` before `"(` are NOT raw-string literals, so following
-        // `#pragma` directives must still be recorded.
+        // Non-raw-string prefixes (`$`, UTF-8, UCN, spliced, pp-number) and
+        // Unicode whitespace (NBSP U+00A0, ideographic space U+3000, and NBSP
+        // before a raw string containing `/*`) all agree with `kiln_lex`.
         for src in [
             "const char *k = a$R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
             "const char *k = \u{00e9}R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
             "const char *k = \\u00e9R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
             "const char *k = a\\\nR\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
             "auto k = .5R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "\u{00a0}#pragma foo llvm::tag\n",
+            "\u{3000}#pragma foo llvm::tag\n",
+            "const char *k =\u{00a0}R\"(a\"/*)\";\n#pragma foo llvm::tag\n/* */\n",
         ] {
-            let bytes = src.as_bytes();
-            let ranges = directive_ranges(bytes);
+            let ranges = scan(src);
             let tag_off = u32::try_from(src.find("llvm::tag").unwrap()).unwrap();
             assert!(offset_in_ranges(&ranges, tag_off), "missed pragma in:\n{src}");
         }

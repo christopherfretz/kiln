@@ -895,6 +895,45 @@ fn directive_scanner_comments_and_non_raw_string_prefixes() {
             "{label}: expected MacroOperatorOrDirective refusal"
         );
     }
+
+    // Unicode whitespace (NBSP U+00A0, ideographic space U+3000) before `#pragma`
+    // or before a raw string containing `/*` must agree with `kiln_lex` and refuse.
+    for (label, src) in [
+        (
+            "nbsp_line_start",
+            "namespace llvm { constexpr int tag = 8; }\n\
+             \u{00a0}#pragma clang attribute push(__attribute__((annotate(\"k\", llvm::tag))), apply_to = function)\n\
+             void tagged_fn();\n\
+             #pragma clang attribute pop\n",
+        ),
+        (
+            "ideographic_space_line_start",
+            "namespace llvm { constexpr int tag = 8; }\n\
+             \u{3000}#pragma clang attribute push(__attribute__((annotate(\"k\", llvm::tag))), apply_to = function)\n\
+             void tagged_fn();\n\
+             #pragma clang attribute pop\n",
+        ),
+        (
+            "nbsp_before_raw_string",
+            "namespace llvm { constexpr int tag = 8; }\n\
+             const char *k =\u{00a0}R\"(a\"/*)\";\n\
+             #pragma clang attribute push(__attribute__((annotate(\"k\", llvm::tag))), apply_to = function)\n\
+             void tagged_fn();\n\
+             #pragma clang attribute pop\n\
+             /* */\n",
+        ),
+    ] {
+        let u = parse(src);
+        let target = [u.sym("mason")];
+        let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &target)], ..Default::default() };
+        assert!(
+            matches!(
+                rename_rewrites(&u.ast, &u.sm, &cf),
+                Err(NsViewError::MacroOperatorOrDirective(_))
+            ),
+            "{label}: expected MacroOperatorOrDirective refusal"
+        );
+    }
 }
 
 // --- 4. Every §4.3 refusal rule ---
