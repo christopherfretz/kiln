@@ -466,17 +466,26 @@ pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
 }
 
 /// A reached occurrence can lose its ordinary miss only when the attempt
-/// records the binding or a negative lookup for it.
+/// records a concrete binding or negative lookup for it (rows carrying
+/// `SUBST_DEPENDENT` do not cover). For `Failed` or `Rejected`
+/// `SubstKind::Deduction` keys, [`deduction_key_covers_occurrence`] extends
+/// this rule so a `SUBST_DEPENDENT` row from an explicit-argument step is
+/// also covered when a same-`(template, args)` memo-delegated `Failed` or
+/// `Rejected` `Deduction` key (followed transitively through at most 4
+/// delegation hops) covers `entry` concretely.
 pub(crate) fn attempt_rows_cover(rows: &[SubstRef], entry: WrittenRefId) -> bool {
     rows.iter().any(|row| {
         row.entry == entry && row.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(row)
     })
 }
 
-/// Whether a `Deduction` key covers a reached occurrence `entry`: either its
-/// own rows bind `entry` concretely, or its explicit-argument step left `entry`
-/// `SUBST_DEPENDENT` and a same-`(template, args)` memo-delegated `Deduction`
-/// key binds `entry` concretely.
+/// Whether a `Failed` or `Rejected` `Deduction` key covers a reached
+/// occurrence `entry`: either its own rows cover `entry` concretely via
+/// [`attempt_rows_cover`], or its explicit-argument step recorded a
+/// `SUBST_DEPENDENT` row for `entry` and a delegated `Failed` or `Rejected`
+/// `Deduction` key with the exact same `(template, canonical args)` — followed
+/// transitively through at most 4 delegation hops — covers `entry` concretely
+/// (spec/ast.md §18.14.12).
 pub(crate) fn deduction_key_covers_occurrence(
     refs: &WrittenRefs,
     template: DeclId,
@@ -1161,7 +1170,7 @@ impl Sema<'_, '_> {
                     .delegations
                     .iter()
                     .all(|d| self.ast.written_refs.subst_delegations(existing).contains(d));
-                let miss_added = s.misses != 0 && self.ast.written_refs.subst_misses(existing) == 0;
+                let miss_added = s.misses > self.ast.written_refs.subst_misses(existing);
                 if !rows_covered || !delegs_covered || miss_added || scope_invalid {
                     self.ast.written_refs.mark_subst_diverged(existing);
                 }
@@ -6152,6 +6161,557 @@ mod tests {
                 s.ast.written_refs.subst_diverged(k2),
                 "exact-identity outcome mismatch must mark k2 diverged"
             );
+        });
+    }
+
+    /// WP-4732: `deduction_key_covers_occurrence` only lets a
+    /// `SUBST_DEPENDENT` row lose its miss when a delegated `Failed`/`Rejected`
+    /// `Deduction` key with the exact same `(template, canonical args)` — within
+    /// depth 4 — binds the occurrence concretely. Pin negatives: wrong canonical
+    /// args, wrong template, non-`Failed`/`Rejected` target (`Substituted`),
+    /// past depth 4 (5 hops), no delegation, non-`Deduction` delegation, and
+    /// missing `SUBST_DEPENDENT` row — each keeping its key miss AND its
+    /// discarded-attempt `SpecMiss`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "pins all four negative delegation-coverage cases plus depth-4 boundary"
+    )]
+    fn deduction_delegation_coverage_negatives_and_depth_limit() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, FailReason, SUBST_DEPENDENT, SubstAccountCommit,
+            SubstDelegation, SubstFail, SubstKeyId, SubstOutcome,
+        };
+
+        let dep_row = |w: WrittenRefId| SubstRef {
+            entry: w,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: SUBST_DEPENDENT,
+            how: RefLookup::Unqualified,
+        };
+
+        let entry_at = |s: &mut Sema<'_, '_>, lo: u32| {
+            s.ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(Loc::from_raw(lo), Loc::from_raw(lo + 1)),
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on")
+        };
+
+        let check_discarded = |s: &mut Sema<'_, '_>,
+                               ft: DeclId,
+                               k: SubstKeyId,
+                               w: WrittenRefId,
+                               expect_miss: bool| {
+            let before = s.ast.written_refs.spec_misses().len();
+            let active = s.begin_written_substitution_attempt(ft, None);
+            assert!(active, "attempt should activate");
+            s.key_scopes.substitution_attempts.last_mut().unwrap().occurrences.push(w);
+            let attempt = s.end_written_substitution_attempt(active);
+            s.record_discarded_attempt(attempt, Some(k), None, false);
+            let added = s.ast.written_refs.spec_misses().len() - before;
+            assert_eq!(added, usize::from(expect_miss), "unexpected spec_miss delta for {k:?}");
+        };
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 2);
+            let ft_other = dummy_fn_template(s, 2);
+            let w_args = entry_at(s, 10);
+            let w_tmpl = entry_at(s, 20);
+            let w_succ = entry_at(s, 30);
+            let w_kind = entry_at(s, 40);
+            let w_chain = entry_at(s, 50);
+            let a_main = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+            ]);
+            let a_other = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+            let a_succ = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+            let a_chain = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::LONG),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+
+            // Commit a concrete Rejected Deduction key on `(ft, a_other)` (wrong args).
+            let id_other_args = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_other_args.0), row(w_args, ft));
+            let _k_other_args = s
+                .close_deduction_key(
+                    id_other_args,
+                    super::DeductionClose::Rejected {
+                        args: a_other,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w_args],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("wrong-args target commits");
+
+            // Commit a concrete Rejected Deduction key on `(ft_other, a_main)` (wrong template).
+            let id_other_tmpl = s.key_scope_open_deduction(ft_other).unwrap();
+            let _ = s.key_scope_push(sref(s, id_other_tmpl.0), row(w_tmpl, ft_other));
+            let _k_other_tmpl = s
+                .close_deduction_key(
+                    id_other_tmpl,
+                    super::DeductionClose::Rejected {
+                        args: a_main,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w_tmpl],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("wrong-template target commits");
+
+            // Commit a concrete Substituted Deduction key on `(ft, a_succ)` (non-Failed/Rejected).
+            let succ_extra = DeductionExtra::new(DeductionStep::Post, 0, 0).encode();
+            let _k_succ = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Substituted,
+                    ft,
+                    a_succ,
+                    succ_extra,
+                    &[row(w_succ, ft)],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        foreign: 0,
+                        misses: 0,
+                        region_decl: None,
+                        delegations: &[],
+                        not_reached: &[],
+                        after_failure: &[],
+                        failure: None,
+                        diverged: false,
+                        reach_short: &[],
+                    },
+                )
+                .expect("Substituted target commits");
+
+            // Commit a concrete Failed Alias key on `(ft, a_main)` (wrong SubstKind).
+            let _k_alias = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Failed,
+                    ft,
+                    a_main,
+                    0,
+                    &[row(w_kind, ft)],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        foreign: 0,
+                        misses: 0,
+                        region_decl: None,
+                        delegations: &[],
+                        not_reached: &[],
+                        after_failure: &[],
+                        failure: Some(SubstFail {
+                            entry: Some(w_kind),
+                            child: SubstFail::NO_CHILD,
+                            reason: FailReason::MISMATCH,
+                        }),
+                        diverged: false,
+                        reach_short: &[],
+                    },
+                )
+                .expect("Alias target commits");
+
+            // Negative 1: wrong canonical args on delegated Deduction key keeps its miss.
+            let id_neg_args = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_neg_args.0), dep_row(w_args));
+            s.key_scope_delegate_to(
+                id_neg_args,
+                SubstKind::Deduction,
+                ft,
+                a_other,
+                DeductionExtra::new(DeductionStep::Post, 0, 0).encode(),
+            );
+            let k_neg_args = s
+                .close_deduction_key(
+                    id_neg_args,
+                    super::DeductionClose::Rejected {
+                        args: a_main,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w_args],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("neg-args commits");
+            assert!(!super::deduction_key_covers_occurrence(
+                &s.ast.written_refs,
+                ft,
+                a_main,
+                s.ast.written_refs.subst_rows(k_neg_args),
+                s.ast.written_refs.subst_delegations(k_neg_args),
+                w_args,
+            ));
+            assert_eq!(s.ast.written_refs.subst_misses(k_neg_args), 1, "wrong args keeps miss");
+            assert_eq!(s.ast.written_refs.subst_key(k_neg_args).unaccounted(), Some(1));
+            check_discarded(s, ft, k_neg_args, w_args, true);
+
+            // Negative 2: wrong template on delegated Deduction key keeps its miss.
+            let id_neg_tmpl = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_neg_tmpl.0), dep_row(w_tmpl));
+            s.key_scope_delegate_to(
+                id_neg_tmpl,
+                SubstKind::Deduction,
+                ft_other,
+                a_main,
+                DeductionExtra::new(DeductionStep::Post, 0, 0).encode(),
+            );
+            let k_neg_tmpl = s
+                .close_deduction_key(
+                    id_neg_tmpl,
+                    super::DeductionClose::Rejected {
+                        args: a_main,
+                        step: DeductionStep::Post,
+                        explicit_count: 2,
+                        index: 0,
+                        reached: &[w_tmpl],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("neg-template commits");
+            assert!(!super::deduction_key_covers_occurrence(
+                &s.ast.written_refs,
+                ft,
+                a_main,
+                s.ast.written_refs.subst_rows(k_neg_tmpl),
+                s.ast.written_refs.subst_delegations(k_neg_tmpl),
+                w_tmpl,
+            ));
+            assert_eq!(s.ast.written_refs.subst_misses(k_neg_tmpl), 1, "wrong template keeps miss");
+            assert_eq!(s.ast.written_refs.subst_key(k_neg_tmpl).unaccounted(), Some(1));
+            check_discarded(s, ft, k_neg_tmpl, w_tmpl, true);
+
+            // Negative 3: non-Failed/Rejected target (Substituted) with same (template, args) keeps its miss.
+            let id_neg_succ = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_neg_succ.0), dep_row(w_succ));
+            s.key_scope_delegate_to(id_neg_succ, SubstKind::Deduction, ft, a_succ, succ_extra);
+            let k_neg_succ = s
+                .close_deduction_key(
+                    id_neg_succ,
+                    super::DeductionClose::Rejected {
+                        args: a_succ,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[w_succ],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("neg-substituted commits");
+            assert!(!super::deduction_key_covers_occurrence(
+                &s.ast.written_refs,
+                ft,
+                a_succ,
+                s.ast.written_refs.subst_rows(k_neg_succ),
+                s.ast.written_refs.subst_delegations(k_neg_succ),
+                w_succ,
+            ));
+            assert_eq!(
+                s.ast.written_refs.subst_misses(k_neg_succ),
+                1,
+                "Substituted target keeps miss"
+            );
+            assert_eq!(s.ast.written_refs.subst_key(k_neg_succ).unaccounted(), Some(1));
+            check_discarded(s, ft, k_neg_succ, w_succ, true);
+
+            // Negative 4: non-Deduction delegation (Alias) on same (template, args) keeps its miss.
+            let id_neg_kind = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_neg_kind.0), dep_row(w_kind));
+            s.key_scope_delegate_to(id_neg_kind, SubstKind::Alias, ft, a_main, 0);
+            let k_neg_kind = s
+                .close_deduction_key(
+                    id_neg_kind,
+                    super::DeductionClose::Rejected {
+                        args: a_main,
+                        step: DeductionStep::Post,
+                        explicit_count: 3,
+                        index: 0,
+                        reached: &[w_kind],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("neg-kind commits");
+            assert!(!super::deduction_key_covers_occurrence(
+                &s.ast.written_refs,
+                ft,
+                a_main,
+                s.ast.written_refs.subst_rows(k_neg_kind),
+                s.ast.written_refs.subst_delegations(k_neg_kind),
+                w_kind,
+            ));
+            assert_eq!(s.ast.written_refs.subst_misses(k_neg_kind), 1, "Alias target keeps miss");
+            assert_eq!(s.ast.written_refs.subst_key(k_neg_kind).unaccounted(), Some(1));
+            check_discarded(s, ft, k_neg_kind, w_kind, true);
+
+            // Depth boundary: build a chain d0 <- d1 <- d2 <- d3 <- d4 <- d5 on `(ft, a_chain)`.
+            // Hops 1..=4 cover `w_chain` (0 misses, no SpecMiss); hop 5 (past depth 4) keeps its miss.
+            let id_d0 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id_d0.0), row(w_chain, ft));
+            let _k_d0 = s
+                .close_deduction_key(
+                    id_d0,
+                    super::DeductionClose::Rejected {
+                        args: a_chain,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w_chain],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("d0 commits");
+
+            for hop in 1usize..=5 {
+                let prev_extra = DeductionExtra::new(DeductionStep::Post, hop - 1, 0).encode();
+                let id_hop = s.key_scope_open_deduction(ft).unwrap();
+                let _ = s.key_scope_push(sref(s, id_hop.0), dep_row(w_chain));
+                s.key_scope_delegate_to(id_hop, SubstKind::Deduction, ft, a_chain, prev_extra);
+                let k_hop = s
+                    .close_deduction_key(
+                        id_hop,
+                        super::DeductionClose::Rejected {
+                            args: a_chain,
+                            step: DeductionStep::Post,
+                            explicit_count: hop,
+                            index: 0,
+                            reached: &[w_chain],
+                            stable: true,
+                            memo_spec: None,
+                        },
+                    )
+                    .expect("chain hop commits");
+                let should_cover = hop <= 4;
+                assert_eq!(
+                    super::deduction_key_covers_occurrence(
+                        &s.ast.written_refs,
+                        ft,
+                        a_chain,
+                        s.ast.written_refs.subst_rows(k_hop),
+                        s.ast.written_refs.subst_delegations(k_hop),
+                        w_chain,
+                    ),
+                    should_cover,
+                    "hop={hop} coverage mismatch"
+                );
+                let expected_misses = u16::from(!should_cover);
+                assert_eq!(
+                    s.ast.written_refs.subst_misses(k_hop),
+                    expected_misses,
+                    "hop={hop} misses mismatch"
+                );
+                assert_eq!(
+                    s.ast.written_refs.subst_key(k_hop).unaccounted(),
+                    Some(expected_misses),
+                    "hop={hop} unaccounted mismatch"
+                );
+                check_discarded(s, ft, k_hop, w_chain, !should_cover);
+            }
+
+            // Negative 5: a key without a `SUBST_DEPENDENT` row for `w_chain` is NOT covered
+            // even when delegating to a same-`(template, args)` key that binds `w_chain`.
+            let d0_deleg = [SubstDelegation {
+                kind: SubstKind::Deduction,
+                template: ft,
+                args: a_chain,
+                extra: DeductionExtra::new(DeductionStep::Post, 0, 0).encode(),
+            }];
+            assert!(!super::deduction_key_covers_occurrence(
+                &s.ast.written_refs,
+                ft,
+                a_chain,
+                &[],
+                &d0_deleg,
+                w_chain,
+            ));
+        });
+    }
+
+    /// WP-4732: same-`explicit_count` memo replay flags any added miss
+    /// (`s.misses > existing_misses`, including `0 -> 1` and `1 -> 2` while
+    /// preserving `1 -> 1`), and a different-`explicit_count` replay with no
+    /// evidence and invalid scope yields `None` without diverging the earlier key.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers miss-increase (0->1, 1->1, 1->2) and invalid-scope no-key cases"
+    )]
+    fn deduction_memo_replay_miss_increase_and_invalid_scope_no_key() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::DeductionStep;
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 2);
+            let w1 = entry(s);
+            let a_zero = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::INT),
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+            ]);
+            let a_one = s.ast.types.arg_list(&[
+                TemplateArg::ty(kiln_ast::QualType::CHAR),
+                TemplateArg::ty(kiln_ast::QualType::INT),
+            ]);
+
+            // Commit Post/e0 with 0 misses on `a_zero`.
+            let id0 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id0.0), row(w1, ft));
+            let k0 = s
+                .close_deduction_key(
+                    id0,
+                    super::DeductionClose::Rejected {
+                        args: a_zero,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("k0 commits");
+            assert_eq!(s.ast.written_refs.subst_misses(k0), 0);
+
+            // Different-count replay with no evidence and invalid scope (`stable: false`)
+            // yields `None` and does NOT mark `k0` diverged.
+            let id_inv = s.key_scope_open_deduction(ft).unwrap();
+            assert_eq!(
+                s.close_deduction_key(
+                    id_inv,
+                    super::DeductionClose::Rejected {
+                        args: a_zero,
+                        step: DeductionStep::Post,
+                        explicit_count: 1,
+                        index: 0,
+                        reached: &[],
+                        stable: false,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                None,
+                "different-count no-evidence invalid-scope replay must yield None"
+            );
+            assert!(!s.ast.written_refs.subst_diverged(k0));
+
+            // Same-count replay adding a miss (0 -> 1) marks `k0` diverged.
+            let id0_miss = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scopes.scopes[id0_miss.0 as usize].misses = 1;
+            assert_eq!(
+                s.close_deduction_key(
+                    id0_miss,
+                    super::DeductionClose::Rejected {
+                        args: a_zero,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k0)
+            );
+            assert!(s.ast.written_refs.subst_diverged(k0), "0 -> 1 miss must mark diverged");
+
+            // Commit Post/e0 with 1 miss on `a_one`: replay with 1 miss stays clean,
+            // replay with 2 misses (1 -> 2) marks diverged.
+            let id1 = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id1.0), row(w1, ft));
+            s.key_scopes.scopes[id1.0 as usize].misses = 1;
+            let k1 = s
+                .close_deduction_key(
+                    id1,
+                    super::DeductionClose::Rejected {
+                        args: a_one,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("k1 commits");
+            assert_eq!(s.ast.written_refs.subst_misses(k1), 1);
+            assert!(!s.ast.written_refs.subst_diverged(k1));
+
+            let id1_same = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scopes.scopes[id1_same.0 as usize].misses = 1;
+            assert_eq!(
+                s.close_deduction_key(
+                    id1_same,
+                    super::DeductionClose::Rejected {
+                        args: a_one,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k1)
+            );
+            assert!(!s.ast.written_refs.subst_diverged(k1), "1 -> 1 miss must not diverge");
+
+            let id1_more = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scopes.scopes[id1_more.0 as usize].misses = 2;
+            assert_eq!(
+                s.close_deduction_key(
+                    id1_more,
+                    super::DeductionClose::Rejected {
+                        args: a_one,
+                        step: DeductionStep::Post,
+                        explicit_count: 0,
+                        index: 0,
+                        reached: &[],
+                        stable: true,
+                        memo_spec: Some(ft),
+                    },
+                ),
+                Some(k1)
+            );
+            assert!(s.ast.written_refs.subst_diverged(k1), "1 -> 2 miss must mark diverged");
         });
     }
 }
