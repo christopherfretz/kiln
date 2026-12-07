@@ -78,7 +78,8 @@ jobs:
     name: unit ${{ matrix.group }}
     if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 45
+    # Provisional (WP-4772): 3x projected arm parse/driver-2 full-job median (~17-20m); remeasure after 3 land runs.
+    timeout-minutes: 60
     container: &debugger-container
       image: gcc:16.1.0-trixie
       options: --cap-add=SYS_PTRACE
