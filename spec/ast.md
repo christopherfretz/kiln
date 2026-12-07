@@ -13107,8 +13107,13 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier, or unqualified lookup of a namespace or
-  alias is non-empty when lookup found a declaration, and empty for a
+  through a type-valued specifier, unqualified lookup of a namespace or
+  alias, or a replayed enclosing-class binding on a member `Alias` or
+  `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
+  and unqualified lookups through an enclosing specialization's
+  `UsingShadow` (WP-4767, including member functions, overloaded
+  `using`-declaration sets, variables, enumerators, types, and
+  templates)—is non-empty when lookup found a declaration, and empty for a
   miss. A complete non-function route set for an unqualified name reached
   through a directive includes at least one ordinary route through such a
   directive. Unqualified uses of namespace-scope anonymous-union members
@@ -13118,9 +13123,10 @@ PCH/BMI round-trip tests in `written_refs.rs`
   non-member candidates lookup found (even when none were viable), and is
   empty when neither ordinary lookup nor any associated namespace or class
   found a non-member candidate (or for a member-only operator). Other
-  complete sets are non-empty iff a non-member function was selected. A
-  member function or operator found by those lookups, or a built-in
-  candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
+  complete sets are non-empty iff a non-member function was selected;
+  outside the qualified, specifier, and replayed member-key forms above, a
+  member function or operator found by an ordinary/ADL lookup, or a
+  built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
   raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
