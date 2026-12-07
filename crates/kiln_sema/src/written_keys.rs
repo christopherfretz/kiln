@@ -3373,16 +3373,19 @@ impl Sema<'_, '_> {
         outer.sort_unstable_by_key(|&(id, _)| id);
         let mut routed = FxHashSet::default();
         for (_, mut row) in outer {
-            let is_direct_enum_const =
-                row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
-                    && row.naming_class.is_none()
-                    && row.found.is_none();
+            let is_direct_enum_const = row.how == kiln_ast::written_refs::RefLookup::Qualified
+                && self.ast.written_refs.get(row.entry).qualifier.link() != QualLink::None
+                && row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
+                && row.naming_class.is_none()
+                && row.found.is_none();
             let requires_route = !is_direct_enum_const && row.flags & SPEC_BUILTIN == 0;
             if requires_route {
                 needs_route.insert(row.entry);
             }
-            if row.routes.is_none()
-                && let Some(class) = row.naming_class.or_else(|| {
+            let using_owner = row
+                .naming_class
+                .is_none()
+                .then(|| {
                     row.found.and_then(|found| {
                         (self.kind_of(found) == DeclKind::UsingShadow)
                             .then(|| self.ast.decls.get(found).ctx())
@@ -3395,7 +3398,10 @@ impl Sema<'_, '_> {
                             })
                     })
                 })
-            {
+                .flatten();
+            let needs_member_routes = row.routes.is_none()
+                || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
+            if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
                 let role = self.ast.written_refs.get(row.entry).role;
                 row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
             }

@@ -3515,21 +3515,24 @@ static_assert(Probe<ScopedE, Empty>::ok == 0);
 
 /// [temp.mem], [namespace.udecl] (WP-4765, WP-4767). Unqualified lookups
 /// resolved through a dependent `using`-declaration of an enclosing class
-/// (`using T::V;`, `using T::x;`, `using typename T::T_mem;`, `using T::fn;`,
-/// nested member classes, pack-expanded `using Ts::V...;`, and SFINAE failures
+/// (`using T::V;`, `using T::x;`, `using typename T::T_mem;`, single and
+/// overloaded `using T::fn;`, nested member classes, pack-expanded
+/// `using Ts::V...;`, two-level re-exports, in-body instantiation, trial-before-
+/// concrete cache order, out-of-line member definitions, and SFINAE failures
 /// after resolving them) carry `naming_class == None` and `found == Some(shadow)`
 /// (`DeclKind::UsingShadow`). Replaying them onto member `Alias` and
-/// `DefaultArg` keys records a complete `RouteKind::Member { class }` route
-/// from the enclosing class specialization owning `shadow` to `shadow`, closing
-/// every key cleanly (`unaccounted=0`, `subst_misses=0`).
+/// `DefaultArg` keys records a complete `RouteKind::Member { class }` route set
+/// from the enclosing class specialization owning `shadow` to the visible
+/// `UsingShadow`(s) found there, closing every key cleanly (`unaccounted=0`,
+/// `subst_misses=0`).
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "covers enumerator, var, type, fn, nested, pack, and SFINAE using-decls"
+    reason = "covers enumerator, var, type, single/overloaded fn, nested, pack, re-export, in-body, trial, out-of-line, and SFINAE using-decls"
 )]
 fn member_alias_and_default_unqualified_using_decl_records_member_routes() {
     use kiln_ast::decl::DeclKind;
-    use kiln_ast::written_refs::{Route, RouteKind, SubstKind, SubstOutcome};
+    use kiln_ast::written_refs::{Route, RouteKind, SUBST_DEPENDENT, SubstKind, SubstOutcome};
 
     const SRC: &str = "\
 struct Base {
@@ -3537,6 +3540,10 @@ struct Base {
   static constexpr int x = 7;
   using T_mem = int;
   static constexpr int fn(int a) { return a + 1; }
+};
+struct BaseOver {
+  static constexpr int fn2(int a) { return a + 1; }
+  static constexpr int fn2(double) { return 9; }
 };
 enum class SE { V = 2 };
 struct UseEnum { using enum SE; };
@@ -3571,10 +3578,46 @@ template<class T> struct O2 : T {
     template<class U, class W = P<T_mem, (int)sizeof(U)>> struct Dt2 {};
   };
 };
+template<class T> struct O3 : T {
+  using T::fn2;
+  template<class U> using Ifn2 = P<U, fn2(1)>;
+  template<class U, int N = fn2(1) + (int)sizeof(U)> struct Dfn2 {};
+};
 template<class... Ts> struct PackO : Ts... {
   using Ts::V...;
   template<class U> using Ip = P<U, (int)V>;
   template<class U, int N = (int)V + (int)sizeof(U)> struct Dp {};
+};
+// Two-level re-export: L2 re-exports L1<T>::V.
+template<class T> struct L1 : T { using T::V; };
+template<class T> struct L2 : L1<T> {
+  using L1<T>::V;
+  template<class U> using Il2 = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct Dl2 {};
+};
+// Member alias and default used inside the class body during instantiation.
+template<class T> struct OInBody : T {
+  using T::V;
+  template<class U> using IBody = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DBody {};
+  IBody<int> m_alias;
+  DBody<int> m_def;
+};
+// SFINAE / concept trial before concrete use (cache-order check).
+template<class T> struct OTrial : T {
+  using T::V;
+  template<class U> using ITrial = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DTrial {};
+};
+// Out-of-line member class template definition.
+template<class T> struct OOutOfLine : T {
+  using T::V;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DOut;
+};
+template<class T>
+template<class U, int N>
+struct OOutOfLine<T>::DOut {
+  static constexpr int value = N;
 };
 
 O<Base>::I<int> a;
@@ -3591,8 +3634,21 @@ O2<MidBase>::Inner::I2<int> k;
 O2<MidBase>::Inner::D2<int> l;
 O2<MidBase>::Inner::It2<int> m;
 O2<MidBase>::Inner::Dt2<int> n;
+O3<BaseOver>::Ifn2<int> o3_a;
+O3<BaseOver>::Dfn2<int> o3_b;
 PackO<Base>::Ip<int> o;
 PackO<Base>::Dp<int> p;
+L2<Base>::Il2<int> l2_a;
+L2<Base>::Dl2<int> l2_b;
+OInBody<Base> in_body;
+template<class T> concept HasTrial = requires {
+  typename OTrial<T>::template ITrial<int>;
+  typename OTrial<T>::template DTrial<int>;
+};
+static_assert(HasTrial<Base>);
+OTrial<Base>::ITrial<int> after_trial_a;
+OTrial<Base>::DTrial<int> after_trial_d;
+static_assert(OOutOfLine<Base>::DOut<int>::value == 10);
 
 template<class T> concept BadAliasProbe = requires { typename O<T>::template BadI<int>; };
 template<class T> concept BadDefaultProbe = requires { typename O<T>::template BadD<int>; };
@@ -3608,6 +3664,7 @@ static_assert(!BadDefaultProbe<Base>);
             let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
             let mut completed_aliases = 0;
             let mut completed_defaults = 0;
+            let mut def_time_defaults = 0;
             let mut failed_aliases = 0;
             let mut failed_defaults = 0;
             for (id, key) in refs.subst_keys() {
@@ -3617,6 +3674,25 @@ static_assert(!BadDefaultProbe<Base>);
                 let tmpl_name = name(key.template).unwrap_or("");
                 assert_eq!(key.unaccounted(), Some(0), "{tmpl_name} compat={compat}");
                 assert_eq!(refs.subst_misses(id), 0, "{tmpl_name} compat={compat}");
+                let using_row = refs
+                    .subst_rows(id)
+                    .iter()
+                    .find(|r| {
+                        matches!(
+                            sm.span_text(refs.get(r.entry).range),
+                            Some("V" | "x" | "T_mem" | "fn" | "fn2")
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("expected using-decl row on {tmpl_name} compat={compat}")
+                    });
+                // Definition-time key for `DBody<int> m_def;` inside uninstantiated `OInBody<T>`.
+                if using_row.flags & SUBST_DEPENDENT != 0 {
+                    assert_eq!(key.kind, SubstKind::DefaultArg, "{tmpl_name} compat={compat}");
+                    assert_eq!(tmpl_name, "DBody", "compat={compat}");
+                    def_time_defaults += 1;
+                    continue;
+                }
                 match (key.kind, key.outcome) {
                     (SubstKind::Alias, SubstOutcome::Substituted) => completed_aliases += 1,
                     (SubstKind::DefaultArg, SubstOutcome::Substituted) => completed_defaults += 1,
@@ -3624,18 +3700,6 @@ static_assert(!BadDefaultProbe<Base>);
                     (SubstKind::DefaultArg, SubstOutcome::Failed) => failed_defaults += 1,
                     other => panic!("unexpected key outcome {other:?} for {tmpl_name}"),
                 }
-                let using_row = refs
-                    .subst_rows(id)
-                    .iter()
-                    .find(|r| {
-                        matches!(
-                            sm.span_text(refs.get(r.entry).range),
-                            Some("V" | "x" | "T_mem" | "fn")
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        panic!("expected using-decl row on {tmpl_name} compat={compat}")
-                    });
                 assert_eq!(using_row.naming_class, None, "{tmpl_name} compat={compat}");
                 let shadow = using_row
                     .found
@@ -3646,21 +3710,98 @@ static_assert(!BadDefaultProbe<Base>);
                 if matches!(tmpl_name, "I2" | "D2" | "It2" | "Dt2") {
                     assert_eq!(name(owner_class), Some("O2"), "{tmpl_name} compat={compat}");
                 }
+                // For two-level re-export L2, the member route must start at L2<Base>.
+                if matches!(tmpl_name, "Il2" | "Dl2") {
+                    assert_eq!(name(owner_class), Some("L2"), "{tmpl_name} compat={compat}");
+                }
                 assert!(
                     refs.subst_routes_complete(using_row),
                     "expected complete member route on {tmpl_name} compat={compat}"
                 );
-                assert_eq!(
-                    refs.subst_routes(using_row),
-                    &[Route { kind: RouteKind::Member { class: owner_class }, found: shadow }],
-                    "{tmpl_name} compat={compat}"
-                );
+                let routes = refs.subst_routes(using_row);
+                let expected_route =
+                    Route { kind: RouteKind::Member { class: owner_class }, found: shadow };
+                if matches!(tmpl_name, "Ifn2" | "Dfn2") {
+                    // Overloaded `using T::fn2;` lists both overloaded UsingShadows in O3<BaseOver>.
+                    assert_eq!(routes.len(), 2, "{tmpl_name} compat={compat}");
+                    assert!(
+                        routes.iter().all(|r| {
+                            r.kind == RouteKind::Member { class: owner_class }
+                                && ast.decls.get(r.found).kind() == DeclKind::UsingShadow
+                        }),
+                        "{tmpl_name} routes={routes:?} compat={compat}"
+                    );
+                    assert!(
+                        routes.contains(&expected_route),
+                        "{tmpl_name} missing selected shadow route compat={compat}"
+                    );
+                } else {
+                    assert_eq!(routes, &[expected_route], "{tmpl_name} compat={compat}");
+                }
             }
             assert_eq!(
-                (completed_aliases, completed_defaults, failed_aliases, failed_defaults),
-                (8, 8, 1, 1),
+                (
+                    completed_aliases,
+                    completed_defaults,
+                    def_time_defaults,
+                    failed_aliases,
+                    failed_defaults,
+                ),
+                (12, 13, 1, 1, 1),
                 "compat={compat}"
             );
+        });
+    }
+}
+
+/// [basic.lookup.qual], [temp.mem] (WP-4767 F2). The direct-enumerator
+/// no-route exemption in `replay_member_enclosing_rows` applies ONLY to
+/// qualified enumeration-member lookups (`how == Qualified`, non-`None`
+/// qualifier). An unqualified enumerator binding with `naming_class == None`
+/// and `found == None` (for instance, an unqualified `V` inside nested
+/// `O<Base>::N<OtherE>`) must NOT be exempted and must fail closed with a
+/// key-scoped miss (`unaccounted=1`, `subst_misses=1`).
+#[test]
+fn member_alias_and_default_unqualified_unshadowed_enumerator_fails_closed() {
+    use kiln_ast::written_refs::{RefLookup, SubstKind};
+
+    const SRC: &str = "\
+template<class, int> struct P {};
+struct Base { enum { V = 6 }; };
+struct OtherE { enum { V = 9 }; };
+template<class T> struct O : T {
+  using T::V;
+  template<class X> struct N : X {
+    template<class U> using I = P<U, (int)V>;
+    template<class U, int M = (int)V + (int)sizeof(U)> struct D {};
+  };
+};
+O<Base>::N<OtherE>::I<int> x;
+O<Base>::N<OtherE>::D<int> y;
+";
+    let _ = parse_written_refs_keys_parity("wp4767-unqual-enum-fail-closed.cpp", SRC);
+
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let (mut aliases, mut defaults) = (0, 0);
+            for (id, key) in refs.subst_keys() {
+                match key.kind {
+                    SubstKind::Alias => aliases += 1,
+                    SubstKind::DefaultArg => defaults += 1,
+                    other => panic!("unexpected key kind {other:?}"),
+                }
+                let [row] = refs.subst_rows(id) else {
+                    panic!("expected 1 row on {:?} compat={compat}", key.kind)
+                };
+                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("V"));
+                assert_eq!(row.how, RefLookup::Unqualified, "compat={compat}");
+                assert_eq!(row.naming_class, None, "compat={compat}");
+                assert_eq!(row.found, None, "compat={compat}");
+                assert_eq!(key.unaccounted(), Some(1), "must fail closed, compat={compat}");
+                assert_eq!(refs.subst_misses(id), 1, "expected key-scoped miss, compat={compat}");
+            }
+            assert_eq!((aliases, defaults), (1, 1), "compat={compat}");
         });
     }
 }
