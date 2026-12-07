@@ -2975,16 +2975,25 @@ impl Sema<'_, '_> {
         };
         let subst_failed = result.is_err() || sfinae_trapped;
         if let Some(key) = key {
-            if let Ok(arg) = result
+            if !aborted && self.key_scope_records(key) {
+                let tmpl = self.key_scopes.scopes[key.0 as usize].template;
+                let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
+                let pairs = self.inst_context_pairs(ctx);
+                if let Ok(arg) = result
+                    && !sfinae_trapped
+                {
+                    self.replay_member_default_arg_rows(key, &pairs, false);
+                    let args = self.ast.types.arg_list(&[arg]);
+                    self.key_scope_set_root(key, &[RootSlot::args(args)]);
+                } else if subst_failed && self.inst.stack.is_sfinae() {
+                    self.replay_member_default_arg_rows(key, &pairs, true);
+                }
+            } else if !aborted
+                && let Ok(arg) = result
                 && !sfinae_trapped
-                && !aborted
             {
                 let args = self.ast.types.arg_list(&[arg]);
-                if self.key_scope_records(key) {
-                    self.key_scope_set_root(key, &[RootSlot::args(args)]);
-                } else {
-                    self.check_skip_root_args(key, args);
-                }
+                self.check_skip_root_args(key, args);
             }
             let close = if aborted {
                 crate::written_keys::CloseKind::Aborted

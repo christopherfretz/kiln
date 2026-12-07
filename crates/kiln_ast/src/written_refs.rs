@@ -634,8 +634,13 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
-    /// Class member lookup through a type-valued qualifier
-    /// ([class.member.lookup]).
+    /// Class member lookup ([class.member.lookup]): through a type-valued
+    /// qualifier, a replayed enclosing-class qualified member lookup, or an
+    /// unqualified lookup through an enclosing class's dependent
+    /// `using`-declaration replayed onto a member `Alias` or `DefaultArg` key
+    /// (where `class` is the enclosing specialization owning the instantiated
+    /// `UsingShadow`, even when the lookup began inside a nested class;
+    /// WP-4537, WP-4657, WP-4659, WP-4767).
     Member {
         /// The class searched, by its first declaration.
         class: DeclId,

@@ -3434,6 +3434,500 @@ fn member_alias_key_keeps_outer_lookup_routes() {
     }
 }
 
+/// [temp.mem], [temp.alias]/2, [enum.udecl] (WP-4765). Member alias keys
+/// reading direct enumerators (`E::V`) through an enclosing template parameter
+/// complete with `unaccounted=0` and no member route, while class-member,
+/// inherited, virtual-diamond, dependent-base, `using enum`, and `using`-decl
+/// enumerators require and record complete `RouteKind::Member` routes.
+#[test]
+fn member_alias_key_enclosing_enumerators_and_using_routes() {
+    use kiln_ast::written_refs::{Route, RouteKind, SubstKind};
+
+    const SRC: &str = "\
+template<class, int> struct P {};
+enum class ScopedE { V = 2 };
+enum UnscopedE { V = 3 };
+struct ClsUnscoped { enum { V = 4 }; };
+struct ClsScoped { enum class EC { V = 5 }; };
+struct AliasHolder { using E = ScopedE; };
+struct Base { enum { V = 6 }; };
+struct Derived : Base {};
+struct VBase { enum { V = 7 }; };
+struct L : virtual VBase {};
+struct R : virtual VBase {};
+struct Diamond : L, R {};
+struct UseEnum { using enum ScopedE; };
+struct UseDecl { using ScopedE::V; };
+struct SelfUsingEnum { enum class EC { V = 8 }; using enum EC; };
+struct BaseUE { using enum ScopedE; };
+struct DerUE : BaseUE {};
+struct DerUsingBase : Base { using Base::V; };
+template<class B> struct DepDer : B {};
+template<class B> struct DepUsingDecl : B { using B::V; };
+
+template<class T> struct O { template<class U> using AliasV = P<U, (int)T::V>; };
+template<class T> struct OScoped { template<class U> using AliasECV = P<U, (int)T::EC::V>; };
+template<class T> struct OAlias { template<class U> using AliasEV = P<U, (int)T::E::V>; };
+
+O<ScopedE>::AliasV<int> a1;
+O<UnscopedE>::AliasV<int> a2;
+O<ClsUnscoped>::AliasV<int> a3;
+OScoped<ClsScoped>::AliasECV<int> a4;
+OAlias<AliasHolder>::AliasEV<int> a5;
+O<Derived>::AliasV<int> a6;
+O<Diamond>::AliasV<int> a7;
+O<UseEnum>::AliasV<int> a8;
+O<UseDecl>::AliasV<int> a9;
+O<SelfUsingEnum>::AliasV<int> a10;
+O<DerUE>::AliasV<int> a11;
+O<DerUsingBase>::AliasV<int> a12;
+O<DepDer<Base>>::AliasV<int> a13;
+O<DepDer<UseEnum>>::AliasV<int> a14;
+O<DepUsingDecl<Base>>::AliasV<int> a15;
+O<DepUsingDecl<UseEnum>>::AliasV<int> a16;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let tok = |r: &kiln_ast::written_refs::SubstRef| sm.span_text(refs.get(r.entry).range);
+            let (mut nested, mut member, mut shadow, mut direct) = (0, 0, 0, 0);
+            for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias) {
+                assert_eq!((key.unaccounted(), refs.subst_misses(id)), (Some(0), 0));
+                let alias = name(key.template).unwrap();
+                let rows = refs.subst_rows(id);
+                if matches!(alias, "AliasECV" | "AliasEV") {
+                    assert_eq!(rows.len(), 2, "{alias}");
+                    let want = if alias == "AliasECV" { "EC" } else { "E" };
+                    let outer = rows.iter().find(|r| tok(r) == Some(want)).unwrap();
+                    let inner = rows.iter().find(|r| tok(r) == Some("V")).unwrap();
+                    assert!(refs.subst_routes_complete(outer), "{alias}");
+                    assert!(matches!(
+                        refs.subst_routes(outer),
+                        [Route { kind: RouteKind::Member { .. }, .. }]
+                    ));
+                    assert_eq!((inner.naming_class, inner.found), (None, None));
+                    nested += 1;
+                } else {
+                    let [row] = rows else { panic!("expected 1 row for {alias}") };
+                    assert_eq!(tok(row), Some("V"));
+                    if let Some(class) = row.naming_class {
+                        let found = row.found.unwrap_or_else(|| row.entity.unwrap());
+                        assert!(refs.subst_routes_complete(row), "class={:?}", name(class));
+                        assert_eq!(
+                            refs.subst_routes(row),
+                            &[Route { kind: RouteKind::Member { class }, found }]
+                        );
+                        member += 1;
+                        shadow += usize::from(row.found.is_some());
+                    } else {
+                        assert_eq!(row.found, None);
+                        assert_eq!(refs.subst_routes(row), &[]);
+                        direct += 1;
+                    }
+                }
+            }
+            assert_eq!((nested, member, shadow, direct), (2, 12, 8, 2));
+        });
+    }
+}
+
+/// [temp.mem], [temp.alias]/2, [over.built] (WP-4765). Member alias keys
+/// reading enclosing built-in operators, ADL operators, member operators, and
+/// SFINAE failures after an enclosing scoped-enum lookup complete with
+/// `unaccounted=0` and preserve ADL sets and routes.
+#[test]
+fn member_alias_key_enclosing_builtins_adl_and_sfinae() {
+    use kiln_ast::written_refs::{Route, RouteKind, SPEC_BUILTIN, SubstKind};
+
+    let src = "\
+template<class, int> struct P {};
+template<class...> using void_t = void;
+enum class ScopedE { V = 2 };
+namespace N {
+  enum E { V = 3 };
+  constexpr int operator+(E, E) { return 42; }
+  enum Plain { W = 4 };
+}
+struct MemOp { constexpr int operator+(MemOp) const { return 11; } };
+namespace AdlCls {
+  struct S {};
+  constexpr int operator+(S, S) { return 13; }
+}
+template<class T> struct OBuiltin {
+  template<class U> using AliasOp = P<U, (int)(T(1) + T(2)) + (int)sizeof(U)>;
+};
+template<class T> struct OAdl {
+  template<class U> using AliasAddV = P<U, (int)(T::V + T::V) + (int)sizeof(U)>;
+};
+template<class T> struct OPlain {
+  template<class U> using AliasAddW = P<U, (int)(T::W + T::W) + (int)sizeof(U)>;
+};
+template<class T> struct OObj {
+  template<class U> using AliasAddObj = P<U, (int)(T{} + T{}) + (int)sizeof(U)>;
+};
+template<class T> struct OFail {
+  template<class U> using FailAfterEnum = P<typename U::missing, (int)T::V>;
+};
+template<class T, class U, class = void> struct Probe { static constexpr int ok = 0; };
+template<class T, class U>
+struct Probe<T, U, void_t<typename OFail<T>::template FailAfterEnum<U>>> {
+  static constexpr int ok = 1;
+};
+struct Empty {};
+
+OBuiltin<int>::AliasOp<char> b1;
+OAdl<N::E>::AliasAddV<char> b2;
+OPlain<N::Plain>::AliasAddW<char> b3;
+OObj<MemOp>::AliasAddObj<char> b4;
+OObj<AdlCls::S>::AliasAddObj<char> b5;
+static_assert(Probe<ScopedE, Empty>::ok == 0);
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut seen = 0;
+            for (id, key) in refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias) {
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}");
+                assert_eq!(refs.subst_misses(id), 0, "compat={compat}");
+                let rows = refs.subst_rows(id);
+                match name(key.template).unwrap() {
+                    "AliasOp" => {
+                        assert_eq!(rows.len(), 1);
+                        assert_ne!(rows[0].flags & SPEC_BUILTIN, 0);
+                    }
+                    "AliasAddV" => {
+                        assert_eq!(rows.len(), 3);
+                        let op = rows
+                            .iter()
+                            .find(|r| sm.span_text(refs.get(r.entry).range) == Some("+"))
+                            .unwrap();
+                        assert!(refs.subst_routes_complete(op));
+                        assert!(matches!(
+                            refs.subst_routes(op),
+                            [Route { kind: RouteKind::AdlNamespace { .. }, .. }]
+                        ));
+                    }
+                    "AliasAddW" => {
+                        assert_eq!(rows.len(), 3);
+                        let op = rows
+                            .iter()
+                            .find(|r| sm.span_text(refs.get(r.entry).range) == Some("+"))
+                            .unwrap();
+                        assert_ne!(op.flags & SPEC_BUILTIN, 0);
+                        assert!(op.adl.is_some());
+                    }
+                    "AliasAddObj" => {
+                        assert_eq!(rows.len(), 1);
+                        assert!(refs.subst_routes_complete(&rows[0]));
+                    }
+                    "FailAfterEnum" => {
+                        assert!(refs.subst_fail(id).is_some());
+                        assert_eq!(rows.len(), 2);
+                    }
+                    other => panic!("unexpected alias key {other}"),
+                }
+                seen += 1;
+            }
+            assert_eq!(seen, 6);
+        });
+    }
+}
+
+/// [temp.mem], [namespace.udecl] (WP-4765, WP-4767). Unqualified lookups
+/// resolved through a dependent `using`-declaration of an enclosing class
+/// (`using T::V;`, `using T::x;`, `using typename T::T_mem;`, single and
+/// overloaded `using T::fn;`, nested member classes, pack-expanded
+/// `using Ts::V...;`, two-level re-exports, in-body instantiation, trial-before-
+/// concrete cache order, out-of-line member definitions, and SFINAE failures
+/// after resolving them) carry `naming_class == None` and `found == Some(shadow)`
+/// (`DeclKind::UsingShadow`). Replaying them onto member `Alias` and
+/// `DefaultArg` keys records a complete `RouteKind::Member { class }` route set
+/// from the enclosing class specialization owning `shadow` to the visible
+/// `UsingShadow`(s) found there, closing every key cleanly (`unaccounted=0`,
+/// `subst_misses=0`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers enumerator, var, type, single/overloaded fn, nested, pack, re-export, in-body, trial, out-of-line, and SFINAE using-decls"
+)]
+fn member_alias_and_default_unqualified_using_decl_records_member_routes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{Route, RouteKind, SUBST_DEPENDENT, SubstKind, SubstOutcome};
+
+    const SRC: &str = "\
+struct Base {
+  enum { V = 6 };
+  static constexpr int x = 7;
+  using T_mem = int;
+  static constexpr int fn(int a) { return a + 1; }
+};
+struct BaseOver {
+  static constexpr int fn2(int a) { return a + 1; }
+  static constexpr int fn2(double) { return 9; }
+};
+enum class SE { V = 2 };
+struct UseEnum { using enum SE; };
+struct MidBase : Base {};
+struct VirtBase : virtual Base {};
+template<class, int> struct P {};
+template<class, int> struct NoType {};
+template<class...> using void_t = void;
+
+template<class T> struct O : T {
+  using T::V;
+  template<class U> using I = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct D {};
+  template<class U> using BadI = typename NoType<U, (int)V>::missing;
+  template<class U, class W = typename NoType<U, (int)V>::missing> struct BadD {};
+};
+template<class T> struct O2 : T {
+  using T::x;
+  using typename T::T_mem;
+  using T::fn;
+  using T::V;
+  template<class U> using Ix = P<U, x>;
+  template<class U, int N = x + (int)sizeof(U)> struct Dx {};
+  template<class U> using It = P<T_mem, (int)sizeof(U)>;
+  template<class U, class W = P<T_mem, (int)sizeof(U)>> struct Dt {};
+  template<class U> using Ifn = P<U, fn(1)>;
+  template<class U, int N = fn(1) + (int)sizeof(U)> struct Dfn {};
+  struct Inner {
+    template<class U> using I2 = P<U, (int)V>;
+    template<class U, int N = x + (int)sizeof(U)> struct D2 {};
+    template<class U> using It2 = P<T_mem, (int)sizeof(U)>;
+    template<class U, class W = P<T_mem, (int)sizeof(U)>> struct Dt2 {};
+  };
+};
+template<class T> struct O3 : T {
+  using T::fn2;
+  template<class U> using Ifn2 = P<U, fn2(1)>;
+  template<class U, int N = fn2(1) + (int)sizeof(U)> struct Dfn2 {};
+};
+template<class... Ts> struct PackO : Ts... {
+  using Ts::V...;
+  template<class U> using Ip = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct Dp {};
+};
+// Two-level re-export: L2 re-exports L1<T>::V.
+template<class T> struct L1 : T { using T::V; };
+template<class T> struct L2 : L1<T> {
+  using L1<T>::V;
+  template<class U> using Il2 = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct Dl2 {};
+};
+// Member alias and default used inside the class body during instantiation.
+template<class T> struct OInBody : T {
+  using T::V;
+  template<class U> using IBody = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DBody {};
+  IBody<int> m_alias;
+  DBody<int> m_def;
+};
+// SFINAE / concept trial before concrete use (cache-order check).
+template<class T> struct OTrial : T {
+  using T::V;
+  template<class U> using ITrial = P<U, (int)V>;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DTrial {};
+};
+// Out-of-line member class template definition.
+template<class T> struct OOutOfLine : T {
+  using T::V;
+  template<class U, int N = (int)V + (int)sizeof(U)> struct DOut;
+};
+template<class T>
+template<class U, int N>
+struct OOutOfLine<T>::DOut {
+  static constexpr int value = N;
+};
+
+O<Base>::I<int> a;
+O<UseEnum>::I<int> b;
+O<Base>::D<int> c;
+O<UseEnum>::D<int> d;
+O2<MidBase>::Ix<int> e;
+O2<MidBase>::Dx<int> f;
+O2<MidBase>::It<int> g;
+O2<MidBase>::Dt<int> h;
+O2<VirtBase>::Ifn<int> i;
+O2<VirtBase>::Dfn<int> j;
+O2<MidBase>::Inner::I2<int> k;
+O2<MidBase>::Inner::D2<int> l;
+O2<MidBase>::Inner::It2<int> m;
+O2<MidBase>::Inner::Dt2<int> n;
+O3<BaseOver>::Ifn2<int> o3_a;
+O3<BaseOver>::Dfn2<int> o3_b;
+PackO<Base>::Ip<int> o;
+PackO<Base>::Dp<int> p;
+L2<Base>::Il2<int> l2_a;
+L2<Base>::Dl2<int> l2_b;
+OInBody<Base> in_body;
+template<class T> concept HasTrial = requires {
+  typename OTrial<T>::template ITrial<int>;
+  typename OTrial<T>::template DTrial<int>;
+};
+static_assert(HasTrial<Base>);
+OTrial<Base>::ITrial<int> after_trial_a;
+OTrial<Base>::DTrial<int> after_trial_d;
+static_assert(OOutOfLine<Base>::DOut<int>::value == 10);
+
+template<class T> concept BadAliasProbe = requires { typename O<T>::template BadI<int>; };
+template<class T> concept BadDefaultProbe = requires { typename O<T>::template BadD<int>; };
+static_assert(!BadAliasProbe<Base>);
+static_assert(!BadDefaultProbe<Base>);
+";
+    // Verify KILN_VERIFY_WRITTEN_REFS=1 parity on the entire fixture.
+    let _ = parse_written_refs_keys_parity("wp4767-member-using-routes.cpp", SRC);
+
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut completed_aliases = 0;
+            let mut completed_defaults = 0;
+            let mut def_time_defaults = 0;
+            let mut failed_aliases = 0;
+            let mut failed_defaults = 0;
+            for (id, key) in refs.subst_keys() {
+                if !matches!(key.kind, SubstKind::Alias | SubstKind::DefaultArg) {
+                    continue;
+                }
+                let tmpl_name = name(key.template).unwrap_or("");
+                assert_eq!(key.unaccounted(), Some(0), "{tmpl_name} compat={compat}");
+                assert_eq!(refs.subst_misses(id), 0, "{tmpl_name} compat={compat}");
+                let using_row = refs
+                    .subst_rows(id)
+                    .iter()
+                    .find(|r| {
+                        matches!(
+                            sm.span_text(refs.get(r.entry).range),
+                            Some("V" | "x" | "T_mem" | "fn" | "fn2")
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("expected using-decl row on {tmpl_name} compat={compat}")
+                    });
+                // Definition-time key for `DBody<int> m_def;` inside uninstantiated `OInBody<T>`.
+                if using_row.flags & SUBST_DEPENDENT != 0 {
+                    assert_eq!(key.kind, SubstKind::DefaultArg, "{tmpl_name} compat={compat}");
+                    assert_eq!(tmpl_name, "DBody", "compat={compat}");
+                    def_time_defaults += 1;
+                    continue;
+                }
+                match (key.kind, key.outcome) {
+                    (SubstKind::Alias, SubstOutcome::Substituted) => completed_aliases += 1,
+                    (SubstKind::DefaultArg, SubstOutcome::Substituted) => completed_defaults += 1,
+                    (SubstKind::Alias, SubstOutcome::Failed) => failed_aliases += 1,
+                    (SubstKind::DefaultArg, SubstOutcome::Failed) => failed_defaults += 1,
+                    other => panic!("unexpected key outcome {other:?} for {tmpl_name}"),
+                }
+                assert_eq!(using_row.naming_class, None, "{tmpl_name} compat={compat}");
+                let shadow = using_row
+                    .found
+                    .unwrap_or_else(|| panic!("expected using-shadow found on {tmpl_name}"));
+                assert_eq!(ast.decls.get(shadow).kind(), DeclKind::UsingShadow, "{tmpl_name}");
+                let owner_class = ast.first(ast.decls.get(shadow).ctx().expect("shadow ctx"));
+                // For nested Inner members, the member route must start at O2<MidBase>, not Inner.
+                if matches!(tmpl_name, "I2" | "D2" | "It2" | "Dt2") {
+                    assert_eq!(name(owner_class), Some("O2"), "{tmpl_name} compat={compat}");
+                }
+                // For two-level re-export L2, the member route must start at L2<Base>.
+                if matches!(tmpl_name, "Il2" | "Dl2") {
+                    assert_eq!(name(owner_class), Some("L2"), "{tmpl_name} compat={compat}");
+                }
+                assert!(
+                    refs.subst_routes_complete(using_row),
+                    "expected complete member route on {tmpl_name} compat={compat}"
+                );
+                let routes = refs.subst_routes(using_row);
+                let expected_route =
+                    Route { kind: RouteKind::Member { class: owner_class }, found: shadow };
+                if matches!(tmpl_name, "Ifn2" | "Dfn2") {
+                    // Overloaded `using T::fn2;` lists both overloaded UsingShadows in O3<BaseOver>.
+                    assert_eq!(routes.len(), 2, "{tmpl_name} compat={compat}");
+                    assert!(
+                        routes.iter().all(|r| {
+                            r.kind == RouteKind::Member { class: owner_class }
+                                && ast.decls.get(r.found).kind() == DeclKind::UsingShadow
+                        }),
+                        "{tmpl_name} routes={routes:?} compat={compat}"
+                    );
+                    assert!(
+                        routes.contains(&expected_route),
+                        "{tmpl_name} missing selected shadow route compat={compat}"
+                    );
+                } else {
+                    assert_eq!(routes, &[expected_route], "{tmpl_name} compat={compat}");
+                }
+            }
+            assert_eq!(
+                (
+                    completed_aliases,
+                    completed_defaults,
+                    def_time_defaults,
+                    failed_aliases,
+                    failed_defaults,
+                ),
+                (12, 13, 1, 1, 1),
+                "compat={compat}"
+            );
+        });
+    }
+}
+
+/// [basic.lookup.qual], [temp.mem] (WP-4767 F2). The direct-enumerator
+/// no-route exemption in `replay_member_enclosing_rows` applies ONLY to
+/// qualified enumeration-member lookups (`how == Qualified`, non-`None`
+/// qualifier). An unqualified enumerator binding with `naming_class == None`
+/// and `found == None` (for instance, an unqualified `V` inside nested
+/// `O<Base>::N<OtherE>`) must NOT be exempted and must fail closed with a
+/// key-scoped miss (`unaccounted=1`, `subst_misses=1`).
+#[test]
+fn member_alias_and_default_unqualified_unshadowed_enumerator_fails_closed() {
+    use kiln_ast::written_refs::{RefLookup, SubstKind};
+
+    const SRC: &str = "\
+template<class, int> struct P {};
+struct Base { enum { V = 6 }; };
+struct OtherE { enum { V = 9 }; };
+template<class T> struct O : T {
+  using T::V;
+  template<class X> struct N : X {
+    template<class U> using I = P<U, (int)V>;
+    template<class U, int M = (int)V + (int)sizeof(U)> struct D {};
+  };
+};
+O<Base>::N<OtherE>::I<int> x;
+O<Base>::N<OtherE>::D<int> y;
+";
+    let _ = parse_written_refs_keys_parity("wp4767-unqual-enum-fail-closed.cpp", SRC);
+
+    for compat in [19, 22] {
+        with_keys_in_compat(SRC, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let (mut aliases, mut defaults) = (0, 0);
+            for (id, key) in refs.subst_keys() {
+                match key.kind {
+                    SubstKind::Alias => aliases += 1,
+                    SubstKind::DefaultArg => defaults += 1,
+                    other => panic!("unexpected key kind {other:?}"),
+                }
+                let [row] = refs.subst_rows(id) else {
+                    panic!("expected 1 row on {:?} compat={compat}", key.kind)
+                };
+                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("V"));
+                assert_eq!(row.how, RefLookup::Unqualified, "compat={compat}");
+                assert_eq!(row.naming_class, None, "compat={compat}");
+                assert_eq!(row.found, None, "compat={compat}");
+                assert_eq!(key.unaccounted(), Some(1), "must fail closed, compat={compat}");
+                assert_eq!(refs.subst_misses(id), 1, "expected key-scoped miss, compat={compat}");
+            }
+            assert_eq!((aliases, defaults), (1, 1), "compat={compat}");
+        });
+    }
+}
+
 /// [temp.mem], [temp.alias]/2. Looking up one binding on each distinct
 /// enclosing specialization takes linear work in the number of aliases.
 #[test]
@@ -17761,4 +18255,361 @@ S<int> s;
             );
         }
     }
+}
+
+fn parse_wp4659(
+    name: &str,
+    src: &str,
+    clang_compat: u32,
+    written_ref_keys: bool,
+    verify_written_refs: bool,
+) -> (kiln_parse::ParsedTu, SourceManager, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        clang_compat,
+        written_refs: true,
+        written_ref_keys,
+        verify_written_refs,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.take();
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        diags.is_empty(),
+        "{name} compat {clang_compat} keys={written_ref_keys} verify={verify_written_refs} diags: {diags:?}\n{dump}"
+    );
+    (tu, sm, dump)
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.param]/12`, `[temp.res.general]/6`):
+/// member class, alias, variable, and function templates whose default
+/// template argument reads an enclosing template parameter replay the
+/// enclosing specialization's concrete binding and route onto the
+/// `DefaultArg` key (`unaccounted=0`), with keys-off/on and verifier-off/on
+/// parity across clang 19 and 22.
+#[test]
+fn wp4659_member_template_defaults_record_enclosing_routes() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const MEMBER_CLASS: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+};
+O<A>::I<int> x;
+";
+    const MEMBER_ALIAS: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> using I = V;
+};
+O<A>::I<int> x;
+";
+    const MEMBER_VAR: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> static constexpr int v = 1;
+};
+int x = O<A>::v<int>;
+";
+    const MEMBER_FN: &str = "\
+struct A { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> static V f(U);
+};
+template<class T> concept HasF = requires { O<T>::template f<int>(0); };
+static_assert(HasF<A>);
+template<class T> auto g(int) -> decltype(O<T>::template f<int>(0));
+template<class T> int g(...);
+A::Y<int> r = g<A>(0);
+";
+
+    for compat in [19, 22] {
+        for (label, src) in [
+            ("member_class.cpp", MEMBER_CLASS),
+            ("member_alias.cpp", MEMBER_ALIAS),
+            ("member_var.cpp", MEMBER_VAR),
+        ] {
+            let (tu_off, _, _) = parse_wp4659(label, src, compat, false, false);
+            assert_eq!(tu_off.ast.written_refs.subst_keys().count(), 0, "{label} keys-off");
+            let (_, _, dump_off) = parse_wp4659(label, src, compat, true, false);
+            let (tu, sm, dump_on) = parse_wp4659(label, src, compat, true, true);
+            assert_eq!(dump_off, dump_on, "{label} compat {compat}");
+            let refs = &tu.ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+            assert_eq!(keys.len(), 1, "{label} compat {compat}:\n{dump_on}");
+            let (kid, key) = keys[0];
+            assert_eq!(key.unaccounted(), Some(0), "{label} compat {compat}:\n{dump_on}");
+            assert!(
+                refs.subst_rows(kid).iter().any(|r| {
+                    sm.span_text(refs.get(r.entry).range) == Some("Y")
+                        && r.entity.is_some()
+                        && refs.subst_routes_complete(r)
+                }),
+                "{label} must replay 'Y' with complete member route:\n{dump_on}"
+            );
+        }
+
+        let (_, _, dump_off) = parse_wp4659("member_fn.cpp", MEMBER_FN, compat, true, false);
+        let (tu, _, dump_on) = parse_wp4659("member_fn.cpp", MEMBER_FN, compat, true, true);
+        assert_eq!(dump_off, dump_on, "member_fn compat {compat}");
+        for (_, k) in tu.ast.written_refs.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "member_fn compat {compat}:\n{dump_on}");
+        }
+    }
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.param]/12`, `[basic.lookup.argdep]`):
+/// enclosing-class replay covers dependent type members, static data members,
+/// built-in operators, enum constants, ADL calls, inherited base members, and
+/// `using`-declaration shadows with complete routes.
+#[test]
+fn wp4659_member_defaults_type_val_enum_adl_base_and_shadow() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const TYPE_VAL_ENUM: &str = "\
+template<class, class> struct P {};
+struct A { using X = int; static constexpr int val = 7; };
+enum class E { V = 2 };
+template<class T> struct O {
+  template<class U, class V = P<typename T::X, U>> struct It {};
+  template<class U, int N = T::val + (int)sizeof(U)> struct Iv {};
+};
+template<class T> struct Oe {
+  template<class U, int N = (int)T::V + (int)sizeof(U)> struct Ie {};
+};
+O<A>::It<long> x1;
+O<A>::Iv<int> x2;
+Oe<E>::Ie<int> x3;
+";
+    const ADL_BASE_SHADOW: &str = "\
+namespace ns { struct A {}; constexpr int helper(A) { return 3; } }
+struct Base { template<class X> struct Y {}; };
+struct Der : Base {};
+struct Shad : Base { using Base::Y; };
+template<class T> struct Oa {
+  template<class U, int N = helper(T{}) + (int)sizeof(U)> struct I {};
+};
+template<class T> struct Ob {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+};
+Oa<ns::A>::I<int> x1;
+Ob<Der>::I<int> x2;
+Ob<Shad>::I<int> x3;
+";
+
+    for compat in [19, 22] {
+        for (label, src, expect_keys, required_routed) in [
+            ("type_val_enum.cpp", TYPE_VAL_ENUM, 3usize, &["X", "val"][..]),
+            ("adl_base_shadow.cpp", ADL_BASE_SHADOW, 3usize, &["helper", "Y"][..]),
+        ] {
+            let (_, _, dump_off) = parse_wp4659(label, src, compat, true, false);
+            let (tu, sm, dump_on) = parse_wp4659(label, src, compat, true, true);
+            assert_eq!(dump_off, dump_on, "{label} compat {compat}");
+            let refs = &tu.ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+            assert_eq!(keys.len(), expect_keys, "{label} compat {compat}:\n{dump_on}");
+            for (_, key) in &keys {
+                assert_eq!(key.unaccounted(), Some(0), "{label} compat {compat}:\n{dump_on}");
+            }
+            for &tok in required_routed {
+                assert!(
+                    keys.iter().any(|&(kid, _)| {
+                        refs.subst_rows(kid).iter().any(|r| {
+                            sm.span_text(refs.get(r.entry).range) == Some(tok)
+                                && r.entity.is_some()
+                                && refs.subst_routes_complete(r)
+                        })
+                    }),
+                    "{label} missing routed '{tok}':\n{dump_on}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-4659 (`[temp.mem]`, `[temp.spec.partial.member]`, `[temp.deduct.general]/8`):
+/// multi-level enclosing templates, non-template nested classes, out-of-line
+/// member template definitions, enclosing & member partial specializations,
+/// SFINAE failures (before & after the enclosing lookup), dependent-prior
+/// member aliases, and cache order all commit complete `unaccounted=0` keys
+/// with complete routes for enclosing-class lookups.
+#[test]
+fn wp4659_nested_out_of_line_partial_sfinae_and_cache_order() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    const NESTED_OUTLINE_PARTIAL: &str = "\
+template<class, class> struct P {};
+struct A { using X = int; template<class Z> struct Y {}; };
+struct B { template<class Z> struct Y {}; };
+template<class T> struct O1 {
+  template<class S> struct O2 {
+    template<class U, class V = P<typename T::X, typename S::template Y<U>>> struct I {};
+  };
+  struct Mid {
+    template<class U, class V = typename T::template Y<U>> struct I {};
+  };
+};
+template<class T> struct Ool {
+  template<class U, class V = typename T::template Y<U>> struct I;
+};
+template<class T> template<class U, class V> struct Ool<T>::I {};
+template<class T> struct Op;
+template<class T> struct Op<T*> {
+  template<class U, class V = typename T::template Y<U>> struct I { static constexpr int k = 1; };
+  template<class U> struct I<U*, typename T::template Y<U*>> { static constexpr int k = 2; };
+};
+O1<A>::O2<B>::I<long> x1;
+O1<A>::Mid::I<int> x2;
+Ool<A>::I<int> x3;
+static_assert(Op<A*>::I<int*>::k == 2);
+static_assert(Op<A*>::I<int>::k == 1);
+";
+    const SFINAE_AND_CACHE: &str = "\
+template<class, class> struct P {};
+struct A { template<class X> struct Y {}; };
+struct B { template<class X> struct Y {}; };
+template<class T> struct O {
+  template<class U, class V = typename T::template Y<U>> struct I {};
+  template<class W> using Use = I<W>;
+  template<class U, class V = P<typename T::template Y<U>, typename U::missing>> struct Bad1 {};
+  template<class U, class V = P<typename U::missing, typename T::template Y<U>>> struct Bad2 {};
+};
+template<class T> concept C = requires { typename O<T>::template I<int>; };
+static_assert(C<A>);
+O<A>::I<int> a;
+O<B>::I<int> b;
+static_assert(C<B>);
+O<A>::Use<int> u;
+template<class T> auto t1(int) -> typename O<T>::template Bad1<int>;
+template<class T> int t1(...);
+template<class T> auto t2(int) -> typename O<T>::template Bad2<int>;
+template<class T> int t2(...);
+int r = t1<A>(0) + t2<A>(0);
+";
+
+    for compat in [19, 22] {
+        let (_, _, off1) =
+            parse_wp4659("nested_outline_partial.cpp", NESTED_OUTLINE_PARTIAL, compat, true, false);
+        let (tu1, _, on1) =
+            parse_wp4659("nested_outline_partial.cpp", NESTED_OUTLINE_PARTIAL, compat, true, true);
+        assert_eq!(off1, on1, "nested_outline_partial compat {compat}");
+        let refs1 = &tu1.ast.written_refs;
+        let defs1: Vec<_> =
+            refs1.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+        assert_eq!(defs1.len(), 5, "nested_outline_partial compat {compat}:\n{on1}");
+        for (_, k) in refs1.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "nested_outline_partial compat {compat}:\n{on1}");
+        }
+
+        let (_, _, off2) =
+            parse_wp4659("sfinae_and_cache.cpp", SFINAE_AND_CACHE, compat, true, false);
+        let (tu2, sm2, on2) =
+            parse_wp4659("sfinae_and_cache.cpp", SFINAE_AND_CACHE, compat, true, true);
+        assert_eq!(off2, on2, "sfinae_and_cache compat {compat}");
+        let refs2 = &tu2.ast.written_refs;
+        let failed_defs: Vec<_> = refs2
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::DefaultArg && k.outcome == SubstOutcome::Failed)
+            .collect();
+        assert_eq!(failed_defs.len(), 2, "sfinae_and_cache compat {compat}:\n{on2}");
+        for (kid, key) in failed_defs {
+            assert_eq!(key.unaccounted(), Some(0), "failed default compat {compat}:\n{on2}");
+            assert!(
+                refs2.subst_rows(kid).iter().any(|r| {
+                    sm2.span_text(refs2.get(r.entry).range) == Some("Y")
+                        && r.entity.is_some()
+                        && refs2.subst_routes_complete(r)
+                }),
+                "failed default must keep routed 'Y' (compat {compat}):\n{on2}"
+            );
+        }
+        for (_, k) in refs2.subst_keys() {
+            assert_eq!(k.unaccounted(), Some(0), "sfinae_and_cache compat {compat}:\n{on2}");
+        }
+    }
+}
+
+/// [over.match.oper]/3.4, spec/ast.md §8.5 (WP-4766): under C++17, `OperLookups`
+/// and `WrittenRefs` definition-context found sets on dependent `!=` carry no
+/// rewritten `operator==` candidates (while keeping direct `operator!=`), whereas
+/// C++20 records `operator==` in both `OperLookups` and `WrittenRefs`.
+#[test]
+fn wp4766_oper_lookups_and_written_refs_omit_rewrites_in_cxx17() {
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+namespace legacy {
+  struct Num { int v; };
+  bool operator==(Num, Num);
+  template<class T> bool differ(T a, T b) { return a != b; }
+  template<auto A> int nonzero() { static_assert(A != 0u); return 0; }
+}
+namespace direct {
+  struct Box { int v; };
+  bool operator==(Box, Box);
+  bool operator!=(Box, Box);
+  template<class T> bool differ(T a, T b) { return a != b; }
+}
+int ok = legacy::nonzero<1u>();
+";
+    let dump_for = |std: Std| -> String {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4766.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std,
+            written_refs: true,
+            written_ref_keys: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "unexpected errors under {std:?}");
+        tu.ast.written_refs.dump(&tu.ast, &sm, Some(file))
+    };
+
+    let d17 = dump_for(Std::Cxx17);
+    assert!(
+        !d17.contains("def=legacy::operator=="),
+        "C++17 must not record legacy::operator== in != def set:\n{d17}"
+    );
+    assert!(
+        !d17.contains("def=direct::operator=="),
+        "C++17 must not record direct::operator== in != def set:\n{d17}"
+    );
+    assert!(!d17.contains("search=operator==:"), "C++17 must not search operator== for !=:\n{d17}");
+    assert!(
+        d17.contains("def=direct::operator!="),
+        "C++17 must still record direct::operator!=:\n{d17}"
+    );
+
+    let d20 = dump_for(Std::Cxx20);
+    assert!(
+        d20.lines().filter(|l| l.contains("def=legacy::operator==")).count() == 2,
+        "C++20 must record legacy::operator== on both differ and nonzero !=:\n{d20}"
+    );
+    assert!(
+        d20.contains("def=direct::operator!=") && d20.contains("def=direct::operator=="),
+        "C++20 must record both direct::operator!= and direct::operator==:\n{d20}"
+    );
+    assert!(d20.contains("search=operator==:"), "C++20 must search operator== for !=:\n{d20}");
 }

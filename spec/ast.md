@@ -5186,9 +5186,11 @@ enclosing class (WP-3965).
 A unary, binary or compound-assignment operator expression with a
 type-dependent operand, built in a template, and a fold-expression (its
 operator; WP-2625), keeps the non-member
-operator functions the unqualified lookup of its operator name (and of
-its rewritten forms' names for `==`, `!=`, `<`, `>`, `<=`, `>=`,
-[over.match.oper]/3.4) found at the definition ([temp.dep.candidate]/1,
+operator functions the unqualified lookup of its operator name (and,
+from C++20 onward, of its rewritten form's name — `operator==` for `!=`
+and `operator<=>` for `<`, `>`, `<=`, `>=`, [over.match.oper]/3.4;
+before C++20 no rewritten name is looked up or recorded, WP-4766) found
+at the definition ([temp.dep.candidate]/1,
 [over.match.oper]/3.2; clang's `UnresolvedLookupExpr` callee). Its
 instantiation uses that set plus argument-dependent lookup, never a new
 unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
@@ -11276,14 +11278,31 @@ trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
 aliases. When instantiating the enclosing class already resolved a
 dependent name in a member alias's type-id, the concrete alias key
-records that binding from the exact enclosing specialization. It preserves
-the written qualifier link and the substituted naming class and route.
-An uncovered dependent type-member lookup with no outer binding, or an
-outer binding whose route cannot be recorded, adds a key-scoped miss
-(WP-4657). Other occurrences without an outer binding use the ordinary
-region account. The specialization table indexes these rows by written
-occurrence and exact specialization, so each key visits only the rows
-relevant to its class.
+records that binding from the exact enclosing specialization, preserving
+the written qualifier link, substituted naming class, and routes.
+Built-in (`SPEC_BUILTIN`) bindings and direct qualified
+enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
+`how == RefLookup::Qualified`, a non-`None` written qualifier link,
+`naming_class == None`, and `found == None`) have no route and require
+none because qualified lookup into an enumeration finds only its own
+enumerators (`[basic.lookup.qual]`). Unqualified enumerator bindings
+without a naming class or enclosing `UsingShadow` do not qualify for
+this exemption and fail closed with a key-scoped miss. Every other
+replayed outer binding—including class-member bindings
+(`naming_class.is_some()`) and unqualified lookups through an enclosing
+class's dependent `using`-declaration (`naming_class == None` and
+`found` is an instantiated `DeclKind::UsingShadow` owned by an
+enclosing class specialization, for which a `RouteKind::Member { class }`
+route from that owning specialization to the using-shadow(s) found
+there is recorded, including for both single and overloaded member
+functions)—requires a complete route and adds a key-scoped miss
+(`unaccounted += 1`) when none is recorded; an uncovered dependent
+type-member lookup with no outer binding likewise adds a key-scoped miss
+(WP-4657, WP-4765, WP-4767).
+Other occurrences without an outer binding use
+the ordinary region account. The specialization table indexes these rows
+by written occurrence and exact specialization, so each key visits only
+the rows relevant to its class.
 A cache entry without a key does not stand in for a key; however, a
 cached concrete alias reuses its cached type and written lookup memo
 rather than re-substituting on subsequent uses, and canonical-argument
@@ -11328,6 +11347,30 @@ parameter that wrote the default. Later redeclarations that inherit it
 reuse that key and its account. A default first supplied on a later
 declaration uses that declaration's parameter (WP-4651). The root
 contains the converted argument.
+When instantiating an enclosing class template specialization already
+resolved a dependent lookup in a member template's default template
+argument (across one or more enclosing class levels), the `DefaultArg`
+key records that binding from the exact enclosing specialization,
+preserving the written qualifier link, substituted naming class, and
+routes. Built-in (`SPEC_BUILTIN`) bindings and direct qualified
+enumeration-member enumerator bindings (`DeclKind::EnumConstant` with
+`how == RefLookup::Qualified`, a non-`None` written qualifier link,
+`naming_class == None`, and `found == None`) have no route and require
+none because qualified lookup into an enumeration finds only its own
+enumerators (`[basic.lookup.qual]`). Unqualified enumerator bindings
+without a naming class or enclosing `UsingShadow` do not qualify for
+this exemption and fail closed with a key-scoped miss. Every other
+replayed outer binding—including class-member bindings
+(`naming_class.is_some()`) and unqualified lookups through an enclosing
+class's dependent `using`-declaration (`naming_class == None` and
+`found` is an instantiated `DeclKind::UsingShadow` owned by an
+enclosing class specialization, for which a `RouteKind::Member { class }`
+route from that owning specialization to the using-shadow(s) found
+there is recorded, including for both single and overloaded member
+functions)—requires a complete route and adds a key-scoped miss
+(`unaccounted += 1`) when none is recorded; an uncovered dependent
+type-member lookup with no outer binding likewise adds a key-scoped miss
+(WP-4659, WP-4765, WP-4767).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key
@@ -12828,6 +12871,13 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   ([namespace.qual]/2, WP-4142);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
+- a replayed enclosing-class binding on a member `Alias` or `DefaultArg`
+  key (`SubstRef`), both for class-qualified bindings
+  (`naming_class.is_some()`; WP-4657, WP-4659) and for unqualified
+  lookups resolved through a dependent `using`-declaration of an
+  enclosing class (`qualifier == None`, `naming_class == None`,
+  `found == Some(UsingShadow)` owned by an enclosing class
+  specialization; WP-4767);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -12879,13 +12929,15 @@ Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a name qualified by an ordinary class name or a non-call
-  member access;
+  such as a name qualified by an ordinary class name outside a replayed
+  member `Alias`/`DefaultArg` key, a non-call member access, or a
+  direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for an unqualified member or built-in winner,
-  for a qualified lookup that found no declaration, or for a failed
-  unqualified/ADL/operator/literal-operator lookup that found no
-  non-member candidates, C1);
+  of them (empty for an unqualified member or built-in winner except
+  when replayed through an enclosing class's `UsingShadow` onto a member
+  `Alias`/`DefaultArg` key per WP-4767, for a qualified lookup that
+  found no declaration, or for a failed unqualified/ADL/operator/
+  literal-operator lookup that found no non-member candidates, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -12946,8 +12998,18 @@ and `RouteKind` is:
 - `AdlFriend { class: DeclId }`;
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
   under [namespace.qual]/2;
-- `Member { class: DeclId }` for class member lookup through a
-  type-valued specifier ([class.member.lookup], WP-4537).
+- `Member { class: DeclId }` for class member lookup
+  ([class.member.lookup]): through a type-valued specifier (WP-4537),
+  through a replayed enclosing-class qualified member lookup on a member
+  `Alias`/`DefaultArg` key (WP-4657, WP-4659), or through an unqualified
+  lookup resolved via an enclosing class's dependent `using`-declaration
+  replayed onto a member `Alias`/`DefaultArg` key (`qualifier == None`,
+  `naming_class == None`, `found == Some(UsingShadow)`), where `class`
+  is the first declaration of the enclosing class specialization that
+  owns the instantiated `UsingShadow` (even when the unqualified lookup
+  began inside a nested member class such as `Inner`), recording every
+  visible declaration found by member lookup in `class` (including
+  single or overloaded `UsingShadow`s; WP-4767).
 
 **Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
@@ -13234,8 +13296,13 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier, or unqualified lookup of a namespace or
-  alias is non-empty when lookup found a declaration, and empty for a
+  through a type-valued specifier, unqualified lookup of a namespace or
+  alias, or a replayed enclosing-class binding on a member `Alias` or
+  `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
+  and unqualified lookups through an enclosing specialization's
+  `UsingShadow` (WP-4767, including member functions, overloaded
+  `using`-declaration sets, variables, enumerators, types, and
+  templates)—is non-empty when lookup found a declaration, and empty for a
   miss. A complete non-function route set for an unqualified name reached
   through a directive includes at least one ordinary route through such a
   directive. Unqualified uses of namespace-scope anonymous-union members
@@ -13245,9 +13312,10 @@ PCH/BMI round-trip tests in `written_refs.rs`
   non-member candidates lookup found (even when none were viable), and is
   empty when neither ordinary lookup nor any associated namespace or class
   found a non-member candidate (or for a member-only operator). Other
-  complete sets are non-empty iff a non-member function was selected. A
-  member function or operator found by those lookups, or a built-in
-  candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
+  complete sets are non-empty iff a non-member function was selected;
+  outside the qualified, specifier, and replayed member-key forms above, a
+  member function or operator found by an ordinary/ADL lookup, or a
+  built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
   raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
