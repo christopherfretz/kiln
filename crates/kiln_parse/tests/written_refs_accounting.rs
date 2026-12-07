@@ -2224,36 +2224,6 @@ fn verify_routes_and_bringers_with(
 
     let ast = &tu.ast;
     let refs = &ast.written_refs;
-    let failed_implicit_member_calls = {
-        let has_unqual_unresolved_expr = refs.iter().any(|(_, r)| {
-            r.entity.is_none()
-                && r.flags & REF_UNRESOLVED != 0
-                && r.role == RefRole::Expr
-                && r.qualifier.link() == QualLink::None
-                && r.flags & REF_MEMBER == 0
-        }) || refs.specs().any(|(_, r)| {
-            let pat = refs.get(r.entry);
-            r.entity.is_none()
-                && r.flags & REF_UNRESOLVED != 0
-                && pat.role == RefRole::Expr
-                && pat.qualifier.link() == QualLink::None
-                && pat.flags & REF_MEMBER == 0
-        }) || refs.subst_keys().any(|(kid, _)| {
-            refs.subst_rows(kid).iter().any(|r| {
-                let pat = refs.get(r.entry);
-                r.entity.is_none()
-                    && r.flags & REF_UNRESOLVED != 0
-                    && pat.role == RefRole::Expr
-                    && pat.qualifier.link() == QualLink::None
-                    && pat.flags & REF_MEMBER == 0
-            })
-        });
-        if has_unqual_unresolved_expr {
-            ast.failed_unqualified_member_call_locs(&sm)
-        } else {
-            kiln_source::fx::FxHashSet::default()
-        }
-    };
     let mut bad = Vec::new();
     let mut adl_checked = 0usize;
     let mut route_checked = 0usize;
@@ -2467,8 +2437,6 @@ fn verify_routes_and_bringers_with(
             }
             let failed_oper =
                 matches!(r.role, RefRole::Operator | RefRole::UdSuffix) && !allocation_syntax;
-            let expr_loc =
-                refs.lead(w).filter(|l| l.expr.is_valid()).map_or(r.range.lo, |l| l.expr);
             let failed_unqual_call = r.role == RefRole::Expr
                 && r.qualifier.link() == QualLink::None
                 && r.flags & REF_MEMBER == 0
@@ -2478,7 +2446,7 @@ fn verify_routes_and_bringers_with(
                     || refs
                         .found_at_definition(w)
                         .is_some_and(|set| set.adl() || !set.dependent_base())
-                    || failed_implicit_member_calls.contains(&expr_loc));
+                    || refs.is_failed_unqual_member_call(w));
             if !failed_oper && !failed_unqual_call && !qualified {
                 return;
             }
@@ -3418,6 +3386,16 @@ template<class T> struct MT {
   void t(T* p) { f(p); }
 };
 template struct MT<int>;
+struct E {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(undeclared_x);
+    f(p, undeclared_x);
+    f(undeclared_x + 1);
+    f((undeclared_x));
+  }
+};
 ";
     let c = verify_routes_and_bringers_with(
         Path::new("wp4730_implicit_member_fail.cpp"),

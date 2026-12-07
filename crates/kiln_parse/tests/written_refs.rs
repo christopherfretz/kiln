@@ -14181,9 +14181,15 @@ template struct MT<int>;
             );
             assert!(refs.spec_routes(&specs[0]).is_empty(), "compat={clang_compat}");
 
-            // `failed_unqualified_member_call_locs` matches both call sites.
-            let locs = ast.failed_unqualified_member_call_locs(sm);
-            assert!(locs.contains(&er.range.lo), "M::t entry call loc must be recognized");
+            // The side table records both failed unqualified implicit-`this` call sites.
+            assert!(
+                refs.is_failed_unqual_member_call(entry_f),
+                "compat={clang_compat}: M::t entry call must be recorded"
+            );
+            assert!(
+                refs.is_failed_unqual_member_call(pat_f),
+                "compat={clang_compat}: MT<int>::t pattern entry call must be recorded"
+            );
         });
     }
 
@@ -14289,8 +14295,8 @@ struct M : B {
         assert_eq!(verify_errs, 0, "compat={clang_compat}: unexpected invariant P fault");
         let refs = &tu.ast.written_refs;
         assert!(
-            tu.ast.failed_unqualified_member_call_locs(&sm).is_empty(),
-            "compat={clang_compat}: non-call/explicit/qualified rows must not match"
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: non-call/explicit/qualified rows must not be recorded"
         );
         for (line, col) in [(6, 11), (7, 8), (8, 5), (9, 5)] {
             let id = entry_at(refs, &sm, (line, col));
@@ -14298,6 +14304,66 @@ struct M : B {
                 refs.route_state(id),
                 RouteState::NotInScope,
                 "compat={clang_compat} at {line}:{col}"
+            );
+        }
+    }
+
+    // Erroneous-argument calls abort before member overload resolution (at
+    // compat 22 call recovery drops erroneous arguments from `RecoveryExpr`):
+    // they must not trigger invariant P and must stay `NotInScope`.
+    let err_arg_src = "\
+struct E {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(undeclared_x);
+    f(p, undeclared_x);
+    f(undeclared_x + 1);
+    f((undeclared_x));
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("err_arg.cpp", err_arg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.diagnostics();
+        let verify_errs: Vec<_> = diags
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .collect();
+        assert!(
+            verify_errs.is_empty(),
+            "compat={clang_compat}: unexpected invariant P fault on erroneous-arg call: {verify_errs:?}"
+        );
+        assert_eq!(
+            engine.error_count(),
+            4,
+            "compat={clang_compat}: expected 4 undeclared-identifier errors"
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: erroneous-arg calls must not enter failed_unqual_member_calls"
+        );
+        for line in 5..=8 {
+            let id = entry_at(refs, &sm, (line, 5));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:5"
             );
         }
     }

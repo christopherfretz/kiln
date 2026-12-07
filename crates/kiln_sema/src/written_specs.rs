@@ -1606,6 +1606,7 @@ impl Sema<'_, '_> {
                 let routes = if naming.is_none() {
                     if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
                     {
+                        self.ast.written_refs.note_failed_unqual_member_call(w);
                         Some(self.intern_empty_complete_routes(&[name]))
                     } else {
                         self.failed_pattern_call_routes(w, name, facts)
@@ -1831,6 +1832,7 @@ impl Sema<'_, '_> {
             if unqual_implicit && name != DeclName::EMPTY {
                 let r = *self.ast.written_refs.get(w);
                 if r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0 {
+                    self.ast.written_refs.note_failed_unqual_member_call(w);
                     let rs = self.intern_empty_complete_routes(&[name]);
                     self.ast.written_refs.set_routes(w, rs);
                 }
@@ -1856,6 +1858,7 @@ impl Sema<'_, '_> {
                 if let Some(entry) = entry {
                     let pat = *self.ast.written_refs.get(entry);
                     if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
+                        self.ast.written_refs.note_failed_unqual_member_call(entry);
                         let rs = self.intern_empty_complete_routes(&[name]);
                         if let Some(old) = p.spec {
                             let id = self.ast.written_refs.update_spec(old, |r| {

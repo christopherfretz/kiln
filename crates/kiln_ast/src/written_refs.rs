@@ -1578,6 +1578,11 @@ pub struct WrittenRefs {
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// overloaded member call failed overload resolution (spec/ast.md §18.16.1,
+    /// WP-4730). Parse-time / verify-only; never carried in snapshots or
+    /// module images.
+    failed_unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -3203,6 +3208,28 @@ impl WrittenRefs {
     /// mapped into one location space and starts elsewhere (§18.2.1).
     pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
         self.lead_mut(id).expr = at;
+    }
+
+    /// Records that entry `id` (or template pattern entry `id`) reached failed
+    /// member overload resolution as an unqualified implicit-`this` call
+    /// (spec/ast.md §18.16.1, WP-4730).
+    #[inline]
+    pub fn note_failed_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.failed_unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) reached failed
+    /// unqualified implicit-`this` member overload resolution.
+    #[inline]
+    pub fn is_failed_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.failed_unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as failed unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn failed_unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.failed_unqual_member_calls
     }
 
     /// The row of entry `id`, inserted in order when it has none.
@@ -4960,6 +4987,7 @@ impl WrittenRefs {
         }
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
+        self.failed_unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
@@ -6096,89 +6124,6 @@ impl crate::Ast {
     /// is complete (§18.16.1, WP-3959).
     pub fn token_less_route_state(&self, row: &TokenLessSelection) -> RouteState {
         self.written_refs.token_less_route_state(row)
-    }
-
-    /// Expression locations of failed unqualified implicit-`this` overloaded
-    /// member calls whose callee stayed an overloaded `MemberExpr` inside a
-    /// call `RecoveryExpr` (spec/ast.md §18.16.1, WP-4730).
-    ///
-    /// Presence invariant P uses this to recognize non-template failed
-    /// implicit-`this` member-call entry rows (which run neither ADL nor
-    /// template-definition found-set recording) without matching non-call
-    /// unresolved `Expr` rows such as undeclared variables or uncalled
-    /// member names.
-    pub fn failed_unqualified_member_call_locs(&self, sm: &SourceManager) -> FxHashSet<Loc> {
-        use crate::expr::{ExprKind, UnaryOp};
-        use crate::ids::ListId;
-
-        let mut locs = FxHashSet::default();
-        for raw in 1..=self.exprs.len() {
-            let e = ExprId::new(raw as u32);
-            let n = self.exprs.get(e);
-            if n.kind() != ExprKind::RecoveryExpr {
-                continue;
-            }
-            // `act_on_call` builds its failure recovery at the call's `(`
-            // token; non-call recoveries (e.g. uncalled `f;` or `sizeof(f)`)
-            // use the callee or operator location.
-            let Some((file, off)) = sm.offset_of(sm.spelling_loc(n.loc())) else {
-                continue;
-            };
-            if sm.text(file).as_bytes().get(off as usize) != Some(&b'(') {
-                continue;
-            }
-            let mut kids = self.lists.iter::<ExprId>(ListId::new(n.a()));
-            let Some(mut callee) = kids.next() else {
-                continue;
-            };
-            // Calls aborted before overload resolution because an argument was
-            // erroneous, dependent, or an uncalled member function never run
-            // member overload resolution.
-            let mut args_ok = true;
-            for arg in kids {
-                let a = self.exprs.get(arg);
-                if a.kind() == ExprKind::RecoveryExpr
-                    || a.ty() == QualType::ERROR
-                    || a.ty() == QualType::BOUND_MEMBER
-                    || a.is_type_dependent()
-                {
-                    args_ok = false;
-                    break;
-                }
-            }
-            if !args_ok {
-                continue;
-            }
-            for _ in 0..32 {
-                let c = self.exprs.get(callee);
-                match c.kind() {
-                    ExprKind::ParenExpr => callee = ExprId::new(c.a()),
-                    ExprKind::UnaryOperator
-                        if self.exprs.unary_op(callee) == UnaryOp::Extension =>
-                    {
-                        callee = ExprId::new(c.a());
-                    }
-                    _ => break,
-                }
-            }
-            let cn = self.exprs.get(callee);
-            if cn.kind() != ExprKind::MemberExpr
-                || cn.ty() != QualType::OVERLOAD
-                || cn.loc() == n.loc()
-            {
-                continue;
-            }
-            if self.exprs.member_overload(callee).is_none_or(|m| m.qualifier.is_some()) {
-                continue;
-            }
-            let base = ExprId::new(cn.a());
-            if self.exprs.get(base).kind() == ExprKind::CXXThisExpr
-                && self.exprs.this_is_implicit(base)
-            {
-                locs.insert(cn.loc());
-            }
-        }
-        locs
     }
 
     /// The declaration of a dependent entry's found set that the
