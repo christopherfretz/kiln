@@ -2,7 +2,7 @@
 
 use super::super::{Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
-use crate::decl::{DeclFlags, DeclKind, NamespaceData};
+use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
 use crate::lookup::{LookupFlags, LookupKind};
@@ -205,11 +205,15 @@ impl OpeningSplit {
         for def in ast.namespace_defs() {
             let lexical = lexical_namespace(ast, def.parent);
             let original = ast.primary_context(def.decl);
-            let is_root = def.parent == ast.tu;
+            let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
             if is_root {
                 if original != original_root {
                     continue;
                 }
+            } else if lexical == ast.tu && original == original_root {
+                // An opening of the split root under `extern "C"` or `export`
+                // cannot be partitioned by whole-opening `extern "C++"` rules.
+                return Err(NsViewError::Unanswerable(def.decl));
             } else if !affected.contains(&lexical) {
                 continue;
             }
@@ -237,7 +241,7 @@ impl OpeningSplit {
         lexical: DeclId,
         explicit_by_opening: &HashMap<DeclId, Vec<RawSegment>>,
     ) -> Result<Vec<RawSegment>, NsViewError> {
-        let is_root = def.parent == ast.tu;
+        let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
         if let Some(segs) = explicit_by_opening.get(&def.decl) {
             if !is_root && def.first_decl == def.decl {
                 let parent_plan =
@@ -365,7 +369,7 @@ impl OpeningSplit {
         while cur != ast.tu {
             let def = ast.namespace_def(cur).ok_or(NsViewError::Unanswerable(opening))?;
             chain.push(def);
-            cur = def.parent;
+            cur = skip_cxx_linkage(ast, def.parent);
         }
         chain.reverse();
         let mut parent = NsRef::Real(ast.tu);
@@ -1125,10 +1129,26 @@ fn outer_namespace_def(
     ast: &Ast,
     mut def: crate::decl_extents::NamespaceDef,
 ) -> Option<crate::decl_extents::NamespaceDef> {
-    while def.parent != ast.tu {
-        def = ast.namespace_def(def.parent)?;
+    loop {
+        let parent = skip_cxx_linkage(ast, def.parent);
+        if parent == ast.tu {
+            return Some(def);
+        }
+        def = ast.namespace_def(parent)?;
     }
-    Some(def)
+}
+
+fn skip_cxx_linkage(ast: &Ast, mut d: DeclId) -> DeclId {
+    while ast.decls.get(d).kind() == DeclKind::LinkageSpec
+        && ast.decls.scope(d).is_some_and(|s| s.linkage_lang() == Some(LinkageLang::Cxx))
+    {
+        let Some(parent) = ast.decls.lexical_ctx(d) else { break };
+        if parent == d {
+            break;
+        }
+        d = parent;
+    }
+    d
 }
 
 fn verify_child_alignment(

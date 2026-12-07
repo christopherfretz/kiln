@@ -278,6 +278,8 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
     }
 }
 
+#[path = "ns_requal_in_place/linkage_and_friends.rs"]
+mod linkage_and_friends;
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
 #[path = "ns_requal_in_place/projected_owner.rs"]
