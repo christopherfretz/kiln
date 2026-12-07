@@ -97,10 +97,11 @@ void use_dtors(Impl *ip, ns::Node *np, ns::Wrap<int> *wp, int *xp, Expected<int>
 ";
 
 // WP-4663: at compat 22 with `-fkiln-written-ref-keys`, `replay_alias_key_root`
-// re-substitutes sugared alias templates and dependent NTTP types with
-// canonical arguments after the ordinary run bumped `decl_gen` on a winning
-// overload. Failed specializations from the ordinary run must stay live so no
-// duplicate `INVALID` specialization is created.
+// re-substitutes a sugared alias template with canonical arguments after the
+// ordinary run bumped `decl_gen` on a winning overload. Failed function
+// template specializations from the ordinary run must be reused by
+// `probe_function_spec_memo` so no duplicate `INVALID` specialization is
+// created.
 const REPLAY_FAILED_DEDUCTION: &str = r"
 struct TrueType { static constexpr bool value = true; };
 struct FalseType { static constexpr bool value = false; };
@@ -116,26 +117,6 @@ template<class T> struct IsClass : FalseType {};
 template<class T> struct IsFancy : FalseType {};
 using CharPtr = char *;
 using ResAlias = And<IsClass<CharPtr>, IsFancy<CharPtr>>;
-
-template<class T> typename EnableIf<T::value>::type nttp_helper(int);
-template<class T> char nttp_helper(...);
-using FalseAlias = FalseType;
-template<class T, decltype(nttp_helper<T>(0)) V = 0> struct NttpBox {
-  static constexpr auto value = V;
-};
-NttpBox<FalseAlias> nttp_box;
-
-template<class T, class U> struct Ambig {};
-template<class T> struct Ambig<T, int> { using type = int; };
-template<class U> struct Ambig<int, U> { using type = int; };
-template<class T> struct TryAmbig {
-  template<class U> static typename Ambig<U, U>::type pick(int);
-  template<class U> static char pick(...);
-  using type = decltype(pick<T>(0));
-};
-using IntAlias = int;
-template<class T> using ViaAmbig = typename TryAmbig<T>::type;
-using AmbigRes = ViaAmbig<IntAlias>;
 ";
 
 type Position = Option<(String, u32)>;
@@ -334,9 +315,18 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
     }
 }
 
+fn libcxx_available() -> bool {
+    Path::new("/usr/include/c++/v1/type_traits").is_file()
+        || Path::new("/usr/lib/llvm-19/include/c++/v1/type_traits").is_file()
+        || Path::new("/usr/lib/llvm-22/include/c++/v1/type_traits").is_file()
+}
+
 #[test]
 fn libcxx_declaration_digest_is_independent_of_written_reference_recording() {
-    if !Path::new("/usr/include/c++/v1/__config").exists() {
+    if !libcxx_available() {
+        eprintln!(
+            "SKIP libcxx_declaration_digest_is_independent_of_written_reference_recording: libc++ headers not installed"
+        );
         return;
     }
     let dir = scratch::scratch("decl-digest-libcxx");

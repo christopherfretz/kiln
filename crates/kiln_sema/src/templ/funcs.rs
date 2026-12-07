@@ -61,11 +61,7 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return true;
         }
-        // During `replay_alias_key_root`, no new user declarations were parsed
-        // since the ordinary run, so failed specializations must stay live and
-        // never be retired and recreated (WP-4663).
-        self.key_scopes.replaying_alias_root
-            || self.templ.fn_spec_failed_gen.get(&s).is_none_or(|&g| g == self.decl_gen())
+        self.templ.fn_spec_failed_gen.get(&s).is_none_or(|&g| g == self.decl_gen())
     }
 
     /// Retires a stale failed function template specialization so a fresh
@@ -92,6 +88,12 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
+        // During `replay_alias_key_root` (`-fkiln-written-ref-keys`), the
+        // canonical-root replay runs immediately after the ordinary sugared
+        // substitution with no new declarations parsed, so any `decl_gen`
+        // advance came only from specializations formed by that ordinary run.
+        // Reuse the failed specialization instead of retiring and duplicating
+        // it (spec/sema-templates.md, WP-4663).
         if !self.key_scopes.replaying_alias_root
             && self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen())
         {
