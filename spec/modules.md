@@ -1706,8 +1706,9 @@ compiler's resolved directory and its spelled directory, then on `PATH`.
 **Decision: one binary, dispatching on `argv[0]`.** `kiln-scan-deps` is
 not a second executable: like `kiln++`, it is a link to the one `kiln`
 binary, whose driver (`kiln_driver::scan_deps`) runs the scanner when the
-program name is `kiln-scan-deps`, `clang-scan-deps` or
-`clang-scan-deps-<version>`. A separate binary would duplicate the whole
+program name (stripping path and `.exe`) is `kiln-scan-deps`,
+`[<triple>-]clang-scan-deps` or `[<triple>-]clang-scan-deps-<version>`. A
+separate binary would duplicate the whole
 front end (the scan is a run of kiln's own preprocessor, with its include
 search, predefines and `-fclang-compat`, so the scan sees what the compile
 sees) and double the install size; a link costs nothing and cannot drift
@@ -1721,12 +1722,20 @@ clang's with nothing set. To name it explicitly (a wrapper as
 `CMAKE_CXX_COMPILER`, as the OSS harness's kiln-cxx), pass
 `-DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=<kiln prefix>/bin/kiln-scan-deps`.
 
-**Flavour.** Under the program name `clang-scan-deps-19` (or
-`clang-scan-deps-19.<minor>`) the scanner behaves as clang-scan-deps 19
-where 19 and 22 differ: the failure header (`Error while scanning
-dependencies for <src>:`, unquoted, in place of 22's `Diagnostics while
-scanning dependencies for '<src>':`) and the `-format=experimental-full`
-shape below. Every other name behaves as 22.
+**Flavour and `-fclang-compat`.** Under the program name
+`[<triple>-]clang-scan-deps-19` (or `-19.<minor>`, with optional `.exe`)
+the scanner behaves as clang-scan-deps 19 where 19 and 22 differ: the
+failure header (`Error while scanning dependencies for <src>:`, unquoted,
+in place of 22's `Diagnostics while scanning dependencies for '<src>':`)
+and the `-format=experimental-full` shape below. Every other name behaves
+as 22. In addition (WP-4729, `clang_compat_from_scanner_name`), any
+versioned scanner alias `[<triple>-]clang-scan-deps-NN` with a supported
+major `NN` supplies compat `NN` to entries with unversioned compilers
+(`clang`, `clang++`, `c++`, `cc`, `kiln`, `kiln++`) when no explicit
+`-fclang-compat=` flag is present, without overriding entries that name a
+versioned clang compiler (e.g. `clang++-22`) or pass `-fclang-compat=`
+explicitly; unsupported majors (e.g. `clang-scan-deps-20`) silently keep
+the default (`22`).
 
 The scanner behaves as clang-scan-deps 22 for the options CMake and
 build tools pass (spec/driver.md "Dependency scanning"):
