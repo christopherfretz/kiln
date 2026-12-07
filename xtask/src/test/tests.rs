@@ -1366,27 +1366,26 @@ fn is_heavy_std_module_detection() {
     assert!(!runner::is_heavy_std_module_test(&root.join("tests/does-not-exist.cpp")));
 }
 
-/// WP-4733: `WorkQueue` serializes heavy tests (`max_concurrent_heavy == 1`)
-/// while letting other workers run normal tests concurrently without blocking.
+/// WP-4733: `WorkQueue` runs normal tests concurrently across the worker pool
+/// first, then runs heavy tests exclusively one at a time (`max_heavy == 1`,
+/// zero overlap with normal tests).
 #[test]
-fn work_queue_serializes_heavy_without_blocking_normal() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Condvar, Mutex};
+fn work_queue_runs_heavy_exclusively_after_normal() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let heavy_indices = [1_usize, 4, 7, 10];
     let total = 12_usize;
     let normal_count = total - heavy_indices.len();
     let queue = runner::WorkQueue::new(total, |i| heavy_indices.contains(&i));
 
+    let active_normal = AtomicUsize::new(0);
+    let max_normal = AtomicUsize::new(0);
     let active_heavy = AtomicUsize::new(0);
     let max_heavy = AtomicUsize::new(0);
-    let first_heavy_done = AtomicBool::new(false);
-    let normal_before_first_heavy_done = AtomicUsize::new(0);
+    let overlap_violations = AtomicUsize::new(0);
+    let normal_done = AtomicUsize::new(0);
     let ran = Mutex::new(vec![0_usize; total]);
-
-    // First heavy job holds the heavy slot until all normal jobs finish (with a
-    // bounded wait so a blocking regression fails instead of hanging).
-    let gate = (Mutex::new(0_usize), Condvar::new());
 
     std::thread::scope(|s| {
         for _ in 0..4 {
@@ -1394,34 +1393,24 @@ fn work_queue_serializes_heavy_without_blocking_normal() {
                 while let Some(item) = queue.next() {
                     let idx = item.index();
                     if item.is_heavy() {
+                        if active_normal.load(Ordering::SeqCst) != 0
+                            || normal_done.load(Ordering::SeqCst) != normal_count
+                        {
+                            overlap_violations.fetch_add(1, Ordering::SeqCst);
+                        }
                         let now = active_heavy.fetch_add(1, Ordering::SeqCst) + 1;
                         max_heavy.fetch_max(now, Ordering::SeqCst);
-                        if idx == heavy_indices[0] {
-                            let (lock, cv) = &gate;
-                            let (done, _) = cv
-                                .wait_timeout_while(
-                                    lock.lock().unwrap(),
-                                    Duration::from_secs(5),
-                                    |d| *d < normal_count,
-                                )
-                                .unwrap();
-                            assert_eq!(
-                                *done, normal_count,
-                                "normal jobs were blocked by an in-flight heavy job"
-                            );
-                            first_heavy_done.store(true, Ordering::SeqCst);
-                        } else {
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
+                        std::thread::sleep(Duration::from_millis(8));
                         active_heavy.fetch_sub(1, Ordering::SeqCst);
                     } else {
-                        if !first_heavy_done.load(Ordering::SeqCst) {
-                            normal_before_first_heavy_done.fetch_add(1, Ordering::SeqCst);
+                        if active_heavy.load(Ordering::SeqCst) != 0 {
+                            overlap_violations.fetch_add(1, Ordering::SeqCst);
                         }
-                        let (lock, cv) = &gate;
-                        let mut done = lock.lock().unwrap();
-                        *done += 1;
-                        cv.notify_all();
+                        let now = active_normal.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_normal.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(8));
+                        active_normal.fetch_sub(1, Ordering::SeqCst);
+                        normal_done.fetch_add(1, Ordering::SeqCst);
                     }
                     ran.lock().unwrap()[idx] += 1;
                 }
@@ -1429,24 +1418,22 @@ fn work_queue_serializes_heavy_without_blocking_normal() {
         }
     });
 
+    assert_eq!(overlap_violations.load(Ordering::SeqCst), 0, "heavy overlapped with normal");
     assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "two heavy tests overlapped");
+    assert!(max_normal.load(Ordering::SeqCst) >= 2, "normal tests must still run in parallel");
     assert_eq!(active_heavy.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        normal_before_first_heavy_done.load(Ordering::SeqCst),
-        normal_count,
-        "all normal tests should complete while the first heavy test holds the heavy slot"
-    );
+    assert_eq!(active_normal.load(Ordering::SeqCst), 0);
     assert_eq!(*ran.lock().unwrap(), vec![1; total], "every test must run exactly once");
 }
 
-/// WP-4733: a panic inside a heavy test drops `HeavySlotGuard` so remaining
-/// heavy tests still execute without deadlocking.
+/// WP-4733: a panic inside a normal or heavy test drops `SlotGuard` so
+/// remaining normal and heavy tests still execute without deadlocking.
 #[test]
-fn work_queue_releases_heavy_slot_on_panic() {
+fn work_queue_releases_slots_on_panic() {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let queue = runner::WorkQueue::new(5, |i| i < 3);
+    let queue = runner::WorkQueue::new(6, |i| i < 3);
     let active_heavy = AtomicUsize::new(0);
     let max_heavy = AtomicUsize::new(0);
     let completed = Mutex::new(Vec::new());
@@ -1468,6 +1455,8 @@ fn work_queue_releases_heavy_slot_on_panic() {
                             }
                             std::thread::sleep(Duration::from_millis(5));
                             active_heavy.fetch_sub(1, Ordering::SeqCst);
+                        } else if idx == 3 {
+                            panic!("simulated panic in normal test");
                         }
                         idx
                     }));
@@ -1481,6 +1470,10 @@ fn work_queue_releases_heavy_slot_on_panic() {
 
     let mut done = completed.into_inner().unwrap();
     done.sort_unstable();
-    assert_eq!(done, vec![1, 2, 3, 4], "all non-panicking tests must finish after heavy panic");
+    assert_eq!(
+        done,
+        vec![1, 2, 4, 5],
+        "all non-panicking tests must finish after normal and heavy panics"
+    );
     assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "heavy serialization must hold after panic");
 }

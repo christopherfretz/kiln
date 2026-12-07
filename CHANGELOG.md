@@ -11,11 +11,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Changed (WP-4733)
 
 - Serialize heavy `std.cppm` / `std.compat.cppm` tests in `cargo xtask test`
-  via a non-blocking two-queue scheduler (`runner::WorkQueue`) so at most one
-  runs at a time (started ahead of normal tests to minimize tail latency)
-  without blocking other workers on normal tests or holding jobserver tokens
-  while waiting, and add per-test slow-duration summary reporting
-  (`--slow-threshold <secs>`, default `30` s; `spec/harness.md`).
+  via a two-phase exclusive scheduler (`runner::WorkQueue`) so all normal tests
+  run at full `-j` parallelism first and heavy standard-module tests then run
+  strictly one at a time with zero concurrent normal-test contention (holding
+  no jobserver token while waiting), and add per-test slow-duration summary
+  reporting (`--slow-threshold <secs>`, default `30` s; `spec/harness.md`).
 
 ### Fixed (WP-4708)
 

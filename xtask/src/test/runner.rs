@@ -277,31 +277,32 @@ pub fn is_heavy_std_module_test(path: &Path) -> bool {
 struct QueueState {
     heavy: VecDeque<usize>,
     normal: VecDeque<usize>,
+    active_normal: usize,
     heavy_running: bool,
 }
 
-/// Non-blocking two-queue test scheduler (`spec/harness.md` "Heavy test
+/// Two-phase exclusive heavy-test scheduler (`spec/harness.md` "Heavy test
 /// serialization"):
 ///
-/// - At most one heavy test runs at a time.
-/// - When the heavy slot is free, heavy tests are dispatched ahead of normal
-///   tests so long tests start early and minimize tail latency.
-/// - While a heavy test is in flight, other workers take normal tests without
-///   blocking.
-/// - Only when no normal tests remain and heavy tests are still queued does a
-///   worker wait on `heavy_done` (holding no jobserver token).
+/// - **Phase 1 (normal tests):** all normal tests run concurrently across the
+///   full `-j` worker pool without contention from heavy `std.cppm` compiles.
+/// - **Phase 2 (heavy tests):** once every normal test has completed
+///   (`normal.is_empty() && active_normal == 0`), heavy tests run strictly one
+///   at a time (`heavy_running`), with zero concurrent normal or heavy tests.
+/// - Workers waiting for the phase boundary or for an in-flight heavy test
+///   hold no jobserver token.
 #[derive(Debug)]
 pub struct WorkQueue {
     state: std::sync::Mutex<QueueState>,
-    heavy_done: Condvar,
+    done: Condvar,
 }
 
-/// One claimed test index; if heavy, holds the single heavy slot until dropped.
+/// One claimed test index; releases its normal or heavy slot when dropped.
 #[derive(Debug)]
 pub struct WorkItem<'a> {
     index: usize,
     #[allow(dead_code, reason = "held for its Drop impl")]
-    heavy_guard: Option<HeavySlotGuard<'a>>,
+    guard: SlotGuard<'a>,
 }
 
 impl WorkItem<'_> {
@@ -311,20 +312,34 @@ impl WorkItem<'_> {
 
     #[cfg(test)]
     pub fn is_heavy(&self) -> bool {
-        self.heavy_guard.is_some()
+        matches!(self.guard, SlotGuard::Heavy { .. })
     }
 }
 
 #[derive(Debug)]
-struct HeavySlotGuard<'a> {
-    queue: &'a WorkQueue,
+enum SlotGuard<'a> {
+    Normal { queue: &'a WorkQueue },
+    Heavy { queue: &'a WorkQueue },
 }
 
-impl Drop for HeavySlotGuard<'_> {
+impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
-        let mut state = self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.heavy_running = false;
-        self.queue.heavy_done.notify_all();
+        match *self {
+            SlotGuard::Normal { queue } => {
+                let mut state =
+                    queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.active_normal = state.active_normal.saturating_sub(1);
+                if state.active_normal == 0 && state.normal.is_empty() {
+                    queue.done.notify_all();
+                }
+            }
+            SlotGuard::Heavy { queue } => {
+                let mut state =
+                    queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.heavy_running = false;
+                queue.done.notify_all();
+            }
+        }
     }
 }
 
@@ -342,8 +357,13 @@ impl WorkQueue {
             }
         }
         Self {
-            state: std::sync::Mutex::new(QueueState { heavy, normal, heavy_running: false }),
-            heavy_done: Condvar::new(),
+            state: std::sync::Mutex::new(QueueState {
+                heavy,
+                normal,
+                active_normal: 0,
+                heavy_running: false,
+            }),
+            done: Condvar::new(),
         }
     }
 
@@ -352,19 +372,19 @@ impl WorkQueue {
     pub fn next(&self) -> Option<WorkItem<'_>> {
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
-            if !state.heavy_running
-                && let Some(index) = state.heavy.pop_front()
-            {
-                state.heavy_running = true;
-                return Some(WorkItem { index, heavy_guard: Some(HeavySlotGuard { queue: self }) });
-            }
             if let Some(index) = state.normal.pop_front() {
-                return Some(WorkItem { index, heavy_guard: None });
+                state.active_normal += 1;
+                return Some(WorkItem { index, guard: SlotGuard::Normal { queue: self } });
             }
             if state.heavy.is_empty() {
                 return None;
             }
-            state = self.heavy_done.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.active_normal == 0 && !state.heavy_running {
+                let index = state.heavy.pop_front().expect("checked non-empty");
+                state.heavy_running = true;
+                return Some(WorkItem { index, guard: SlotGuard::Heavy { queue: self } });
+            }
+            state = self.done.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 }

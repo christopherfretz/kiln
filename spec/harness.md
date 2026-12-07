@@ -2063,20 +2063,21 @@ it runs alongside:
 Tests that compile libc++'s `std.cppm` or `std.compat.cppm` (auto-detected from
 `//@ module:` lines referencing `std.cppm` / `std.compat.cppm`, or from an
 implicit `import std;` / `import std.compat;` with no overriding `//@ module:`
-for `std`/`std.compat`) are heavy under debug builds of kiln, so the worker
-pool serializes them without blocking other workers (WP-4733,
+for `std`/`std.compat`) are CPU- and memory-bandwidth-heavy under debug builds
+of kiln, so the worker pool runs them exclusively in a second phase (WP-4733,
 `runner::WorkQueue`):
 
-- Selected tests are partitioned into a `heavy` queue and a `normal` queue
+- Selected tests are partitioned into a `normal` queue and a `heavy` queue
   (each preserving sorted test order).
-- At most one heavy test runs at a time across the worker pool. When the heavy
-  slot is free, a worker claims from `heavy` ahead of `normal` so long tests
-  start early instead of sitting at the tail of a run.
-- While a heavy test is in flight, other workers claim from `normal`
-  immediately and are never blocked.
-- Only when `normal` is empty and heavy tests remain queued does a worker wait
-  on a condvar (holding no jobserver token) until the in-flight heavy test
-  finishes (or unwinds via its RAII slot guard).
+- **Phase 1 (normal tests):** workers pull from `normal` at full `-j`
+  parallelism with zero contention from `std.cppm` compiles.
+- **Phase 2 (heavy tests):** once every normal test has finished (all normal
+  slot guards dropped), heavy tests run strictly one at a time with zero
+  concurrent normal or heavy tests, avoiding the ~1.8–2x single-compile
+  slowdown caused by multi-worker contention on 4-vCPU CI runners.
+- Workers waiting on the phase boundary or on an in-flight heavy test wait on
+  a condvar while holding no jobserver token; RAII slot guards release their
+  slot even on panic.
 - Results are stored by original test index, so output ordering is unchanged.
 
 ## Outcomes
