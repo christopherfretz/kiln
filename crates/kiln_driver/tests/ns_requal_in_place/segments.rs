@@ -1636,3 +1636,124 @@ int main() { return legacy::first() + legacy::second() - 3; }
         });
     }
 }
+
+/// `[dcl.link]/4`: whole-opening `extern "C++"` renames (no cuts) succeed in
+/// `with_retained_openings` and `with_split_segments`, while cuts inside
+/// `extern "C++"` remain refused (WP-4710).
+#[test]
+fn whole_opening_extern_cxx_accepted_in_split() {
+    const CXX_SRC: &str = "\
+extern \"C++\" {
+namespace legacy {
+namespace route {
+int moved() { return 11; }
+}
+}
+}
+namespace legacy::route {
+int kept();
+}
+int legacy::route::kept() { return 23; }
+";
+
+    let sources = Sources::new("", CXX_SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let legacy = ast.symbols().intern("legacy");
+            let roots: Vec<_> = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .map(|n| n.decl)
+                .collect();
+            assert_eq!(roots.len(), 2);
+            let moved_root = roots[0];
+            let kept_id = row(fe, CXX_SRC, "legacy::route::kept");
+            let tu = NsRef::Real(ast.tu);
+
+            let retained = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[moved_root],
+                mason,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(respell_admissible(&retained, kept_id, 0, tu, false), Ok(vec![]));
+
+            let whole_seg = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[moved_root],
+                &[seg(moved_root, None, None, SplitSide::Moved)],
+                mason,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(respell_admissible(&whole_seg, kept_id, 0, tu, false), Ok(vec![]));
+
+            let applied = CXX_SRC.replacen("namespace legacy", "namespace mason", 1);
+            clang(
+                &sources,
+                compat,
+                &format!(
+                    "{applied}\nint main() {{ return !(mason::route::moved() == 11 && legacy::route::kept() == 23); }}"
+                ),
+                None,
+            );
+        });
+    }
+}
+
+/// `[dcl.link]/4, /6`: whole-opening renames under `extern "C"` remain refused.
+#[test]
+fn whole_opening_extern_c_refused_in_split() {
+    const C_SRC: &str = "\
+extern \"C\" {
+namespace legacy {
+int moved() { return 11; }
+}
+}
+namespace legacy { int kept() { return 23; } }
+";
+
+    let c_sources = Sources::new("", C_SRC);
+    for compat in ["19", "22"] {
+        c_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let legacy = ast.symbols().intern("legacy");
+            let moved_root = ast
+                .namespace_defs()
+                .find(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .unwrap()
+                .decl;
+            let linkage = ast
+                .members(ast.tu)
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::LinkageSpec)
+                .unwrap();
+            assert_eq!(
+                RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[moved_root],
+                    &[seg(moved_root, None, None, SplitSide::Moved)],
+                    mason,
+                    &[],
+                )
+                .unwrap_err(),
+                SplitSegmentRefusal {
+                    segment: Some(0),
+                    opening: Some(moved_root),
+                    boundary: None,
+                    decl: Some(linkage),
+                    reason: R::UnsupportedForm,
+                }
+            );
+        });
+    }
+}
