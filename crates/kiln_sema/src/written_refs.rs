@@ -1917,8 +1917,8 @@ impl Sema<'_, '_> {
     )]
     fn verify_written_subst_accounts(&self) {
         use kiln_ast::written_refs::{
-            SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
-            SubstKind, WrittenRefId,
+            FailReason, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+            SUBST_UNACCOUNTED_MAX, SubstFail, SubstKind, SubstOutcome, WrittenRefId,
         };
         use std::collections::HashSet;
 
@@ -1942,6 +1942,63 @@ impl Sema<'_, '_> {
             let region_decl = wr.subst_region_decl(&self.ast, id);
             let has_region = wr.has_subst_region(region_decl);
 
+            // Failure-point presence, reason, and child bounds across every key kind (WP-4670 PR 5).
+            let fail = wr.subst_fail(id);
+            let want_fail = k.outcome == SubstOutcome::Failed;
+            if fail.is_some() != want_fail {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} failure-point presence ({}) disagrees with outcome {:?}",
+                        id.index(),
+                        fail.is_some(),
+                        k.outcome
+                    ),
+                );
+            }
+            if let Some(f) = fail {
+                if f.reason == FailReason::CHILD {
+                    if f.entry.is_some()
+                        || f.child == SubstFail::NO_CHILD
+                        || usize::from(f.child) >= wr.subst_delegations(id).len()
+                    {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} has invalid CHILD failure point (entry={:?}, child={}, delegations={})",
+                                id.index(),
+                                f.entry,
+                                f.child,
+                                wr.subst_delegations(id).len()
+                            ),
+                        );
+                    }
+                } else if f.child != SubstFail::NO_CHILD {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} has non-CHILD failure reason {:?} with child index {}",
+                            id.index(),
+                            f.reason,
+                            f.child
+                        ),
+                    );
+                }
+            }
+            let after_fail = wr.subst_after_failure(id);
+            if (!want_fail || k.kind == SubstKind::Deduction) && !after_fail.is_empty() {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} ({:?}, {:?}) has unexpected after-failure entries ({})",
+                        id.index(),
+                        k.kind,
+                        k.outcome,
+                        after_fail.len()
+                    ),
+                );
+            }
+
             let Some(stored) = k.unaccounted() else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
@@ -1962,20 +2019,18 @@ impl Sema<'_, '_> {
             };
 
             if k.kind == SubstKind::Deduction {
-                if !wr.subst_root(id).is_empty() {
-                    emit_err(at, format!("deduction key {} has non-empty root", id.index()));
-                }
-                let has_fail = wr.subst_fail(id).is_some();
-                let want_fail = k.outcome == kiln_ast::written_refs::SubstOutcome::Failed;
-                if has_fail != want_fail {
+                if !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected) {
                     emit_err(
                         at,
                         format!(
-                            "deduction key {} failure-point presence ({has_fail}) disagrees with outcome {:?}",
+                            "deduction key {} has unexpected outcome {:?}",
                             id.index(),
                             k.outcome
                         ),
                     );
+                }
+                if !wr.subst_root(id).is_empty() {
+                    emit_err(at, format!("deduction key {} has non-empty root", id.index()));
                 }
                 for r in wr.subst_rows(id) {
                     let qualifying = r.entity.is_some()
@@ -2166,6 +2221,35 @@ impl Sema<'_, '_> {
 
             let rs_set: HashSet<WrittenRefId> = wr.subst_reach_short(id).iter().copied().collect();
 
+            // Failed key after-failure suffix invariants (WP-4670 PR 5): every
+            // entry in `subst_after_failure` must be in the region, disjoint
+            // from bound/outer/reach-short, strictly after the last bound
+            // region entry, and strictly after `fail.entry` when present in the
+            // region.
+            if want_fail && !after_fail.is_empty() {
+                let last_bound = region_entries.iter().rev().find(|w| bound.contains(w)).copied();
+                let fail_in_region = fail
+                    .and_then(|f| f.entry)
+                    .filter(|fe| region_entries.binary_search(fe).is_ok());
+                for &w in after_fail {
+                    if region_entries.binary_search(&w).is_err()
+                        || outer.contains(&w)
+                        || rs_set.contains(&w)
+                        || last_bound.is_some_and(|lb| w <= lb)
+                        || fail_in_region.is_some_and(|fe| w <= fe)
+                    {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} has invalid after-failure entry {}",
+                                id.index(),
+                                w.index()
+                            ),
+                        );
+                    }
+                }
+            }
+
             // Check 2: recompute `unaccounted` independently and assert equality.
             let mut unacc_region = 0usize;
             for &w in &region_entries {
@@ -2212,6 +2296,93 @@ impl Sema<'_, '_> {
             }
         }
         self.verify_partial_match_miss_consistency();
+        self.verify_failed_attempt_evidence();
+    }
+
+    /// WP-4670 PR 5 verifier checks for discarded attempts:
+    /// 1. Every reached occurrence of a failed attempt has a covering keyed row
+    ///    or a `SpecMiss`.
+    /// 2. No `SpecMiss` remains at an occurrence covered by failed key(s) when
+    ///    no uncovered attempt or non-attempt miss justifies it.
+    fn verify_failed_attempt_evidence(&self) {
+        use kiln_ast::written_refs::SubstOutcome;
+
+        let Some(attempts) = &self.key_scopes.failed_attempts else { return };
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        let mut covered_by_key: FxHashSet<(DeclId, Loc)> = FxHashSet::default();
+        let mut needs_spec_miss: FxHashSet<(DeclId, Loc)> = FxHashSet::default();
+
+        for attempt in attempts {
+            let owner_first = self.ast.first(attempt.owner);
+            for &(child_key, w) in &attempt.covered {
+                let at = wr.get(w).range.lo;
+                if crate::written_keys::attempt_rows_cover(wr.subst_rows(child_key), w) {
+                    covered_by_key.insert((owner_first, at));
+                } else {
+                    let name = self.decl_name(attempt.owner);
+                    let msg = format!(
+                        "failed attempt occurrence {} of '{name}' was stripped for key {} without a covering row",
+                        w.index(),
+                        child_key.index()
+                    );
+                    self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                        .arg(msg)
+                        .emit(self.diags);
+                }
+            }
+            for &w in &attempt.occurrences {
+                let at = wr.get(w).range.lo;
+                let key_covers = attempt.key.is_some_and(|k| {
+                    matches!(wr.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                        && crate::written_keys::attempt_rows_cover(wr.subst_rows(k), w)
+                });
+                if key_covers {
+                    covered_by_key.insert((owner_first, at));
+                } else {
+                    needs_spec_miss.insert((owner_first, at));
+                    let has_miss = wr
+                        .spec_misses()
+                        .iter()
+                        .any(|m| m.at == at && self.ast.first(m.spec) == owner_first);
+                    if !has_miss {
+                        let name = self.decl_name(attempt.owner);
+                        let msg = format!(
+                            "failed attempt occurrence {} of '{name}' has neither a covering keyed row nor a SpecMiss",
+                            w.index()
+                        );
+                        self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                            .arg(msg)
+                            .emit(self.diags);
+                    }
+                }
+            }
+            if attempt.key.is_none() && attempt.occurrences.is_empty() {
+                for &at in &attempt.missed_locs {
+                    needs_spec_miss.insert((owner_first, at));
+                }
+            }
+        }
+
+        if !wr.subst_keys_complete() {
+            return;
+        }
+        let non_attempt = self.key_scopes.non_attempt_spec_misses.as_ref();
+        for miss in wr.spec_misses() {
+            let pair = (self.ast.first(miss.spec), miss.at);
+            if covered_by_key.contains(&pair)
+                && !needs_spec_miss.contains(&pair)
+                && !non_attempt.is_some_and(|s| s.contains(&pair))
+            {
+                let name = self.decl_name(miss.spec);
+                let msg = format!(
+                    "spurious SpecMiss for '{name}' remains at occurrence already covered by a failed key"
+                );
+                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(miss.at))
+                    .arg(msg)
+                    .emit(self.diags);
+            }
+        }
     }
 
     /// Check 3: when every key of a written partial is complete, there

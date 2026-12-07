@@ -430,6 +430,10 @@ pub struct ParsedTu {
     /// in TU order when §19 declaration extents are enabled (empty otherwise;
     /// WP-3994).
     pub ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
+    /// Verifier-only shadow-comparison mismatches on `Skip` repeats of
+    /// committed failed identities (empty unless `verify_written_refs` and
+    /// `written_ref_keys` are both on; WP-4670 PR 5).
+    pub shadow_failed_repeat_mismatches: Vec<kiln_sema::ShadowFailedRepeat>,
 }
 
 impl ParsedTu {
@@ -775,6 +779,7 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
+    let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;
@@ -828,6 +833,7 @@ fn finish_tu<'a, 'sm>(
         pos_reads,
         answers,
         ordered_pragmas,
+        shadow_failed_repeat_mismatches,
     };
     (tu, src.into_preprocessor())
 }

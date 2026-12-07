@@ -8068,15 +8068,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   real instantiations nested in the deduction recorded stays (a class
   template specialization instantiated while the signature was
   substituted is instantiated, [temp.inst]/2), as do an alias
-  template's rows (§18.9.2). A discarded partial match can commit a
-  failed attempt key (§18.14.12). A reached dependent lookup records a
-  `SpecMiss` when the key does not cover the occurrence or when no key
-  commits. A discarded function deduction still records a `SpecMiss`
-  for each reached lookup (WP-4530). These misses name the written
+  template's rows (§18.9.2). A discarded partial match or function
+  template deduction can commit an attempt key (§18.14.12). A reached
+  dependent lookup records a `SpecMiss` only when no committed key covers
+  the occurrence or when no key commits. These misses name the written
   partial or function template, including for lookups reached through
   delegated substitutions. A caller's active key delegates to the
-  committed partial attempt or counts a miss when an attempt reached a
-  lookup without committing. A constraint check with its own
+  committed attempt or counts a miss when an attempt reached a lookup
+  without committing. A constraint check with its own
   Satisfaction evidence is recorded independently under that key.
   Reusing a class or variable template specialization bypasses partial
   deduction. The caller delegates to existing keys of unselected partials
@@ -11732,6 +11731,17 @@ and `delegation=<header>` for a linked edge to or from a committed attempt.
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.
+
+Under `KILN_VERIFY_WRITTEN_REFS=1` the verifier additionally checks every
+key's failure-point presence, reason, child delegation bounds, and
+`after_failure` ordering; verifies that every reached occurrence of a
+discarded attempt has either a covering keyed row or a `SpecMiss`; rejects
+spurious `SpecMiss` rows at occurrences covered by failed keys when no
+uncovered attempt or non-attempt miss justifies them; and shadow-compares
+`Skip` repeats of committed failed identities, reporting row or delegation
+mismatches (e.g. `census-shadow-repeat-mismatches` under
+`-fkiln-dump-written-ref-census`) without altering `WrittenRefs` or failing
+valid code.
 
 ### 18.15 Token-less selections (WP-3706)
 

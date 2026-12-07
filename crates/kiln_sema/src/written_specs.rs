@@ -46,6 +46,9 @@ pub(crate) struct WrittenLookupAttempt {
     owner: DeclId,
     depth: usize,
     pub(crate) occurrences: Vec<WrittenRefId>,
+    /// Verifier-only record of occurrences covered by nested keys and removed
+    /// from `occurrences` (empty unless verification is enabled; WP-4670 PR 5).
+    pub(crate) covered: Vec<(SubstKeyId, WrittenRefId)>,
     pub(crate) missed_locs: Vec<Loc>,
     caller: Option<crate::written_keys::KeyScopeMark>,
     has_child_attempt: bool,
@@ -1015,6 +1018,7 @@ impl Sema<'_, '_> {
         {
             // An independent partial match is not part of a caller's alias
             // lookup memo, even though its frame has already been popped.
+            self.note_verifier_non_attempt_spec_miss(miss.spec, miss.at);
             self.ast.written_refs.note_spec_miss(miss);
         }
     }
@@ -1038,6 +1042,7 @@ impl Sema<'_, '_> {
             owner,
             depth,
             occurrences: Vec::new(),
+            covered: Vec::new(),
             missed_locs: Vec::new(),
             caller,
             has_child_attempt: false,
@@ -1067,6 +1072,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.substitution_attempts.len() != len {
             return;
         }
+        let record_covered = self.key_scopes.failed_attempts.is_some();
         let Some(attempt) = self.key_scopes.substitution_attempts.last_mut() else { return };
         if from > attempt.occurrences.len() {
             return;
@@ -1077,8 +1083,12 @@ impl Sema<'_, '_> {
         let mut i = from;
         let mut removed = false;
         while i < attempt.occurrences.len() {
-            if attempt_rows_cover(rows, attempt.occurrences[i]) {
+            let w = attempt.occurrences[i];
+            if attempt_rows_cover(rows, w) {
                 attempt.occurrences.remove(i);
+                if record_covered {
+                    attempt.covered.push((key, w));
+                }
                 removed = true;
             } else {
                 i += 1;
@@ -1124,6 +1134,7 @@ impl Sema<'_, '_> {
         let Some(WrittenLookupAttempt {
             owner: spec,
             occurrences,
+            covered,
             missed_locs,
             caller,
             has_child_attempt,
@@ -1132,6 +1143,17 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        if let Some(checks) = &mut self.key_scopes.failed_attempts
+            && (!occurrences.is_empty() || !covered.is_empty() || !missed_locs.is_empty())
+        {
+            checks.push(crate::written_keys::FailedAttemptCheck {
+                owner: spec,
+                key,
+                occurrences: occurrences.clone(),
+                covered,
+                missed_locs: missed_locs.clone(),
+            });
+        }
         let memo_missed = memo_hit
             && key.is_none()
             && self.ast.redecls_of(spec).any(|d| self.ast.written_refs.has_spec_miss_for(d));
@@ -1377,6 +1399,7 @@ impl Sema<'_, '_> {
         } else {
             at
         };
+        self.note_verifier_non_attempt_spec_miss(owner, at);
         self.ast.written_refs.note_spec_miss(SpecMiss { spec: owner, at });
         self.capture_written_memo_miss(at);
     }

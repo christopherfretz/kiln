@@ -81,16 +81,22 @@ pub(crate) struct KindStats {
 pub(crate) struct CensusReport {
     pub files: u64,
     pub spec_misses: u64,
+    pub shadow_repeat_mismatches: u64,
     pub kinds: BTreeMap<String, KindStats>,
 }
 
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
     /// `-fkiln-dump-written-ref-census` into `self`.
+    #[allow(clippy::too_many_lines, reason = "parses all machine-readable census fields")]
     pub(crate) fn ingest(&mut self, output: &str) {
         for line in output.lines() {
             if let Some(count) = line.strip_prefix("census-spec-misses ") {
                 self.spec_misses += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-shadow-repeat-mismatches ") {
+                self.shadow_repeat_mismatches += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
@@ -192,6 +198,9 @@ impl CensusReport {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
         let _ = writeln!(out, "spec-misses={}", self.spec_misses);
+        if self.shadow_repeat_mismatches != 0 {
+            let _ = writeln!(out, "shadow-repeat-mismatches={}", self.shadow_repeat_mismatches);
+        }
         for (kind, st) in &self.kinds {
             let _ = write!(
                 out,
@@ -259,6 +268,10 @@ impl CensusReport {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
             } else if let Some(v) = line.strip_prefix("spec-misses=") {
                 rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("shadow-repeat-mismatches=") {
+                rep.shadow_repeat_mismatches = v
+                    .parse()
+                    .map_err(|e| format!("bad shadow repeat mismatch count `{v}`: {e}"))?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -787,10 +800,12 @@ census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked
 census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
 census-spec-misses 3
 census-spec-misses 2
+census-shadow-repeat-mismatches 1
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
         assert_eq!(rep.spec_misses, 5);
+        assert_eq!(rep.shadow_repeat_mismatches, 1);
         assert_eq!(rep.kinds["alias"].failed, 1);
         assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);

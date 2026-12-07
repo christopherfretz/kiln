@@ -14988,3 +14988,80 @@ fn record_member_type_taint_propagation_fails_closed() {
         });
     }
 }
+
+/// WP-4670 PR 5 ([temp.deduct.general]/8, [basic.lookup.argdep]):
+/// repeating a failed `Alias` template after a newly declared ADL overload
+/// changes an earlier row binding while failing at the same failure point
+/// reports a shadow-comparison mismatch under `verify_written_refs` without
+/// failing valid C++ code or altering the `WrittenRefs` dump.
+#[test]
+fn shadow_failed_repeat_reports_without_failing_valid_cpp() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SOURCE: &str = r"
+namespace ns {
+struct Tag {};
+}
+
+int first_fn(...);
+
+template<class T> T&& declval();
+template<class T> using Probe = decltype(first_fn(declval<T>()), second_fn(declval<T>()));
+
+template<class T, class = Probe<T>> int check(int);
+template<class T> long check(...);
+
+long before_adl = check<ns::Tag>(0);
+
+namespace ns {
+int first_fn(Tag);
+}
+
+long after_adl = check<ns::Tag>(0);
+static_assert(__is_same(decltype(before_adl), long));
+static_assert(__is_same(decltype(after_adl), long));
+";
+
+    for clang_compat in [19, 22] {
+        let run_case = |verify_written_refs: bool| {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("shadow_repeat.cpp", SOURCE.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                clang_compat,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let diags = sink.take();
+            assert!(
+                diags.is_empty(),
+                "compat {clang_compat} verify={verify_written_refs} unexpected diags: {diags:?}"
+            );
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            (dump, tu.shadow_failed_repeat_mismatches)
+        };
+
+        let (dump_off, mm_off) = run_case(false);
+        let (dump_on, mm_on) = run_case(true);
+        assert_eq!(
+            dump_off, dump_on,
+            "verifier must not alter WrittenRefs dump (compat {clang_compat})"
+        );
+        assert!(mm_off.is_empty());
+        assert_eq!(
+            mm_on.len(),
+            1,
+            "expected 1 shadow repeat mismatch for Probe<ns::Tag> (compat {clang_compat}): {mm_on:?}"
+        );
+        assert_eq!(mm_on[0].kind, SubstKind::Alias);
+        assert!(mm_on[0].rows_differ);
+    }
+}
