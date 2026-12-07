@@ -127,6 +127,11 @@ impl Substituter<'_, '_, '_> {
         // A dependent name's resolution in this specialization (spec/ast.md
         // §18.9): one test of the switch while nothing is recorded.
         let written = self.sema.written_spec_errors();
+        let carry_mark = if written.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
@@ -156,9 +161,10 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             match r {
                 Ok(r) => {
-                    self.sema.note_written_spec_expr(e, r, expr_nns);
+                    self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                     let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                    self.sema.note_written_spec_oper(e, r, ops);
+                    self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                    self.sema.clamp_carry_credit(carry_mark);
                 }
                 Err(_) => self.sema.note_written_spec_failed(e, errors),
             }
@@ -3486,6 +3492,11 @@ impl Substituter<'_, '_, '_> {
         // `note_written_spec_expr` and `note_written_spec_oper` once.
         let is_ule = self.sema.ast.exprs.get(c).kind() == ExprKind::UnresolvedLookupExpr;
         let written = if is_ule { self.sema.written_spec_errors() } else { None };
+        let carry_mark = if written.is_some() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
         let r = if is_ule && self.leading_occurrences.is_some() && self.writes_template_args(c) {
             // The unresolved name bypasses expr()'s template-argument scope.
             let at = self.sema.ast.exprs.get(c).loc();
@@ -3500,8 +3511,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             match r {
                 Ok(r) => {
-                    self.sema.note_written_spec_expr(c, r, None);
-                    self.sema.note_written_spec_oper(c, r, None);
+                    self.sema.note_written_spec_expr(c, r, None, carry_mark);
+                    self.sema.note_written_spec_oper(c, r, None, carry_mark);
+                    self.sema.clamp_carry_credit(carry_mark);
                 }
                 Err(_) => self.sema.note_written_spec_failed(c, errors),
             }

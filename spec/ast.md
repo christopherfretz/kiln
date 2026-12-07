@@ -12193,13 +12193,16 @@ key's failure-point presence, reason, child delegation bounds, and
 `after_failure` ordering; verifies that every reached occurrence of a
 discarded attempt (and every dependent qualifier component bound during a
 still-dependent carry) has either a covering keyed row or a `SpecMiss` (never
-`unaccounted=0` without a covering row for a bound qualifier); rejects
-spurious `SpecMiss` rows at occurrences covered by failed keys when no
-uncovered attempt or non-attempt miss justifies them; and shadow-compares
-`Skip` repeats of committed failed `PartialMatch`, `Alias`, `DefaultArg`, and
-`NttpType` identities, reporting row mismatches, repeat-only or reordered
-delegations, or omitted non-`Deduction` delegations (e.g.
-`census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
+`unaccounted=0` without a covering row for a bound qualifier); verifies that a
+still-dependent carry drops its occurrence from the attempt's reached set only
+when every semantic lookup that bound while substituting it was recorded as a
+concrete row under a committing key (`recorded >= bound`, otherwise keeping it
+reached so the miss stays); rejects spurious `SpecMiss` rows at occurrences
+covered by failed keys when no uncovered attempt or non-attempt miss justifies
+them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
+`Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,
+repeat-only or reordered delegations, or omitted non-`Deduction` delegations
+(e.g. `census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
 committed-superset `Deduction` and `PartialMatch` delegations omitted due to
 cached class or variable specialization reuse are consistent) without altering
 `WrittenRefs` or failing valid code.

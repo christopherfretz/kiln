@@ -15804,6 +15804,109 @@ int& fa(tup<int, long>& t) { return ha<0>(t); }
     }
 }
 
+/// WP-4670 PR 5 (F7): by-construction fail-closed still-dependent carry when a
+/// member-access template name binds during explicit-argument substitution
+/// (`ma4` and `dv<typename Sel<I>::Mem&>().template tm<U>(0)`). Because `tm`
+/// bound in `Sel<0>::Mem` without recording a concrete keyed row
+/// (`recorded < bound`), `'tm'` stays reached so the rejected `Deduction` key
+/// charges `unaccounted=1` and preserves its `SpecMiss` (never failing open).
+#[test]
+fn still_dependent_carry_fails_closed_on_unrecorded_member_template_lookup() {
+    use kiln_ast::written_refs::{SUBST_DEPENDENT, SubstKind, SubstOutcome};
+
+    const MA4: &str = r"
+template<int I> struct Sel { struct Mem { template<class U> int tm(int); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(typename Sel<I>::Mem().template tm<U>(0)) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    const DV_REF: &str = r"
+template<class T> T dv();
+template<int I> struct Sel { struct Mem { template<class U> int tm(int); }; };
+template<class T> struct pr {};
+template<class... T> struct tup {};
+template<int I, class U> decltype(dv<typename Sel<I>::Mem&>().template tm<U>(0)) h(pr<U>&);
+template<int I, class... T> int h(tup<T...>&);
+int f(tup<int, long>& t) { return h<0>(t); }
+";
+
+    let run = |name: &str, src: &str, clang_compat: u32, verify_written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        drop(engine);
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            diags.is_empty(),
+            "{name} compat {clang_compat} verify={verify_written_refs} diags: {diags:?}\n{dump}"
+        );
+        assert!(
+            tu.shadow_failed_repeat_mismatches.is_empty(),
+            "{name} compat {clang_compat} shadow mismatches: {:?}",
+            tu.shadow_failed_repeat_mismatches
+        );
+        (tu, sm, dump)
+    };
+
+    for clang_compat in [19, 22] {
+        for (label, src) in [("ma4.cpp", MA4), ("ma4_dv_ref.cpp", DV_REF)] {
+            let (_, _, dump_off) = run(label, src, clang_compat, false);
+            let (tu, sm, dump_on) = run(label, src, clang_compat, true);
+            assert_eq!(dump_off, dump_on, "{label} compat {clang_compat}");
+            let refs = &tu.ast.written_refs;
+            let deduce_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Rejected
+                })
+                .collect();
+            assert_eq!(deduce_keys.len(), 1, "{label} compat {clang_compat}:\n{dump_on}");
+            let (kid, key) = deduce_keys[0];
+            assert_eq!(
+                key.unaccounted(),
+                Some(1),
+                "{label} must fail closed with unaccounted=1 (compat {clang_compat}):\n{dump_on}"
+            );
+            assert_eq!(
+                refs.subst_misses(kid),
+                1,
+                "{label} must record 1 miss on deduce key (compat {clang_compat}):\n{dump_on}"
+            );
+            assert!(
+                refs.subst_rows(kid).iter().any(|r| {
+                    r.entity.is_some()
+                        && r.flags & SUBST_DEPENDENT == 0
+                        && sm.span_text(refs.get(r.entry).range) == Some("Mem")
+                }),
+                "{label} must keep concrete row for 'Mem' (compat {clang_compat}):\n{dump_on}"
+            );
+            assert!(
+                refs.spec_misses().iter().any(|m| {
+                    refs.iter()
+                        .any(|(_, e)| e.range.lo == m.at && sm.span_text(e.range) == Some("tm"))
+                }),
+                "{label} must keep SpecMiss at 'tm' (compat {clang_compat}):\n{dump_on}"
+            );
+        }
+    }
+}
+
 /// WP-4705: `Deduction` NNS-access failures record `at=` on the failing
 /// dependent qualifier entry across both unconstrained and constrained
 /// (`requires`) function templates, using the incremental `KeyScopes` index.

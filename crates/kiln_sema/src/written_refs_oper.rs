@@ -712,6 +712,7 @@ impl Sema<'_, '_> {
         pattern: ExprId,
         rebuilt: ExprId,
         operands: Option<&[ExprId]>,
+        carry_mark: crate::written_specs::CarryLookupMark,
     ) {
         if rebuilt == pattern {
             return;
@@ -744,7 +745,9 @@ impl Sema<'_, '_> {
             self.written_oper_sels(w, pattern, rebuilt, operands)
         };
         let node = Some(PatternNode::Oper(pattern, 0));
-        let keys = if !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent)) {
+        let all_dependent =
+            !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent));
+        let keys = if all_dependent {
             self.written_row_keys_still_dependent(w, node)
         } else {
             self.written_row_keys(w, node)
@@ -753,6 +756,9 @@ impl Sema<'_, '_> {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
             }
+        }
+        if all_dependent {
+            self.finish_still_dependent_carry(w, carry_mark);
         }
     }
 
@@ -766,6 +772,7 @@ impl Sema<'_, '_> {
         pattern: ExprId,
         r: ExprId,
         operands: Option<&[ExprId]>,
+        carry_mark: crate::written_specs::CarryLookupMark,
     ) {
         let ws = self.written_oper_entries(pattern);
         let Some(w0) = ws[0] else {
@@ -778,7 +785,9 @@ impl Sema<'_, '_> {
             self.written_oper_sels(w0, pattern, r, operands)
         };
         let node = Some(PatternNode::Oper(pattern, 0));
-        let keys = if !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent)) {
+        let all_dependent =
+            !picks.is_empty() && picks.iter().all(|p| matches!(p, OperSel::Dependent));
+        let keys = if all_dependent {
             self.written_row_keys_still_dependent(w0, node)
         } else {
             self.written_row_keys(w0, node)
@@ -787,6 +796,9 @@ impl Sema<'_, '_> {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, r, &picks);
             }
+        }
+        if all_dependent {
+            self.finish_still_dependent_carry(w0, carry_mark);
         }
     }
 
@@ -2198,16 +2210,18 @@ impl Sema<'_, '_> {
             }
             let Some(c) = self.ast.types.as_record(self.ety(o)) else { continue };
             let c1 = self.ast.first(c);
-            if classes.contains(&c1)
-                || self
-                    .lookup_in_class_dn(c, eq, crate::lookup::LookupKind::Ordinary)
-                    .decls
-                    .is_empty()
-            {
+            self.suspend_attempt_lookup_count(true);
+            let eq_empty = self
+                .lookup_in_class_dn(c, eq, crate::lookup::LookupKind::Ordinary)
+                .decls
+                .is_empty();
+            if classes.contains(&c1) || eq_empty {
+                self.suspend_attempt_lookup_count(false);
                 continue;
             }
             classes.push(c1);
             let r = self.lookup_in_class_dn(c, ne, crate::lookup::LookupKind::Ordinary);
+            self.suspend_attempt_lookup_count(false);
             for (&d, &raw) in r.decls.iter().zip(&r.found) {
                 push(&mut found, self.ast.first(d), raw);
             }

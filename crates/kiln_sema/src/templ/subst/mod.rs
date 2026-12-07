@@ -718,6 +718,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         loc: Loc,
         r: TemplateNameId,
         nns: NnsId,
+        carry_mark: crate::written_specs::CarryLookupMark,
     ) {
         if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
             return;
@@ -742,6 +743,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
         });
         self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        self.sema.finish_still_dependent_carry(w, carry_mark);
     }
 
     /// Whether the dependent type `q` substituted at anchor `loc` has a
@@ -791,7 +793,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// instantiation that resolves it substitutes it with an anchor of its
     /// own, the use or the default argument), and stands for `q`'s
     /// pattern node ([`Self::note_spec_still_dependent`]).
-    pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+    pub(crate) fn rebuilt_still_dependent(
+        &mut self,
+        q: QualType,
+        loc: Loc,
+        r: QualType,
+        carry_mark: crate::written_specs::CarryLookupMark,
+    ) {
         use crate::templ::written::WrittenSide;
         let key = WrittenKey::Type(q);
         let scoped_at = self
@@ -809,7 +817,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 v.insert(i, at);
             }
         }
-        self.note_spec_still_dependent(q, loc, r, scoped_at);
+        self.note_spec_still_dependent(q, loc, r, scoped_at, carry_mark);
     }
 
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
@@ -825,6 +833,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         loc: Loc,
         r: QualType,
         scoped_at: Option<Loc>,
+        carry_mark: crate::written_specs::CarryLookupMark,
     ) {
         if !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
@@ -853,6 +862,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             None
         };
         self.sema.note_written_spec_still_dependent_qualifiers(w, key, r);
+        self.sema.finish_still_dependent_carry(w, carry_mark);
     }
 
     /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
@@ -1578,6 +1588,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         name: Symbol,
         loc: Loc,
     ) -> SubstResult<TemplateNameId> {
+        let carry_mark = self.sema.attempt_carry_mark();
         let saved_nns = self.take_failed_nns();
         let q = match self.nns(nns, loc) {
             Ok(q) => {
@@ -1622,7 +1633,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .ast
                 .types
                 .template_name(TemplateName::DependentIdentifier { nns: q, name });
-            self.rebuilt_template_name(n, loc, r, q);
+            self.rebuilt_template_name(n, loc, r, q, carry_mark);
             return Ok(r);
         }
         let trapped = self.sema.sfinae_errors();
@@ -1673,6 +1684,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 self.note_spec_template_name_failure(n, loc);
             }
         }
+        self.sema.clamp_carry_credit(carry_mark);
         let underlying = self.sema.template_name_for(d);
         Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
             nns: q,

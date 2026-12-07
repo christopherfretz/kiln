@@ -321,6 +321,14 @@ pub struct ShadowFailedRepeat {
 /// Verifier-only record of a discarded attempt's reached occurrences so
 /// `report_written_ref_faults` can verify full coverage and absence of spurious
 /// `SpecMiss` rows (WP-4670 PR 5).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CarriedLookupCheck {
+    pub(crate) entry: WrittenRefId,
+    pub(crate) bound: u32,
+    pub(crate) recorded: u32,
+    pub(crate) kept_reached: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct FailedAttemptCheck {
     pub(crate) owner: DeclId,
@@ -329,6 +337,7 @@ pub(crate) struct FailedAttemptCheck {
     pub(crate) covered: Vec<(SubstKeyId, WrittenRefId)>,
     pub(crate) missed_locs: Vec<Loc>,
     pub(crate) carried_bound_quals: Vec<WrittenRefId>,
+    pub(crate) carried_lookups: Vec<CarriedLookupCheck>,
 }
 
 /// One substitution in progress (§18.14.3).
@@ -460,6 +469,9 @@ pub(crate) struct KeyScopes {
     /// Unusable declaration found by the most recent failed nested-name lookup
     /// in a failed-attempt scope (transient scratch, cleared by its consumer).
     pub(crate) last_failed_nns_found: Option<DeclId>,
+    /// Nonzero while `written_refs` metadata/route helpers re-run lookups so
+    /// those internal walks do not increment `WrittenLookupAttempt::bound_lookups`.
+    pub(crate) lookup_count_suspended: std::cell::Cell<u32>,
     /// Lazily memoized base-chain purity answers (transient, not serialized).
     purity_cache: PurityCache,
 }
@@ -3595,14 +3607,23 @@ impl Sema<'_, '_> {
         self.key_scopes.recording(scope)?;
         let s = &mut self.key_scopes.scopes[scope.index as usize];
         let row = SubstRef { flags: row.flags | scope.flags, ..row };
+        let counts_recorded = !s.shadow_failed
+            && !s.dependent_args
+            && row.flags & SUBST_DEPENDENT == 0
+            && is_qualifying_subst_row(&row);
         if credit && row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(&row) {
             s.events.push(ScopeEvent::Credit(row.entry));
         }
-        if let Some(i) = s.rows.iter().position(|r| *r == row) {
-            return u32::try_from(i).ok();
+        let idx = if let Some(i) = s.rows.iter().position(|r| *r == row) {
+            u32::try_from(i).ok()
+        } else {
+            s.rows.push(row);
+            u32::try_from(s.rows.len() - 1).ok()
+        };
+        if counts_recorded {
+            self.note_attempt_recorded_lookup();
         }
-        s.rows.push(row);
-        u32::try_from(s.rows.len() - 1).ok()
+        idx
     }
 
     pub(crate) fn note_key_scope_twin(
@@ -4727,6 +4748,15 @@ impl Sema<'_, '_> {
     /// (WP-4245 D8). When silenced by an `EmptySweep` suspension (and no
     /// outer `Trial`), marks `w` (and its dependent qualifier chain) as
     /// not-reached (WP-4245 §3.1).
+    pub(crate) fn suspend_attempt_lookup_count(&self, on: bool) {
+        let n = self.key_scopes.lookup_count_suspended.get();
+        self.key_scopes.lookup_count_suspended.set(if on {
+            n.saturating_add(1)
+        } else {
+            n.saturating_sub(1)
+        });
+    }
+
     pub(crate) fn written_row_keys(
         &mut self,
         w: WrittenRefId,
@@ -7477,6 +7507,7 @@ mod tests {
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
                 carried_bound_quals: Vec::new(),
+                carried_lookups: Vec::new(),
             });
             s.report_written_ref_faults();
             let diags = sink.take();
@@ -7499,6 +7530,7 @@ mod tests {
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
                 carried_bound_quals: Vec::new(),
+                carried_lookups: Vec::new(),
             });
             s.report_written_ref_faults();
             assert!(sink.take().is_empty(), "justified SpecMiss must pass");
@@ -7547,11 +7579,85 @@ mod tests {
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
                 carried_bound_quals: vec![w0],
+                carried_lookups: Vec::new(),
             });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert_eq!(diags.len(), 1, "expected F6 bound-qualifier fault: {diags:?}");
             assert!(diags[0].message.contains("has no covering row under complete key"));
+        });
+
+        // Check 5 (F7): dropping a still-dependent carry when bound > recorded,
+        // or keeping it under a complete key without a covering row, must fault.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("f7.cpp", "a b c".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let span = |a, b| Span::new(lo(a), lo(b));
+            let tu = s.ast.tu;
+            let w0 = add_dep(s, span(0, 1));
+            let w1 = add_dep(s, span(2, 3));
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            s.set_verify_written_substitutions(true);
+
+            let k_dep = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    a_int,
+                    DeductionExtra::try_new(DeductionStep::Deduce, 1, 0).unwrap().encode(),
+                    &[SubstRef {
+                        entry: w0,
+                        entity: None,
+                        found: None,
+                        adl: None,
+                        routes: None,
+                        udir: None,
+                        naming_class: None,
+                        flags: kiln_ast::written_refs::SUBST_DEPENDENT,
+                        how: RefLookup::None,
+                    }],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .unwrap();
+            s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
+                owner: tu,
+                key: Some(k_dep),
+                occurrences: Vec::new(),
+                covered: Vec::new(),
+                missed_locs: Vec::new(),
+                carried_bound_quals: Vec::new(),
+                carried_lookups: vec![
+                    super::CarriedLookupCheck {
+                        entry: w0,
+                        bound: 2,
+                        recorded: 1,
+                        kept_reached: false,
+                    },
+                    super::CarriedLookupCheck {
+                        entry: w1,
+                        bound: 2,
+                        recorded: 1,
+                        kept_reached: true,
+                    },
+                ],
+            });
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "expected 2 F7 carry-count faults: {diags:?}");
+            assert!(
+                diags.iter().any(|d| d.message.contains("was dropped with 2 bound lookup(s) > 1")),
+                "{diags:?}"
+            );
+            assert!(
+                diags.iter().any(|d| d
+                    .message
+                    .contains("had 2 bound > 1 recorded lookups under complete key")),
+                "{diags:?}"
+            );
         });
     }
 

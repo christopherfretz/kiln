@@ -1284,10 +1284,12 @@ impl Sema<'_, '_> {
         qual: Option<DeclId>,
         entity: DeclId,
     ) -> Option<DeclId> {
+        self.suspend_attempt_lookup_count(true);
         let f = match qual {
             Some(q) => self.lookup_qualified(q, name, crate::lookup::LookupKind::Ordinary),
             None => self.lookup_name(name, crate::lookup::LookupKind::Ordinary),
         };
+        self.suspend_attempt_lookup_count(false);
         f.decls
             .iter()
             .zip(&f.found)
@@ -2386,6 +2388,7 @@ impl Sema<'_, '_> {
                 }
             }
             self.verify_carried_bound_quals(attempt, owner_first);
+            self.verify_carried_lookups(attempt, owner_first);
             if attempt.key.is_none() && attempt.occurrences.is_empty() {
                 for &at in &attempt.missed_locs {
                     needs_spec_miss.insert((owner_first, at));
@@ -2473,6 +2476,95 @@ impl Sema<'_, '_> {
                     format!(
                         "failed attempt bound qualifier {} of '{name}' has neither a covering keyed row nor a SpecMiss",
                         qid.index()
+                    )
+                };
+                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                    .arg(msg)
+                    .emit(self.diags);
+            }
+        }
+    }
+
+    /// WP-4670 PR 5 (F7): verifies the by-construction bound/recorded lookup
+    /// count invariant on every still-dependent carry in a discarded attempt:
+    /// whenever more lookups bound during the carry than were recorded as
+    /// concrete keyed rows (`bound > recorded`), the occurrence must have been
+    /// kept reached and must either have a concrete covering row or fail closed
+    /// with a `SpecMiss` (never `unaccounted=0` without a covering row).
+    fn verify_carried_lookups(
+        &self,
+        attempt: &crate::written_keys::FailedAttemptCheck,
+        owner_first: DeclId,
+    ) {
+        use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+        if attempt.carried_lookups.is_empty() {
+            return;
+        }
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        for check in &attempt.carried_lookups {
+            if check.recorded >= check.bound {
+                continue;
+            }
+            let at = wr.get(check.entry).range.lo;
+            let name = self.decl_name(attempt.owner);
+            if !check.kept_reached {
+                let msg = format!(
+                    "still-dependent carry occurrence {} of '{name}' was dropped with {} bound lookup(s) > {} recorded",
+                    check.entry.index(),
+                    check.bound,
+                    check.recorded,
+                );
+                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                    .arg(msg)
+                    .emit(self.diags);
+                continue;
+            }
+            let covered_by_child = attempt.covered.iter().any(|&(ck, w)| {
+                w == check.entry
+                    && crate::written_keys::attempt_rows_cover(wr.subst_rows(ck), check.entry)
+            });
+            let covered_by_key = covered_by_child
+                || attempt.key.is_some_and(|k| {
+                    let sk = wr.subst_key(k);
+                    matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                        && if sk.kind == SubstKind::Deduction {
+                            crate::written_keys::deduction_key_covers_occurrence(
+                                wr,
+                                sk.template,
+                                sk.args,
+                                wr.subst_rows(k),
+                                wr.subst_delegations(k),
+                                check.entry,
+                            )
+                        } else {
+                            crate::written_keys::attempt_rows_cover(wr.subst_rows(k), check.entry)
+                        }
+                });
+            if covered_by_key {
+                continue;
+            }
+            let key_claims_complete =
+                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+            let has_miss = wr
+                .spec_misses()
+                .iter()
+                .any(|m| m.at == at && self.ast.first(m.spec) == owner_first);
+            if key_claims_complete || !has_miss {
+                let msg = if key_claims_complete {
+                    format!(
+                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded lookups under complete key",
+                        check.entry.index(),
+                        check.bound,
+                        check.recorded,
+                    )
+                } else {
+                    format!(
+                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded lookups with no covering row or SpecMiss",
+                        check.entry.index(),
+                        check.bound,
+                        check.recorded,
                     )
                 };
                 self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
@@ -3915,7 +4007,9 @@ impl Sema<'_, '_> {
         let kind =
             Self::written_lookup_kind(role, target.map(|d| self.kind_of(self.ast.strip_shadow(d))));
         self.lmarks.suspend(true);
+        self.suspend_attempt_lookup_count(true);
         let found = self.lookup_in_class_dn(class, name, kind);
+        self.suspend_attempt_lookup_count(false);
         self.lmarks.suspend(false);
         let selected = entity.is_none_or(|d| {
             let key = self.qualified_route_key(d);
