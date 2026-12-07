@@ -7,11 +7,11 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
 
 use super::{
-    CHAIN_BOUND, ClosureOrder, Friends, NsCounterfactual, NsHeld, NsRef, NsUsingSet, NsViewError,
-    View, is_friend_decl, semantic_namespace, walk_closure,
+    CHAIN_BOUND, ClosureOrder, ConflictClass, Friends, NsCounterfactual, NsHeld, NsRef, NsUsingSet,
+    NsViewError, View, is_friend_decl, semantic_namespace, walk_closure,
 };
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, DefinitionBits};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendKind};
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
 use crate::lookup::{
@@ -164,6 +164,7 @@ pub struct NamespaceLookupAt<'a, 'c> {
     source_index: OnceCell<SourceIndex>,
     cuts: OnceCell<CutIndex>,
     last_site: Cell<Option<CachedSite>>,
+    added_conflicts: OnceCell<Result<(), NsViewError>>,
 }
 
 /// The portions of the original file buffers cut by the view. The running
@@ -342,6 +343,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             source_index: OnceCell::new(),
             cuts: OnceCell::new(),
             last_site: Cell::new(None),
+            added_conflicts: OnceCell::new(),
         })
     }
 
@@ -522,6 +524,86 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// is moved by the view.
     pub fn is_decl_moved(&self, decl: DeclId) -> bool {
         self.view.is_moved(decl)
+    }
+
+    /// Checks every added declaration and carried friend in this view for
+    /// destination conflicts across the entire translation unit, memoized once
+    /// per view (WP-4726).
+    ///
+    /// # Errors
+    /// An added declaration or carried friend conflicts with a kept or added
+    /// declaration in its destination namespace.
+    pub fn check_added_conflicts(&self) -> Result<(), NsViewError> {
+        *self.added_conflicts.get_or_init(|| self.view.check_added_conflicts())
+    }
+
+    /// True when lookup entry `(decl, found)` (reported in `namespace`) is an
+    /// added function or function template that cannot match namespace function
+    /// declarator `declarator` (`[dcl.meaning.general]`, `[over.load]`,
+    /// `[temp.fct]`; WP-4726).
+    pub fn added_cannot_match_fn_declarator(
+        &self,
+        decl: DeclId,
+        found: DeclId,
+        namespace: Option<NsRef>,
+        declarator: DeclId,
+    ) -> bool {
+        let ast = self.view.ast;
+        if ast.shadow_using(found).is_some()
+            || ast.shadow_using(decl).is_some()
+            || ast.decls.get(declarator).misc().friend() != FriendKind::None
+            || ast.spec_info(declarator).is_some()
+            || ast.is_extern_c(declarator)
+        {
+            return false;
+        }
+        let decl_kind = ast.decls.get(declarator).kind();
+        let decl_is_template =
+            decl_kind == DeclKind::FunctionTemplate || ast.described_template(declarator).is_some();
+        if !decl_is_template && decl_kind != DeclKind::Function {
+            return false;
+        }
+        let Some(ns) = namespace else { return false };
+        let ns = self.view.norm(ns);
+        let added_dest = self
+            .view
+            .add_namespaces_of(found)
+            .iter()
+            .copied()
+            .find(|&dest| self.view.holds(dest, ns).is_some());
+        let Some(dest) = added_dest else {
+            return false;
+        };
+        if ast.first(decl) != ast.first(found) {
+            return false;
+        }
+        match ast.decls.get(found).kind() {
+            DeclKind::FunctionTemplate => !decl_is_template,
+            DeclKind::Function => {
+                if ast.is_extern_c(found)
+                    || ast.described_template(found).is_some()
+                    || ast.spec_info(found).is_some()
+                {
+                    return false;
+                }
+                let saved = self.view.fail.take();
+                let cc =
+                    self.view.conflict_class_at(found, Some(dest), false, false, Friends::Attached);
+                let failed = self.view.fail.replace(saved).is_some();
+                if failed {
+                    return false;
+                }
+                let ConflictClass::Plain(av, ap) = cc else {
+                    return false;
+                };
+                if decl_is_template {
+                    true
+                } else {
+                    self.view.fn_key(declarator).is_some_and(|(dv, dp)| (av, ap) != (dv, dp))
+                }
+            }
+            _ => false,
+        }
     }
 
     /// Returns the projected semantic namespace (`NsRef::Real` or `NsRef::New`)

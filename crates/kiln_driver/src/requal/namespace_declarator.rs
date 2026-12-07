@@ -225,6 +225,7 @@ pub(super) fn try_unchanged_c_language_linkage(
     if !conflict_free {
         return Err(R::QualifierUnstable);
     }
+    lookup.check_added_conflicts().map_err(lookup_refusal)?;
     Ok(Some((UnchangedDeclarator::CLanguageLinkage(info.record), info.extent.name)))
 }
 
@@ -1782,9 +1783,42 @@ fn is_safe_implicit_cast(kind: CastKind) -> bool {
 ///   types, and
 /// - `sizeof` / `alignof` under the canonical-type content rule.
 ///
+/// Every [`ExprKind`] admitted by [`check_sig_expr`].
+///
+/// `check_sig_expr` gates dispatch on this table, so adding a new admitted arm
+/// to `check_sig_expr` requires listing it here; `crates/kiln_driver/tests/requal_diff.rs`
+/// inspects the parsed AST of every certified signature expression and asserts
+/// that every listed [`ExprKind`] is exercised in at least one certified edit.
+#[doc(hidden)]
+pub const CHECK_SIG_EXPR_ADMITTED_KINDS: &[ExprKind] = &[
+    ExprKind::IntegerLiteral,
+    ExprKind::FloatingLiteral,
+    ExprKind::CharacterLiteral,
+    ExprKind::StringLiteral,
+    ExprKind::CXXBoolLiteralExpr,
+    ExprKind::CXXNullPtrLiteralExpr,
+    ExprKind::GNUNullExpr,
+    ExprKind::SubstNonTypeTemplateParmExpr,
+    ExprKind::DeclRefExpr,
+    ExprKind::ParenExpr,
+    ExprKind::ConstantExpr,
+    ExprKind::ImplicitCastExpr,
+    ExprKind::UnaryOperator,
+    ExprKind::BinaryOperator,
+    ExprKind::ConditionalOperator,
+    ExprKind::UnaryExprOrTypeTraitExpr,
+];
+
 /// Every other expression kind refuses with `SignatureUnstable` (including
 /// enum/class operator operands, concept-ids, explicit casts, calls,
 /// `decltype`, and pack/fold expressions).
+///
+/// Gate (WP-4744): `check_sig_expr` checks [`CHECK_SIG_EXPR_ADMITTED_KINDS`]
+/// before matching; before admitting any additional `ExprKind`, list it in
+/// [`CHECK_SIG_EXPR_ADMITTED_KINDS`], add the corresponding matrix rows (plain,
+/// macro, included, benign, and rebinding) to
+/// `crates/kiln_driver/tests/requal_diff.rs`, and verify `certified => same
+/// entity` against both Kiln re-elaboration and `clang++-19`/`clang++-22`.
 fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(), RequalReason> {
     use RequalReason as R;
     if depth >= SIG_DEPTH_LIMIT {
@@ -1793,8 +1827,12 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
     let ast = ctx.session.ast;
     let next = depth + 1;
     let node = ast.exprs.get(expr);
+    let kind = node.kind();
+    if !CHECK_SIG_EXPR_ADMITTED_KINDS.contains(&kind) {
+        return Err(R::SignatureUnstable);
+    }
     check_sig_type_content(ctx, node.ty(), next)?;
-    match node.kind() {
+    match kind {
         ExprKind::IntegerLiteral
         | ExprKind::FloatingLiteral
         | ExprKind::CharacterLiteral

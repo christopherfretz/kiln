@@ -761,7 +761,14 @@ impl Sema<'_, '_> {
                 self.builder().push_explicit_inst_qualifier(first, inst_loc, d.qualifier_nns);
                 return None;
             }
-            self.act_on_explicit_member_inst(first, ext.is_some(), inst_loc, d.qualifier_nns, sloc);
+            self.act_on_explicit_member_inst(
+                first,
+                ty,
+                ext.is_some(),
+                inst_loc,
+                d.qualifier_nns,
+                sloc,
+            );
             return None;
         }
         let mut spec = FnSpec::new();
@@ -855,6 +862,15 @@ impl Sema<'_, '_> {
         let vds = ds_virt.as_ref().unwrap_or(ds);
         let virt = self.virtual_decl(vds, d, ty, site, &mut spec);
         let f = self.builder().function(h, fkind, ty, spec, prev_ok);
+        if !in_class
+            && prev_ok.is_some_and(|p| {
+                self.ast.member_spec_info(self.ast.first(p)).is_some_and(|(_, i)| {
+                    i.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                })
+            })
+        {
+            self.note_spec_written_ns(f, d.qualifier, lexical);
+        }
         if let Some(t) = dependent_spec {
             let _ = self.templ.dependent_member_specs.insert(f, t);
         }

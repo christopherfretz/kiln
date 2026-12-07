@@ -568,6 +568,42 @@ impl DeclMisc {
     pub const fn with_local_extern(self, v: bool) -> Self {
         self.with_field(4, 1, v as u16)
     }
+    /// A per-directive explicit instantiation redeclaration created for
+    /// lexical/written namespace opening ownership (`spec/ast.md` §4.1, §4.3;
+    /// WP-4738) that clang does not emit in `-ast-dump` (function, member
+    /// function, variable, static data member, and member class explicit
+    /// instantiations). Kept in `members(opening)` for namespace views,
+    /// hidden from `-fdump-ast`, and never treated as a variable definition.
+    pub const fn expl_inst_directive(self) -> bool {
+        self.field(5, 1) != 0
+    }
+    /// With the explicit-instantiation-directive bit.
+    #[must_use]
+    pub const fn with_expl_inst_directive(self, v: bool) -> Self {
+        self.with_field(5, 1, v as u16)
+    }
+    /// Per-redeclaration explicit-instantiation kind override for `-fdump-ast`
+    /// (`Some(true)` = `explicit_instantiation_declaration`, `Some(false)` =
+    /// `explicit_instantiation_definition`, `None` = follow `SpecInfo::kind`).
+    /// Used for no-effect class explicit instantiations following an explicit
+    /// specialization (`[temp.explicit]/8`, WP-4738).
+    pub const fn expl_inst_dump_kind(self) -> Option<bool> {
+        match self.field(6, 2) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+    /// With the per-redeclaration explicit-instantiation dump kind override.
+    #[must_use]
+    pub const fn with_expl_inst_dump_kind(self, v: Option<bool>) -> Self {
+        let raw = match v {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        self.with_field(6, 2, raw)
+    }
     /// A name-independent declaration (P2169 `_`, [basic.scope.scope]/5).
     pub const fn name_independent(self) -> bool {
         self.field(8, 1) != 0

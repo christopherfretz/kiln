@@ -6037,83 +6037,137 @@ formed it:
 - An interned type written at several places resolves by occurrence,
   not by distance (WP-214). While a declaration's type is substituted,
   `Substituter::written_scope` (a `WrittenScope`: anchor, side, bound,
-  limit) says which occurrence it wrote, and `written_loc_in` picks it.
-  - *After* `bound`: the first occurrence at or after `bound`, and at or
-    before `limit` when one is set (an expression's end). A bounded
-    scope with no occurrence in its range gives the anchor itself, which
-    is no pattern node, so the per-specialization table notes a miss
-    rather than a row on another occurrence (spec/ast.md §18.9.4).
-  - *Before* `bound`: the last occurrence at or before `bound`.
+  limit) says which occurrence it wrote, and `written_loc_in` / `occurrence`
+  picks it.
+  - *Extent* (`WrittenSide::Extent { decl, spec_end, begin }`, `bound = S`,
+    `limit = end`, WP-4477): a dependent-typed declaration's parser-recorded
+    type extent `Sigma(D) = [S, spec_end) U [begin, end)` in token expansion
+    order (`token_cmp`, matching `tu_position` followed by the root-to-leaf
+    macro expansion path), where `S` is `decls.cold.begin_loc`, `spec_end` is
+    `DeclSpec::after` (first token after the decl-specifier-seq), `begin` is
+    `Declarator::loc` (or `S` for parameters), and `end` is `Declarator::after`
+    (`ParamInfo::type_after` for parameters, before any initializer, default
+    argument, or bit-field width), stored in `TemplState::decl_type_spans`
+    when all four locations are valid and ordered `S <= spec_end <= begin < end`.
+    Holes `H(D)` (`WrittenState::holes`) exclude nested expression scopes
+    (pushed at `with_written_scope` exit and `finish_leading_expr`), expression
+    operands of `decl`'s attributes and annotations (pre-registered on entry to
+    the `Extent` scope), and expression operands pre-registered before sibling
+    types via `written_hole_expr` (array bounds, `noexcept` expressions,
+    dependent vector sizes, dependent address spaces). Lookups use a single
+    `O(log N)` primitive `Sema::next_written_in` (direct raw binary search for
+    plain file intervals without macro candidates; lazily-built cached
+    expansion-order index `written_locs_exp` otherwise). Invariants:
+    - *(I1, claims)*: the `i`-th substitution of key `K` with matching anchor
+      returns the `i`-th occurrence of `K` in `Sigma(D) \ H(D)` in token order,
+      and never returns a token outside `Sigma(D) \ H(D)` as a row position.
+    - *(I2, fail closed)*: when no occurrence remains in `Sigma(D) \ H(D)`,
+      lookup runs the legacy unbounded *after* fallback from `S` (preserving
+      diagnostic locations) and marks the result guessed if it lies outside
+      `Sigma(D) \ H(D)` so recording emits a spec-miss rather than a wrong row.
+    - *(I3, order independence)*: `subst/types.rs` keeps clang's substitution
+      order unchanged; any substitution order is a bijection onto the
+      declaration's own occurrences.
+    - *(I4, mode independence)*: `Sigma(D)`, `H(D)`, and chosen locations do
+      not depend on `-fkiln-written-refs` (WP-4637/WP-4646).
+    - *(I5, backstop, recording only)*: at exit of an `Extent` scope that
+      recorded at least one row with pattern nodes enabled and no new errors
+      or SFINAE failures during the scope, every remaining occurrence of a
+      touched key after its cursor in `Sigma(D) \ H(D)` that has a
+      `PatternNode::Type` entry receives `note_written_spec_miss(at, true)`.
+      An un-holed type-operand attribute inside `Sigma(D)` (such as
+      `alignas(type-id)` written in `[S, spec_end)`) can be over-reported by
+      this sweep; over-reporting is permitted by spec/ast.md §18.14.11.
+  - *Expansion* (`WrittenSide::Expansion { include_end, or_nearest }`,
+    WP-4433, WP-4477): the first occurrence at or after `bound` in token
+    expansion order (and before, or at when `include_end`, `limit` when set),
+    via `Sema::next_written_in`. When unbounded and `or_nearest` is true, a
+    miss falls back to the nearest occurrence marked guessed (matching
+    *after*); bounded or `or_nearest: false` scopes return the anchor itself
+    (spec/ast.md §18.9.4).
+  - *After* `bound`: the first occurrence at or after `bound` in raw `Loc`
+    order, and at or before `limit` when one is set (used for concept-id
+    argument groups, empty forbidden ranges, and the span-less fallback). A
+    bounded scope with no occurrence in its range gives the anchor itself.
+  - *Before* `bound`: the last occurrence at or before `bound` (in expansion
+    order via `written_locs_exp` when `bound` or any recorded occurrence is a
+    macro location, else raw `Loc` binary search).
   - The scope applies only while the anchor matches. A type substituted
     at another anchor (a default argument, an initializer) falls back to
     the nearest occurrence.
-  - Under an *after* scope, a dependent type substituted again takes
-    its next occurrence (`Substituter::written_used`, WP-220), so `T::type
-    (*m)(T::type)` reports both access errors where clang does. Types are
-    substituted in written order (a leading return type, then the
-    parameters). Nested-name-specifiers do not advance: one occurrence
-    looks them up more than once. Each element of a pack expansion
+  - Under an *after*, *expansion*, or *extent* scope, a dependent type
+    substituted again takes its next occurrence (`Substituter::written_used`,
+    WP-220, WP-4477), so `T::type (*m)(T::type)`, shared declarators
+    `T::type (*g)(T::type), (*h)(T::type);`, member-function pointers, and
+    macro-spelled declarations report both access errors and specialization
+    rows where clang does. Nested-name-specifiers do not advance: one
+    occurrence looks them up more than once. Each element of a pack expansion
     starts from the occurrences used before the expansion
     (`written_snapshot`/`written_restore`, `templ/pack.rs`), so
     `V<typename Ts::X..., typename Ts::X...>` resolves every element at
     each of its two occurrences (WP-3919).
 - The rule each declaration uses (`subst/decls.rs`):
   - A parameter, field, variable, static data member or typedef whose
-    decl-specifiers' start is recorded (`decls.cold.begin_loc`) uses
-    *after* that start. This finds `int (*p)(T::type)`'s own occurrence,
-    which is written after `p`. Variables, static data members and
-    typedefs record it only when their type is dependent (WP-220), and
-    an instantiation keeps it while its type is still dependent.
-    Otherwise the rule is *before* the declarator-id, or before where an
-    unnamed parameter's name would be.
-  - A leading return type uses *before* the function's name, also when
-    a function template's signature is substituted for a deduction
-    (`function_spec_signature`).
-  - An alias-declaration uses *after* its name; an alias template's
-    aliased type, substituted for a use, *after* its `using`
-    (`templ/class.rs`; its diagnostics still point at the `using`). A
-    member alias template of a class specialization uses the `using` of
-    the template it was instantiated from (`alias_using_loc` of the
-    original pattern; its diagnostics keep the use's location).
-  - A base-specifier's type uses *after* the base-specifier's start.
+    decl-specifiers' start (`decls.cold.begin_loc`) and type span
+    (`templ.decl_type_spans`) are recorded uses `WrittenSide::Extent`
+    (`decl_written_scope`, WP-4477); the anchor is only compared for
+    equality, so call-site anchors during deduction and explicit-argument
+    substitution use the parameter's own span. Without a recorded span it
+    falls back to *after* `begin_loc` (when `begin_loc < loc`), else *before*
+    the declarator-id. Variables, static data members and typedefs record
+    their start and span only when their type is dependent (WP-220), and
+    instantiations copy both while the type remains dependent.
+  - A leading return type uses *before* the function's name (or `Leading`
+    parser-order occurrences when recorded), also when a function template's
+    signature is substituted for a deduction (`function_spec_signature`).
+  - An alias-declaration uses *expansion* (`or_nearest: true`) from its name;
+    an alias template's aliased type, substituted for a use, *expansion* from
+    its `using` (`templ/class.rs`; its diagnostics still point at the
+    `using`). A member alias template of a class specialization uses the
+    `using` of the template it was instantiated from (`alias_using_loc` of
+    the original pattern; its diagnostics keep the use's location).
+  - A base-specifier's type uses *expansion* (`or_nearest: true`) from the
+    base-specifier's start.
   - A concept-id's arguments checked for satisfaction use *after* the
     concept's name, each argument after the occurrences the previous
     one used (`subst_concept_arg_group`).
-  - A non-type template parameter's type uses *before* its name when a
-    member template's head is substituted (`templ/member.rs`). When an
-    argument's NTTP type is checked (`nttp_type`, `templ/args.rs`) and
-    when a partial specialization's deduced NTTP types are checked
-    (`check_deduced_partial_nttp_types`, `templ/order.rs`), it uses
-    `nttp_written_scope` (`templ/written.rs`, WP-4433): when the
-    parameter's decl-specifiers' start is recorded and comes no later
-    than its name, the scope is `WrittenSide::Expansion { include_end:
-    false }` from that start, bounded (exclusive) by the next parameter's
-    start when there is one. The scope compares locations in expansion
-    order (`expansion_loc_order`), not by raw `Loc`, so every macro-written
-    occurrence (`void_t<MX(typename T::X)> *Q, void_t<MX(typename
-    T::X)> *R`, or two within one parameter's type) maps to its own
-    written entry and gets its partial-specialization key (the NTTP-type
-    regions, keys and completeness account of spec/ast.md
+  - A non-type template parameter's type uses `nttp_written_scope`
+    (`templ/written.rs`, WP-4433, WP-4477) when a member template's head is
+    substituted (`templ/member.rs`), when an argument's NTTP type is checked
+    (`nttp_type`, `templ/args.rs`), and when a partial specialization's
+    deduced NTTP types are checked (`check_deduced_partial_nttp_types`,
+    `templ/order.rs`): when the parameter's decl-specifiers' start is
+    recorded and comes no later than its name, the scope is
+    `WrittenSide::Expansion { include_end: false, or_nearest: false }` from
+    that start, bounded (exclusive) by the next parameter's start when there
+    is one (unbounded in `templ/member.rs`). The scope compares locations in
+    expansion order (`expansion_loc_order`), not by raw `Loc`, so every
+    macro-written occurrence (`void_t<MX(typename T::X)> *Q,
+    void_t<MX(typename T::X)> *R`, or two within one parameter's type) maps
+    to its own written entry and gets its partial-specialization key (the
+    NTTP-type regions, keys and completeness account of spec/ast.md
     §18.14.10–18.14.11). Otherwise it is *before* the name. A template
     parameter's default uses *after* its `=` (or after its name when no
-    `=` was recorded): when a member template's head is substituted and
-    when a default is used (`default_template_arg_in`, `templ/args.rs`). A default inherited from an earlier declaration
+    `=` was recorded) when a member template's head is substituted, and
+    *expansion* (`or_nearest: true`) from its `=` (or name) when a default is
+    used (`default_template_arg_in`, `templ/args.rs`). A default inherited from an earlier declaration
     uses the `=` of the declaration that wrote it
     (`inherited_default_loc`), so its diagnostics point at that
     occurrence, as clang's do (a member template of a class
     specialization, a nested member template, a member of a partial
     specialization: `temp.param/inherited-default-member-template-diag.cpp`).
-  - A trailing return type uses *after* its `->`
-    (`TemplState.trailing_arrow`, recorded when the trailing type is
-    dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
-    its own occurrence. A conversion function's type, and a trailing
-    return type with no recorded `->`, use *after* the last parameter's
-    location (for a conversion function, at least its `operator`; also
-    for its name's type when a class's instantiation substitutes it).
-  - An enumeration's base uses *after* the enumeration's name, a
-    friend's type (`friend struct T::Y;`) *after* the friend
-    declaration's start, and a variable template's declared type the
-    variable's rule. So does a member variable template's type, when
+  - A trailing return type uses *expansion* (`or_nearest: true`) from its
+    `->` (`TemplState.trailing_arrow`, recorded when the trailing type is
+    dependent; WP-220, WP-4477), so `auto f(int (*p)(T::type)) -> T::type`
+    finds its own occurrence. A conversion function's type, and a trailing
+    return type with no recorded `->`, use *expansion* from the last
+    parameter's location in token expansion order (for a conversion function,
+    at least its `operator`; also for its name's type when a class's
+    instantiation substitutes it).
+  - An enumeration's base uses *expansion* (`or_nearest: true`) from the
+    enumeration's name, a friend's type (`friend struct T::Y;`) *expansion*
+    from the friend declaration's start, and a variable template's declared
+    type the variable's rule. So does a member variable template's type, when
     its class's instantiation substitutes the in-class declaration
     (`member_var_template_pattern`) and an in-class partial
     specialization of it (`templ/member.rs`, `decl_written_scope`).
@@ -12189,12 +12243,20 @@ not thrash one another at the same point in the unit). Each failed function
 template specialization (`get_function_spec_signature` /
 `finish_function_spec_explicit`) records `decl_gen` in
 `TemplState.fn_spec_failed_gen`; a later lookup reuses the failure only while
-`decl_gen` is unchanged. Once `decl_gen` advances, `TemplateTables::retire_spec`
-removes the stale invalid declaration from `specializations` and `spec_order`
-(so it is neither reachable from `find_spec` nor emitted, while staying in the
-arena with its `SubstFailedKind` mark) and substitution runs afresh, reporting
-its own first error if it fails again outside a trap. A class template
-specialization marked silently with `SubstFailedKind::ClassPartialAmbiguity`
+`decl_gen` is unchanged. Once `decl_gen` advances, `TemplateTables::retire_spec` removes the stale invalid declaration from
+`specializations` and `spec_order` (so it is neither reachable from `find_spec`
+nor emitted, while staying in the arena with its `SubstFailedKind` mark) and
+substitution runs afresh, reporting its own first error if it fails again
+outside a trap. *Canonical-root replay exception (WP-4663):* during
+`replay_alias_key_root` (written-reference keys mode, `-fkiln-written-ref-keys`
+only), `probe_function_spec_memo` reuses failed function template
+specializations across a `decl_gen` advance instead of retiring and recreating
+them. This is sound because the canonical-root replay runs immediately after
+the ordinary sugared substitution with no new user declarations parsed in
+between, so any `decl_gen` advance since the failure came solely from
+specializations materialized during that ordinary run itself (never from new
+declarations that could turn the failure into a valid specialization). A class
+template specialization marked silently with `SubstFailedKind::ClassPartialAmbiguity`
 clears `INVALID` and its kind-4 mark when a later explicit specialization
 declares it (`act_on_explicit_class_spec`) or when a later `decl_gen` retry of
 `select_partial_spec` succeeds (`instantiate_class_as`). Carried in PCH

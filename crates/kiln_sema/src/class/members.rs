@@ -398,6 +398,9 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
+        if explicit_member_spec {
+            self.note_spec_written_ns(v, d.qualifier, lexical);
+        }
         if let Some(p) = attr_prev {
             self.after_def_prev = Some((v, Some(p)));
         }
@@ -405,6 +408,7 @@ impl Sema<'_, '_> {
         // locations (§5.8): `static int (*s)(typename T::type);`.
         if ds.loc.is_valid() && ds.loc != loc && self.is_instantiation_dependent_type(ty) {
             let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            self.note_decl_type_span(v, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(v, ds, loc);
         }
         self.note_ref_loc(v, d, ty);

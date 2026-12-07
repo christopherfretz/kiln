@@ -31,12 +31,14 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
+use crate::decl::{
+    DeclFlags, DeclKind, Defaulted, FnStorage, FriendKind, NamespaceData, ParamData,
+};
 use crate::ids::DeclId;
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
-use crate::types::Nns;
+use crate::types::{ExcSpec, Nns};
 use crate::written_ref_coverage::{
     LocSource, WrittenRefCoverage, expansion_bounds, in_strict_decl_default_arg,
     in_strict_default_arg, in_strict_enclosing_body, tripwire_canon,
@@ -55,8 +57,8 @@ use exact::{ExactPositions, LookupLimit};
 
 #[path = "ns_rename.rs"]
 mod rename;
-pub use rename::NsMerge;
 use rename::RenameLayout;
+pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -611,6 +613,25 @@ pub enum NsViewError {
         /// The raw location of its name token.
         at: Loc,
     },
+    /// A renamed reference token comes from a macro expansion whose spelled
+    /// token also expands to another token not receiving the same rewrite.
+    SharedMacroToken {
+        /// Raw location of the rewritten token.
+        at: Loc,
+        /// Raw location of another expansion of the same spelled token that
+        /// does not receive the same rewrite.
+        other: Loc,
+    },
+    /// A renamed token is produced by or also an operand of `#` or `##`,
+    /// comes from a predefined/scratch buffer, or lies in a preprocessing
+    /// directive.
+    MacroOperatorOrDirective(Loc),
+    /// A rename root or merged destination is declared in an imported module
+    /// or a precompiled header consumed by this unit.
+    ImportedOrPchNamespace(DeclId),
+    /// An in-place token rewrite cannot be composed with `new_ns`,
+    /// `rehome_ns`, `add`, or `remove`.
+    RenameComposedWithEdit,
     /// An `add` or `remove` of a `Namespace` declaration (namespaces move
     /// with `rehome_ns`), or of an `extern "C"` or `export` block (a
     /// `LinkageSpec` or `Export` declaration: list its members instead).
@@ -684,6 +705,28 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::MacroNamespaceName { decl, at } => {
                 write!(f, "macro namespace name at {at:?} for declaration {}", decl.index())
+            }
+            NsViewError::SharedMacroToken { at, other } => {
+                write!(
+                    f,
+                    "macro token at {at:?} shares spelling with unrewritten expansion {other:?}"
+                )
+            }
+            NsViewError::MacroOperatorOrDirective(at) => {
+                write!(f, "renamed token at {at:?} is an operand of #/## or lies in a directive")
+            }
+            NsViewError::ImportedOrPchNamespace(d) => {
+                write!(
+                    f,
+                    "renamed or merged namespace {} is declared in an import or PCH",
+                    d.index()
+                )
+            }
+            NsViewError::RenameComposedWithEdit => {
+                write!(
+                    f,
+                    "in-place namespace token rewrite cannot be composed with cut/paste edits"
+                )
             }
             NsViewError::NamespaceInAddRemove(d) => write!(
                 f,
@@ -3731,6 +3774,16 @@ impl<'a, 'c> View<'a, 'c> {
     /// view, with explicit [`Friends`] mode.
     pub(crate) fn stable_function_with(&self, x: DeclId, friends: Friends) -> bool {
         let x = self.ast.strip_shadow(x);
+        self.place_of(x).is_some_and(|p| self.stable_function_at(x, p, friends))
+    }
+
+    /// True when function `x`, standing in namespace `place` in the view, is
+    /// [`View::stable`] for parameter-type-list comparison, with explicit
+    /// [`Friends`] mode. Works for add-only counterfactual declarations whose
+    /// `place_of` is `None` because the donor also remains in its original
+    /// namespace (WP-4726).
+    pub(crate) fn stable_function_at(&self, x: DeclId, place: NsRef, friends: Friends) -> bool {
+        let x = self.ast.strip_shadow(x);
         let opts = StableOpts {
             friends,
             include_return: false,
@@ -3738,7 +3791,7 @@ impl<'a, 'c> View<'a, 'c> {
             skip_span: None,
             force_recheck: false,
         };
-        self.place_of(x).is_some_and(|p| self.stable_result(x, p, opts).is_ok())
+        self.stable_result(x, place, opts).is_ok()
     }
 
     /// True when declaration `d` (a function or typedef), standing in
@@ -4415,12 +4468,12 @@ impl<'a, 'c> View<'a, 'c> {
             && let Some(p) = ast.types.proto(fn_ty)
         {
             match ast.types.exc_spec(p) {
-                crate::types::ExcSpec::NoexceptExpr { .. } => scan.value = true,
-                crate::types::ExcSpec::None
-                | crate::types::ExcSpec::Nothrow
-                | crate::types::ExcSpec::DynamicNone
-                | crate::types::ExcSpec::NothrowAttr
-                | crate::types::ExcSpec::BasicNoexcept => {}
+                ExcSpec::NoexceptExpr { .. } => scan.value = true,
+                ExcSpec::None
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+                | ExcSpec::BasicNoexcept => {}
                 _ => return Err(rule::FORM),
             }
         }
@@ -5733,7 +5786,13 @@ impl<'a, 'c> View<'a, 'c> {
             let hider = self.hides_tags(side);
             let (other, any) =
                 if hider { (sum.other_nontag, sum.nontag) } else { (sum.other, sum.any) };
-            match self.conflict_class(side, how == Side::Templated, false) {
+            match self.conflict_class_at(
+                side,
+                Some(t),
+                how == Side::Templated,
+                false,
+                Friends::Attached,
+            ) {
                 ConflictClass::Plain(variadic, params) => {
                     sum.plain.get(&(variadic, params)).is_some_and(|two| two.other_than(ent))
                         || other.other_than(ent)
@@ -5752,7 +5811,7 @@ impl<'a, 'c> View<'a, 'c> {
             UsingOutcome::Exact(found) => {
                 let mut set = NameSummary::default();
                 for &f in &found {
-                    self.put_summary(&mut set, ast.strip_shadow(f), false, false);
+                    self.put_summary(&mut set, ast.strip_shadow(f), None, false, false);
                 }
                 sides.iter().any(|&s| clash_one(&set, s))
             }
@@ -6029,15 +6088,10 @@ impl<'a, 'c> View<'a, 'c> {
         Some((p.variadic(), types.params(p).iter().map(|&x| types.canonical(x)).collect()))
     }
 
-    /// `s`'s [`ConflictClass`]; `templated` (a friend of a templated
-    /// class) is always `Other`, and so is a block-scope declaration
-    /// (`block`) or a function that is not
-    /// [`View::stable_function`].
-    fn conflict_class(&self, s: DeclId, templated: bool, block: bool) -> ConflictClass {
-        self.conflict_class_with(s, templated, block, Friends::Attached)
-    }
-
-    /// [`View::conflict_class`] with explicit [`Friends`] mode.
+    /// `s`'s [`ConflictClass`] with explicit [`Friends`] mode; `templated`
+    /// (a friend of a templated class) is always `Other`, and so is a
+    /// block-scope declaration (`block`) or a function that is not
+    /// [`View::stable_function_with`].
     fn conflict_class_with(
         &self,
         s: DeclId,
@@ -6045,10 +6099,29 @@ impl<'a, 'c> View<'a, 'c> {
         block: bool,
         friends: Friends,
     ) -> ConflictClass {
+        self.conflict_class_at(s, None, templated, block, friends)
+    }
+
+    /// [`View::conflict_class`] with explicit destination `place` (when known)
+    /// and [`Friends`] mode.
+    pub(crate) fn conflict_class_at(
+        &self,
+        s: DeclId,
+        place: Option<NsRef>,
+        templated: bool,
+        block: bool,
+        friends: Friends,
+    ) -> ConflictClass {
         let ast = self.ast;
         match ast.decls.get(s).kind() {
             _ if templated || block => ConflictClass::Other,
-            DeclKind::Function if !ast.is_extern_c(s) && self.stable_function_with(s, friends) => {
+            DeclKind::Function
+                if !ast.is_extern_c(s)
+                    && match place {
+                        Some(p) => self.stable_function_at(s, p, friends),
+                        None => self.stable_function_with(s, friends),
+                    } =>
+            {
                 match self.fn_key(s) {
                     Some((v, params)) => ConflictClass::Plain(v, params),
                     None => ConflictClass::Other,
@@ -6062,7 +6135,14 @@ impl<'a, 'c> View<'a, 'c> {
     /// Puts declaration `x` (a friend of a templated class when
     /// `templated`, a block-scope declaration when `block`) into summary
     /// `sum`.
-    fn put_summary(&self, sum: &mut NameSummary, x: DeclId, templated: bool, block: bool) {
+    fn put_summary(
+        &self,
+        sum: &mut NameSummary,
+        x: DeclId,
+        place: Option<NsRef>,
+        templated: bool,
+        block: bool,
+    ) {
         let ast = self.ast;
         step(1);
         if self.is_holding(x) {
@@ -6081,7 +6161,7 @@ impl<'a, 'c> View<'a, 'c> {
         if !self.hides_tags(x) {
             sum.nonhider.put(e);
         }
-        match self.conflict_class(x, templated, block) {
+        match self.conflict_class_at(x, place, templated, block, Friends::Attached) {
             ConflictClass::Plain(v, k) => sum.plain.entry((v, k)).or_default().put(e),
             ConflictClass::Template => sum.template.put(e),
             ConflictClass::Other => {
@@ -6101,8 +6181,12 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let ast = self.ast;
         let mut sum = NameSummary::default();
-        let put = |sum: &mut NameSummary, x: DeclId, templated: bool, block: bool| {
-            self.put_summary(sum, x, templated, block);
+        let put = |sum: &mut NameSummary,
+                   x: DeclId,
+                   place: Option<NsRef>,
+                   templated: bool,
+                   block: bool| {
+            self.put_summary(sum, x, place, templated, block);
         };
         for td in self.physical_namespaces(t) {
             for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
@@ -6118,7 +6202,7 @@ impl<'a, 'c> View<'a, 'c> {
                             sum.table_usings.push(u);
                         }
                     }
-                    None => put(&mut sum, x, false, false),
+                    None => put(&mut sum, x, Some(t), false, false),
                 }
             }
         }
@@ -6129,12 +6213,12 @@ impl<'a, 'c> View<'a, 'c> {
                         sum.added_usings.push(u);
                     }
                 }
-                None => put(&mut sum, a, false, false),
+                None => put(&mut sum, a, Some(t), false, false),
             }
         }
         for fr in self.moved_friends(t, name) {
             if fr.side != Side::Specialization {
-                put(&mut sum, fr.decl, fr.side == Side::Templated, false);
+                put(&mut sum, fr.decl, Some(t), fr.side == Side::Templated, false);
             }
         }
         // Block-scope declarations bind their names in `t`
@@ -6142,7 +6226,7 @@ impl<'a, 'c> View<'a, 'c> {
         // brought into `t` conflicts with or redeclares them too.
         for &x in self.local_externs().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
             if !self.in_remove(x) {
-                put(&mut sum, x, self.in_templated(x), true);
+                put(&mut sum, x, None, self.in_templated(x), true);
             }
         }
         sum.namespace = if self.rename_layout.is_some() {
@@ -6344,7 +6428,7 @@ impl<'a, 'c> View<'a, 'c> {
             } else if self.partial_move(a, friends) {
                 ConflictClass::Other
             } else {
-                self.conflict_class_with(a, false, false, friends)
+                self.conflict_class_at(a, Some(t), false, false, friends)
             };
             Self::standing_push(idx, a, cc);
         }
@@ -6366,7 +6450,7 @@ impl<'a, 'c> View<'a, 'c> {
             } else if fr.side == Side::Templated || self.partial_move(self.anchor(r), friends) {
                 ConflictClass::Other
             } else {
-                self.conflict_class_with(r, false, false, friends)
+                self.conflict_class_at(r, Some(t), false, false, friends)
             };
             Self::standing_push(idx, r, cc);
         }
@@ -7148,7 +7232,8 @@ impl<'a, 'c> View<'a, 'c> {
             }
             for fr in self.moved_friends(holder, name) {
                 if fr.side == Side::Specialization
-                    || self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
+                    || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
+                        && !self.harmless_friend_redecl(holder, name, fr))
                 {
                     self.refuse(NsViewError::Unanswerable(fr.decl));
                 }
@@ -7190,9 +7275,15 @@ impl<'a, 'c> View<'a, 'c> {
                             step(1);
                             ast.decls.get(s).name() == name
                         });
-                    if named && self.added_before(ud, limit) && !usings.borrow().contains(&ud) {
-                        usings.borrow_mut().push(ud);
-                        self.using_set(ud, name, t, accept, f);
+                    if named {
+                        if self.added_before(ud, limit) {
+                            if !usings.borrow().contains(&ud) {
+                                usings.borrow_mut().push(ud);
+                                self.using_set(ud, name, t, accept, f);
+                            }
+                        } else {
+                            self.check_added_using_conflict(ud, name, t);
+                        }
                     }
                 }
                 // Not in any table: it moves with its binding.
@@ -7201,18 +7292,505 @@ impl<'a, 'c> View<'a, 'c> {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ if ast.decls.get(d).name() != name => {}
-                _ if !self.added_before(d, limit) => {}
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move_with_owner(d, friends, member_owner, false)
-                    || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
-                {
+                _ if self.dest_conflict(t, name, d, &[d], Side::Decl) => {
+                    self.refuse(NsViewError::Unanswerable(d));
+                }
+                _ if matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+                    && !self.check_entity_default_args(t, ast.first(d)) => {}
+                _ if !self.added_before(d, limit) => {}
+                _ if self.partial_move_with_owner(d, friends, member_owner, false) => {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ => self.entry(d, held, t, name, usings, accept, f),
             }
         }
+    }
+
+    /// Checks whether an added `using`-declaration `ud` (for `name` in `t`)
+    /// is ill-formed or conflicts with declarations in `t` even when `ud` is
+    /// pasted after the queried site (WP-4726).
+    fn check_added_using_conflict(&self, ud: DeclId, name: DeclName, t: NsRef) {
+        match self.using_outcome(ud, name, t) {
+            UsingOutcome::IllFormed(w) => self.refuse(NsViewError::UsingNamesNothing(w)),
+            UsingOutcome::Exact(found) => {
+                if self.dest_conflict(t, name, ud, &found, Side::Decl) {
+                    self.refuse(NsViewError::Unanswerable(ud));
+                }
+            }
+            UsingOutcome::NotExact => {
+                let sum = self.summary(t, name);
+                if sum.namespace
+                    || sum.any.0[0].is_some()
+                    || !sum.table_usings.is_empty()
+                    || sum.added_usings.iter().any(|&u| u != ud)
+                {
+                    self.refuse(NsViewError::Unanswerable(ud));
+                }
+            }
+        }
+    }
+
+    /// True when moved/added unqualified friend `fr` in namespace `t` is a
+    /// provably harmless non-defining friend redeclaration of a single kept
+    /// external-linkage non-`extern "C"` function entity in `t` with identical
+    /// canonical signature, return type, exception specification, and
+    /// `constexpr`/`consteval` kind (WP-4726, `[class.friend]`, `[basic.link]`).
+    fn harmless_friend_redecl(&self, t: NsRef, name: DeclName, fr: MovedFriend) -> bool {
+        let ast = self.ast;
+        if fr.side != Side::Decl {
+            return false;
+        }
+        let NsRef::Real(_) = t else { return false };
+        let d = fr.decl;
+        if ast.decls.get(d).kind() != DeclKind::Function
+            || ast.described_template(d).is_some()
+            || ast.spec_info(d).is_some()
+            || ast.decl_qualifier(d).is_some()
+            || ast.is_extern_c(d)
+            || ast.modules.owner(d).unit != 0
+            || in_export_decl(ast, d)
+            || ast.templates.trailing_requires.get(d).is_some()
+        {
+            return false;
+        }
+        let Some(fr_fn) = ast.decls.function(d) else { return false };
+        if fr_fn.body.is_some()
+            || fr_fn.spec.is_deleted()
+            || fr_fn.spec.defaulted() != Defaulted::No
+            || fr_fn.spec.is_inline()
+            || fr_fn.spec.storage() == FnStorage::Static
+            || fr_fn.spec.return_deduced()
+            || fr_fn.spec.has_contracts()
+            || fr_fn.spec.escalated()
+            || fn_has_default_arg(ast, fr_fn)
+            || ast.lists.iter::<crate::ids::AttrId>(ast.attrs.of_decl(d)).next().is_some()
+        {
+            return false;
+        }
+        let Some((fr_v, fr_params)) = self.fn_key(d) else { return false };
+        let Some(fr_proto) = ast.decls.get(d).ty().and_then(|q| ast.types.proto(q)) else {
+            return false;
+        };
+        let fr_exc = ast.types.exc_spec(fr_proto);
+        if !matches!(
+            fr_exc,
+            ExcSpec::None
+                | ExcSpec::BasicNoexcept
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+        ) {
+            return false;
+        }
+        let stable_opts = StableOpts { include_return: true, ..StableOpts::LOOKUP };
+        let sum = self.summary(t, name);
+        if self.stable_result(d, t, stable_opts).is_err()
+            || sum.namespace
+            || !sum.table_usings.is_empty()
+            || !sum.added_usings.is_empty()
+            || sum.other_nontag.0[0].is_some()
+            || self
+                .local_externs()
+                .get(&(t, name))
+                .is_some_and(|v| v.iter().any(|&x| !self.in_remove(x)))
+        {
+            return false;
+        }
+        let fr_ent = ast.first(d);
+        for &a in self.add_names().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
+            if self.is_holding(a) || self.using_of(a).is_some() {
+                continue;
+            }
+            if let ConflictClass::Plain(av, ap) =
+                self.conflict_class_at(a, Some(t), false, false, Friends::Attached)
+                && av == fr_v
+                && ap == fr_params
+                && ast.first(a) != fr_ent
+            {
+                return false;
+            }
+        }
+        let mut matched: Option<DeclId> = None;
+        for td in self.physical_namespaces(t) {
+            for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
+                if flags.contains(LookupFlags::VIA_INLINE)
+                    || self.removed(x)
+                    || self.using_of(x).is_some()
+                    || self.is_holding(x)
+                {
+                    continue;
+                }
+                if let ConflictClass::Plain(xv, xp) =
+                    self.conflict_class_at(x, Some(t), false, false, Friends::Attached)
+                    && xv == fr_v
+                    && xp == fr_params
+                {
+                    let ent = ast.first(x);
+                    if matched.is_some_and(|prev| prev != ent) {
+                        return false;
+                    }
+                    matched = Some(ent);
+                }
+            }
+        }
+        let Some(ent) = matched else { return false };
+        self.friend_redecl_matches_kept(t, ent, d, stable_opts)
+    }
+
+    /// Checks that every kept redeclaration of `ent` in `t` is compatible with
+    /// harmless friend redeclaration `fr_decl` (WP-4726, WP-4770).
+    fn friend_redecl_matches_kept(
+        &self,
+        t: NsRef,
+        ent: DeclId,
+        fr_decl: DeclId,
+        stable_opts: StableOpts,
+    ) -> bool {
+        let ast = self.ast;
+        let Some(fr_fn) = ast.decls.function(fr_decl) else { return false };
+        let Some(fr_proto) = ast.decls.get(fr_decl).ty().and_then(|q| ast.types.proto(q)) else {
+            return false;
+        };
+        let fr_ret = ast.types.canonical(fr_proto.ret());
+        let fr_exc = ast.types.exc_spec(fr_proto);
+        let fr_info = fr_proto.info();
+        let mut saw_kept = false;
+        for r in ast.redecls_of(ent) {
+            if self.in_remove(r) {
+                continue;
+            }
+            saw_kept = true;
+            if ast.decls.get(r).kind() != DeclKind::Function
+                || ast.described_template(r).is_some()
+                || ast.spec_info(r).is_some()
+                || ast.is_extern_c(r)
+                || ast.decls.get(r).misc().local_extern()
+                || ast.modules.owner(r).unit != 0
+                || in_export_decl(ast, r)
+                || ast.templates.trailing_requires.get(r).is_some()
+            {
+                return false;
+            }
+            let Some(r_fn) = ast.decls.function(r) else { return false };
+            // [dcl.fct.default]/4 (WP-4770): a friend declaration specifying a
+            // default argument must be the only declaration of its function.
+            if r_fn.spec.storage() == FnStorage::Static
+                || r_fn.spec.is_deleted()
+                || r_fn.spec.return_deduced()
+                || r_fn.spec.has_contracts()
+                || r_fn.spec.escalated()
+                || r_fn.spec.constexpr_kind() != fr_fn.spec.constexpr_kind()
+                || (is_friend_decl(ast, r) && fn_has_default_arg(ast, r_fn))
+                || ast.lists.iter::<crate::ids::AttrId>(ast.attrs.of_decl(r)).next().is_some()
+            {
+                return false;
+            }
+            let Some(r_proto) = ast.decls.get(r).ty().and_then(|q| ast.types.proto(q)) else {
+                return false;
+            };
+            let r_info = r_proto.info();
+            if ast.types.canonical(r_proto.ret()) != fr_ret
+                || ast.types.exc_spec(r_proto) != fr_exc
+                || r_info.cc() != fr_info.cc()
+                || r_info.noreturn() != fr_info.noreturn()
+                || r_info.no_caller_saved_regs() != fr_info.no_caller_saved_regs()
+            {
+                return false;
+            }
+            if self.stable_result(r, t, stable_opts).is_err() {
+                return false;
+            }
+        }
+        saw_kept
+    }
+
+    /// Checks every added declaration, carried friend, and touched function /
+    /// function-template default-argument chain in this view for destination
+    /// conflicts, regrouping hazards, or `[dcl.fct.default]/4` violations
+    /// across the entire translation unit, so a conflict with a later kept
+    /// declaration or an ill-formed default-argument reordering is refused at
+    /// earlier sites as well (WP-4726, WP-4775).
+    pub(crate) fn check_added_conflicts(&self) -> Result<(), NsViewError> {
+        if self.cf.add.is_empty() && self.cf.remove.is_empty() {
+            return Ok(());
+        }
+        let ast = self.ast;
+        let saved = self.fail.take();
+        if !self.cf.add.is_empty() {
+            let mut uds: HashSet<(NsRef, DeclId)> = HashSet::new();
+            for &(raw_t, d) in self.cf.add {
+                let t = self.norm(raw_t);
+                let kind = ast.decls.get(d).kind();
+                let using = match kind {
+                    DeclKind::Using | DeclKind::UsingEnum => Some(d),
+                    DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
+                    _ => None,
+                };
+                let spec_of = self.specialized_template(d);
+                match (kind, using) {
+                    (DeclKind::UsingDirective, _) => {}
+                    (_, None) if let Some(tp) = spec_of => {
+                        if !self.added_to(t, tp) {
+                            self.refuse(NsViewError::Unanswerable(d));
+                        }
+                    }
+                    (_, Some(ud)) => {
+                        if uds.insert((t, ud)) {
+                            let mut names = vec![ast.decls.get(ud).name()];
+                            names.extend(ast.using_shadows(ud).map(|s| ast.decls.get(s).name()));
+                            names.sort_unstable();
+                            names.dedup();
+                            for name in names {
+                                self.check_added_using_conflict(ud, name, t);
+                            }
+                        }
+                    }
+                    _ if self.is_holding(d) => {}
+                    _ => {
+                        let name = ast.decls.get(d).name();
+                        if let Some(r) = self.added_regroup(d, t) {
+                            self.refuse(NsViewError::Unanswerable(r));
+                        } else if self.dest_conflict(t, name, d, &[d], Side::Decl) {
+                            self.refuse(NsViewError::Unanswerable(d));
+                        }
+                    }
+                }
+                if self.fail.borrow().is_some() {
+                    break;
+                }
+            }
+            if self.fail.borrow().is_none() {
+                let friends = self.friends();
+                if let Some(&c) = friends.unread.values().next() {
+                    self.refuse(NsViewError::Unanswerable(c));
+                } else {
+                    'friends: for (&(holder, name), list) in &friends.by_name {
+                        for &fr in list {
+                            if fr.side == Side::Specialization
+                                || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
+                                    && !self.harmless_friend_redecl(holder, name, fr))
+                            {
+                                self.refuse(NsViewError::Unanswerable(fr.decl));
+                                break 'friends;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if self.fail.borrow().is_none() {
+            self.check_default_arg_edits();
+        }
+        let inner = self.fail.replace(saved);
+        match inner {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    /// Checks `[dcl.fct.default]/4` default-argument accumulation,
+    /// redefinition, and ordering for every function or function template
+    /// touched by `cf.add` or `cf.remove` (WP-4775).
+    fn check_default_arg_edits(&self) {
+        let ast = self.ast;
+        let mut seen: HashSet<(NsRef, DeclId)> = HashSet::new();
+        for &(raw_t, d) in self.cf.add.iter().chain(self.cf.remove) {
+            if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+                || self.is_holding(d)
+                || self.using_of(d).is_some()
+                || ast.spec_info(d).is_some()
+            {
+                continue;
+            }
+            let ent = ast.first(d);
+            let t = self.norm(raw_t);
+            if seen.insert((t, ent)) && !self.check_entity_default_args(t, ent) {
+                return;
+            }
+            let home = self.norm(NsRef::Real(semantic_namespace(ast, d)));
+            if home != t && seen.insert((home, ent)) && !self.check_entity_default_args(home, ent) {
+                return;
+            }
+        }
+    }
+
+    /// Validates `[dcl.fct.default]/4` across all kept and added
+    /// redeclarations of function or function-template `ent` standing in
+    /// namespace `t` in the view (WP-4775). Returns `false` after refusing
+    /// when the resulting sequence is ill-formed or has ambiguous hazardous
+    /// ordering.
+    fn check_entity_default_args(&self, t: NsRef, ent: DeclId) -> bool {
+        let ast = self.ast;
+        let kind = ast.decls.get(ent).kind();
+        if !matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+            || ast.spec_info(ent).is_some()
+        {
+            return true;
+        }
+        let is_template = kind == DeclKind::FunctionTemplate;
+        let mut occs: Vec<DefaultArgOcc> = Vec::new();
+        let mut any_default = false;
+        if matches!(t, NsRef::Real(_)) {
+            for r in ast.redecls_of(ent) {
+                step(1);
+                if ast.decls.get(r).misc().local_extern()
+                    || ast.spec_info(r).is_some()
+                    || self.norm(NsRef::Real(semantic_namespace(ast, r))) != t
+                {
+                    continue;
+                }
+                if self.in_remove(r) || (is_friend_decl(ast, r) && self.in_remove(self.anchor(r))) {
+                    continue;
+                }
+                let Some(info) = written_default_info(ast, ent, r) else { continue };
+                any_default |= info.any_default;
+                occs.push(DefaultArgOcc { decl: r, added: false, loc: None, info });
+            }
+        }
+        for &(raw_t, a) in self.cf.add {
+            if self.norm(raw_t) != t
+                || ast.first(a) != ent
+                || self.is_holding(a)
+                || self.using_of(a).is_some()
+                || ast.spec_info(a).is_some()
+            {
+                continue;
+            }
+            let Some(info) = written_default_info(ast, ent, a) else { continue };
+            any_default |= info.any_default;
+            occs.push(DefaultArgOcc { decl: a, added: true, loc: None, info });
+        }
+        if occs.is_empty() || !any_default {
+            return true;
+        }
+        if let Some(o) = occs.iter().find(|o| o.info.unknown_pending) {
+            self.refuse(NsViewError::Unanswerable(o.decl));
+            return false;
+        }
+        if !occs.iter().any(|o| o.info.has_written()) {
+            return true;
+        }
+        if occs.len() > 1
+            && let Some(o) =
+                occs.iter().find(|o| is_friend_decl(ast, o.decl) && o.info.has_written())
+        {
+            self.refuse(NsViewError::Unanswerable(o.decl));
+            return false;
+        }
+        let order_known = self.populate_default_arg_locs(&mut occs);
+        if occs.len() == 1 || order_known {
+            if occs.len() > 1
+                && let Some(exact) = self.exact.as_ref()
+            {
+                let sm = exact.sm;
+                occs.sort_by(|a, b| compare_default_arg_occs(sm, a, b));
+            }
+            return self.validate_ordered_default_args(&occs, is_template);
+        }
+        self.validate_unordered_default_args(&occs, is_template)
+    }
+
+    fn populate_default_arg_locs(&self, occs: &mut [DefaultArgOcc]) -> bool {
+        if occs.len() <= 1 {
+            return true;
+        }
+        if self.layout || self.rename_layout.is_some() {
+            return false;
+        }
+        let Some(exact) = self.exact.as_ref() else { return false };
+        let ast = self.ast;
+        let sm = exact.sm;
+        for occ in occs.iter_mut() {
+            if ast.modules.owner(occ.decl).unit != 0 {
+                return false;
+            }
+            let loc = if occ.added {
+                match exact.placement(occ.decl) {
+                    Some(p) => p,
+                    None => return false,
+                }
+            } else {
+                ast.decls.get(occ.decl).loc()
+            };
+            if !loc.is_valid() || sm.entry_bounds(loc).is_none() {
+                return false;
+            }
+            occ.loc = Some(loc);
+        }
+        // Two added declarations at the exact same paste location have unknown
+        // relative order.
+        for i in 0..occs.len() {
+            if !occs[i].added {
+                continue;
+            }
+            let li = sm.expansion_loc(occs[i].loc.unwrap());
+            for occ_j in &occs[i + 1..] {
+                if occ_j.added && sm.expansion_loc(occ_j.loc.unwrap()) == li {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn validate_ordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
+        let n_params = occs[0].info.written.len();
+        let mut acc = vec![false; n_params];
+        for (idx, occ) in occs.iter().enumerate() {
+            if occ.info.written.len() != n_params {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            if is_template && idx > 0 && occ.info.has_written() {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            for (i, &w) in occ.info.written.iter().enumerate() {
+                if w {
+                    if acc[i] {
+                        self.refuse(NsViewError::Unanswerable(occ.decl));
+                        return false;
+                    }
+                    acc[i] = true;
+                }
+            }
+            if !is_default_suffix(&acc, &occ.info.is_pack) {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+        }
+        true
+    }
+
+    fn validate_unordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
+        if is_template {
+            let blame = occs.iter().find(|o| o.info.has_written()).unwrap_or(&occs[0]).decl;
+            self.refuse(NsViewError::Unanswerable(blame));
+            return false;
+        }
+        let n_params = occs[0].info.written.len();
+        let mut seen = vec![false; n_params];
+        for occ in occs {
+            if occ.info.written.len() != n_params
+                || !is_default_suffix(&occ.info.written, &occ.info.is_pack)
+            {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            for (i, &w) in occ.info.written.iter().enumerate() {
+                if w {
+                    if seen[i] {
+                        self.refuse(NsViewError::Unanswerable(occ.decl));
+                        return false;
+                    }
+                    seen[i] = true;
+                }
+            }
+        }
+        true
     }
 
     /// [`View::check_regrouping`] for the declarations a view adds to
@@ -8376,6 +8954,121 @@ pub(crate) fn is_friend_decl(ast: &Ast, d: DeclId) -> bool {
             .template_info(d)
             .and_then(|i| i.pattern)
             .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+}
+
+fn in_export_decl(ast: &Ast, d: DeclId) -> bool {
+    let mut c = ast.decls.lexical_ctx(d);
+    for _ in 0..CHAIN_BOUND {
+        let Some(x) = c else { return false };
+        if ast.decls.get(x).kind() == DeclKind::Export {
+            return true;
+        }
+        c = ast.decls.lexical_ctx(x);
+    }
+    true
+}
+
+pub(crate) fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bool {
+    ast.lists.iter::<DeclId>(f.params).any(|p| {
+        ast.decls.param(p).is_some_and(|pd| {
+            pd.default_arg.is_some() || pd.flags & ParamData::DEFAULT_ARG_PENDING != 0
+        })
+    })
+}
+
+struct WrittenDefaults {
+    written: Vec<bool>,
+    is_pack: Vec<bool>,
+    any_default: bool,
+    unknown_pending: bool,
+}
+
+impl WrittenDefaults {
+    fn has_written(&self) -> bool {
+        self.written.iter().any(|&b| b)
+    }
+}
+
+struct DefaultArgOcc {
+    decl: DeclId,
+    added: bool,
+    loc: Option<Loc>,
+    info: WrittenDefaults,
+}
+
+fn fn_decl_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    match ast.decls.get(d).kind() {
+        DeclKind::Function => Some(d),
+        DeclKind::FunctionTemplate => ast.template_info(d).and_then(|i| i.pattern),
+        _ => None,
+    }
+}
+
+/// Computes which parameters of function or function-template declaration `r`
+/// (part of entity `ent`) have default arguments *written* on `r` itself,
+/// rather than inherited from an earlier redeclaration in the same namespace
+/// (`[dcl.fct.default]/4`, WP-4775).
+fn written_default_info(ast: &Ast, ent: DeclId, r: DeclId) -> Option<WrittenDefaults> {
+    let f = fn_decl_of(ast, r)?;
+    let fd = ast.decls.function(f)?;
+    let r_home = semantic_namespace(ast, r);
+    let params: Vec<DeclId> = ast.lists.iter::<DeclId>(fd.params).collect();
+    let mut written = vec![false; params.len()];
+    let mut is_pack = vec![false; params.len()];
+    let mut any_default = false;
+    let mut unknown_pending = false;
+    for (i, &p) in params.iter().enumerate() {
+        let pd = ast.decls.param(p)?;
+        is_pack[i] = pd.flags & ParamData::PACK != 0;
+        if let Some(e) = pd.default_arg {
+            any_default = true;
+            let inherited = ast.redecls_of(ent).any(|prev| {
+                prev.index() < r.index()
+                    && !ast.decls.get(prev).misc().local_extern()
+                    && semantic_namespace(ast, prev) == r_home
+                    && fn_decl_of(ast, prev)
+                        .and_then(|pf| ast.decls.function(pf))
+                        .and_then(|pfd| ast.lists.at::<DeclId>(pfd.params, i))
+                        .and_then(|pp| ast.decls.param(pp))
+                        .is_some_and(|ppd| ppd.default_arg == Some(e))
+            });
+            if !inherited {
+                written[i] = true;
+            }
+        } else if pd.flags & ParamData::DEFAULT_ARG_PENDING != 0 {
+            any_default = true;
+            unknown_pending = true;
+            written[i] = true;
+        }
+    }
+    Some(WrittenDefaults { written, is_pack, any_default, unknown_pending })
+}
+
+fn is_default_suffix(acc: &[bool], is_pack: &[bool]) -> bool {
+    let Some(first) = acc.iter().position(|&b| b) else {
+        return true;
+    };
+    acc.iter().zip(is_pack).skip(first + 1).all(|(&has, &pack)| has || pack)
+}
+
+fn compare_default_arg_occs(
+    sm: &kiln_source::SourceManager,
+    a: &DefaultArgOcc,
+    b: &DefaultArgOcc,
+) -> std::cmp::Ordering {
+    let la = a.loc.unwrap();
+    let lb = b.loc.unwrap();
+    if crate::exact_map::is_before_in_tu(sm, la, lb) {
+        std::cmp::Ordering::Less
+    } else if crate::exact_map::is_before_in_tu(sm, lb, la) {
+        std::cmp::Ordering::Greater
+    } else {
+        match (a.added, b.added) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.decl.index().cmp(&b.decl.index()),
+        }
+    }
 }
 
 /// The namespace (primary) declaration `d` is a member of, past

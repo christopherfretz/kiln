@@ -220,6 +220,7 @@ impl Sema<'_, '_> {
                         self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
                         continue;
                     }
+                    self.note_verifier_non_attempt_spec_miss(spec, at);
                     self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
                     self.capture_written_memo(natural, Event::Miss(at));
                 }

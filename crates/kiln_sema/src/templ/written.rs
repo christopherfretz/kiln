@@ -15,6 +15,38 @@ use std::cmp::Ordering;
 
 use crate::Sema;
 
+/// Total-order key matching [`token_cmp`]: translation-unit position first,
+/// then root-to-leaf expansion path (so macro tokens inside one expansion site
+/// sort strictly after the site's file token and never collide with included
+/// files).
+pub(crate) type ExpOrderKey = (Vec<u32>, Vec<u32>);
+pub(crate) type ExpOrderEntry = (usize, Vec<(ExpOrderKey, Loc)>);
+
+/// Computes the expansion-order sort key matching [`token_cmp`] for `loc`.
+pub(crate) fn token_order_key(sm: &SourceManager, mut loc: Loc) -> ExpOrderKey {
+    let tu = kiln_ast::decl_order::tu_position(sm, loc);
+    let mut path = vec![loc.to_raw()];
+    while let Some(info) = sm.expansion_info(loc) {
+        loc = info.expansion.lo;
+        path.push(loc.to_raw());
+    }
+    path.reverse();
+    (tu, path)
+}
+
+/// Token-order bounds of a dependent-typed declaration's type extent
+/// `Sigma(D) = [S, spec_end) U [begin, end)` where `S` is `decls.cold.begin_loc`
+/// (spec/sema-templates.md §5.8, WP-4477).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
+pub(crate) struct DeclTypeSpan {
+    /// First token after the decl-specifier-seq.
+    pub spec_end: Loc,
+    /// Start of this declarator (`Declarator::loc`, or `S` for parameters).
+    pub begin: Loc,
+    /// First token after this declarator (exclusive upper bound).
+    pub end: Loc,
+}
+
 /// Order within one written construct, including nested macro arguments.
 pub(crate) fn token_cmp(sm: &SourceManager, left: Loc, right: Loc) -> Ordering {
     if left == right || sm.entry_bounds(left).is_some_and(|(lo, hi)| lo <= right && right <= hi) {
@@ -49,8 +81,13 @@ pub(crate) enum WrittenSide {
     Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
-    /// The next occurrence in expansion order.
-    Expansion { include_end: bool },
+    /// The next occurrence in expansion order. When `or_nearest` is true and
+    /// unbounded, falls back to the nearest occurrence (marked guessed) if
+    /// nothing lies at or after the bound, matching `After`.
+    Expansion { include_end: bool, or_nearest: bool },
+    /// Token-order declaration type extent
+    /// `Sigma(D) = [bound, spec_end) U [begin, limit)` (WP-4477).
+    Extent { decl: DeclId, spec_end: Loc, begin: Loc },
 }
 
 /// The declaration-level occurrence rule in force for one anchor
@@ -79,6 +116,18 @@ impl WrittenScope {
     /// its `using`, a base-specifier's type after its start).
     pub(crate) const fn after(at: Loc) -> Self {
         WrittenScope { anchor: at, side: WrittenSide::After, bound: at, limit: Loc::INVALID }
+    }
+
+    /// The unbounded expansion-order scope anchored at `at`: the first
+    /// occurrence at or after `at` in token expansion order, falling back to
+    /// the nearest occurrence (marked guessed) when none follows (WP-4477).
+    pub(crate) const fn expansion(at: Loc) -> Self {
+        WrittenScope {
+            anchor: at,
+            side: WrittenSide::Expansion { include_end: true, or_nearest: true },
+            bound: at,
+            limit: Loc::INVALID,
+        }
     }
 }
 
@@ -238,7 +287,7 @@ impl Sema<'_, '_> {
                 if bound.is_valid() && limit > bound {
                     return Some(WrittenScope {
                         anchor,
-                        side: WrittenSide::Expansion { include_end: false },
+                        side: WrittenSide::Expansion { include_end: false, or_nearest: false },
                         bound,
                         limit,
                     });
@@ -265,6 +314,19 @@ impl Sema<'_, '_> {
         let i = v.partition_point(|&l| l < loc);
         if v.get(i) != Some(&loc) {
             v.insert(i, loc);
+            let new_len = v.len();
+            if let Some((len, entries)) = self.templ.written_locs_exp.get_mut().get_mut(&key)
+                && *len + 1 == new_len
+            {
+                let ord = token_order_key(self.diags.sm(), loc);
+                if entries.last().is_none_or(|(last, _)| *last < ord) {
+                    entries.push((ord, loc));
+                } else {
+                    let pos = entries.partition_point(|(k, _)| *k < ord);
+                    entries.insert(pos, (ord, loc));
+                }
+                *len = new_len;
+            }
         }
     }
 
@@ -348,52 +410,139 @@ impl Sema<'_, '_> {
         self.templ.tag_keyword_locs.get(&name).copied().unwrap_or(name)
     }
 
+    /// Records the declaration type extent `[spec_begin, spec_end) U [decl_begin, decl_end)`
+    /// for dependent declaration `id` when all four locations are valid and ordered
+    /// `spec_begin <= spec_end <= decl_begin < decl_end` in token expansion order
+    /// (§5.8, WP-4477).
+    pub(crate) fn note_decl_type_span(
+        &mut self,
+        id: DeclId,
+        spec_begin: Loc,
+        spec_end: Loc,
+        decl_begin: Loc,
+        decl_end: Loc,
+    ) {
+        if spec_begin.is_valid()
+            && spec_end.is_valid()
+            && decl_begin.is_valid()
+            && decl_end.is_valid()
+        {
+            let sm = self.diags.sm();
+            if !token_cmp(sm, spec_end, spec_begin).is_lt()
+                && !token_cmp(sm, decl_begin, spec_end).is_lt()
+                && token_cmp(sm, decl_begin, decl_end).is_lt()
+            {
+                self.templ
+                    .decl_type_spans
+                    .insert(id, DeclTypeSpan { spec_end, begin: decl_begin, end: decl_end });
+            }
+        }
+    }
+
+    fn with_written_locs_exp<R>(
+        &self,
+        key: WrittenKey,
+        v: &[Loc],
+        f: impl FnOnce(&[(ExpOrderKey, Loc)]) -> R,
+    ) -> R {
+        {
+            let cache = self.templ.written_locs_exp.borrow();
+            if let Some((len, entries)) = cache.get(&key)
+                && *len == v.len()
+            {
+                return f(entries);
+            }
+        }
+        let sm = self.diags.sm();
+        let mut entries: Vec<(ExpOrderKey, Loc)> =
+            v.iter().map(|&l| (token_order_key(sm, l), l)).collect();
+        entries.sort_unstable();
+        let mut cache = self.templ.written_locs_exp.borrow_mut();
+        let (_, stored) = cache.entry(key).insert_entry((v.len(), entries)).into_mut();
+        f(stored)
+    }
+
+    /// First recorded occurrence of `key` in `(from..to)` (with configurable
+    /// endpoint inclusivity; `to` invalid = unbounded) in token expansion order.
+    /// Plain file intervals with no macro candidates binary-search `written_locs`
+    /// directly with zero allocations; macro or cross-entry intervals binary-search
+    /// the cached expansion-order index (`written_locs_exp`) in `O(log N)`.
+    pub(crate) fn next_written_in(
+        &self,
+        key: WrittenKey,
+        from: Loc,
+        from_incl: bool,
+        to: Loc,
+        to_incl: bool,
+    ) -> Option<Loc> {
+        let v = self.templ.written_locs.get(&key)?;
+        if v.is_empty() {
+            return None;
+        }
+        let sm = self.diags.sm();
+        let has_macro_candidates = v.last().is_some_and(|l| l.is_macro());
+        if !has_macro_candidates
+            && from.is_file()
+            && let Some((lo, hi)) = sm.entry_bounds(from)
+        {
+            if to.is_file() && lo <= to && to <= hi && !sm.has_inclusion_or_embed_in(from, to) {
+                let idx = v.partition_point(|&at| at < from || (!from_incl && at == from));
+                return v.get(idx).copied().filter(|&at| at < to || (to_incl && at == to));
+            }
+            if !to.is_valid() {
+                let idx = v.partition_point(|&at| at < from || (!from_incl && at == from));
+                if let Some(&at) = v.get(idx).filter(|&&at| at <= hi)
+                    && !sm.has_inclusion_or_embed_in(from, at)
+                {
+                    return Some(at);
+                }
+            }
+        }
+        let from_key = token_order_key(sm, from);
+        let to_key = to.is_valid().then(|| token_order_key(sm, to));
+        self.with_written_locs_exp(key, v, |entries| {
+            let idx =
+                entries.partition_point(|(k, _)| k < &from_key || (!from_incl && k == &from_key));
+            let (cand_key, cand_loc) = entries.get(idx)?;
+            if let Some(lim) = &to_key {
+                match cand_key.cmp(lim) {
+                    Ordering::Less => Some(*cand_loc),
+                    Ordering::Equal if to_incl => Some(*cand_loc),
+                    Ordering::Equal | Ordering::Greater => None,
+                }
+            } else {
+                Some(*cand_loc)
+            }
+        })
+    }
+
     /// The first occurrence in the given expansion-order interval.
-    /// Bounded intervals in one file can binary-search its ordinary tokens
-    /// and compare only the macro tokens in expansion order.
     pub(crate) fn written_loc_in_expansion(
         &self,
         key: WrittenKey,
         scope: WrittenScope,
         after: Option<Loc>,
     ) -> Loc {
-        let WrittenScope { anchor, bound, limit, side: WrittenSide::Expansion { include_end } } =
-            scope
+        let WrittenScope {
+            anchor,
+            bound,
+            limit,
+            side: WrittenSide::Expansion { include_end, or_nearest },
+        } = scope
         else {
             unreachable!("an expansion-order scope");
         };
-        let Some(v) = self.templ.written_locs.get(&key) else { return anchor };
-        let start = after.unwrap_or(bound);
-        let sm = self.diags.sm();
-        let mut file = None;
-        let mut candidates = v.as_slice();
-        if start.is_file()
-            && limit.is_file()
-            && sm.entry_bounds(start).is_some_and(|(_, hi)| limit <= hi)
-            && !sm.has_inclusion_or_embed_in(start, limit)
-        {
-            file = v
-                .get(v.partition_point(|&at| at < start || (after.is_some() && at == start)))
-                .copied()
-                .filter(|&at| at < limit || include_end && at == limit);
-            candidates = &v[v.partition_point(|at| !at.is_macro())..];
+        let (from, from_incl) = match after {
+            Some(p) => (p, false),
+            None => (bound, true),
+        };
+        if let Some(at) = self.next_written_in(key, from, from_incl, limit, include_end) {
+            return at;
         }
-        candidates
-            .iter()
-            .copied()
-            .filter(|&at| {
-                let from = token_cmp(sm, at, start);
-                (from.is_gt() || after.is_none() && from.is_eq())
-                    && (!limit.is_valid()
-                        || match token_cmp(sm, at, limit) {
-                            Ordering::Less => true,
-                            Ordering::Equal => include_end,
-                            Ordering::Greater => false,
-                        })
-            })
-            .chain(file)
-            .min_by(|&a, &b| token_cmp(sm, a, b))
-            .unwrap_or(anchor)
+        if or_nearest && after.is_none() && !limit.is_valid() {
+            return self.written_loc(key, anchor);
+        }
+        anchor
     }
 
     /// Occurrence scope for substituting non-type template parameter `pd`'s
@@ -416,7 +565,7 @@ impl Sema<'_, '_> {
                 .unwrap_or(Loc::INVALID);
             return WrittenScope {
                 anchor,
-                side: WrittenSide::Expansion { include_end: false },
+                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
                 bound: begin,
                 limit,
             };
@@ -438,16 +587,41 @@ impl Sema<'_, '_> {
         {
             let found = match sc.side {
                 WrittenSide::Before | WrittenSide::Leading(_) => {
-                    v.partition_point(|&l| l <= sc.bound).checked_sub(1).and_then(|i| v.get(i))
+                    if v.last().is_some_and(|l| l.is_macro()) || sc.bound.is_macro() {
+                        let bound_key = token_order_key(self.diags.sm(), sc.bound);
+                        self.with_written_locs_exp(key, v, |entries| {
+                            entries
+                                .partition_point(|(k, _)| k <= &bound_key)
+                                .checked_sub(1)
+                                .map(|i| entries[i].1)
+                        })
+                    } else {
+                        v.partition_point(|&l| l <= sc.bound)
+                            .checked_sub(1)
+                            .and_then(|i| v.get(i))
+                            .copied()
+                    }
                 }
                 WrittenSide::After => v
                     .get(v.partition_point(|&l| l < sc.bound))
-                    .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit),
+                    .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit)
+                    .copied(),
                 WrittenSide::Expansion { .. } => {
                     return self.written_loc_in_expansion(key, sc, None);
                 }
+                WrittenSide::Extent { spec_end, begin, .. } => {
+                    let hit = self
+                        .next_written_in(key, sc.bound, true, spec_end, false)
+                        .or_else(|| self.next_written_in(key, begin, true, sc.limit, false));
+                    if let Some(l) = hit {
+                        return l;
+                    }
+                    let fallback =
+                        WrittenScope { side: WrittenSide::After, limit: Loc::INVALID, ..sc };
+                    return self.written_loc_in(key, anchor, Some(fallback));
+                }
             };
-            if let Some(&l) = found {
+            if let Some(l) = found {
                 return l;
             }
             if sc.limit.is_valid() {
