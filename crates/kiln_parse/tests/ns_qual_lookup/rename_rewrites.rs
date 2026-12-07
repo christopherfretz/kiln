@@ -820,6 +820,52 @@ static_assert([:ry:]::y == 7);
         Arch::X86_64,
         true,
     );
+
+    // Reflection NTTP (`decltype(^^int) R`) materialized inside a template
+    // instantiation (`g<r>()`, `g<^^llvm>()`, `h<^^llvm>()`) produces a
+    // synthetic `CXXReflectExpr` with no written `^^ns` token of its own.
+    let nttp_src = "\
+namespace llvm { constexpr int v = 1; }
+constexpr auto r = ^^llvm;
+template <decltype(^^int) R> constexpr int g() { return [:R:]::v; }
+template <decltype(^^int) R> constexpr auto h() { return R; }
+constexpr int z1 = g<r>();
+constexpr int z2 = g<^^llvm>();
+constexpr auto r2 = h<^^llvm>();
+static_assert(z1 == 1 && z2 == 1 && [:r2:]::v == 1);
+";
+    let nttp_rename = nttp_src.replace("llvm", "mason");
+    assert_rewrite_equals_edit(
+        "reflection_nttp_pure_rename",
+        nttp_src,
+        &nttp_rename,
+        &[("llvm", &["mason"])],
+        Arch::X86_64,
+        true,
+    );
+    let nttp_wrap = nttp_src.replace("llvm", "outer::llvm");
+    assert_rewrite_equals_edit(
+        "reflection_nttp_wrap",
+        nttp_src,
+        &nttp_wrap,
+        &[("llvm", &["outer", "llvm"])],
+        Arch::X86_64,
+        true,
+    );
+
+    // Multi-line block comment containing a line starting with `#` must not
+    // cause a following reference on the closing line to be refused as a
+    // directive.
+    let comment_src = "namespace llvm { int v = 1; }\n/* c\n#x */ int a = llvm::v;\n";
+    let comment_edited = "namespace mason { int v = 1; }\n/* c\n#x */ int a = mason::v;\n";
+    assert_rewrite_equals_edit(
+        "block_comment_hash_line",
+        comment_src,
+        comment_edited,
+        &[("llvm", &["mason"])],
+        Arch::X86_64,
+        false,
+    );
 }
 
 // --- 4. Every §4.3 refusal rule ---

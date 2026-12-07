@@ -1114,6 +1114,12 @@ fn collect_reference_rewrites(
         let Some(end) = ast.exprs.end_loc(e) else {
             return Err(NsViewError::Unanswerable(root));
         };
+        if end == node.loc() {
+            // Synthetic reflection materialized from an NTTP (`R` in
+            // `template <decltype(^^int) R>`): has an empty span and no
+            // written `^^ns` spelling token to rewrite.
+            continue;
+        }
         let Some(name_loc) =
             reflect_namespace_name_loc(sm, node.loc(), end, expected_name, lex_opts)
         else {
@@ -1218,6 +1224,7 @@ fn validate_rewrite_tokens(
     // macro-origin rewritten token.
     let mut watched: HashMap<(FileId, u32), (Loc, &NsTokenAction)> = HashMap::new();
     let mut watched_by_file: HashMap<FileId, Vec<u32>> = HashMap::new();
+    let mut dir_cache: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
 
     for &(loc, action) in &ordered {
         let spell = sm.spelling_loc(loc);
@@ -1228,7 +1235,7 @@ fn validate_rewrite_tokens(
             return Err(NsViewError::MacroOperatorOrDirective(loc));
         }
         let exp = sm.expansion_loc(loc);
-        if !exp.is_file() || lies_in_directive(sm, exp) {
+        if !exp.is_file() || lies_in_directive(sm, exp, &mut dir_cache) {
             return Err(NsViewError::MacroOperatorOrDirective(loc));
         }
         if !loc.is_macro() {
@@ -1322,68 +1329,210 @@ fn validate_rewrite_tokens(
 
 /// True when file location `loc` lies on a logical line whose first
 /// non-whitespace, non-comment token is `#` or `%:`.
-fn lies_in_directive(sm: &SourceManager, loc: Loc) -> bool {
+fn lies_in_directive(
+    sm: &SourceManager,
+    loc: Loc,
+    cache: &mut HashMap<FileId, Vec<(u32, u32)>>,
+) -> bool {
     let Some((file, off)) = sm.offset_of(loc) else { return true };
-    let text = sm.text(file).as_bytes();
-    let pos = (off as usize).min(text.len());
-    // Walk back to the start of the logical line (crossing line splices).
-    let mut line_start = pos;
-    while line_start > 0 {
-        let prev = text[line_start - 1];
-        if prev == b'\n' || prev == b'\r' {
-            let nl_start = if prev == b'\n' && line_start >= 2 && text[line_start - 2] == b'\r' {
-                line_start - 2
-            } else {
-                line_start - 1
-            };
-            let mut k = nl_start;
-            while k > 0 && matches!(text[k - 1], b' ' | b'\t') {
-                k -= 1;
-            }
-            if k > 0 && text[k - 1] == b'\\' {
-                line_start = k - 1;
-                continue;
-            }
-            break;
-        }
-        line_start -= 1;
+    let ranges = cache.entry(file).or_insert_with(|| directive_ranges(sm.text(file).as_bytes()));
+    offset_in_ranges(ranges, off)
+}
+
+fn offset_in_ranges(ranges: &[(u32, u32)], off: u32) -> bool {
+    let idx = ranges.partition_point(|&(_, end)| end <= off);
+    ranges.get(idx).is_some_and(|&(start, end)| off >= start && off < end)
+}
+
+fn skip_line_splice(text: &[u8], i: usize) -> Option<usize> {
+    if text.get(i) != Some(&b'\\') {
+        return None;
     }
-    let mut i = line_start;
-    while i < pos {
+    let mut k = i + 1;
+    while k < text.len() && matches!(text[k], b' ' | b'\t') {
+        k += 1;
+    }
+    match text.get(k) {
+        Some(b'\r') => Some(if text.get(k + 1) == Some(&b'\n') { k + 2 } else { k + 1 }),
+        Some(b'\n') => Some(k + 1),
+        _ => None,
+    }
+}
+
+fn next_logical_byte(text: &[u8], mut i: usize) -> Option<(u8, usize)> {
+    while let Some(next) = skip_line_splice(text, i) {
+        i = next;
+    }
+    text.get(i).map(|&b| (b, i + 1))
+}
+
+fn skip_block_comment(text: &[u8], mut i: usize) -> usize {
+    while i < text.len() {
+        if let Some(next) = skip_line_splice(text, i) {
+            i = next;
+            continue;
+        }
+        if text[i] == b'*'
+            && let Some((b'/', after)) = next_logical_byte(text, i + 1)
+        {
+            return after;
+        }
+        i += 1;
+    }
+    text.len()
+}
+
+fn skip_quoted(text: &[u8], mut i: usize, quote: u8) -> usize {
+    while i < text.len() {
+        if let Some(next) = skip_line_splice(text, i) {
+            i = next;
+            continue;
+        }
         match text[i] {
-            b' ' | b'\t' | b'\x0b' | b'\x0c' => i += 1,
+            b'\n' | b'\r' => return i,
             b'\\' => {
-                let mut k = i + 1;
-                while k < pos && matches!(text[k], b' ' | b'\t') {
-                    k += 1;
-                }
-                if k < pos && text[k] == b'\r' {
-                    k += 1;
-                }
-                if k < pos && text[k] == b'\n' {
-                    i = k + 1;
-                } else {
-                    break;
+                i += 1;
+                if let Some((_, after)) = next_logical_byte(text, i) {
+                    i = after;
                 }
             }
-            b'/' if i + 1 < pos && text[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < pos && !(text[i] == b'*' && text[i + 1] == b'/') {
+            b if b == quote => return i + 1,
+            _ => i += 1,
+        }
+    }
+    text.len()
+}
+
+fn skip_raw_string(text: &[u8], quote_pos: usize) -> Option<usize> {
+    let delim_start = quote_pos + 1;
+    let mut j = delim_start;
+    while j < text.len() && j - delim_start <= 16 {
+        let b = text[j];
+        if b == b'(' {
+            let delim = &text[delim_start..j];
+            let mut k = j + 1;
+            while k < text.len() {
+                if text[k] == b')'
+                    && text.get(k + 1..k + 1 + delim.len()) == Some(delim)
+                    && text.get(k + 1 + delim.len()) == Some(&b'"')
+                {
+                    return Some(k + 2 + delim.len());
+                }
+                k += 1;
+            }
+            return Some(text.len());
+        }
+        if matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r' | b'\n' | b'\\' | b')') {
+            return None;
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Scans `text` from the start of the file, returning sorted half-open byte
+/// ranges `[start, end)` of preprocessing directives (respecting multi-line
+/// block comments, line comments, line splices, raw strings, and quoted
+/// literals).
+fn directive_ranges(text: &[u8]) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    let mut at_line_start = true;
+    let mut dir_start: Option<u32> = None;
+    let mut i = 0;
+
+    while i < text.len() {
+        if let Some(next) = skip_line_splice(text, i) {
+            i = next;
+            continue;
+        }
+        match text[i] {
+            b'\n' | b'\r' => {
+                if let Some(start) = dir_start.take() {
+                    ranges.push((start, u32::try_from(i).unwrap_or(u32::MAX)));
+                }
+                i += if text[i] == b'\r' && text.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
+                at_line_start = true;
+            }
+            b' ' | b'\t' | b'\x0b' | b'\x0c' => i += 1,
+            b'/' => match next_logical_byte(text, i + 1) {
+                Some((b'*', after)) => i = skip_block_comment(text, after),
+                Some((b'/', after)) => {
+                    i = after;
+                    while i < text.len() {
+                        if let Some(next) = skip_line_splice(text, i) {
+                            i = next;
+                        } else if matches!(text[i], b'\n' | b'\r') {
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                _ => {
+                    at_line_start = false;
                     i += 1;
                 }
-                if i + 1 < pos {
-                    i += 2;
+            },
+            b'#' if at_line_start => {
+                dir_start = Some(u32::try_from(i).unwrap_or(u32::MAX));
+                at_line_start = false;
+                i += 1;
+            }
+            b'%' if at_line_start => {
+                at_line_start = false;
+                if let Some((b':', after)) = next_logical_byte(text, i + 1) {
+                    dir_start = Some(u32::try_from(i).unwrap_or(u32::MAX));
+                    i = after;
                 } else {
-                    return false;
+                    i += 1;
                 }
             }
-            _ => break,
+            b'"' | b'\'' => {
+                at_line_start = false;
+                i = skip_quoted(text, i + 1, text[i]);
+            }
+            b'0'..=b'9' => {
+                at_line_start = false;
+                while i < text.len() {
+                    if let Some(next) = skip_line_splice(text, i) {
+                        i = next;
+                    } else if matches!(text[i], b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'.' | b'\'')
+                    {
+                        let exp = matches!(text[i], b'e' | b'E' | b'p' | b'P');
+                        i += 1;
+                        if exp && matches!(text.get(i), Some(b'+' | b'-')) {
+                            i += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                at_line_start = false;
+                let start = i;
+                while i < text.len()
+                    && matches!(text[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                {
+                    i += 1;
+                }
+                if matches!(&text[start..i], b"R" | b"LR" | b"uR" | b"UR" | b"u8R")
+                    && text.get(i) == Some(&b'"')
+                    && let Some(after) = skip_raw_string(text, i)
+                {
+                    i = after;
+                }
+            }
+            _ => {
+                at_line_start = false;
+                i += 1;
+            }
         }
     }
-    if i >= pos {
-        return false;
+    if let Some(start) = dir_start {
+        ranges.push((start, u32::try_from(text.len()).unwrap_or(u32::MAX)));
     }
-    text[i] == b'#' || (text[i] == b'%' && i + 1 < text.len() && text[i + 1] == b':')
+    ranges
 }
 
 /// True if the parameter named by `param_exp` in the macro replacement list
@@ -1533,5 +1682,39 @@ mod tests {
         let target = [interner.intern("renamed")];
         let cf = NsCounterfactual { rename_ns: &[(ns, &target)], ..Default::default() };
         assert_eq!(rename_rewrites(&ast, &sm, &cf), Err(NsViewError::ImportedOrPchNamespace(ns)));
+    }
+
+    #[test]
+    fn directive_ranges_handles_multiline_comments_splices_and_raw_strings() {
+        // Multi-line block comment containing a line starting with `#` does not
+        // turn following code into a directive.
+        let src = b"namespace llvm { int v = 1; }\n/* c\n#x */ int a = llvm::v;\n";
+        let ranges = directive_ranges(src);
+        assert!(ranges.is_empty(), "{ranges:?}");
+
+        // Block comment preceding `#define` keeps `#` at start of logical line.
+        let src = b"/* c\n*/ #define X llvm::v\nint ok = llvm::v;\n";
+        let ranges = directive_ranges(src);
+        let dir_off = u32::try_from(src.windows(7).position(|w| w == b"llvm::v").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.windows(6).position(|w| w == b"int ok").unwrap()).unwrap();
+        assert!(offset_in_ranges(&ranges, dir_off));
+        assert!(!offset_in_ranges(&ranges, ok_off));
+
+        // Block comment spanning lines inside a directive keeps the directive open.
+        let src = b"#define FOO /* c\n*/ bar\nint ok;\n";
+        let ranges = directive_ranges(src);
+        let bar_off = u32::try_from(src.windows(3).position(|w| w == b"bar").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.windows(6).position(|w| w == b"int ok").unwrap()).unwrap();
+        assert!(offset_in_ranges(&ranges, bar_off));
+        assert!(!offset_in_ranges(&ranges, ok_off));
+
+        // Raw string containing `#` at start of line, and digit separator before directive.
+        let src = b"const char* s = R\"(\n#not_dir\n)\";\nint n = 1'000;\n%:define Z 1\n";
+        let ranges = directive_ranges(src);
+        let not_dir =
+            u32::try_from(src.windows(8).position(|w| w == b"#not_dir").unwrap()).unwrap();
+        let z_off = u32::try_from(src.windows(8).position(|w| w == b"define Z").unwrap()).unwrap();
+        assert!(!offset_in_ranges(&ranges, not_dir));
+        assert!(offset_in_ranges(&ranges, z_off));
     }
 }
