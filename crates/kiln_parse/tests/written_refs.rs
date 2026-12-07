@@ -17762,3 +17762,190 @@ S<int> s;
         }
     }
 }
+
+fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file =
+            sm.add_virtual(&format!("{label}_{clang_compat}.cpp"), src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(
+            &sm,
+            &DiagOptions { clang_compat, ..DiagOptions::default() },
+            sink.clone(),
+        );
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let errs: Vec<_> = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| {
+                d.level >= kiln_diag::Level::Error
+                    || d.id == Some(kiln_diag::DiagId::drv_verify_written_refs)
+            })
+            .map(|d| format!("{:?}: {}", d.id, d.message))
+            .collect();
+        assert!(
+            errs.is_empty(),
+            "{label} compat={clang_compat}: unexpected errors/verifier faults:\n{}",
+            errs.join("\n")
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.spec_misses().is_empty(),
+            "{label} compat={clang_compat}: unexpected spec-misses: {:?}",
+            refs.spec_misses()
+        );
+        let mut failed_deductions = 0usize;
+        let mut matched_alias = false;
+        for (kid, k) in refs.subst_keys() {
+            if k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed {
+                failed_deductions += 1;
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "{label} compat={clang_compat}: Deduction key must be complete, got {:?}",
+                    k.unaccounted()
+                );
+            }
+            if k.kind == SubstKind::Alias
+                && k.outcome == SubstOutcome::Substituted
+                && refs.subst_rows(kid).len() == expect_alias_rows
+                && k.unaccounted() == Some(0)
+            {
+                matched_alias = true;
+            }
+        }
+        assert!(
+            failed_deductions >= 1,
+            "{label} compat={clang_compat}: expected at least one Failed Deduction key"
+        );
+        assert!(
+            matched_alias,
+            "{label} compat={clang_compat}: expected complete Alias key with {expect_alias_rows} row(s)"
+        );
+    }
+}
+
+/// WP-4757: canonical-root replay (`Sema::replay_alias_key_root`) under
+/// `-fclang-compat=22` re-substitutes an alias template with canonical
+/// arguments while `written_refs` is temporarily turned off. It must not leak
+/// nested alias lookups or bound-lookup counts into an enclosing failed
+/// `Deduction` attempt. Covers:
+/// (a) `std::optional` converting-ctor shape (`not_self<U>` -> `rem_cvref_t<U>`
+///     with sugared class-template-specialization reference arg `Opt<int>&`),
+/// (b) `std::from_chars<long double>` shape (`is_std_int<T>` ->
+///     `is_signed_int<T>` -> `rem_cv_t<T>` with sugared `SubstTemplateTypeParm`
+///     arg), and
+/// (c) a still-dependent carry expression inside a failing deduction whose
+///     nested alias triggers canonical-root replay.
+#[test]
+fn wp4757_alias_root_replay_does_not_leak_attempt_misses() {
+    let opt_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+template<class T> struct rem_ref { using type = T; };
+template<class T> struct rem_ref<T&> { using type = T; };
+template<class T> using rem_ref_t = typename rem_ref<T>::type;
+template<class T> using rem_cvref_t = typename rem_cv<typename rem_ref<T>::type>::type;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T, class U> struct is_same { static constexpr bool value = false; };
+template<class T> struct is_same<T, T> { static constexpr bool value = true; };
+
+template<class T>
+struct Opt {
+    Opt() = default;
+    template<class U> using not_self = is_same<Opt, rem_cvref_t<U>>;
+    template<class U, en_if_t<!not_self<U>::value && is_same<T, U>::value, bool> = true>
+    Opt(U&&) {}
+    template<class U> Opt(const Opt<U>&) {}
+};
+
+void test() {
+    Opt<int> x;
+    Opt<long> cold(x);
+    Opt<long> warm(x);
+    (void)cold;
+    (void)warm;
+}
+";
+
+    let from_chars_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T, class U> struct is_same { static constexpr bool value = false; };
+template<class T> struct is_same<T, T> { static constexpr bool value = true; };
+
+template<class... Bs> struct or_ { static constexpr bool value = false; };
+template<class B, class... Bs> struct or_<B, Bs...> {
+    static constexpr bool value = B::value || or_<Bs...>::value;
+};
+
+template<class T, class... Ts> using is_one_of = or_<is_same<T, Ts>...>;
+template<class T> using is_signed_int = is_one_of<rem_cv_t<T>, int, long>;
+template<class T> using is_std_int = or_<is_signed_int<T>>;
+
+template<class T, en_if_t<or_<is_std_int<T>, is_same<char, rem_cv_t<T>>>::value, int> = 0>
+void fc(T&) {}
+void fc(const long double&) {}
+
+void test() {
+    long double ld = 0.0L;
+    fc(ld);
+    fc(ld);
+}
+";
+
+    let carry_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+template<class T> struct tag_of { using type = rem_cv_t<T>; static constexpr bool ok = false; };
+template<class T> using wrap_t = tag_of<rem_cv_t<T>>;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T> struct Box {};
+template<class T, class U, en_if_t<wrap_t<T>::ok && (sizeof(U) > 0), int> = 0>
+void g(T&, U) {}
+void g(const Box<int>&, int) {}
+
+void test() {
+    Box<int> b;
+    g(b, 1);
+    g(b, 2);
+}
+";
+
+    for (label, src, expect_alias_rows) in [
+        ("optional_converting_ctor", opt_src, 2usize),
+        ("from_chars_long_double", from_chars_src, 1usize),
+        ("carry_expr_with_alias_replay", carry_src, 1usize),
+    ] {
+        assert_wp4757_case(label, src, expect_alias_rows);
+    }
+}

@@ -3922,11 +3922,11 @@ impl WrittenRefs {
         self.on && !self.no_nodes
     }
 
-    /// True when some dependent entry has a pattern node: the
-    /// substituter's one branch (§18.9.4).
+    /// True when recording is on and some dependent entry has a pattern node:
+    /// the substituter's one branch (§18.9.4).
     #[inline]
     pub fn has_pattern_nodes(&self) -> bool {
-        !self.spec_nodes.is_empty()
+        self.on && !self.spec_nodes.is_empty()
     }
 
     /// Every pattern node and its entry, in no particular order.
@@ -6876,6 +6876,19 @@ mod tests {
         assert_eq!(t.pattern_udir(WrittenRefId::from_index(0), DeclId::new(3)), None);
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(3))), None);
         assert_eq!(t.spec_mem(), (0, 0));
+    }
+
+    #[test]
+    fn has_pattern_nodes_respects_on_flag() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+        t.note_pattern_node(PatternNode::Expr(ExprId::new(5)), w);
+        assert!(t.has_pattern_nodes());
+        t.set_on(false);
+        assert!(!t.has_pattern_nodes());
+        t.set_on(true);
+        assert!(t.has_pattern_nodes());
     }
 
     #[test]

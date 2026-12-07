@@ -11993,6 +11993,12 @@ the alias's type-id. A definition-time alias root takes the canonical
 type of the ordinary result. Producing that root does not re-substitute
 dependent arguments such as a requires-expression. The ordinary alias
 specialization retains the argument sugar of its compatibility mode.
+Canonical-root replay (`Sema::replay_alias_key_root`) and any other
+non-recording substitution with `written_refs` off run as resolution trials
+with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires
+`on`), so they neither leak nested alias occurrences, carry marks, or
+`SpecMiss` records into enclosing substitution attempts nor inflate attempt
+bound-lookup counters (WP-4757).
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
