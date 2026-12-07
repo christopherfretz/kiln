@@ -4588,7 +4588,10 @@ impl Sema<'_, '_> {
         }
         let in_alias =
             self.inst.stack.frames.last().is_some_and(|f| f.kind == FrameKind::AliasTemplate);
-        if in_alias || self.ast.written_refs.is_expanded_node(old) {
+        if in_alias
+            || self.ast.written_refs.is_expanded_node(old)
+            || key.is_some_and(|k| k.flags & SUBST_EXPANDED != 0)
+        {
             self.ast.written_refs.note_expanded_node(new);
         }
         if let Some(k) = key {

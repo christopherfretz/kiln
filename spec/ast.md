@@ -8537,8 +8537,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   no longer dependent resolves it, by ordinary or by argument-dependent
   lookup, which records the row and drops the node
   (`forget_pattern_node`); a call that stays dependent keeps the node
-  (`act_on_call`, `written_spec_call_dependent`), and so does a set that
-  is not called (WP-3584). A rebuild that fails reports per §18.9.3.
+  (`act_on_call`, `written_spec_call_dependent`), recording
+  `SUBST_DEPENDENT` when the parked outcome carries a key scope
+  (§18.14.2, WP-4672), and so does a set that is not called (WP-3584). A
+  rebuild that fails reports per §18.9.3.
 - **Qualifiers.** After a qualified name's row, the dependent
   components of the entry's qualifier chain are paired from the right
   with the substituted nested-name-specifier's components, and each

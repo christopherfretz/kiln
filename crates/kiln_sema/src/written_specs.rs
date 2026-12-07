@@ -1725,13 +1725,25 @@ impl Sema<'_, '_> {
 
     /// The call of the rebuilt overload set `callee` (possibly
     /// parenthesized) stays dependent, in a context that is itself a
-    /// pattern: the set stands for its entry in the next instantiation (a
-    /// further node), and records no row here (§18.9.4).
+    /// pattern or a substitution key scope: the set stands for its entry in
+    /// the next instantiation (a further node), records a `SUBST_DEPENDENT`
+    /// row when the parked outcome carries a key, and records no
+    /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
         let x = self.ignore_parens(callee);
-        if let Some((w, _)) = self.ast.written_refs.take_spec_outcome(x) {
-            self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
-        }
+        self.written_spec_call_dependent_as(callee, x);
+    }
+
+    pub(crate) fn written_spec_call_dependent_as(&mut self, callee: ExprId, rebuilt: ExprId) {
+        let x = self.ignore_parens(callee);
+        let spec = self.ast.written_refs.take_spec_outcome(x);
+        let key = self.ast.written_refs.take_subst_pending(x);
+        let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {
+            return;
+        };
+        let node = PatternNode::Expr(rebuilt);
+        self.ast.written_refs.note_pattern_node(node, w);
+        self.note_keyed_still_dependent(w, key.map(|p| p.1), PatternNode::Expr(x), node);
     }
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in

@@ -1924,6 +1924,126 @@ fn a_default_omits_edges_for_accounted_dependent_children() {
     }
 }
 
+/// WP-4672: a parked overload-set call that stays dependent inside a dependent
+/// alias records `SUBST_DEPENDENT` and registers its rebuilt node, so withheld
+/// alias children omit spurious `DefaultArg -> Alias` edges while concrete
+/// bindings and later instantiations still detect rebinding across worlds.
+#[test]
+fn withheld_dependent_alias_with_parked_call_omits_spurious_default_edge() {
+    use kiln_ast::written_refs::{RefLookup, SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-parked-call.cpp");
+    let rebound = format!("#define REBIND 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, rebind) in [(SOURCE, false), (&rebound, true)] {
+            with_ast_options(source, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+
+                assert!(refs.spec_misses().is_empty(), "unexpected spec misses:\n{dump}");
+
+                let mut defaults = Vec::new();
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg)
+                {
+                    assert_eq!(
+                        key.unaccounted(),
+                        Some(0),
+                        "default key should be accounted:\n{dump}"
+                    );
+                    let tmpl = name(key.template);
+                    let edges = refs.subst_delegations(id);
+                    defaults.push((tmpl, edges.len()));
+                    if edges.is_empty() {
+                        assert!(
+                            matches!(tmpl, "IfSeedSeq" | "IfMixed" | "Wrapper" | "Holder"),
+                            "unexpected default key {tmpl} with no edges:\n{dump}"
+                        );
+                    } else {
+                        assert_eq!(tmpl, "IfSeedSeq", "only concrete IfSeedSeq delegates:\n{dump}");
+                        let [edge] = edges else { panic!("one edge expected: {edges:?}\n{dump}") };
+                        assert_eq!(edge.kind, SubstKind::Alias);
+                        assert_eq!(name(edge.template), "GenerateCheck");
+                        assert!(refs.subst_delegation_key(*edge).is_some(), "{dump}");
+                    }
+                }
+                defaults.sort_unstable();
+                assert_eq!(
+                    defaults,
+                    [
+                        ("Holder", 0),
+                        ("IfMixed", 0),
+                        ("IfSeedSeq", 0),
+                        ("IfSeedSeq", 1),
+                        ("Wrapper", 0),
+                    ],
+                    "{dump}"
+                );
+
+                // Only concrete alias runs commit; withheld dependent aliases stay unkeyed.
+                let mut aliases: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|(_, k)| k.kind == SubstKind::Alias)
+                    .map(|(id, k)| {
+                        assert_eq!(k.unaccounted(), Some(0), "{dump}");
+                        (name(k.template), id)
+                    })
+                    .collect();
+                aliases.sort_unstable_by_key(|&(n, _)| n);
+                assert_eq!(
+                    aliases.iter().map(|&(n, _)| n).collect::<Vec<_>>(),
+                    ["AdlCheck", "GenerateCheck"],
+                    "{dump}"
+                );
+
+                // Concrete lookups inside withheld `MixedCheck` stay marked unkeyed=Alias
+                // and reflect the rebind between worlds.
+                let mut mixed_marked: Vec<_> = refs
+                    .specs()
+                    .filter(|(_, r)| {
+                        r.was_unkeyed(SpecUnkeyedKind::Alias) && name(r.spec) == "MixedCheck"
+                    })
+                    .map(|(_, r)| (sm.span_text(refs.get(r.entry).range), r.entity, r.found))
+                    .collect();
+                mixed_marked.sort_unstable_by_key(|&(tok, _, _)| tok);
+                assert_eq!(
+                    mixed_marked.iter().map(|&(tok, _, _)| tok).collect::<Vec<_>>(),
+                    [Some("declval"), Some("tag_of"), Some("type")],
+                    "{dump}"
+                );
+                let tag_row = mixed_marked
+                    .iter()
+                    .find(|&&(tok, _, _)| tok == Some("tag_of"))
+                    .expect("tag_of row");
+                assert!(tag_row.1.is_some(), "{dump}");
+                // World 0 resolves `tag_of` to the function template (`found` = template);
+                // World 1 rebinds to the non-template `long tag_of(long*)` (`found` = None).
+                assert_eq!(tag_row.2.is_some(), !rebind, "{dump}");
+
+                // Dependent parked call `probe(declval<S&>())` instantiated via
+                // `UseAdl<ns::Item>::R` tracks rebinding from ordinary to ADL.
+                let adl_id = aliases.iter().find(|&&(n, _)| n == "AdlCheck").unwrap().1;
+                let probe_row = refs
+                    .subst_rows(adl_id)
+                    .iter()
+                    .find(|r| sm.span_text(refs.get(r.entry).range) == Some("probe"))
+                    .expect("probe row in AdlCheck<ns::Item>");
+                let expected_how = if rebind { RefLookup::Adl } else { RefLookup::Unqualified };
+                assert_eq!(probe_row.how, expected_how, "{dump}");
+                assert_eq!(probe_row.found.is_some(), !rebind, "{dump}");
+            });
+        }
+    }
+}
+
 /// §18.14.3: repeated dependent defaults can bind different ADL candidates
 /// with the same key identity.
 #[test]
