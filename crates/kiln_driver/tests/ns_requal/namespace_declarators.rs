@@ -2755,3 +2755,212 @@ fn check_constrained_and_post_front_defaulted_refusals(scratch: &Scratch) {
         });
     }
 }
+
+/// WP-4707 F7 ([dcl.meaning.general], [basic.lookup.general]): a post-front
+/// `constexpr` variable (or the declarator itself) whose extent starts or ends
+/// inside a macro expansion fails closed with `SignatureUnstable` instead of
+/// collecting an empty written-ref span when `lo` and `hi` share one expansion
+/// location. Covers function-like macros, object-like macros, macro-defined
+/// function declarators, the plain non-macro control, and a benign
+/// initializer-only macro whose variable extent stays in file locations.
+const MACRO_EXTENT_REPROS: &[(&str, &str, &str)] = &[
+    (
+        "func-macro-post-front-var",
+        concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define DEF(n, e) constexpr int n = e;\n",
+            "namespace P {\n",
+            "  namespace plan_bad { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  DEF(K, V)\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+        "constexpr int V = 8;",
+    ),
+    (
+        "obj-macro-post-front-var",
+        concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define KDEF constexpr int K = V;\n",
+            "namespace P {\n",
+            "  namespace plan_bad { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  KDEF\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+        "constexpr int V = 8;",
+    ),
+    (
+        "plain-post-front-var-control",
+        concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "namespace P {\n",
+            "  namespace plan_bad { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+            "  /*Q*/\n",
+            "  constexpr int K = V;\n",
+            "}\n",
+            "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+        "constexpr int V = 8;",
+    ),
+    (
+        "macro-defined-declarator",
+        concat!(
+            "int g;\n",
+            "constexpr int V = 4;\n",
+            "#define FNDEF void P::N::f(int (&a)[V]) { g = a[0]; }\n",
+            "namespace P {\n",
+            "  namespace plan_bad { constexpr int V = 8; }\n",
+            "  namespace N { void f(int (&)[4]); void f(int (&)[8]); /*Q*/ }\n",
+            "}\n",
+            "FNDEF\n",
+            "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+        ),
+        "constexpr int V = 8;",
+    ),
+];
+
+fn verify_macro_extent_repro_under_clang(scratch: &Scratch, label: &str, src: &str, paste: &str) {
+    let edited = src.replacen("/*Q*/", paste, 1);
+    for compiler in ["clang++-19", "clang++-22"] {
+        let orig_out = scratch.0.join(format!("{label}-{compiler}-orig"));
+        let orig_src = scratch.write(&format!("{label}-{compiler}-orig.cpp"), src);
+        let status = Command::new(compiler)
+            .args(["-std=c++20", "-o"])
+            .arg(&orig_out)
+            .arg(&orig_src)
+            .status()
+            .expect("run clang");
+        assert!(status.success(), "{compiler} orig compile failed for {label}");
+        let run_st = Command::new(&orig_out).status().expect("run orig");
+        assert!(run_st.success(), "{compiler} orig run failed for {label}");
+
+        let bad_out = scratch.0.join(format!("{label}-{compiler}-bad"));
+        let bad_src = scratch.write(&format!("{label}-{compiler}-bad.cpp"), &edited);
+        let bad_st = Command::new(compiler)
+            .args(["-std=c++20", "-o"])
+            .arg(&bad_out)
+            .arg(&bad_src)
+            .output()
+            .expect("run clang bad");
+        assert!(!bad_st.status.success(), "{compiler} edited unexpectedly linked for {label}");
+    }
+}
+
+#[test]
+fn namespace_declarator_counterfactual_own_signature_macro_extents() {
+    let scratch = Scratch::new();
+
+    for &(label, src, paste) in MACRO_EXTENT_REPROS {
+        let file = scratch.write(&format!("sig-{label}.cpp"), src);
+        for compat in [19, 22] {
+            parse_at_compat(&file, src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let tu = NsRef::Real(ast.tu);
+                let outer_ns = NsRef::Real(ns(ast, &["P"]));
+                let inner_ns = NsRef::Real(ns(ast, &["P", "N"]));
+                let add_dest =
+                    if label == "macro-defined-declarator" { inner_ns } else { outer_ns };
+                let q = src.find("/*Q*/").unwrap();
+                let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+                let bad_v = first_var_in(ast, &["P", "plan_bad"]);
+                let cf = NsCounterfactual { add: &[(add_dest, bad_v)], ..NsCounterfactual::NONE };
+                let places = [(bad_v, q_loc)];
+                let session = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &places,
+                )
+                .unwrap();
+                let f_id = ast
+                    .written_refs
+                    .iter()
+                    .find(|&(_, r)| {
+                        r.role == RefRole::Redecl
+                            && r.entity.is_some_and(|e| {
+                                ast.decls
+                                    .get(e)
+                                    .name()
+                                    .as_ident()
+                                    .is_some_and(|s| ast.symbols().as_str(s) == "f")
+                            })
+                    })
+                    .map(|(id, _)| id)
+                    .expect("f declarator row");
+                if label == "macro-defined-declarator" {
+                    assert!(
+                        respell_admissible(&session, f_id, 0, tu, false).is_err(),
+                        "{label} plain keep"
+                    );
+                    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                        assert!(
+                            respell_namespace_declarator_admissible(
+                                &session, f_id, 2, inner_ns, form
+                            )
+                            .is_err(),
+                            "{label} {form:?}"
+                        );
+                    }
+                } else {
+                    assert_signature_unstable_all_forms(
+                        &session,
+                        (tu, inner_ns),
+                        (f_id, None),
+                        2,
+                        false,
+                        label,
+                    );
+                }
+            });
+        }
+        verify_macro_extent_repro_under_clang(&scratch, label, src, paste);
+    }
+
+    // Benign initializer-only macro (lo=`constexpr`, hi=`;` are both file locs) still certifies.
+    let benign_src = concat!(
+        "int g;\n",
+        "#define FOUR 4\n",
+        "namespace P {\n",
+        "  namespace plan_ok { using U = long; }\n",
+        "  namespace N { void f(int (&)[4]); void f(int (&)[8]); }\n",
+        "  /*Q*/\n",
+        "  constexpr int K = FOUR;\n",
+        "}\n",
+        "void P::N::f(int (&a)[P::K]) { g = a[0]; }\n",
+        "int main() { int arr[4] = {7, 0, 0, 0}; P::N::f(arr); return g == 7 ? 0 : 1; }\n",
+    );
+    let benign_file = scratch.write("sig-benign-init-macro.cpp", benign_src);
+    for compat in [19, 22] {
+        parse_at_compat(&benign_file, benign_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let outer_ns = NsRef::Real(ns(ast, &["P"]));
+            let q = benign_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let ok_alias = first_type_alias(ast, &["P", "plan_ok"]);
+            let cf = NsCounterfactual { add: &[(outer_ns, ok_alias)], ..NsCounterfactual::NONE };
+            let places = [(ok_alias, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let f_id = terminal(fe, (&benign_file, benign_src), "P::N::f");
+            assert!(
+                respell_admissible(&session, f_id, 0, tu, false).is_ok(),
+                "compat {compat}: benign initializer macro should still certify",
+            );
+        });
+    }
+}

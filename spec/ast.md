@@ -2799,7 +2799,10 @@ namespace-scope variable referenced after the edit front (such as a
 `constexpr` constant) is verified (with memoization across DAG references)
 through its written type, initializer expression, and indexed written
 references (other non-type entities declared at or after the edit front
-fail closed).
+fail closed). Whenever a checked declarator or post-front variable extent
+starts or ends in a macro location or does not bound a strictly non-empty
+file-location span, written-reference collection fails closed with
+`SignatureUnstable`.
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept

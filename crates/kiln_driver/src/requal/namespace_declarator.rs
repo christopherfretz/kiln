@@ -251,7 +251,17 @@ fn check_sig_written_refs(
     let refs = &ast.written_refs;
     let tu = NsRef::Real(ast.tu);
 
-    for &(at, row_id) in ctx.session.written_refs_in(extent.full) {
+    if (extent.own.is_valid() && (!extent.own.lo.is_file() || !extent.own.hi.is_file()))
+        || (extent.body.is_valid() && (!extent.body.lo.is_file() || !extent.body.hi.is_file()))
+        || (extent.specs_end.is_valid() && !extent.specs_end.is_file())
+    {
+        return Err(R::SignatureUnstable);
+    }
+    let Some(refs_in_span) = ctx.session.written_refs_in(extent.full) else {
+        return Err(R::SignatureUnstable);
+    };
+
+    for &(at, row_id) in refs_in_span {
         let wref = refs.get(row_id);
         if !in_signature_span(sm, extent, at) || in_default_arg(ast, sm, wref, at) {
             continue;
@@ -528,7 +538,10 @@ fn check_sig_var_stable_inner(
         if let Some(init) = ast.decls.var(r).and_then(|v| v.init) {
             check_sig_expr(var_ctx, init, depth + 1)?;
         }
-        for &(_, row_id) in ctx.session.written_refs_in(ext.full) {
+        let Some(refs_in_span) = ctx.session.written_refs_in(ext.full) else {
+            return Err(R::SignatureUnstable);
+        };
+        for &(_, row_id) in refs_in_span {
             let wref = refs.get(row_id);
             if wref.role == RefRole::Redecl && refs.declared(row_id) == Some(r) {
                 continue;
@@ -1002,12 +1015,12 @@ fn in_default_arg(ast: &Ast, sm: &SourceManager, wref: &WrittenRef, at: Loc) -> 
             && let Some(ext) = ast.decl_extent(enc)
             && ext.own.is_valid()
         {
-            let begin = sm.expansion_loc(ast.begin_loc(arg));
-            let end = sm.expansion_loc(ext.own.hi);
-            if begin.is_valid()
-                && end.is_valid()
-                && !is_before_in_tu(sm, at, begin)
-                && is_before_in_tu(sm, at, end)
+            let raw_begin = ast.begin_loc(arg);
+            let raw_end = ext.own.hi;
+            if raw_begin.is_file()
+                && raw_end.is_file()
+                && !is_before_in_tu(sm, at, raw_begin)
+                && is_before_in_tu(sm, at, raw_end)
             {
                 return true;
             }

@@ -299,7 +299,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         id
     }
 
-    fn written_refs_in(&self, span: Span) -> &[(Loc, WrittenRefId)] {
+    fn written_refs_in(&self, span: Span) -> Option<&[(Loc, WrittenRefId)]> {
         let index = self
             .written_ref_positions
             .get_or_init(|| WrittenRefPositions::new(self.sm, &self.ast.written_refs));
