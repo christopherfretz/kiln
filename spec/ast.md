@@ -12200,7 +12200,9 @@ concrete row under a committing key or already charged by a completed child
 node (`recorded + charged >= bound`, keeping `recorded` strictly for concrete
 keyed rows and settling `charged` only after all sibling carries on the same
 AST node finish, so sibling carries such as a member name and its `->` stay
-independent and fail closed); rejects spurious `SpecMiss` rows at occurrences
+independent and fail closed; Check 5 verifies this independently from per-node
+`(bound, recorded)` counts and actual `WrittenRefs` rows/`SpecMiss` entries
+without consulting `charged` or `kept_reached`); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
 them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
 `Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,

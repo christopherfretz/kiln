@@ -324,10 +324,13 @@ pub struct ShadowFailedRepeat {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CarriedLookupCheck {
     pub(crate) entry: WrittenRefId,
+    /// Pre-order node id of the `attempt_carry_mark` call: sibling carries on
+    /// one AST node share `node_id`, while strictly nested child nodes carry a
+    /// strictly greater `node_id` and appear earlier in post-order
+    /// `carried_lookups`.
+    pub(crate) node_id: u32,
     pub(crate) bound: u32,
     pub(crate) recorded: u32,
-    pub(crate) charged: u32,
-    pub(crate) kept_reached: bool,
 }
 
 #[derive(Debug)]
@@ -7632,43 +7635,27 @@ mod tests {
                 missed_locs: Vec::new(),
                 carried_bound_quals: Vec::new(),
                 carried_lookups: vec![
-                    super::CarriedLookupCheck {
-                        entry: w0,
-                        bound: 2,
-                        recorded: 1,
-                        charged: 0,
-                        kept_reached: false,
-                    },
-                    super::CarriedLookupCheck {
-                        entry: w1,
-                        bound: 2,
-                        recorded: 1,
-                        charged: 0,
-                        kept_reached: true,
-                    },
+                    super::CarriedLookupCheck { entry: w0, node_id: 1, bound: 2, recorded: 1 },
+                    super::CarriedLookupCheck { entry: w1, node_id: 2, bound: 2, recorded: 1 },
                 ],
             });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert_eq!(diags.len(), 2, "expected 2 F7 carry-count faults: {diags:?}");
             assert!(
-                diags.iter().any(|d| d
+                diags.iter().all(|d| d
                     .message
-                    .contains("was dropped with 2 bound lookup(s) > 1 recorded + 0 charged")),
-                "{diags:?}"
-            );
-            assert!(
-                diags.iter().any(|d| d
-                    .message
-                    .contains("had 2 bound > 1 recorded + 0 charged lookups under complete key")),
+                    .contains("had 1 own unrecorded bound lookup(s) (2 bound, 1 recorded, 0 child-verified) under complete key")),
                 "{diags:?}"
             );
         });
     }
 
-    /// WP-4761 (F8): two sibling still-dependent carries sharing one AST node
-    /// both stay reached independently; `recorded_lookups` is never inflated by
-    /// a deficit, and `charged_lookups` settles only in `finish_carry_node`.
+    /// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): two sibling
+    /// still-dependent carries sharing one AST node (e.g. a member template
+    /// name and its overloaded `->`) both stay reached independently;
+    /// `recorded_lookups` is never inflated by a deficit, and `charged_lookups`
+    /// settles only in `finish_carry_node`.
     #[test]
     fn sibling_carries_keep_charged_separate_from_recorded() {
         use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup, RefQualifier, RefRole, WrittenRef};
@@ -7711,8 +7698,13 @@ mod tests {
         });
     }
 
-    /// WP-4761 (F8): Check 5 catches a dropped sibling carry (`w_arrow`) even
-    /// when the first sibling (`w_tm`) kept its own `SpecMiss`.
+    /// WP-4761 (F1/F8, `[over.ref]/1`, `[temp.deduct.general]/8`): Check 5
+    /// validates carried lookups solely from per-node `(bound, recorded)` and
+    /// actual `WrittenRefs` (`subst_rows` / `spec_misses`), never consulting
+    /// `charged_lookups` or `kept_reached`: a dropped sibling carry (`w_arrow`,
+    /// sharing `node_id = 2` with `w_tm`) faults when it has no `SpecMiss`,
+    /// whereas an enclosing parent carry (`w_comma`, `node_id = 1`) passes once
+    /// its strictly nested child (`node_id = 2`) has verified misses.
     #[test]
     fn verifier_catches_dropped_sibling_carry() {
         use kiln_ast::QualType;
@@ -7735,7 +7727,7 @@ mod tests {
             how: RefLookup::None,
         };
         with_diagnostics(|s, sink| {
-            let f = s.diags.sm().add_virtual("f8v.cpp", "p->tm".to_owned()).unwrap();
+            let f = s.diags.sm().add_virtual("f8v.cpp", "p->tm,u".to_owned()).unwrap();
             let lo = |off| s.diags.sm().loc(f, off);
             let mut add = |a, b| {
                 s.ast
@@ -7754,7 +7746,7 @@ mod tests {
                     .expect("on")
             };
             let tu = s.ast.tu;
-            let (w_tm, w_arrow) = (add(3, 5), add(1, 3));
+            let (w_tm, w_arrow, w_comma) = (add(3, 5), add(1, 3), add(5, 6));
             let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
             s.set_verify_written_substitutions(true);
             let extra = DeductionExtra::try_new(DeductionStep::Deduce, 1, 0).unwrap().encode();
@@ -7767,7 +7759,7 @@ mod tests {
                     tu,
                     a_int,
                     extra,
-                    &[dep_row(w_tm), dep_row(w_arrow)],
+                    &[dep_row(w_tm), dep_row(w_arrow), dep_row(w_comma)],
                     &[],
                     SubstAccountCommit {
                         unaccounted: 1,
@@ -7777,6 +7769,11 @@ mod tests {
                 )
                 .unwrap();
             s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(3) });
+            let checks = vec![
+                super::CarriedLookupCheck { entry: w_tm, node_id: 2, bound: 3, recorded: 1 },
+                super::CarriedLookupCheck { entry: w_arrow, node_id: 2, bound: 3, recorded: 1 },
+                super::CarriedLookupCheck { entry: w_comma, node_id: 1, bound: 3, recorded: 1 },
+            ];
             s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
                 owner: tu,
                 key: Some(k_dep),
@@ -7784,32 +7781,22 @@ mod tests {
                 covered: Vec::new(),
                 missed_locs: Vec::new(),
                 carried_bound_quals: Vec::new(),
-                carried_lookups: vec![
-                    super::CarriedLookupCheck {
-                        entry: w_tm,
-                        bound: 3,
-                        recorded: 1,
-                        charged: 0,
-                        kept_reached: true,
-                    },
-                    super::CarriedLookupCheck {
-                        entry: w_arrow,
-                        bound: 3,
-                        recorded: 1,
-                        charged: 0,
-                        kept_reached: false,
-                    },
-                ],
+                carried_lookups: checks.clone(),
             });
             s.report_written_ref_faults();
             let diags = sink.take();
-            assert_eq!(diags.len(), 1, "expected 1 dropped-sibling carry fault: {diags:?}");
             assert!(
-                diags[0]
+                diags.iter().any(|d| d
                     .message
-                    .contains("was dropped with 3 bound lookup(s) > 1 recorded + 0 charged"),
-                "{diags:?}"
+                    .contains(&format!("still-dependent carry occurrence {} of", w_arrow.index()))
+                    && d.message.contains("with no covering row or SpecMiss")),
+                "expected fault for dropped sibling w_arrow: {diags:?}"
             );
+            // Once w_arrow also has a SpecMiss, node 2 verifies and excuses parent w_comma.
+            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(1) });
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(diags.is_empty(), "verified child node must excuse parent: {diags:?}");
         });
     }
 

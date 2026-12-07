@@ -46,6 +46,7 @@ enum WrittenSpecContext {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CarryLookupMark {
     attempt_len: usize,
+    node_id: u32,
     bound: u32,
     recorded: u32,
     charged: u32,
@@ -77,8 +78,14 @@ pub(crate) struct WrittenLookupAttempt {
     /// child nodes inside this attempt (settled only in `finish_carry_node`
     /// after all sibling carries on the node have run; WP-4761 F8).
     pub(crate) charged_lookups: u32,
-    /// Verifier-only record of still-dependent carry bound/recorded/charged
-    /// counts (empty unless verification is enabled; WP-4670 PR 5 F7, WP-4761).
+    /// Verifier-only pre-order counter for `CarryLookupMark::node_id` so
+    /// Check 5 distinguishes same-node sibling carries from strictly nested
+    /// child carries without consulting `charged_lookups` or `kept_reached`
+    /// (WP-4761 F1).
+    next_carry_node_id: std::cell::Cell<u32>,
+    /// Verifier-only record of still-dependent carry `(node_id, bound,
+    /// recorded)` counts (empty unless verification is enabled; WP-4670 PR 5
+    /// F7, WP-4761).
     pub(crate) carried_lookups: Vec<crate::written_keys::CarriedLookupCheck>,
     caller: Option<crate::written_keys::KeyScopeMark>,
     has_child_attempt: bool,
@@ -1114,6 +1121,7 @@ impl Sema<'_, '_> {
             bound_lookups: std::cell::Cell::new(0),
             recorded_lookups: 0,
             charged_lookups: 0,
+            next_carry_node_id: std::cell::Cell::new(1),
             carried_lookups: Vec::new(),
             caller,
             has_child_attempt: false,
@@ -1133,6 +1141,7 @@ impl Sema<'_, '_> {
             bound_lookups: std::cell::Cell::new(0),
             recorded_lookups: 0,
             charged_lookups: 0,
+            next_carry_node_id: std::cell::Cell::new(1),
             carried_lookups: Vec::new(),
             caller: None,
             has_child_attempt: false,
@@ -1424,12 +1433,22 @@ impl Sema<'_, '_> {
     pub(crate) fn attempt_carry_mark(&self) -> CarryLookupMark {
         let len = self.key_scopes.substitution_attempts.len();
         match self.key_scopes.substitution_attempts.last() {
-            Some(a) => CarryLookupMark {
-                attempt_len: len,
-                bound: a.bound_lookups.get(),
-                recorded: a.recorded_lookups,
-                charged: a.charged_lookups,
-            },
+            Some(a) => {
+                let node_id = if self.key_scopes.failed_attempts.is_some() {
+                    let id = a.next_carry_node_id.get();
+                    a.next_carry_node_id.set(id.saturating_add(1));
+                    id
+                } else {
+                    0
+                };
+                CarryLookupMark {
+                    attempt_len: len,
+                    node_id,
+                    bound: a.bound_lookups.get(),
+                    recorded: a.recorded_lookups,
+                    charged: a.charged_lookups,
+                }
+            }
             None => CarryLookupMark::default(),
         }
     }
@@ -1553,10 +1572,9 @@ impl Sema<'_, '_> {
                 .carried_lookups;
             checks.push(crate::written_keys::CarriedLookupCheck {
                 entry: w,
+                node_id: mark.node_id,
                 bound: delta_bound,
                 recorded: delta_recorded,
-                charged: delta_charged,
-                kept_reached,
             });
         }
         kept_reached

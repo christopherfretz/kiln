@@ -15943,10 +15943,11 @@ fn parse_written_refs_checked(
     (tu, sm, dump)
 }
 
-/// WP-4761 (F8): sibling still-dependent carries on one member access (`'tm'`
-/// and `'->'`) must stay independent when `operator->` resolves during the
-/// explicit-argument step (`arrowop`, chained `P1 -> P2 -> Mem*`, and alias
-/// route `aliasB`), so `'->'` is never dropped after `'tm'` keeps its own miss.
+/// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): sibling
+/// still-dependent carries on one member access (`'tm'` and `'->'`) must stay
+/// independent when overloaded `operator->` resolves during explicit-argument
+/// substitution (`arrowop`, chained `P1 -> P2 -> Mem*`, and alias route
+/// `aliasB`), so `'->'` is never dropped after `'tm'` keeps its own miss.
 #[test]
 fn wp4761_sibling_arrow_member_carries_fail_closed() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -16036,10 +16037,12 @@ fn count_concrete_arrow_rows(
         .count()
 }
 
-/// WP-4761 (F9): overloaded `operator->` resolved during explicit-argument
-/// substitution of a pseudo-destructor (`->~U()`, single and chained
-/// `P1 -> P2 -> Mem*`, plus ADL route) records concrete keyed `'->'` rows;
-/// removing `operator->` fails at `'->'` with `sema_member_reference_suggestion`.
+/// WP-4761 (F9, `[over.ref]/1`, `[expr.prim.id.dtor]`,
+/// `[temp.deduct.general]/8`): overloaded `operator->` resolved during
+/// explicit-argument substitution of a pseudo-destructor (`->~U()`, single and
+/// chained `P1 -> P2 -> Mem*`, plus ADL route) records concrete keyed `'->'`
+/// rows; removing `operator->` fails at `'->'` with
+/// `sema_member_reference_suggestion`.
 #[test]
 fn wp4761_arrow_pseudo_dtor_single_chain_adl_and_noop() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -16136,8 +16139,10 @@ int f(tup<int, long>& t) { return h<0>(t); }
     }
 }
 
-/// WP-4761 (F9): alias-template route, cache order (accepted call before and
-/// after rejected deduction), and conversion-function member access through
+/// WP-4761 (F9, `[over.ref]/1`, `[expr.prim.id.dtor]`,
+/// `[temp.deduct.general]/8`): alias-template route, cache order (accepted
+/// scalar pseudo-destructor call before and after rejected deduction), and a
+/// regression guard for conversion-function member access (`ARROWCONV`) through
 /// overloaded `operator->` all record concrete keyed `'->'` rows.
 #[test]
 fn wp4761_arrow_pseudo_dtor_alias_cache_and_conv() {
@@ -16155,14 +16160,16 @@ int f(tup<int, long>& t) { return h<0>(t); }
 ";
     const ARROWDTOR_CACHE: &str = r"
 template<class T> T dv();
-template<int I> struct Sel { struct Mem {}; struct P { Mem* operator->(); }; };
+template<int I> struct Sel { struct P { int* operator->(); }; };
 template<class T> struct pr {};
 template<class... T> struct tup {};
 template<int I, class U> decltype(dv<typename Sel<I>::P&>()->~U()) h(pr<U>&);
 template<int I, class... T> int h(tup<T...>&);
-int f1(tup<int, long>& t, pr<Sel<0>::Mem>& p) { h<0>(p); return h<0>(t); }
-int f2(tup<int, long>& t, pr<Sel<1>::Mem>& p) { int r = h<1>(t); h<1>(p); return r; }
+int f1(tup<int, long>& t, pr<int>& p) { h<0>(p); return h<0>(t); }
+int f2(tup<int, long>& t, pr<int>& p) { int r = h<1>(t); h<1>(p); return r; }
 ";
+    // Regression guard (already passed on base): concrete conversion-function
+    // member access through overloaded `operator->` keeps its concrete `'->'` row.
     const ARROWCONV: &str = r"
 template<class T> T dv();
 template<int I> struct Sel { struct Mem { operator int(); }; struct P { Mem* operator->(); }; };

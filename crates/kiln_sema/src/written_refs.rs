@@ -2485,12 +2485,15 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// WP-4670 PR 5 (F7): verifies the by-construction bound/recorded lookup
-    /// count invariant on every still-dependent carry in a discarded attempt:
-    /// whenever more lookups bound during the carry than were recorded as
-    /// concrete keyed rows (`bound > recorded`), the occurrence must have been
-    /// kept reached and must either have a concrete covering row or fail closed
-    /// with a `SpecMiss` (never `unaccounted=0` without a covering row).
+    /// WP-4670 PR 5 (F7) & WP-4761 (F1/F8): independently verifies the
+    /// by-construction fail-closed invariant on every still-dependent carry in
+    /// a discarded attempt using only per-node `(node_id, bound, recorded)`
+    /// counts and actual `WrittenRefs` (`subst_rows` / `spec_misses`), never
+    /// consulting `charged_lookups` or `kept_reached`. Sibling carries on one
+    /// AST node share `node_id` and cannot excuse one another; only a strictly
+    /// nested child node (`child.node_id > node_id`, pushed earlier in
+    /// post-order) whose own carries verified against `WrittenRefs` reduces its
+    /// parent's deficit.
     fn verify_carried_lookups(
         &self,
         attempt: &crate::written_keys::FailedAttemptCheck,
@@ -2498,82 +2501,94 @@ impl Sema<'_, '_> {
     ) {
         use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
-        if attempt.carried_lookups.is_empty() {
+        let checks = &attempt.carried_lookups;
+        if checks.is_empty() {
             return;
         }
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
-        for check in &attempt.carried_lookups {
-            if check.recorded.saturating_add(check.charged) >= check.bound {
-                continue;
+        let key_claims_complete =
+            attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
+        // Post-order stack of `(node_id, verified_subtree_deficit)` for
+        // strictly nested child nodes already verified against `WrittenRefs`.
+        let mut verified_children: Vec<(u32, u32)> = Vec::new();
+        let mut i = 0;
+        while i < checks.len() {
+            let node_id = checks[i].node_id;
+            let mut end = i + 1;
+            while end < checks.len() && checks[end].node_id == node_id {
+                end += 1;
             }
-            let at = wr.get(check.entry).range.lo;
-            let name = self.decl_name(attempt.owner);
-            if !check.kept_reached {
-                let msg = format!(
-                    "still-dependent carry occurrence {} of '{name}' was dropped with {} bound lookup(s) > {} recorded + {} charged",
-                    check.entry.index(),
-                    check.bound,
-                    check.recorded,
-                    check.charged,
-                );
-                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
-                    .arg(msg)
-                    .emit(self.diags);
-                continue;
+            let mut child_deficit = 0u32;
+            while verified_children.last().is_some_and(|&(cid, _)| cid > node_id) {
+                let (_, d) = verified_children.pop().expect("non-empty");
+                child_deficit = child_deficit.saturating_add(d);
             }
-            let covered_by_child = attempt.covered.iter().any(|&(ck, w)| {
-                w == check.entry
-                    && crate::written_keys::attempt_rows_cover(wr.subst_rows(ck), check.entry)
-            });
-            let covered_by_key = covered_by_child
-                || attempt.key.is_some_and(|k| {
-                    let sk = wr.subst_key(k);
-                    matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-                        && if sk.kind == SubstKind::Deduction {
-                            crate::written_keys::deduction_key_covers_occurrence(
-                                wr,
-                                sk.template,
-                                sk.args,
-                                wr.subst_rows(k),
-                                wr.subst_delegations(k),
-                                check.entry,
-                            )
-                        } else {
-                            crate::written_keys::attempt_rows_cover(wr.subst_rows(k), check.entry)
-                        }
+            let mut group_ok = true;
+            let mut max_raw_deficit = 0u32;
+            for check in &checks[i..end] {
+                let raw_deficit = check.bound.saturating_sub(check.recorded);
+                max_raw_deficit = max_raw_deficit.max(raw_deficit);
+                let own_deficit = raw_deficit.saturating_sub(child_deficit);
+                if own_deficit == 0 {
+                    continue;
+                }
+                let covered_by_child = attempt.covered.iter().any(|&(ck, w)| {
+                    w == check.entry
+                        && crate::written_keys::attempt_rows_cover(wr.subst_rows(ck), check.entry)
                 });
-            if covered_by_key {
-                continue;
-            }
-            let key_claims_complete =
-                attempt.key.is_some_and(|k| wr.subst_key(k).unaccounted() == Some(0));
-            let has_miss = wr
-                .spec_misses()
-                .iter()
-                .any(|m| m.at == at && self.ast.first(m.spec) == owner_first);
-            if key_claims_complete || !has_miss {
-                let msg = if key_claims_complete {
-                    format!(
-                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded + {} charged lookups under complete key",
+                let covered_by_key = covered_by_child
+                    || attempt.key.is_some_and(|k| {
+                        let sk = wr.subst_key(k);
+                        matches!(sk.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                            && if sk.kind == SubstKind::Deduction {
+                                crate::written_keys::deduction_key_covers_occurrence(
+                                    wr,
+                                    sk.template,
+                                    sk.args,
+                                    wr.subst_rows(k),
+                                    wr.subst_delegations(k),
+                                    check.entry,
+                                )
+                            } else {
+                                crate::written_keys::attempt_rows_cover(
+                                    wr.subst_rows(k),
+                                    check.entry,
+                                )
+                            }
+                    });
+                if covered_by_key {
+                    continue;
+                }
+                let at = wr.get(check.entry).range.lo;
+                let has_miss = wr
+                    .spec_misses()
+                    .iter()
+                    .any(|m| m.at == at && self.ast.first(m.spec) == owner_first);
+                if key_claims_complete || !has_miss {
+                    group_ok = false;
+                    let name = self.decl_name(attempt.owner);
+                    let detail = if key_claims_complete {
+                        "under complete key"
+                    } else {
+                        "with no covering row or SpecMiss"
+                    };
+                    let msg = format!(
+                        "still-dependent carry occurrence {} of '{name}' had {own_deficit} own unrecorded bound lookup(s) ({} bound, {} recorded, {child_deficit} child-verified) {detail}",
                         check.entry.index(),
                         check.bound,
                         check.recorded,
-                        check.charged,
-                    )
-                } else {
-                    format!(
-                        "still-dependent carry occurrence {} of '{name}' had {} bound > {} recorded + {} charged lookups with no covering row or SpecMiss",
-                        check.entry.index(),
-                        check.bound,
-                        check.recorded,
-                        check.charged,
-                    )
-                };
-                self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
-                    .arg(msg)
-                    .emit(self.diags);
+                    );
+                    self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                        .arg(msg)
+                        .emit(self.diags);
+                }
             }
+            let push_deficit = if group_ok { max_raw_deficit } else { child_deficit };
+            if push_deficit > 0 {
+                verified_children.push((node_id, push_deficit));
+            }
+            i = end;
         }
     }
 
