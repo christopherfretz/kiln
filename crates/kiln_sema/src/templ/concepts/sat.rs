@@ -190,7 +190,9 @@ impl Sema<'_, '_> {
             }
             let printed = s.diags.error_count();
             let sfinae_before = s.sfinae_errors();
-            let memo = alias_rows && cacheable && s.begin_alias_written_memo(tmpl);
+            let memo = cacheable
+                && (alias_rows || s.ast.written_refs.subst_keys_on())
+                && s.begin_written_memo(tmpl, alias_rows);
             let sat = s.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
             let facts = s.finish_alias_written_memo(memo, false);
             if cacheable {

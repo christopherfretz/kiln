@@ -25,6 +25,12 @@ enum Lookup {
         search: Option<OperSearch>,
     },
     Miss(Loc),
+    /// Selection-ledger log interval `[lo, hi)` consumed while computing this
+    /// memoized result, replayed on cache hits (doc §2.7, WP-4654).
+    SelInterval {
+        lo: u32,
+        hi: u32,
+    },
     /// The alias scope withheld its key with a complete account.
     WithheldAlias,
 }
@@ -54,6 +60,8 @@ enum Event {
 struct Capture {
     depth: usize,
     owner: DeclId,
+    sel_lo: u32,
+    record_rows: bool,
     events: Vec<(DeclId, Event)>,
 }
 
@@ -105,21 +113,32 @@ impl WrittenMemos {
             .chain(self.atom.values())
             .flat_map(|facts| facts.iter());
         for fact in facts {
-            let Lookup::Row { row, search, .. } = fact.lookup else { continue };
-            if row.entry.index() >= refs.len()
-                || refs.get(row.entry).flags & REF_DEPENDENT == 0
-                || row.adl.is_some_and(|id| id.index() >= adl)
-                || row.routes.is_some_and(|id| id.index() >= routes)
-                || search.is_some_and(|s| {
-                    s.ne_scopes.is_some_and(|id| id.index() >= adl)
-                        || s.adl
-                            .into_iter()
-                            .chain([s.ne_found])
-                            .flatten()
-                            .any(|id| id.index() >= found)
-                })
-            {
-                return Err("an alias lookup memo indexes a missing written-reference record");
+            match fact.lookup {
+                Lookup::SelInterval { lo, hi } => {
+                    if refs.subst_keys_on() && (lo > hi || hi as usize > refs.sel_log().len()) {
+                        return Err("a written memo indexes a missing selection-ledger event");
+                    }
+                }
+                Lookup::Row { row, search, .. } => {
+                    if row.entry.index() >= refs.len()
+                        || refs.get(row.entry).flags & REF_DEPENDENT == 0
+                        || row.adl.is_some_and(|id| id.index() >= adl)
+                        || row.routes.is_some_and(|id| id.index() >= routes)
+                        || search.is_some_and(|s| {
+                            s.ne_scopes.is_some_and(|id| id.index() >= adl)
+                                || s.adl
+                                    .into_iter()
+                                    .chain([s.ne_found])
+                                    .flatten()
+                                    .any(|id| id.index() >= found)
+                        })
+                    {
+                        return Err(
+                            "an alias lookup memo indexes a missing written-reference record",
+                        );
+                    }
+                }
+                Lookup::Miss(_) | Lookup::WithheldAlias => {}
             }
         }
         Ok(())
@@ -128,11 +147,25 @@ impl WrittenMemos {
 
 impl Sema<'_, '_> {
     pub(crate) fn begin_alias_written_memo(&mut self, owner: DeclId) -> bool {
-        if !self.records_written_refs() {
+        self.begin_written_memo(owner, true)
+    }
+
+    pub(crate) fn begin_written_memo(&mut self, owner: DeclId, record_rows: bool) -> bool {
+        if record_rows && !self.records_written_refs() {
+            return false;
+        }
+        if !record_rows && !self.ast.written_refs.subst_keys_on() {
             return false;
         }
         let depth = self.inst.stack.frames.len();
-        self.written_memos.captures.push(Capture { depth, owner, events: Vec::new() });
+        let sel_lo = self.ast.written_refs.sel_mark();
+        self.written_memos.captures.push(Capture {
+            depth,
+            owner,
+            sel_lo,
+            record_rows,
+            events: Vec::new(),
+        });
         true
     }
 
@@ -169,6 +202,15 @@ impl Sema<'_, '_> {
             let owner = (owner != capture.owner).then_some(owner);
             facts.push(WrittenMemoFact { owner, lookup });
         }
+        if refs.subst_keys_on() {
+            let sel_hi = refs.sel_mark();
+            if sel_hi > capture.sel_lo {
+                facts.push(WrittenMemoFact {
+                    owner: None,
+                    lookup: Lookup::SelInterval { lo: capture.sel_lo, hi: sel_hi },
+                });
+            }
+        }
         if withheld_complete {
             facts.push(WrittenMemoFact { owner: None, lookup: Lookup::WithheldAlias });
         }
@@ -193,6 +235,47 @@ impl Sema<'_, '_> {
         facts: &[WrittenMemoFact],
         owner: DeclId,
         args: Option<ArgListId>,
+    ) -> bool {
+        self.replay_alias_written_memo_inner(facts, owner, args, false)
+    }
+
+    /// Replays an alias memo on a cache hit, optionally forwarding its
+    /// selection-ledger log interval into the active recording scope (when the
+    /// alias itself has no committed key for the caller to delegate to).
+    pub(crate) fn replay_alias_written_memo_for_cache_hit(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+        sel_to_scope: bool,
+    ) -> bool {
+        self.replay_alias_written_memo_inner(facts, owner, args, sel_to_scope)
+    }
+
+    /// Replays only the selection-ledger log intervals stored on a memo into
+    /// `sel.log` (used on parse-time satisfaction cache hits outside any key
+    /// scope so warm parses match cold parses, doc §2.7 / I4).
+    pub(crate) fn replay_written_memo_sel_log_only(&mut self, facts: &[WrittenMemoFact]) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        for &fact in facts {
+            if let Lookup::SelInterval { lo, hi } = fact.lookup {
+                let decls: Vec<DeclId> =
+                    self.ast.written_refs.sel_log_slice(lo, hi).iter().map(|e| e.decl).collect();
+                for d in decls {
+                    self.ast.written_refs.sel_note(d);
+                }
+            }
+        }
+    }
+
+    fn replay_alias_written_memo_inner(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+        sel_to_scope: bool,
     ) -> bool {
         if !self.records_written_refs() {
             return false;
@@ -222,6 +305,24 @@ impl Sema<'_, '_> {
                     }
                     self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
                     self.capture_written_memo(natural, Event::Miss(at));
+                }
+                Lookup::SelInterval { lo, hi } => {
+                    if self.ast.written_refs.subst_keys_on() {
+                        let decls: Vec<DeclId> = self
+                            .ast
+                            .written_refs
+                            .sel_log_slice(lo, hi)
+                            .iter()
+                            .map(|e| e.decl)
+                            .collect();
+                        for d in decls {
+                            if sel_to_scope {
+                                self.sel_consume(d);
+                            } else {
+                                self.ast.written_refs.sel_note(d);
+                            }
+                        }
+                    }
                 }
                 Lookup::WithheldAlias => withheld = true,
             }
@@ -272,6 +373,9 @@ impl Sema<'_, '_> {
 
     fn capture_written_memo(&mut self, owner: DeclId, event: Event) {
         for i in 0..self.written_memos.captures.len() {
+            if !self.written_memos.captures[i].record_rows {
+                continue;
+            }
             let depth = self.written_memos.captures[i].depth;
             if self.direct_alias_frames_since(depth) {
                 self.written_memos.captures[i].events.push((owner, event));

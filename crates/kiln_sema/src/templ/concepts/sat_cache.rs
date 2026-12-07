@@ -72,10 +72,14 @@ impl Sema<'_, '_> {
         {
             self.inst.concepts.counters.cache_hits += 1;
             if self.records_written_refs()
-                && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
                 && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned()
             {
-                self.replay_alias_written_memo(&facts, hint_decl);
+                if self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate {
+                    self.replay_alias_written_memo(&facts, hint_decl);
+                } else if self.ast.written_refs.subst_keys_on() && self.key_scopes.scopes.is_empty()
+                {
+                    self.replay_written_memo_sel_log_only(&facts);
+                }
             }
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
