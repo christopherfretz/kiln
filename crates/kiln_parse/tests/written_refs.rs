@@ -16121,3 +16121,77 @@ DefConvNttp<n1::A> dc;
         });
     }
 }
+
+/// [over.match.oper]/3.4, spec/ast.md §8.5 (WP-4766): under C++17, `OperLookups`
+/// and `WrittenRefs` definition-context found sets on dependent `!=` carry no
+/// rewritten `operator==` candidates (while keeping direct `operator!=`), whereas
+/// C++20 records `operator==` in both `OperLookups` and `WrittenRefs`.
+#[test]
+fn wp4766_oper_lookups_and_written_refs_omit_rewrites_in_cxx17() {
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+namespace legacy {
+  struct Num { int v; };
+  bool operator==(Num, Num);
+  template<class T> bool differ(T a, T b) { return a != b; }
+  template<auto A> int nonzero() { static_assert(A != 0u); return 0; }
+}
+namespace direct {
+  struct Box { int v; };
+  bool operator==(Box, Box);
+  bool operator!=(Box, Box);
+  template<class T> bool differ(T a, T b) { return a != b; }
+}
+int ok = legacy::nonzero<1u>();
+";
+    let dump_for = |std: Std| -> String {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4766.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std,
+            written_refs: true,
+            written_ref_keys: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "unexpected errors under {std:?}");
+        tu.ast.written_refs.dump(&tu.ast, &sm, Some(file))
+    };
+
+    let d17 = dump_for(Std::Cxx17);
+    assert!(
+        !d17.contains("def=legacy::operator=="),
+        "C++17 must not record legacy::operator== in != def set:\n{d17}"
+    );
+    assert!(
+        !d17.contains("def=direct::operator=="),
+        "C++17 must not record direct::operator== in != def set:\n{d17}"
+    );
+    assert!(!d17.contains("search=operator==:"), "C++17 must not search operator== for !=:\n{d17}");
+    assert!(
+        d17.contains("def=direct::operator!="),
+        "C++17 must still record direct::operator!=:\n{d17}"
+    );
+
+    let d20 = dump_for(Std::Cxx20);
+    assert!(
+        d20.lines().filter(|l| l.contains("def=legacy::operator==")).count() == 2,
+        "C++20 must record legacy::operator== on both differ and nonzero !=:\n{d20}"
+    );
+    assert!(
+        d20.contains("def=direct::operator!=") && d20.contains("def=direct::operator=="),
+        "C++20 must record both direct::operator!= and direct::operator==:\n{d20}"
+    );
+    assert!(d20.contains("search=operator==:"), "C++20 must search operator== for !=:\n{d20}");
+}

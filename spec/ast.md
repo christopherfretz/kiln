@@ -5064,9 +5064,11 @@ enclosing class (WP-3965).
 A unary, binary or compound-assignment operator expression with a
 type-dependent operand, built in a template, and a fold-expression (its
 operator; WP-2625), keeps the non-member
-operator functions the unqualified lookup of its operator name (and of
-its rewritten forms' names for `==`, `!=`, `<`, `>`, `<=`, `>=`,
-[over.match.oper]/3.4) found at the definition ([temp.dep.candidate]/1,
+operator functions the unqualified lookup of its operator name (and,
+from C++20 onward, of its rewritten form's name — `operator==` for `!=`
+and `operator<=>` for `<`, `>`, `<=`, `>=`, [over.match.oper]/3.4;
+before C++20 no rewritten name is looked up or recorded, WP-4766) found
+at the definition ([temp.dep.candidate]/1,
 [over.match.oper]/3.2; clang's `UnresolvedLookupExpr` callee). Its
 instantiation uses that set plus argument-dependent lookup, never a new
 unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
