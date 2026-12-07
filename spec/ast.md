@@ -6628,8 +6628,11 @@ its template-id identifies a specialization (WP-4391).
 
 `WrittenRefs::declared(id)` gives the declaration whose name the
 entry records. It names the written redeclaration or specialization,
-the `Friend` declaration for a friend, or the specialization or member
-that keys `explicit_inst_qualifiers` for an explicit instantiation.
+the `Friend` declaration for a friend, or the directive's written
+declaration or redeclaration for an explicit instantiation (carrying
+that directive's own `lexical_ctx`, `written_ns`, and declaration
+extent, while `ast.first(d)` is the canonical specialization or member
+that keys `explicit_inst_qualifiers`; WP-4738, WP-4753).
 `enclosing` still names the lexical holder (§18.3). The declared link
 is identical with keys enabled and disabled and is carried by PCH
 snapshots and BMI declaration images. A dependent qualified member

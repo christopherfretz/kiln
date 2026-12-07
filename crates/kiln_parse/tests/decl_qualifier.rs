@@ -617,13 +617,22 @@ extern template struct n::S<long>;
 
     let g_tmpl = find_tmpl(DeclKind::FunctionTemplate, "g");
     let g_double = ast.templates.specs_of(g_tmpl)[0];
-    assert_eq!(qual_str(&ast, ast.latest(g_double)).as_deref(), Some("n::"));
+    let g_double_spec = ast.definition(g_double).expect("explicit specialization definition");
+    assert_eq!(qual_str(&ast, g_double_spec).as_deref(), Some("n::"));
+    assert!(ast.decls.get(ast.latest(g_double)).misc().expl_inst_directive());
+    assert_eq!(ast.decl_qualifier(ast.latest(g_double)), None);
     assert_eq!(expl_inst_quals(&ast, &sm, g_double), vec![(13, 1, Some("a::".into()))]);
     assert_eq!(expl_inst_quals(&ast, &sm, ast.latest(g_double)), vec![(13, 1, Some("a::".into()))]);
 
     let vt_tmpl = find_tmpl(DeclKind::VarTemplate, "vt");
     let vt_double = ast.templates.specs_of(vt_tmpl)[0];
-    assert_eq!(qual_str(&ast, ast.latest(vt_double)).as_deref(), Some("n::"));
+    let vt_double_spec = ast
+        .redecls_of(vt_double)
+        .find(|&d| ast.is_var_definition(d))
+        .expect("explicit specialization definition");
+    assert_eq!(qual_str(&ast, vt_double_spec).as_deref(), Some("n::"));
+    assert!(ast.decls.get(ast.latest(vt_double)).misc().expl_inst_directive());
+    assert_eq!(ast.decl_qualifier(ast.latest(vt_double)), None);
     assert_eq!(expl_inst_quals(&ast, &sm, vt_double), vec![(15, 1, Some("a::".into()))]);
 
     // Diagnosed duplicate definition and declaration-after-definition on `S<long>`.
@@ -633,4 +642,23 @@ extern template struct n::S<long>;
         expl_inst_quals(&ast, &sm, s_long),
         vec![(16, 1, Some("n::".into())), (17, 1, Some("a::".into())), (18, 1, Some("n::".into())),]
     );
+}
+
+#[test]
+fn no_effect_explicit_inst_preserves_constexpr_explicit_spec() {
+    let src = "\
+template <class T> int g(T x) { return x; }
+template <> constexpr int g<int>(int x) { return x + 1; }
+extern template int g<int>(int);
+template int g<int>(int);
+static_assert(g<int>(41) == 42);
+
+template <class T> int vt = 0;
+template <> constexpr int vt<int> = 9;
+extern template const int vt<int>;
+template const int vt<int>;
+static_assert(vt<int> == 9);
+";
+    let (_, _, errors) = parse_any(src);
+    assert_eq!(errors, 0);
 }

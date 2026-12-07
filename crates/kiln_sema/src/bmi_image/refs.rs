@@ -756,7 +756,24 @@ impl Writer<'_, '_, '_> {
             let entry = out.entries.len() as u32;
             map[id.index()] = entry;
             if let Some(d) = t.declared(id) {
-                let decl = self.recs.get(&d).copied().ok_or(UNCARRIED)?;
+                let decl = self
+                    .recs
+                    .get(&d)
+                    .copied()
+                    .or_else(|| {
+                        // WP-4738/WP-4753: a single `extern template` function
+                        // directive's redeclaration is recreated by
+                        // `image_fn_expl_decl` from `first`'s `fexpl` record
+                        // without an image record of its own.
+                        let first = self.s.ast.first(d);
+                        (d != first
+                            && self.s.ast.decls.get(d).misc().expl_inst_directive()
+                            && self.s.ast.redecls_of(first).filter(|&x| x != first).count() == 1)
+                            .then(|| self.recs.get(&first).copied())
+                            .flatten()
+                            .filter(|&rec| self.img.fexpl.contains(rec))
+                    })
+                    .ok_or(UNCARRIED)?;
                 out.declared.push([entry, decl]);
             }
             out.entries.push(EntryRec {
@@ -2880,8 +2897,18 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_routes(id, *rs);
             }
         }
-        for &[entry, decl] in &t.declared {
-            self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
+        for &[entry, decl_rec] in &t.declared {
+            let entry_id = pushed[entry as usize];
+            let mut decl = cx.ids[decl_rec as usize];
+            if self.ast.written_refs.get(entry_id).role == RefRole::SpecTarget
+                && img.fexpl.contains(decl_rec)
+            {
+                let latest = self.ast.latest(decl);
+                if latest != decl && self.ast.decls.get(latest).misc().expl_inst_directive() {
+                    decl = latest;
+                }
+            }
+            self.ast.written_refs.set_declared(entry_id, decl);
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);

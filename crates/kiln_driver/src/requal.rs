@@ -1395,9 +1395,13 @@ fn declarative_spelling(
         };
     }
     let specialization = ast.written_refs.declared(id).is_some_and(|d| {
-        // A later explicit instantiation can reuse the specialization's
-        // declaration ID. Its written name has a different location.
-        ast.decls.get(d).loc() == row.range.lo
+        // Explicit instantiation directive redeclarations (WP-4738) carry
+        // their own written location while sharing the canonical entity's
+        // `SpecInfo`, so exclude them before checking `ExplicitSpecialization`.
+        let misc = ast.decls.get(d).misc();
+        !misc.expl_inst_directive()
+            && misc.expl_inst_dump_kind().is_none()
+            && ast.decls.get(d).loc() == row.range.lo
             && (ast.partial_spec_info(d).is_some()
                 || ast
                     .spec_info(d)

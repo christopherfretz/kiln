@@ -1310,7 +1310,12 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         ty: QualType,
     ) {
-        let fspec = self.ast.decls.function(target).map(|x| x.spec).unwrap_or_default();
+        let fspec = self
+            .ast
+            .decls
+            .function(self.latest_non_directive(target))
+            .map(|x| x.spec)
+            .unwrap_or_default();
         let redecl = self.builder().function_inst_redecl(target, lexical, name_loc, ty, fspec);
         self.note_spec_written_ns(redecl, qualifier, lexical);
         self.note_explicit_inst_decl(redecl);
@@ -1349,7 +1354,7 @@ impl Sema<'_, '_> {
             }
             (SpecKind::ExplicitSpecialization, false) => {
                 // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.skip_friend_redecls(self.ast.latest(s));
+                let def = self.skip_friend_redecls(self.latest_non_directive(s));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2086,22 +2091,15 @@ impl Sema<'_, '_> {
         let name = self.unqualified_decl_name(m);
         let lexical = self.ctx;
         match (info.kind, declaration) {
-            (SpecKind::ExplicitSpecialization, true) => {
-                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
-                self.note_spec_written_ns(redecl, None, lexical);
-                self.note_explicit_inst_decl(redecl);
-                return;
-            }
-            (SpecKind::ExplicitInstantiationDeclaration, true) => {
-                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
-                self.note_spec_written_ns(redecl, None, lexical);
-                self.note_explicit_inst_decl(redecl);
+            (
+                SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
+                true,
+            ) => {
+                self.record_function_inst_redecl(m, lexical, None, name_loc, ty);
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.skip_friend_redecls(self.ast.latest(m));
+                let def = self.skip_friend_redecls(self.latest_non_directive(m));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2109,10 +2107,7 @@ impl Sema<'_, '_> {
                     .arg(name)
                     .with_note(note);
                 self.emit(e);
-                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
-                self.note_spec_written_ns(redecl, None, lexical);
-                self.note_explicit_inst_decl(redecl);
+                self.record_function_inst_redecl(m, lexical, None, name_loc, ty);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
@@ -2154,10 +2149,7 @@ impl Sema<'_, '_> {
         // owns its enclosing lexical/written opening without mutating the
         // in-class member `m` or clobbering any earlier `extern template`.
         let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
-        let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
-        let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
-        self.note_spec_written_ns(redecl, None, lexical);
-        self.note_explicit_inst_decl(redecl);
+        self.record_function_inst_redecl(m, lexical, None, name_loc, ty);
         if !declaration {
             self.module_note_explicit_inst_def(m);
             // [temp.explicit]/10: clang hands the definition to codegen

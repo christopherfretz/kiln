@@ -76,7 +76,7 @@ impl Sema<'_, '_> {
                 .ast
                 .spec_info(s)
                 .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
-            return Ok(if explicit_spec { self.ast.latest(s) } else { s });
+            return Ok(if explicit_spec { self.latest_non_directive(s) } else { s });
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
@@ -971,7 +971,7 @@ impl Sema<'_, '_> {
     ) -> bool {
         let (id, note) = match (info.kind, declaration) {
             (SpecKind::ExplicitSpecialization, false) => {
-                let at = self.ast.decls.get(self.ast.latest(v)).loc();
+                let at = self.ast.decls.get(self.latest_non_directive(v)).loc();
                 let note = self.diag(DiagId::note_previous_template_specialization, at);
                 (DiagId::sema_explicit_inst_after_spec_ignored, note)
             }
@@ -1175,7 +1175,12 @@ impl Sema<'_, '_> {
                 // owns its enclosing lexical/written namespace opening without
                 // clobbering any earlier `extern template` or marking a
                 // definition with `VarStorage::Extern`.
-                let base_spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
+                let base_spec = self
+                    .ast
+                    .decls
+                    .var(self.latest_non_directive(v))
+                    .map(|x| x.spec)
+                    .unwrap_or_default();
                 let vspec = if declaration {
                     base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
                 } else {

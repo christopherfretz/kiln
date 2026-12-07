@@ -109,8 +109,16 @@ fn observe_declared(preamble_lines: u32, has_class_inst: bool) -> Check {
             let (id, row) = row_at(offset, token);
             assert_eq!(row.role, RefRole::SpecTarget);
             let d = refs.declared(id).unwrap_or_else(|| panic!("no instantiation for {row:?}"));
-            assert_eq!(ast.first(d), d);
+            let decl = ast.decls.get(d);
+            assert_eq!(line(decl.loc()), preamble_lines + offset);
+            if offset == 15 {
+                assert!(decl.misc().expl_inst_directive());
+                assert_ne!(ast.first(d), d);
+            } else {
+                assert_eq!(ast.first(d), d);
+            }
             assert_ne!(row.entity, Some(d));
+            assert_ne!(row.entity, Some(ast.first(d)));
             assert!(
                 ast.explicit_inst_qualifiers(d)
                     .any(|(loc, nns)| { nns.is_some() && line(loc) == preamble_lines + offset })
