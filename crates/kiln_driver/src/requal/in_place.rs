@@ -1,6 +1,6 @@
 //! Qualifier admission for a definition whose namespace opening changes in place.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, LinkageLang, NamespaceData};
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
@@ -8,8 +8,8 @@ use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED,
-    REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
+    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, SEARCH_ADL, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
@@ -1030,10 +1030,14 @@ impl OpeningLookup<'_, '_, '_> {
 }
 
 /// Checks that renaming `selected` openings of the split root in place does
-/// not silently break or alter uses in retained openings (qualified old-path
-/// uses, unqualified uses of moved entities, or dependent uses) or ADL /
-/// operator lookups whose associated namespaces or types span the split
-/// (WP-4653).
+/// not silently break or alter uses in retained scopes (`[basic.scope.namespace]`,
+/// `[namespace.memdef]`, `[basic.lookup.qual]`) or ADL / operator lookups
+/// across the translation unit (`[basic.lookup.argdep]`, `[over.match.oper]`,
+/// `[temp.dep.candidate]`, `[dcl.link]`) (WP-4653).
+///
+/// The verdict depends only on `(old_root, selected)` within `session` and is
+/// memoized in `session.retained_use_memo` so repeated in-place queries on the
+/// same split reuse the first TU scan in O(|selected| log |selected|) time.
 fn verify_retained_use_sites(
     session: &RequalSession<'_, '_>,
     selected: &HashSet<DeclId>,
@@ -1043,35 +1047,83 @@ fn verify_retained_use_sites(
         return Ok(());
     };
     let old_root = ast.primary_context(first_sel);
-    let has_retained = ast.namespace_defs().any(|def| {
-        skip_cxx_linkage(ast, def.parent) == ast.tu
-            && ast.primary_context(def.decl) == old_root
-            && !selected.contains(&def.decl)
-    });
+    let mut key_selected: Vec<DeclId> = selected.iter().copied().collect();
+    key_selected.sort_unstable();
+    let cache_key = (old_root, key_selected);
+    if let Some(&cached) = session.retained_use_memo.borrow().get(&cache_key) {
+        return cached;
+    }
+    #[cfg(test)]
+    session.retained_use_scans.set(session.retained_use_scans.get() + 1);
+    let verdict = verify_retained_use_sites_uncached(session, old_root, selected);
+    session.retained_use_memo.borrow_mut().insert(cache_key, verdict);
+    verdict
+}
+
+fn verify_retained_use_sites_uncached(
+    session: &RequalSession<'_, '_>,
+    old_root: DeclId,
+    selected: &HashSet<DeclId>,
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let has_retained = ast
+        .redecls_of(old_root)
+        .any(|op| !ast.decls.get(op).has(DeclFlags::IMPLICIT) && !selected.contains(&op));
     if !has_retained {
         return Ok(());
     }
-    let checker = RetainedUseChecker { session, old_root, selected };
+    let mut checker = RetainedUseChecker::new(session, old_root, selected);
     checker.check_all()
+}
+
+enum NameProbe {
+    Known(Vec<DeclName>),
+    Unknown,
 }
 
 struct RetainedUseChecker<'a, 'b, 'c> {
     session: &'a RequalSession<'b, 'c>,
     old_root: DeclId,
     selected: &'a HashSet<DeclId>,
+    split_adl_names: HashSet<DeclName>,
+    split_adl_has_ops: bool,
+    selected_names: Option<HashSet<DeclName>>,
+    retained_scope_memo: HashMap<DeclId, bool>,
 }
 
-impl RetainedUseChecker<'_, '_, '_> {
-    fn check_all(&self) -> Result<(), RequalReason> {
+impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
+    fn new(
+        session: &'a RequalSession<'b, 'c>,
+        old_root: DeclId,
+        selected: &'a HashSet<DeclId>,
+    ) -> Self {
+        let mut checker = Self {
+            session,
+            old_root,
+            selected,
+            split_adl_names: HashSet::new(),
+            split_adl_has_ops: false,
+            selected_names: None,
+            retained_scope_memo: HashMap::new(),
+        };
+        let split_adl_names = checker.collect_split_adl_names();
+        checker.split_adl_has_ops =
+            split_adl_names.iter().any(|n| n.kind() == DeclNameKind::Operator);
+        checker.split_adl_names = split_adl_names;
+        checker
+    }
+
+    fn check_all(&mut self) -> Result<(), RequalReason> {
         let ast = self.session.ast;
         let refs = &ast.written_refs;
-        let mut selected_names: Option<HashSet<DeclName>> = None;
         for (id, row) in refs.iter() {
             if row.flags & REF_BUILTIN != 0 {
                 continue;
             }
-            if self.in_retained_opening(row.enclosing) {
-                self.check_row_in_retained(id, row, &mut selected_names)?;
+            if self.in_retained_scope(row.enclosing) {
+                self.check_row_in_retained(id, row)?;
+            } else if is_dependent_or_uncertain(row) {
+                self.check_dependent_tu_wide(id, row)?;
             }
             if let Some(adl) = refs.adl_set(id).filter(|s| adl_non_empty(s)) {
                 let routes = if refs.route_state(id) == RouteState::Complete {
@@ -1081,13 +1133,31 @@ impl RetainedUseChecker<'_, '_, '_> {
                 };
                 self.check_adl_use(adl, row.entity, routes)?;
             }
+            if let Some(search) = refs.search(id)
+                && let Some(ne_id) = search.ne_scopes
+            {
+                let ne_set = refs.adl_set_of(ne_id);
+                if ne_set.namespaces().iter().any(|&ns| self.ns_group_is_split(ns)) {
+                    return Err(RequalReason::HiddenEntity);
+                }
+            }
+        }
+        for (_, spec) in refs.specs() {
+            if let Some(adl) = refs.spec_adl_set(spec).filter(|s| adl_non_empty(s)) {
+                let routes = if refs.spec_route_state(spec) == RouteState::Complete {
+                    Some(refs.spec_routes(spec))
+                } else {
+                    None
+                };
+                self.check_adl_use(adl, spec.entity, routes)?;
+            }
         }
         for sel in refs.token_less_selections() {
             if let Some(adl) = refs.token_less_adl_set(sel).filter(|s| adl_non_empty(s)) {
                 let routes = refs.token_less_routes(sel);
                 self.check_adl_use(adl, sel.entity, Some(routes))?;
             }
-            if self.in_retained_opening(sel.holder)
+            if self.in_retained_scope(sel.holder)
                 && sel.entity.is_some_and(|e| self.entity_moved_away(e))
             {
                 return Err(RequalReason::HiddenEntity);
@@ -1097,15 +1167,15 @@ impl RetainedUseChecker<'_, '_, '_> {
     }
 
     fn check_row_in_retained(
-        &self,
+        &mut self,
         id: WrittenRefId,
         row: &WrittenRef,
-        selected_names: &mut Option<HashSet<DeclName>>,
     ) -> Result<(), RequalReason> {
         use RequalReason as R;
         let ast = self.session.ast;
         let refs = &ast.written_refs;
-        if matches!(row.how, RefLookup::Member | RefLookup::Injected) {
+        if row.flags & REF_MEMBER != 0 || matches!(row.how, RefLookup::Member | RefLookup::Injected)
+        {
             return Ok(());
         }
         if row.role == RefRole::UsingDirective {
@@ -1124,10 +1194,8 @@ impl RetainedUseChecker<'_, '_, '_> {
         {
             return Ok(());
         }
-        if row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
-            || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
-        {
-            return self.check_dependent_in_retained(id, row, selected_names);
+        if is_dependent_or_uncertain(row) {
+            return self.check_dependent_in_retained(id, row);
         }
         let is_adl_or_op = matches!(row.how, RefLookup::Adl | RefLookup::Both)
             || row.role == RefRole::Operator
@@ -1149,18 +1217,19 @@ impl RetainedUseChecker<'_, '_, '_> {
     }
 
     fn check_dependent_in_retained(
-        &self,
+        &mut self,
         id: WrittenRefId,
         row: &WrittenRef,
-        selected_names: &mut Option<HashSet<DeclName>>,
     ) -> Result<(), RequalReason> {
         use RequalReason as R;
-        let ast = self.session.ast;
-        let refs = &ast.written_refs;
+        let refs = &self.session.ast.written_refs;
         if self.qualifier_touches_moved_ns(id) {
             return Err(R::QualifierUnstable);
         }
         if row.role == RefRole::Operator {
+            return Err(R::DependentName);
+        }
+        if self.found_at_def_moved_away(id) {
             return Err(R::DependentName);
         }
         if !matches!(
@@ -1169,11 +1238,22 @@ impl RetainedUseChecker<'_, '_, '_> {
         ) {
             return Ok(());
         }
-        let names = selected_names.get_or_insert_with(|| self.collect_selected_names());
-        if let Some(name) = self.written_ident_name(row)
-            && names.contains(&name)
-        {
-            return Err(R::DependentName);
+        if self.selected_names.is_none() {
+            self.selected_names = Some(self.collect_selected_names());
+        }
+        let probe = self.probe_written_names(id, row);
+        match probe {
+            NameProbe::Unknown => return Err(R::DependentName),
+            NameProbe::Known(names) => {
+                let selected_names = self.selected_names.as_ref().expect("populated above");
+                if names.iter().any(|n| {
+                    selected_names.contains(n)
+                        || (row.qualifier.link() == QualLink::None
+                            && self.split_adl_names.contains(n))
+                }) {
+                    return Err(R::DependentName);
+                }
+            }
         }
         if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0
             && row.entity.is_some_and(|e| self.entity_moved_away(e))
@@ -1186,6 +1266,82 @@ impl RetainedUseChecker<'_, '_, '_> {
             return Err(R::QualifierUnstable);
         }
         Ok(())
+    }
+
+    /// Checks a dependent unqualified call or overloaded operator outside
+    /// retained scopes (`[temp.dep.candidate]`, `[basic.lookup.argdep]`,
+    /// `[over.match.oper]/3-4`): if a split ADL-associated namespace group
+    /// under `old_root` declares a matching function or operator, or a
+    /// definition-time candidate moved away, fail closed.
+    fn check_dependent_tu_wide(
+        &self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        if row.qualifier.link() != QualLink::None
+            || row.flags & REF_MEMBER != 0
+            || matches!(row.how, RefLookup::Member | RefLookup::Injected)
+        {
+            return Ok(());
+        }
+        if row.role == RefRole::Operator {
+            if self.found_at_def_moved_away(id) {
+                return Err(R::DependentName);
+            }
+            if !self.split_adl_has_ops {
+                return Ok(());
+            }
+            let refs = &self.session.ast.written_refs;
+            if let Some(search) = refs.search(id) {
+                for (op_oo, bits, _) in search.names() {
+                    if bits & SEARCH_ADL != 0
+                        && self.split_adl_names.contains(&DeclName::operator(op_oo))
+                    {
+                        return Err(R::DependentName);
+                    }
+                }
+                return Ok(());
+            }
+            if self.is_alloc_operator_spelling(row) {
+                return Ok(());
+            }
+            let lookup_names = refs.lookup_names(id);
+            if lookup_names.is_empty()
+                || lookup_names.iter().any(|n| self.split_adl_names.contains(n))
+            {
+                return Err(R::DependentName);
+            }
+            return Ok(());
+        }
+        if !matches!(row.role, RefRole::Expr | RefRole::Template) {
+            return Ok(());
+        }
+        if self.found_at_def_moved_away(id) {
+            return Err(R::DependentName);
+        }
+        if self.split_adl_names.is_empty() {
+            return Ok(());
+        }
+        match self.probe_written_names(id, row) {
+            NameProbe::Unknown => Err(R::DependentName),
+            NameProbe::Known(names) => {
+                if names.iter().any(|n| self.split_adl_names.contains(n)) {
+                    Err(R::DependentName)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn found_at_def_moved_away(&self, id: WrittenRefId) -> bool {
+        let refs = &self.session.ast.written_refs;
+        refs.found_at_definition(id).is_some_and(|set| {
+            set.decls
+                .iter()
+                .any(|f| self.entity_moved_away(f.decl) || self.entity_moved_away(f.found))
+        })
     }
 
     fn check_adl_use(
@@ -1258,18 +1414,53 @@ impl RetainedUseChecker<'_, '_, '_> {
         Ok(())
     }
 
-    fn in_retained_opening(&self, enclosing: Option<DeclId>) -> bool {
+    /// True if `enclosing` looks up unqualified names inside a retained
+    /// opening of `old_root`, either lexically or as an out-of-line definition
+    /// of a retained entity semantically owned by a namespace under `old_root`
+    /// (`[basic.scope.namespace]`, `[namespace.memdef]/2`).
+    fn in_retained_scope(&mut self, enclosing: Option<DeclId>) -> bool {
+        let Some(start) = enclosing else {
+            return false;
+        };
+        if let Some(&cached) = self.retained_scope_memo.get(&start) {
+            return cached;
+        }
+        let result = self.compute_in_retained_scope(start);
+        self.retained_scope_memo.insert(start, result);
+        result
+    }
+
+    fn compute_in_retained_scope(&self, start: DeclId) -> bool {
         let ast = self.session.ast;
-        let mut cur = enclosing;
+        let mut cur = Some(start);
         while let Some(c) = cur {
-            let c = skip_cxx_linkage(ast, c);
+            let c = skip_any_linkage_or_export(ast, c);
             match ast.decls.get(c).kind() {
                 DeclKind::Namespace => {
-                    return self.ns_under_old_root(c) && !under_opening(ast, c, self.selected);
+                    return self.ns_under_old_root(c)
+                        && !under_opening_any_linkage(ast, c, self.selected);
                 }
-                DeclKind::TranslationUnit => return false,
+                DeclKind::TranslationUnit => break,
                 _ => cur = ast.decls.lexical_ctx(c),
             }
+        }
+        let mut sem = Some(start);
+        while let Some(c) = sem {
+            let c = skip_any_linkage_or_export(ast, c);
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return false;
+            }
+            let Some(parent) = ast.decls.get(c).ctx() else {
+                return false;
+            };
+            let parent = skip_any_linkage_or_export(ast, parent);
+            if ast.decls.get(parent).kind() == DeclKind::Namespace {
+                if !self.ns_under_old_root(parent) {
+                    return false;
+                }
+                return self.decl_sides(c).1;
+            }
+            sem = Some(parent);
         }
         false
     }
@@ -1291,6 +1482,22 @@ impl RetainedUseChecker<'_, '_, '_> {
         }
     }
 
+    fn adl_group_root(&self, ns: DeclId) -> DeclId {
+        let ast = self.session.ast;
+        let mut cur = ast.primary_context(ns);
+        while cur != self.old_root && ast.decls.namespace(cur).is_some_and(NamespaceData::is_inline)
+        {
+            let Some(parent) = namespace_parent(ast, cur, false) else {
+                break;
+            };
+            if parent == ast.tu {
+                break;
+            }
+            cur = parent;
+        }
+        cur
+    }
+
     fn ns_sides(&self, ns: DeclId) -> (bool, bool) {
         let ast = self.session.ast;
         let primary = ast.primary_context(ns);
@@ -1300,7 +1507,10 @@ impl RetainedUseChecker<'_, '_, '_> {
         let mut moved = false;
         let mut retained = false;
         for op in ast.redecls_of(primary) {
-            if under_opening(ast, op, self.selected) {
+            if ast.decls.get(op).has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            if under_opening_any_linkage(ast, op, self.selected) {
                 moved = true;
             } else {
                 retained = true;
@@ -1309,23 +1519,47 @@ impl RetainedUseChecker<'_, '_, '_> {
         (moved, retained)
     }
 
+    fn ns_group_is_split(&self, ns: DeclId) -> bool {
+        if !self.ns_under_old_root(ns) {
+            return false;
+        }
+        let (m, r) = self.ns_sides(ns);
+        if m && r {
+            return true;
+        }
+        let root = self.adl_group_root(ns);
+        let (rm, rr) = self.ns_sides(root);
+        (m || rm) && (r || rr)
+    }
+
     fn decl_sides(&self, d: DeclId) -> (bool, bool) {
         let ast = self.session.ast;
         let d = ast.strip_shadow(d);
         if ast.decls.get(d).kind() == DeclKind::Namespace {
             return self.ns_sides(d);
         }
-        let target = match ast.spec_info(d) {
-            Some((_, s))
-                if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation) =>
-            {
-                ast.first(s.template)
-            }
-            _ => ast.first(d),
+        let spec_tpl = ast.spec_info(d).map(|(_, s)| (s.kind, s.template));
+        let target = match spec_tpl {
+            Some((SpecKind::Undeclared | SpecKind::ImplicitInstantiation, tpl)) => ast.first(tpl),
+            _ => ast.first(ast.described_template(d).unwrap_or(d)),
         };
+        let (mut moved, mut retained) = self.redecls_sides(target);
+        if !moved
+            && !retained
+            && let Some((_, tpl)) = spec_tpl
+        {
+            let (tm, tr) = self.redecls_sides(ast.first(tpl));
+            moved |= tm;
+            retained |= tr;
+        }
+        (moved, retained)
+    }
+
+    fn redecls_sides(&self, first: DeclId) -> (bool, bool) {
+        let ast = self.session.ast;
         let mut moved = false;
         let mut retained = false;
-        for r in ast.redecls_of(target) {
+        for r in ast.redecls_of(first) {
             let decl = ast.decls.get(r);
             if decl.has(DeclFlags::INVALID) || decl.misc().local_extern() {
                 continue;
@@ -1333,7 +1567,7 @@ impl RetainedUseChecker<'_, '_, '_> {
             if let Some(lex) = enclosing_lexical_namespace(ast, r)
                 && self.ns_under_old_root(lex)
             {
-                if under_opening(ast, lex, self.selected) {
+                if under_opening_any_linkage(ast, lex, self.selected) {
                     moved = true;
                 } else {
                     retained = true;
@@ -1373,13 +1607,94 @@ impl RetainedUseChecker<'_, '_, '_> {
         false
     }
 
+    fn collect_openings_under_old_root(&self) -> Vec<DeclId> {
+        let ast = self.session.ast;
+        let mut openings = Vec::new();
+        let mut stack: Vec<DeclId> = ast
+            .redecls_of(self.old_root)
+            .filter(|&op| !ast.decls.get(op).has(DeclFlags::IMPLICIT))
+            .collect();
+        while let Some(ctx) = stack.pop() {
+            if ast.decls.get(ctx).kind() == DeclKind::Namespace {
+                openings.push(ctx);
+            }
+            for m in ast.members(ctx) {
+                if matches!(
+                    ast.decls.get(m).kind(),
+                    DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                ) {
+                    stack.push(m);
+                }
+            }
+        }
+        openings
+    }
+
+    /// Collects all callable/operator names declared in any opening (moved or
+    /// retained) of an ADL-associated namespace group under `old_root` that
+    /// spans both moved and retained openings (`[basic.lookup.argdep]`).
+    fn collect_split_adl_names(&self) -> HashSet<DeclName> {
+        let ast = self.session.ast;
+        let openings = self.collect_openings_under_old_root();
+        let mut group_sides: HashMap<DeclId, (bool, bool)> = HashMap::new();
+        let mut opening_groups = Vec::with_capacity(openings.len());
+        for &op in &openings {
+            let group = self.adl_group_root(op);
+            let moved = under_opening_any_linkage(ast, op, self.selected);
+            let entry = group_sides.entry(group).or_insert((false, false));
+            if moved {
+                entry.0 = true;
+            } else {
+                entry.1 = true;
+            }
+            opening_groups.push((op, group));
+        }
+        let mut names = HashSet::new();
+        let mut stack = Vec::new();
+        for (op, group) in opening_groups {
+            if group_sides.get(&group).is_some_and(|&(m, r)| m && r) {
+                stack.push(op);
+            }
+        }
+        while let Some(ctx) = stack.pop() {
+            for m in ast.members(ctx) {
+                let d = ast.decls.get(m);
+                match d.kind() {
+                    DeclKind::LinkageSpec | DeclKind::Export => stack.push(m),
+                    DeclKind::Function | DeclKind::FunctionTemplate | DeclKind::UsingShadow => {
+                        names.insert(d.name());
+                    }
+                    DeclKind::Using => {
+                        names.insert(d.name());
+                        for s in ast.using_shadows(m) {
+                            names.insert(ast.decls.get(s).name());
+                        }
+                    }
+                    DeclKind::Friend => {
+                        if let kiln_ast::decl::FriendTarget::Decl(fd) = ast.decls.friend_target(m) {
+                            names.insert(ast.decls.get(fd).name());
+                        }
+                    }
+                    DeclKind::CXXRecord => collect_record_friends(ast, m, &mut names),
+                    DeclKind::ClassTemplate => {
+                        if let Some(pat) = ast.template_info(m).and_then(|t| t.pattern) {
+                            collect_record_friends(ast, pat, &mut names);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        names
+    }
+
     fn collect_selected_names(&self) -> HashSet<DeclName> {
         let ast = self.session.ast;
         let mut names = HashSet::new();
-        let mut stack: Vec<DeclId> = ast
-            .namespace_defs()
-            .filter(|def| under_opening(ast, def.decl, self.selected))
-            .map(|def| def.decl)
+        let mut stack: Vec<DeclId> = self
+            .collect_openings_under_old_root()
+            .into_iter()
+            .filter(|&op| under_opening_any_linkage(ast, op, self.selected))
             .collect();
         while let Some(ctx) = stack.pop() {
             for m in ast.members(ctx) {
@@ -1395,13 +1710,12 @@ impl RetainedUseChecker<'_, '_, '_> {
                     }
                     DeclKind::CXXRecord => {
                         names.insert(d.name());
-                        for cm in ast.members(m) {
-                            if ast.decls.get(cm).kind() == DeclKind::Friend
-                                && let kiln_ast::decl::FriendTarget::Decl(fd) =
-                                    ast.decls.friend_target(cm)
-                            {
-                                names.insert(ast.decls.get(fd).name());
-                            }
+                        collect_record_friends(ast, m, &mut names);
+                    }
+                    DeclKind::ClassTemplate => {
+                        names.insert(d.name());
+                        if let Some(pat) = ast.template_info(m).and_then(|t| t.pattern) {
+                            collect_record_friends(ast, pat, &mut names);
                         }
                     }
                     DeclKind::Friend => {
@@ -1418,24 +1732,80 @@ impl RetainedUseChecker<'_, '_, '_> {
         names
     }
 
-    fn written_ident_name(&self, row: &WrittenRef) -> Option<DeclName> {
+    fn probe_written_names(&self, id: WrittenRefId, row: &WrittenRef) -> NameProbe {
         let ast = self.session.ast;
-        let span = row.range;
-        let (file, lo, hi) = self.session.sm.editable_file_range(span)?;
-        let text = self.session.sm.text(file).get(lo as usize..hi as usize)?;
-        let sym = ast.symbols().get(text)?;
-        Some(DeclName::ident(sym))
+        let lookup_names = ast.written_refs.lookup_names(id);
+        if !lookup_names.is_empty() {
+            return NameProbe::Known(lookup_names.to_vec());
+        }
+        let Some(text) = self.session.sm.span_text(row.range) else {
+            return NameProbe::Unknown;
+        };
+        if !is_identifier(text) {
+            return NameProbe::Unknown;
+        }
+        let names = ast.symbols().get(text).map(DeclName::ident).into_iter().collect();
+        NameProbe::Known(names)
     }
+
+    fn is_alloc_operator_spelling(&self, row: &WrittenRef) -> bool {
+        self.session.sm.span_text(row.range).is_some_and(|t| matches!(t, "new" | "delete"))
+    }
+}
+
+fn collect_record_friends(ast: &Ast, record: DeclId, names: &mut HashSet<DeclName>) {
+    for cm in ast.members(record) {
+        match ast.decls.get(cm).kind() {
+            DeclKind::Friend => {
+                if let kiln_ast::decl::FriendTarget::Decl(fd) = ast.decls.friend_target(cm) {
+                    names.insert(ast.decls.get(fd).name());
+                }
+            }
+            DeclKind::CXXRecord => collect_record_friends(ast, cm, names),
+            DeclKind::ClassTemplate => {
+                if let Some(pat) = ast.template_info(cm).and_then(|t| t.pattern) {
+                    collect_record_friends(ast, pat, names);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_dependent_or_uncertain(row: &WrittenRef) -> bool {
+    row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
+        || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
 }
 
 fn adl_non_empty(set: &AdlSet) -> bool {
     !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
 }
 
+fn skip_any_linkage_or_export(ast: &Ast, mut d: DeclId) -> DeclId {
+    while matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+        let Some(parent) = ast.decls.lexical_ctx(d) else {
+            break;
+        };
+        d = parent;
+    }
+    d
+}
+
+fn under_opening_any_linkage(ast: &Ast, mut at: DeclId, selected: &HashSet<DeclId>) -> bool {
+    loop {
+        at = skip_any_linkage_or_export(ast, at);
+        let Some(opening) = ast.namespace_def(at) else { return false };
+        if selected.contains(&opening.decl) || selected.contains(&opening.first_decl) {
+            return true;
+        }
+        at = opening.parent;
+    }
+}
+
 fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let mut cur = ast.decls.lexical_ctx(d);
     while let Some(c) = cur {
-        let c = skip_cxx_linkage(ast, c);
+        let c = skip_any_linkage_or_export(ast, c);
         match ast.decls.get(c).kind() {
             DeclKind::Namespace => return Some(c),
             DeclKind::TranslationUnit => return None,
@@ -1443,4 +1813,104 @@ fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_ast::ns_lookup::NsCounterfactual;
+    use kiln_ast::written_refs::RefRole;
+
+    use super::*;
+    use crate::front_end::{FrontEndOptions, run_front_end};
+
+    #[test]
+    fn retained_use_check_memoizes_per_selection_without_aliasing() {
+        let source = "\
+namespace legacy_a::detail { int moved(); }
+int legacy_a::detail::moved() { return 1; }
+namespace legacy_a::detail { int kept() { return legacy_a::detail::moved(); } }
+namespace legacy_a::detail { int solo(); }
+int legacy_a::detail::solo() { return 2; }
+namespace legacy_b::detail { int b0(); }
+int legacy_b::detail::b0() { return 3; }
+namespace legacy_b::detail { int b1() { return 4; } }
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp4653-memo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("memo.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            record_lookups: true,
+            ..Default::default()
+        };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let acme = ast.symbols().intern("acme");
+            let find_redecl = |needle: &str| -> WrittenRefId {
+                let off = source.find(needle).unwrap() + needle.rfind("::").unwrap() + 2;
+                let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap());
+                ast.written_refs
+                    .iter()
+                    .find_map(|(id, r)| {
+                        (r.role == RefRole::Redecl && r.range.lo == loc).then_some(id)
+                    })
+                    .unwrap()
+            };
+            let detail_openings: Vec<DeclId> = ast
+                .namespace_defs()
+                .filter(|n| {
+                    ast.decls
+                        .get(n.decl)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == "detail")
+                })
+                .map(|n| n.decl)
+                .collect();
+            let a_moved = find_redecl("legacy_a::detail::moved");
+            let a_solo = find_redecl("legacy_a::detail::solo");
+            let b0 = find_redecl("legacy_b::detail::b0");
+
+            // Selection 1 (legacy_a opening 0): refuses because kept() calls legacy_a::detail::moved().
+            for _ in 0..20 {
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, a_moved, &[detail_openings[0]], acme),
+                    Err(RequalReason::QualifierUnstable)
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 1);
+
+            // Selection 2 (legacy_a opening 2, distinct selection on same old_root): certifies!
+            for _ in 0..20 {
+                assert!(
+                    respell_out_of_line_in_place(&session, a_solo, &[detail_openings[2]], acme)
+                        .is_ok()
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 2);
+
+            // Selection 3 (legacy_b opening 0, distinct old_root): certifies!
+            for _ in 0..20 {
+                assert!(
+                    respell_out_of_line_in_place(&session, b0, &[detail_openings[3]], acme).is_ok()
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 3);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
 }

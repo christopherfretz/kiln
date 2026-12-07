@@ -3052,19 +3052,42 @@ overload or a destination root already present in the unit gives
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
-retained (unselected) openings, all three in-place declarator queries
-(`respell_out_of_line_in_place`, `respell_namespace_declarator_in_place`,
-and `respell_member_declarator_in_place`) additionally verify that
-renaming the selected openings does not break or silently change
-recorded uses in retained openings or split ADL / overloaded-operator
-lookups (WP-4653): a qualified old-path use or unqualified use inside a
-retained opening that resolves to a moved entity refuses with
-`QualifierUnstable` (or `DependentName` for a dependent use naming a
-moved declaration), and an ADL call, overloaded operator, or token-less
-selection whose associated namespaces/types and selected callee/candidates
-span opposite sides of the split refuses with `HiddenEntity`. When
-moved types and their ADL callees move together and retained openings
-reference only retained entities, in-place admission still certifies.
+any retained (unselected) non-implicit opening — regardless of enclosing
+`extern "C"`, `extern "C++" `, or `export` linkage blocks (`[dcl.link]`) — all
+three in-place declarator queries (`respell_out_of_line_in_place`,
+`respell_namespace_declarator_in_place`, and
+`respell_member_declarator_in_place`) additionally verify that renaming the
+selected openings does not break or silently change recorded uses in retained
+scopes or split ADL / overloaded-operator lookups across the translation unit
+(WP-4653):
+- Uses in **retained scopes** — both lexically inside a retained opening of the
+  renamed root and inside out-of-line definitions at translation-unit scope of
+  retained members semantically owned under that root (`[basic.scope.namespace]`,
+  `[namespace.memdef]/2`) — refuse with `QualifierUnstable` if a qualified
+  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration, or
+  dangling `using namespace` directive resolves to a moved entity (except
+  C-language-linkage entities retained on both sides, `[dcl.link]`), or with
+  `DependentName` if a dependent use (including one spelled through a macro
+  expansion whose identifier matches a moved declaration or cannot be
+  determined) can bind to a moved declaration (`[temp.dep.candidate]`).
+- **TU-wide ADL, overloaded-operator, and token-less lookups**
+  (`[basic.lookup.argdep]`, `[over.match.oper]/3-4`) refuse with `HiddenEntity`
+  when associated classes, enums, or namespaces under the renamed root and the
+  selected callee, recorded routes, specialization rows, P2468 `operator!=`
+  rewrite-suppression scopes, or same-name candidates in a split associated
+  namespace span opposite sides of the split.
+- **TU-wide dependent unqualified calls and dependent overloaded operators**
+  (`[temp.dep.candidate]`, `[basic.lookup.argdep]`, `[over.match.oper]/3-4`),
+  including macro-spelled dependent calls and operators, refuse with
+  `DependentName` when a definition-time candidate moved away, when their
+  searched name or C++20 rewritten operator name matches a function or operator
+  declared in any split ADL-associated namespace group under the renamed root,
+  or when the written name cannot be recovered.
+- The retained-use verdict depends only on `(old_root, selected)` within a
+  `RequalSession` and is memoized per `(old_root, selected)` on the session.
+When moved types and their ADL callees move together, retained scopes reference
+only retained entities, and no TU-wide dependent call or operator matches a
+split ADL-associated namespace group, in-place admission still certifies.
 
 Whole-opening in-place renames and out-of-line definitions may sit
 inside braced `extern "C++" { }` linkage-specification blocks (including
@@ -3343,8 +3366,9 @@ use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
 split session (`with_retained_openings` / `with_split_segments`), it also
 verifies the first non-namespace member component (or terminal) in that
-qualified name so a retained namespace prefix cannot certify a spelling whose
-qualified member moved to the renamed side (WP-4653). Unrooted and rooted
+qualified name (`[basic.lookup.qual]`, `[namespace.memdef]/2`) so a retained
+namespace prefix cannot certify a spelling whose qualified member moved to the
+renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must still enclose the declarator's owner, and an earlier owning
 declaration must remain in the retained namespace ([namespace.memdef]/2,

@@ -1,7 +1,7 @@
 //! WP-4653: use-site checks for in-place qualifier split projections
-//! (retained-opening qualified old-path uses, unqualified/dependent uses,
-//! split ADL / operator lookups, and `RefRole::Nns` prefix checks on
-//! `with_retained_openings` / `with_split_segments`).
+//! (`[basic.scope.namespace]`, `[namespace.memdef]`, `[basic.lookup.qual]`,
+//! `[basic.lookup.argdep]`, `[over.match.oper]`, `[temp.dep.candidate]`,
+//! `[dcl.link]`).
 
 use std::process::Command;
 
@@ -111,11 +111,28 @@ fn assert_in_place_refuses(sources: &Sources, compat: &str, case: &RefusalCase<'
     });
 }
 
-/// WP-4653: ADL from a retained associated namespace (both function calls and
-/// overloaded operators, and the reverse split where an associated class moves
-/// while its ADL callee stays) must refuse in-place opening renames with
-/// `HiddenEntity`; clang 19/22 confirm the unguarded rename silently changes
-/// runtime results.
+fn assert_silent_change_and_refuse(case: &RefusalCase<'_>, edited: &str) {
+    let sources = Sources::new("", case.source);
+    for compat in ["19", "22"] {
+        if let Some(rc) =
+            run_clang_exit_code(&sources, compat, &format!("{}-orig", case.label), case.source)
+        {
+            assert_eq!(rc, 0, "{} c{compat}: original must return 0", case.label);
+        }
+        if let Some(rc) =
+            run_clang_exit_code(&sources, compat, &format!("{}-edit", case.label), edited)
+        {
+            assert_ne!(rc, 0, "{} c{compat}: naive rename silently changed meaning", case.label);
+        }
+        assert_in_place_refuses(&sources, compat, case);
+    }
+}
+
+/// WP-4653 (`[basic.lookup.argdep]`, `[over.match.oper]/3`): ADL from a
+/// retained associated namespace (both function calls and overloaded operators,
+/// and the reverse split where an associated class moves while its ADL callee
+/// stays) must refuse in-place opening renames with `HiddenEntity`; clang 19/22
+/// confirm the unguarded rename silently changes runtime results.
 #[test]
 fn wp4653_in_place_refuses_adl_from_retained_associated_namespace() {
     let src_fn = "\
@@ -215,9 +232,11 @@ int main() { return hash_value(legacy::detail::Number{42}) != 42; }
     }
 }
 
-/// WP-4653: qualified old-path uses, unqualified uses, and dependent calls in
-/// retained openings that depend on moved declarations refuse in-place opening
-/// renames; clang 19/22 reject the unguarded edits.
+/// WP-4653 (`[basic.scope.namespace]`, `[basic.lookup.qual]`,
+/// `[temp.dep.candidate]`): qualified old-path uses, unqualified uses,
+/// dependent calls, and dangling `using namespace` directives in retained
+/// openings that depend on moved declarations refuse in-place opening renames;
+/// clang 19/22 reject the unguarded edits.
 #[test]
 fn wp4653_in_place_refuses_qualified_old_path_and_unqualified_uses_in_retained_openings() {
     let cases = [
@@ -292,8 +311,9 @@ fn wp4653_in_place_refuses_qualified_old_path_and_unqualified_uses_in_retained_o
     }
 }
 
-/// WP-4653: `respell_member_declarator_in_place` refuses when a retained
-/// opening holds a qualified old-path reference to the moved class.
+/// WP-4653 (`[basic.lookup.qual]`, `[namespace.memdef]/2`):
+/// `respell_member_declarator_in_place` refuses when a retained opening holds a
+/// qualified old-path reference to the moved class.
 #[test]
 fn wp4653_in_place_member_refuses_qualified_old_path_in_retained_opening() {
     let member_src = "\
@@ -330,7 +350,8 @@ namespace legacy::detail { int use_box() { legacy::detail::Box b; return b.get()
     }
 }
 
-/// WP-4653 positive control: when moved types and their ADL callees/operators
+/// WP-4653 positive control (`[basic.lookup.argdep]`, `[over.match.oper]/3`,
+/// `[basic.lookup.qual]`): when moved types and their ADL callees/operators
 /// move together in `selected`, and retained openings only use retained
 /// entities (both qualified old-path and retained-side ADL), in-place admission
 /// certifies and the edited program compiles and runs under clang 19 and 22.
@@ -400,12 +421,13 @@ int main() {
     }
 }
 
-/// WP-4653: under `RequalSession::with_retained_openings`, querying a
-/// namespace `RefRole::Nns` prefix row (`legacy` or `detail`) of a qualified
-/// old-path use (`legacy::detail::moved()`, `legacy::detail::Helper::get()`,
-/// `void legacy::detail::moved_def() {}`) checks the first non-namespace
-/// member step and refuses `QualifierUnstable` when that member moved, while
-/// keeping retained uses and `using namespace legacy::detail;` certified.
+/// WP-4653 (`[basic.lookup.qual]`, `[namespace.memdef]/2`): under
+/// `RequalSession::with_retained_openings`, querying a namespace `RefRole::Nns`
+/// prefix row (`legacy` or `detail`) of a qualified old-path use
+/// (`legacy::detail::moved()`, `legacy::detail::Helper::get()`,
+/// `void legacy::detail::moved_def() {}`) checks the first non-namespace member
+/// step and refuses `QualifierUnstable` when that member moved, while keeping
+/// retained uses and `using namespace legacy::detail;` certified.
 #[test]
 fn wp4653_split_session_nns_prefix_checks_member_step() {
     let source = "\
@@ -480,5 +502,384 @@ using namespace legacy::detail;
                 Err(RequalReason::QualifierUnstable)
             );
         });
+    }
+}
+
+/// WP-4653 (`[dcl.link]`, `[basic.scope.namespace]`): an unselected opening
+/// inside `extern "C" { ... }` (or nested `extern "C" { extern "C++" { ... } }`)
+/// still counts as a retained opening of the split root, so uses inside it of
+/// moved entities must refuse; clang 19/22 confirm the unguarded rename
+/// silently changes runtime results.
+#[test]
+fn wp4653_in_place_refuses_retained_opening_inside_extern_c() {
+    let cases = [
+        (
+            "extern-c-direct",
+            "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+extern \"C\" { namespace legacy::detail { struct S { int f() { return helper(42); } }; } }
+int main() { return legacy::detail::S{}.f() != 42; }
+",
+        ),
+        (
+            "extern-c-nested-cxx",
+            "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+extern \"C\" { extern \"C++\" { namespace legacy::detail { struct S { int f() { return helper(42); } }; } } }
+int main() { return legacy::detail::S{}.f() != 42; }
+",
+        ),
+    ];
+    for (label, source) in cases {
+        let sources = Sources::new("", source);
+        let edited = source
+            .replacen("namespace legacy::detail {", "namespace acme::detail {", 1)
+            .replacen("int legacy::detail::helper", "int ::acme::detail::helper", 1)
+            .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+        for compat in ["19", "22"] {
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-orig"), source)
+            {
+                assert_eq!(rc, 0, "{label} c{compat}: original must return 0");
+            }
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-edit"), &edited)
+            {
+                assert_ne!(rc, 0, "{label} c{compat}: naive rename silently changed meaning");
+            }
+            assert_in_place_refuses(
+                &sources,
+                compat,
+                &RefusalCase {
+                    label,
+                    source,
+                    decl_anchor: "legacy::detail::anchor",
+                    sel_nth: 0,
+                    forms: &FORMS,
+                    expected: RequalReason::QualifierUnstable,
+                },
+            );
+        }
+    }
+}
+
+/// WP-4653 (`[temp.dep.candidate]`, `[basic.lookup.argdep]`,
+/// `[over.match.oper]/3-4`): TU-scope templates performing dependent
+/// unqualified calls or overloaded operators (including C++20 rewritten
+/// comparisons and reverse splits) must refuse when a split ADL-associated
+/// namespace group under the renamed root declares a matching callable or
+/// operator; clang 19/22 confirm silent runtime changes.
+#[test]
+fn wp4653_in_place_refuses_tu_wide_dependent_adl_calls_and_operators() {
+    let src_call = "\
+int hash_value(long x) { return int(x) + 100; }
+namespace legacy::detail { struct Kept { int n; operator long() const { return n; } }; }
+namespace legacy::detail { int hash_value(legacy::detail::Kept); int anchor(); }
+int legacy::detail::hash_value(legacy::detail::Kept k) { return k.n; }
+int legacy::detail::anchor() { return 0; }
+template<class T> int h(T t) { return hash_value(t); }
+int main() { return h(legacy::detail::Kept{42}) != 42; }
+";
+    let edit_call = src_call
+        .replacen(
+            "namespace legacy::detail { int hash_value",
+            "namespace acme::detail { int hash_value",
+            1,
+        )
+        .replacen("int legacy::detail::hash_value", "int ::acme::detail::hash_value", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+
+    let src_op = "\
+namespace legacy::detail { struct Kept { int n; }; }
+legacy::detail::Kept &operator+=(legacy::detail::Kept &a, long b) { a.n += int(b) + 100; return a; }
+namespace legacy::detail { legacy::detail::Kept &operator+=(legacy::detail::Kept &, int); int anchor(); }
+legacy::detail::Kept &legacy::detail::operator+=(legacy::detail::Kept &a, int b) { a.n += b; return a; }
+int legacy::detail::anchor() { return 0; }
+template<class T> int bump(T t) { t += 1; return t.n; }
+int main() { return bump(legacy::detail::Kept{41}) != 42; }
+";
+    let edit_op = src_op
+        .replacen(
+            "namespace legacy::detail { legacy::detail::Kept &operator+=",
+            "namespace acme::detail { legacy::detail::Kept &operator+=",
+            1,
+        )
+        .replacen(
+            "legacy::detail::Kept &legacy::detail::operator+=",
+            "legacy::detail::Kept &(::acme::detail::operator+=)",
+            1,
+        )
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+
+    let src_rewritten = "\
+namespace legacy::detail { struct Kept { int n; operator int() const { return n; } }; }
+namespace legacy::detail { bool operator==(legacy::detail::Kept a, legacy::detail::Kept b); int anchor(); }
+bool legacy::detail::operator==(legacy::detail::Kept a, legacy::detail::Kept b) { return a.n != b.n; }
+int legacy::detail::anchor() { return 0; }
+template<class T> bool differ(T a, T b) { return a != b; }
+int main() { return !differ(legacy::detail::Kept{1}, legacy::detail::Kept{1}); }
+";
+    let edit_rewritten = src_rewritten
+        .replacen(
+            "namespace legacy::detail { bool operator==",
+            "namespace acme::detail { bool operator==",
+            1,
+        )
+        .replacen("bool legacy::detail::operator==", "bool (::acme::detail::operator==)", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+
+    let src_rev = "\
+int hash_value(long x) { return int(x) + 100; }
+namespace legacy::detail { struct Number { int n; operator long() const { return n; } }; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+namespace legacy::detail { template<class T> int hash_value(T a) { return a.n; } }
+template<class T> int h(T t) { return hash_value(t); }
+int main() { return h(legacy::detail::Number{42}) != 42; }
+";
+    let edit_rev = src_rev
+        .replacen(
+            "namespace legacy::detail { struct Number",
+            "namespace acme::detail { struct Number",
+            1,
+        )
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::Number{42}", "acme::detail::Number{42}", 1);
+
+    for (label, source, edited, sel_nth) in [
+        ("tu-dep-call", src_call, edit_call.as_str(), 1usize),
+        ("tu-dep-op", src_op, edit_op.as_str(), 1usize),
+        ("tu-dep-rewritten", src_rewritten, edit_rewritten.as_str(), 1usize),
+        ("tu-dep-rev", src_rev, edit_rev.as_str(), 0usize),
+    ] {
+        assert_silent_change_and_refuse(
+            &RefusalCase {
+                label,
+                source,
+                decl_anchor: "legacy::detail::anchor",
+                sel_nth,
+                forms: &FORMS,
+                expected: RequalReason::DependentName,
+            },
+            edited,
+        );
+    }
+}
+
+/// WP-4653 positive control (`[temp.dep.candidate]`, `[basic.lookup.argdep]`):
+/// a TU-scope template performing dependent calls and operators whose names are
+/// not declared under any split namespace group of the renamed root still
+/// certifies cleanly.
+#[test]
+fn wp4653_in_place_allows_unrelated_tu_scope_dependent_templates() {
+    let source = "\
+int unrelated_fn(int x) { return x + 1; }
+namespace legacy::detail { int kept() { return 1; } }
+namespace legacy::detail { int moved(); }
+int legacy::detail::moved() { return 41; }
+template<class T> int wrap(T x) { return unrelated_fn(x) + (x - 1); }
+int main() { return (wrap(1) + legacy::detail::moved() - 1) != 42; }
+";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let chosen = opening_nth(fe, "detail", 1);
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            let moved = redecl_row(fe, source, "legacy::detail::moved");
+            assert_eq!(
+                respell_out_of_line_in_place(&session, moved, &[chosen], acme),
+                Ok(vec![acme, detail])
+            );
+        });
+    }
+}
+
+/// WP-4653 (`[temp.dep.candidate]`, `[basic.scope.namespace]`,
+/// `[basic.lookup.argdep]`): macro-spelled dependent calls and operators (both
+/// inside retained openings and inside TU-scope templates, including
+/// token-pasted macros) never fail open when `editable_file_range` is `None`
+/// and refuse with `DependentName`; clang 19/22 confirm silent runtime changes.
+#[test]
+fn wp4653_in_place_refuses_macro_spelled_dependent_uses() {
+    let src_retained_macro = "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+#define CALL(x) helper(x)
+namespace legacy::detail { template<class T> int wrap(T x) { return CALL(x); } }
+int main() { return legacy::detail::wrap(42) != 42; }
+";
+    let src_retained_paste = "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+#define PASTE(a, b) a##b
+namespace legacy::detail { template<class T> int wrap(T x) { return PASTE(hel, per)(x); } }
+int main() { return legacy::detail::wrap(42) != 42; }
+";
+    let src_tu_macro = "\
+int hash_value(long x) { return int(x) + 100; }
+namespace legacy::detail { struct Kept { int n; operator long() const { return n; } }; }
+namespace legacy::detail { int hash_value(legacy::detail::Kept); int anchor(); }
+int legacy::detail::hash_value(legacy::detail::Kept k) { return k.n; }
+int legacy::detail::anchor() { return 0; }
+#define DO_HASH(x) hash_value(x)
+template<class T> int wrap(T x) { return DO_HASH(x); }
+int main() { return wrap(legacy::detail::Kept{42}) != 42; }
+";
+    let edit_tu_macro = src_tu_macro
+        .replacen(
+            "namespace legacy::detail { int hash_value",
+            "namespace acme::detail { int hash_value",
+            1,
+        )
+        .replacen("int legacy::detail::hash_value", "int ::acme::detail::hash_value", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+
+    for (label, source, edited_opt, sel_nth) in [
+        ("macro-retained", src_retained_macro, None, 0usize),
+        ("macro-paste-retained", src_retained_paste, None, 0usize),
+        ("macro-tu-adl", src_tu_macro, Some(edit_tu_macro.as_str()), 1usize),
+    ] {
+        let sources = Sources::new("", source);
+        let edited_owned = source
+            .replacen("namespace legacy::detail {", "namespace acme::detail {", 1)
+            .replacen("int legacy::detail::helper", "int ::acme::detail::helper", 1)
+            .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+        let edited = edited_opt.unwrap_or(edited_owned.as_str());
+        for compat in ["19", "22"] {
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-orig"), source)
+            {
+                assert_eq!(rc, 0, "{label} c{compat}: original must return 0");
+            }
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-edit"), edited)
+            {
+                assert_ne!(rc, 0, "{label} c{compat}: naive rename silently changed meaning");
+            }
+            assert_in_place_refuses(
+                &sources,
+                compat,
+                &RefusalCase {
+                    label,
+                    source,
+                    decl_anchor: "legacy::detail::anchor",
+                    sel_nth,
+                    forms: &FORMS,
+                    expected: RequalReason::DependentName,
+                },
+            );
+        }
+    }
+}
+
+/// WP-4653 (`[basic.scope.namespace]`, `[namespace.memdef]/2`): out-of-line
+/// definitions at translation-unit scope of retained members (free functions,
+/// class member functions, and static data members) perform unqualified lookup
+/// in the retained namespace scope and must refuse when they reference moved
+/// entities; out-of-line retained definitions using only retained entities
+/// still certify and run cleanly under clang 19 and 22.
+#[test]
+fn wp4653_in_place_out_of_line_retained_definitions() {
+    let cases = [
+        (
+            "ool-retained-fn",
+            "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int kept(); }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+int legacy::detail::kept() { return helper(42); }
+int main() { return legacy::detail::kept() != 42; }
+",
+        ),
+        (
+            "ool-retained-member",
+            "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { struct S { int m(); }; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+int legacy::detail::S::m() { return helper(42); }
+int main() { return legacy::detail::S{}.m() != 42; }
+",
+        ),
+        (
+            "ool-retained-static-data",
+            "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { struct S { static int v; }; }
+namespace legacy::detail { int helper(int); int anchor(); }
+int legacy::detail::helper(int x) { return x; }
+int legacy::detail::anchor() { return 0; }
+int legacy::detail::S::v = helper(42);
+int main() { return legacy::detail::S::v != 42; }
+",
+        ),
+    ];
+    for (label, source) in cases {
+        let edited = source
+            .replacen(
+                "namespace legacy::detail { int helper",
+                "namespace acme::detail { int helper",
+                1,
+            )
+            .replacen("int legacy::detail::helper", "int ::acme::detail::helper", 1)
+            .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+        assert_silent_change_and_refuse(
+            &RefusalCase {
+                label,
+                source,
+                decl_anchor: "legacy::detail::anchor",
+                sel_nth: 1,
+                forms: &FORMS,
+                expected: RequalReason::QualifierUnstable,
+            },
+            &edited,
+        );
+    }
+
+    let ok_src = "\
+namespace legacy::detail { int stayed_helper(int x) { return x; } int kept(); }
+namespace legacy::detail { int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int legacy::detail::kept() { return stayed_helper(42); }
+int main() { return legacy::detail::kept() != 42; }
+";
+    let ok_sources = Sources::new("", ok_src);
+    let ok_edited = ok_src
+        .replacen("namespace legacy::detail { int anchor", "namespace acme::detail { int anchor", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+    for compat in ["19", "22"] {
+        ok_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let chosen = opening_nth(fe, "detail", 1);
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            let anchor = redecl_row(fe, ok_src, "legacy::detail::anchor");
+            assert_eq!(
+                respell_out_of_line_in_place(&session, anchor, &[chosen], acme),
+                Ok(vec![acme, detail])
+            );
+        });
+        if let Some(rc) = run_clang_exit_code(&ok_sources, compat, "ool-ok", &ok_edited) {
+            assert_eq!(rc, 0, "ool-ok c{compat}: edited program must return 0");
+        }
     }
 }

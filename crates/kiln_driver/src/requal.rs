@@ -1,5 +1,7 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -52,6 +54,8 @@ use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
 
+type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
+
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
 pub struct RequalSession<'a, 'c> {
@@ -70,6 +74,9 @@ pub struct RequalSession<'a, 'c> {
     written_ref_coverage: OnceCell<WrittenRefCoverage>,
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
+    retained_use_memo: RefCell<RetainedUseCache>,
+    #[cfg(test)]
+    retained_use_scans: Cell<usize>,
 }
 
 impl fmt::Debug for RequalSession<'_, '_> {
@@ -107,6 +114,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             written_ref_coverage: OnceCell::new(),
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
+            retained_use_memo: RefCell::new(HashMap::new()),
+            #[cfg(test)]
+            retained_use_scans: Cell::new(0),
         }
     }
 
