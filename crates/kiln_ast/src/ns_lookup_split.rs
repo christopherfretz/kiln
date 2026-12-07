@@ -557,9 +557,24 @@ impl OpeningSplit {
 
         let mut saw_ordinary = false;
         let mut owner: Option<NsRef> = None;
+        let mut attached: Vec<(DeclId, NsRef)> = Vec::new();
         for r in ast.redecls_of(entity) {
             let r_decl = ast.decls.get(r);
             if r_decl.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if ast.is_block_scope_extern(r) {
+                // A block-scope function or `extern` variable declaration has
+                // the enclosing function as its semantic context and binds in
+                // the innermost enclosing namespace ([basic.link]/6,
+                // [dcl.meaning.general]/3.5). Record its projected enclosing
+                // side and reject if it disagrees with the ordinary
+                // declarations' projected side.
+                let r_home = ast.enclosing_namespace_by_ctx(r);
+                let lexical = self.decl_scope(ast, exact.sm, r)?;
+                let scope =
+                    if self.original(lexical) == r_home { lexical } else { NsRef::Real(r_home) };
+                attached.push((r, scope));
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -569,20 +584,10 @@ impl OpeningSplit {
             ) {
                 return Ok(None);
             }
-            let is_ordinary = !is_friend_decl(ast, r) && !r_decl.misc().local_extern();
-            if is_ordinary {
-                saw_ordinary = true;
-                let scope = self.decl_scope(ast, exact.sm, r)?;
-                if self.original(scope) == r_home {
-                    if owner.is_some_and(|prev| prev != scope) {
-                        return Err(NsViewError::SplitRedeclaration(r));
-                    }
-                    owner = Some(scope);
-                }
-            } else {
-                // An unqualified friend or block-scope `extern` inside the same
-                // original namespace attaches to its lexical side; reject if it
-                // disagrees with the ordinary declarations' projected side.
+            if is_friend_decl(ast, r) {
+                // An unqualified friend inside the same original namespace
+                // attaches to its lexical side; reject if it disagrees with
+                // the ordinary declarations' projected side.
                 let extent = ast.decl_extent(r).or_else(|| {
                     ast.template_info(r)
                         .and_then(|info| info.pattern)
@@ -592,11 +597,17 @@ impl OpeningSplit {
                 if !qualified {
                     let scope = self.decl_scope(ast, exact.sm, r)?;
                     if self.original(scope) == r_home {
-                        if owner.is_some_and(|prev| prev != scope) {
-                            return Err(NsViewError::SplitRedeclaration(r));
-                        }
-                        owner = Some(scope);
+                        attached.push((r, scope));
                     }
+                }
+            } else {
+                saw_ordinary = true;
+                let scope = self.decl_scope(ast, exact.sm, r)?;
+                if self.original(scope) == r_home {
+                    if owner.is_some_and(|prev| prev != scope) {
+                        return Err(NsViewError::SplitRedeclaration(r));
+                    }
+                    owner = Some(scope);
                 }
             }
         }
@@ -606,6 +617,11 @@ impl OpeningSplit {
         let Some(owner) = owner else {
             return Err(NsViewError::Unanswerable(entity));
         };
+        for (r, scope) in attached {
+            if scope != owner {
+                return Err(NsViewError::SplitRedeclaration(r));
+            }
+        }
         if matches!(
             ast.decls.get(entity).kind(),
             DeclKind::FunctionTemplate

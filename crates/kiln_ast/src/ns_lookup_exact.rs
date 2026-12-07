@@ -448,10 +448,26 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             | DeclKind::UsingDirective
             | DeclKind::StaticAssert
             | DeclKind::Empty
-            | DeclKind::Friend => Ok(None),
+            | DeclKind::FileScopeAsm
+            | DeclKind::AccessSpec
+            | DeclKind::Friend
+            | DeclKind::FriendTemplate
+            | DeclKind::Field
+            | DeclKind::ParmVar
+            | DeclKind::ImplicitParam
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::TemplateParamObject
+            | DeclKind::LifetimeExtendedTemporary
+            | DeclKind::RequiresExprBody
+            | DeclKind::Label
+            | DeclKind::ContractResultName
+            | DeclKind::ConstevalBlock => Ok(None),
             DeclKind::UnresolvedUsingValue
             | DeclKind::UnresolvedUsingTypename
-            | DeclKind::UnresolvedUsingIfExists => Err(NsViewError::Unanswerable(decl)),
+            | DeclKind::UnresolvedUsingIfExists
+            | DeclKind::UsingPack => Err(NsViewError::Unanswerable(decl)),
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow | DeclKind::UsingEnum => {
                 let target = ast.using_target(decl).ok_or(NsViewError::Unanswerable(decl))?;
                 self.projected_owner_inner(target, depth + 1)
@@ -558,9 +574,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut saw_ordinary = false;
         let mut owner: Option<NsRef> = None;
         let mut moved_redecls = Vec::new();
+        let mut attached_externs: Vec<(DeclId, NsRef)> = Vec::new();
         for r in ast.redecls_of(entity) {
             let r_decl = ast.decls.get(r);
             if r_decl.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if ast.is_block_scope_extern(r) {
+                self.collect_block_scope_extern_scopes(r, &mut attached_externs);
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -570,7 +591,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             ) {
                 return Ok(None);
             }
-            if is_friend_decl(ast, r) || r_decl.misc().local_extern() {
+            if is_friend_decl(ast, r) {
                 continue;
             }
             saw_ordinary = true;
@@ -599,12 +620,49 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if !saw_ordinary {
             return Ok(None);
         }
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        for (r, scope) in attached_externs {
+            if scope != owner {
+                return Err(NsViewError::SplitRedeclaration(r));
+            }
+        }
         for r in moved_redecls {
             if view.partial_move(r, Friends::Attached) {
                 return Err(NsViewError::Unanswerable(r));
             }
         }
-        Ok(owner)
+        Ok(Some(owner))
+    }
+
+    /// Collects the projected enclosing namespace(s) of a block-scope function
+    /// or `extern` variable declaration `r` ([basic.link]/6,
+    /// [dcl.meaning.general]/3.5) under the non-split counterfactual view.
+    fn collect_block_scope_extern_scopes(&self, r: DeclId, out: &mut Vec<(DeclId, NsRef)>) {
+        let view = &self.view;
+        let ast = view.ast;
+        let r_home = ast.enclosing_namespace_by_ctx(r);
+        let mut enclosing_removed = false;
+        let mut enclosing_adds = Vec::new();
+        let mut cur = ast.decls.lexical_ctx(r);
+        for _ in 0..CHAIN_BOUND {
+            let Some(c) = cur else { break };
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                break;
+            }
+            if view.in_remove(c) {
+                enclosing_removed = true;
+            }
+            enclosing_adds.extend_from_slice(view.add_namespaces_of(c));
+            cur = ast.decls.lexical_ctx(c);
+        }
+        if !enclosing_removed {
+            out.push((r, NsRef::Real(r_home)));
+        }
+        for ns in enclosing_adds {
+            out.push((r, ns));
+        }
     }
 
     /// Spells the named namespaces from the translation unit down to
