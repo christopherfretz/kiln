@@ -15772,9 +15772,10 @@ fn wp4477_many_macro_spelled_members_stay_linear() {
 
 /// WP-4477 (`[temp.inst]`, `[dcl.decl]`): function types written inside a
 /// decl-specifier (template arguments like `Fn<void(typename T::X)>`,
-/// `Id<void(*)(typename T::X)>`, `typeof(void(typename T::X))`, or combined
-/// with declarator-level function-pointer params) must keep the decl-specifier
-/// floor and never skip their parameter occurrences before the declarator-id.
+/// `Id<void(*)(typename T::X)>`, `__typeof__(void(typename T::X))`,
+/// `decltype(...)`, or combined with declarator-level function-pointer params)
+/// must keep the decl-specifier floor and never skip their parameter
+/// occurrences before the declarator-id.
 #[test]
 fn wp4477_function_type_in_decl_specifier_keeps_its_spec_rows() {
     let src = r"
@@ -15788,6 +15789,9 @@ template <class T> struct Handler {
     Fn<void(typename T::X)> on_b;
     Fn<void(PASS(typename T::X))> on_c;
     Id<void(*)(typename T::X)> on_d;
+    __typeof__(void(typename T::X)) *on_e;
+    typedef __typeof__(void(typename T::X)) typeof_fn_t;
+    decltype(static_cast<void(*)(typename T::X)>(nullptr)) on_f;
     Fn<void(typename T::X)> (*g)(typename T::X), (*h)(typename T::X);
     Fn<void(typename T::X)> single_only;
     typename T::X last;
@@ -15830,7 +15834,455 @@ Solo<S2> s2;
                     );
                 }
             }
-            assert_eq!(dep_x, 10, "keys={keys}: expected 10 dependent X entries");
+            assert_eq!(dep_x, 13, "keys={keys}: expected 13 dependent X entries");
         });
+    }
+}
+
+/// WP-4477 (`[temp.inst]`, `[dcl.decl]`): generated declarator shape matrix
+/// covering every declarator chunk (plain, pointer, lvalue/rvalue ref, constant
+/// and dependent-sized array, function pointer, member data pointer, member
+/// function pointer, nested combinations, trailing return types, typedefs,
+/// static data members, type aliases, member-function leading returns, and
+/// named/unnamed parameters), dependent `T::X` in every position (decl-specifier,
+/// class qualifier, parameter list, prefix/trailing return, array bound),
+/// cardinality (1 member, 2 members, shared decl-specifier), and plain + macro
+/// spellings. Asserts per-occurrence `(line:col)` specialization rows with zero
+/// silent drops and zero spec misses.
+#[test]
+#[allow(clippy::too_many_lines, reason = "generated declarator shape matrix")]
+fn wp4477_declarator_shape_matrix() {
+    struct Case {
+        name: String,
+        body: String,
+        /// Exact expected count of dependent `X` rows in `written_refs`.
+        /// When `check_source_locs` is true, also verifies every `::X`
+        /// `(line, col)` in `body` has 2 distinct specialization rows.
+        expected_x: usize,
+        check_source_locs: bool,
+    }
+
+    fn count_source_x(body: &str) -> usize {
+        body.match_indices("::X").count()
+    }
+
+    fn push_plain(cases: &mut Vec<Case>, name: impl Into<String>, body: impl Into<String>) {
+        let body = body.into();
+        let expected_x = count_source_x(&body);
+        assert!(expected_x > 0, "matrix cell must contain at least one ::X");
+        cases.push(Case { name: name.into(), body, expected_x, check_source_locs: true });
+    }
+
+    fn push_macro(
+        cases: &mut Vec<Case>,
+        name: impl Into<String>,
+        body: impl Into<String>,
+        expected_x: usize,
+    ) {
+        cases.push(Case {
+            name: name.into(),
+            body: body.into(),
+            expected_x,
+            check_source_locs: false,
+        });
+    }
+
+    let mut cases = Vec::new();
+
+    // 1. Declarator chunk x decl-specifier matrix (single, pair, shared decl-specifier).
+    let value_bases = [
+        ("int", "int"),
+        ("dep", "typename T::X"),
+        ("fn_dep", "Fn<typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass", "PASS(typename T::X)"),
+        ("typeof_fnptr", "__typeof__(void(*)(typename T::X))"),
+        ("decltype_fnptr", "decltype(static_cast<void(*)(typename T::X)>(nullptr))"),
+    ];
+    let ret_bases = [
+        ("void", "void"),
+        ("dep", "typename T::X"),
+        ("fn_dep", "Fn<typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass", "PASS(typename T::X)"),
+    ];
+    let classes = [
+        ("fn_x", "Fn<typename T::X>"),
+        ("pair_xx", "Pair<typename T::X, typename T::X>"),
+        ("fn_sig", "Fn<void(typename T::X)>"),
+        ("pass_fn_x", "Fn<PASS(typename T::X)>"),
+    ];
+    let params =
+        [("dep", "typename T::X"), ("fn_x", "Fn<typename T::X>"), ("pass", "PASS(typename T::X)")];
+
+    // Plain, pointer, lvalue ref, rvalue ref, constant array, dependent-sized array.
+    for (bname, base) in value_bases {
+        if base != "int" {
+            push_plain(&mut cases, format!("plain_1_{bname}"), format!("{base} a;"));
+            push_plain(&mut cases, format!("plain_2_{bname}"), format!("{base} a;\n{base} b;"));
+            push_plain(&mut cases, format!("plain_shared_{bname}"), format!("{base} a, b;"));
+            push_plain(&mut cases, format!("ptr_2_{bname}"), format!("{base} *a;\n{base} *b;"));
+            push_plain(&mut cases, format!("ptr_shared_{bname}"), format!("{base} *a, *b;"));
+            push_plain(&mut cases, format!("lref_2_{bname}"), format!("{base} &a;\n{base} &b;"));
+            push_plain(&mut cases, format!("rref_2_{bname}"), format!("{base} &&a;\n{base} &&b;"));
+            push_plain(
+                &mut cases,
+                format!("arr_const_2_{bname}"),
+                format!("{base} a[2];\n{base} b[2];"),
+            );
+        }
+        push_plain(
+            &mut cases,
+            format!("arr_dep_1_{bname}"),
+            format!("{base} a[sizeof(typename T::X)];"),
+        );
+        push_plain(
+            &mut cases,
+            format!("arr_dep_shared_{bname}"),
+            format!("{base} a[sizeof(typename T::X)], b[sizeof(typename T::X)];"),
+        );
+    }
+
+    // Function pointers across return base x param x cardinality.
+    for (bname, base) in ret_bases {
+        for (pname, param) in params {
+            push_plain(
+                &mut cases,
+                format!("fnptr_1_{bname}_{pname}"),
+                format!("{base} (*fp)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("fnptr_2_{bname}_{pname}"),
+                format!("{base} (*fp)({param});\n{base} (*fq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("fnptr_shared_{bname}_{pname}"),
+                format!("{base} (*fp)({param}), (*fq)({param});"),
+            );
+        }
+    }
+
+    // Member data pointers across value base x class x cardinality.
+    for (bname, base) in [("int", "int"), ("dep", "typename T::X"), ("fn_dep", "Fn<typename T::X>")]
+    {
+        for (cname, cls) in
+            [("fn_x", "Fn<typename T::X>"), ("pair_xx", "Pair<typename T::X, typename T::X>")]
+        {
+            push_plain(
+                &mut cases,
+                format!("mdata_1_{bname}_{cname}"),
+                format!("{base} {cls}::*mp;"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mdata_2_{bname}_{cname}"),
+                format!("{base} {cls}::*mp;\n{base} {cls}::*mq;"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mdata_shared_{bname}_{cname}"),
+                format!("{base} {cls}::*mp, {cls}::*mq;"),
+            );
+        }
+    }
+
+    // Member function pointers across return base x class x param x cardinality (q01, q02, q09).
+    for (bname, base) in ret_bases {
+        for (cname, cls) in classes {
+            let param = if bname == "pass" { "PASS(typename T::X)" } else { "typename T::X" };
+            push_plain(
+                &mut cases,
+                format!("mfn_1_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_2_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param});\n{base} ({cls}::*mq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_shared_int_dep_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)(int), ({cls}::*mq)({param});"),
+            );
+            push_plain(
+                &mut cases,
+                format!("mfn_shared_both_{bname}_{cname}"),
+                format!("{base} ({cls}::*mp)({param}), ({cls}::*mq)({param});"),
+            );
+        }
+    }
+
+    // Nested combinations (fn-ptr returning fn-ptr, fn-ptr returning mfn-ptr,
+    // mfn-ptr returning mfn-ptr, array/dep-array/ref of mfn-ptr, ptr-to-array-of-fn-ptr,
+    // trailing return types, dynamic exc / noexcept, typedefs, static, aliases,
+    // member fn leading return, named/unnamed params).
+    let nested_plain = [
+        (
+            "nested_fnptr_ret_fnptr",
+            "void (*(*fp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (*(*fq)(Fn<typename T::X>))(typename T::X);",
+        ),
+        (
+            "nested_fnptr_ret_mfnptr",
+            "void (Fn<typename T::X>::*(*fp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*(*fq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ret_mfnptr",
+            "void (Fn<typename T::X>::*(Fn<typename T::X>::*mp)(typename T::X))(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*(Fn<typename T::X>::*mq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ret_mfnptr_shared",
+            "Fn<typename T::X> (Fn<typename T::X>::*(Fn<typename T::X>::*mp)(int))(typename T::X),\n\
+             (Fn<typename T::X>::*(Fn<typename T::X>::*mq)(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_arr_const",
+            "void (Fn<typename T::X>::*arr[2])(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*arr2[2])(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_arr_dep",
+            "void (Fn<typename T::X>::*arr[sizeof(typename T::X)])(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*arr2[sizeof(typename T::X)])(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_ref",
+            "void (Fn<typename T::X>::*&ref)(typename T::X);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*&&rref)(typename T::X);",
+        ),
+        (
+            "nested_ptr_to_arr_of_fnptr",
+            "void (*(*pa)[2])(typename T::X);\n\
+             Fn<typename T::X> (*(*pb)[sizeof(typename T::X)])(typename T::X);",
+        ),
+        (
+            "nested_trailing_ret_fnptr",
+            "auto (*fp)(typename T::X) -> Fn<typename T::X>;\n\
+             auto (*fq)(typename T::X) -> typename T::X;",
+        ),
+        (
+            "nested_trailing_ret_mfnptr",
+            "auto (Fn<typename T::X>::*mp)(typename T::X) -> Fn<typename T::X>;\n\
+             auto (Fn<typename T::X>::*mq)(typename T::X) -> typename T::X;",
+        ),
+        (
+            "nested_trailing_ret_mfnptr_nested_typeid",
+            "auto (Fn<typename T::X>::*mp)(typename T::X) -> void (Fn<typename T::X>::*)(typename T::X);",
+        ),
+        (
+            "nested_trailing_ret_mfnptr_arr_ref",
+            "auto (Fn<typename T::X>::*arr[2])(typename T::X) -> Fn<typename T::X>;\n\
+             auto (Fn<typename T::X>::*&ref)(typename T::X) -> Fn<typename T::X>;",
+        ),
+        (
+            "nested_mfnptr_in_template_arg_and_declarator",
+            "Fn<void (Fn<typename T::X>::*)(typename T::X)> (Fn<typename T::X>::*mp)(typename T::X),\n\
+             (Fn<typename T::X>::*mq)(typename T::X);",
+        ),
+        (
+            "nested_mfnptr_noexcept",
+            "void (Fn<typename T::X>::*mp)(typename T::X) noexcept(sizeof(typename T::X) > 0);\n\
+             auto (*fp)(typename T::X) noexcept(sizeof(typename T::X) > 0) -> typename T::X;\n\
+             auto (Fn<typename T::X>::*mq)(typename T::X) noexcept(sizeof(typename T::X) > 0) -> Fn<typename T::X>;",
+        ),
+        (
+            "nested_typedef_mfnptr",
+            "typedef void (Fn<typename T::X>::*mp_t)(int), (Fn<typename T::X>::*mq_t)(typename T::X);",
+        ),
+        (
+            "nested_static_mfnptr",
+            "static void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);",
+        ),
+        (
+            "nested_using_alias_mfnptr",
+            "using u1 = void (Fn<typename T::X>::*)(typename T::X);\n\
+             using u2 = Fn<typename T::X> (Fn<typename T::X>::*)(typename T::X);",
+        ),
+        (
+            "nested_member_fn_leading_ret_mfnptr",
+            "void (Fn<typename T::X>::* get(typename T::X))(typename T::X);",
+        ),
+        (
+            "nested_member_fn_params_mfnptr",
+            "void take_named(void (Fn<typename T::X>::*p)(typename T::X));\n\
+             void take_unnamed(void (Fn<typename T::X>::*)(typename T::X));",
+        ),
+        (
+            "nested_typeof_and_decltype_with_mfnptr",
+            "typedef __typeof__(void(typename T::X)) tf1, tf2;\n\
+             __typeof__(void(typename T::X)) *p1, *p2;\n\
+             __typeof__(void(*)(typename T::X)) (Fn<typename T::X>::*mp)(typename T::X);\n\
+             decltype(static_cast<void(*)(typename T::X)>(nullptr)) (Fn<typename T::X>::*mq)(typename T::X);\n\
+             decltype(sizeof(typename T::X)) (Fn<typename T::X>::*mr)(typename T::X);",
+        ),
+        (
+            "nested_same_fn_type_in_ret_class_param",
+            "Fn<typename T::X> (Fn<typename T::X>::*mp)(Fn<typename T::X>);\n\
+             Fn<typename T::X> (Fn<typename T::X>::*mq)(int), (Fn<typename T::X>::*mr)(Fn<typename T::X>);\n\
+             void (*(*fp)(Fn<typename T::X>))(Fn<typename T::X>);",
+        ),
+        (
+            "nested_cv_ref_qualified_mfnptr",
+            "void (Fn<typename T::X>::* const mp)(typename T::X) const &;\n\
+             void (Fn<typename T::X>::*mq)(typename T::X) const, (Fn<typename T::X>::*mr)(typename T::X) volatile &&;",
+        ),
+        (
+            "nested_multi_param_mfnptr_and_fnptr",
+            "void (Fn<typename T::X>::*mp)(typename T::X, Fn<typename T::X>, PASS(typename T::X));\n\
+             void (*(*fp)(typename T::X, int))(int, typename T::X);",
+        ),
+        (
+            "nested_ptr_to_mptr_and_grouped_parens",
+            "void (Fn<typename T::X>::**mpp)(typename T::X);\n\
+             int Fn<typename T::X>::**mdp;\n\
+             int (Fn<typename T::X>::*(*pa)[2]);\n\
+             void ((Fn<typename T::X>::*(gp)))(typename T::X);\n\
+             Fn<typename T::X> ((*gfp))(typename T::X);",
+        ),
+        (
+            "nested_2d_dep_arr_and_fn_ret_ptr_to_dep_arr",
+            "void (Fn<typename T::X>::*arr[sizeof(typename T::X)][sizeof(typename T::X)])(typename T::X);\n\
+             Fn<typename T::X> (*get(typename T::X))[sizeof(typename T::X)];",
+        ),
+        (
+            "nested_pass_shared_mfnptr",
+            "PASS(void) (Fn<PASS(typename T::X)>::*mp)(int), (Fn<PASS(typename T::X)>::*mq)(PASS(typename T::X));",
+        ),
+    ];
+    for (name, body) in nested_plain {
+        push_plain(&mut cases, name, body);
+    }
+
+    // Macro-spelled cells (q06 and macro variants).
+    push_macro(&mut cases, "macro_full_mfn_1", "DECL_MP(mp)", 2);
+    push_macro(&mut cases, "macro_full_mfn_2", "DECL_MP(mp)\nDECL_MP(mq)", 4);
+    push_macro(&mut cases, "macro_two_shared_mfn", "TWO_MP", 3);
+    push_macro(&mut cases, "macro_dup_arg_mfn_1", "DUP_MP(typename T::X, mp)", 2);
+    push_macro(
+        &mut cases,
+        "macro_dup_arg_mfn_2",
+        "DUP_MP(typename T::X, mp)\nDUP_MP(typename T::X, mq)",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_reorder_arg_mfn",
+        "REORD_MP(mp, Fn<typename T::X>, typename T::X)\n\
+         REORD_MP(mq, Fn<typename T::X>, typename T::X)",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_split_head_mfn",
+        "MP_HEAD mp)(typename T::X);\nMP_HEAD mq)(typename T::X);",
+        4,
+    );
+    push_macro(
+        &mut cases,
+        "macro_spec_shared_mfn",
+        "SPEC_FN (Fn<typename T::X>::*mp)(typename T::X), (Fn<typename T::X>::*mq)(typename T::X);",
+        5,
+    );
+
+    let preamble = "\
+#define PASS(x) x
+#define DECL_MP(id) void (Fn<typename T::X>::*id)(typename T::X);
+#define TWO_MP void (Fn<typename T::X>::*mp)(int), (Fn<typename T::X>::*mq)(typename T::X);
+#define DUP_MP(TY, ID) void (Fn<TY>::*ID)(TY);
+#define REORD_MP(ID, CLS, ARG) void (CLS::*ID)(ARG);
+#define MP_HEAD void (Fn<typename T::X>::*
+#define SPEC_FN Fn<typename T::X>
+template <class F> struct Fn {};
+template <class A, class B> struct Pair {};
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template <class T> struct Box {
+";
+    let epilogue = "\n};\nint _sz1 = sizeof(Box<S1>);\nint _sz2 = sizeof(Box<S2>);\n";
+
+    let body_start_line = preamble.lines().count() as u32 + 1;
+    assert!(cases.len() >= 100, "expected >= 100 matrix cells, got {}", cases.len());
+
+    for case in &cases {
+        let src = format!("{preamble}{}{epilogue}", case.body);
+        let expected_locs: Vec<(u32, u32)> = if case.check_source_locs {
+            let mut locs = Vec::new();
+            for (idx, line) in case.body.lines().enumerate() {
+                let line_no = body_start_line + idx as u32;
+                for (pos, _) in line.match_indices("::X") {
+                    let col_no = (pos + 2) as u32 + 1; // 1-based column of 'X'
+                    locs.push((line_no, col_no));
+                }
+            }
+            locs
+        } else {
+            Vec::new()
+        };
+
+        for keys in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "case={} keys={keys}: unexpected spec misses: {:?}\nsrc:\n{src}",
+                    case.name,
+                    refs.spec_misses()
+                );
+                let mut found_locs = Vec::new();
+                let mut dep_x_count = 0usize;
+                for (id, row) in refs.iter() {
+                    if row.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                        && row.role == RefRole::Type
+                        && sm.span_text(row.range) == Some("X")
+                    {
+                        dep_x_count += 1;
+                        let specs: Vec<_> = refs.specs_of(id).collect();
+                        let lc = sm.line_col(sm.spelling_loc(row.range.lo)).unwrap();
+                        assert_eq!(
+                            specs.len(),
+                            2,
+                            "case={} keys={keys}: X at {}:{} expected 2 spec rows, got {specs:?}\nsrc:\n{src}",
+                            case.name,
+                            lc.line,
+                            lc.col
+                        );
+                        assert!(
+                            specs[0].1.entity.is_some()
+                                && specs[1].1.entity.is_some()
+                                && specs[0].1.entity != specs[1].1.entity,
+                            "case={} keys={keys}: X at {}:{} spec rows must resolve to distinct S1::X / S2::X entities, got {specs:?}",
+                            case.name,
+                            lc.line,
+                            lc.col
+                        );
+                        found_locs.push((lc.line, lc.col));
+                    }
+                }
+                assert_eq!(
+                    dep_x_count, case.expected_x,
+                    "case={} keys={keys}: expected {} dependent X entries, got {dep_x_count}\nsrc:\n{src}",
+                    case.name, case.expected_x
+                );
+                if case.check_source_locs {
+                    found_locs.sort_unstable();
+                    assert_eq!(
+                        found_locs, expected_locs,
+                        "case={} keys={keys}: mismatch in per-occurrence (line, col) positions\nsrc:\n{src}",
+                        case.name
+                    );
+                }
+            });
+        }
     }
 }

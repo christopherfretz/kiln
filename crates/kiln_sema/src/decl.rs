@@ -5930,6 +5930,7 @@ impl Sema<'_, '_> {
             && self.is_instantiation_dependent_type(underlying)
         {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
+            self.note_decl_start_loc(td, ds.loc, d.loc, d.name_loc());
             self.note_type_spec_loc(td, ds, d.name_loc());
         } else if ds.loc.is_valid() && ds.loc != d.name_loc() && self.in_unnamed_class() {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
@@ -8505,6 +8506,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.decls.cold.begin_loc.insert(f, ds.loc);
         }
         if self.is_instantiation_dependent_type(ty) {
+            self.note_decl_start_loc(f, ds.loc, d.loc, d.name_loc());
             self.note_type_spec_loc(f, ds, d.name_loc());
             self.note_ref_loc(f, d, ty);
         }
@@ -9534,6 +9536,7 @@ impl Sema<'_, '_> {
         // As for a typedef (§5.8): `static int (*s)(typename T::type);`.
         if ds.loc.is_valid() && ds.loc != d.name_loc() && self.is_instantiation_dependent_type(ty) {
             let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            self.note_decl_start_loc(v, ds.loc, d.loc, d.name_loc());
             self.note_type_spec_loc(v, ds, d.name_loc());
         } else if ds.loc.is_valid()
             && ds.loc != d.name_loc()

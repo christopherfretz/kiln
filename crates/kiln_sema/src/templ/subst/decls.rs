@@ -806,9 +806,20 @@ impl Substituter<'_, '_, '_> {
         let sm = self.sema.diags.sm();
         match self.sema.ast.decls.cold.begin_loc.get(d) {
             Some(&begin) if crate::templ::written::token_cmp(sm, begin, loc).is_lt() => {
+                let declarator_begin = self
+                    .sema
+                    .templ
+                    .decl_start_locs
+                    .get(&d)
+                    .copied()
+                    .filter(|&db| {
+                        crate::templ::written::token_cmp(sm, begin, db).is_lt()
+                            && crate::templ::written::token_cmp(sm, db, loc).is_lt()
+                    })
+                    .unwrap_or(Loc::INVALID);
                 WrittenScope {
                     anchor: loc,
-                    side: WrittenSide::DeclExpansion,
+                    side: WrittenSide::DeclExpansion { declarator_begin },
                     bound: begin,
                     limit: Loc::INVALID,
                 }
@@ -2199,6 +2210,11 @@ impl Substituter<'_, '_, '_> {
         if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(d) {
             let _ = self.sema.ast.decls.cold.begin_loc.insert(f, b);
         }
+        if let Some(&db) = self.sema.templ.decl_start_locs.get(&d)
+            && self.sema.is_instantiation_dependent_type(ty)
+        {
+            self.sema.templ.decl_start_locs.insert(f, db);
+        }
         Ok(f)
     }
 
@@ -2327,6 +2343,9 @@ impl Substituter<'_, '_, '_> {
             && self.sema.is_instantiation_dependent_type(ty)
         {
             let _ = self.sema.ast.decls.cold.begin_loc.insert(new, b);
+            if let Some(&db) = self.sema.templ.decl_start_locs.get(&d) {
+                self.sema.templ.decl_start_locs.insert(new, db);
+            }
         }
     }
 

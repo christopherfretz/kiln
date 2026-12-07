@@ -6,9 +6,10 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::{
-    ArgView, ExcSpec, ExprOperand, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
+    ArgView, ConstArray, ExcSpec, ExprOperand, FuncInfo, FuncProto, Quals, TemplateArg,
+    TemplateName, TypeFlags, TypeOfOperand, TypeView,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, TypeId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -24,6 +25,74 @@ use crate::templ::written::{NestedParam, WrittenKey};
 enum TypeUse {
     Type,
     Qualifier { rebuilt_prefix: Option<NnsId> },
+}
+
+/// One peeled declarator chunk for written-order substitution (§5.8, WP-4477).
+/// Stored outermost-AST-node (innermost declarator chunk) first.
+enum DeclFrame {
+    Pointer {
+        quals: Quals,
+    },
+    LValueRef {
+        quals: Quals,
+        ref_at: Option<Loc>,
+    },
+    RValueRef {
+        quals: Quals,
+        ref_at: Option<Loc>,
+    },
+    MemberPointer {
+        quals: Quals,
+        class: TypeId,
+        subst_class: Option<QualType>,
+    },
+    ConstantArray {
+        quals: Quals,
+        arr: ConstArray,
+        inst_bound: Option<ExprId>,
+        subst_bound: Option<ExprId>,
+    },
+    IncompleteArray {
+        quals: Quals,
+    },
+    VariableArray {
+        quals: Quals,
+        size: ExprId,
+        subst_size: Option<ExprId>,
+    },
+    DependentSizedArray {
+        quals: Quals,
+        size: ExprOperand,
+        subst_size: Option<ExprId>,
+    },
+    QualifiedArray {
+        quals: Quals,
+        arr_quals: Quals,
+    },
+    Function {
+        quals: Quals,
+        orig_q: QualType,
+        proto: FuncProto,
+        subst_ret: Option<QualType>,
+        subst_params: Option<(Vec<QualType>, FuncInfo, ExcSpec)>,
+    },
+    Paren {
+        quals: Quals,
+    },
+    Decayed {
+        quals: Quals,
+    },
+    ExtQual {
+        quals: Quals,
+        orig_q: QualType,
+        base: QualType,
+        word: u32,
+    },
+    DependentAddrSpace {
+        quals: Quals,
+        space: ExprOperand,
+        subst_space: Option<(ExprId, Loc)>,
+    },
 }
 
 impl Substituter<'_, '_, '_> {
@@ -147,6 +216,26 @@ impl Substituter<'_, '_, '_> {
         self.ty_with_use(q, loc, TypeUse::Qualifier { rebuilt_prefix })
     }
 
+    fn is_declarator_chunk(view: &TypeView) -> bool {
+        matches!(
+            view,
+            TypeView::Pointer(_)
+                | TypeView::LValueRef(_)
+                | TypeView::RValueRef(_)
+                | TypeView::MemberPointer { .. }
+                | TypeView::ConstantArray(_)
+                | TypeView::IncompleteArray(_)
+                | TypeView::VariableArray { .. }
+                | TypeView::DependentSizedArray { .. }
+                | TypeView::QualifiedArray { .. }
+                | TypeView::Function(_)
+                | TypeView::Paren(_)
+                | TypeView::Decayed { .. }
+                | TypeView::ExtQual { .. }
+                | TypeView::DependentAddrSpace { .. }
+        )
+    }
+
     fn ty_with_use(&mut self, q: QualType, loc: Loc, use_: TypeUse) -> SubstResult<QualType> {
         if let Some(qual) = self.ci_rebuild {
             // Rebuilt in the current instantiation, not substituted.
@@ -160,25 +249,18 @@ impl Substituter<'_, '_, '_> {
             return Ok(q);
         }
         self.check_stack(|_| loc)?;
+        let view = self.sema.ast.types.view(q.ty());
+        if !(self.own_fn_type && matches!(view, TypeView::Function(_)))
+            && Self::is_declarator_chunk(&view)
+        {
+            return self.subst_declarator_chain(q, loc);
+        }
         let saved_decl_exp = if let Some(sc) = self.written_scope
-            && sc.side == crate::templ::written::WrittenSide::DeclExpansion
+            && matches!(sc.side, crate::templ::written::WrittenSide::DeclExpansion { .. })
             && !matches!(
-                self.sema.ast.types.view(q.ty()),
-                TypeView::Pointer(_)
-                    | TypeView::LValueRef(_)
-                    | TypeView::RValueRef(_)
-                    | TypeView::MemberPointer { .. }
-                    | TypeView::ConstantArray(_)
-                    | TypeView::IncompleteArray(_)
-                    | TypeView::VariableArray { .. }
-                    | TypeView::DependentSizedArray { .. }
-                    | TypeView::QualifiedArray { .. }
-                    | TypeView::Function(_)
-                    | TypeView::Paren(_)
-                    | TypeView::Decayed { .. }
+                view,
+                TypeView::Function(_)
                     | TypeView::Attributed { .. }
-                    | TypeView::ExtQual { .. }
-                    | TypeView::DependentAddrSpace { .. }
                     | TypeView::PackExpansion { .. }
             ) {
             let prev = self.written_scope;
@@ -195,10 +277,633 @@ impl Substituter<'_, '_, '_> {
             self.written_scope = prev;
         }
         let inner = res?;
+        self.qualify_checked(inner, q.quals())
+    }
+
+    fn qualify_checked(&mut self, inner: QualType, quals: Quals) -> SubstResult<QualType> {
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);
         }
-        Ok(self.sema.ast.types.qualify(inner, q.quals()))
+        Ok(self.sema.ast.types.qualify(inner, quals))
+    }
+
+    /// Substitutes a declarator type chain (`d_0(d_1(...d_{k-1}(B)...))`) in
+    /// C++ written token order (§5.8, WP-4477):
+    /// 1. Base type `B` (decl-specifier, left of the declarator);
+    /// 2. Declarator prefixes outer-to-inner (`MemberPointer::class`, left of
+    ///    the declarator-id; under `DeclExpansion`, starting from
+    ///    `declarator_begin` when distinct from `begin_loc`);
+    /// 3. Declarator suffixes inner-to-outer (`Function` parameters / exception
+    ///    specifications / trailing return types, array bounds, dependent
+    ///    address spaces; under `DeclExpansion`, advancing the floor to `loc`);
+    /// 4. Bottom-up rebuild of deferred chunks with their semantic checks and
+    ///    qualifiers.
+    #[allow(clippy::too_many_lines, reason = "4-phase written-order declarator substitution")]
+    fn subst_declarator_chain(&mut self, q: QualType, loc: Loc) -> SubstResult<QualType> {
+        let mut frames = Vec::new();
+        let mut cur = q;
+        let base = loop {
+            let flags = self.sema.ast.types.qflags(cur);
+            if !Sema::dependent_flags(flags) && !flags.contains(TypeFlags::VARIABLY_MODIFIED) {
+                break Some(cur);
+            }
+            let quals = cur.quals();
+            match self.sema.ast.types.view(cur.ty()) {
+                TypeView::Pointer(p) => {
+                    frames.push(DeclFrame::Pointer { quals });
+                    cur = p;
+                }
+                TypeView::LValueRef(p) => {
+                    frames.push(DeclFrame::LValueRef { quals, ref_at: None });
+                    cur = p;
+                }
+                TypeView::RValueRef(p) => {
+                    frames.push(DeclFrame::RValueRef { quals, ref_at: None });
+                    cur = p;
+                }
+                TypeView::MemberPointer { pointee, class } => {
+                    frames.push(DeclFrame::MemberPointer { quals, class, subst_class: None });
+                    cur = pointee;
+                }
+                TypeView::ConstantArray(arr) => {
+                    let inst_bound = self.sema.ast.types.inst_bound(&arr);
+                    frames.push(DeclFrame::ConstantArray {
+                        quals,
+                        arr,
+                        inst_bound,
+                        subst_bound: None,
+                    });
+                    cur = arr.elem;
+                }
+                TypeView::IncompleteArray(elem) => {
+                    frames.push(DeclFrame::IncompleteArray { quals });
+                    cur = elem;
+                }
+                TypeView::VariableArray { elem, size } => {
+                    frames.push(DeclFrame::VariableArray { quals, size, subst_size: None });
+                    cur = elem;
+                }
+                TypeView::DependentSizedArray { elem, size } => {
+                    frames.push(DeclFrame::DependentSizedArray { quals, size, subst_size: None });
+                    cur = elem;
+                }
+                TypeView::QualifiedArray { quals: arr_quals, base } => {
+                    frames.push(DeclFrame::QualifiedArray { quals, arr_quals });
+                    cur = base.into();
+                }
+                TypeView::Function(proto) => {
+                    let trailing = proto.info().trailing_return();
+                    frames.push(DeclFrame::Function {
+                        quals,
+                        orig_q: cur.without_quals(),
+                        proto,
+                        subst_ret: None,
+                        subst_params: None,
+                    });
+                    if trailing {
+                        break None;
+                    }
+                    cur = proto.ret();
+                }
+                TypeView::Paren(inner) => {
+                    frames.push(DeclFrame::Paren { quals });
+                    cur = inner;
+                }
+                TypeView::Decayed { original, .. } => {
+                    frames.push(DeclFrame::Decayed { quals });
+                    cur = original;
+                }
+                TypeView::ExtQual { base, word } => {
+                    frames.push(DeclFrame::ExtQual {
+                        quals,
+                        orig_q: cur.without_quals(),
+                        base,
+                        word,
+                    });
+                    cur = base;
+                }
+                TypeView::DependentAddrSpace { pointee, space } => {
+                    frames.push(DeclFrame::DependentAddrSpace { quals, space, subst_space: None });
+                    cur = pointee;
+                }
+                _ => break Some(cur),
+            }
+        };
+
+        // The outermost reference takes `ref_loc` before recursing, matching
+        // `ReferenceTypeLoc`.
+        for frame in &mut frames {
+            match frame {
+                DeclFrame::LValueRef { ref_at, .. } | DeclFrame::RValueRef { ref_at, .. } => {
+                    *ref_at = Some(self.ref_loc.take().unwrap_or(loc));
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        let decl_scope = self.written_scope.and_then(|sc| {
+            if sc.anchor == loc
+                && let crate::templ::written::WrittenSide::DeclExpansion { declarator_begin } =
+                    sc.side
+            {
+                Some((sc, declarator_begin))
+            } else {
+                None
+            }
+        });
+
+        // Phase 1: substitute base (decl-specifier). Non-declarator base types
+        // automatically degrade `DeclExpansion` to plain `Expansion` in
+        // `ty_with_use`, preserving the decl-specifier floor.
+        let mut built = match base {
+            Some(base_ty) => Some(self.ty(base_ty, loc)?),
+            None => None,
+        };
+
+        // Phase 2: outer-to-inner prefixes (`MemberPointer::class`) and
+        // immediate rebuild of non-deferred chunks (so SFINAE/return-type
+        // errors fail before parameter substitution).
+        let mut deferred_from: Option<usize> = None;
+        for i in (0..frames.len()).rev() {
+            match &mut frames[i] {
+                DeclFrame::MemberPointer { quals, class, subst_class } => {
+                    let cls = QualType::unqual(*class);
+                    let quals = *quals;
+                    let saved_scope = decl_scope.map(|(sc, db)| {
+                        let prev = self.written_scope;
+                        let bound = if db.is_valid() { db } else { sc.bound };
+                        self.written_scope = Some(crate::templ::written::WrittenScope {
+                            side: crate::templ::written::WrittenSide::Expansion {
+                                include_end: true,
+                            },
+                            bound,
+                            ..sc
+                        });
+                        prev
+                    });
+                    let outer_tb = self.type_begin.take();
+                    let outer_dn = self.declarator_name.take();
+                    let outer_ch = self.chunk_loc.take();
+                    let outer_rf = self.ref_loc.take();
+                    let c = self.ty(cls, loc);
+                    (self.type_begin, self.declarator_name, self.chunk_loc, self.ref_loc) =
+                        (outer_tb, outer_dn, outer_ch, outer_rf);
+                    if let Some(prev) = saved_scope {
+                        self.written_scope = prev;
+                    }
+                    let c = c?;
+                    let t = &self.sema.ast.types;
+                    if t.as_record(c).is_none() && !self.sema.is_dependent_type(c) {
+                        let d = self
+                            .sema
+                            .diag(DiagId::sema_mempointer_in_nonclass_type, loc)
+                            .arg(self.sema.ty_arg(c));
+                        self.sema.emit(d);
+                        return Err(SubstFail);
+                    }
+                    *subst_class = Some(c);
+                    if deferred_from.is_none() {
+                        let p = built.expect("base exists for non-trailing chain");
+                        let rebuilt = self.rebuild_member_pointer(p, c, loc)?;
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                }
+                DeclFrame::Function { proto, .. } => {
+                    if deferred_from.is_none() {
+                        if !proto.info().trailing_return() {
+                            let ret = built.expect("base exists for non-trailing Function");
+                            let at = self.type_begin.unwrap_or(loc);
+                            self.check_return_type(ret, at)?;
+                            self.check_volatile_return(proto.ret(), ret, at);
+                        }
+                        deferred_from = Some(i);
+                    }
+                }
+                DeclFrame::ConstantArray { quals, arr, inst_bound, .. } => {
+                    if inst_bound.is_some() {
+                        if deferred_from.is_none() {
+                            deferred_from = Some(i);
+                        }
+                    } else if deferred_from.is_none() {
+                        let (arr, quals) = (*arr, *quals);
+                        let e = built.expect("base exists");
+                        let rebuilt = self.rebuild_const_array(e, arr, None, loc)?;
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                }
+                DeclFrame::VariableArray { .. }
+                | DeclFrame::DependentSizedArray { .. }
+                | DeclFrame::DependentAddrSpace { .. } => {
+                    if deferred_from.is_none() {
+                        deferred_from = Some(i);
+                    }
+                }
+                _ => {
+                    if deferred_from.is_none() {
+                        let cur = built.expect("base exists");
+                        built = Some(self.rebuild_simple_frame(&frames[i], cur, loc)?);
+                    }
+                }
+            }
+        }
+
+        // Phase 3: inner-to-outer suffixes (`Function` params/exc/trailing-ret,
+        // array bounds, dependent address spaces).
+        if let Some(deepest) = deferred_from {
+            let saved_scope = self.written_scope;
+            if let Some((sc, _)) = decl_scope {
+                self.written_scope = Some(crate::templ::written::WrittenScope {
+                    side: crate::templ::written::WrittenSide::Expansion { include_end: true },
+                    bound: loc,
+                    ..sc
+                });
+            }
+            let suffix_res: SubstResult<()> = (|| {
+                for frame in &mut frames[..=deepest] {
+                    match frame {
+                        DeclFrame::Function { orig_q, proto, subst_ret, subst_params, .. } => {
+                            let (ret, out, info, exc) =
+                                self.subst_fn_suffix(*orig_q, *proto, loc)?;
+                            *subst_ret = ret;
+                            *subst_params = Some((out, info, exc));
+                        }
+                        DeclFrame::ConstantArray { inst_bound: Some(s), subst_bound, .. } => {
+                            let orig = *s;
+                            *subst_bound = Some(self.expr(orig)?);
+                            self.advance_expansion_past_expr(orig);
+                        }
+                        DeclFrame::VariableArray { size, subst_size, .. } => {
+                            let orig = *size;
+                            *subst_size = Some(self.expr(orig)?);
+                            self.advance_expansion_past_expr(orig);
+                        }
+                        DeclFrame::DependentSizedArray { size, subst_size, .. } => {
+                            let s = match *size {
+                                ExprOperand::Expr(s) => s,
+                                ExprOperand::Profile(p) => {
+                                    self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
+                                }
+                            };
+                            *subst_size = Some(self.expr(s)?);
+                            self.advance_expansion_past_expr(s);
+                        }
+                        DeclFrame::DependentAddrSpace { space, subst_space, .. } => {
+                            let s = match *space {
+                                ExprOperand::Expr(s) => s,
+                                ExprOperand::Profile(p) => {
+                                    self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
+                                }
+                            };
+                            let at = match self.sema.inst.type_attr_locs.get(&s) {
+                                Some(&l) => l,
+                                None => self.sema.begin_loc(s),
+                            };
+                            let subst = self.expr(s)?;
+                            self.advance_expansion_past_expr(s);
+                            *subst_space = Some((subst, at));
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            })();
+            self.written_scope = saved_scope;
+            suffix_res?;
+
+            // Phase 4: bottom-up rebuild of deferred frames (`deepest` down to 0).
+            for i in (0..=deepest).rev() {
+                match &mut frames[i] {
+                    DeclFrame::Function { quals, proto, subst_ret, subst_params, .. } => {
+                        let quals = *quals;
+                        let orig_ret = proto.ret();
+                        let (out, info, exc) = subst_params.take().expect("substituted in phase 3");
+                        let ret = if let Some(r) = subst_ret.take() {
+                            r
+                        } else {
+                            let r = built.expect("ret built");
+                            if i < deepest {
+                                let at = self.type_begin.unwrap_or(loc);
+                                self.check_return_type(r, at)?;
+                                self.check_volatile_return(orig_ret, r, at);
+                            }
+                            r
+                        };
+                        let rebuilt = self.sema.fn_type(ret, &out, info, exc);
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                    DeclFrame::MemberPointer { quals, subst_class, .. } => {
+                        let quals = *quals;
+                        let p = built.expect("pointee built");
+                        let c = subst_class.expect("class substituted in phase 2");
+                        let rebuilt = self.rebuild_member_pointer(p, c, loc)?;
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                    DeclFrame::ConstantArray { quals, arr, subst_bound, .. } => {
+                        let (quals, arr, bound) = (*quals, *arr, *subst_bound);
+                        let e = built.expect("elem built");
+                        let rebuilt = self.rebuild_const_array(e, arr, bound, loc)?;
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                    DeclFrame::VariableArray { quals, subst_size, .. }
+                    | DeclFrame::DependentSizedArray { quals, subst_size, .. } => {
+                        let quals = *quals;
+                        let e = built.expect("elem built");
+                        let s = subst_size.expect("size substituted in phase 3");
+                        let at = self.chunk_loc.take().unwrap_or(loc);
+                        let rebuilt =
+                            self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)?;
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                    DeclFrame::DependentAddrSpace { quals, subst_space, .. } => {
+                        let quals = *quals;
+                        let p = built.expect("pointee built");
+                        let (s, at) = subst_space.expect("space substituted in phase 3");
+                        let rebuilt = match self.sema.subst_addr_space(p, s, at) {
+                            Some(t) => t,
+                            None if self.sema.inst.stack.is_sfinae() => return Err(SubstFail),
+                            None => p,
+                        };
+                        built = Some(self.qualify_checked(rebuilt, quals)?);
+                    }
+                    _ => {
+                        let cur = built.expect("inner built");
+                        built = Some(self.rebuild_simple_frame(&frames[i], cur, loc)?);
+                    }
+                }
+            }
+        }
+
+        Ok(built.expect("declarator chain yields a type"))
+    }
+
+    fn rebuild_simple_frame(
+        &mut self,
+        frame: &DeclFrame,
+        cur: QualType,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        let (rebuilt, quals) = match *frame {
+            DeclFrame::Pointer { quals } => {
+                // The written innermost `*` ([`Self::chunk_loc`]) is the
+                // first pointer rebuilt.
+                let at = self.chunk_loc.take().unwrap_or(loc);
+                let r = self.chunk(
+                    cur,
+                    Chunk::Pointer { quals: Quals::NONE, loc: at, space: None },
+                    loc,
+                )?;
+                (r, quals)
+            }
+            DeclFrame::LValueRef { quals, ref_at } => {
+                let at = ref_at.unwrap_or(loc);
+                (self.chunk(cur, Chunk::LRef { loc: at }, loc)?, quals)
+            }
+            DeclFrame::RValueRef { quals, ref_at } => {
+                let at = ref_at.unwrap_or(loc);
+                (self.chunk(cur, Chunk::RRef { loc: at }, loc)?, quals)
+            }
+            DeclFrame::IncompleteArray { quals } => {
+                let at = self.chunk_loc.take().unwrap_or(loc);
+                (self.chunk(cur, Chunk::Array { size: None, loc: at }, loc)?, quals)
+            }
+            DeclFrame::QualifiedArray { quals, arr_quals } => {
+                // `const A` with `using A = T[3]`: [dcl.array]/6 pushes the
+                // cv-qualifiers into the substituted element type.
+                (self.sema.ast.types.qualify(cur, arr_quals), quals)
+            }
+            DeclFrame::Paren { quals } => (self.sema.ast.types.paren_type(cur), quals),
+            DeclFrame::Decayed { quals } => (self.sema.adjust_param_type(cur), quals),
+            DeclFrame::ExtQual { quals, orig_q, base, word } => {
+                let space = kiln_ast::types::AddrSpace(word);
+                let old = self.sema.ast.types.addr_space(cur);
+                if old != kiln_ast::types::AddrSpace::DEFAULT
+                    && old != space
+                    && !self.sema.is_error_type(cur)
+                {
+                    self.addr_space_mismatch(orig_q, base, word, cur, loc);
+                    return Err(SubstFail);
+                }
+                (self.sema.ast.types.with_addr_space(cur, space), quals)
+            }
+            _ => unreachable!("non-simple declarator frame"),
+        };
+        self.qualify_checked(rebuilt, quals)
+    }
+
+    fn rebuild_member_pointer(
+        &mut self,
+        p: QualType,
+        c: QualType,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        // [dcl.mptr]/3: no member pointer to a reference or to cv `void`
+        // (clang `BuildMemberPointerType`; WP-1471).
+        let at = self.chunk_loc.take().unwrap_or(loc);
+        let t = &self.sema.ast.types;
+        if t.is_reference(p) || t.is_void(p) {
+            let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
+            d.name = self.declarator_name;
+            let name = self.sema.declarator_name(&d);
+            let msg = if self.sema.ast.types.is_reference(p) {
+                self.sema
+                    .diag(DiagId::sema_mptr_to_reference, at)
+                    .arg(name)
+                    .arg(self.sema.ty_arg(p))
+            } else {
+                self.sema.diag(DiagId::sema_mptr_to_void, at).arg(name)
+            };
+            self.sema.emit(msg);
+            return Err(SubstFail);
+        }
+        Ok(self.sema.ast.types.member_pointer(p, c.ty()))
+    }
+
+    fn rebuild_const_array(
+        &mut self,
+        e: QualType,
+        a: ConstArray,
+        subst_bound: Option<ExprId>,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        // The written innermost `[` ([`Self::chunk_loc`]).
+        let at = self.chunk_loc.take().unwrap_or(loc);
+        // An instantiation-dependent bound kept on the type (WP-2720).
+        if let Some(s) = subst_bound {
+            return self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc);
+        }
+        // [temp.deduct]/11.1: the element checks of a bound written without
+        // an expression.
+        let t = &self.sema.ast.types;
+        if t.is_void(e) || t.is_function(e) || t.is_reference(e) {
+            return self.chunk(e, Chunk::Array { size: None, loc: at }, loc);
+        }
+        // [temp.deduct.general]/11.1: an array of abstract class type.
+        if self.sema.require_non_abstract_element(loc, e) {
+            return Err(SubstFail);
+        }
+        if a.size == 0 && self.sema.inst.stack.is_sfinae() {
+            self.sema.error(DiagId::sema_zero_array_size_sfinae, loc);
+            return Err(SubstFail);
+        }
+        // [dcl.array]/1 (WP-1604).
+        let canon = self.sema.ast.types.canonical(e);
+        if self.sema.check_array_element_alignment(canon, at) {
+            return Err(SubstFail);
+        }
+        if self.sema.array_too_large(a.size, e) {
+            let msg = self
+                .sema
+                .diag(DiagId::sema_array_too_large, at)
+                .arg(self.sema.element_count_text(a.size));
+            self.sema.emit(msg);
+            return Err(SubstFail);
+        }
+        // spec/types.md §7.2 "Written bounds", WP-3015.
+        Ok(self.sema.ast.types.constant_array(e, a.size, a.size_expr))
+    }
+
+    /// Advances an active expansion-order scope's floor past the end of pattern
+    /// expression `expr` (such as a dependent array bound `[sizeof(T::X)]` or
+    /// `noexcept(sizeof(T::X) > 0)`), whose own `written_expr_scope` saved and
+    /// restored `written_used`, so later declarator suffixes skip occurrences
+    /// written inside `expr` (§5.8, WP-4477).
+    fn advance_expansion_past_expr(&mut self, expr: ExprId) {
+        let end = self.sema.ast.end_loc(expr);
+        if !end.is_valid() {
+            return;
+        }
+        if let Some(sc) = &mut self.written_scope
+            && matches!(
+                sc.side,
+                crate::templ::written::WrittenSide::Expansion { .. }
+                    | crate::templ::written::WrittenSide::DeclExpansion { .. }
+            )
+            && crate::templ::written::token_cmp(self.sema.diags.sm(), sc.bound, end).is_lt()
+            && (!sc.limit.is_valid()
+                || !crate::templ::written::token_cmp(self.sema.diags.sm(), end, sc.limit).is_gt())
+        {
+            sc.bound = end;
+        }
+    }
+
+    fn subst_exc_spec(&mut self, p: &FuncProto, at: Loc, loc: Loc) -> SubstResult<ExcSpec> {
+        Ok(match self.sema.ast.types.exc_spec(p) {
+            ExcSpec::NoexceptExpr { expr, value }
+                if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
+                    || self.needs_rebuild(expr) =>
+            {
+                let e = self.expr(expr)?;
+                self.advance_expansion_past_expr(expr);
+                self.sema.act_on_noexcept_spec(e, loc, loc)
+            }
+            // [temp.inst]/14 (C++14 [except.spec]): the type-id-list of a
+            // dynamic exception specification is substituted.
+            ExcSpec::Dynamic(l) => {
+                let tys = self.sema.ast.types.type_list_types(l).to_vec();
+                let mut tys = self.expand_types(&tys, loc)?;
+                for t in &mut tys {
+                    *t = self.sema.check_specified_exception_type(*t, at).ok_or(SubstFail)?;
+                }
+                if tys.is_empty() {
+                    ExcSpec::DynamicNone
+                } else {
+                    ExcSpec::Dynamic(self.sema.ast.types.type_list(&tys))
+                }
+            }
+            ExcSpec::DependentNoexcept(pr) => {
+                let orig = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
+                let e = self.expr(orig)?;
+                self.advance_expansion_past_expr(orig);
+                self.sema.act_on_noexcept_spec(e, loc, loc)
+            }
+            other => other,
+        })
+    }
+
+    fn subst_fn_suffix(
+        &mut self,
+        orig_q: QualType,
+        p: FuncProto,
+        loc: Loc,
+    ) -> SubstResult<(Option<QualType>, Vec<QualType>, FuncInfo, ExcSpec)> {
+        let params = self.sema.ast.types.params(&p).to_vec();
+        let outer = self.type_begin.take();
+        let name = self.declarator_name.take();
+        let chunk = self.chunk_loc.take();
+        let at = outer.unwrap_or(loc);
+        let nested: Option<Vec<Option<NestedParam>>> = (self.written_locs
+            && !self.sema.templ.nested_params.is_empty())
+        .then(|| {
+            params.iter().enumerate().map(|(i, &t)| self.sema.nested_param(t, i, at)).collect()
+        })
+        .filter(|v: &Vec<Option<NestedParam>>| v.iter().any(Option::is_some));
+        let mut info = p.info();
+        let (out, abis, origin) = if info.param_abis() == 0 && nested.is_none() {
+            (self.expand_types(&params, loc), Vec::new(), Vec::new())
+        } else {
+            let mut out = Vec::with_capacity(params.len());
+            let mut abis = Vec::with_capacity(params.len());
+            let mut origin = Vec::with_capacity(params.len());
+            let mut res = Ok(());
+            for (i, &t) in params.iter().enumerate() {
+                match self.expand_types(&[t], loc) {
+                    Ok(v) => {
+                        if info.param_abis() != 0 {
+                            let abi = self.sema.ast.types.param_abi(info, i);
+                            abis.extend(std::iter::repeat_n(abi, v.len()));
+                        }
+                        origin.extend(std::iter::repeat_n(i, v.len()));
+                        out.extend(v);
+                    }
+                    Err(e) => {
+                        res = Err(e);
+                        break;
+                    }
+                }
+            }
+            (res.map(|()| out), abis, origin)
+        };
+        (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
+        let out = out?;
+        if let Some(nested) = &nested {
+            for (k, &t) in out.iter().enumerate() {
+                let i = origin[k];
+                let Some(np) = nested[i] else { continue };
+                let abi = if info.param_abis() == 0 {
+                    kiln_ast::types::ParamAbi::Ordinary
+                } else {
+                    self.sema.ast.types.param_abi(info, i)
+                };
+                if !self.sema.check_nested_param(t, np, abi) && self.sema.inst.stack.is_sfinae() {
+                    return Err(SubstFail);
+                }
+            }
+        }
+        if !abis.is_empty() {
+            let locs = vec![at; abis.len()];
+            if !self.skip_param_abis && !self.sema.check_ext_param_infos(info.cc(), &abis, &locs) {
+                return Err(SubstFail);
+            }
+            info = info.with_param_abis(self.sema.ast.types.intern_param_abis(&abis));
+        }
+        if out.iter().any(|&t| self.sema.ast.types.is_void(t)) {
+            self.sema.error(DiagId::sema_param_with_void_type, loc);
+            return Err(SubstFail);
+        }
+        self.check_param_types(&out, at)?;
+        let out: Vec<QualType> = out.into_iter().map(|t| self.sema.adjust_param_type(t)).collect();
+        self.check_volatile_params(orig_q, &out, at);
+        let exc = self.subst_exc_spec(&p, at, loc)?;
+        let ret = if info.trailing_return() {
+            let r = self.ty(p.ret(), loc)?;
+            self.check_return_type(r, at)?;
+            self.check_volatile_return(p.ret(), r, at);
+            Some(r)
+        } else {
+            None
+        };
+        Ok((ret, out, info, exc))
     }
 
     /// [depr.volatile.type]/2: a volatile-qualified return type that
@@ -208,7 +913,7 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn check_volatile_return(&mut self, pattern: QualType, ret: QualType, loc: Loc) {
         if self.sema.std >= kiln_lex::Std::Cxx20
             && self.sema.ast.types.is_dependent(pattern)
-            && self.sema.ast.types.effective_quals(ret).contains(kiln_ast::types::Quals::VOLATILE)
+            && self.sema.ast.types.effective_quals(ret).contains(Quals::VOLATILE)
         {
             let d = self
                 .sema
@@ -257,7 +962,7 @@ impl Substituter<'_, '_, '_> {
             return;
         }
         for &t in params {
-            if self.sema.ast.types.effective_quals(t).contains(kiln_ast::types::Quals::VOLATILE) {
+            if self.sema.ast.types.effective_quals(t).contains(Quals::VOLATILE) {
                 let d = self
                     .sema
                     .diag(DiagId::sema_deprecated_volatile_param, loc)
@@ -430,160 +1135,28 @@ impl Substituter<'_, '_, '_> {
                 };
                 Ok(self.sema.ast.types.subst_template_type_parm(t, associated, index, Some(i)))
             }
-            TypeView::Pointer(p) => {
-                let p = self.ty(p, loc)?;
-                // The written innermost `*` ([`Self::chunk_loc`]) is the
-                // first pointer rebuilt.
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                self.chunk(
-                    p,
-                    Chunk::Pointer { quals: kiln_ast::types::Quals::NONE, loc: at, space: None },
-                    loc,
-                )
-            }
-            TypeView::LValueRef(p) => {
-                let at = self.ref_loc.take().unwrap_or(loc);
-                let p = self.ty(p, loc)?;
-                self.chunk(p, Chunk::LRef { loc: at }, loc)
-            }
-            TypeView::RValueRef(p) => {
-                let at = self.ref_loc.take().unwrap_or(loc);
-                let p = self.ty(p, loc)?;
-                self.chunk(p, Chunk::RRef { loc: at }, loc)
-            }
-            TypeView::MemberPointer { pointee, class } => {
-                let p = self.ty(pointee, loc)?;
-                let saved = if let Some(sc) = self.written_scope
-                    && sc.side == crate::templ::written::WrittenSide::DeclExpansion
-                {
-                    let prev = self.written_scope;
-                    self.written_scope = Some(crate::templ::written::WrittenScope {
-                        side: crate::templ::written::WrittenSide::Expansion { include_end: true },
-                        ..sc
-                    });
-                    Some(prev)
-                } else {
-                    None
-                };
-                let c = self.ty(QualType::unqual(class), loc);
-                if let Some(prev) = saved {
-                    self.written_scope = prev;
-                }
-                let c = c?;
-                let t = &self.sema.ast.types;
-                if t.as_record(c).is_none() && !self.sema.is_dependent_type(c) {
-                    let d = self
-                        .sema
-                        .diag(DiagId::sema_mempointer_in_nonclass_type, loc)
-                        .arg(self.sema.ty_arg(c));
-                    self.sema.emit(d);
-                    return Err(SubstFail);
-                }
-                // [dcl.mptr]/3: no member pointer to a reference or to
-                // cv `void` (clang `BuildMemberPointerType`; WP-1471).
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                let t = &self.sema.ast.types;
-                if t.is_reference(p) || t.is_void(p) {
-                    let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
-                    d.name = self.declarator_name;
-                    let name = self.sema.declarator_name(&d);
-                    let msg = if self.sema.ast.types.is_reference(p) {
-                        self.sema
-                            .diag(DiagId::sema_mptr_to_reference, at)
-                            .arg(name)
-                            .arg(self.sema.ty_arg(p))
-                    } else {
-                        self.sema.diag(DiagId::sema_mptr_to_void, at).arg(name)
-                    };
-                    self.sema.emit(msg);
-                    return Err(SubstFail);
-                }
-                Ok(self.sema.ast.types.member_pointer(p, c.ty()))
-            }
-            TypeView::ConstantArray(a) => {
-                let e = self.ty(a.elem, loc)?;
-                // The written innermost `[` ([`Self::chunk_loc`]).
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                // An instantiation-dependent bound kept on the type
-                // (WP-2720): substituted and checked again, so an
-                // ill-formed bound is a deduction failure
-                // ([temp.deduct.general]/7) or an error in an
-                // instantiation; its value is the original's.
-                if let Some(s) = self.sema.ast.types.inst_bound(&a) {
-                    let s = self.expr(s)?;
-                    return self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc);
-                }
-                // [temp.deduct]/11.1: the element checks of a bound
-                // written without an expression.
-                let t = &self.sema.ast.types;
-                if t.is_void(e) || t.is_function(e) || t.is_reference(e) {
-                    return self.chunk(e, Chunk::Array { size: None, loc: at }, loc);
-                }
-                // [temp.deduct.general]/11.1: an array of abstract class
-                // type (clang `BuildArrayType`).
-                if self.sema.require_non_abstract_element(loc, e) {
-                    return Err(SubstFail);
-                }
-                // clang rebuilds the array (`BuildArrayType`): a zero
-                // bound is an error in a SFINAE context (see decl.rs).
-                if a.size == 0 && self.sema.inst.stack.is_sfinae() {
-                    self.sema.error(DiagId::sema_zero_array_size_sfinae, loc);
-                    return Err(SubstFail);
-                }
-                // [dcl.array]/1 (clang `BuildArrayType`): an element whose
-                // size is not a multiple of its alignment (an aligned
-                // enumeration as the argument; WP-1604). The argument's
-                // canonical type: an aligned typedef as the argument is
-                // not checked, as in clang and GCC.
-                let canon = self.sema.ast.types.canonical(e);
-                if self.sema.check_array_element_alignment(canon, at) {
-                    return Err(SubstFail);
-                }
-                // clang `BuildArrayType`: the substituted element may
-                // make the array exceed the maximum object size.
-                if self.sema.array_too_large(a.size, e) {
-                    let msg = self
-                        .sema
-                        .diag(DiagId::sema_array_too_large, at)
-                        .arg(self.sema.element_count_text(a.size));
-                    self.sema.emit(msg);
-                    return Err(SubstFail);
-                }
-                // A written bound that is not instantiation-dependent is
-                // kept as it is: the instantiation's type holds the
-                // pattern's expression (spec/types.md §7.2 "Written
-                // bounds", WP-3015).
-                Ok(self.sema.ast.types.constant_array(e, a.size, a.size_expr))
-            }
-            TypeView::IncompleteArray(elem) => {
-                let e = self.ty(elem, loc)?;
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                self.chunk(e, Chunk::Array { size: None, loc: at }, loc)
-            }
-            TypeView::VariableArray { elem, size } => {
-                let e = self.ty(elem, loc)?;
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                let s = self.expr(size)?;
-                self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
-            }
-            TypeView::DependentSizedArray { elem, size } => {
-                // A canonical array's bound is profiled: its first
-                // expression stands for it (an implicit guide's, WP-134).
-                let s = match size {
-                    ExprOperand::Expr(s) => s,
-                    ExprOperand::Profile(p) => {
-                        self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
-                    }
-                };
-                let e = self.ty(elem, loc)?;
-                let at = self.chunk_loc.take().unwrap_or(loc);
-                let s = self.expr(s)?;
-                self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
+            TypeView::Pointer(_)
+            | TypeView::LValueRef(_)
+            | TypeView::RValueRef(_)
+            | TypeView::MemberPointer { .. }
+            | TypeView::ConstantArray(_)
+            | TypeView::IncompleteArray(_)
+            | TypeView::VariableArray { .. }
+            | TypeView::DependentSizedArray { .. }
+            | TypeView::QualifiedArray { .. }
+            | TypeView::Paren(_)
+            | TypeView::Decayed { .. }
+            | TypeView::ExtQual { .. }
+            | TypeView::DependentAddrSpace { .. } => {
+                unreachable!("declarator chunks are handled by `subst_declarator_chain`")
             }
             TypeView::Function(p) => {
-                // A function declaration's own type: each part at its
-                // written occurrence (§5.8).
-                let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
+                // A function declaration's own type (`own_fn_type == true`):
+                // each part at its written occurrence (§5.8). Clear
+                // `own_fn_type` before recursing into `ret` so nested function
+                // types inside the return type use `subst_declarator_chain`.
+                let own = std::mem::take(&mut self.own_fn_type);
+                let own_decl = if own { self.own_fn_decl.take() } else { None };
                 let ret = match own_decl {
                     Some(d) => {
                         let scope = self.signature_scope(d, None, loc);
@@ -597,118 +1170,43 @@ impl Substituter<'_, '_, '_> {
                 self.check_return_type(ret, at)?;
                 self.check_volatile_return(p.ret(), ret, at);
                 let params = self.sema.ast.types.params(&p).to_vec();
-                // A parameter of a function type is a 'type name' of its
-                // own (clang names it so).
                 let outer = self.type_begin.take();
                 let name = self.declarator_name.take();
                 let chunk = self.chunk_loc.take();
-                // The parameters written in this function type, when it is
-                // inside another declarator (or a typedef's or type-id's):
-                // checked as declared parameters (clang `SubstParmVarDecl`
-                // for each `ParmVarDecl` of the `FunctionProtoTypeLoc`). Not
-                // an alias template's aliased type, which clang substitutes
-                // without its `TypeLoc`, nor a function declaration's own
-                // type, whose parameters are instantiated (WP-1823).
-                let own = std::mem::take(&mut self.own_fn_type);
-                let nested: Option<Vec<Option<NestedParam>>> =
-                    (self.written_locs && !own && !self.sema.templ.nested_params.is_empty())
-                        .then(|| {
-                            let anchor = outer.unwrap_or(loc);
-                            params
-                                .iter()
-                                .enumerate()
-                                .map(|(i, &t)| self.sema.nested_param(t, i, anchor))
-                                .collect()
-                        })
-                        .filter(|v: &Vec<Option<NestedParam>>| v.iter().any(Option::is_some));
-                // With Swift parameter ABIs (or written parameters to
-                // check), each parameter is expanded on its own: a pack's
-                // elements carry its ABI (clang `TransformFunctionTypeParams`'
-                // `ExtParameterInfoBuilder`).
-                // For a function type written inside a declarator (e.g.
-                // `PASS(T::X) (*g)(PASS(T::X)), (*h)(PASS(T::X));`), its
-                // parameter list always follows the declarator-id `loc`.
-                // Advancing an Expansion scope's floor from the shared
-                // decl-specifier start to `loc` ensures a later declarator's
-                // parameters skip earlier declarators' occurrences (WP-4477).
-                let saved_param_scope = if own_decl.is_none()
-                    && let Some(sc) = self.written_scope
-                    && sc.anchor == loc
-                    && sc.side == crate::templ::written::WrittenSide::DeclExpansion
-                {
-                    let prev = self.written_scope;
-                    self.written_scope = Some(crate::templ::written::WrittenScope {
-                        side: crate::templ::written::WrittenSide::Expansion { include_end: true },
-                        bound: loc,
-                        ..sc
-                    });
-                    Some(prev)
-                } else {
-                    None
-                };
                 let mut info = p.info();
-                let (out, abis, origin) =
-                    if info.param_abis() == 0 && nested.is_none() && own_decl.is_none() {
-                        (self.expand_types(&params, loc), Vec::new(), Vec::new())
-                    } else {
-                        let mut out = Vec::with_capacity(params.len());
-                        let mut abis = Vec::with_capacity(params.len());
-                        let mut origin = Vec::with_capacity(params.len());
-                        let mut res = Ok(());
-                        for (i, &t) in params.iter().enumerate() {
-                            let r = match own_decl {
-                                Some(d) => {
-                                    let scope = self.signature_scope(d, Some(i), loc);
-                                    self.with_written_scope(scope, |s| s.expand_types(&[t], loc))
+                let (out, abis) = if info.param_abis() == 0 && own_decl.is_none() {
+                    (self.expand_types(&params, loc), Vec::new())
+                } else {
+                    let mut out = Vec::with_capacity(params.len());
+                    let mut abis = Vec::with_capacity(params.len());
+                    let mut res = Ok(());
+                    for (i, &t) in params.iter().enumerate() {
+                        let r = match own_decl {
+                            Some(d) => {
+                                let scope = self.signature_scope(d, Some(i), loc);
+                                self.with_written_scope(scope, |s| s.expand_types(&[t], loc))
+                            }
+                            None => self.expand_types(&[t], loc),
+                        };
+                        match r {
+                            Ok(v) => {
+                                if info.param_abis() != 0 {
+                                    let abi = self.sema.ast.types.param_abi(info, i);
+                                    abis.extend(std::iter::repeat_n(abi, v.len()));
                                 }
-                                None => self.expand_types(&[t], loc),
-                            };
-                            match r {
-                                Ok(v) => {
-                                    if info.param_abis() != 0 {
-                                        let abi = self.sema.ast.types.param_abi(info, i);
-                                        abis.extend(std::iter::repeat_n(abi, v.len()));
-                                    }
-                                    origin.extend(std::iter::repeat_n(i, v.len()));
-                                    out.extend(v);
-                                }
-                                Err(e) => {
-                                    res = Err(e);
-                                    break;
-                                }
+                                out.extend(v);
+                            }
+                            Err(e) => {
+                                res = Err(e);
+                                break;
                             }
                         }
-                        (res.map(|()| out), abis, origin)
-                    };
-                if let Some(prev) = saved_param_scope {
-                    self.written_scope = prev;
-                }
+                    }
+                    (res.map(|()| out), abis)
+                };
                 (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
                 let out = out?;
-                if let Some(nested) = &nested {
-                    for (k, &t) in out.iter().enumerate() {
-                        let i = origin[k];
-                        let Some(np) = nested[i] else { continue };
-                        let abi = if info.param_abis() == 0 {
-                            kiln_ast::types::ParamAbi::Ordinary
-                        } else {
-                            self.sema.ast.types.param_abi(info, i)
-                        };
-                        if !self.sema.check_nested_param(t, np, abi)
-                            && self.sema.inst.stack.is_sfinae()
-                        {
-                            return Err(SubstFail);
-                        }
-                    }
-                }
                 if !abis.is_empty() {
-                    // clang `BuildFunctionType`: the convention and order
-                    // of the expanded parameters' ABIs are checked again
-                    // (`checkExtParameterInfos`, every one at the
-                    // substitution's location), their types are not: a
-                    // declaration's parameters are, when they are
-                    // instantiated (`SubstParmVarDecl`; WP-1810). A
-                    // declaration's type reports at its begin.
                     let locs = vec![outer.unwrap_or(loc); abis.len()];
                     if !self.skip_param_abis
                         && !self.sema.check_ext_param_infos(info.cc(), &abis, &locs)
@@ -717,66 +1215,15 @@ impl Substituter<'_, '_, '_> {
                     }
                     info = info.with_param_abis(self.sema.ast.types.intern_param_abis(&abis));
                 }
-                // [temp.deduct.general]/11.10: a `void` parameter (clang
-                // `BuildFunctionType`).
                 if out.iter().any(|&t| self.sema.ast.types.is_void(t)) {
                     self.sema.error(DiagId::sema_param_with_void_type, loc);
                     return Err(SubstFail);
                 }
                 self.check_param_types(&out, self.type_begin.unwrap_or(loc))?;
-                // [dcl.fct]/5: a parameter that became an array or a
-                // function type is adjusted to a pointer, as a written
-                // one is (clang `BuildFunctionType`:
-                // `getAdjustedParameterType`).
                 let out: Vec<QualType> =
                     out.into_iter().map(|t| self.sema.adjust_param_type(t)).collect();
                 self.check_volatile_params(q, &out, at);
-                let exc = match self.sema.ast.types.exc_spec(&p) {
-                    ExcSpec::NoexceptExpr { expr, value }
-                        if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
-                            || self.needs_rebuild(expr) =>
-                    {
-                        let e = self.expr(expr)?;
-                        self.sema.act_on_noexcept_spec(e, loc, loc)
-                    }
-                    // [temp.inst]/14 (C++14 [except.spec]): the
-                    // type-id-list of a dynamic exception specification is
-                    // substituted.
-                    ExcSpec::Dynamic(l) => {
-                        let tys = self.sema.ast.types.type_list_types(l).to_vec();
-                        let tys = self.expand_types(&tys, loc)?;
-                        // Each substituted type is checked as a written one
-                        // ([except.spec]/2), at the function type's begin; a
-                        // failure fails the substitution (clang
-                        // `TransformExceptionSpec` from
-                        // `TransformFunctionProtoType`: in deduction a
-                        // substitution failure, else the declaration is
-                        // invalid).
-                        let mut tys = tys;
-                        for t in &mut tys {
-                            *t = self
-                                .sema
-                                .check_specified_exception_type(*t, at)
-                                .ok_or(SubstFail)?;
-                        }
-                        // `throw(Ts...)` with an empty pack is `throw()`, non-throwing
-                        // ([except.spec]/12 as of C++14).
-                        if tys.is_empty() {
-                            ExcSpec::DynamicNone
-                        } else {
-                            ExcSpec::Dynamic(self.sema.ast.types.type_list(&tys))
-                        }
-                    }
-                    // The canonical form of a value-dependent
-                    // `noexcept(expr)` ([except.spec]/13, [temp.inst]/14):
-                    // its operand is the profile's first expression.
-                    ExcSpec::DependentNoexcept(pr) => {
-                        let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
-                        let e = self.expr(e)?;
-                        self.sema.act_on_noexcept_spec(e, loc, loc)
-                    }
-                    other => other,
-                };
+                let exc = self.subst_exc_spec(&p, at, loc)?;
                 Ok(self.sema.fn_type(ret, &out, info, exc))
             }
             TypeView::Typedef { decl, underlying } => {
@@ -1187,17 +1634,6 @@ impl Substituter<'_, '_, '_> {
                 }
                 None => Ok(q),
             },
-            TypeView::Paren(inner) => {
-                let i = self.ty(inner, loc)?;
-                Ok(self.sema.ast.types.paren_type(i))
-            }
-            // clang `TransformDecayedType`: the declared array type is
-            // substituted (its bound checked), then adjusted again
-            // (WP-2720).
-            TypeView::Decayed { original, .. } => {
-                let o = self.ty(original, loc)?;
-                Ok(self.sema.adjust_param_type(o))
-            }
             TypeView::Attributed { kind, modified, equivalent } => {
                 let at = self.sema.nullability_loc(q, loc);
                 let m = self.ty(modified, loc)?;
@@ -1266,28 +1702,6 @@ impl Substituter<'_, '_, '_> {
                 } else {
                     // clang leaves the type unchanged after the error.
                     Ok(e)
-                }
-            }
-            // clang `TransformDependentAddressSpaceType` (WP-1811): the
-            // space is checked at the attribute; after an error the
-            // pointee stands (clang drops the declaration's type).
-            TypeView::DependentAddrSpace { pointee, space } => {
-                let s = match space {
-                    ExprOperand::Expr(s) => s,
-                    ExprOperand::Profile(p) => {
-                        self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
-                    }
-                };
-                let p = self.ty(pointee, loc)?;
-                let at = match self.sema.inst.type_attr_locs.get(&s) {
-                    Some(&l) => l,
-                    None => self.sema.begin_loc(s),
-                };
-                let s = self.expr(s)?;
-                match self.sema.subst_addr_space(p, s, at) {
-                    Some(t) => Ok(t),
-                    None if self.sema.inst.stack.is_sfinae() => Err(SubstFail),
-                    None => Ok(p),
                 }
             }
             TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
@@ -1448,13 +1862,6 @@ impl Substituter<'_, '_, '_> {
                 let p = self.kept_pack_pattern(|s| s.ty(pattern, loc))?;
                 Ok(self.sema.ast.types.pack_expansion(p, num_expansions))
             }
-            // `const A` with `using A = T[3]`: [dcl.array]/6 pushes the
-            // cv-qualifiers into the substituted element type (clang
-            // `TransformQualifiedType` re-applying the qualifiers).
-            TypeView::QualifiedArray { quals, base } => {
-                let b = self.ty(base.into(), loc)?;
-                Ok(self.sema.ast.types.qualify(b, quals))
-            }
             // clang `TransformDependentBitIntType`: the width is
             // substituted and the type rebuilt (`BuildBitIntType`; its
             // errors at the type's start, clang: the `_BitInt` keyword).
@@ -1477,24 +1884,6 @@ impl Substituter<'_, '_, '_> {
             // to substitute (of these, only the builtin dependent type is
             // dependent, and it is kept, as clang keeps `DependentTy`).
             TypeView::Builtin(_) | TypeView::BitInt { .. } => Ok(q),
-            // clang `TransformQualifiedType`: the base is substituted and
-            // the extended qualifiers kept. A base substituted into a
-            // different space is clang `RebuildQualifiedType`'s
-            // "conflicting address space qualifiers" at the base as
-            // written, a deduction failure in SFINAE (WP-1914).
-            TypeView::ExtQual { base, word } => {
-                let b = self.ty(base, loc)?;
-                let space = kiln_ast::types::AddrSpace(word);
-                let old = self.sema.ast.types.addr_space(b);
-                if old != kiln_ast::types::AddrSpace::DEFAULT
-                    && old != space
-                    && !self.sema.is_error_type(b)
-                {
-                    self.addr_space_mismatch(q, base, word, b, loc);
-                    return Err(SubstFail);
-                }
-                Ok(self.sema.ast.types.with_addr_space(b, space))
-            }
             TypeView::Invalid => {
                 unreachable!(
                     "an invalid type node carries no dependence flags (`ty` returns first)"

@@ -576,6 +576,12 @@ pub struct TemplState {
     /// return type: its dependent names are found after it (§5.8), not
     /// among the parameters' (`auto f(int (*p)(T::type)) -> T::type`).
     pub(crate) trailing_arrow: kiln_source::fx::FxHashMap<DeclId, Loc>,
+    /// Start location of each dependent declarator (`Declarator::loc`) when it
+    /// lies strictly between its decl-specifiers' start (`begin_loc`) and its
+    /// declarator-id (`Decl::loc`), so prefix chunks such as `Class::*` in a
+    /// later declarator of a shared decl-specifier start at their own
+    /// declarator rather than an earlier sibling's (§5.8, WP-4477).
+    pub(crate) decl_start_locs: kiln_source::fx::FxHashMap<DeclId, Loc>,
     /// The target written by each out-of-line conversion function
     /// definition whose declared type is its earlier declaration's (the
     /// exception specification inherited, [except.spec]/5): a

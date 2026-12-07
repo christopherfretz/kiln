@@ -6057,18 +6057,29 @@ formed it:
     (`Substituter::written_used`, WP-220, WP-4477), so `T::type
     (*m)(T::type)` and macro-spelled `PASS(T::type) (*m)(PASS(T::type))`
     report both access errors and specialization rows where clang does.
-    Under `WrittenSide::DeclExpansion` (used by `decl_written_scope` when
-    `begin_loc` precedes the declarator-id `loc`), descending into any
-    non-declarator-chunk type (e.g. a `TemplateSpecialization` argument
-    such as `std::function<void(T::X)>`, a `TypeOf`, or a `MemberPointer`
-    class) degrades the scope to plain *expansion* so function types
-    inside decl-specifiers keep the decl-specifier floor. Only a function
-    type introduced directly by the declarator (`own_decl.is_none()` while
-    still in `DeclExpansion`, e.g. `PASS(T::X) (*g)(PASS(T::X)),
-    (*h)(PASS(T::X));`) advances its parameter-list floor to `loc`
-    (ignoring cursor positions before `bound`), so a later declarator's
-    parameters find their own occurrences rather than an earlier
-    declarator's.
+    Declarator type chains (`subst_declarator_chain` in `subst/types.rs`)
+    are substituted in C++ written token order: first the base decl-specifier
+    type, then outer-to-inner declarator prefixes (`MemberPointer::class`,
+    left of the declarator-id), then inner-to-outer declarator suffixes
+    (`Function` parameters, exception specifications, trailing return types,
+    array bounds, and dependent address spaces, right of the declarator-id;
+    suffix expressions such as `[sizeof(T::X)]` or `noexcept(sizeof(T::X))`
+    advance the active expansion floor past their end so subsequent suffixes
+    skip occurrences inside them). Under `WrittenSide::DeclExpansion {
+    declarator_begin }` (used by `decl_written_scope` when `begin_loc`
+    precedes the declarator-id `loc`), descending into any non-declarator
+    type (e.g. a `TemplateSpecialization` argument such as
+    `std::function<void(T::X)>`, a `TypeOf`, or a `Decltype`) degrades the
+    scope to plain *expansion* at `begin_loc` so function types inside
+    decl-specifiers keep the decl-specifier floor; declarator prefixes run
+    under plain *expansion* from `declarator_begin` (`templ.decl_start_locs`,
+    recorded when `Declarator::loc` lies strictly between `begin_loc` and
+    `loc`) so a later declarator in a shared decl-specifier (e.g.
+    `void (Fn<T::X>::*mp)(int), (Fn<T::X>::*mq)(T::X);`) skips earlier
+    declarators' qualifiers; and declarator suffixes run under plain
+    *expansion* from `loc` (ignoring cursor positions before `bound`), so
+    a later declarator's parameters find their own occurrences rather than an
+    earlier declarator's.
     Types are substituted in written order (a leading return type, then the
     parameters). Nested-name-specifiers do not advance: one occurrence
     looks them up more than once. Each element of a pack expansion
@@ -6080,13 +6091,14 @@ formed it:
   - A parameter, field, variable, static data member or typedef whose
     decl-specifiers' start is recorded (`decls.cold.begin_loc`) and precedes
     the declarator-id in expansion order uses `WrittenSide::DeclExpansion`
-    (unbounded expansion order with `include_end: true` and declarator-chunk
-    parameter floor advancement, `decl_written_scope`, WP-4477). This
-    finds `int (*p)(T::type)`'s and macro-spelled `PASS(T::type) m`'s own
-    occurrences. Variables, static data members and typedefs record it only
-    when their type is dependent (WP-220), and an instantiation keeps it
-    while its type is still dependent. Otherwise the rule is *before* the
-    declarator-id, or before where an unnamed parameter's name would be.
+    (unbounded expansion order with `include_end: true`, `declarator_begin`
+    for prefix chunks, and `loc` for suffix chunks, `decl_written_scope`,
+    WP-4477). This finds `int (*p)(T::type)`'s, `void (C<T::X>::*mp)(T::X)`'s,
+    and macro-spelled `PASS(T::type) m`'s own occurrences. Variables, static
+    data members and typedefs record it only when their type is dependent
+    (WP-220), and an instantiation keeps it while its type is still
+    dependent. Otherwise the rule is *before* the declarator-id, or before
+    where an unnamed parameter's name would be.
   - A leading return type uses *before* the function's name (or `Leading`
     parser-order occurrences when recorded), also when a function template's
     signature is substituted for a deduction (`function_spec_signature`).

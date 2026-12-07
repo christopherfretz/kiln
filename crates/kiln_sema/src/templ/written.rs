@@ -71,9 +71,16 @@ pub(crate) enum WrittenSide {
     /// The next occurrence in expansion order.
     Expansion { include_end: bool },
     /// Expansion-order scope anchored at a declarator-id with `bound` at the
-    /// decl-specifiers' start (`decl_written_scope`): nested function-pointer
-    /// parameter lists advance their floor to `anchor` (WP-4477).
-    DeclExpansion,
+    /// decl-specifiers' start (`decl_written_scope`): declarator prefix chunks
+    /// (such as `Class::*`) start at `declarator_begin` when valid, and
+    /// declarator suffix chunks (function parameters, dynamic exception
+    /// specifications, trailing return types) advance their floor to `anchor`
+    /// (WP-4477).
+    DeclExpansion {
+        /// Start of this declarator (e.g. after `,` in a shared decl-specifier),
+        /// or `Loc::INVALID` when not distinct from `bound`.
+        declarator_begin: Loc,
+    },
 }
 
 /// The declaration-level occurrence rule in force for one anchor
@@ -418,6 +425,27 @@ impl Sema<'_, '_> {
         f(stored)
     }
 
+    /// Records the declarator's start `decl_begin` for dependent declaration
+    /// `id` when it lies strictly between the decl-specifiers' start
+    /// `spec_begin` and the declarator-id `name_loc` in token expansion order
+    /// (§5.8, WP-4477).
+    pub(crate) fn note_decl_start_loc(
+        &mut self,
+        id: DeclId,
+        spec_begin: Loc,
+        decl_begin: Loc,
+        name_loc: Loc,
+    ) {
+        if spec_begin.is_valid() && decl_begin.is_valid() && name_loc.is_valid() {
+            let sm = self.diags.sm();
+            if token_cmp(sm, spec_begin, decl_begin).is_lt()
+                && token_cmp(sm, decl_begin, name_loc).is_lt()
+            {
+                self.templ.decl_start_locs.insert(id, decl_begin);
+            }
+        }
+    }
+
     /// The first occurrence in the given expansion-order interval.
     /// Plain file intervals with no macro candidates binary-search `written_locs`
     /// directly with zero allocations; macro or cross-entry intervals binary-search
@@ -432,7 +460,7 @@ impl Sema<'_, '_> {
             WrittenScope { anchor, bound, limit, side: WrittenSide::Expansion { include_end } } => {
                 (anchor, bound, limit, include_end)
             }
-            WrittenScope { anchor, bound, limit, side: WrittenSide::DeclExpansion } => {
+            WrittenScope { anchor, bound, limit, side: WrittenSide::DeclExpansion { .. } } => {
                 (anchor, bound, limit, true)
             }
             _ => unreachable!("an expansion-order scope"),
@@ -545,7 +573,7 @@ impl Sema<'_, '_> {
                     .get(v.partition_point(|&l| l < sc.bound))
                     .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit)
                     .copied(),
-                WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion => {
+                WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion { .. } => {
                     return self.written_loc_in_expansion(key, sc, None);
                 }
             };

@@ -803,7 +803,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             }
                         }
                         WrittenSide::After => r < sc.bound,
-                        WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion => false,
+                        WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion { .. } => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -911,7 +911,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(sc) = self.written_scope.filter(|sc| {
             matches!(
                 sc.side,
-                WrittenSide::After | WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion
+                WrittenSide::After
+                    | WrittenSide::Expansion { .. }
+                    | WrittenSide::DeclExpansion { .. }
             ) && sc.anchor == loc
                 && matches!(key, WrittenKey::Type(_))
         }) else {
@@ -924,7 +926,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             return r;
         };
         let is_expansion =
-            matches!(sc.side, WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion);
+            matches!(sc.side, WrittenSide::Expansion { .. } | WrittenSide::DeclExpansion { .. });
         let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at).filter(|&p| {
             if is_expansion {
                 !crate::templ::written::token_cmp(self.sema.diags.sm(), p, sc.bound).is_lt()
