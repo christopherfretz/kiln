@@ -3001,4 +3001,79 @@ mod tests {
         check_bad("missing tilde on companion", &|s| s.leads.retain(|l| l.entry != comp));
         check_bad("missing tilde on primary", &|s| s.leads.retain(|l| l.entry != mem));
     }
+
+    #[test]
+    fn spec_unkeyed_mask_round_trip_and_validation() {
+        use crate::written_refs::{SPEC_UNKEYED_MASK, SpecUnkeyedKind};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let base_entry = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+
+        let mk_row = |entry, unkeyed| SpecRef {
+            entry,
+            spec: tu,
+            entity: Some(tu),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed,
+        };
+
+        // Record rows with 0, each individual SpecUnkeyedKind bit, and the
+        // full SPEC_UNKEYED_MASK, each on a distinct entry so rows stay separate.
+        let mut expected = Vec::new();
+        expected.push((ast.written_refs.push_spec(mk_row(base_entry, 0)), 0u8));
+        for kind in SpecUnkeyedKind::ALL {
+            let e = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+            expected.push((ast.written_refs.push_spec(mk_row(e, kind.bit())), kind.bit()));
+        }
+        let all_entry = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        expected.push((
+            ast.written_refs.push_spec(mk_row(all_entry, SPEC_UNKEYED_MASK)),
+            SPEC_UNKEYED_MASK,
+        ));
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        for &(sid, bits) in &expected {
+            let restored = back.written_refs.spec(sid);
+            assert_eq!(restored.unkeyed, bits);
+            for kind in SpecUnkeyedKind::ALL {
+                assert_eq!(restored.was_unkeyed(kind), bits & kind.bit() != 0);
+            }
+        }
+
+        // Exact bitset check: PCH carry accepts and preserves a single bit
+        // if and only if it belongs to SPEC_UNKEYED_MASK.
+        let section = ast.written_refs.section();
+        let mut accepted_mask = 0u8;
+        for shift in 0..8u8 {
+            let bit = 1u8 << shift;
+            let mut probe = section.clone();
+            probe.specs[0].unkeyed = bit;
+            if let Ok(restored) = WrittenRefs::from_section(probe, true) {
+                assert_eq!(restored.spec(expected[0].0).unkeyed, bit);
+                accepted_mask |= bit;
+            } else {
+                assert_eq!(bit & SPEC_UNKEYED_MASK, 0, "valid bit {bit:#x} rejected");
+            }
+            if bit & SPEC_UNKEYED_MASK == 0 {
+                let mut combined = section.clone();
+                combined.specs[0].unkeyed = SPEC_UNKEYED_MASK | bit;
+                assert!(
+                    WrittenRefs::from_section(combined, true).is_err(),
+                    "out-of-mask bit {bit:#x} combined with SPEC_UNKEYED_MASK must fail"
+                );
+            }
+        }
+        assert_eq!(accepted_mask, SPEC_UNKEYED_MASK);
+    }
 }

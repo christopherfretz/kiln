@@ -1897,7 +1897,7 @@ impl Sema<'_, '_> {
                 && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
-                row.unkeyed = kind as u8;
+                row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
             if let Some(kind) = keys.template_kind

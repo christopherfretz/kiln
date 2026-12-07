@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Changed (WP-4727)
+
+- Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
+  `SpecUnkeyedKind::ALL` in a `const` loop, add exhaustive
+  `SpecUnkeyedKind::index` and `SpecUnkeyedKind::bit` methods with a
+  compile-time assertion checking that `ALL` matches `index` densely with
+  distinct power-of-two bits, and verify that all `SpecRef::unkeyed`
+  writers stay within `SPEC_UNKEYED_MASK` and round-trip losslessly across
+  PCH snapshots and native BMI declaration images (no format change).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
