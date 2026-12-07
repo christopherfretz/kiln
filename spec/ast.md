@@ -194,21 +194,29 @@ struct DeclNode {        // 28 bytes
   `d` — including a definition or redeclaration of a class template
   explicit or partial specialization, variable template explicit or
   partial specialization, function template explicit specialization,
-  member class specialization, or opaque enumeration that redeclares an
-  earlier declaration — `DeclArena::lexical_ctx(d)` is the opening
-  (namespace opening, linkage specification, class, or TU) that directly
-  contains `d` (WP-3874).
+  member class specialization, opaque enumeration that redeclares an
+  earlier declaration, or explicit instantiation declaration or definition
+  (`[temp.explicit]`, `[temp.expl.spec]`, `[namespace.def]`) of a class,
+  function, variable, member function, static data member, or member class
+  — `DeclArena::lexical_ctx(d)` is the opening (namespace opening, linkage
+  specification, class, or TU) that directly contains `d` (WP-3874,
+  WP-4738).
 - The namespace definition a namespace-scope declaration belongs to
-  (clang's `getDeclContext()`, each `namespace N { }` a context of its
-  own) is `ctx` unless the sparse map `written_ns` (memory row
-  `written_ns`; snapshots carry it) says otherwise: for a qualified
-  declarator naming a namespace (`int n::f() {}`), whose `ctx` is the
-  first definition of `n`, the latest one when it is declared (what the
-  qualifier's lookup found); for an explicit specialization of a
-  function template, whose `ctx` is its template's, the definition it is
-  written in or its qualifier names (WP-2725, WP-2626).
+  (each `namespace N { }` opening a context of its own, `[namespace.def]`)
+  is `ctx` unless the sparse map `written_ns` (memory row `written_ns`;
+  snapshots carry it) says otherwise: for a qualified declarator naming a
+  namespace (`int n::f() {}`), whose `ctx` is the first definition of `n`,
+  the latest one when it is declared (what the qualifier's lookup found);
+  for an explicit specialization or explicit instantiation of a class,
+  function, variable, or member template (`[temp.expl.spec]`,
+  `[temp.explicit]`), whose `ctx` is its template's or class's, the
+  namespace opening it is written in (`redecl_context(lexical)`) or its
+  namespace qualifier names (WP-2725, WP-2626, WP-4738).
   `DeclArena::written_ns(d)` reads it, `set_written_ns` records it.
-  Codegen's visibility walk starts there (spec/codegen.md §8).
+  Codegen's visibility walk starts from `written_ns` for qualified
+  non-specializations and function template explicit specializations, and
+  from `ctx` for class/variable template specializations and explicit
+  instantiations (spec/codegen.md §8).
 - The declared type as written (sugar and placeholder included) of a
   deduced-placeholder variable or deduced-return function is stored in
   `ColdDeclData::written_decl_type: ColdMap<DeclId, QualType>` (memory
@@ -874,8 +882,16 @@ fields used by fewer than ~5% of decls of a kind go there.
   `members(opening)` lists exactly the declarations written directly in
   `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
   — including redeclarations and definitions of explicit and partial
-  specializations and opaque enumerations declared in an earlier opening
-  (WP-3874).
+  specializations, explicit instantiations (`[temp.explicit]`, including
+  `extern template` declarations and no-effect explicit instantiations
+  following an explicit specialization), and opaque enumerations declared
+  in an earlier opening (WP-3874, WP-4738). Per-directive explicit
+  instantiation redeclarations that clang does not emit in `-ast-dump`
+  (function, member function, variable, static data member, and member
+  class explicit instantiations) carry `DeclMisc::expl_inst_directive`,
+  which keeps them in `members(opening)` for namespace views while hiding
+  them from `-fdump-ast` and preventing variable-directive redeclarations
+  from being treated as variable definitions.
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate

@@ -3035,12 +3035,19 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
         // the unit: it has no name or context and may lie anywhere after
         // what it names (inside a class definition too).
         if matches!(d.payload, Payload::Spec { .. } | Payload::Member { .. }) {
+            let lex_ok = d.lexical == NONE
+                || (matches!(d.payload, Payload::Spec { .. })
+                    && img.fexpl.contains(i as u32)
+                    && (d.lexical == LEX_TU
+                        || kind_of(d.lexical).is_some_and(|r| {
+                            matches!(r.payload, Payload::Namespace | Payload::Export)
+                        })));
             if d.flags & !DECL_FLAGS != 0
                 || d.owner > 3
                 || d.access != 0
                 || d.name != NONE
                 || d.ctx != NONE
-                || d.lexical != NONE
+                || !lex_ok
                 || d.prev != NONE
             {
                 return bad("bad specialization reference");
@@ -5910,6 +5917,16 @@ impl Writer<'_, '_, '_> {
         let n = ast.decls.get(d);
         let in_skipped = |c: Option<DeclId>| c.is_some_and(|c| st.skipped.contains(&c));
         if in_skipped(n.ctx())
+            && d != ast.first(d)
+            && ast
+                .member_spec_info(ast.first(d))
+                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+        {
+            return Err(
+                "an explicit specialization of a member of a class template specialization",
+            );
+        }
+        if in_skipped(n.ctx())
             || (n.has(DeclFlags::HAS_LEXICAL_CTX) && in_skipped(ast.decls.lexical_ctx(d)))
         {
             let _ = st.skipped.insert(d);
@@ -7022,7 +7039,7 @@ impl Sema<'_, '_> {
                     let s = self
                         .image_spec(img, &mut tys, &ids, (i as u32, r), loc)
                         .unwrap_or(self.ast.tu);
-                    self.image_fn_expl_decl(img, i as u32, s, loc);
+                    self.image_fn_expl_decl(img, i as u32, s, loc, h.lexical);
                     s
                 }
                 Payload::Member { .. } => {

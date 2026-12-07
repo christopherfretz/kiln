@@ -72,7 +72,11 @@ impl Sema<'_, '_> {
                 self.note_anon_request(s);
             }
             self.note_reused_partial_selection(s);
-            return Ok(self.ast.latest(s));
+            let explicit_spec = self
+                .ast
+                .spec_info(s)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
+            return Ok(if explicit_spec { self.ast.latest(s) } else { s });
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
@@ -844,6 +848,7 @@ impl Sema<'_, '_> {
             ),
             None => self.builder().var_partial_spec(h, tmpl, head, conv.sugared, ty, vspec),
         };
+        self.note_spec_written_ns(p, d.qualifier, self.ctx);
         self.note_partial_arg_range(p, range);
         self.note_partial_region(p, head, sid.arg_refs);
         // [basic.link]/14: what its head names (WP-1855).
@@ -929,6 +934,7 @@ impl Sema<'_, '_> {
                 }
                 let lexical = self.ctx;
                 let v = self.builder().var_spec_redecl(spec, lexical, loc, ty, vspec);
+                self.note_spec_written_ns(v, d.qualifier, lexical);
                 if self.kind_of(lexical) == DeclKind::CXXRecord {
                     self.set_member_access(v);
                 }
@@ -941,6 +947,7 @@ impl Sema<'_, '_> {
         });
         let lexical = self.ctx;
         self.builder().declare_spec_in(spec, lexical, loc);
+        self.note_spec_written_ns(spec, d.qualifier, lexical);
         if self.kind_of(lexical) == DeclKind::CXXRecord {
             self.set_member_access(spec);
         }
@@ -1071,7 +1078,7 @@ impl Sema<'_, '_> {
 
     /// The explicit instantiation definition of variable template
     /// specialization `v` at `name_loc`, once checked.
-    fn explicit_var_spec_def(&mut self, v: DeclId, name_loc: Loc) {
+    fn explicit_var_spec_def(&mut self, v: DeclId, name_loc: Loc, anchor: Option<DeclId>) {
         self.mark_used(v);
         if self.var_pattern_def(v).is_none() {
             // Defined later: instantiated, and emitted, at the end of the
@@ -1084,19 +1091,7 @@ impl Sema<'_, '_> {
             self.queue_instantiation(v, poi);
             let first = self.ast.first(v);
             self.ast.templates.add_late_explicit_inst(first);
-        } else {
-            self.key_explicit_var_inst(v);
-        }
-    }
-
-    /// [temp.explicit]/10: clang hands the definition of `v`, a variable
-    /// template specialization or static data member an explicit
-    /// instantiation definition names, to codegen where the explicit
-    /// instantiation appears. The specialization is listed where it was
-    /// first named, the member's instantiated definition in its
-    /// pattern's block, so codegen is told where (WP-1430).
-    fn key_explicit_var_inst(&mut self, v: DeclId) {
-        if let Some(after) = self.explicit_inst_anchor() {
+        } else if let Some(after) = anchor {
             self.ast.templates.add_explicit_member_inst(after, v);
         }
     }
@@ -1124,6 +1119,7 @@ impl Sema<'_, '_> {
             return;
         }
         let name_loc = d.name_loc();
+        let lexical = self.ctx;
         let kind = if declaration {
             SpecKind::ExplicitInstantiationDeclaration
         } else {
@@ -1133,6 +1129,7 @@ impl Sema<'_, '_> {
             let Ok(v) = self.get_var_spec(sid.template, &sid.args, &sid.arg_locs, sid.loc) else {
                 return;
             };
+            let v = self.ast.first(v);
             let w = self.resolved_written_arg_list(&sid.args);
             let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
             self.builder().push_explicit_inst_qualifier(v, inst_loc, d.qualifier_nns);
@@ -1148,6 +1145,9 @@ impl Sema<'_, '_> {
             // its effect) the type; a later explicit instantiation sees
             // this one even when its type is wrong.
             let effect = self.check_explicit_var_inst_redecl(v, info, declaration, name_loc);
+            let repeat_decl =
+                !effect && declaration && info.kind == SpecKind::ExplicitInstantiationDeclaration;
+            let after_spec = !effect && info.kind == SpecKind::ExplicitSpecialization;
             if effect {
                 // The point of instantiation stays where the specialization
                 // was first named (clang's `setTemplateSpecializationKind`).
@@ -1167,11 +1167,30 @@ impl Sema<'_, '_> {
                 self.instantiate_late_var_spec(v, name_loc);
                 self.instantiate_var_spec_init(v, name_loc);
             }
+            let anchor = (effect && !declaration).then(|| self.explicit_inst_anchor()).flatten();
+            if effect || repeat_decl || after_spec {
+                // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a
+                // directive-only redeclaration in `lexical` (hidden from
+                // `-fdump-ast`, listed in `members(lexical)`) so this directive
+                // owns its enclosing lexical/written namespace opening without
+                // clobbering any earlier `extern template` or marking a
+                // definition with `VarStorage::Extern`.
+                let base_spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
+                let vspec = if declaration {
+                    base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
+                } else {
+                    base_spec.with_storage(kiln_ast::decl::VarStorage::None)
+                };
+                let redecl =
+                    self.builder().var_inst_redecl(v, lexical, name_loc, declared.0, vspec);
+                self.note_spec_written_ns(redecl, d.qualifier, lexical);
+                self.note_explicit_inst_decl(redecl);
+            }
             if !self.check_explicit_var_inst_type(sid.template, v, declared) || !effect {
                 return;
             }
             if !declaration {
-                self.explicit_var_spec_def(v, name_loc);
+                self.explicit_var_spec_def(v, name_loc, anchor);
             }
             return;
         }
@@ -1208,9 +1227,13 @@ impl Sema<'_, '_> {
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
+        let mut repeat_decl = false;
+        let mut after_spec = false;
         if let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) {
             match info.kind {
-                SpecKind::ExplicitSpecialization => return,
+                SpecKind::ExplicitSpecialization => {
+                    after_spec = true;
+                }
                 SpecKind::ExplicitInstantiationDefinition => {
                     self.diag_explicit_inst_after_definition(
                         d,
@@ -1220,18 +1243,37 @@ impl Sema<'_, '_> {
                     );
                     return;
                 }
-                SpecKind::ExplicitInstantiationDeclaration if declaration => return,
+                SpecKind::ExplicitInstantiationDeclaration if declaration => {
+                    repeat_decl = true;
+                }
                 _ => {}
             }
-            self.ast.templates.update_member_spec(i, |x| {
-                x.kind = kind;
-                x.point_of_instantiation = name_loc;
-            });
-            if !declaration {
-                self.module_note_explicit_inst_def(m);
+            if !repeat_decl && !after_spec {
+                self.ast.templates.update_member_spec(i, |x| {
+                    x.kind = kind;
+                    x.point_of_instantiation = name_loc;
+                });
+                if !declaration {
+                    self.module_note_explicit_inst_def(m);
+                }
             }
         }
-        if declaration {
+        let anchor = (!declaration && !after_spec).then(|| self.explicit_inst_anchor()).flatten();
+        // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a directive-only
+        // redeclaration in `lexical` (hidden from `-fdump-ast`, listed in
+        // `members(lexical)`) for this static data member explicit instantiation
+        // so it owns its enclosing lexical/written opening without setting
+        // `VarStorage::Extern` on a definition directive.
+        let base_spec = self.ast.decls.var(m).map(|x| x.spec).unwrap_or_default();
+        let vspec = if declaration {
+            base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
+        } else {
+            base_spec.with_storage(kiln_ast::decl::VarStorage::None)
+        };
+        let redecl = self.builder().var_inst_redecl(m, lexical, name_loc, declared.0, vspec);
+        self.note_spec_written_ns(redecl, d.qualifier, lexical);
+        self.note_explicit_inst_decl(redecl);
+        if declaration || repeat_decl || after_spec {
             return;
         }
         self.instantiate_static_member_init(m, name_loc);
@@ -1241,8 +1283,8 @@ impl Sema<'_, '_> {
             // `PerformPendingInstantiations`, spec/sema-templates.md §4.4),
             // here as well as at an implicit use queued earlier.
             self.queue_explicit_instantiation(m, name_loc);
-        } else {
-            self.key_explicit_var_inst(m);
+        } else if let Some(after) = anchor {
+            self.ast.templates.add_explicit_member_inst(after, m);
         }
         self.mark_used(m);
     }

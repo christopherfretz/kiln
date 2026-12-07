@@ -697,6 +697,7 @@ impl Sema<'_, '_> {
                     self.note_written_inst_target(name_loc, m);
                     self.act_on_explicit_member_inst(
                         m,
+                        ty,
                         ext.is_some(),
                         inst_loc,
                         d.qualifier_nns,
@@ -729,6 +730,8 @@ impl Sema<'_, '_> {
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
             self.act_on_explicit_function_inst(
                 m,
+                ty,
+                d.qualifier,
                 ext.is_some(),
                 inst_loc,
                 d.qualifier_nns,
@@ -776,7 +779,7 @@ impl Sema<'_, '_> {
         self.explicit_inst_attrs(m.spec, &ds.attrs);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
+        self.act_on_explicit_function_inst(m, ty, None, ext.is_some(), inst_loc, qual_nns, loc);
     }
 
     pub(crate) fn note_explicit_inst_type(&mut self, d: DeclId, inst_loc: Loc, ty: QualType) {
@@ -1299,14 +1302,31 @@ impl Sema<'_, '_> {
         self.ast.templates.push_spec_written_args(first, loc, w);
     }
 
+    fn record_function_inst_redecl(
+        &mut self,
+        target: DeclId,
+        lexical: DeclId,
+        qualifier: Option<DeclId>,
+        name_loc: Loc,
+        ty: QualType,
+    ) {
+        let fspec = self.ast.decls.function(target).map(|x| x.spec).unwrap_or_default();
+        let redecl = self.builder().function_inst_redecl(target, lexical, name_loc, ty, fspec);
+        self.note_spec_written_ns(redecl, qualifier, lexical);
+        self.note_explicit_inst_decl(redecl);
+    }
+
     /// `[extern] template R f<args>(params);` for specialization `m.spec`
     /// ([temp.explicit]; §4.5): an explicit instantiation definition
     /// instantiates the definition (now or at the end of the translation
     /// unit) and lists the specialization in the current context so that
     /// it is emitted; a declaration only records the kind.
+    #[allow(clippy::too_many_arguments, reason = "explicit instantiation directive parts")]
     fn act_on_explicit_function_inst(
         &mut self,
         m: SpecMatch,
+        ty: QualType,
+        qualifier: Option<DeclId>,
         declaration: bool,
         inst_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
@@ -1316,11 +1336,17 @@ impl Sema<'_, '_> {
         let Some((i, info)) = self.ast.spec_info(s).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(s, inst_loc, qual_nns);
         let name = self.fn_spec_decl_name(info.template, info.print_args);
+        let lexical = self.ctx;
+        let first_explicit =
+            matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
         match (info.kind, declaration) {
             (
                 SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
                 true,
-            ) => return,
+            ) => {
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
+                return;
+            }
             (SpecKind::ExplicitSpecialization, false) => {
                 // [temp.explicit]/8 (clang: no effect, a warning).
                 let def = self.skip_friend_redecls(self.ast.latest(s));
@@ -1331,6 +1357,7 @@ impl Sema<'_, '_> {
                     .arg(name)
                     .with_note(note);
                 self.emit(e);
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
@@ -1372,23 +1399,38 @@ impl Sema<'_, '_> {
                 x.point_of_instantiation = name_loc;
             }
         });
-        if declaration {
+        if first_explicit {
+            let s_ctx = self.ast.decls.get(s).ctx().unwrap_or(self.ast.tu);
+            if lexical != s_ctx && !self.ast.decls.get(s).has(DeclFlags::HAS_LEXICAL_CTX) {
+                let _ = self.ast.decls.set_lexical_ctx(s, lexical);
+            }
+            self.note_spec_written_ns(s, qualifier, lexical);
+            if declaration {
+                self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
+                return;
+            }
+            self.module_note_explicit_inst_def(s);
+            if self.ast.decls.member_list(lexical).is_some() {
+                self.ast.decls.append_member(lexical, s);
+            }
+            self.instantiate_function_definition(s, name_loc);
+            if self.ast.definition(s).is_none() {
+                self.queue_instantiation(s, name_loc);
+                let first = self.ast.first(s);
+                self.ast.templates.add_late_explicit_inst(first);
+            }
             return;
         }
         self.module_note_explicit_inst_def(s);
-        // [temp.explicit]/10: the definition is instantiated (clang lists
-        // the specialization where the explicit instantiation appears).
-        let lexical = self.ctx;
-        if self.ast.decls.member_list(lexical).is_some() {
-            self.ast.decls.append_member(lexical, s);
-        }
+        let anchor = self.explicit_inst_anchor();
+        self.record_function_inst_redecl(s, lexical, qualifier, name_loc, ty);
         self.instantiate_function_definition(s, name_loc);
         if self.ast.definition(s).is_none() {
-            // Defined later: instantiated, and emitted, at the end of the
-            // TU (clang `PerformPendingInstantiations`).
             self.queue_instantiation(s, name_loc);
             let first = self.ast.first(s);
             self.ast.templates.add_late_explicit_inst(first);
+        } else if let Some(after) = anchor {
+            self.ast.templates.add_explicit_member_inst(after, s);
         }
     }
 
@@ -1755,16 +1797,9 @@ impl Sema<'_, '_> {
         }
         // Its namespace definition is the one it is written in or its
         // qualifier names, not its template's (clang's `DeclContext` of a
-        // function template specialization; spec/ast.md §4.2
-        // `written_ns`, WP-2626).
-        if d.qualifier.is_some() {
-            self.note_written_ns(f, d.qualifier);
-        } else {
-            let ns = self.ast.redecl_context(lexical);
-            if self.kind_of(ns) == DeclKind::Namespace {
-                self.ast.decls.set_written_ns(f, ns);
-            }
-        }
+        // function template specialization; spec/ast.md §4.1
+        // `written_ns`, WP-2626, WP-4738).
+        self.note_spec_written_ns(f, d.qualifier, lexical);
         if let Some(nns) = d.qualifier_nns {
             self.builder().set_decl_qualifier(f, nns);
         }
@@ -2037,6 +2072,7 @@ impl Sema<'_, '_> {
     pub(crate) fn act_on_explicit_member_inst(
         &mut self,
         m: DeclId,
+        ty: QualType,
         declaration: bool,
         inst_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
@@ -2048,11 +2084,22 @@ impl Sema<'_, '_> {
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
         let name = self.unqualified_decl_name(m);
+        let lexical = self.ctx;
         match (info.kind, declaration) {
-            (
-                SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,
-                true,
-            ) => return,
+            (SpecKind::ExplicitSpecialization, true) => {
+                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+                self.note_spec_written_ns(redecl, None, lexical);
+                self.note_explicit_inst_decl(redecl);
+                return;
+            }
+            (SpecKind::ExplicitInstantiationDeclaration, true) => {
+                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+                self.note_spec_written_ns(redecl, None, lexical);
+                self.note_explicit_inst_decl(redecl);
+                return;
+            }
             (SpecKind::ExplicitSpecialization, false) => {
                 let def = self.skip_friend_redecls(self.ast.latest(m));
                 let note =
@@ -2062,6 +2109,10 @@ impl Sema<'_, '_> {
                     .arg(name)
                     .with_note(note);
                 self.emit(e);
+                let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+                let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+                self.note_spec_written_ns(redecl, None, lexical);
+                self.note_explicit_inst_decl(redecl);
                 return;
             }
             (SpecKind::ExplicitInstantiationDefinition, false) => {
@@ -2098,11 +2149,20 @@ impl Sema<'_, '_> {
             x.kind = kind;
             x.point_of_instantiation = name_loc;
         });
+        // [temp.explicit]/2, spec/ast.md §4.1 (WP-4738): create a written
+        // redeclaration in `lexical` so this member explicit instantiation
+        // owns its enclosing lexical/written opening without mutating the
+        // in-class member `m` or clobbering any earlier `extern template`.
+        let anchor = (!declaration).then(|| self.explicit_inst_anchor()).flatten();
+        let fspec = self.ast.decls.function(m).map(|x| x.spec).unwrap_or_default();
+        let redecl = self.builder().function_inst_redecl(m, lexical, name_loc, ty, fspec);
+        self.note_spec_written_ns(redecl, None, lexical);
+        self.note_explicit_inst_decl(redecl);
         if !declaration {
             self.module_note_explicit_inst_def(m);
             // [temp.explicit]/10: clang hands the definition to codegen
             // where the explicit instantiation appears.
-            if let Some(after) = self.explicit_inst_anchor() {
+            if let Some(after) = anchor {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
             self.instantiate_function_definition(m, name_loc);

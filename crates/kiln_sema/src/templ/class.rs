@@ -2944,10 +2944,12 @@ impl Sema<'_, '_> {
             };
         }
         let has_inst_body = |d: DeclId| {
-            self.ast
-                .instantiated_from(d)
-                .and_then(|p| self.ast.decls.function(p))
-                .is_some_and(|x| x.body.is_some())
+            !self.ast.decls.get(d).misc().expl_inst_directive()
+                && self
+                    .ast
+                    .instantiated_from(d)
+                    .and_then(|p| self.ast.decls.function(p))
+                    .is_some_and(|x| x.body.is_some())
         };
         if has_inst_body(f) {
             return f;
