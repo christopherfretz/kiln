@@ -889,6 +889,8 @@ impl Sema<'_, '_> {
                 OperSel::Unresolved if self.inst.stack.is_sfinae() => {
                     if let Some(k) = keys.key {
                         self.key_scope_unresolved_or_poison(w, k);
+                    } else {
+                        self.note_skip_failed_lookup(w);
                     }
                 }
                 OperSel::Unresolved => {
