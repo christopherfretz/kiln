@@ -21,9 +21,24 @@ every earlier result stale, and the gate re-runs it.
 
 ## 2. Version and CHANGELOG
 
-One pull request bumps `[workspace.package] version` in `Cargo.toml` and
-turns CHANGELOG.md's "Planned as X.Y.Z" section into the release's
-section. Its merge commit is the RC.
+One pull request folds pending changelog fragments, bumps `[workspace.package]
+version` in `Cargo.toml`, and turns `CHANGELOG.md`'s `[Unreleased]` entries
+into the release's section. Its merge commit is the RC:
+
+```sh
+cargo xtask changelog --preview   # inspect the folded CHANGELOG.md first
+cargo xtask changelog             # fold changelog.d/*.md into CHANGELOG.md and remove folded files
+```
+
+Run `cargo xtask changelog` **before** bumping the version and moving the
+`## [Unreleased]` entries under `## [X.Y.Z] - YYYY-MM-DD` (leaving a fresh
+`## [Unreleased]` heading above the new release section).
+
+Fix PRs that land between this fold and the final tag may add new fragments
+under `changelog.d/`. To avoid losing late fragments, verify right before
+tagging (step 8) that `cargo xtask changelog --check` passes and that
+`changelog.d/` contains only `README.md`; if any new fragment landed during
+the gate, fold it into the release section before tagging.
 
 ## 3. The gate on the RC
 
@@ -148,9 +163,11 @@ an emptied explained list).
 
 ## 8. The tag and the announcement
 
-The tag `vX.Y.Z` goes on the commit that adds the record, which changes
-only docs. `release.yml` publishes the archives from the tag. The
-announcement names the version, the CHANGELOG section and the record.
+Before tagging, confirm `cargo xtask changelog --check` passes and
+`changelog.d/` contains only `README.md` (no unfolded fragments added by
+late gate fixes). The tag `vX.Y.Z` goes on the commit that adds the record,
+which changes only docs. `release.yml` publishes the archives from the tag.
+The announcement names the version, the CHANGELOG section and the record.
 
 ## Patch releases
 

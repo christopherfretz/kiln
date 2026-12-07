@@ -87,6 +87,19 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    xtask ci` fails on a file there without a `| WP-NNN |` row in
    `docs/BACKLOG.md`, so the WP must have its row (the supervisor adds
    it when briefing).
+11. New changelog entries go in their own file under `changelog.d/<slug>.md`
+   (for example, `changelog.d/wp-4737.md`), never edited directly into
+   `CHANGELOG.md`: parallel PRs editing `CHANGELOG.md` conflict at the
+   same lines under `## [Unreleased]` (`changelog.d/README.md`). When
+   multiple PRs touch the same WP (for example, `WP-4670` PR1..PR4), give
+   each PR a distinct suffix such as `wp-4670-pr4.md` or
+   `wp-4670-deduce.md`. Each fragment holds one or more `### <Kind>` or
+   `### <Kind> (WP-NNN)` sections (`Added`, `Changed`, `Deprecated`,
+   `Removed`, `Fixed`, `Security`), a blank line, and `- ` bullet items
+   (no `## [Unreleased]` header). `cargo xtask ci --step lints` runs
+   `cargo xtask changelog --check`; use `cargo xtask changelog --preview`
+   to inspect the folded result. In-flight PRs that still edit
+   `CHANGELOG.md` directly remain accepted until the next release.
 
 ## Review gates (supervisor)
 
