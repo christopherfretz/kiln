@@ -16125,16 +16125,20 @@ DefConvNttp<n1::A> dc;
 }
 
 /// §18.14.1 / §18.14.3 (WP-4665): key identity is not pure under point-of-use
-/// ADL or class completion. Repeated concrete `DefaultArg`, `NttpType`,
-/// `Alias`, and `Satisfaction` substitutions with the same canonical arguments
-/// before and after a better ADL candidate (or type completion) mark the
-/// committed key `diverged`, mark uncovered ordinary rows (or record a
-/// `SpecMiss` when no ordinary specialization row exists), and produce
-/// byte-identical dumps with `verify_written_refs` off vs on.
+/// ADL or class completion. Repeated concrete `DefaultArg`, `NttpType`, and
+/// (at compat >= 22, where sugared `alias_cache` misses) `Alias` substitutions
+/// with the same canonical arguments before and after a better ADL candidate
+/// (or type completion) mark the committed key `diverged`, mark uncovered
+/// ordinary rows (or record a `SpecMiss` when no ordinary specialization row
+/// exists), and produce byte-identical dumps with `verify_written_refs` off vs
+/// on. Concrete `Satisfaction` checks are cached per atom/mapping (matching
+/// clang) so repeated calls stay `unaccounted=0` and non-diverged; the
+/// `Satisfaction` outcome-flip and `SpecMiss` paths are covered directly by
+/// unit tests in `kiln_sema::written_keys`.
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "covers concrete DefaultArg/NttpType/Alias/Satisfaction/root ADL matrix"
+    reason = "covers concrete DefaultArg/NttpType/Alias/cached-Satisfaction/root ADL matrix"
 )]
 fn wp4665_concrete_keys_diverge_and_remark_under_point_of_use_adl() {
     use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind, SubstOutcome};
