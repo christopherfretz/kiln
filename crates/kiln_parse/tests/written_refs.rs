@@ -15553,3 +15553,217 @@ DefConvNttp<n1::A> dc;
         });
     }
 }
+
+#[test]
+fn wp4687_member_using_nns_written_spec_rows() {
+    // 1. Inheriting constructor (with injected-class-name `S` and `S<T>`) and
+    //    member using-declarations sharing the same dependent type with
+    //    base-specifiers and across consecutive using-declarations (including
+    //    a long member name closer to the next qualifier than to its own).
+    let src = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class A, class B> struct Common {
+    Common() = default;
+    Common(int) {}
+};
+template <class B> struct Base {
+    using inner_type = B;
+    int a_very_long_inherited_member_name() { return 1; }
+    int g() { return 2; }
+};
+template <class T>
+struct S : Common<S, typename TupleOf<T>::type>, Base<typename TupleOf<T>::type> {
+    using Common<S, typename TupleOf<T>::type>::Common;
+    using Base<typename TupleOf<T>::type>::a_very_long_inherited_member_name;
+    using Base<typename TupleOf<T>::type>::g;
+    using typename Base<typename TupleOf<T>::type>::inner_type;
+};
+S<int> s(1);
+int r = s.a_very_long_inherited_member_name() + s.g();
+S<int>::inner_type p = nullptr;
+";
+    let (_, dump, _) = run_src(src, true, |_| {});
+    assert!(!dump.contains("spec-miss"), "unexpected spec-miss:\n{dump}");
+    let type_spec_rows = dump
+        .lines()
+        .filter(|l| l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>"))
+        .count();
+    // 2 in base-specifiers + 4 in member using-declarations.
+    assert_eq!(type_spec_rows, 6, "expected 6 spec rows for `type`:\n{dump}");
+}
+
+#[test]
+fn wp4687_member_using_nns_nested_pack_and_alias_qualifiers() {
+    // Multi-component qualifiers, repeated dependent types inside one
+    // qualifier, conversion/operator using-declarations, alias-template
+    // qualifiers with concrete underlying class, and pack expansions (both
+    // non-empty and empty).
+    let rich = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class A, class B> struct PairBase {
+    int h() { return 1; }
+};
+template <class A> struct Outer {
+    template <class B> struct Inner {
+        int f() { return 2; }
+    };
+};
+template <class B> struct ConvBase {
+    operator B() const { return nullptr; }
+    ConvBase& operator=(int) { return *this; }
+};
+struct ConcreteBase {
+    int k() { return 3; }
+};
+template <class> using AlwaysBase = ConcreteBase;
+template <class X, class B> struct PackBase {
+    int p(X) { return 4; }
+};
+
+template <class T>
+struct Rich
+    : PairBase<typename TupleOf<T>::type, typename TupleOf<T>::type>,
+      Outer<typename TupleOf<T>::type>::template Inner<typename TupleOf<T>::type>,
+      ConvBase<typename TupleOf<T>::type>,
+      AlwaysBase<typename TupleOf<T>::type> {
+    using PairBase<typename TupleOf<T>::type, typename TupleOf<T>::type>::h;
+    using Outer<typename TupleOf<T>::type>::template Inner<typename TupleOf<T>::type>::f;
+    using ConvBase<typename TupleOf<T>::type>::operator T*;
+    using ConvBase<typename TupleOf<T>::type>::operator=;
+    using AlwaysBase<typename TupleOf<T>::type>::k;
+};
+
+template <class T, class... Ts>
+struct Variadic : PackBase<Ts, typename TupleOf<T>::type>... {
+    using PackBase<Ts, typename TupleOf<T>::type>::p...;
+};
+
+Rich<int> r1;
+int v1 = r1.h() + r1.f() + r1.k();
+int* cv = r1;
+Variadic<char, int, long> v2;
+int v3 = v2.p(1) + v2.p(2L);
+Variadic<double> v_empty;
+";
+    let (_, dump_rich, _) = run_src(rich, true, |_| {});
+    assert!(!dump_rich.contains("spec-miss"), "unexpected spec-miss in rich:\n{dump_rich}");
+    let rich_rows = dump_rich
+        .lines()
+        .filter(|l| {
+            l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=Rich<int>")
+        })
+        .count();
+    // Base-specifiers: 2 + 2 + 1 + 1 = 6
+    // Using-declarations: 2 + 2 + 1 (operator T*) + 1 (operator=) + 1 (AlwaysBase) = 7
+    assert_eq!(rich_rows, 13, "expected 13 spec rows for `Rich<int>`:\n{dump_rich}");
+    let variadic_rows = dump_rich
+        .lines()
+        .filter(|l| {
+            l.contains("type  'type' -> TupleOf<char>::type")
+                && l.contains("spec=Variadic<char, int, long>")
+        })
+        .count();
+    // 1 in base pack expansion + 1 in using pack expansion.
+    assert_eq!(variadic_rows, 2, "expected 2 spec rows for `Variadic`:\n{dump_rich}");
+}
+
+#[test]
+fn wp4687_member_using_nns_macros_decltype_local_and_lambda() {
+    // Macro-expanded qualifiers/declarators, decltype(...) qualifiers,
+    // block-scope using-declarations, and still-dependent qualifiers rebuilt
+    // in a generic lambda local class.
+    let macros_and_local = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class B> struct Base {
+    int g() { return 1; }
+    enum E { Val = 7 };
+};
+#define BASE_QUAL Base<typename TupleOf<T>::type>
+#define USE_G(B) using B::g;
+template <class T>
+struct MacroS : Base<typename TupleOf<T>::type> {
+    using BASE_QUAL::g;
+};
+template <class T>
+struct MacroArgS : Base<typename TupleOf<T>::type> {
+    USE_G(Base<typename TupleOf<T>::type>)
+};
+template <class B> Base<B> make_base();
+template <class T>
+struct DecltypeS : Base<typename TupleOf<T>::type> {
+    using decltype(make_base<typename TupleOf<T>::type>())::g;
+};
+template <class T> int local_fn() {
+    using E1 = typename Base<typename TupleOf<T>::type>::E;
+    using Base<typename TupleOf<T>::type>::E::Val;
+    return static_cast<int>(E1::Val) + Val;
+}
+template <class A, class B> struct TwoBase {
+    int m() { return 5; }
+};
+template <class T> int nested_lambda() {
+    auto lam = [](auto x) {
+        struct Local
+            : TwoBase<typename TupleOf<T>::type, typename TupleOf<decltype(x)>::type> {
+            using TwoBase<typename TupleOf<T>::type, typename TupleOf<decltype(x)>::type>::m;
+        };
+        Local l;
+        return l.m();
+    };
+    return lam(1L);
+}
+MacroS<int> ms;
+MacroArgS<int> mas;
+DecltypeS<int> ds;
+int ml = ms.g() + mas.g() + ds.g() + local_fn<int>() + nested_lambda<int>();
+";
+    let (_, dump_ml, _) = run_src(macros_and_local, true, |_| {});
+    assert!(!dump_ml.contains("spec-miss"), "unexpected spec-miss in macros_and_local:\n{dump_ml}");
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=MacroS<int>")
+            })
+            .count(),
+        2,
+        "MacroS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type")
+                    && l.contains("spec=MacroArgS<int>")
+            })
+            .count(),
+        2,
+        "MacroArgS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type")
+                    && l.contains("spec=DecltypeS<int>")
+            })
+            .count(),
+        2,
+        "DecltypeS<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=local_fn<int>")
+            })
+            .count(),
+        2,
+        "local_fn<int>:\n{dump_ml}"
+    );
+    assert_eq!(
+        dump_ml.lines().filter(|l| l.contains("type  'type' -> TupleOf<long>::type")).count(),
+        2,
+        "generic lambda local class TupleOf<long>::type:\n{dump_ml}"
+    );
+}

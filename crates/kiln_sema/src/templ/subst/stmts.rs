@@ -933,6 +933,7 @@ impl Substituter<'_, '_, '_> {
         // Qualifier errors and the qualifier's notes are located where
         // the nested-name-specifier begins, not at the name.
         let qloc = self.qualifier_begin(pnns, loc);
+        let nns_scope = self.qualifier_written_scope(qloc, loc);
         // The `using` keyword, where the declaration's notes point.
         let using_loc = self.sema.ast.decls.cold.begin_loc.get(d).copied().unwrap_or(loc);
         let nns = match self.sema.ast.decls.cold.declarator_end.get(d).copied() {
@@ -942,8 +943,13 @@ impl Substituter<'_, '_, '_> {
             // clang's `instantiateUnresolvedUsingDecl`); none declares
             // nothing.
             Some(ellipsis) => {
-                let pats = [crate::templ::pack_empty::PackPattern::Nns(pnns, qloc)];
-                match self.expand_patterns(&pats, Some(ellipsis), false, |s| s.nns(pnns, qloc))? {
+                let pats = [nns_scope
+                    .map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                        crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                    })];
+                match self.expand_patterns(&pats, Some(ellipsis), false, |s| {
+                    s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+                })? {
                     crate::templ::pack::Expansion::Elements(v) => match v.as_slice() {
                         [] => return Ok(None),
                         &[one] => one,
@@ -956,10 +962,13 @@ impl Substituter<'_, '_, '_> {
                     crate::templ::pack::Expansion::Unexpanded(x) => x,
                 }
             }
-            None => self.nns(pnns, qloc)?,
+            None => self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?,
         };
         // `using T::operator U;`: the conversion's type substituted.
-        let dname = self.member_name(dname, loc)?;
+        let dname = self
+            .with_written_scope(crate::templ::written::WrittenScope::after(loc), |s| {
+                s.member_name(dname, loc)
+            })?;
         if self.nns_still_dependent(nns) {
             // Still dependent (a generic lambda's body inside a function
             // template specialization): the local stays unresolved, its
@@ -1086,10 +1095,12 @@ impl Substituter<'_, '_, '_> {
                 let e = self.find_instantiated_decl(e, loc)?;
                 let written = self.sema.decl_name(e);
                 let ud = self.sema.using_enum_of(e, &written, loc);
-                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(d)
-                    && let Ok(nns) = self.nns(pnns, loc)
-                {
-                    self.sema.builder().set_decl_qualifier(ud, nns);
+                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(d) {
+                    let qloc = self.qualifier_begin(pnns, loc);
+                    let nns_scope = self.qualifier_written_scope(qloc, loc);
+                    if let Ok(nns) = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc)) {
+                        self.sema.builder().set_decl_qualifier(ud, nns);
+                    }
                 }
                 Ok(ud)
             }

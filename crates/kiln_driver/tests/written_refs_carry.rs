@@ -6395,3 +6395,123 @@ fn wp4720_libstdcxx_pair_nttp_type_has_zero_unkeyed() {
         }
     }
 }
+
+const WP4687_MEMBER_USING_BODY: &str = r"
+template <class T> struct TupleOf { using type = T*; };
+template <class A, class B> struct Common {
+    Common() = default;
+    Common(int) {}
+};
+template <class B> struct Base {
+    using inner_type = B;
+    int g() { return 2; }
+};
+template <class T>
+struct S : Common<S, typename TupleOf<T>::type>, Base<typename TupleOf<T>::type> {
+    using Common<S, typename TupleOf<T>::type>::Common;
+    using Base<typename TupleOf<T>::type>::g;
+    using typename Base<typename TupleOf<T>::type>::inner_type;
+};
+";
+
+#[test]
+fn wp4687_member_using_nns_spec_rows_carry_through_pch_and_bmi() {
+    let dir = scratch("wp4687-member-using-carry");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4687_MEMBER_USING_BODY}")).unwrap();
+    std::fs::write(&tu, "S<int> s(1);\nint r = s.g();\nS<int>::inner_type p = nullptr;\n").unwrap();
+
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+        let direct = kiln(&dir, &direct_args);
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        let snap = kiln(&dir, &snap_args);
+        assert_eq!(snap.code, 0, "pch snap (keys={keys}):\n{}", snap.stderr);
+        assert!(!direct.stdout.contains("spec-miss"), "direct spec-miss:\n{}", direct.stdout);
+        assert!(!snap.stdout.contains("spec-miss"), "pch spec-miss:\n{}", snap.stdout);
+        assert_eq!(direct.stdout, snap.stdout, "PCH dump mismatch (keys={keys})");
+        let rows = snap
+            .stdout
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>")
+            })
+            .count();
+        assert_eq!(rows, 5, "expected 5 spec rows through PCH (keys={keys}):\n{}", snap.stdout);
+    }
+
+    let module = "wp4687_using";
+    std::fs::write(
+        dir.join("wp4687_using.cppm"),
+        format!("export module {module};\nexport {{\n{WP4687_MEMBER_USING_BODY}}}\n"),
+    )
+    .unwrap();
+    let imp = dir.join("imp.cpp");
+    std::fs::write(
+        &imp,
+        format!(
+            "import {module};\nS<int> s(1);\nint r = s.g();\nS<int>::inner_type p = nullptr;\n"
+        ),
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4687_using.cppm",
+            "-o",
+            "wp4687_using.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+    for keys in [false, true] {
+        let mut imp_args = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4687_using=wp4687_using.pcm",
+        ];
+        if keys {
+            imp_args.push("-fkiln-written-ref-keys");
+        }
+        imp_args.push("imp.cpp");
+        let via_bmi = kiln(&dir, &imp_args);
+        assert_eq!(via_bmi.code, 0, "bmi import (keys={keys}):\n{}", via_bmi.stderr);
+        assert!(
+            !via_bmi.stdout.contains("spec-miss"),
+            "bmi spec-miss (keys={keys}):\n{}",
+            via_bmi.stdout
+        );
+        let rows = via_bmi
+            .stdout
+            .lines()
+            .filter(|l| {
+                l.contains("type  'type' -> TupleOf<int>::type") && l.contains("spec=S<int>")
+            })
+            .count();
+        assert_eq!(rows, 5, "expected 5 spec rows through BMI (keys={keys}):\n{}", via_bmi.stdout);
+    }
+}

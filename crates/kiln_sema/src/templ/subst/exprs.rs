@@ -3486,7 +3486,10 @@ impl Substituter<'_, '_, '_> {
         // `note_written_spec_expr` and `note_written_spec_oper` once.
         let is_ule = self.sema.ast.exprs.get(c).kind() == ExprKind::UnresolvedLookupExpr;
         let written = if is_ule { self.sema.written_spec_errors() } else { None };
-        let r = if is_ule && self.leading_occurrences.is_some() && self.writes_template_args(c) {
+        let r = if is_ule
+            && (self.written_locs || self.leading_occurrences.is_some())
+            && self.writes_template_args(c)
+        {
             // The unresolved name bypasses expr()'s template-argument scope.
             let at = self.sema.ast.exprs.get(c).loc();
             let from = self.sema.ast.templates.expr_begin.get(c).copied().unwrap_or(at);
