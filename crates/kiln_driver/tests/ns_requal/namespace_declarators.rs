@@ -700,10 +700,10 @@ fn c_language_linkage_refuses_inner_cxx_and_class_member() {
     }
 }
 
-/// WP-4731: `static` / internal-linkage unnamed-namespace variables and
-/// templates (`[dcl.link]/4, /6`) must never certify unchanged.
+/// WP-4731: `static` / internal-linkage unnamed-namespace variables
+/// (`[dcl.link]/4, /6`) must never certify unchanged.
 #[test]
-fn c_language_linkage_refuses_internal_linkage_vars_and_templates() {
+fn c_language_linkage_refuses_internal_linkage_vars() {
     let scratch = Scratch::new();
     let cases = [
         (
@@ -733,14 +733,6 @@ fn c_language_linkage_refuses_internal_linkage_vars_and_templates() {
              int main() { return c_const - 1; }\n",
             "extern const int c_const;",
             "c_const",
-        ),
-        (
-            "template-fn",
-            "namespace legacy { template<class T> T tpl(T x); }\n\
-             namespace legacy { template<class T> T tpl(T x) { return x; } }\n\
-             int main() { return legacy::tpl(0); }\n",
-            "T tpl(T x) { return x; }",
-            "tpl",
         ),
     ];
     for (label, src, needle, ident) in cases {
@@ -779,6 +771,80 @@ fn c_language_linkage_refuses_internal_linkage_vars_and_templates() {
             compat,
             Some("undefined"),
         );
+    }
+}
+
+/// WP-4731: templates and explicit specializations declared under
+/// `extern "C" { extern "C++" { ... } }` (`[dcl.link]/4`) reach the template
+/// and specialization exclusions in `decl_has_own_c_language_linkage` and
+/// never certify unchanged.
+#[test]
+fn c_language_linkage_refuses_templates_and_explicit_specializations() {
+    let scratch = Scratch::new();
+    let cases = [
+        (
+            "template-fn",
+            "namespace legacy { extern \"C\" { extern \"C++\" { template<class T> T tpl(T x); } } }\n\
+             namespace legacy { extern \"C\" { extern \"C++\" { template<class T> T tpl(T x) { return x; } } } }\n\
+             int main() { return legacy::tpl(0); }\n",
+            "T tpl(T x) { return x; }",
+            "tpl",
+            false,
+        ),
+        (
+            "template-explicit-spec",
+            "namespace legacy {\n\
+               extern \"C\" {\n\
+                 extern \"C++\" {\n\
+                   template<class T> T tpl(T x);\n\
+                   template<> int tpl<int>(int x);\n\
+                   template<> int tpl<int>(int x) { return x; }\n\
+                 }\n\
+               }\n\
+             }\n\
+             int main() { return legacy::tpl<int>(0); }\n",
+            "int tpl<int>(int x) { return x; }",
+            "tpl",
+            true,
+        ),
+    ];
+    for (label, src, needle, ident, is_spec) in cases {
+        let file = scratch.write(&format!("neg-{label}.cpp"), src);
+        for compat in [19, 22] {
+            parse_at_compat(&file, src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let tu = NsRef::Real(ast.tu);
+                let id = if is_spec {
+                    let offset = src.rfind(needle).unwrap() + needle.find(ident).unwrap();
+                    row(fe, offset, RefRole::SpecTarget)
+                } else {
+                    unqualified_redecl(fe, &file, src, needle, ident)
+                };
+                let decl = ast.written_refs.declared(id).unwrap();
+                if is_spec {
+                    assert!(ast.spec_info(decl).is_some(), "{label} must reach spec_info check");
+                } else {
+                    assert!(
+                        ast.described_template(decl).is_some(),
+                        "{label} must reach described_template check"
+                    );
+                }
+                assert!(!ast.decl_has_own_c_language_linkage(decl), "{label}");
+                assert!(!ast.language_linkage_record(decl).all_redecls_c_linkage, "{label}");
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    assert!(
+                        respell_namespace_declarator_admissible(&session, id, 0, tu, form).is_err(),
+                        "{label} must refuse ({form:?})"
+                    );
+                }
+            });
+        }
     }
 }
 
@@ -981,5 +1047,283 @@ fn c_language_linkage_refuses_global_cxx_ambiguity_with_anon_c_fn() {
             compat,
             Some("ambiguous"),
         );
+    }
+}
+
+/// WP-4731: `respell_namespace_declarator_in_place` certifies only definitions,
+/// refusing non-defining unqualified C-linkage redeclarations with
+/// `UnsupportedForm`.
+#[test]
+fn c_language_linkage_in_place_refuses_non_defining_redecl() {
+    let scratch = Scratch::new();
+    let src = "namespace legacy { extern \"C\" int c_fn(int x); }\n\
+               extern \"C\" int c_fn(int x);\n\
+               extern \"C\" int c_fn(int x) { return x; }\n\
+               int main() { return legacy::c_fn(0); }\n";
+    let file = scratch.write("in-place-non-def.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let acme_sym = ast.symbols().intern("acme");
+            let opening = ast
+                .namespace_defs()
+                .find(|d| ast.decls.get(d.decl).name() == name(ast, "legacy"))
+                .unwrap()
+                .decl;
+            let base =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let non_def_id =
+                unqualified_redecl(fe, &file, src, "extern \"C\" int c_fn(int x);", "c_fn");
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_in_place(
+                        &base,
+                        non_def_id,
+                        &[opening],
+                        acme_sym,
+                        form,
+                    ),
+                    Err(RequalReason::UnsupportedForm),
+                    "non-defining redecl c{compat} {form:?}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4731: merging C-language-linkage function declarations from distinct
+/// original scopes that both carry default arguments (`[dcl.fct.default]/4`)
+/// MUST refuse across all declarator forms, keep-as-written `respell_admissible`,
+/// and call-site `respell_admissible` (`partial_move`), while clang++-19 and
+/// clang++-22 accept the original TU and reject the edited TU.
+#[test]
+fn c_language_linkage_refuses_default_arg_scope_merge() {
+    let scratch = Scratch::new();
+    let both_defaults = "namespace acme { extern \"C\" int c_fn(int x = 1); }\n\
+                         namespace legacy { extern \"C\" int c_fn(int x = 2); }\n\
+                         extern \"C\" int c_fn(int x) { return x; }\n\
+                         int main() { return legacy::c_fn() + acme::c_fn() - 3; }\n";
+    let file = scratch.write("merge-both-defaults.cpp", both_defaults);
+    for compat in [19, 22] {
+        clang_compile_and_check(&scratch, "merge-both-defaults-orig", both_defaults, compat, None);
+        let edited = both_defaults
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::", "acme::");
+        clang_compile_and_check(
+            &scratch,
+            "merge-both-defaults-edited",
+            &edited,
+            compat,
+            Some("redefinition of default argument"),
+        );
+
+        parse_at_compat(&file, both_defaults, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+            let legacy_decl = legacy_decl_named(fe, "c_fn");
+            let cf = NsCounterfactual {
+                add: &[(acme_ns, legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let def_id = unqualified_redecl(
+                fe,
+                &file,
+                both_defaults,
+                "int c_fn(int x) { return x; }",
+                "c_fn",
+            );
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, def_id, 0, acme_ns, form),
+                    Err(RequalReason::QualifierUnstable),
+                    "both-defaults c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "both-defaults c{compat} keep-as-written"
+            );
+            // Counterfactual lookup on the call site `legacy::c_fn()` also refuses
+            // because `partial_move` rejects merging distinct default-arg scopes.
+            let call_id = row(
+                fe,
+                both_defaults.find("legacy::c_fn()").unwrap() + "legacy::".len(),
+                RefRole::Expr,
+            );
+            assert!(
+                respell_admissible(&session, call_id, 1, acme_ns, false).is_err(),
+                "both-defaults c{compat} call site must refuse"
+            );
+        });
+    }
+}
+
+/// WP-4731: single-side default-argument merges and inline-namespace
+/// transparent merges into `acme` refuse across all declarator forms and
+/// keep-as-written `respell_admissible`.
+#[test]
+fn c_language_linkage_refuses_single_and_inline_default_arg_merges() {
+    let scratch = Scratch::new();
+    let single_and_inline = [
+        (
+            "moved-has-default",
+            "namespace acme { extern \"C\" int c_fn(int x); }\n\
+             namespace legacy { extern \"C\" int c_fn(int x = 2); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             int main() { return legacy::c_fn() + acme::c_fn(1) - 3; }\n",
+        ),
+        (
+            "dest-has-default",
+            "namespace acme { extern \"C\" int c_fn(int x = 1); }\n\
+             namespace legacy { extern \"C\" int c_fn(int x); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             int main() { return legacy::c_fn(2) + acme::c_fn() - 3; }\n",
+        ),
+        (
+            "inline-dest-default",
+            "namespace acme { inline namespace v1 { extern \"C\" int c_fn(int x = 1); } }\n\
+             namespace legacy { extern \"C\" int c_fn(int x = 2); }\n\
+             extern \"C\" int c_fn(int x) { return x; }\n\
+             int main() { return legacy::c_fn() + acme::c_fn() - 3; }\n",
+        ),
+    ];
+    for (label, source) in single_and_inline {
+        let file = scratch.write(&format!("merge-{label}.cpp"), source);
+        for compat in [19, 22] {
+            parse_at_compat(&file, source, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let tu = NsRef::Real(ast.tu);
+                let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+                let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+                let legacy_decl = legacy_decl_named(fe, "c_fn");
+                let cf = NsCounterfactual {
+                    add: &[(acme_ns, legacy_decl)],
+                    remove: &[(legacy_ns, legacy_decl)],
+                    ..NsCounterfactual::NONE
+                };
+                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                let def_id =
+                    unqualified_redecl(fe, &file, source, "int c_fn(int x) { return x; }", "c_fn");
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    assert_eq!(
+                        respell_namespace_declarator_admissible(&session, def_id, 0, acme_ns, form),
+                        Err(RequalReason::QualifierUnstable),
+                        "{label} c{compat} {form:?}"
+                    );
+                }
+                assert_eq!(
+                    respell_admissible(&session, def_id, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} keep-as-written"
+                );
+            });
+        }
+    }
+}
+
+/// WP-4731: moving two C-linkage declarations with default arguments from
+/// distinct original scopes into one fresh destination namespace refuses.
+#[test]
+fn c_language_linkage_refuses_two_moved_default_arg_merge() {
+    let scratch = Scratch::new();
+    let two_moved = "namespace legacy1 { extern \"C\" int c_fn(int x = 1); }\n\
+                     namespace legacy2 { extern \"C\" int c_fn(int x = 2); }\n\
+                     extern \"C\" int c_fn(int x) { return x; }\n\
+                     int main() { return legacy1::c_fn() + legacy2::c_fn() - 3; }\n";
+    let file = scratch.write("merge-two-moved.cpp", two_moved);
+    for compat in [19, 22] {
+        parse_at_compat(&file, two_moved, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let l1_ns = ns(ast, &["legacy1"]);
+            let l2_ns = ns(ast, &["legacy2"]);
+            let d1 = ast.lookup_local(l1_ns, name(ast, "c_fn")).iter().next().unwrap();
+            let d2 = ast.lookup_local(l2_ns, name(ast, "c_fn")).iter().next().unwrap();
+            let acme_sym = ast.symbols().intern("acme");
+            let new_ns = [NewNs { parent: tu, name: acme_sym, inline: false }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                add: &[(NsRef::New(0), d1), (NsRef::New(0), d2)],
+                remove: &[(NsRef::Real(l1_ns), d1), (NsRef::Real(l2_ns), d2)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let def_id =
+                unqualified_redecl(fe, &file, two_moved, "int c_fn(int x) { return x; }", "c_fn");
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(
+                        &session,
+                        def_id,
+                        0,
+                        NsRef::New(0),
+                        form
+                    ),
+                    Err(RequalReason::QualifierUnstable),
+                    "two-moved c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, def_id, 0, tu, false),
+                Err(RequalReason::QualifierUnstable),
+                "two-moved c{compat} keep-as-written"
+            );
+        });
+    }
+}
+
+/// WP-4731: merging same-entity C-linkage declarations with NO default
+/// arguments in either merged scope certifies unchanged and runs cleanly under
+/// both clang++-19 and clang++-22.
+#[test]
+fn c_language_linkage_allows_no_default_arg_scope_merge() {
+    let scratch = Scratch::new();
+    let no_defaults = "namespace acme { extern \"C\" int c_fn(int x); }\n\
+                       namespace legacy { extern \"C\" int c_fn(int x); }\n\
+                       extern \"C\" int c_fn(int x) { return x; }\n\
+                       int main() { return legacy::c_fn(1) + acme::c_fn(2) - 3; }\n";
+    let file = scratch.write("merge-no-defaults.cpp", no_defaults);
+    for compat in [19, 22] {
+        parse_at_compat(&file, no_defaults, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+            let acme_ns = NsRef::Real(ns(ast, &["acme"]));
+            let legacy_decl = legacy_decl_named(fe, "c_fn");
+            let cf = NsCounterfactual {
+                add: &[(acme_ns, legacy_decl)],
+                remove: &[(legacy_ns, legacy_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let def_id =
+                unqualified_redecl(fe, &file, no_defaults, "int c_fn(int x) { return x; }", "c_fn");
+            let kept_decl = ast.written_refs.declared(def_id).unwrap();
+            let expected_record = session.language_linkage_record(kept_decl);
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                let edit =
+                    respell_namespace_declarator_admissible(&session, def_id, 0, acme_ns, form)
+                        .unwrap_or_else(|e| panic!("no-defaults c{compat} {form:?}: {e:?}"));
+                assert_eq!(
+                    edit.unchanged,
+                    Some(UnchangedDeclarator::CLanguageLinkage(expected_record)),
+                    "no-defaults c{compat} {form:?}"
+                );
+            }
+            assert_eq!(
+                respell_admissible(&session, def_id, 0, tu, false),
+                Ok(vec![]),
+                "no-defaults c{compat} keep-as-written"
+            );
+        });
+        let edited = no_defaults
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::", "acme::");
+        clang_compile_and_check(&scratch, "merge-no-defaults-edited", &edited, compat, None);
     }
 }

@@ -1152,7 +1152,10 @@ fn language_linkage_record_verbatim_wp4731() {
          extern \"C\" { struct S { int mem(int x) { return x; } }; }\n\
          extern \"C\" { static int c_static = 1; const int c_const = 2; }\n\
          namespace { int anon_var = 3; extern \"C\" { const int anon_const = 4; } }\n\
-         template<class T> T tpl_fn(T x) { return x; }\n",
+         extern \"C\" { extern \"C++\" {\n\
+           template<class T> T tpl_fn(T x) { return x; }\n\
+           template<> int tpl_fn<int>(int x) { return x; }\n\
+         } }\n",
     );
 
     let hooks = all(&ast, &i, DeclKind::Function, "c_hook");
@@ -1215,9 +1218,18 @@ fn language_linkage_record_verbatim_wp4731() {
         assert!(!rec.all_redecls_c_linkage, "{vname}");
     }
 
-    // Template pattern never has C language linkage ([dcl.link]/4).
-    let tpl = all(&ast, &i, DeclKind::Function, "tpl_fn")[0];
-    let rec = ast.language_linkage_record(tpl);
-    assert_eq!(rec.linkage, LanguageLinkage::Cxx);
-    assert!(!rec.all_redecls_c_linkage);
+    // Template pattern and explicit specialization inside `extern "C" { extern "C++" { ... } }`
+    // reach the template/specialization exclusions in `decl_has_own_c_language_linkage`
+    // and never carry C language linkage ([dcl.link]/4).
+    let tpl_fns = all(&ast, &i, DeclKind::Function, "tpl_fn");
+    let tpl_pattern =
+        tpl_fns.iter().copied().find(|&d| ast.described_template(d).is_some()).unwrap();
+    let tpl_spec = tpl_fns.iter().copied().find(|&d| ast.spec_info(d).is_some()).unwrap();
+    for (label, d) in [("pattern", tpl_pattern), ("explicit-spec", tpl_spec)] {
+        assert!(!ast.decl_has_own_c_language_linkage(d), "{label}");
+        let rec = ast.language_linkage_record(d);
+        assert_eq!(rec.linkage, LanguageLinkage::Cxx, "{label}");
+        assert_eq!(rec.lexical_spec, Some(LinkageLang::Cxx), "{label}");
+        assert!(!rec.all_redecls_c_linkage, "{label}");
+    }
 }

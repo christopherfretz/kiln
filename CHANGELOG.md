@@ -14,7 +14,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`[dcl.link]/4, /6-7`) to stay verbatim as written in exact-site declarator
   queries (`respell_namespace_declarator_admissible` under both
   `NsCounterfactual` and WP-4710 split sessions,
-  `respell_namespace_declarator_in_place`, and keep-as-written
+  `respell_namespace_declarator_in_place` for definitions, and keep-as-written
   `respell_admissible`), returning the typed positive certificate
   `UnchangedDeclarator::CLanguageLinkage(LanguageLinkageRecord)` (display label
   `"unchanged: C language linkage"`) on `MemberDeclaratorEdit::unchanged` with
@@ -23,9 +23,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (spec/ast.md §4.3.1, §4.5). Certifies only when the declaration and every
   redeclaration in its chain individually carry C language linkage (refusing
   inner `extern "C++"` blocks, class members, `static`/internal-linkage/`const`
-  variables, templates/specializations, and mixed-linkage chains) and when the
-  counterfactual introduces no conflicting or ambiguous same-name declaration
-  in any destination/holder/lexical/global scope
+  variables, templates/specializations, and mixed-linkage chains), when the
+  counterfactual does not merge distinct original scopes of a C-linkage
+  function with default arguments (`[dcl.fct.default]/4`), and when no
+  conflicting or ambiguous same-name declaration is visible in any
+  destination/holder/lexical/global scope
   (`NamespaceLookupAt::c_language_linkage_conflict_free`). Zero PCH/BMI schema
   changes.
 

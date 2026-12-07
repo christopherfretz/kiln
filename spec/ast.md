@@ -2766,10 +2766,14 @@ A variable gives `TrailingReturnForm`.
 Because a function or variable with C language linkage names the same entity
 regardless of which namespace encloses each declaration (`[dcl.link]/6-7`),
 `respell_namespace_declarator_admissible` (under both `NsCounterfactual` and
-WP-4710 split sessions) and `respell_namespace_declarator_in_place` certify an
-unqualified `RefRole::Redecl` of a function or variable to stay verbatim as
-written by returning a `MemberDeclaratorEdit` with `namespace_prefix` empty,
-`declarator_id` equal to `extent.name`, `trailing_return: None`, and
+WP-4710 split sessions) certifies an unqualified `RefRole::Redecl` of a
+function or variable to stay verbatim as written, and
+`respell_namespace_declarator_in_place` likewise certifies an unqualified
+C-language-linkage **definition** (matching the definition-only contract of
+`respell_namespace_declarator_in_place`; non-defining redeclarations refuse
+with `UnsupportedForm`). Both return a `MemberDeclaratorEdit` with
+`namespace_prefix` empty, `declarator_id` equal to `extent.name`,
+`trailing_return: None`, and
 `unchanged: Some(UnchangedDeclarator::CLanguageLinkage(record))` (label /
 `Display`: `"unchanged: C language linkage"`). When `unchanged` is `Some(...)`,
 the caller keeps the declaration verbatim with no qualifier, parenthesization,
@@ -2785,7 +2789,8 @@ contracts unconditionally prepend `::`.
 The certificate is granted only when ALL of the following hold:
 - The declaration is an unqualified, kept (not removed, `edit_site == start`),
   non-friend `DeclKind::Function` or `DeclKind::Var` with an ordinary identifier
-  name, exact editable file extent, known macro state, and `replaced == 0`.
+  name, exact editable file extent, known macro state, and `replaced == 0`
+  (and for `respell_namespace_declarator_in_place`, is a definition).
 - **Every redeclaration in the entity's chain** (`Ast::all_redecls_c_language_linkage`)
   individually carries C language linkage (`[dcl.link]/4-7`): each is a
   non-template, non-specialization, non-member, non-friend, namespace-scope
@@ -2800,18 +2805,24 @@ The certificate is granted only when ALL of the following hold:
   own `extern "C"` context (for example, a plain redeclaration in the same
   namespace that only inherited C linkage from an earlier declaration) refuses
   (`DeclaratorId` / `UnsupportedForm` / `FriendMemberDeclarator`).
-- **Counterfactual conflict and ambiguity check**
+- **Counterfactual conflict, default-argument scope-merge, and ambiguity check**
   (`NamespaceLookupAt::c_language_linkage_conflict_free`): in the edited view
   across the entire translation unit (not only declarations before the site),
-  `target` encloses at least one edited holder of the entity, and qualified and
-  unqualified ordinary lookup in every edited holder namespace (including
-  enclosing scopes of unnamed/inline namespaces), in `target`, and from the
-  declaration's edited lexical scope (both at the site and end-of-TU) finds no
-  other same-name entity (such as a same-name C++-linkage function, overload,
-  template, or variable in the destination namespace or brought in by a
-  using-directive) and no ambiguity, and global scope holds no conflicting
-  variable of the same name (`[dcl.link]/7`). Any conflict or ambiguity refuses
-  with `QualifierUnstable`.
+  `target` encloses at least one edited holder of the entity, merging
+  redeclarations of a C-linkage function from distinct original scopes into the
+  same edited namespace (or via an edit into the same transparent
+  inline/unnamed namespace lookup family, or duplicating a declaration into one
+  scope) does not involve any redeclaration with default arguments in the
+  merged original scopes (`[dcl.fct.default]/4`, also refused in counterfactual
+  lookup by `partial_move`), and qualified and unqualified ordinary lookup in
+  every edited holder namespace (including enclosing scopes of unnamed/inline
+  namespaces), in `target`, and from the declaration's edited lexical scope
+  (both at the site and end-of-TU) finds no other same-name entity (such as a
+  same-name C++-linkage function, overload, template, or variable in the
+  destination namespace or brought in by a using-directive) and no ambiguity,
+  and global scope holds no conflicting variable of the same name
+  (`[dcl.link]/7`). Any conflict, default-argument scope merge, or ambiguity
+  refuses with `QualifierUnstable`.
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept

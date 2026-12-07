@@ -864,8 +864,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// global scope (`::`) for conflicting variables (`[dcl.link]/7`).
     ///
     /// Returns `Ok(true)` iff `target` encloses at least one edited holder of
-    /// `entity` and no conflicting or ambiguous same-name declaration of a
-    /// different entity is visible in any checked scope.
+    /// `entity`, merging redeclarations of a C-linkage function from distinct
+    /// original scopes into the same edited scope (or transparent namespace
+    /// lookup family) does not involve any default arguments
+    /// (`[dcl.fct.default]/4`), and no conflicting or ambiguous same-name
+    /// declaration of a different entity is visible in any checked scope.
     ///
     /// # Errors
     /// The site, namespace, or lookup evidence is unavailable in this view.
@@ -889,6 +892,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return Ok(false);
         };
         if holders.is_empty() || !holders.iter().any(|&h| self.encloses(target_ns, h)) {
+            return Ok(false);
+        }
+        if self.split.is_none() && view.c_linkage_default_arg_scope_merge(entity) {
             return Ok(false);
         }
 
