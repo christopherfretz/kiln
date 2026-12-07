@@ -109,18 +109,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   layout reuse (`lookup_in_namespace`, `resolve_ns_path`, `ns_closure`,
   `rename_merges`), and `RequalSession` respelling over renamed paths
   (spec/ast.md §4.3.1).
-- Add the in-place namespace token rewrite set and parser token-source
-  hook (`kiln_ast::ns_lookup::{rename_rewrites, NsTokenRewrites,
-  NsTokenAction}`, `NsViewError::{SharedMacroToken,
-  MacroOperatorOrDirective, ImportedOrPchNamespace,
-  RenameComposedWithEdit}`, and `kiln_parse::ParseOptions::ns_token_rewrites`).
-  Covers namespace openings via `NamespaceHead` (including nested,
-  `inline`, and attributed openings) and all reference forms including
-  C++26 `^^` reflection operands, enforces closed macro/`#`/`##`/directive,
-  import/PCH, composition, and `::std`/unnamed refusal rules, and splices
-  rewritten tokens at `TokenSource::read` with preserved `Span`/`Loc`,
-  untouched preprocessing, and zero hot-path overhead when unset
-  (spec/ast.md §4.3.1, spec/parse.md §2.7).
 
 ### Added (WP-4720)
 
