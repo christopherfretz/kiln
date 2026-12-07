@@ -1,0 +1,27 @@
+11:28-11:29  nns  'T' -> T@11:16 in=from::pick@11:36
+11:31-11:35  type  'type' -> (dependent) q=11:28 in=from::pick@11:36 dep-lookup=type-member
+11:31-11:35  type  'type' -> (unresolved) key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 naming=Empty@8:8 failed
+11:41-11:42  type  'T' -> T@11:16 in=(anonymous)@11:42
+16:28-16:29  nns  'T' -> T@16:16 in=to::pick@16:36
+16:31-16:35  type  'type' -> (dependent) q=16:28 in=to::pick@16:36 dep-lookup=type-member
+16:31-16:35  type  'type' -> (unresolved) key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 naming=Empty@8:8 failed
+16:41-16:42  type  'T' -> T@16:16 in=(anonymous)@16:42
+20:20-20:24  nns  'from' -> from@10:11 in=use@20:5 routes=ord(::->from@10:11)
+20:26-20:30  expr  'pick' -> from::pick@12:6 q=20:20 in=use@20:5 routes=qual(from@10:11->from::pick@11:36),qual(from@10:11->from::pick@12:6)
+20:31-20:36  type  'Empty' -> Empty@8:8 in=use@20:5
+20:42-20:44  nns  'to' -> to@15:11 in=use@20:5 routes=ord(::->to@15:11)
+20:46-20:50  expr  'pick' -> to::pick@17:6 q=20:42 in=use@20:5 routes=qual(to@15:11->to::pick@16:36),qual(to@15:11->to::pick@17:6)
+20:51-20:56  type  'Empty' -> Empty@8:8 in=use@20:5
+21:34-21:38  nns  'from' -> from@10:11 in=static_assert@21:1 routes=ord(::->from@10:11)
+21:40-21:44  expr  'pick' -> from::pick@12:6 q=21:34 in=static_assert@21:1 routes=qual(from@10:11->from::pick@11:36),qual(from@10:11->from::pick@12:6)
+21:45-21:50  type  'Empty' -> Empty@8:8 in=static_assert@21:1
+22:34-22:36  nns  'to' -> to@15:11 in=static_assert@22:1 routes=ord(::->to@15:11)
+22:38-22:42  expr  'pick' -> to::pick@17:6 q=22:34 in=static_assert@22:1 routes=qual(to@15:11->to::pick@16:36),qual(to@15:11->to::pick@17:6)
+22:43-22:48  type  'Empty' -> Empty@8:8 in=static_assert@22:1
+keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=11:31
+keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=16:31
+token-less  12:25  builtin-conversion -> (builtin) in=from::pick@12:6 how=builtin
+token-less  17:25  builtin-conversion -> (builtin) in=to::pick@17:6 how=builtin
+token-less  20:40  builtin-conversion -> (builtin) in=use@20:5 how=builtin

@@ -1447,7 +1447,13 @@ impl Sema<'_, '_> {
         });
         if substituted {
             self.pop_inst_frame();
-            self.account_nttp_type_key(key.and_then(|(_, mark)| mark), p);
+            if r.is_ok()
+                || key.is_none_or(|(owner, _)| {
+                    self.key_scopes.scopes[owner.0 as usize].kind != SubstKind::Deduction
+                })
+            {
+                self.account_nttp_type_key(key.and_then(|(_, mark)| mark), p);
+            }
         }
         let pty = r?;
         if self.is_error_type(pty) {
@@ -2506,12 +2512,16 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            trapped = self.sfinae_errors();
-            if default_key.is_some() && self.inst.stack.is_sfinae() {
-                saved_first = self.save_outer_sfinae_first(trapped);
+            if default_key.is_some() || expected_key.is_some() {
+                trapped = self.sfinae_errors();
+                if default_key.is_some() {
+                    if self.inst.stack.is_sfinae() {
+                        saved_first = self.save_outer_sfinae_first(trapped);
+                    }
+                    attempt_mark = self.written_substitution_attempt_mark();
+                    lambdas = self.ast.exprs.lambdas.len();
+                }
             }
-            attempt_mark = default_key.and_then(|_| self.written_substitution_attempt_mark());
-            lambdas = self.ast.exprs.lambdas.len();
             self.set_frame_args(so_far);
             let args = self.prior_levels(tmpl, depth, prior);
             // A declarator error names the parameter, at the default's
@@ -2690,7 +2700,10 @@ impl Sema<'_, '_> {
     ) -> Option<SubstDelegation> {
         if !self.ast.written_refs.subst_keys_on()
             || (!owns_key && self.written_key_scope().is_none())
-            || self.kind_of(tmpl) == DeclKind::TemplateTemplateParm
+            || matches!(
+                self.kind_of(tmpl),
+                DeclKind::TemplateTemplateParm | DeclKind::FunctionTemplate
+            )
         {
             return None;
         }
@@ -2740,8 +2753,15 @@ impl Sema<'_, '_> {
         lambdas: usize,
         aborted: bool,
     ) {
+        if key.is_none() && expected.is_none() {
+            return;
+        }
         let sfinae_trapped = self.sfinae_errors() > trapped;
-        let failed_reason = self.finish_nested_sfinae_reason(saved_first);
+        let failed_reason = if key.is_some() {
+            self.finish_nested_sfinae_reason(saved_first)
+        } else {
+            kiln_ast::written_refs::FailReason::MISMATCH
+        };
         let subst_failed = result.is_err() || sfinae_trapped;
         if let Some(key) = key {
             if let Ok(arg) = result
