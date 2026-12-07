@@ -8,10 +8,10 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     CHAIN_BOUND, ClosureOrder, Friends, NsCounterfactual, NsHeld, NsRef, NsUsingSet, NsViewError,
-    View, semantic_namespace, walk_closure,
+    View, is_friend_decl, semantic_namespace, walk_closure,
 };
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits};
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
 use crate::lookup::{
@@ -453,6 +453,303 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let Some(split) = &self.split else { return Ok(false) };
         let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
         Ok(matches!(split.decl_scope(self.view.ast, exact.sm, decl)?, NsRef::New(_)))
+    }
+
+    /// Returns the projected semantic namespace (`NsRef::Real` or `NsRef::New`)
+    /// that uniquely owns `decl` as a namespace member in this view, or
+    /// `Ok(None)` when `decl` is not a namespace-lookupable member (for example,
+    /// a class member, local declaration, hidden friend without an ordinary
+    /// namespace declaration, or a declaration removed from all namespaces).
+    ///
+    /// The returned `NsRef` is read directly from this view's checked
+    /// projection and is scoped to this view.
+    ///
+    /// # Errors
+    /// Returns [`NsViewError::NoSuchDecl`] if `decl` does not exist in this
+    /// unit, [`NsViewError::SplitRedeclaration`] if declarations of the entity
+    /// project to more than one namespace (or a namespace is split across sides),
+    /// or [`NsViewError::Unanswerable`] if projection evidence is incomplete.
+    pub fn projected_owner(&self, decl: DeclId) -> Result<Option<NsRef>, NsViewError> {
+        self.projected_owner_inner(decl, 0)
+    }
+
+    fn projected_owner_inner(
+        &self,
+        decl: DeclId,
+        depth: usize,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        if depth >= CHAIN_BOUND {
+            return Err(NsViewError::Unanswerable(decl));
+        }
+        self.view.check_decl(decl)?;
+        let ast = self.view.ast;
+        match ast.decls.get(decl).kind() {
+            DeclKind::TranslationUnit
+            | DeclKind::LinkageSpec
+            | DeclKind::Export
+            | DeclKind::UsingDirective
+            | DeclKind::StaticAssert
+            | DeclKind::Empty
+            | DeclKind::FileScopeAsm
+            | DeclKind::AccessSpec
+            | DeclKind::Friend
+            | DeclKind::FriendTemplate
+            | DeclKind::Field
+            | DeclKind::ParmVar
+            | DeclKind::ImplicitParam
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::TemplateParamObject
+            | DeclKind::LifetimeExtendedTemporary
+            | DeclKind::RequiresExprBody
+            | DeclKind::Label
+            | DeclKind::ContractResultName
+            | DeclKind::ConstevalBlock => Ok(None),
+            DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename
+            | DeclKind::UnresolvedUsingIfExists
+            | DeclKind::UsingPack => Err(NsViewError::Unanswerable(decl)),
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow | DeclKind::UsingEnum => {
+                let target = ast.using_target(decl).ok_or(NsViewError::Unanswerable(decl))?;
+                self.projected_owner_inner(target, depth + 1)
+            }
+            DeclKind::Using => self.projected_using_owner(decl, depth),
+            DeclKind::Namespace => {
+                let primary = ast.primary_context(decl);
+                match &self.split {
+                    Some(split) => split.projected_namespace_owner(ast, decl, primary),
+                    None => Ok(self.view.parent(NsRef::Real(primary))),
+                }
+            }
+            _ => {
+                let entity = if let Some((_, spec)) = ast.spec_info(decl)
+                    && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+                {
+                    spec.template
+                } else {
+                    ast.described_template(decl).unwrap_or(decl)
+                };
+                let primary_template = ast
+                    .spec_info(entity)
+                    .map(|(_, info)| info.template)
+                    .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template));
+                match &self.split {
+                    Some(split) => split.projected_entity_owner(self, entity, primary_template),
+                    None => self.projected_entity_owner_view(entity, primary_template),
+                }
+            }
+        }
+    }
+
+    fn projected_using_owner(
+        &self,
+        decl: DeclId,
+        depth: usize,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let ast = self.view.ast;
+        let mut shadows = ast.using_shadows(decl);
+        let Some(first) = shadows.next() else {
+            let ctx = semantic_namespace(ast, decl);
+            return if matches!(
+                ast.decls.get(ctx).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                Err(NsViewError::Unanswerable(decl))
+            } else {
+                Ok(None)
+            };
+        };
+        let owner = self.projected_owner_inner(first, depth + 1)?;
+        for shadow in shadows {
+            let next = self.projected_owner_inner(shadow, depth + 1)?;
+            if next != owner {
+                return Err(NsViewError::SplitRedeclaration(decl));
+            }
+        }
+        Ok(owner)
+    }
+
+    fn projected_entity_owner_view(
+        &self,
+        entity: DeclId,
+        primary_template: Option<DeclId>,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
+        if let Some(template) = primary_template {
+            let Some(template_owner) = self.projected_entity_owner_view(template, None)? else {
+                return Ok(None);
+            };
+            for r in ast.redecls_of(entity) {
+                if ast.decls.get(r).has(DeclFlags::INVALID) {
+                    continue;
+                }
+                let r_home = semantic_namespace(ast, r);
+                if !matches!(
+                    ast.decls.get(r_home).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    return Ok(None);
+                }
+                let adds = view.add_namespaces_of(r);
+                let removed = view.in_remove(r);
+                if !adds.is_empty() {
+                    if !removed && NsRef::Real(r_home) != template_owner {
+                        return Err(NsViewError::SplitRedeclaration(r));
+                    }
+                    for &ns in adds {
+                        if ns != template_owner {
+                            return Err(NsViewError::SplitRedeclaration(r));
+                        }
+                    }
+                } else if !removed
+                    && ast.decls.lexical_ctx(r).is_some_and(|c| ast.members(c).any(|m| m == r))
+                    && NsRef::Real(r_home) != template_owner
+                {
+                    return Err(NsViewError::SplitRedeclaration(r));
+                }
+            }
+            return Ok(Some(template_owner));
+        }
+
+        let mut saw_ordinary = false;
+        let mut owner: Option<NsRef> = None;
+        let mut moved_redecls = Vec::new();
+        let mut attached_externs: Vec<(DeclId, Option<NsRef>)> = Vec::new();
+        for r in ast.redecls_of(entity) {
+            let r_decl = ast.decls.get(r);
+            if r_decl.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if ast.is_block_scope_extern(r) {
+                self.collect_block_scope_extern_scopes(r, &mut attached_externs);
+                continue;
+            }
+            let r_home = semantic_namespace(ast, r);
+            if !matches!(
+                ast.decls.get(r_home).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                return Ok(None);
+            }
+            if is_friend_decl(ast, r) {
+                continue;
+            }
+            saw_ordinary = true;
+            let adds = view.add_namespaces_of(r);
+            let removed = view.in_remove(r);
+            if !removed {
+                let ns = NsRef::Real(r_home);
+                if owner.is_some_and(|prev| prev != ns) {
+                    return Err(NsViewError::SplitRedeclaration(r));
+                }
+                owner = Some(ns);
+            }
+            for &ns in adds {
+                if owner.is_some_and(|prev| prev != ns) {
+                    return Err(NsViewError::SplitRedeclaration(r));
+                }
+                owner = Some(ns);
+            }
+            if !adds.is_empty() {
+                moved_redecls.push(r);
+            }
+            if view.carried_apart(r) {
+                return Err(NsViewError::Unanswerable(r));
+            }
+        }
+        if !saw_ordinary {
+            return Ok(None);
+        }
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        for (r, scope) in attached_externs {
+            if scope != Some(owner) {
+                return Err(NsViewError::SplitRedeclaration(r));
+            }
+        }
+        for r in moved_redecls {
+            if view.partial_move_excluding_block_externs(r, Friends::Attached) {
+                return Err(NsViewError::Unanswerable(r));
+            }
+        }
+        Ok(Some(owner))
+    }
+
+    /// Collects the projected enclosing namespace(s) of a block-scope function
+    /// or `extern` variable declaration `r` ([basic.link]/6,
+    /// [dcl.meaning.general]/3.5) under the non-split counterfactual view.
+    ///
+    /// Resolves `r`'s encloser chain (across template patterns, template
+    /// specializations, class-template member specializations, lambda closures
+    /// via [`Ast::closure_owner`], and inline friend definitions) to its
+    /// top-level namespace member. Pushes `(r, None)` (forcing a fail-closed
+    /// `SplitRedeclaration` / `QualifierUnstable`) whenever the encloser cannot
+    /// be resolved to a top-level namespace member.
+    fn collect_block_scope_extern_scopes(&self, r: DeclId, out: &mut Vec<(DeclId, Option<NsRef>)>) {
+        let view = &self.view;
+        let ast = view.ast;
+        let r_home = ast.enclosing_namespace_by_ctx(r);
+        let mut enclosing_removed = false;
+        let mut enclosing_adds = Vec::new();
+        let mut top_member: Option<DeclId> = None;
+        let mut unmovable_member_spec = false;
+        let mut reached_ns = false;
+
+        let mut cur = ast.decls.lexical_ctx(r);
+        for _ in 0..CHAIN_BOUND {
+            let Some(c) = cur else { break };
+            match step_extern_encloser(ast, c) {
+                ExternEncloserStep::ReachedNamespace => {
+                    reached_ns = true;
+                    break;
+                }
+                ExternEncloserStep::Unresolvable => {
+                    out.push((r, None));
+                    return;
+                }
+                ExternEncloserStep::Skip(next) => {
+                    cur = next;
+                }
+                ExternEncloserStep::Advance { next, candidate, unmovable_explicit_member } => {
+                    if view.in_remove(c) {
+                        enclosing_removed = true;
+                    }
+                    enclosing_adds.extend_from_slice(view.add_namespaces_of(c));
+                    if candidate {
+                        top_member = Some(c);
+                    }
+                    if unmovable_explicit_member {
+                        unmovable_member_spec = true;
+                    }
+                    cur = next;
+                }
+            }
+        }
+
+        let Some(member) = top_member else {
+            out.push((r, None));
+            return;
+        };
+        if !reached_ns
+            || !is_top_level_ns_member(ast, member)
+            || semantic_namespace(ast, member) != r_home
+        {
+            out.push((r, None));
+            return;
+        }
+        if unmovable_member_spec && (enclosing_removed || !enclosing_adds.is_empty()) {
+            out.push((r, None));
+            return;
+        }
+        if !enclosing_removed {
+            out.push((r, Some(NsRef::Real(r_home))));
+        }
+        for ns in enclosing_adds {
+            out.push((r, Some(ns)));
+        }
     }
 
     /// Spells the named namespaces from the translation unit down to
@@ -1836,4 +2133,143 @@ impl View<'_, '_> {
             accepted(raw) && self.ordinary_in(raw, home) && self.before_limit(raw, limit)
         })
     }
+}
+
+enum ExternEncloserStep {
+    ReachedNamespace,
+    Unresolvable,
+    Skip(Option<DeclId>),
+    Advance { next: Option<DeclId>, candidate: bool, unmovable_explicit_member: bool },
+}
+
+fn is_lambda_closure(ast: &Ast, d: DeclId) -> bool {
+    ast.closure_lambda(d).is_some()
+        || ast
+            .decls
+            .record(ast.first(d))
+            .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA))
+}
+
+/// One upward step from an encloser `c` of a block-scope `extern` toward its
+/// top-level namespace member.
+fn step_extern_encloser(ast: &Ast, c: DeclId) -> ExternEncloserStep {
+    let kind = ast.decls.get(c).kind();
+    if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+        return ExternEncloserStep::ReachedNamespace;
+    }
+    if matches!(
+        kind,
+        DeclKind::LinkageSpec
+            | DeclKind::Export
+            | DeclKind::RequiresExprBody
+            | DeclKind::Friend
+            | DeclKind::FriendTemplate
+    ) {
+        let next = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+        return ExternEncloserStep::Skip(next.filter(|&n| n != c));
+    }
+    if is_lambda_closure(ast, c) {
+        let Some(owner) = ast.closure_owner(c) else {
+            return ExternEncloserStep::Unresolvable;
+        };
+        if owner == c
+            || matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::Namespace
+                    | DeclKind::TranslationUnit
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
+        {
+            return ExternEncloserStep::Unresolvable;
+        }
+        return ExternEncloserStep::Skip(Some(owner));
+    }
+    if let Some(tmpl) = ast.described_template(c) {
+        return if tmpl == c {
+            ExternEncloserStep::Unresolvable
+        } else {
+            ExternEncloserStep::Advance {
+                next: Some(tmpl),
+                candidate: false,
+                unmovable_explicit_member: false,
+            }
+        };
+    }
+    let mut unmovable_explicit_member = false;
+    if let Some((_, mspec)) = ast.member_spec_info(c) {
+        if mspec.kind != SpecKind::ExplicitSpecialization && mspec.instantiated_from != c {
+            return ExternEncloserStep::Advance {
+                next: Some(mspec.instantiated_from),
+                candidate: false,
+                unmovable_explicit_member: false,
+            };
+        }
+        if mspec.kind == SpecKind::ExplicitSpecialization {
+            unmovable_explicit_member = true;
+        }
+    }
+    if let Some((_, spec)) = ast.spec_info(c)
+        && spec.kind != SpecKind::ExplicitSpecialization
+    {
+        let target = if spec.from == c {
+            spec.template
+        } else {
+            ast.definition(spec.from).unwrap_or(spec.from)
+        };
+        return if target == c {
+            ExternEncloserStep::Unresolvable
+        } else {
+            ExternEncloserStep::Advance {
+                next: Some(target),
+                candidate: false,
+                unmovable_explicit_member,
+            }
+        };
+    }
+    if is_friend_decl(ast, c) {
+        return ExternEncloserStep::Advance {
+            next: ast.decls.lexical_ctx(c).filter(|&n| n != c),
+            candidate: false,
+            unmovable_explicit_member,
+        };
+    }
+    ExternEncloserStep::Advance {
+        next: ast.decls.get(c).ctx().filter(|&n| n != c),
+        candidate: true,
+        unmovable_explicit_member,
+    }
+}
+
+/// True when `d` is a concrete top-level namespace-scope declaration that can
+/// be moved by [`NsCounterfactual::remove`] / [`NsCounterfactual::add`] (not a
+/// lambda closure, friend, local/class member, or non-movable scope/assertion).
+fn is_top_level_ns_member(ast: &Ast, d: DeclId) -> bool {
+    if is_lambda_closure(ast, d) || is_friend_decl(ast, d) {
+        return false;
+    }
+    let kind_ok = matches!(
+        ast.decls.get(d).kind(),
+        DeclKind::Function
+            | DeclKind::FunctionTemplate
+            | DeclKind::Var
+            | DeclKind::VarTemplate
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+            | DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::TypeAlias
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::Typedef
+            | DeclKind::Enum
+            | DeclKind::Concept
+            | DeclKind::CXXDeductionGuide
+    );
+    if !kind_ok {
+        return false;
+    }
+    let home = semantic_namespace(ast, d);
+    matches!(ast.decls.get(home).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
 }

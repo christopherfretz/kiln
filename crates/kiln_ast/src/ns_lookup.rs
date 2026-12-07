@@ -2140,7 +2140,14 @@ impl<'a, 'c> View<'a, 'c> {
     /// with [`Friends::Detached`], friend declarations left behind do not
     /// count (WP-4001).
     pub(crate) fn partial_move(&self, d: DeclId, friends: Friends) -> bool {
-        self.partial_move_with_owner(d, friends, None)
+        self.partial_move_with_owner(d, friends, None, false)
+    }
+
+    /// Like [`Self::partial_move`], but ignores block-scope `extern`
+    /// redeclarations (`Ast::is_block_scope_extern`) after the caller has
+    /// already verified their enclosing declarations moved to the same target.
+    pub(crate) fn partial_move_excluding_block_externs(&self, d: DeclId, friends: Friends) -> bool {
+        self.partial_move_with_owner(d, friends, None, true)
     }
 
     fn partial_move_with_owner(
@@ -2148,6 +2155,7 @@ impl<'a, 'c> View<'a, 'c> {
         d: DeclId,
         friends: Friends,
         member_owner: Option<DeclId>,
+        skip_block_externs: bool,
     ) -> bool {
         let ast = self.ast;
         let editable_members = member_owner == Some(ast.first(d));
@@ -2157,9 +2165,10 @@ impl<'a, 'c> View<'a, 'c> {
         if (!ast.all_redecls_c_language_linkage(d)
             || ast.c_language_linkage_entity_has_default_arg(d))
             && ast.redecls_of(d).any(|r| {
-                r != d
-                    && !self.in_remove(r)
-                    && !(friends == Friends::Detached && is_friend_decl(ast, r))
+                !(r == d
+                    || self.in_remove(r)
+                    || (skip_block_externs && ast.is_block_scope_extern(r))
+                    || (friends == Friends::Detached && is_friend_decl(ast, r)))
             })
         {
             return true;
@@ -7000,7 +7009,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move_with_owner(d, friends, member_owner)
+                _ if self.partial_move_with_owner(d, friends, member_owner, false)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));

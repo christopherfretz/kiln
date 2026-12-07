@@ -3333,6 +3333,74 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
 
+###### Projected semantic namespace ownership (WP-4735)
+
+`RequalSession::projected_owner(&self, decl)` reads directly from the session's
+checked `NamespaceLookupAt` projection (`NamespaceLookupAt::projected_owner`)
+and returns the unique projected semantic namespace (`NsRef::Real` or
+`NsRef::New`) owning `decl` as a namespace member in the edited program,
+uniformly across all session constructors (`new`, `with_placements`,
+`with_retained_openings`, and `with_split_segments`). It never recomputes or
+duplicates projection logic. Returned `NsRef::New(i)` indices are deterministic
+for the same translation unit and edit plan (assigned in `Ast::namespace_defs`
+traversal order for split projections, or directly indexing
+`NsCounterfactual::new_ns`), and are scoped to the session that produced them;
+they can be passed directly to `requal_admissible` or `respell_admissible` on
+that session.
+
+`RequalSession::projected_ref_owner(&self, row)` resolves written reference
+`row` to its target entity (and, when `RouteState::Complete`, every recorded
+candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
+row) and delegates to `projected_owner`. `respell_admissible_projected(&session,
+row, replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
+`respell_admissible` with that projected target directly so clients never need
+to construct or guess `NsRef::New` indices.
+
+Ownership projection fails closed:
+- Non-namespace declarations (class members, local variables, parameters,
+  scoped enumerators, `TranslationUnit`, `LinkageSpec`, `Export`,
+  `UsingDirective`, `Friend` wrapper nodes, hidden friends or block-scope
+  `extern` declarations with no ordinary namespace declaration, and entities
+  removed from all namespaces without re-addition) refuse with
+  `NotNamespaceMember` (`Ok(None)` in `NamespaceLookupAt::projected_owner`).
+- Entities whose declarations project to more than one namespace — including
+  redeclarations split across moved and retained openings or wrap segments,
+  unqualified friend or block-scope `extern` declarations on the opposite side
+  of the same namespace, explicit/partial template specializations or explicit
+  instantiations stranded on the opposite side, `extern "C"` redeclarations in
+  distinct namespaces, split namespaces, partial `NsCounterfactual` moves, or
+  written references whose overload candidate set spans multiple projected
+  namespaces — refuse with `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
+- `UsingShadow` and `UsingEnum` follow their underlying target entity, and
+  `Using` checks every introduced shadow's target (never returning the
+  using-declaration's own namespace when the underlying entity moved elsewhere,
+  and refusing with `QualifierUnstable` if its shadows diverge).
+- Members of an inline namespace return their direct enclosing inline namespace
+  (`Real` or `New`), matching the target expected by `respell_admissible` and
+  direct template ownership rules.
+- Template patterns and implicit/undeclared template specializations normalize
+  to their primary template; ordinary out-of-line qualified
+  definitions/redeclarations whose lexical namespace differs from their semantic
+  namespace do not create a second owner. However, in split sessions
+  (`with_retained_openings` / `with_split_segments`), a block-scope `extern`
+  inside an out-of-line qualified definition written in a different lexical
+  namespace (for example, `int legacy::user() { extern int le(); return le(); }`
+  at translation-unit scope while `legacy`'s opening moves to `mason`) is
+  conservatively refused with `QualifierUnstable`
+  (`NsViewError::SplitRedeclaration`), because the split projection assigns the
+  block-scope `extern` from its lexical scope (`Real(legacy)`) rather than the
+  enclosing function's moved semantic side; identity views still return
+  `Ok(Real(legacy))`. Under explicit `NsCounterfactual` views, block-scope
+  `extern` enclosers resolve through template patterns and specializations,
+  class-template member specializations, lambda `closure_owner` links, and
+  inline friend definitions to their top-level namespace member, refusing
+  fail-closed with `QualifierUnstable` whenever the encloser cannot be resolved
+  to a top-level namespace member.
+- Invalid, dependent, unresolved, inexact, ambiguous, injected-class, or
+  incomplete-evidence inputs refuse with their corresponding closed
+  `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
+  `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
