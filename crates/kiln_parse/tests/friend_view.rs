@@ -3266,26 +3266,59 @@ fn measure_hidden_op_eq(n: usize) -> (u128, u64) {
     (t.elapsed().as_micros(), view_steps())
 }
 
+/// N hidden `friend bool operator==(const Ci&, const Ci&)` declarations sharing
+/// the same operator name in one namespace must scale linearly in N: `StandingIndex`
+/// is built once per `(namespace, name, friends)` and indexed by canonical
+/// parameter-type-list rather than scanning all N hidden friends per query.
+///
+/// Counted in deterministic work units (`kiln_ast::ns_lookup::view_steps`)
+/// across four sizes (1000, 2000, 4000, 8000); wall time is printed for
+/// diagnostics only so loaded CI hosts cannot flake a linear algorithm.
 #[test]
 fn friend_view_hidden_operator_eq_scaling() {
-    let (w2000, s2000) = measure_hidden_op_eq(2000);
-    let (w8000, s8000) = measure_hidden_op_eq(8000);
-    let step_ratio_x100 = s8000 * 100 / s2000.max(1);
-    let wall_ratio_x100 = w8000 * 100 / w2000.max(1);
-    println!(
-        "hidden operator== scaling: 2000 -> {w2000}us / {s2000} steps, 8000 -> {w8000}us / {s8000} steps (wall {}.{:02}x, steps {}.{:02}x)",
-        wall_ratio_x100 / 100,
-        wall_ratio_x100 % 100,
-        step_ratio_x100 / 100,
-        step_ratio_x100 % 100,
-    );
+    let sizes = [1000usize, 2000, 4000, 8000];
+    let mut results = [(0u128, 0u64); 4];
+    for (slot, &n) in results.iter_mut().zip(&sizes) {
+        let (wall_us, steps) = measure_hidden_op_eq(n);
+        assert!(
+            steps >= n as u64,
+            "hidden operator== view_steps counter unexpectedly low for n={n}: {steps}"
+        );
+        *slot = (wall_us, steps);
+    }
+    for (i, (&n, &(wall_us, steps))) in sizes.iter().zip(&results).enumerate() {
+        if i == 0 {
+            println!("hidden operator== scaling: {n} -> {wall_us}us / {steps} steps");
+        } else {
+            let (prev_n, (prev_wall, prev_steps)) = (sizes[i - 1], results[i - 1]);
+            let step_ratio_x100 = steps * 100 / prev_steps.max(1);
+            let wall_ratio_x100 = wall_us * 100 / prev_wall.max(1);
+            println!(
+                "hidden operator== scaling: {n} -> {wall_us}us / {steps} steps (vs {prev_n}: wall {}.{:02}x, steps {}.{:02}x)",
+                wall_ratio_x100 / 100,
+                wall_ratio_x100 % 100,
+                step_ratio_x100 / 100,
+                step_ratio_x100 % 100,
+            );
+            // Each 2x size step must stay well below quadratic (4.00x).
+            assert!(
+                steps * 10 <= prev_steps.max(1) * 25,
+                "hidden operator== view_steps scaling appears superlinear across {prev_n}->{n}: {prev_n}={prev_steps}, {n}={steps}"
+            );
+        }
+    }
+    let (_, s1000) = results[0];
+    let (_, s2000) = results[1];
+    let (_, s8000) = results[3];
+    // 4x input (2000 -> 8000): linear is ~4.00x, quadratic is ~16.00x.
     assert!(
-        s8000 * 10 <= s2000.max(1) * 55,
-        "hidden operator== view_steps scaling appears superlinear: 2000={s2000}, 8000={s8000}"
+        s8000 * 10 <= s2000.max(1) * 50,
+        "hidden operator== view_steps scaling appears superlinear (4x input): 2000={s2000}, 8000={s8000}"
     );
+    // 8x input (1000 -> 8000): linear is ~8.00x, quadratic is ~64.00x.
     assert!(
-        w8000 <= w2000.max(1) * 8,
-        "hidden operator== wall-clock scaling appears quadratic: 2000={w2000}us, 8000={w8000}us"
+        s8000 * 10 <= s1000.max(1) * 95,
+        "hidden operator== view_steps scaling appears superlinear (8x input): 1000={s1000}, 8000={s8000}"
     );
 }
 
