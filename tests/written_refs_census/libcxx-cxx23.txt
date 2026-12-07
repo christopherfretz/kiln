@@ -25,7 +25,7 @@ kind=partial keys=376 complete=371 no-account=0 rows=180 unkeyed=0 failed=78 rej
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 19
   foreign: 0  expanded: 0
-kind=sat keys=782 complete=576 no-account=1 rows=475 unkeyed=0
+kind=sat keys=782 complete=577 no-account=0 rows=475 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
   unaccounted by reason: silent 111  miss 166  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82

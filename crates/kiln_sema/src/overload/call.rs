@@ -391,6 +391,17 @@ impl Sema<'_, '_> {
             cands.retain(|&(d, _)| self.kind_of(d) == DeclKind::FunctionTemplate);
             if cands.is_empty() {
                 self.diagnose_args_for_non_template(name, &decls, n.loc());
+                if decls.len() == 1
+                    && self.ast.written_refs.subst_keys_on()
+                    && self.in_failed_attempt_scope()
+                {
+                    let f = extra
+                        .as_ref()
+                        .and_then(|x| x.found.first().copied())
+                        .or_else(|| self.ast.unresolved_shadow(ule, 0))
+                        .unwrap_or(decls[0]);
+                    self.note_last_found(ule, f);
+                }
                 return None;
             }
         }

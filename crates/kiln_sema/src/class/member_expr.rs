@@ -580,6 +580,32 @@ impl Sema<'_, '_> {
         expr
     }
 
+    #[allow(clippy::too_many_arguments, reason = "diagnostic operands for member type access")]
+    fn diagnose_member_type_via_access(
+        &mut self,
+        base: ExprId,
+        obj_ty: QualType,
+        arrow: bool,
+        name: kiln_ast::names::DeclName,
+        m: DeclId,
+        via: DeclId,
+        naming: DeclId,
+        loc: Loc,
+    ) -> ExprId {
+        let text = self.decl_name_str(name);
+        let note = self
+            .diag(DiagId::note_member_declared_named, self.ast.decls.get(m).loc())
+            .arg(text.clone());
+        let msg = self
+            .diag(DiagId::sema_member_type_via_access, loc)
+            .arg(text)
+            .arg(self.ty_arg(obj_ty))
+            .arg(u8::from(arrow))
+            .with_note(note);
+        self.emit(msg);
+        self.recover_member_lookup_found(base, loc, naming, Some(via))
+    }
+
     /// `base.name` / `base->name` once the object type is known
     /// ([expr.ref]/2-7): class member lookup in `def` (the object's
     /// complete class), ambiguity and access checks, then the access.
@@ -641,7 +667,13 @@ impl Sema<'_, '_> {
                     .arg(format!("'{}'", self.qualified_decl_name(m)))
                     .arg(self.ty_arg(obj_ty));
                 self.emit(msg);
-                return self.recover_err(&[base], loc);
+                let via = found.found.first().copied().unwrap_or(m);
+                return self.recover_member_lookup_found(
+                    base,
+                    loc,
+                    found.naming.unwrap_or(look),
+                    Some(via),
+                );
             }
             // clang's `CheckQualifiedMemberReference`: an implicit member
             // reference that finds a static member is not an error.
@@ -694,18 +726,10 @@ impl Sema<'_, '_> {
             return self.build_member_overload(set, loc);
         }
         if crate::lookup::is_type_kind(self.kind_of(m)) {
-            let text = self.decl_name_str(name);
-            let note = self
-                .diag(DiagId::note_member_declared_named, self.ast.decls.get(m).loc())
-                .arg(text.clone());
-            let msg = self
-                .diag(DiagId::sema_member_type_via_access, loc)
-                .arg(text)
-                .arg(self.ty_arg(obj_ty))
-                .arg(u8::from(arrow))
-                .with_note(note);
-            self.emit(msg);
-            return self.recover_err(&[base], loc);
+            let via = found.found.first().copied().unwrap_or(m);
+            let naming = found.naming.unwrap_or(look);
+            return self
+                .diagnose_member_type_via_access(base, obj_ty, arrow, name, m, via, naming, loc);
         }
         // A name found in an enumeration qualifier (`d.E::e`) has no
         // naming class and no access check, as for `B::E::e` (clang's

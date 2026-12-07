@@ -279,6 +279,7 @@ pub(crate) struct FailedNns {
     pub(crate) stop_loc: Option<Loc>,
     pub(crate) prefix: Option<NnsId>,
     pub(crate) mark_unresolved: bool,
+    pub(crate) found: Option<DeclId>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -350,7 +351,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// (WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns(&mut self, fail_loc: Loc, prefix: Option<NnsId>) {
-        self.record_failed_nns(Some(fail_loc), prefix, true);
+        self.record_failed_nns(Some(fail_loc), prefix, true, None);
+    }
+
+    /// [`Self::note_failed_nns`] carrying the declaration `found` when lookup
+    /// reached a declaration that could not be used as a nested-name-specifier.
+    #[inline]
+    pub(crate) fn note_failed_nns_found(
+        &mut self,
+        fail_loc: Loc,
+        prefix: Option<NnsId>,
+        found: Option<DeclId>,
+    ) {
+        self.record_failed_nns(Some(fail_loc), prefix, true, found);
     }
 
     /// Records bound `prefix` to the left of the component at `stop_loc`
@@ -358,14 +371,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// arguments failed before the template name was reached; WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns_prefix(&mut self, stop_loc: Loc, prefix: Option<NnsId>) {
-        self.record_failed_nns(Some(stop_loc), prefix, false);
+        self.record_failed_nns(Some(stop_loc), prefix, false, None);
     }
 
     /// Records a failure on the terminal entry after its full qualifier `nns`
     /// bound (e.g. `nns_context` failed in `member_nns`; WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns_terminal(&mut self, nns: Option<NnsId>) {
-        self.record_failed_nns(None, nns, true);
+        self.record_failed_nns(None, nns, true, None);
     }
 
     #[inline]
@@ -374,13 +387,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         stop_loc: Option<Loc>,
         prefix: Option<NnsId>,
         mark_unresolved: bool,
+        found: Option<DeclId>,
     ) {
         if self.failed_nns.is_none()
             && self.pack.found.is_none()
             && self.sema.inst.stack.is_sfinae()
             && self.sema.ast.written_refs.has_pattern_nodes()
         {
-            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved });
+            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved, found });
         }
     }
 
@@ -396,7 +410,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if let Some(f) = self.failed_nns.take()
             && self.pack.found.is_none()
         {
-            self.sema.note_written_spec_nns_failed(node, f.stop_loc, f.prefix, f.mark_unresolved);
+            self.sema.note_written_spec_nns_failed(
+                node,
+                f.stop_loc,
+                f.prefix,
+                f.mark_unresolved,
+                f.found,
+            );
         }
         self.failed_nns = saved;
     }
@@ -507,6 +527,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         r
     }
 
+    /// Runs `f` with `scope` when `Some`, else under the current scope.
+    pub(crate) fn with_opt_written_scope<T>(
+        &mut self,
+        scope: Option<crate::templ::written::WrittenScope>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        match scope {
+            Some(scope) => self.with_written_scope(scope, f),
+            None => f(self),
+        }
+    }
+
     /// A construct nested in an expression of the leading type uses its
     /// own anchor for diagnostics and shares the occurrence cursor.
     pub(crate) fn with_written_expr_scope<T>(
@@ -612,6 +644,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Records a post-lookup failure position (such as an access error) on the
+    /// active failed-attempt key scope for the dependent type `q` at `loc`.
+    #[inline]
+    pub(crate) fn note_spec_type_failure(&mut self, q: QualType, loc: Loc) {
+        if self.pack.found.is_none() && self.sema.ast.written_refs.has_pattern_nodes() {
+            let at = self.pattern_loc(q, loc);
+            if !self.guessed(at)
+                && let Some(w) = self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(PatternNode::Type(q.without_quals(), at))
+            {
+                self.sema.note_written_attempt_failure(w);
+            }
+        }
+    }
+
     /// The written occurrence of the dependent template name `n` that
     /// anchor `loc` stands for ([`Self::pattern_loc`]'s for a template
     /// name).
@@ -647,6 +697,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             let node = PatternNode::Template(n, at);
             self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
+        }
+    }
+
+    /// Records a post-lookup failure position (such as an access error) on the
+    /// active failed-attempt key scope for dependent template name `n` at `loc`.
+    #[inline]
+    pub(crate) fn note_spec_template_name_failure(&mut self, n: TemplateNameId, loc: Loc) {
+        if self.pack.found.is_none()
+            && self.sema.ast.written_refs.has_pattern_nodes()
+            && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+        {
+            let at = self.template_name_loc(n, loc);
+            if !self.guessed(at)
+                && let Some(w) =
+                    self.sema.ast.written_refs.pattern_entry(PatternNode::Template(n, at))
+            {
+                self.sema.note_written_attempt_failure(w);
+            }
         }
     }
 
@@ -1553,6 +1621,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.rebuilt_template_name(n, loc, r);
             return Ok(r);
         }
+        let trapped = self.sema.sfinae_errors();
         let d = match self.member_template_named(q, name, loc) {
             Ok(d) => d,
             Err(err) => {
@@ -1589,12 +1658,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 return Err(err);
             }
         };
+        let access_failed = self.sema.sfinae_errors() > trapped;
         // Its row (spec/ast.md §18.9.4, WP-3919).
         if self.sema.ast.written_refs.has_pattern_nodes()
             && let Ok(ctx) = self.nns_context(q, loc)
         {
             let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
             self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+            if access_failed {
+                self.note_spec_template_name_failure(n, loc);
+            }
         }
         let underlying = self.sema.template_name_for(d);
         Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
@@ -1676,18 +1749,31 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // Substituted with dependent arguments: `X::name::`
                     // stays dependent ([temp.dep.type]/6), rebuilt on
                     // the substituted prefix (WP-121).
-                    return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
+                    let rebuilt =
+                        self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name });
+                    return Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt));
                 }
                 let nl = self.written(WrittenKey::Nns(n), loc);
+                let pat_nl = if self.written_locs {
+                    nl
+                } else {
+                    self.occurrence(WrittenKey::Nns(n), loc, false)
+                };
                 let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc)) else {
-                    self.note_failed_nns(nl, Some(p));
+                    self.note_failed_nns(pat_nl, Some(p));
                     return Err(SubstFail);
                 };
+                self.sema.key_scopes.last_failed_nns_found = None;
+                let trapped = self.sema.sfinae_errors();
                 let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl)
                 else {
-                    self.note_failed_nns(nl, Some(p));
+                    let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
+                    self.note_failed_nns_found(pat_nl, Some(p), found_decl);
                     return Err(SubstFail);
                 };
+                if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
+                    self.sema.note_written_attempt_failure_at_loc(pat_nl);
+                }
                 return Ok(self.sema.nns_component(Some(p), c, spelled));
             }
             // `[: r :]::` (spec/reflection.md §5): the scope the
@@ -1696,7 +1782,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 let e = self.expr(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
-                return Ok(m);
+                return Ok(self.rebuilt_still_dependent_nns(n, loc, m));
             }
             Nns::Namespace { prefix: Some(p), ns } => {
                 Nns::Namespace { prefix: Some(self.nns(p, loc)?), ns }
@@ -1706,26 +1792,95 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             other => other,
         };
-        Ok(self.sema.ast.types.nns(r))
+        let rebuilt = self.sema.ast.types.nns(r);
+        Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Carries the written location of dependent specifier `orig` onto its
+    /// still-dependent rebuilt specifier `rebuilt` so a later instantiation
+    /// (such as a local class of a generic lambda) finds the same qualifier
+    /// start (§5.8).
+    fn rebuilt_still_dependent_nns(&mut self, orig: NnsId, loc: Loc, rebuilt: NnsId) -> NnsId {
+        if rebuilt == orig
+            || !self.nns_still_dependent(rebuilt)
+            || !self.sema.templ.written_locs.contains_key(&WrittenKey::Nns(orig))
+        {
+            return rebuilt;
+        }
+        let at = self.occurrence(WrittenKey::Nns(orig), loc, false);
+        let v = self.sema.templ.written_locs.entry(WrittenKey::Nns(rebuilt)).or_default();
+        let i = v.partition_point(|&l| l < at);
+        if v.get(i) != Some(&at) {
+            v.insert(i, at);
+        }
+        rebuilt
     }
 
     /// Where the pattern's dependent qualifier `n` begins (§5.8): the
     /// written location of its first dependent component (`T` in
-    /// `T::B::`), nearest to `loc`. A declaration keeps no location for
-    /// its qualifier, so a using-declaration reports a qualifier error
-    /// here, at the start of the nested-name-specifier as clang does
-    /// (`QualifierLoc.getBeginLoc()`). A non-dependent leading prefix
-    /// (`N::X<T>::`) is not recorded: the location is that of `X<T>::`.
-    pub(crate) fn qualifier_begin(&self, n: NnsId, loc: Loc) -> Loc {
+    /// `T::B::`). When `decl_begin` (this using-declarator's own qualifier
+    /// start, or the preceding declarator bound in a block-scope
+    /// using-declaration) precedes `loc` in expansion order, picks the
+    /// first occurrence in `[decl_begin, loc)` so an inner reappearance of
+    /// the leading component inside template arguments (e.g.
+    /// `using Base<...>::template X<typename Base<...>::inner>::g;`) cannot
+    /// pull `qloc` forward onto the inner occurrence (WP-4687). Without
+    /// `decl_begin`, falls back to the occurrence nearest `loc`.
+    pub(crate) fn qualifier_begin_from(&self, n: NnsId, decl_begin: Option<Loc>, loc: Loc) -> Loc {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        if !self.written_locs {
+            return loc;
+        }
         let mut first = n;
         let mut cur = Some(n);
         while let Some(c) = cur {
-            if self.sema.ast.types.nns_flags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if self
+                .sema
+                .ast
+                .types
+                .nns_flags(c)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            {
                 first = c;
             }
             cur = self.sema.ast.types.nns_prefix(c);
         }
+        if let Some(begin) = decl_begin
+            && begin.is_valid()
+            && loc.is_valid()
+            && token_cmp(self.sema.diags.sm(), begin, loc).is_lt()
+        {
+            let scope = WrittenScope {
+                anchor: begin,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit: loc,
+            };
+            return self.sema.written_loc_in_expansion(WrittenKey::Nns(first), scope, None);
+        }
         self.written(WrittenKey::Nns(first), loc)
+    }
+
+    /// Occurrence scope for substituting a using-declaration's qualifier
+    /// written from `decl_begin` up to its unqualified-id at `loc` (§5.8):
+    /// anchored at `qloc` and bounded to `[decl_begin, loc)` in expansion
+    /// order when `decl_begin` precedes `loc`, else `None` (fail-closed
+    /// rather than matching another declaration's occurrence).
+    pub(crate) fn qualifier_written_scope(
+        &self,
+        decl_begin: Option<Loc>,
+        qloc: Loc,
+        loc: Loc,
+    ) -> Option<crate::templ::written::WrittenScope> {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        let begin = decl_begin?;
+        (begin.is_valid() && loc.is_valid() && token_cmp(self.sema.diags.sm(), begin, loc).is_lt())
+            .then_some(WrittenScope {
+                anchor: qloc,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit: loc,
+            })
     }
 
     /// True if the substituted specifier `n` is still dependent (its

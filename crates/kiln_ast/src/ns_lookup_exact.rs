@@ -117,16 +117,37 @@ pub(crate) struct ExactSite {
     before_boundary: bool,
 }
 
+#[cfg(test)]
+impl ExactSite {
+    pub(super) fn test_site(at: Loc) -> Self {
+        Self { at, written: at, moved: None, member_owner: None, before_boundary: false }
+    }
+}
+
 pub(super) struct ExactPositions<'a> {
-    sm: &'a SourceManager,
+    pub(super) sm: &'a SourceManager,
     added: HashMap<DeclId, usize>,
     placements: HashMap<DeclId, Loc>,
     openings: RefCell<HashMap<NsRef, Option<Loc>>>,
+    front: OnceCell<Option<Loc>>,
 }
 
 impl ExactPositions<'_> {
     pub(super) fn placement(&self, d: DeclId) -> Option<Loc> {
         self.placements.get(&d).copied()
+    }
+}
+
+#[cfg(test)]
+impl<'a> ExactPositions<'a> {
+    pub(super) fn new_for_test(sm: &'a SourceManager) -> Self {
+        Self {
+            sm,
+            added: HashMap::new(),
+            placements: HashMap::new(),
+            openings: RefCell::new(HashMap::new()),
+            front: OnceCell::new(),
+        }
     }
 }
 
@@ -311,6 +332,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             added,
             placements: by_decl,
             openings: RefCell::new(HashMap::new()),
+            front: OnceCell::new(),
         });
         let view = View::new_with_positions(ast, cf, Some(exact))?;
         Ok(Self {
@@ -453,6 +475,53 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let Some(split) = &self.split else { return Ok(false) };
         let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
         Ok(matches!(split.decl_scope(self.view.ast, exact.sm, decl)?, NsRef::New(_)))
+    }
+
+    /// True when kept declaration `decl` precedes the view's edit front (by
+    /// declaration order, or by exact cut/paste positions when available).
+    pub fn before_edit_front(&self, decl: DeclId) -> bool {
+        self.view.before_edit_front(decl)
+    }
+
+    /// True when kept source location `end` is at or before the view's exact
+    /// edit front (every edit has a known placement and none precedes `end`).
+    pub fn ends_before_edit_front(&self, end: Loc) -> bool {
+        let Some(exact) = self.view.exact.as_ref() else { return false };
+        let Some(front) = self.view.exact_edit_front() else { return false };
+        end.is_file()
+            && exact.sm.entry_bounds(end).is_some()
+            && (end == front || is_before_in_tu(exact.sm, end, front))
+    }
+
+    /// True when declaration `decl` is stable where it stands in the view
+    /// without leaving a refusal pending on the lookup view.
+    pub fn decl_stable(&self, decl: DeclId) -> bool {
+        let saved = self.view.fail.take();
+        let ok = self.view.place_of(decl).is_some_and(|place| self.view.stable(decl, place));
+        let failed = self.view.fail.replace(saved).is_some();
+        ok && !failed
+    }
+
+    /// True when `name` is in the view's `ΔNames`, or `ΔNames` is unknown
+    /// (e.g. a using-directive, namespace alias, new namespace, or re-homed
+    /// namespace edit).
+    pub fn name_in_delta(&self, name: DeclName) -> bool {
+        self.view.delta_names().is_none_or(|delta| delta.contains(&name))
+    }
+
+    /// True when tag lookup for `name` is stable under the view, without
+    /// leaving a refusal pending on the lookup view.
+    pub fn tag_name_stable(&self, name: DeclName) -> bool {
+        let saved = self.view.fail.take();
+        let ok = self.view.tag_name_stable(name).is_ok();
+        let failed = self.view.fail.replace(saved).is_some();
+        ok && !failed
+    }
+
+    /// True when declaration `decl` (or the namespace-member anchor around it)
+    /// is moved by the view.
+    pub fn is_decl_moved(&self, decl: DeclId) -> bool {
+        self.view.is_moved(decl)
     }
 
     /// Returns the projected semantic namespace (`NsRef::Real` or `NsRef::New`)
@@ -2132,6 +2201,154 @@ impl View<'_, '_> {
         ast.redecls_of(d).find(|&raw| {
             accepted(raw) && self.ordinary_in(raw, home) && self.before_limit(raw, limit)
         })
+    }
+
+    /// Earliest exact source location of any cut or paste in this view,
+    /// when every edit in the view has a known file-text position.
+    pub(super) fn exact_edit_front(&self) -> Option<Loc> {
+        let exact = self.exact.as_ref()?;
+        *exact.front.get_or_init(|| {
+            if !self.cf.rehome_ns.is_empty() || !self.cf.rename_ns.is_empty() {
+                return None;
+            }
+            for i in 0..self.cf.new_ns.len() {
+                self.new_ns_position(NsRef::New(i as u32))?;
+            }
+            let mut earliest: Option<Loc> = None;
+            let mut record = |loc: Loc| -> Option<()> {
+                if !loc.is_file() || exact.sm.entry_bounds(loc).is_none() {
+                    return None;
+                }
+                if earliest.is_none_or(|cur| is_before_in_tu(exact.sm, loc, cur)) {
+                    earliest = Some(loc);
+                }
+                Some(())
+            };
+            for &(_, added) in self.cf.add {
+                record(exact.placement(added)?)?;
+            }
+            for &(_, removed) in self.cf.remove {
+                let text = self.using_of(removed).unwrap_or(removed);
+                let extent = self.ast.decl_extent(text)?;
+                record(extent.full.lo)?;
+            }
+            earliest
+        })
+    }
+
+    /// True when kept declaration `d` (and its enclosing namespace-member
+    /// anchor) ends before every exact edit in this view.
+    pub(super) fn before_exact_front(&self, d: DeclId) -> bool {
+        let Some(exact) = self.exact.as_ref() else { return false };
+        let Some(front) = self.exact_edit_front() else { return false };
+        let ast = self.ast;
+        if ast.modules.owner(d).unit != 0 || self.in_remove(d) {
+            return false;
+        }
+        let anchor = self.anchor(d);
+        if self.in_remove(anchor) {
+            return false;
+        }
+        let Some(ext) = ast.decl_extent(anchor).or_else(|| {
+            ast.template_info(anchor)
+                .and_then(|info| info.pattern)
+                .and_then(|pat| ast.decl_extent(pat))
+        }) else {
+            return false;
+        };
+        let end = ext.full.hi;
+        end.is_file()
+            && exact.sm.entry_bounds(end).is_some()
+            && (end == front || is_before_in_tu(exact.sm, end, front))
+    }
+
+    /// True when the written namespace or alias path `comps` (terminal first,
+    /// as recorded by [`View::entry_written`]) resolves to the exact same
+    /// declarations in the original unit at exact placement `paste` inside
+    /// `dest`.
+    pub(super) fn written_same_at(
+        &self,
+        comps: &[DeclId],
+        global: bool,
+        dest: DeclId,
+        paste: Loc,
+    ) -> bool {
+        let ast = self.ast;
+        let Some(exact) = self.exact.as_ref() else { return false };
+        if comps.is_empty() {
+            return global;
+        }
+        if !paste.is_file() || exact.sm.offset_of(paste).is_none() {
+            return false;
+        }
+        if !global && self.has_redirected_ancestor(dest) {
+            return false;
+        }
+        let Ok(plain) = NamespaceLookupAt::new(ast, exact.sm, &NsCounterfactual::NONE) else {
+            return false;
+        };
+        let site = ExactSite {
+            at: paste,
+            written: paste,
+            moved: None,
+            member_owner: None,
+            before_boundary: false,
+        };
+        let limit = LookupLimit::Site(site);
+        let scope = NsRef::Real(self.ns_primary(dest));
+        let mut current = global.then_some(NsRef::Real(ast.tu));
+        for &c in comps.iter().rev() {
+            let name = ast.decls.get(c).name();
+            let matched = match current {
+                Some(ns) => plain.qualified(ns, name, LookupKind::Nested, limit),
+                None => plain.unqualified(scope, name, LookupKind::Nested, limit),
+            };
+            let Ok(matched) = plain.view.finish(matched) else { return false };
+            if !matched.new.is_empty() {
+                return false;
+            }
+            let NsLookupResult::Found(entries) = matched.found else { return false };
+            if entries.is_empty() {
+                return false;
+            }
+            let kind = ast.decls.get(c).kind();
+            let same = entries.iter().all(|e| {
+                ast.decls.get(e.found).kind() == kind
+                    && match kind {
+                        DeclKind::Namespace => self.ns_primary(e.decl) == self.ns_primary(c),
+                        _ => ast.first(e.found) == ast.first(c),
+                    }
+            });
+            if !same {
+                return false;
+            }
+            current = Some(NsRef::Real(self.ns_primary(ast.resolve_alias(c))));
+        }
+        true
+    }
+
+    fn has_redirected_ancestor(&self, dest: DeclId) -> bool {
+        let ast = self.ast;
+        let mut cur = self.ns_primary(dest);
+        for _ in 0..CHAIN_BOUND {
+            if cur == ast.tu {
+                return false;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx().map(|p| ast.enclosing_namespace_by_ctx(p))
+            else {
+                return true;
+            };
+            for opening in ast.redecls_of(cur) {
+                let Some(def) = ast.namespace_def(opening) else {
+                    return true;
+                };
+                if ast.enclosing_namespace_by_ctx(def.parent) != parent {
+                    return true;
+                }
+            }
+            cur = parent;
+        }
+        true
     }
 }
 

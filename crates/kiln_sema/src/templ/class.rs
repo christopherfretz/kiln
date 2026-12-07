@@ -3698,11 +3698,14 @@ impl Substituter<'_, '_, '_> {
         };
         // Qualifier errors and the qualifier's notes are located where
         // the nested-name-specifier begins, not at the name.
-        let qloc = self.qualifier_begin(pnns, loc);
+        let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+        let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+        let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         let conv = match self.sema.ast.names.view(dn) {
             DeclNameView::Conversion(t) => Some(t),
             _ => None,
         };
+        let conv_scope = written::WrittenScope::after(loc);
         let packed = self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK)
             || conv.is_some_and(|t| self.sema.has_unexpanded_pack(t));
         // One using-declarator: the qualifier substituted, and an
@@ -3710,10 +3713,10 @@ impl Substituter<'_, '_, '_> {
         // kept, a conversion's target type substituted; a constructor
         // name (or the base's own name) inherits constructors.
         let one = |s: &mut Self| -> Result<(NnsId, DeclName), SubstFail> {
-            let nns = s.nns(pnns, qloc)?;
+            let nns = s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
             let name = match conv {
                 Some(t) => {
-                    let t = s.ty(t, loc)?;
+                    let t = s.with_written_scope(conv_scope, |s| s.ty(t, loc))?;
                     let t = s.sema.ast.types.canonical(t);
                     s.sema.ast.names.conversion(t)
                 }
@@ -3730,11 +3733,13 @@ impl Substituter<'_, '_, '_> {
             // conversion's type, or by both under different names, is
             // expanded once.
             let mut pats = vec![
-                crate::templ::pack_empty::PackPattern::Nns(pnns, qloc),
+                nns_scope.map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                    crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                }),
                 crate::templ::pack_empty::PackPattern::Decl(m),
             ];
             if let Some(t) = conv {
-                pats.push(crate::templ::pack_empty::PackPattern::Type(t, loc));
+                pats.push(crate::templ::pack_empty::PackPattern::ScopedType(t, loc, conv_scope));
             }
             match self.expand_patterns(&pats, None, false, one)? {
                 crate::templ::pack::Expansion::Elements(v) => v,
@@ -3757,7 +3762,13 @@ impl Substituter<'_, '_, '_> {
                 .has_pattern_nodes()
                 .then(|| self.sema.diags.error_count());
             if self.nns_still_dependent(nns) {
-                let r = self.sema.still_dependent_class_using(nns, name, loc, inheriting);
+                let r = self.sema.still_dependent_class_using(
+                    nns,
+                    name,
+                    loc,
+                    decl_begin.unwrap_or(qloc),
+                    inheriting,
+                );
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3791,14 +3802,21 @@ impl Substituter<'_, '_, '_> {
     fn member_using_typename(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let Some(pnns) = self.sema.ast.using_qualifier(m) else { return Ok(None) };
         let Some(name) = self.sema.ast.decls.get(m).name().as_ident() else { return Ok(None) };
-        let qloc = self.qualifier_begin(pnns, loc);
+        let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+        let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+        let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         // What the declarator names in this specialization (stage 4,
         // spec/ast.md §18.9.4; one branch while nothing is recorded).
         let errors =
             self.sema.ast.written_refs.has_pattern_nodes().then(|| self.sema.diags.error_count());
-        let nns = self.nns(pnns, qloc)?;
+        let nns = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
         if self.nns_still_dependent(nns) {
-            let r = self.sema.still_dependent_using_typename(nns, DeclName::ident(name), loc);
+            let r = self.sema.still_dependent_using_typename(
+                nns,
+                DeclName::ident(name),
+                loc,
+                decl_begin.unwrap_or(qloc),
+            );
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, Some(r), None, e);
             }
@@ -3930,10 +3948,13 @@ impl Substituter<'_, '_, '_> {
                 let e = self.find_instantiated_decl(e, loc)?;
                 let written = self.sema.decl_name(e);
                 let ud = self.sema.using_enum_of(e, &written, loc);
-                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(m)
-                    && let Ok(nns) = self.nns(pnns, loc)
-                {
-                    self.sema.builder().set_decl_qualifier(ud, nns);
+                if let Some(pnns) = self.sema.ast.decls.decl_qualifier(m) {
+                    let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
+                    let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
+                    let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
+                    if let Ok(nns) = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc)) {
+                        self.sema.builder().set_decl_qualifier(ud, nns);
+                    }
                 }
                 ud
             }
