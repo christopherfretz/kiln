@@ -1660,6 +1660,12 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
+    /// Number of committed attempt (`Failed` or `Rejected`) keys.
+    attempt_keys: u32,
+    /// Attempts withheld after reaching the attempt-key table limit (parse-local).
+    attempt_limit_hits: u32,
+    /// Optional test override for [`ATTEMPT_KEY_LIMIT`].
+    attempt_limit_override: Option<u32>,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
     /// The pattern nodes reached through an alias template-id kept only
@@ -2079,6 +2085,11 @@ impl DeductionStep {
     }
 }
 
+/// Saturating upper bound on committed attempt (`Failed` or `Rejected`) keys
+/// per translation unit (spec/ast.md §18.14.12). Past this limit, attempts
+/// fall back to ordinary misses.
+pub const ATTEMPT_KEY_LIMIT: u32 = 1 << 20;
+
 /// The identity payload of a [`SubstKind::Deduction`] key or delegation:
 /// `step << 24 | explicit_count << 16 | index`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2098,6 +2109,13 @@ impl DeductionExtra {
         let explicit_count = u8::try_from(explicit_count).unwrap_or(u8::MAX);
         let index = if step.has_index() { index } else { 0 };
         Self { step, explicit_count, index }
+    }
+
+    /// Construct a deduction payload from a `usize` parameter index, returning
+    /// `None` if an indexed step's parameter index overflows `u16`.
+    pub fn try_new(step: DeductionStep, explicit_count: usize, index: usize) -> Option<Self> {
+        let index = if step.has_index() { u16::try_from(index).ok()? } else { 0 };
+        Some(Self::new(step, explicit_count, index))
     }
 
     /// The raw value stored in `extra`.

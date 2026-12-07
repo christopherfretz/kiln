@@ -117,6 +117,11 @@ impl WrittenRefs {
         if self.subst.index.contains_key(&identity) {
             return None;
         }
+        let is_attempt = matches!(outcome, SubstOutcome::Failed | SubstOutcome::Rejected);
+        if is_attempt && self.subst_attempt_limit_reached() {
+            self.note_subst_attempt_limit();
+            return None;
+        }
         let start = u32::try_from(self.subst.rows.len()).expect("keyed row table exhausted");
         let len = u32::try_from(rows.len()).expect("keyed row table exhausted");
         self.subst.rows.extend_from_slice(rows);
@@ -177,6 +182,9 @@ impl WrittenRefs {
             self.subst.key_reach_short_spans.insert(id, (lo, n));
         }
         self.subst.index.insert(identity, id);
+        if is_attempt {
+            self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
+        }
         Some(id)
     }
 
@@ -888,6 +896,13 @@ impl WrittenRefs {
             t.key_not_reached = key_not_reached;
             t.key_reach_short_spans = key_reach_short_spans;
             t.key_reach_short = key_reach_short;
+            t.attempt_keys = u32::try_from(
+                t.keys
+                    .iter()
+                    .filter(|k| matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected))
+                    .count(),
+            )
+            .unwrap_or(u32::MAX);
         }
         // No key is committed inside a tentative parse that is then rolled
         // back past its template.
@@ -1024,9 +1039,34 @@ impl WrittenRefs {
         self.subst.withheld_defaults = self.subst.withheld_defaults.saturating_add(1);
     }
 
+    /// Counts attempts withheld after hitting the attempt-key table limit.
+    pub fn subst_attempt_limit_hits(&self) -> u32 {
+        self.subst.attempt_limit_hits
+    }
+
+    /// Whether the attempt-key table limit has been reached.
+    #[inline]
+    pub fn subst_attempt_limit_reached(&self) -> bool {
+        let limit = self.subst.attempt_limit_override.unwrap_or(super::ATTEMPT_KEY_LIMIT);
+        self.subst.attempt_keys >= limit
+    }
+
+    /// Records one attempt withheld by the attempt-key table limit (parse-local).
+    pub fn note_subst_attempt_limit(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.attempt_limit_hits = self.subst.attempt_limit_hits.saturating_add(1);
+        }
+    }
+
+    /// Overrides the attempt-key table limit for unit and integration tests.
+    #[doc(hidden)]
+    pub fn set_attempt_key_limit(&mut self, limit: u32) {
+        self.subst.attempt_limit_override = Some(limit);
+    }
+
     /// The memory rows `written_refs.roots` (count: slots) and
-    /// the two close counters (counts only), when keys are recorded.
-    pub fn roots_mem_rows(&self) -> Option<[MemRow; 3]> {
+    /// the close counters (counts only), when keys are recorded.
+    pub fn roots_mem_rows(&self) -> Option<[MemRow; 4]> {
         if !self.subst_keys_on() {
             return None;
         }
@@ -1039,6 +1079,12 @@ impl WrittenRefs {
             MemRow::new(
                 "written_refs.subst.withheld_defaults",
                 u64::from(self.subst_withheld_defaults()),
+                0,
+                0,
+            ),
+            MemRow::new(
+                "written_refs.subst.attempt_limit",
+                u64::from(self.subst_attempt_limit_hits()),
                 0,
                 0,
             ),
@@ -1275,7 +1321,7 @@ impl WrittenRefs {
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
-                    for (entry, _, short) in self.subst_unaccounted_region_entries(ast, id) {
+                    let mut write_entry = |entry: WrittenRefId, short: bool| {
                         let r = self.get(entry);
                         let reason = if short { "reach-short" } else { "silent" };
                         let at = pos(r.range.lo);
@@ -1286,6 +1332,15 @@ impl WrittenRefs {
                             "keys  {key} unaccounted-{reason}={at} {role} '{spelling}'"
                         );
                         named += 1;
+                    };
+                    if k.kind == SubstKind::Deduction {
+                        for &entry in self.subst_reach_short(id) {
+                            write_entry(entry, true);
+                        }
+                    } else {
+                        for (entry, _, short) in self.subst_unaccounted_region_entries(ast, id) {
+                            write_entry(entry, short);
+                        }
                     }
                     for &d in self.subst_delegations(id) {
                         if self.is_delegation_linked(ast, d) {
@@ -1458,15 +1513,22 @@ impl WrittenRefs {
             let mut nttp_roles: HashMap<&'static str, usize> = HashMap::new();
             let mut reach_roles: HashMap<&'static str, usize> = HashMap::new();
             if !no_account {
-                for (w, part, short) in self.subst_unaccounted_region_entries(ast, id) {
-                    let role = self.get(w).role.spelling();
-                    if short {
+                if k.kind == SubstKind::Deduction {
+                    for &w in reach_short {
+                        let role = self.get(w).role.spelling();
                         *reach_roles.entry(role).or_default() += 1;
-                    } else {
-                        match part {
-                            RegionPart::TtpParams => *ttp_roles.entry(role).or_default() += 1,
-                            RegionPart::NttpType => *nttp_roles.entry(role).or_default() += 1,
-                            _ => *silent_roles.entry(role).or_default() += 1,
+                    }
+                } else {
+                    for (w, part, short) in self.subst_unaccounted_region_entries(ast, id) {
+                        let role = self.get(w).role.spelling();
+                        if short {
+                            *reach_roles.entry(role).or_default() += 1;
+                        } else {
+                            match part {
+                                RegionPart::TtpParams => *ttp_roles.entry(role).or_default() += 1,
+                                RegionPart::NttpType => *nttp_roles.entry(role).or_default() += 1,
+                                _ => *silent_roles.entry(role).or_default() += 1,
+                            }
                         }
                     }
                 }
@@ -2120,5 +2182,104 @@ mod tests {
         assert_eq!(t.subst_key_of(pm, d_drop, args(2), 0), None);
         let k_noacc_after = t.subst_key_of(pm, DeclId::new(5), args(3), 0).unwrap();
         assert_eq!(t.subst_key(k_noacc_after).unaccounted(), None);
+    }
+
+    /// PR1 carry-forward: `DeductionExtra::try_new` rejects `index > u16::MAX`
+    /// on indexed steps (`Explicit`, `Default`), ignores index on non-indexed
+    /// steps, and saturates `explicit_count` at 255.
+    #[test]
+    fn deduction_extra_try_new_overflow_guard() {
+        use crate::written_refs::{DeductionExtra, DeductionStep};
+
+        let max = usize::from(u16::MAX);
+        assert_eq!(
+            DeductionExtra::try_new(DeductionStep::Explicit, 300, max),
+            Some(DeductionExtra {
+                step: DeductionStep::Explicit,
+                explicit_count: u8::MAX,
+                index: u16::MAX,
+            })
+        );
+        assert_eq!(DeductionExtra::try_new(DeductionStep::Explicit, 1, max + 1), None);
+        assert_eq!(DeductionExtra::try_new(DeductionStep::Default, 0, max + 1), None);
+        assert_eq!(
+            DeductionExtra::try_new(DeductionStep::Signature, 2, max + 1),
+            Some(DeductionExtra { step: DeductionStep::Signature, explicit_count: 2, index: 0 })
+        );
+        assert_eq!(
+            DeductionExtra::try_new(DeductionStep::Deduce, 1, max + 1),
+            Some(DeductionExtra { step: DeductionStep::Deduce, explicit_count: 1, index: 0 })
+        );
+        assert_eq!(
+            DeductionExtra::try_new(DeductionStep::Post, 0, max + 1),
+            Some(DeductionExtra { step: DeductionStep::Post, explicit_count: 0, index: 0 })
+        );
+    }
+
+    /// WP-4670 PR4: the attempt-key table limit bounds committed `Failed` and
+    /// `Rejected` keys, counts hits in `written_refs.subst.attempt_limit`,
+    /// stays invisible when keys are off, and adjusts on truncation.
+    #[test]
+    fn attempt_key_limit_enforces_bound_and_reports_mem_row() {
+        use crate::written_refs::{DeductionExtra, DeductionStep, FailReason, SubstFail};
+
+        let mut off = table(false);
+        off.note_subst_attempt_limit();
+        assert_eq!(off.subst_attempt_limit_hits(), 0);
+        assert!(off.roots_mem_rows().is_none());
+
+        let mut t = table(true);
+        t.set_attempt_key_limit(1);
+        let e0 = dep_entry(&mut t);
+        let mark = t.mark(10);
+        let e1 = dep_entry(&mut t);
+        let extra = DeductionExtra::new(DeductionStep::Signature, 0, 0).encode();
+        let fail =
+            SubstFail { entry: Some(e0), child: SubstFail::NO_CHILD, reason: FailReason::MISMATCH };
+        let k1 = t
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Failed,
+                DeclId::new(2),
+                args(1),
+                extra,
+                &[row(e1, 3)],
+                &[],
+                SubstAccountCommit { unaccounted: 0, failure: Some(fail), ..Default::default() },
+            )
+            .expect("first attempt commits");
+        assert_eq!(t.subst_key(k1).outcome, SubstOutcome::Failed);
+        assert!(t.subst_attempt_limit_reached());
+        let k2 = t.commit_subst_with_account(
+            SubstKind::Deduction,
+            SubstOutcome::Rejected,
+            DeclId::new(2),
+            args(2),
+            DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode(),
+            &[row(e0, 3)],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        );
+        assert_eq!(k2, None);
+        assert_eq!(t.subst_attempt_limit_hits(), 1);
+        let rows = t.roots_mem_rows().expect("keys on");
+        assert_eq!(
+            (rows[3].name.as_str(), rows[3].count, rows[3].live_bytes),
+            ("written_refs.subst.attempt_limit", 1, 0)
+        );
+        assert!(
+            t.commit_subst(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(3),
+                args(1),
+                0,
+                &[],
+                &[],
+            )
+            .is_some()
+        );
+        t.truncate(mark);
+        assert!(!t.subst_attempt_limit_reached());
     }
 }

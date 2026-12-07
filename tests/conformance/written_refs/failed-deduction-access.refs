@@ -1,0 +1,18 @@
+14:28-14:29  nns  'T' -> T@14:16 in=pick@14:36
+14:31-14:35  type  'type' -> (dependent) q=14:28 in=pick@14:36 dep-lookup=type-member
+14:31-14:35  type  'type' -> Open::type@11:9 spec=pick<Open>@14:36
+14:31-14:35  type  'type' -> Locked::type@8:9 key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 failed
+14:41-14:42  type  'T' -> T@14:16 in=(anonymous)@14:42
+17:20-17:24  expr  'pick' -> pick@15:6 in=use@17:5 how=both adl-ns=:: adl-cls=Locked@7:7 adl-bring=::<-Locked@7:7 routes=ord(::->pick@15:6),adl-ns(::->pick@15:6)
+17:25-17:31  type  'Locked' -> Locked@7:7 in=use@17:5
+17:37-17:41  expr  'pick' -> pick<Open>@14:36 found=pick@14:36 in=use@17:5 how=both adl-ns=:: adl-cls=Open@10:8 adl-bring=::<-Open@10:8 routes=ord(::->pick@14:36),adl-ns(::->pick@14:36)
+17:42-17:46  type  'Open' -> Open@10:8 in=use@17:5
+18:34-18:38  expr  'pick' -> pick@15:6 in=static_assert@18:1 how=both adl-ns=:: adl-cls=Locked@7:7 adl-bring=::<-Locked@7:7 routes=ord(::->pick@15:6),adl-ns(::->pick@15:6)
+18:39-18:45  type  'Locked' -> Locked@7:7 in=static_assert@18:1
+19:34-19:38  expr  'pick' -> pick<Open>@14:36 found=pick@14:36 in=static_assert@19:1 how=both adl-ns=:: adl-cls=Open@10:8 adl-bring=::<-Open@10:8 routes=ord(::->pick@14:36),adl-ns(::->pick@14:36)
+19:39-19:43  type  'Open' -> Open@10:8 in=static_assert@19:1
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 fail=sema_access_member at=14:31
+token-less  15:25  builtin-conversion -> (builtin) in=pick@15:6 how=builtin
+token-less  17:35  builtin-conversion -> (builtin) in=use@17:5 how=builtin
+token-less  17:41  builtin-conversion -> (builtin) in=use@17:5 how=builtin

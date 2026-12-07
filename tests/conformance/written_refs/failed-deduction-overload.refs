@@ -1,0 +1,26 @@
+10:11-10:14  type  'Hit' -> adl::Hit@9:8 in=(anonymous)@10:14
+13:31-13:32  type  'T' -> T@13:16 in=t@13:33
+13:48-13:53  expr  'probe' -> (dependent) in=select@13:24 def=0+adl
+13:48-13:53  expr  'probe' -> adl::probe@10:5 spec=select<adl::Hit>@13:24 how=adl adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=adl-ns(adl@7:11->adl::probe@10:5)
+13:48-13:53  expr  'probe' -> adl::probe@10:5 key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 how=adl adl-ns=adl@7:11 adl-cls=adl::Miss@8:8 adl-bring=adl@7:11<-adl::Miss@8:8 routes=adl-ns(adl@7:11->adl::probe@10:5) failed
+13:54-13:55  expr  't' -> t@13:33 in=select@13:24
+13:67-13:72  expr  'probe' -> (dependent) in=select@13:24 def=0+adl
+13:67-13:72  expr  'probe' -> adl::probe@10:5 spec=select<adl::Hit>@13:24 how=adl adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=adl-ns(adl@7:11->adl::probe@10:5)
+13:73-13:74  expr  't' -> t@13:33 in=select@13:24
+16:20-16:26  expr  'select' -> select@14:6 in=use@16:5 adl-ns=adl@7:11 adl-cls=adl::Miss@8:8 adl-bring=adl@7:11<-adl::Miss@8:8 routes=ord(::->select@14:6)
+16:27-16:30  nns  'adl' -> adl@7:11 in=use@16:5 routes=ord(::->adl@7:11)
+16:32-16:36  type  'Miss' -> adl::Miss@8:8 q=16:27 in=use@16:5 routes=qual(adl@7:11->adl::Miss@8:8)
+16:42-16:48  expr  'select' -> select<adl::Hit>@13:24 found=select@13:24 in=use@16:5 adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=ord(::->select@13:24)
+16:49-16:52  nns  'adl' -> adl@7:11 in=use@16:5 routes=ord(::->adl@7:11)
+16:54-16:57  type  'Hit' -> adl::Hit@9:8 q=16:49 in=use@16:5 routes=qual(adl@7:11->adl::Hit@9:8)
+17:34-17:40  expr  'select' -> select@14:6 in=static_assert@17:1 adl-ns=adl@7:11 adl-cls=adl::Miss@8:8 adl-bring=adl@7:11<-adl::Miss@8:8 routes=ord(::->select@14:6)
+17:41-17:44  nns  'adl' -> adl@7:11 in=static_assert@17:1 routes=ord(::->adl@7:11)
+17:46-17:50  type  'Miss' -> adl::Miss@8:8 q=17:41 in=static_assert@17:1 routes=qual(adl@7:11->adl::Miss@8:8)
+18:34-18:40  expr  'select' -> select<adl::Hit>@13:24 found=select@13:24 in=static_assert@18:1 adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=ord(::->select@13:24)
+18:41-18:44  nns  'adl' -> adl@7:11 in=static_assert@18:1 routes=ord(::->adl@7:11)
+18:46-18:49  type  'Hit' -> adl::Hit@9:8 q=18:41 in=static_assert@18:1 routes=qual(adl@7:11->adl::Hit@9:8)
+keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 fail=sema_ovl_no_viable_function_in_call at=13:48
+token-less  14:27  builtin-conversion -> (builtin) in=select@14:6 how=builtin
+token-less  16:40  builtin-conversion -> (builtin) in=use@16:5 how=builtin
+token-less  16:48  builtin-conversion -> (builtin) in=use@16:5 how=builtin
