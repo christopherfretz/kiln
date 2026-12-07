@@ -3788,5 +3788,50 @@ fn dtor_companion_rows_do_not_fork_requal_qualifier_chains() {
     });
 }
 
+/// WP-4753 ([temp.explicit]/5): a no-effect explicit instantiation directive
+/// following an explicit specialization keeps its own directive redeclaration
+/// as `WrittenRefs::declared(id)` and must still be classified as
+/// `QualifiedInstantiation` (not `QualifiedSpecialization`) in `requal` —
+/// for both class (`expl_inst_dump_kind`) and function/variable
+/// (`expl_inst_directive`) directives.
+#[test]
+fn no_effect_explicit_inst_after_spec_stays_qualified_instantiation() {
+    let src = concat!(
+        "namespace outer { inline namespace v1 {\n",
+        "  template<class T> struct Box {};\n",
+        "  template<> struct Box<int> {};\n",
+        "  template struct outer::Box<int>;\n",
+        "  template<class T> void fn(T) {}\n",
+        "  template<> void fn<int>(int) {}\n",
+        "  template void outer::fn<int>(int);\n",
+        "} }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let inst_box =
+            row(fe, src.rfind("outer::Box").unwrap() + "outer::".len(), RefRole::SpecTarget);
+        let d_box = ast.written_refs.declared(inst_box).expect("class directive redecl");
+        assert_ne!(ast.first(d_box), d_box);
+        assert!(ast.decls.get(d_box).misc().expl_inst_dump_kind().is_some());
+
+        let inst_fn =
+            row(fe, src.rfind("outer::fn").unwrap() + "outer::".len(), RefRole::SpecTarget);
+        let d_fn = ast.written_refs.declared(inst_fn).expect("function directive redecl");
+        assert_ne!(ast.first(d_fn), d_fn);
+        assert!(ast.decls.get(d_fn).misc().expl_inst_directive());
+
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        assert_eq!(
+            respell_admissible(&session, inst_box, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::QualifierUnstable)
+        );
+        assert_eq!(
+            respell_admissible(&session, inst_fn, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::GccPortability)
+        );
+    });
+}
+
 #[path = "ns_requal/member_declarators.rs"]
 mod member_declarators;

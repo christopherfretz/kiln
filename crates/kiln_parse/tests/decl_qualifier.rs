@@ -617,13 +617,22 @@ extern template struct n::S<long>;
 
     let g_tmpl = find_tmpl(DeclKind::FunctionTemplate, "g");
     let g_double = ast.templates.specs_of(g_tmpl)[0];
-    assert_eq!(qual_str(&ast, ast.latest(g_double)).as_deref(), Some("n::"));
+    let g_double_spec = ast.definition(g_double).expect("explicit specialization definition");
+    assert_eq!(qual_str(&ast, g_double_spec).as_deref(), Some("n::"));
+    assert!(ast.decls.get(ast.latest(g_double)).misc().expl_inst_directive());
+    assert_eq!(ast.decl_qualifier(ast.latest(g_double)), None);
     assert_eq!(expl_inst_quals(&ast, &sm, g_double), vec![(13, 1, Some("a::".into()))]);
     assert_eq!(expl_inst_quals(&ast, &sm, ast.latest(g_double)), vec![(13, 1, Some("a::".into()))]);
 
     let vt_tmpl = find_tmpl(DeclKind::VarTemplate, "vt");
     let vt_double = ast.templates.specs_of(vt_tmpl)[0];
-    assert_eq!(qual_str(&ast, ast.latest(vt_double)).as_deref(), Some("n::"));
+    let vt_double_spec = ast
+        .redecls_of(vt_double)
+        .find(|&d| ast.is_var_definition(d))
+        .expect("explicit specialization definition");
+    assert_eq!(qual_str(&ast, vt_double_spec).as_deref(), Some("n::"));
+    assert!(ast.decls.get(ast.latest(vt_double)).misc().expl_inst_directive());
+    assert_eq!(ast.decl_qualifier(ast.latest(vt_double)), None);
     assert_eq!(expl_inst_quals(&ast, &sm, vt_double), vec![(15, 1, Some("a::".into()))]);
 
     // Diagnosed duplicate definition and declaration-after-definition on `S<long>`.
@@ -632,5 +641,128 @@ extern template struct n::S<long>;
     assert_eq!(
         expl_inst_quals(&ast, &sm, s_long),
         vec![(16, 1, Some("n::".into())), (17, 1, Some("a::".into())), (18, 1, Some("n::".into())),]
+    );
+}
+
+#[test]
+fn no_effect_explicit_inst_preserves_constexpr_explicit_spec() {
+    let src = "\
+template <class T> int g(T x) { return x; }
+template <> constexpr int g<int>(int x) { return x + 1; }
+extern template int g<int>(int);
+template int g<int>(int);
+static_assert(g<int>(41) == 42);
+
+template <class T> int vt = 0;
+template <> constexpr int vt<int> = 9;
+extern template const int vt<int>;
+template const int vt<int>;
+static_assert(vt<int> == 9);
+";
+    let (_, _, errors) = parse_any(src);
+    assert_eq!(errors, 0);
+}
+
+#[test]
+fn explicit_inst_directive_does_not_steal_deleted_or_non_constexpr_notes() {
+    let parse_diags = |src: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions::default();
+        let target = Target::for_arch(Arch::X86_64);
+        let _tu =
+            parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        drop(engine);
+        let diags = sink.take();
+        let mut lines = Vec::new();
+        for d in diags {
+            lines.push((sm.line_col(d.span.lo).map_or(0, |lc| lc.line), d.message));
+            for n in d.notes {
+                lines.push((sm.line_col(n.span.lo).map_or(0, |lc| lc.line), n.message));
+            }
+        }
+        lines
+    };
+
+    // 1. Deleted explicit specialization followed by no-effect explicit instantiation:
+    // the candidate-deleted note must point at line 2 (the explicit specialization),
+    // not line 3 (the directive).
+    let deleted_src = "\
+template<class T> void f(T) {}
+template<> void f<int>(int) = delete;
+template void f<int>(int);
+void g() { f(1); }
+";
+    let deleted_diags = parse_diags(deleted_src);
+    assert!(
+        deleted_diags
+            .iter()
+            .any(|(line, msg)| *line == 2 && msg.contains("has been implicitly deleted")),
+        "expected deleted note on line 2: {deleted_diags:?}"
+    );
+    assert!(
+        !deleted_diags.iter().any(|(line, msg)| *line == 3 && msg.contains("deleted")),
+        "directive on line 3 must not receive deleted note: {deleted_diags:?}"
+    );
+
+    // 2. Non-constexpr function template followed by `extern template` directive:
+    // the `declared here` note must point at line 1 (the template), not line 2 (the directive).
+    let non_constexpr_src = "\
+template<class T> int h(T) { return 0; }
+extern template int h<int>(int);
+constexpr int x = h(0);
+";
+    let nc_diags = parse_diags(non_constexpr_src);
+    assert!(
+        nc_diags.iter().any(|(line, msg)| *line == 1 && msg == "declared here"),
+        "expected 'declared here' note on line 1: {nc_diags:?}"
+    );
+    assert!(
+        !nc_diags.iter().any(|(line, msg)| *line == 2 && msg == "declared here"),
+        "directive on line 2 must not receive 'declared here' note: {nc_diags:?}"
+    );
+
+    // 3. Explicit instantiation definition with mismatched exception spec after
+    // one or two `extern template` directives: `explicit instantiation refers
+    // here` must point at line 1 (the template), not the directive(s).
+    let exc1 = "\
+template<class T> void ef1(T) noexcept {}
+extern template void ef1<int>(int) noexcept;
+template void ef1<int>(int) noexcept(false);
+";
+    let exc1_diags = parse_diags(exc1);
+    assert!(
+        exc1_diags
+            .iter()
+            .any(|(line, msg)| *line == 1 && msg.contains("explicit instantiation refers here")),
+        "expected 'explicit instantiation refers here' note on line 1: {exc1_diags:?}"
+    );
+    assert!(
+        !exc1_diags
+            .iter()
+            .any(|(line, msg)| *line == 2 && msg.contains("explicit instantiation refers here")),
+        "directive on line 2 must not receive note: {exc1_diags:?}"
+    );
+
+    let exc2 = "\
+template<class T> void ef2(T) noexcept {}
+extern template void ef2<int>(int) noexcept;
+extern template void ef2<int>(int) noexcept;
+template void ef2<int>(int) noexcept(false);
+";
+    let exc2_diags = parse_diags(exc2);
+    assert!(
+        exc2_diags
+            .iter()
+            .any(|(line, msg)| *line == 1 && msg.contains("explicit instantiation refers here")),
+        "expected 'explicit instantiation refers here' note on line 1: {exc2_diags:?}"
+    );
+    assert!(
+        !exc2_diags.iter().any(|(line, msg)| matches!(*line, 2 | 3)
+            && msg.contains("explicit instantiation refers here")),
+        "directives on lines 2-3 must not receive note: {exc2_diags:?}"
     );
 }

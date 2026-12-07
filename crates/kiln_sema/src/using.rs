@@ -217,6 +217,9 @@ impl Sema<'_, '_> {
                 // clang's UnresolvedUsingIfExistsDecl: lookup ignores it
                 // while anything else is found; a use is an error.
                 let using = self.new_using_decl(name, name_loc, q.nns);
+                if self.in_local_scope() && q.loc.is_valid() {
+                    let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
+                }
                 let h = DeclHead::new(self.ctx, name, using_loc);
                 let uuie = self.builder().unresolved_using_if_exists(h);
                 let shadow = self.introduce_shadow(name, name_loc, uuie, None);
@@ -243,6 +246,9 @@ impl Sema<'_, '_> {
             return None;
         }
         let using = self.new_using_decl(name, name_loc, q.nns);
+        if self.in_local_scope() && q.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
+        }
         let shadows: Vec<DeclId> = (0..found.decls.len())
             .filter_map(|i| self.introduce_shadow(name, name_loc, found.decls[i], found.shadow(i)))
             .collect();
@@ -322,7 +328,11 @@ impl Sema<'_, '_> {
             }
             let access = self.current_member_access();
             let h = DeclHead::new(self.ctx, name, name_loc).access(access);
-            return Some(self.builder().unresolved_using_typename(h, q.nns));
+            let d = self.builder().unresolved_using_typename(h, q.nns);
+            if q.loc.is_valid() {
+                let _ = self.ast.decls.cold.begin_loc.insert(d, q.loc);
+            }
+            return Some(d);
         }
         if let Some(q) = qual
             && !self.is_dependent_ctx(q.ctx)
@@ -522,6 +532,9 @@ impl Sema<'_, '_> {
         let access = self.current_member_access();
         let h = DeclHead::new(self.ctx, name, name_loc).access(access);
         let using = self.builder().using_decl(h, Some(q.nns));
+        if q.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
+        }
         if name.as_operator() == Some(kiln_ast::names::OverloadedOperator::Equal) {
             self.note_inherited_assign(class);
         }
@@ -627,10 +640,11 @@ impl Sema<'_, '_> {
         nns: NnsId,
         name: DeclName,
         name_loc: Loc,
+        qual_loc: Loc,
         inheriting: bool,
     ) -> Option<DeclId> {
         let class = self.member_spec_class()?;
-        let q = Qualifier { ctx: class, nns, loc: name_loc };
+        let q = Qualifier { ctx: class, nns, loc: qual_loc };
         self.dependent_class_using(class, q, name, name_loc, inheriting)
     }
 
@@ -641,10 +655,15 @@ impl Sema<'_, '_> {
         nns: NnsId,
         name: DeclName,
         name_loc: Loc,
+        qual_loc: Loc,
     ) -> DeclId {
         let access = self.current_member_access();
         let h = DeclHead::new(self.ctx, name, name_loc).access(access);
-        self.builder().unresolved_using_typename(h, nns)
+        let d = self.builder().unresolved_using_typename(h, nns);
+        if qual_loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, qual_loc);
+        }
+        d
     }
 
     fn dependent_class_using(
@@ -678,6 +697,9 @@ impl Sema<'_, '_> {
         };
         let h = DeclHead::new(self.ctx, dn, name_loc).access(access);
         let d = self.builder().unresolved_using_value(h, q.nns, !inheriting);
+        if q.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, q.loc);
+        }
         if inheriting {
             self.note_inherited_ctor(class);
         }
@@ -750,6 +772,9 @@ impl Sema<'_, '_> {
         let cname = self.ast.names.constructor(canon);
         let h = DeclHead::new(self.ctx, cname, name_loc).access(access);
         let using = self.builder().using_decl(h, Some(q.nns));
+        if q.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(using, q.loc);
+        }
         self.note_inherited_ctor(class);
         let base = self.ast.definition(q.ctx).unwrap_or(q.ctx);
         for k in [
@@ -1492,6 +1517,9 @@ impl Sema<'_, '_> {
         let ud = self.using_enum_of(e, &written, name_loc);
         if let Some(q) = qual {
             self.builder().set_decl_qualifier(ud, q.nns);
+            if q.loc.is_valid() {
+                let _ = self.ast.decls.cold.begin_loc.insert(ud, q.loc);
+            }
         }
         Some(ud)
     }

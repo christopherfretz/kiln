@@ -191,15 +191,33 @@ impl WrittenRefs {
     /// Records the parse-time entry-id region spans of written template
     /// pattern `decl` (nothing when keys are off). Presence of `decl` in the
     /// region map marks its region as known even when `spans` holds zero
-    /// dependent entries.
+    /// dependent entries. Withholds the region cleanly (removing any prior
+    /// entry for `decl`, leaving keys without an account) if `spans.len()`
+    /// exceeds `u16::MAX` or the region-span table would overflow `u32`.
     pub fn set_subst_region(&mut self, decl: DeclId, spans: &[RegionSpan]) {
         if !self.subst_keys_on() {
             return;
         }
-        let start = u32::try_from(self.subst.region_spans.len()).expect("region table exhausted");
-        let len = u16::try_from(spans.len()).expect("region span count exceeded u16");
+        let Ok(len) = u16::try_from(spans.len()) else {
+            self.subst.regions.remove(&decl);
+            return;
+        };
+        let Ok(start) = u32::try_from(self.subst.region_spans.len()) else {
+            self.subst.regions.remove(&decl);
+            return;
+        };
+        if u32::try_from(self.subst.region_spans.len().saturating_add(spans.len())).is_err() {
+            self.subst.regions.remove(&decl);
+            return;
+        }
         self.subst.region_spans.extend_from_slice(spans);
         self.subst.regions.insert(decl, (start, len));
+    }
+
+    /// Removes any recorded region spans for `decl`, withholding its region
+    /// (no account).
+    pub fn clear_subst_region(&mut self, decl: DeclId) {
+        self.subst.regions.remove(&decl);
     }
 
     /// Whether `[lo, hi)` contains at least one `REF_DEPENDENT` entry.
@@ -220,6 +238,13 @@ impl WrittenRefs {
     #[inline]
     pub fn has_subst_region(&self, decl: DeclId) -> bool {
         self.subst.regions.contains_key(&decl)
+    }
+
+    /// Whether `decl` has at least one recorded region span belonging to
+    /// `kind`.
+    #[inline]
+    pub fn has_subst_region_for(&self, decl: DeclId, kind: SubstKind) -> bool {
+        self.subst_region_spans(decl).iter().any(|s| s.part.belongs_to(kind))
     }
 
     /// The parse-time region spans of written declaration `decl` (empty when
@@ -246,16 +271,17 @@ impl WrittenRefs {
 
     /// The declaration whose region spans govern key `id` (its recorded
     /// `region_decl` when a redeclaration matched, else `key.template`, walked
-    /// to the written pattern for member partials).
+    /// to the written pattern for member partials and member templates).
     pub fn subst_region_decl(&self, ast: &crate::Ast, id: SubstKeyId) -> DeclId {
+        let kind = self.subst_key(id).kind;
         let base =
             self.subst.key_region_decl.get(&id).copied().unwrap_or(self.subst_key(id).template);
         let written = Self::subst_written_decl(ast, base);
-        if self.has_subst_region(written) {
+        if self.has_subst_region_for(written, kind) {
             written
         } else {
             let first = ast.first(written);
-            if self.has_subst_region(first) { first } else { written }
+            if self.has_subst_region_for(first, kind) { first } else { written }
         }
     }
 
@@ -296,8 +322,10 @@ impl WrittenRefs {
         }))
     }
 
-    /// The region entries that need an account on committed key `id`, resolving
-    /// instantiated declarations to their written pattern (§18.14, WP-4245).
+    /// The region entries of committed key `id`, resolving instantiated
+    /// declarations to their written pattern (§18.14, WP-4245, WP-4742).
+    /// For `Deduction` keys, also yields default template argument spans
+    /// added on redeclarations of the function template.
     pub fn subst_region(
         &self,
         ast: &crate::Ast,
@@ -305,7 +333,41 @@ impl WrittenRefs {
     ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
         let kind = self.subst_key(id).kind;
         let decl = self.subst_region_decl(ast, id);
-        self.subst_region_for(decl, kind)
+        let mut extra_defaults: Vec<RegionSpan> = Vec::new();
+        if kind == SubstKind::Deduction && ast.latest(decl) != decl {
+            let own = self.subst_region_spans(decl);
+            let mut seen_idx: Vec<u16> =
+                own.iter().filter(|s| s.part == RegionPart::DefaultArg).map(|s| s.index).collect();
+            let mut redecls: Vec<DeclId> = ast.redecls_of(decl).collect();
+            redecls.reverse();
+            for r in redecls {
+                if r == decl {
+                    continue;
+                }
+                for &sp in self.subst_region_spans(r) {
+                    if sp.part == RegionPart::DefaultArg
+                        && sp.lo < sp.hi
+                        && !seen_idx.contains(&sp.index)
+                    {
+                        seen_idx.push(sp.index);
+                        extra_defaults.push(sp);
+                    }
+                }
+            }
+            extra_defaults.sort_unstable_by_key(|s| (s.index, s.lo, s.hi));
+        }
+        let entries = &self.entries;
+        self.subst_region_for(decl, kind).chain(extra_defaults.into_iter().flat_map(move |s| {
+            let lo = (s.lo as usize).min(entries.len());
+            let hi = (s.hi as usize).min(entries.len());
+            (lo..hi).filter_map(move |i| {
+                region_entry_needs_account(s.part, &entries[i]).then_some((
+                    WrittenRefId::from_index(i),
+                    s.part,
+                    s.index,
+                ))
+            })
+        }))
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
@@ -447,7 +509,7 @@ impl WrittenRefs {
             SubstKind::DefaultArg => {
                 let Some(p) = d.parameter() else { return false };
                 let written = Self::subst_written_decl(ast, p);
-                if self.has_subst_region(written) {
+                if self.has_subst_region_for(written, SubstKind::DefaultArg) {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
@@ -465,7 +527,7 @@ impl WrittenRefs {
                         {
                             let pl = ast.templates.param_list(ti.params);
                             if let Some(op) = ast.lists.iter::<DeclId>(pl.params).nth(pos)
-                                && self.has_subst_region(op)
+                                && self.has_subst_region_for(op, SubstKind::DefaultArg)
                             {
                                 found = Some(op);
                                 break;
@@ -483,11 +545,11 @@ impl WrittenRefs {
             }
             SubstKind::Alias | SubstKind::Satisfaction => {
                 let written = Self::subst_written_decl(ast, d.template);
-                if self.has_subst_region(written) {
+                if self.has_subst_region_for(written, d.kind) {
                     written
                 } else {
                     let first = ast.first(written);
-                    if self.has_subst_region(first) { first } else { return false }
+                    if self.has_subst_region_for(first, d.kind) { first } else { return false }
                 }
             }
             SubstKind::PartialMatch | SubstKind::Deduction => return false,
@@ -2292,5 +2354,87 @@ mod tests {
         );
         t.truncate(mark);
         assert!(!t.subst_attempt_limit_reached());
+    }
+
+    /// WP-4742 ([temp.deduct]/7-8, [except.spec]/13): `RegionPart` variants
+    /// for `Deduction` (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`)
+    /// round-trip through `from_u8`, belong only to `SubstKind::Deduction`,
+    /// `has_subst_region_for` isolates `Deduction` spans from other kinds, and
+    /// `set_subst_region` withholds the region cleanly past `u16::MAX` spans
+    /// without panicking.
+    #[test]
+    fn deduction_region_parts_and_has_subst_region_for() {
+        for (raw, part) in [
+            (0u8, RegionPart::Args),
+            (1, RegionPart::NttpType),
+            (2, RegionPart::TtpParams),
+            (3, RegionPart::AliasType),
+            (4, RegionPart::DefaultArg),
+            (5, RegionPart::Constraint),
+            (6, RegionPart::ReturnType),
+            (7, RegionPart::ParamType),
+            (8, RegionPart::Noexcept),
+            (9, RegionPart::Explicit),
+        ] {
+            assert_eq!(RegionPart::from_u8(raw), Some(part));
+        }
+        assert_eq!(RegionPart::from_u8(10), None);
+        for part in [
+            RegionPart::ReturnType,
+            RegionPart::ParamType,
+            RegionPart::Noexcept,
+            RegionPart::Explicit,
+        ] {
+            assert!(part.belongs_to(SubstKind::Deduction));
+            assert!(!part.belongs_to(SubstKind::PartialMatch));
+            assert!(!part.belongs_to(SubstKind::Alias));
+            assert!(!part.belongs_to(SubstKind::DefaultArg));
+            assert!(!part.belongs_to(SubstKind::Satisfaction));
+        }
+        assert!(!RegionPart::Args.belongs_to(SubstKind::Deduction));
+        assert!(!RegionPart::AliasType.belongs_to(SubstKind::Deduction));
+        assert!(RegionPart::NttpType.belongs_to(SubstKind::Deduction));
+        assert!(RegionPart::TtpParams.belongs_to(SubstKind::Deduction));
+        assert!(RegionPart::DefaultArg.belongs_to(SubstKind::Deduction));
+        assert!(RegionPart::Constraint.belongs_to(SubstKind::Deduction));
+
+        let mut t = table(true);
+        let e0 = dep_entry(&mut t);
+        let e1 = dep_entry(&mut t);
+        let e2 = dep_entry(&mut t);
+        let ft = DeclId::new(2);
+        t.set_subst_region(
+            ft,
+            &[
+                RegionSpan { lo: 0, hi: 1, part: RegionPart::ReturnType, index: 0 },
+                RegionSpan { lo: 1, hi: 2, part: RegionPart::ParamType, index: 1 },
+                RegionSpan { lo: 2, hi: 3, part: RegionPart::Noexcept, index: 0 },
+            ],
+        );
+        assert!(t.has_subst_region_for(ft, SubstKind::Deduction));
+        assert!(!t.has_subst_region_for(ft, SubstKind::Satisfaction));
+        assert!(!t.has_subst_region_for(ft, SubstKind::Alias));
+        assert!(!t.has_subst_region_for(ft, SubstKind::PartialMatch));
+        assert!(!t.has_subst_region_for(ft, SubstKind::DefaultArg));
+        let reg: Vec<_> = t.subst_region_for(ft, SubstKind::Deduction).collect();
+        assert_eq!(
+            reg,
+            [
+                (e0, RegionPart::ReturnType, 0),
+                (e1, RegionPart::ParamType, 1),
+                (e2, RegionPart::Noexcept, 0),
+            ]
+        );
+
+        // Overflowing `u16::MAX` region spans must withhold the region cleanly
+        // (clearing any prior region, no panic).
+        let huge = vec![
+            RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 };
+            usize::from(u16::MAX) + 1
+        ];
+        t.set_subst_region(ft, &huge);
+        assert!(!t.has_subst_region(ft));
+        assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
+        assert!(t.subst_region_spans(ft).is_empty());
     }
 }

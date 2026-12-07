@@ -3965,6 +3965,23 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the namespace opening a template specialization or explicit
+    /// instantiation `x` is written in (or that namespace qualifier `q`
+    /// names) in `DeclArena::written_ns` (spec/ast.md §4.1; WP-2626,
+    /// WP-4738).
+    pub(crate) fn note_spec_written_ns(&mut self, x: DeclId, q: Option<DeclId>, lexical: DeclId) {
+        if let Some(q) = q
+            && self.kind_of(q) == DeclKind::Namespace
+        {
+            self.note_written_ns(x, Some(q));
+        } else {
+            let ns = self.ast.redecl_context(lexical);
+            if self.kind_of(ns) == DeclKind::Namespace {
+                self.ast.decls.set_written_ns(x, ns);
+            }
+        }
+    }
+
     /// The context a declarator declares into, and its lexical context.
     pub(crate) fn decl_contexts(&self, d: &Declarator) -> (DeclId, DeclId) {
         if let Some(q) = d.qualifier {
@@ -4368,6 +4385,12 @@ impl Sema<'_, '_> {
             }
         }
         p
+    }
+
+    /// The latest declaration in `d`'s redeclaration chain that is not an
+    /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
+    pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
+        self.ast.latest_non_directive(d)
     }
 
     /// The declarations of `dname` in namespace `ctx` an unqualified friend
@@ -5143,6 +5166,7 @@ impl Sema<'_, '_> {
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
         if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
             self.set_member_access(t);
             if d.qualifier.is_some() && self.templ.member_spec.is_some() {
                 self.specialize_member_template(t);
@@ -5233,6 +5257,9 @@ impl Sema<'_, '_> {
         self.act_on_written_trailing_requires(decl, d);
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
+        if let Some(t) = templ {
+            self.note_function_template_region(t, Some(ds), d);
+        }
         if templ.is_some()
             && let Some((SpecialName::Conversion(ct), _)) = d.special
             && let Some(kw) = self.placeholder_keyword(ct)
@@ -9519,7 +9546,15 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
-        self.note_written_ns(v, d.qualifier);
+        if prev_ok.is_some_and(|p| {
+            self.ast.member_spec_info(self.ast.first(p)).is_some_and(|(_, i)| {
+                i.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+            })
+        }) {
+            self.note_spec_written_ns(v, d.qualifier, lexical);
+        } else {
+            self.note_written_ns(v, d.qualifier);
+        }
         if let Some(p) = attr_prev {
             self.after_def_prev = Some((v, Some(p)));
         }
@@ -11397,7 +11432,8 @@ impl Sema<'_, '_> {
     /// instantiated on use (WP-3819).
     pub(crate) fn instantiated_friend_definition(&self, f: DeclId) -> Option<DeclId> {
         self.ast.redecls_of(f).filter(|&y| y != f).find(|&y| {
-            self.ast.decls.get(y).misc().friend() != FriendKind::None
+            !self.ast.decls.get(y).misc().expl_inst_directive()
+                && self.ast.decls.get(y).misc().friend() != FriendKind::None
                 && !self.is_dependent_friend_fn(y)
                 && self.ast.instantiated_from(y).is_some_and(|p| {
                     self.ast.decls.function(p).is_some_and(|x| x.body.is_some())
@@ -12166,6 +12202,7 @@ impl Sema<'_, '_> {
             self.ast.templates.update_member_spec(i, |m| {
                 m.kind = kiln_ast::templates::SpecKind::ExplicitSpecialization;
             });
+            self.note_spec_written_ns(d, None, self.ctx);
         }
     }
 
@@ -12423,10 +12460,10 @@ impl Sema<'_, '_> {
             // a reference).
             let p =
                 self.act_on_tag(keyword, name, qualifier, TagUse::Reference, scoped, fixed, loc);
-            if !self.act_on_explicit_member_class_inst(p, qual_nns, nloc)
-                && self.templ.explicit_inst.take().is_some()
-                && !self.is_invalid_decl(p)
-            {
+            if let Some(inst) = self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc) {
+                return inst;
+            }
+            if self.templ.explicit_inst.take().is_some() && !self.is_invalid_decl(p) {
                 let t = self.qualified_decl_name(p);
                 let n = self.diag(
                     DiagId::note_nontemplate_decl_here,
@@ -12628,8 +12665,11 @@ impl Sema<'_, '_> {
                 {
                     // `[extern] template struct C<args>::I;` explicitly
                     // instantiates a member class ([temp.explicit]/3).
-                    let inst = qualifier.is_some()
-                        && self.act_on_explicit_member_class_inst(p, qual_nns, nloc);
+                    let inst = if qualifier.is_some() {
+                        self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc)
+                    } else {
+                        None
+                    };
                     if head.is_none() {
                         self.check_member_tag_redeclared(p, nloc);
                     }
@@ -12640,9 +12680,9 @@ impl Sema<'_, '_> {
                     // class redeclaration `struct N; struct N;` and an
                     // enumeration redeclaration `enum class E : int;` (clang
                     // `ActOnTag`, WP-3874): all join `p`'s chain (below).
-                    if inst {
+                    if let Some(inst) = inst {
                         self.module_merge_hidden_redecl(p);
-                        return p;
+                        return inst;
                     }
                     if head.is_none() && is_enum {
                         self.module_merge_hidden_redecl(p);

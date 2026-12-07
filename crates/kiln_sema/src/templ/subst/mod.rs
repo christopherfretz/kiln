@@ -527,6 +527,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         r
     }
 
+    /// Runs `f` with `scope` when `Some`, else under the current scope.
+    pub(crate) fn with_opt_written_scope<T>(
+        &mut self,
+        scope: Option<crate::templ::written::WrittenScope>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        match scope {
+            Some(scope) => self.with_written_scope(scope, f),
+            None => f(self),
+        }
+    }
+
     /// A construct nested in an expression of the leading type uses its
     /// own anchor for diagnostics and shares the occurrence cursor.
     pub(crate) fn with_written_expr_scope<T>(
@@ -1767,7 +1779,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // Substituted with dependent arguments: `X::name::`
                     // stays dependent ([temp.dep.type]/6), rebuilt on
                     // the substituted prefix (WP-121).
-                    return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
+                    let rebuilt =
+                        self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name });
+                    return Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt));
                 }
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let pat_nl = if self.written_locs {
@@ -1798,7 +1812,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 let e = self.expr(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
-                return Ok(m);
+                return Ok(self.rebuilt_still_dependent_nns(n, loc, m));
             }
             Nns::Namespace { prefix: Some(p), ns } => {
                 Nns::Namespace { prefix: Some(self.nns(p, loc)?), ns }
@@ -1808,26 +1822,95 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             other => other,
         };
-        Ok(self.sema.ast.types.nns(r))
+        let rebuilt = self.sema.ast.types.nns(r);
+        Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Carries the written location of dependent specifier `orig` onto its
+    /// still-dependent rebuilt specifier `rebuilt` so a later instantiation
+    /// (such as a local class of a generic lambda) finds the same qualifier
+    /// start (§5.8).
+    fn rebuilt_still_dependent_nns(&mut self, orig: NnsId, loc: Loc, rebuilt: NnsId) -> NnsId {
+        if rebuilt == orig
+            || !self.nns_still_dependent(rebuilt)
+            || !self.sema.templ.written_locs.contains_key(&WrittenKey::Nns(orig))
+        {
+            return rebuilt;
+        }
+        let at = self.occurrence(WrittenKey::Nns(orig), loc, false);
+        let v = self.sema.templ.written_locs.entry(WrittenKey::Nns(rebuilt)).or_default();
+        let i = v.partition_point(|&l| l < at);
+        if v.get(i) != Some(&at) {
+            v.insert(i, at);
+        }
+        rebuilt
     }
 
     /// Where the pattern's dependent qualifier `n` begins (§5.8): the
     /// written location of its first dependent component (`T` in
-    /// `T::B::`), nearest to `loc`. A declaration keeps no location for
-    /// its qualifier, so a using-declaration reports a qualifier error
-    /// here, at the start of the nested-name-specifier as clang does
-    /// (`QualifierLoc.getBeginLoc()`). A non-dependent leading prefix
-    /// (`N::X<T>::`) is not recorded: the location is that of `X<T>::`.
-    pub(crate) fn qualifier_begin(&self, n: NnsId, loc: Loc) -> Loc {
+    /// `T::B::`). When `decl_begin` (this using-declarator's own qualifier
+    /// start, or the preceding declarator bound in a block-scope
+    /// using-declaration) precedes `loc` in expansion order, picks the
+    /// first occurrence in `[decl_begin, loc)` so an inner reappearance of
+    /// the leading component inside template arguments (e.g.
+    /// `using Base<...>::template X<typename Base<...>::inner>::g;`) cannot
+    /// pull `qloc` forward onto the inner occurrence (WP-4687). Without
+    /// `decl_begin`, falls back to the occurrence nearest `loc`.
+    pub(crate) fn qualifier_begin_from(&self, n: NnsId, decl_begin: Option<Loc>, loc: Loc) -> Loc {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        if !self.written_locs {
+            return loc;
+        }
         let mut first = n;
         let mut cur = Some(n);
         while let Some(c) = cur {
-            if self.sema.ast.types.nns_flags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if self
+                .sema
+                .ast
+                .types
+                .nns_flags(c)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            {
                 first = c;
             }
             cur = self.sema.ast.types.nns_prefix(c);
         }
+        if let Some(begin) = decl_begin
+            && begin.is_valid()
+            && loc.is_valid()
+            && token_cmp(self.sema.diags.sm(), begin, loc).is_lt()
+        {
+            let scope = WrittenScope {
+                anchor: begin,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit: loc,
+            };
+            return self.sema.written_loc_in_expansion(WrittenKey::Nns(first), scope, None);
+        }
         self.written(WrittenKey::Nns(first), loc)
+    }
+
+    /// Occurrence scope for substituting a using-declaration's qualifier
+    /// written from `decl_begin` up to its unqualified-id at `loc` (§5.8):
+    /// anchored at `qloc` and bounded to `[decl_begin, loc)` in expansion
+    /// order when `decl_begin` precedes `loc`, else `None` (fail-closed
+    /// rather than matching another declaration's occurrence).
+    pub(crate) fn qualifier_written_scope(
+        &self,
+        decl_begin: Option<Loc>,
+        qloc: Loc,
+        loc: Loc,
+    ) -> Option<crate::templ::written::WrittenScope> {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        let begin = decl_begin?;
+        (begin.is_valid() && loc.is_valid() && token_cmp(self.sema.diags.sm(), begin, loc).is_lt())
+            .then_some(WrittenScope {
+                anchor: qloc,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit: loc,
+            })
     }
 
     /// True if the substituted specifier `n` is still dependent (its

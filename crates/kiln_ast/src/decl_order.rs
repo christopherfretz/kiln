@@ -44,6 +44,23 @@ pub fn tu_cmp(sm: &SourceManager, a: Loc, b: Loc) -> Ordering {
 /// A translation-unit position ([`tu_position`]).
 type Pos = Vec<u32>;
 
+/// A token expansion-order position: translation-unit position first, then
+/// root-to-leaf macro expansion path, so tokens inside a single macro
+/// expansion are strictly ordered in parser order while preserving
+/// [`tu_position`] order across files and separate macro expansions.
+type TokenPos = (Pos, Vec<u32>);
+
+fn token_position(sm: &SourceManager, mut loc: Loc) -> TokenPos {
+    let tu = tu_position(sm, loc);
+    let mut path = vec![loc.to_raw()];
+    while let Some(info) = sm.expansion_info(loc) {
+        loc = info.expansion.lo;
+        path.push(loc.to_raw());
+    }
+    path.reverse();
+    (tu, path)
+}
+
 /// Where a declaration's locus can be, as translation-unit positions:
 /// at or after `lo` (none: anywhere before `hi`), at or before `hi`
 /// (none: anywhere after `lo`).
@@ -57,9 +74,9 @@ struct Locus {
 pub struct DeclOrder<'a> {
     ast: &'a crate::Ast,
     sm: &'a SourceManager,
-    /// The exempt regions `[lo, hi)`, disjoint, ascending: class bodies,
-    /// trailing requires-clauses, enum-bases.
-    regions: Vec<(Pos, Pos)>,
+    /// The exempt regions `[lo, hi)`, disjoint, ascending in token expansion
+    /// order: class bodies, trailing requires-clauses, enum-bases.
+    regions: Vec<(TokenPos, TokenPos)>,
 }
 
 impl std::fmt::Debug for DeclOrder<'_> {
@@ -107,10 +124,10 @@ fn is_function_kind(k: DeclKind) -> bool {
 impl<'a> DeclOrder<'a> {
     fn new(ast: &'a crate::Ast, sm: &'a SourceManager) -> Self {
         let mut o = DeclOrder { ast, sm, regions: Vec::new() };
-        let mut v: Vec<(Pos, Pos)> = Vec::new();
+        let mut v: Vec<(TokenPos, TokenPos)> = Vec::new();
         for (d, e) in ast.decl_extents.iter() {
             if let Some((lo, hi)) = o.exempt_region(d, e) {
-                let (lo, hi) = (o.pos(lo), o.pos(hi));
+                let (lo, hi) = (o.token_pos(lo), o.token_pos(hi));
                 if lo < hi {
                     v.push((lo, hi));
                 }
@@ -132,6 +149,47 @@ impl<'a> DeclOrder<'a> {
 
     fn pos(&self, l: Loc) -> Pos {
         tu_position(self.sm, l)
+    }
+
+    fn token_pos(&self, l: Loc) -> TokenPos {
+        token_position(self.sm, l)
+    }
+
+    /// True when `d` is lexically enclosed by a non-lambda class whose body
+    /// extent contains `at_pos` in token expansion order (spec/ast.md §4.6
+    /// "Class bodies", WP-4756). Stops at lambda closures (their body
+    /// containment is decided by the exempt-region check, so lambdas in
+    /// base-clauses or out-of-line member initializers stay ordered).
+    fn in_class_body_lexically(&self, d: DeclId, at_pos: &TokenPos) -> bool {
+        let ast = self.ast;
+        let mut cur = ast.decls.lexical_ctx(d);
+        while let Some(c) = cur {
+            let kind = ast.decls.get(c).kind();
+            if matches!(
+                kind,
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) {
+                if ast.decls.record(c).is_some_and(|r| r.lambda.is_some()) {
+                    return false;
+                }
+                if let Some(ext) = ast.decl_extents.get(c)
+                    && ext.body.lo.is_valid()
+                    && ext.body.hi.is_valid()
+                    && self.token_pos(ext.body.lo) <= *at_pos
+                    && *at_pos < self.token_pos(ext.body.hi)
+                {
+                    return true;
+                }
+            }
+            let next = ast.decls.lexical_ctx(c);
+            if next == Some(c) {
+                break;
+            }
+            cur = next;
+        }
+        false
     }
 
     /// The region of row `e` of `d` whose declarations are exempt, as
@@ -168,18 +226,25 @@ impl<'a> DeclOrder<'a> {
                 let within = lo.is_valid()
                     && e.own.lo.is_valid()
                     && end.is_valid()
-                    && self.pos(e.own.lo) <= self.pos(lo)
-                    && self.pos(lo) < self.pos(end);
+                    && self.token_pos(e.own.lo) <= self.token_pos(lo)
+                    && self.token_pos(lo) < self.token_pos(end);
                 within.then_some((lo, end))
             }
             _ => None,
         }
     }
 
-    /// Whether translation-unit position `p` is in an exempt region.
-    fn exempt(&self, p: &Pos) -> bool {
+    /// Whether token expansion-order position `p` is in an exempt region.
+    fn exempt_pos(&self, p: &TokenPos) -> bool {
         let k = self.regions.partition_point(|r| r.0 <= *p);
         k > 0 && *p < self.regions[k - 1].1
+    }
+
+    /// Whether `d` (anchored at `at`) is exempt by lexical class-body
+    /// containment or by lying inside an exempt region.
+    fn is_exempt(&self, d: DeclId, at: Loc) -> bool {
+        let at_pos = self.token_pos(at);
+        self.in_class_body_lexically(d, &at_pos) || self.exempt_pos(&at_pos)
     }
 
     /// Whether `d` may be in the ordered class whatever its position.
@@ -223,7 +288,7 @@ impl<'a> DeclOrder<'a> {
     pub fn contains(&self, d: DeclId) -> bool {
         let Some(e) = self.ast.decl_extents.get(d) else { return false };
         let at = Self::anchor(e);
-        self.ordered_kind(d) && at.is_valid() && !self.exempt(&self.pos(at))
+        self.ordered_kind(d) && at.is_valid() && !self.is_exempt(d, at)
     }
 
     /// Where `d`'s locus can be ([basic.scope.pdecl]), from its row `e`.
@@ -352,7 +417,7 @@ impl<'a> DeclOrder<'a> {
             {
                 continue;
             }
-            if self.exempt(&self.pos(at)) {
+            if self.is_exempt(d, at) {
                 continue;
             }
             let l = self.locus(d, e);

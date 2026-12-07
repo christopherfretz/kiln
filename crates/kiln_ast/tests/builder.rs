@@ -1167,3 +1167,278 @@ fn is_file_context_builder() {
         assert!(!ast.is_file_context(d), "expected non-file context for {d:?}");
     }
 }
+
+/// (WP-4734): references to non-dependent local variables and parameters in a
+/// dependent function carry `ExprDeps::LOCAL` instead of `INSTANTIATION`, while
+/// class-template static data members and NTTPs keep `INSTANTIATION`.
+#[test]
+fn template_local_deps_use_local_bit_not_instantiation() {
+    let mut ast = new_ast();
+    let tu = ast.tu;
+    let dep_fn = {
+        let h = head(&ast, tu, "tmpl_fn").flags(DeclFlags::DEPENDENT_CTX);
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let p_name = name(&ast, "radix");
+    let param = ast.builder().param(dep_fn, p_name, L, builtin(INT), 0, 0);
+    ast.decls.mark_dependent_param(param);
+    let local = {
+        let h = head(&ast, dep_fn, "v").flags(DeclFlags::DEPENDENT_CTX);
+        ast.builder().var(h, builtin(INT), VarSpec::new(), None)
+    };
+    let dep_cls = {
+        let h = head(&ast, tu, "CT").flags(DeclFlags::DEPENDENT_CTX);
+        ast.builder().record(h, TagKind::Struct, None)
+    };
+    let sdm = {
+        let h = head(&ast, dep_cls, "sdm").flags(DeclFlags::DEPENDENT_CTX);
+        ast.builder().var(h, builtin(INT), VarSpec::new(), None)
+    };
+    let free_fn = {
+        let h = head(&ast, tu, "h");
+        ast.builder().function(h, DeclKind::Function, builtin(BOOL), FnSpec::new(), None)
+    };
+
+    let mut b = ast.builder();
+    let r_param = b.decl_ref(param, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let r_local = b.decl_ref(local, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let r_sdm = b.decl_ref(sdm, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let r_fn = b.decl_ref(free_fn, builtin(BOOL), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let call_local = b.call(
+        r_fn,
+        &[r_param, r_local],
+        builtin(BOOL),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let call_sdm =
+        b.call(r_fn, &[r_sdm], builtin(BOOL), ValueCategory::PRValue, L, L, ExprFlags::NONE);
+
+    assert_eq!(ast.exprs.get(r_param).deps(), ExprDeps::LOCAL);
+    assert_eq!(ast.exprs.get(r_local).deps(), ExprDeps::LOCAL);
+    assert!(!ast.exprs.get(r_param).is_instantiation_dependent());
+    assert!(!ast.exprs.get(r_local).is_instantiation_dependent());
+    assert_eq!(ast.exprs.get(call_local).deps(), ExprDeps::LOCAL);
+    assert!(!ast.exprs.get(call_local).is_instantiation_dependent());
+
+    assert_eq!(ast.exprs.get(r_sdm).deps(), ExprDeps::INSTANTIATION);
+    assert!(ast.exprs.get(r_sdm).is_instantiation_dependent());
+    assert!(ast.exprs.get(call_sdm).is_instantiation_dependent());
+}
+
+/// (WP-4734): direct AST unit tests for
+/// `Ast::call_lookup_deferred_to_instantiation`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all AST cases of call_lookup_deferred_to_instantiation"
+)]
+fn call_lookup_deferred_to_instantiation_ast_cases() {
+    let mut ast = new_ast();
+    let tu = ast.tu;
+    let free_fn = {
+        let h = head(&ast, tu, "h");
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let outer_fn = {
+        let h = head(&ast, tu, "outer");
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let block_fn = {
+        let h = head(&ast, tu, "bh").lexical(outer_fn);
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let rec = {
+        let h = head(&ast, tu, "S");
+        ast.builder().record(h, TagKind::Struct, None)
+    };
+    let member_fn = {
+        let h = head(&ast, rec, "m");
+        ast.builder().function(h, DeclKind::CXXMethod, builtin(INT), FnSpec::new(), None)
+    };
+    let dep_arg = dependent_ref(&mut ast);
+    let plain_arg = lit(&mut ast, 1);
+    let val_dep_arg = {
+        let h = head(&ast, tu, "N").flags(DeclFlags::DEPENDENT_CTX);
+        let p = ast.builder().non_type_template_parm(h, builtin(INT), 0, 0, false);
+        ast.builder().decl_ref(p, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE)
+    };
+    let def_param = {
+        let n = name(&ast, "dp");
+        ast.builder().param(free_fn, n, L, builtin(DEPENDENT), 0, 0)
+    };
+    let dep_default_arg = ast.builder().default_arg(
+        def_param,
+        outer_fn,
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+    );
+    let global_nns = ast.types.nns(kiln_ast::types::Nns::Global);
+    let fn_name = name(&ast, "h");
+
+    let mut b = ast.builder();
+    let fn_ref = b.decl_ref(free_fn, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let decayed_fn = b.implicit_cast(
+        CastKind::FunctionToPointerDecay,
+        fn_ref,
+        builtin(INT),
+        ValueCategory::PRValue,
+    );
+    let qual_fn = b.decl_ref(
+        free_fn,
+        builtin(INT),
+        L,
+        Some(kiln_ast::expr::DeclRefExtra {
+            qualifier: Some(global_nns),
+            template_args: None,
+            found_decl: None,
+        }),
+        NonOdrUse::None,
+        ExprFlags::NONE,
+    );
+    let paren_fn = b.paren(fn_ref, L, L);
+    let block_fn_ref =
+        b.decl_ref(block_fn, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+    let mem_fn_ref = b.decl_ref(member_fn, builtin(INT), L, None, NonOdrUse::None, ExprFlags::NONE);
+
+    let ule_adl = b.unresolved_lookup(fn_name, &[free_fn], true, None, None, L);
+    let ule_no_adl = b.unresolved_lookup(fn_name, &[free_fn], false, None, None, L);
+    let ule_qual = b.unresolved_lookup(fn_name, &[free_fn], true, Some(global_nns), None, L);
+
+    let c_plain = b.call(
+        decayed_fn,
+        &[plain_arg],
+        builtin(INT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_dep_ref = b.call(
+        decayed_fn,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_qual_ref = b.call(
+        qual_fn,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_paren = b.call(
+        paren_fn,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_block = b.call(
+        block_fn_ref,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_mem = b.call(
+        mem_fn_ref,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_mem_syn = b.call(
+        decayed_fn,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::MEMBER_SYNTAX,
+    );
+    let c_val_only = b.call(
+        ule_adl,
+        &[val_dep_arg],
+        builtin(INT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_def_only = b.call(
+        decayed_fn,
+        &[dep_default_arg],
+        builtin(INT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_ule_adl = b.call(
+        ule_adl,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_ule_no_adl = b.call(
+        ule_no_adl,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let c_ule_qual = b.call(
+        ule_qual,
+        &[dep_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+        ExprFlags::NONE,
+    );
+    let bin_op = b.binary(BinaryOp::Add, dep_arg, plain_arg, builtin(DEPENDENT), L);
+    let op_call = b.operator_call(
+        kiln_ast::names::OverloadedOperator::Plus,
+        decayed_fn,
+        &[dep_arg, plain_arg],
+        builtin(DEPENDENT),
+        ValueCategory::PRValue,
+        L,
+        L,
+    );
+
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_plain));
+    assert!(ast.call_lookup_deferred_to_instantiation(c_dep_ref));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_qual_ref));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_paren));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_block));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_mem));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_mem_syn));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_val_only));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_def_only));
+    assert!(ast.call_lookup_deferred_to_instantiation(c_ule_adl));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_ule_no_adl));
+    assert!(!ast.call_lookup_deferred_to_instantiation(c_ule_qual));
+    assert!(!ast.call_lookup_deferred_to_instantiation(bin_op));
+    assert!(!ast.call_lookup_deferred_to_instantiation(op_call));
+}
