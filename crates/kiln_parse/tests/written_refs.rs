@@ -15498,3 +15498,96 @@ DefConvNttp<n1::A> dc;
         });
     }
 }
+
+#[test]
+fn wp4698_concrete_alias_root_replay_preserves_keys_and_failed_specs() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = r"
+template<bool, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+struct true_type { static constexpr bool value = true; };
+struct false_type { static constexpr bool value = false; };
+template<class...> using expand_to_true = true_type;
+template<class... P> expand_to_true<enable_if_t<P::value>...> and_helper(int);
+template<class...> false_type and_helper(...);
+template<class... P> using And = decltype(and_helper<P...>(0));
+template<class T> struct is_class : false_type {};
+template<class T> struct Fancy { static constexpr bool value = T::nope; };
+template<class P, enable_if_t<And<is_class<P>, Fancy<P>>::value, int> = 0>
+void to_address(const P&);
+template<class P> void to_address(P*);
+typedef char *CharPtr;
+void use(char *p, const char *q, CharPtr r) {
+    to_address(p);
+    to_address(p);
+    to_address(q);
+    to_address(r);
+}
+";
+    let count_and_helper_specs = |ast: &kiln_ast::Ast| {
+        ast.decls
+            .ids()
+            .filter(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Function
+                    && ast.spec_info(d).is_some()
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|n| ast.symbols().as_str(n) == "and_helper")
+            })
+            .count()
+    };
+    for compat in [19, 22] {
+        let mut baseline_specs = 0usize;
+        let base_opts = ParseOptions { clang_compat: compat, ..ParseOptions::default() };
+        with_ast_options(src, &base_opts, 0, |ast, _sm| {
+            baseline_specs = count_and_helper_specs(ast);
+        });
+        let key_opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &key_opts, 0, |ast, _sm| {
+            assert_eq!(
+                count_and_helper_specs(ast),
+                baseline_specs,
+                "compat {compat}: extra and_helper specializations with keys on"
+            );
+            let refs = &ast.written_refs;
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat {compat}: unexpected spec misses: {:?}",
+                refs.spec_misses()
+            );
+            let mut saw_and = 0usize;
+            let mut saw_to_address = 0usize;
+            for (id, key) in refs.subst_keys() {
+                let name =
+                    ast.decls.get(key.template).name().as_ident().map(|n| ast.symbols().as_str(n));
+                match (key.kind, name) {
+                    (SubstKind::Alias, Some("And")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "And compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "And compat {compat}");
+                        saw_and += 1;
+                    }
+                    (SubstKind::Deduction, Some("to_address")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "to_address compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "to_address compat {compat}");
+                        saw_to_address += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(saw_and, 2, "compat {compat}");
+            assert_eq!(saw_to_address, 2, "compat {compat}");
+        });
+    }
+}

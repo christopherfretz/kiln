@@ -612,13 +612,10 @@ impl Sema<'_, '_> {
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
         let sugared = self.clang_compat >= 22;
         let key = (tmpl, if sugared { conv.sugared } else { conv.canonical });
-        // A dependent alias's cache is part of ordinary substitution.
-        // Re-running a cached expansion just to try for a missing key can
-        // change later deduction and the declarations left by substitution.
-        if (!need_alias_key || dependent_args)
-            && !shadow
-            && let Some(&u) = self.inst.alias_cache.get(&key)
-        {
+        // The alias cache is part of ordinary substitution. Re-running a cached
+        // expansion just to try for a missing key can change later deduction
+        // and the declarations left by substitution (WP-4658, WP-4698).
+        if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
                     self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
@@ -1712,6 +1709,10 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<Option<super::order::PartialMatch>, ()> {
         if self.ast.decls.get(spec).has(DeclFlags::INVALID) {
+            if self.key_scopes.replaying_alias_root {
+                self.inst.undefined_diagnosed.set(Some(spec));
+                return Err(());
+            }
             if self.silent_kind(spec, &[SubstFailedKind::ClassPartialAmbiguity])
                 && self
                     .templ

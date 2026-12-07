@@ -88,6 +88,9 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
+        if self.key_scopes.replaying_alias_root {
+            return Some(Err(()));
+        }
         if self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen()) {
             self.retire_failed_function_spec(tmpl, canonical, s);
             return None;

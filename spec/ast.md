@@ -11019,7 +11019,13 @@ outer binding whose route cannot be recorded, adds a key-scoped miss
 region account. The specialization table indexes these rows by written
 occurrence and exact specialization, so each key visits only the rows
 relevant to its class.
-A cache entry without a key does not stand in for a key. An alias is
+A cache entry without a key does not stand in for a key; however, a
+cached concrete alias reuses its cached type and written lookup memo
+rather than re-substituting on subsequent uses, and canonical-argument
+root replay (`WP-4482`) reuses already-failed function, class, and
+variable specialization memos without retiring them or consuming silent
+diagnostics so recording keys leaves the AST declarations identical to
+keys-off (`WP-4698`). An alias is
 trivial for this purpose when its recorded region proves it requires
 neither a dependent lookup nor a nested substitution (§18.14.11). The
 key uses the first declaration's written type-id and region when the
