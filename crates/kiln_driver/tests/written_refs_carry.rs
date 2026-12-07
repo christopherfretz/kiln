@@ -604,10 +604,40 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     let Some((_, target)) = row.split_once(" -> ") else { return false };
     let Some((kind, rest)) = key.split_once(':') else { return false };
     let failed = rest.ends_with(" failed");
+    let rejected = rest.ends_with(" rejected");
     let failed_partial = kind == "partial" && failed;
     let failed_child = matches!(kind, "alias" | "default") && failed;
-    if target == "(dependent)" || (target == "(unresolved)" && !failed_partial && !failed_child) {
+    let attempt_deduce = kind == "deduce" && (failed || rejected);
+    if target == "(dependent)"
+        || (target == "(unresolved)" && !failed_partial && !failed_child && !attempt_deduce)
+    {
         return false;
+    }
+    if attempt_deduce {
+        let suffix = if failed { " failed" } else { " rejected" };
+        let key_header = rest
+            .strip_suffix(suffix)
+            .unwrap_or(rest)
+            .split(" naming=")
+            .next()
+            .unwrap_or_default()
+            .split(" how=")
+            .next()
+            .unwrap_or_default()
+            .split(" adl-")
+            .next()
+            .unwrap_or_default()
+            .split(" udir=")
+            .next()
+            .unwrap_or_default()
+            .split(" routes=")
+            .next()
+            .unwrap_or_default()
+            .trim_end();
+        let summary = format!("keys  key=deduce:{key_header} ");
+        return dump
+            .lines()
+            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(suffix));
     }
     if failed_child {
         // A failed alias or default-argument key owns its own occurrence even
@@ -1405,6 +1435,77 @@ int consumer() { return r0_v + r1_v + r2_v + add0_v + add1_v; }\n\
     let via_replay =
         check(kiln(&dir, &[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()), None);
     assert_eq!(via_image, via_replay);
+}
+
+/// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
+/// failure points, and caller delegations round-trip through both PCH
+/// snapshots and BMI declaration images.
+#[test]
+fn deduction_attempt_keys_round_trip_through_pch_and_bmi() {
+    let dir = scratch("deduction-attempts-carry");
+    let header = "\
+template<class T> struct rr { using type = T; };
+template<class T> struct rr<T &> { using type = T; };
+template<class T> typename T::missing fail_fn(T);
+inline long fail_fn(...) { return 0; }
+template<class T> T &&fwd_fn(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+template<class T> T &&fwd_fn(typename rr<T>::type &&t) { return static_cast<T &&>(t); }
+struct Empty {};
+inline long trigger_in_header() {
+  double d = 0;
+  fwd_fn<double &>(d);
+  return fail_fn(Empty{});
+}
+";
+    let consumer =
+        "long consumer() { double d = 0; fwd_fn<double &>(d); return fail_fn(Empty{}); }\n";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: &str| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fail_fn(")
+                && l.ends_with("<Empty>#signature/e0 rows=1 unaccounted=0 failed")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fail_fn(")
+                && l.contains(" fail=sema_typename_nested_not_found at=")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fwd_fn(")
+                && l.ends_with("<double &>#deduce/e1 rows=1 unaccounted=0 rejected")),
+            "{}",
+            o.stdout
+        );
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    let pch = kiln(&dir, &[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        "snapshot matches; restoring it",
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        "imported 'm' from its declaration image",
+    );
 }
 
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and
@@ -5673,6 +5774,112 @@ fn libstdcxx_node_handles_record_member_alias_pointer() {
                 assert!(refs.subst_rows(id).iter().any(|row| {
                     row.entity.and_then(name) == Some("pointer") && refs.subst_routes_complete(row)
                 }));
+            })
+            .unwrap();
+            assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
+        }
+    }
+}
+
+#[test]
+fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let dir = scratch("type-traits-default-arg-zero-misses");
+    let bare = dir.join("bare.cpp");
+    std::fs::write(
+        &bare,
+        "#if __has_include(<type_traits>)\n#include <type_traits>\n\
+         #if _GLIBCXX_RELEASE >= 14\n\
+         int libstdcxx_14_present = 1;\n\
+         #endif\n#endif\n",
+    )
+    .unwrap();
+    let probe = dir.join("probe.cpp");
+    std::fs::write(
+        &probe,
+        "#if __has_include(<type_traits>)\n#include <type_traits>\n\
+         #if _GLIBCXX_RELEASE >= 14\n\
+         int libstdcxx_14_present = 1;\n\
+         enum E1 : unsigned char { e1 = 0 };\n\
+         enum E2 : unsigned short { e2 = 0 };\n\
+         enum E4 : unsigned int { e4 = 0 };\n\
+         enum E8 : unsigned long long { e8 = 0 };\n\
+         using ms_int = std::make_signed_t<int>;\n\
+         using ms_cint = std::make_signed_t<const int>;\n\
+         using ms_e1 = std::make_signed_t<E1>;\n\
+         using ms_e4 = std::make_signed_t<E4>;\n\
+         using ms_e8 = std::make_signed_t<E8>;\n\
+         using mu_int = std::make_unsigned_t<int>;\n\
+         using mu_cv = std::make_unsigned_t<const volatile int>;\n\
+         using mu_e1 = std::make_unsigned_t<E1>;\n\
+         using mu_e2 = std::make_unsigned_t<E2>;\n\
+         using mu_e4 = std::make_unsigned_t<E4>;\n\
+         using mu_e8 = std::make_unsigned_t<E8>;\n\
+         int fn(int);\n\
+         using ir = std::invoke_result_t<decltype(&fn), int>;\n\
+         using cr = std::common_reference_t<void* const&, void* const&>;\n\
+         #endif\n#endif\n",
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (is_bare, path) in [(true, &bare), (false, &probe)] {
+            let args = [
+                "-std=c++20",
+                "-stdlib=libstdc++",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                compat,
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                if !ast.decls.ids().any(|d| name(d) == Some("libstdcxx_14_present")) {
+                    return;
+                }
+                let refs = &ast.written_refs;
+                let mut counts = std::collections::BTreeMap::<(&str, u32), usize>::new();
+                for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg)
+                {
+                    let Some(tname) = name(key.template) else { continue };
+                    let param = key
+                        .parameter()
+                        .and_then(|p| ast.template_parm(p))
+                        .map_or(0, |tp| u32::from(tp.index));
+                    assert_eq!(
+                        key.unaccounted(),
+                        Some(0),
+                        "bare={is_bare} {compat}: DefaultArg {tname}#{param} had unaccounted={:?} misses={}",
+                        key.unaccounted(),
+                        refs.subst_misses(id),
+                    );
+                    assert_eq!(
+                        refs.subst_misses(id),
+                        0,
+                        "bare={is_bare} {compat}: DefaultArg {tname}#{param} had misses",
+                    );
+                    *counts.entry((tname, param)).or_default() += 1;
+                }
+                if is_bare {
+                    assert_eq!(counts.get(&("__make_signed_selector", 1)), Some(&3), "{counts:?}");
+                    assert_eq!(counts.get(&("__make_unsigned_selector", 1)), Some(&4), "{counts:?}");
+                    assert_eq!(counts.get(&("__is_invocable_impl", 2)), Some(&1), "{counts:?}");
+                    assert_eq!(counts.get(&("__select", 2)), Some(&7), "{counts:?}");
+                    assert_eq!(counts.get(&("__match_cv_qualifiers", 2)), Some(&7), "{counts:?}");
+                    assert_eq!(counts.get(&("__match_cv_qualifiers", 3)), Some(&7), "{counts:?}");
+                } else {
+                    assert!(
+                        counts.get(&("__match_cv_qualifiers", 2)).copied().unwrap_or(0) >= 8,
+                        "{counts:?}"
+                    );
+                    assert!(
+                        counts.get(&("__match_cv_qualifiers", 3)).copied().unwrap_or(0) >= 8,
+                        "{counts:?}"
+                    );
+                }
             })
             .unwrap();
             assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);

@@ -1953,7 +1953,10 @@ impl Sema<'_, '_> {
             let Some(stored) = k.unaccounted() else {
                 // `0xFFFF` ("no account"): only valid when no region spans exist
                 // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
-                if has_region && k.kind == SubstKind::PartialMatch {
+                // `Deduction` keys always have a numeric account.
+                if k.kind == SubstKind::Deduction {
+                    emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
+                } else if has_region && k.kind == SubstKind::PartialMatch {
                     emit_err(
                         at,
                         format!(
@@ -1965,6 +1968,84 @@ impl Sema<'_, '_> {
                 }
                 continue;
             };
+
+            if k.kind == SubstKind::Deduction {
+                if !wr.subst_root(id).is_empty() {
+                    emit_err(at, format!("deduction key {} has non-empty root", id.index()));
+                }
+                let has_fail = wr.subst_fail(id).is_some();
+                let want_fail = k.outcome == kiln_ast::written_refs::SubstOutcome::Failed;
+                if has_fail != want_fail {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction key {} failure-point presence ({has_fail}) disagrees with outcome {:?}",
+                            id.index(),
+                            k.outcome
+                        ),
+                    );
+                }
+                for r in wr.subst_rows(id) {
+                    let qualifying = r.entity.is_some()
+                        || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0;
+                    if !qualifying {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} has non-qualifying row for entry {}",
+                                id.index(),
+                                r.entry.index()
+                            ),
+                        );
+                    }
+                }
+                let stored_foreign = wr.subst_foreign(id);
+                if stored_foreign != 0 {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction key {} has non-zero foreign count {}",
+                            id.index(),
+                            stored_foreign
+                        ),
+                    );
+                }
+                let reach_short = wr.subst_reach_short(id).len();
+                let unlinked = wr
+                    .subst_delegations(id)
+                    .iter()
+                    .filter(|&&d| match wr.subst_delegation_key(d) {
+                        Some(target) => wr.subst_key(target).unaccounted().is_none(),
+                        None => !wr.is_delegation_trivial(&self.ast, d),
+                    })
+                    .count();
+                let misses = usize::from(wr.subst_misses(id));
+                let diverged = usize::from(wr.subst_diverged(id));
+                let recomputed = u16::try_from(
+                    reach_short
+                        .saturating_add(misses)
+                        .saturating_add(unlinked)
+                        .saturating_add(diverged),
+                )
+                .unwrap_or(SUBST_UNACCOUNTED_MAX)
+                .min(SUBST_UNACCOUNTED_MAX);
+                if stored != recomputed {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction key {} unaccounted mismatch: stored {} != recomputed {} (reach_short={}, misses={}, unlinked={}, diverged={})",
+                            id.index(),
+                            stored,
+                            recomputed,
+                            reach_short,
+                            misses,
+                            unlinked,
+                            diverged
+                        ),
+                    );
+                }
+                continue;
+            }
 
             if !has_region {
                 emit_err(

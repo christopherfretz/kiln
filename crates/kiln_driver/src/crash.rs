@@ -164,7 +164,9 @@ fn hook(info: &PanicHookInfo<'_>) {
         ..record
     };
     let mut slot = RECORD.lock().unwrap_or_else(PoisonError::into_inner);
-    let prog = std::env::args().next().unwrap_or_else(|| "kiln".to_owned());
+    let prog = std::env::args_os()
+        .next()
+        .map_or_else(|| "kiln".to_owned(), |s| s.to_string_lossy().into_owned());
     if let Some(text) = funnel(&mut slot, record, &program_name(&prog)) {
         let _ = std::io::stderr().lock().write_all(text.as_bytes());
     }

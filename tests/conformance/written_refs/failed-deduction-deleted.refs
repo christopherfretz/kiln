@@ -1,0 +1,27 @@
+10:12-10:19  type  'Blocked' -> Blocked@7:8 in=(anonymous)@10:19
+11:12-11:19  type  'Allowed' -> Allowed@8:8 in=(anonymous)@11:19
+13:31-13:32  type  'T' -> T@13:16 in=t@13:33
+13:48-13:54  expr  'helper' -> (dependent) in=invoke@13:24 def=2+adl
+13:48-13:54  expr  'helper' def=helper@10:5
+13:48-13:54  expr  'helper' def=helper@11:5
+13:48-13:54  expr  'helper' -> helper@11:5 spec=invoke<Allowed>@13:24 how=both adl-ns=:: adl-cls=Allowed@8:8 adl-bring=::<-Allowed@8:8 routes=ord(::->helper@11:5),adl-ns(::->helper@11:5)
+13:48-13:54  expr  'helper' -> (unresolved) key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 how=adl adl-ns=:: adl-cls=Blocked@7:8 adl-bring=::<-Blocked@7:8 routes=ord(::->helper@11:5),ord(::->helper@10:5),adl-ns(::->helper@10:5),adl-ns(::->helper@11:5) failed
+13:55-13:56  expr  't' -> t@13:33 in=invoke@13:24
+13:68-13:74  expr  'helper' -> (dependent) in=invoke@13:24 def=2+adl
+13:68-13:74  expr  'helper' def=helper@10:5
+13:68-13:74  expr  'helper' def=helper@11:5
+13:68-13:74  expr  'helper' -> helper@11:5 spec=invoke<Allowed>@13:24 how=both adl-ns=:: adl-cls=Allowed@8:8 adl-bring=::<-Allowed@8:8 routes=ord(::->helper@11:5),adl-ns(::->helper@11:5)
+13:75-13:76  expr  't' -> t@13:33 in=invoke@13:24
+16:20-16:26  expr  'invoke' -> invoke@14:6 in=use@16:5 how=both adl-ns=:: adl-cls=Blocked@7:8 adl-bring=::<-Blocked@7:8 routes=ord(::->invoke@14:6),adl-ns(::->invoke@14:6)
+16:27-16:34  type  'Blocked' -> Blocked@7:8 in=use@16:5
+16:40-16:46  expr  'invoke' -> invoke<Allowed>@13:24 found=invoke@13:24 in=use@16:5 how=both adl-ns=:: adl-cls=Allowed@8:8 adl-bring=::<-Allowed@8:8 routes=ord(::->invoke@13:24),adl-ns(::->invoke@13:24)
+16:47-16:54  type  'Allowed' -> Allowed@8:8 in=use@16:5
+17:34-17:40  expr  'invoke' -> invoke@14:6 in=static_assert@17:1 how=both adl-ns=:: adl-cls=Blocked@7:8 adl-bring=::<-Blocked@7:8 routes=ord(::->invoke@14:6),adl-ns(::->invoke@14:6)
+17:41-17:48  type  'Blocked' -> Blocked@7:8 in=static_assert@17:1
+18:34-18:40  expr  'invoke' -> invoke<Allowed>@13:24 found=invoke@13:24 in=static_assert@18:1 how=both adl-ns=:: adl-cls=Allowed@8:8 adl-bring=::<-Allowed@8:8 routes=ord(::->invoke@13:24),adl-ns(::->invoke@13:24)
+18:41-18:48  type  'Allowed' -> Allowed@8:8 in=static_assert@18:1
+keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 fail=sema_call_deleted_function at=13:48
+token-less  14:27  builtin-conversion -> (builtin) in=invoke@14:6 how=builtin
+token-less  16:38  builtin-conversion -> (builtin) in=use@16:5 how=builtin
+token-less  16:46  builtin-conversion -> (builtin) in=use@16:5 how=builtin

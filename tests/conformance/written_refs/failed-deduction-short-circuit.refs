@@ -1,0 +1,22 @@
+12:29-12:30  type  'T' -> T@12:16 in=(anonymous)@12:30
+12:41-12:42  nns  'T' -> T@12:16 in=(anonymous)@12:52
+12:44-12:49  type  'first' -> (dependent) q=12:41 in=(anonymous)@12:52 dep-lookup=type-member
+12:44-12:49  type  'first' -> (unresolved) key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><Neither>#signature/e0 naming=Neither@7:8 failed
+12:44-12:49  type  'first' -> OnlyFirst::first@9:9 key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><OnlyFirst>#signature/e0 failed
+12:72-12:73  nns  'T' -> T@12:16 in=(anonymous)@12:84
+12:75-12:81  type  'second' -> (dependent) q=12:72 in=(anonymous)@12:84 dep-lookup=type-member
+12:75-12:81  type  'second' -> (unresolved) key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><OnlyFirst>#signature/e0 naming=OnlyFirst@8:8 failed
+17:20-17:25  expr  'check' -> check@15:6 in=use@17:5 how=both adl-ns=:: adl-cls=Neither@7:8 adl-bring=::<-Neither@7:8 routes=ord(::->check@15:6),adl-ns(::->check@15:6)
+17:26-17:33  type  'Neither' -> Neither@7:8 in=use@17:5
+17:39-17:44  expr  'check' -> check@15:6 in=use@17:5 how=both adl-ns=:: adl-cls=OnlyFirst@8:8 adl-bring=::<-OnlyFirst@8:8 routes=ord(::->check@15:6),adl-ns(::->check@15:6)
+17:45-17:54  type  'OnlyFirst' -> OnlyFirst@8:8 in=use@17:5
+18:34-18:39  expr  'check' -> check@15:6 in=static_assert@18:1 how=both adl-ns=:: adl-cls=Neither@7:8 adl-bring=::<-Neither@7:8 routes=ord(::->check@15:6),adl-ns(::->check@15:6)
+18:40-18:47  type  'Neither' -> Neither@7:8 in=static_assert@18:1
+19:34-19:39  expr  'check' -> check@15:6 in=static_assert@19:1 how=both adl-ns=:: adl-cls=OnlyFirst@8:8 adl-bring=::<-OnlyFirst@8:8 routes=ord(::->check@15:6),adl-ns(::->check@15:6)
+19:40-19:49  type  'OnlyFirst' -> OnlyFirst@8:8 in=static_assert@19:1
+keys  key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><Neither>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><Neither>#signature/e0 fail=sema_typename_nested_not_found at=12:44
+keys  key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><OnlyFirst>#signature/e0 rows=2 unaccounted=0 failed
+keys  key=deduce:check(type-parameter-0-0, typename type-parameter-0-0::first *, typename type-parameter-0-0::second *) -> int template<type-parameter-0-0><OnlyFirst>#signature/e0 fail=sema_typename_nested_not_found at=12:75
+token-less  15:26  builtin-conversion -> (builtin) in=check@15:6 how=builtin
+token-less  17:37  builtin-conversion -> (builtin) in=use@17:5 how=builtin

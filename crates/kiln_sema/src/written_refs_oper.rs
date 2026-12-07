@@ -929,19 +929,21 @@ impl Sema<'_, '_> {
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Unresolved(adl, routes) if self.inst.stack.is_sfinae() => {
-                    if let Some(k) = keys.key
-                        && let Some(i) = self.key_scope_unresolved_lookup(w, k, None, None)
-                    {
-                        let adl_id =
-                            adl.as_ref().map(|a| self.ast.written_refs.intern_adl(a.0.clone()));
-                        let _ = self.key_scope_update(k, i, |row| {
-                            if let Some(a) = adl_id {
-                                row.adl = Some(a);
-                            }
-                            if let Some(rs) = *routes {
-                                row.routes = Some(rs);
-                            }
-                        });
+                    if let Some(k) = keys.key {
+                        if let Some(i) = self.key_scope_unresolved_lookup(w, k, None, None) {
+                            let adl_id =
+                                adl.as_ref().map(|a| self.ast.written_refs.intern_adl(a.0.clone()));
+                            let _ = self.key_scope_update(k, i, |row| {
+                                if let Some(a) = adl_id {
+                                    row.adl = Some(a);
+                                }
+                                if let Some(rs) = *routes {
+                                    row.routes = Some(rs);
+                                }
+                            });
+                        }
+                    } else {
+                        self.note_skip_failed_lookup(w);
                     }
                 }
                 OperSel::Unresolved(adl, routes) => {
