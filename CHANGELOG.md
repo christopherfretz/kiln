@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4729)
+
+- Extend `-fclang-compat=<major>` program-name inference to target-prefixed
+  versioned clang driver names (`<triple>-clang-NN`, `<triple>-clang++-NN`,
+  `<triple>-clang-cpp-NN`, `<triple>-clang-c++-NN`, `<triple>-clang-g++-NN`,
+  with optional `.exe`), clang's `clang-c++-NN` and `clang-g++-NN` driver
+  suffixes, and the dependency scanner aliases `[<triple>-]clang-scan-deps-NN`
+  (applying compat `NN` to entries with unversioned compilers when no
+  explicit `-fclang-compat=` is present, without overriding versioned clang
+  compilers or explicit `-fclang-compat=` flags; unsupported majors silently
+  keep `22`; spec/driver.md, spec/modules.md §11.9).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
