@@ -5765,6 +5765,118 @@ inline constexpr bool w4 = Single<n::X>::v;\n";
     check(&imported, "defs.cppm", false);
 }
 
+/// Every `SpecUnkeyedKind` written by real template substitutions lies within
+/// `SPEC_UNKEYED_MASK`, and the exact bitmask is preserved across both PCH
+/// snapshot carry and C++20 native BMI image round-trip.
+#[test]
+fn spec_unkeyed_mask_round_trips_through_pch_and_image() {
+    use kiln_ast::written_refs::{SPEC_UNKEYED_MASK, SpecUnkeyedKind};
+
+    let dir = scratch("spec-unkeyed-mask-carry");
+    let header = "\
+struct Fixed { using type = int; };
+template<class, class> struct Pair {};
+template<class T, class R> using Waiting = Pair<typename R::type, typename T::still_waiting>;
+template<class T> struct UnkeyedAlias { Waiting<T, Fixed> field; };
+template<class T, template<class> class TT, class R = typename T::type> struct Ttp {};
+template<template<class> class TT> using UnkeyedDefault = Ttp<Fixed, TT>;
+template<class U, class V> concept SameAs = true;
+template<class T, SameAs<typename T::type> auto V> struct ConstrainedNttp {
+  static constexpr int value = V;
+};
+inline ConstrainedNttp<Fixed, 1> sat_var;
+template<class T, typename T::type V> struct Nttp { static constexpr int value = V; };
+inline Nttp<Fixed, 2> nttp_var;
+";
+    let consumer = "int use() { return sat_var.value + nttp_var.value; }\n";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let h = dir.join("h.h").to_string_lossy().into_owned();
+    let use_cpp = dir.join("use.cpp").to_string_lossy().into_owned();
+    let fe_args =
+        ["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys", "-include", &h, &use_cpp]
+            .map(str::to_owned);
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_keys = true;
+    let report = run_front_end("kiln++", &fe_args, opts, |fe| {
+        let mut union_mask = 0u8;
+        let mut counts = [0usize; SpecUnkeyedKind::ALL.len()];
+        for (_, row) in fe.ast.written_refs.specs() {
+            assert_eq!(row.unkeyed & !SPEC_UNKEYED_MASK, 0, "unkeyed={:#x}", row.unkeyed);
+            union_mask |= row.unkeyed;
+            for kind in SpecUnkeyedKind::ALL {
+                counts[kind.index()] += usize::from(row.was_unkeyed(kind));
+            }
+        }
+        (union_mask, counts)
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    let (union_mask, counts) = report.value.unwrap();
+    assert_eq!(union_mask, SPEC_UNKEYED_MASK, "counts={counts:?}");
+    let expected: Vec<String> = SpecUnkeyedKind::ALL
+        .iter()
+        .map(|&kind| {
+            let n = counts[kind.index()];
+            assert!(n > 0, "expected unkeyed rows for {kind:?}");
+            format!("census-unkeyed {} {n}", kind.spelling())
+        })
+        .collect();
+
+    let check = |extra: &[&str], receipt: Option<&str>| {
+        let base = [
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fsyntax-only",
+            "-fkiln-dump-written-ref-census",
+            "-v",
+        ];
+        let o = kiln(&dir, &[&base[..], extra].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        if let Some(r) = receipt {
+            assert!(o.stderr.contains(r), "{}", o.stderr);
+        }
+        let got: Vec<_> = o
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("census-unkeyed "))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(got, expected);
+    };
+
+    check(&["-include", "h.h", "use.cpp"], None);
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-ref-keys", "-x", "c++-header", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    check(&["-include-pch", "h.pch", "use.cpp"], Some("snapshot matches; restoring it"));
+
+    let bmi = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "m.cppm",
+            "-o",
+            "m.pcm",
+        ],
+    );
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    check(
+        &["-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"],
+        Some("imported 'm' from its declaration image"),
+    );
+}
+
 #[test]
 fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
     use kiln_ast::written_refs::SubstKind;
