@@ -3239,53 +3239,134 @@ fn friend_view_cost_is_linear() {
     );
 }
 
-fn measure_hidden_op_eq(n: usize) -> (u128, u64) {
-    let mut src = String::from("namespace A { void f(int); ");
-    for i in 0..n {
-        let _ =
-            write!(src, "struct C{i} {{ friend bool operator==(const C{i}&, const C{i}&); }}; ");
-    }
-    src.push_str("}\nnamespace B { void f(int); }\n");
-    let u = parse(&src);
-    let c0 = u.decl("A", "C0");
-    let cf = NsCounterfactual {
-        add: &[(NsRef::Real(u.ns("B")), c0)],
-        remove: &[(NsRef::Real(u.ns("A")), c0)],
-        ..Default::default()
-    };
-    let fv = FriendView::new(&u.ast, &cf).unwrap();
-    let friends = u.friends();
-    assert_eq!(friends.len(), n);
-
-    let _ = view_steps();
-    let t = std::time::Instant::now();
-    for &fr in &friends {
-        let ans = fv.binding(fr, None).unwrap();
-        assert!(matches!(ans, FriendAnswer::Introduces { .. }));
-    }
-    (t.elapsed().as_micros(), view_steps())
+struct HiddenOpEqFixture {
+    u: Unit,
+    c0: DeclId,
+    ns_a: DeclId,
+    ns_b: DeclId,
+    friends: Vec<DeclId>,
 }
 
+impl HiddenOpEqFixture {
+    fn new(n: usize) -> Self {
+        let mut src = String::from("namespace A { void f(int); ");
+        for i in 0..n {
+            let _ = write!(
+                src,
+                "struct C{i} {{ friend bool operator==(const C{i}&, const C{i}&); }}; "
+            );
+        }
+        src.push_str("}\nnamespace B { void f(int); }\n");
+        let u = parse(&src);
+        let c0 = u.decl("A", "C0");
+        let ns_a = u.ns("A");
+        let ns_b = u.ns("B");
+        let friends = u.friends();
+        assert_eq!(friends.len(), n);
+        Self { u, c0, ns_a, ns_b, friends }
+    }
+
+    fn run_once(&self) -> (u128, u64) {
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(self.ns_b), self.c0)],
+            remove: &[(NsRef::Real(self.ns_a), self.c0)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&self.u.ast, &cf).unwrap();
+        let _ = view_steps();
+        let t = std::time::Instant::now();
+        for &fr in &self.friends {
+            let ans = fv.binding(fr, None).unwrap();
+            assert!(matches!(ans, FriendAnswer::Introduces { .. }));
+        }
+        (t.elapsed().as_micros(), view_steps())
+    }
+}
+
+/// N hidden `friend bool operator==(const Ci&, const Ci&)` declarations sharing
+/// the same operator name in one namespace must scale linearly in N: `StandingIndex`
+/// is built once per `(namespace, name, friends)` and indexed by canonical
+/// parameter-type-list rather than scanning all N hidden friends per query.
+///
+/// Main gate: deterministic `kiln_ast::ns_lookup::view_steps` across four sizes
+/// (1000, 2000, 4000, 8000). Secondary wall-clock guard (catches uncounted
+/// quadratic scans without flaking on transient host spikes): min-of-3
+/// interleaved repeats per size, checking `min_wall(8000) <= 8 * min_wall(2000)`.
 #[test]
 fn friend_view_hidden_operator_eq_scaling() {
-    let (w2000, s2000) = measure_hidden_op_eq(2000);
-    let (w8000, s8000) = measure_hidden_op_eq(8000);
-    let step_ratio_x100 = s8000 * 100 / s2000.max(1);
-    let wall_ratio_x100 = w8000 * 100 / w2000.max(1);
-    println!(
-        "hidden operator== scaling: 2000 -> {w2000}us / {s2000} steps, 8000 -> {w8000}us / {s8000} steps (wall {}.{:02}x, steps {}.{:02}x)",
-        wall_ratio_x100 / 100,
-        wall_ratio_x100 % 100,
-        step_ratio_x100 / 100,
-        step_ratio_x100 % 100,
-    );
+    let sizes = [1000usize, 2000, 4000, 8000];
+    let fixtures: Vec<HiddenOpEqFixture> =
+        sizes.iter().map(|&n| HiddenOpEqFixture::new(n)).collect();
+    let mut min_wall = [u128::MAX; 4];
+    let mut steps_by_size = [0u64; 4];
+
+    for round in 0..3 {
+        let order: [usize; 4] = if round % 2 == 0 { [0, 1, 2, 3] } else { [3, 2, 1, 0] };
+        for idx in order {
+            let (wall_us, steps) = fixtures[idx].run_once();
+            if round == 0 {
+                assert!(
+                    steps >= sizes[idx] as u64,
+                    "hidden operator== view_steps counter unexpectedly low for n={}: {steps}",
+                    sizes[idx]
+                );
+                steps_by_size[idx] = steps;
+            } else {
+                assert_eq!(
+                    steps, steps_by_size[idx],
+                    "hidden operator== view_steps not deterministic for n={}",
+                    sizes[idx]
+                );
+            }
+            min_wall[idx] = min_wall[idx].min(wall_us);
+        }
+    }
+
+    for i in 0..sizes.len() {
+        let n = sizes[i];
+        let wall_us = min_wall[i];
+        let steps = steps_by_size[i];
+        if i == 0 {
+            println!("hidden operator== scaling (min of 3): {n} -> {wall_us}us / {steps} steps");
+        } else {
+            let (prev_n, prev_wall, prev_steps) =
+                (sizes[i - 1], min_wall[i - 1], steps_by_size[i - 1]);
+            let step_ratio_x100 = steps * 100 / prev_steps.max(1);
+            let wall_ratio_x100 = wall_us * 100 / prev_wall.max(1);
+            println!(
+                "hidden operator== scaling (min of 3): {n} -> {wall_us}us / {steps} steps (vs {prev_n}: wall {}.{:02}x, steps {}.{:02}x)",
+                wall_ratio_x100 / 100,
+                wall_ratio_x100 % 100,
+                step_ratio_x100 / 100,
+                step_ratio_x100 % 100,
+            );
+            // Each 2x size step must stay well below quadratic (4.00x).
+            assert!(
+                steps * 10 <= prev_steps.max(1) * 25,
+                "hidden operator== view_steps scaling appears superlinear across {prev_n}->{n}: {prev_n}={prev_steps}, {n}={steps}"
+            );
+        }
+    }
+    let s1000 = steps_by_size[0];
+    let s2000 = steps_by_size[1];
+    let s8000 = steps_by_size[3];
+    // 4x input (2000 -> 8000): linear is ~4.00x, quadratic is ~16.00x.
     assert!(
-        s8000 * 10 <= s2000.max(1) * 55,
-        "hidden operator== view_steps scaling appears superlinear: 2000={s2000}, 8000={s8000}"
+        s8000 * 10 <= s2000.max(1) * 50,
+        "hidden operator== view_steps scaling appears superlinear (4x input): 2000={s2000}, 8000={s8000}"
     );
+    // 8x input (1000 -> 8000): linear is ~8.00x, quadratic is ~64.00x.
+    assert!(
+        s8000 * 10 <= s1000.max(1) * 95,
+        "hidden operator== view_steps scaling appears superlinear (8x input): 1000={s1000}, 8000={s8000}"
+    );
+    // Load-robust wall-clock guard (min of 3 interleaved repeats): guards against
+    // uncounted quadratic scans (4x input -> ~16x wall) without flaking on transient spikes.
+    let w2000 = min_wall[1];
+    let w8000 = min_wall[3];
     assert!(
         w8000 <= w2000.max(1) * 8,
-        "hidden operator== wall-clock scaling appears quadratic: 2000={w2000}us, 8000={w8000}us"
+        "hidden operator== min-of-3 wall-clock scaling appears quadratic: 2000={w2000}us, 8000={w8000}us"
     );
 }
 
