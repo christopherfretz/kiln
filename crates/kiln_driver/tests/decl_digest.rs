@@ -120,6 +120,29 @@ void use_dtors(Impl *ip, ns::Node *np, ns::Wrap<int> *wp, int *xp, Expected<int>
 }
 ";
 
+// WP-4663: at compat 22 with `-fkiln-written-ref-keys`, `replay_alias_key_root`
+// re-substitutes a sugared alias template with canonical arguments after the
+// ordinary run bumped `decl_gen` on a winning overload. Failed function
+// template specializations from the ordinary run must be reused by
+// `probe_function_spec_memo` so no duplicate `INVALID` specialization is
+// created.
+const REPLAY_FAILED_DEDUCTION: &str = r"
+struct TrueType { static constexpr bool value = true; };
+struct FalseType { static constexpr bool value = false; };
+template<bool> struct EnableIf {};
+template<> struct EnableIf<true> { using type = int; };
+template<class...> using ExpandTrue = TrueType;
+template<class... Pred>
+ExpandTrue<typename EnableIf<Pred::value>::type...> and_helper(int);
+template<class...> FalseType and_helper(...);
+template<class... Pred> using And = decltype(and_helper<Pred...>(0));
+
+template<class T> struct IsClass : FalseType {};
+template<class T> struct IsFancy : FalseType {};
+using CharPtr = char *;
+using ResAlias = And<IsClass<CharPtr>, IsFancy<CharPtr>>;
+";
+
 type Position = Option<(String, u32)>;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -322,6 +345,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
         ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
         ("concrete-unkeyed-alias.cpp", CONCRETE_UNKEYED_ALIAS),
         ("destructor-written-types.cpp", DESTRUCTOR_WRITTEN_TYPES),
+        ("replay-failed-deduction.cpp", REPLAY_FAILED_DEDUCTION),
         ("std-headers.cpp", STD_HEADERS),
     ] {
         let path = dir.join(file);
@@ -373,6 +397,61 @@ fn declaration_digest_is_independent_of_written_reference_recording_libcxx() {
                 &baseline,
                 &observed,
             );
+        }
+    }
+}
+
+fn libcxx_available() -> bool {
+    Path::new("/usr/include/c++/v1/type_traits").is_file()
+        || Path::new("/usr/lib/llvm-19/include/c++/v1/type_traits").is_file()
+        || Path::new("/usr/lib/llvm-22/include/c++/v1/type_traits").is_file()
+}
+
+#[test]
+fn libcxx_declaration_digest_is_independent_of_written_reference_recording() {
+    if !libcxx_available() {
+        eprintln!(
+            "SKIP libcxx_declaration_digest_is_independent_of_written_reference_recording: libc++ headers not installed"
+        );
+        return;
+    }
+    let dir = scratch::scratch("decl-digest-libcxx");
+    let path = dir.join("libcxx-headers.cpp");
+    std::fs::write(
+        &path,
+        "#include <algorithm>\n#include <functional>\n#include <memory>\n#include <optional>\n#include <ranges>\n#include <string>\n#include <tuple>\n#include <type_traits>\n#include <variant>\n#include <vector>\n",
+    )
+    .unwrap();
+    let observe_libcxx = |compat: u32, mode: &str| -> DeclDigest {
+        let mut args = vec![
+            "-fsyntax-only".to_owned(),
+            "-std=c++20".to_owned(),
+            "-stdlib=libc++".to_owned(),
+            "-fkiln-decl-extents".to_owned(),
+            format!("-fclang-compat={compat}"),
+            path.to_str().unwrap().to_owned(),
+        ];
+        if !mode.is_empty() {
+            args.push(mode.to_owned());
+        }
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            assert_eq!(fe.ast.written_refs.is_on(), !mode.is_empty());
+            assert_eq!(fe.ast.written_refs.subst_keys_on(), mode == "-fkiln-written-ref-keys");
+            decl_digest(fe)
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{args:?}: {:?}", report.first_error);
+        report.value.unwrap()
+    };
+    for compat in [19, 22] {
+        let baseline = observe_libcxx(compat, "");
+        for mode in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+            let observed = observe_libcxx(compat, mode);
+            for (key, expected) in &baseline {
+                let actual = observed.get(key);
+                assert_eq!(actual, Some(expected), "libcxx compat {compat} {mode}: {key:?}");
+            }
+            assert_eq!(baseline.len(), observed.len(), "libcxx compat {compat} {mode}");
         }
     }
 }

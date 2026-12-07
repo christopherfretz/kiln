@@ -88,6 +88,13 @@ impl Sema<'_, '_> {
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
+        // During `replay_alias_key_root` (`-fkiln-written-ref-keys`), the
+        // canonical-root replay runs immediately after the ordinary sugared
+        // substitution with no new declarations parsed, so any `decl_gen`
+        // advance came only from specializations formed by that ordinary run.
+        // Reuse the failed specialization instead of retiring and duplicating
+        // it (spec/sema-templates.md, WP-4663), and keep the replay free of
+        // side effects such as re-emitted diagnostics (WP-4698).
         if self.key_scopes.replaying_alias_root {
             return Some(Err(()));
         }

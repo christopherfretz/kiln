@@ -1,13 +1,13 @@
 files=1
-spec-misses=15
+spec-misses=1
 kind=alias keys=2008 complete=2008 no-account=0 rows=1691 unkeyed=36 failed=140 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=320 complete=295 no-account=0 rows=225 unkeyed=0 failed=248 rejected=72 diverged=0
+kind=deduce keys=320 complete=319 no-account=0 rows=225 unkeyed=0 failed=248 rejected=72 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=638 complete=536 no-account=0 rows=438 unkeyed=40

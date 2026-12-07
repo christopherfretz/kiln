@@ -3835,3 +3835,7 @@ fn no_effect_explicit_inst_after_spec_stays_qualified_instantiation() {
 
 #[path = "ns_requal/member_declarators.rs"]
 mod member_declarators;
+#[path = "ns_requal/wp4726.rs"]
+mod wp4726;
+#[path = "ns_requal/wp4770.rs"]
+mod wp4770;

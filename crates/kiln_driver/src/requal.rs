@@ -28,7 +28,9 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
+use crate::placement::{
+    is_live, placement_admissible_with_base, precedes_line_splice, source_instances,
+};
 
 mod in_place;
 mod member;
@@ -60,7 +62,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
-    placements: &'c [(DeclId, Loc)],
+    placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
@@ -97,7 +99,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
-            placements: &[],
+            placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
@@ -125,13 +127,30 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         placements: &'c [(DeclId, Loc)],
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
-        let session = Self { placements, ..Self::new(ast, sm, pp, cf) };
-        let lookup = session.edited_lookup()?;
+        let probe = Self::new(ast, sm, pp, cf);
+        let mut canonical = Vec::with_capacity(placements.len());
+        let mut actuals = Vec::with_capacity(placements.len());
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
-            check_source_site(&session, Span::new(at, at), Loc::from_raw(at.to_raw() - offset))?;
-            let actual =
-                placement_admissible(ast, sm, pp, file, offset).map_err(|_| R::NoEvidence)?;
+            let (actual, live_base) = placement_admissible_with_base(ast, sm, pp, file, offset)
+                .map_err(|_| R::NoEvidence)?;
+            let passed_base = Loc::from_raw(at.to_raw() - offset);
+            // Accept either the exact entered inclusion instance or the
+            // buffer's own `SourceManager::loc(file, offset)` range (for
+            // included headers, WP-4726), rejecting a dead/skipped inclusion
+            // instance. Canonicalize to the unique live instance so TU order
+            // and macro history resolve through the `#include` stack.
+            if passed_base != live_base && passed_base != sm.loc(file, 0) {
+                return Err(R::NoEvidence);
+            }
+            let live_at = live_base.with_offset(offset);
+            check_source_site(&probe, Span::new(live_at, live_at), live_base)?;
+            canonical.push((decl, live_at));
+            actuals.push((decl, actual));
+        }
+        let session = Self { placements: canonical, ..probe };
+        let lookup = session.edited_lookup()?;
+        for (decl, actual) in actuals {
             let expected = cf.add.iter().find(|&&(_, d)| d == decl).ok_or(R::NoEvidence)?.0;
             if lookup.namespace(NsRef::Real(actual.opening)).map_err(|_| R::NoEvidence)?
                 != lookup.placement_namespace(expected).map_err(|_| R::NoEvidence)?
@@ -315,7 +334,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     self.ast,
                     self.sm,
                     self.cf,
-                    self.placements,
+                    &self.placements,
                 )?;
                 self.check_edit_sources()?;
                 Ok(lookup)
@@ -842,23 +861,107 @@ fn check_namespace_spelling_impl(
             (&path, suffix.is_empty(), target),
         )
         .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
-        if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
-            return Err(R::QualifierUnstable);
-        }
-        if let Some((entity, spelling)) = ownership {
-            check_declarative_ownership(
-                session.ast,
-                lookup,
-                (original.start, enclosing),
-                (after.namespace, &qualifier),
-                entity,
-                kind,
-                (spelling, definition, row.qualifier.link()),
-            )?;
-        }
+        check_after_lookup_and_ownership(
+            session.ast,
+            lookup,
+            (id, row, kind, member, definition),
+            (original.start, enclosing, &qualifier),
+            &after,
+            &expected,
+            ownership,
+        )?;
     }
+    lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
+}
+
+/// Checks that `after` matches `expected` (or differs for a namespace function
+/// declarator only by added functions/templates that cannot match, WP-4726),
+/// then checks declarative ownership when required.
+fn check_after_lookup_and_ownership(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (id, row, kind, member, definition): (
+        WrittenRefId,
+        &WrittenRef,
+        LookupKind,
+        Option<DeclId>,
+        Option<DeclKind>,
+    ),
+    (start, enclosing, qualifier): (Loc, DeclId, &[Symbol]),
+    after: &PositionedLookup,
+    expected: &[(DeclId, DeclId)],
+    ownership: Option<(DeclId, DeclarativeSpelling)>,
+) -> Result<(), RequalReason> {
+    check_after_found_set(
+        ast,
+        lookup,
+        (kind, member, ownership.is_some()),
+        (id, row),
+        after,
+        expected,
+    )?;
+    if let Some((entity, spelling)) = ownership {
+        check_declarative_ownership(
+            ast,
+            lookup,
+            (start, enclosing),
+            (after.namespace, qualifier),
+            entity,
+            kind,
+            (spelling, definition, row.qualifier.link()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Checks that `after` matches `expected`, or differs for a namespace function
+/// declarator only by added functions (or added function templates, for a
+/// non-template declarator) that cannot match the declarator (WP-4726).
+fn check_after_found_set(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
+    (id, row): (WrittenRefId, &WrittenRef),
+    after: &PositionedLookup,
+    expected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    let after_set = found_set(ast, lookup, kind, &after.found);
+    if after_set.as_deref() == Some(expected) {
+        return Ok(());
+    }
+    if !needs_ownership
+        || member.is_some()
+        || kind != LookupKind::Ordinary
+        || row.role != RefRole::Redecl
+    {
+        return Err(RequalReason::QualifierUnstable);
+    }
+    let Some(after_set) = after_set else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    let Some(declared) = ast.written_refs.declared(id) else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    if !expected.iter().all(|item| after_set.contains(item)) {
+        return Err(RequalReason::QualifierUnstable);
+    }
+    let NsLookupResult::Found(entries) = &after.found else {
+        return Err(RequalReason::QualifierUnstable);
+    };
+    let ok = entries.iter().all(|e| {
+        found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
+            expected.contains(&key)
+                || lookup.added_cannot_match_fn_declarator(
+                    e.decl,
+                    e.found,
+                    after.namespace,
+                    declared,
+                )
+        })
+    });
+    ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
 }
 
 fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
