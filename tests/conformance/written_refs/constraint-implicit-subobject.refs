@@ -1,6 +1,6 @@
 constraint-implicit-subobject.h:2:45-2:46  type  'T' -> T@constraint-implicit-subobject.h:2:16 in=HasBar@constraint-implicit-subobject.h:2:27
 constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-implicit-subobject.h:2:27 def=0+adl
-constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> unsatisfied
+constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=none unsatisfied
 constraint-implicit-subobject.h:2:56-2:57  expr  't' -> t@constraint-implicit-subobject.h:2:47 in=HasBar@constraint-implicit-subobject.h:2:27
 constraint-implicit-subobject.h:4:50-4:51  type  'T' -> T@constraint-implicit-subobject.h:4:16 in=Inner::b@constraint-implicit-subobject.h:4:39
 constraint-implicit-subobject.h:4:43-4:49  concept  'HasBar' -> HasBar@constraint-implicit-subobject.h:2:27 in=Inner::b@constraint-implicit-subobject.h:4:39
@@ -54,22 +54,22 @@ constraint-implicit-subobject.h:13:54-13:55  type  'T' -> T@constraint-implicit-
 constraint-implicit-subobject.h:23:40-23:41  type  'T' -> T@constraint-implicit-subobject.h:23:16 in=F@constraint-implicit-subobject.h:23:27
 constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (dependent) in=F@constraint-implicit-subobject.h:23:27 def=1+adl
 constraint-implicit-subobject.h:23:47-23:48  expr  'f' def=f@constraint-implicit-subobject.h:10:52
-constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (unresolved) key=sat:F@constraint-implicit-subobject.h:23:27<N::X> unsatisfied
+constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (unresolved) key=sat:F@constraint-implicit-subobject.h:23:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->f@constraint-implicit-subobject.h:10:52) unsatisfied
 constraint-implicit-subobject.h:23:49-23:50  expr  't' -> t@constraint-implicit-subobject.h:23:42 in=F@constraint-implicit-subobject.h:23:27
 constraint-implicit-subobject.h:24:40-24:41  type  'T' -> T@constraint-implicit-subobject.h:24:16 in=G@constraint-implicit-subobject.h:24:27
 constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (dependent) in=G@constraint-implicit-subobject.h:24:27 def=1+adl
 constraint-implicit-subobject.h:24:47-24:48  expr  'g' def=g@constraint-implicit-subobject.h:11:52
-constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (unresolved) key=sat:G@constraint-implicit-subobject.h:24:27<N::X> unsatisfied
+constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (unresolved) key=sat:G@constraint-implicit-subobject.h:24:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->g@constraint-implicit-subobject.h:11:52) unsatisfied
 constraint-implicit-subobject.h:24:49-24:50  expr  't' -> t@constraint-implicit-subobject.h:24:42 in=G@constraint-implicit-subobject.h:24:27
 constraint-implicit-subobject.h:25:40-25:41  type  'T' -> T@constraint-implicit-subobject.h:25:16 in=H@constraint-implicit-subobject.h:25:27
 constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (dependent) in=H@constraint-implicit-subobject.h:25:27 def=1+adl
 constraint-implicit-subobject.h:25:47-25:48  expr  'h' def=h@constraint-implicit-subobject.h:12:53
-constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (unresolved) key=sat:H@constraint-implicit-subobject.h:25:27<N::X> unsatisfied
+constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (unresolved) key=sat:H@constraint-implicit-subobject.h:25:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->h@constraint-implicit-subobject.h:12:53) unsatisfied
 constraint-implicit-subobject.h:25:49-25:50  expr  't' -> t@constraint-implicit-subobject.h:25:42 in=H@constraint-implicit-subobject.h:25:27
 constraint-implicit-subobject.h:26:40-26:41  type  'T' -> T@constraint-implicit-subobject.h:26:16 in=J@constraint-implicit-subobject.h:26:27
 constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (dependent) in=J@constraint-implicit-subobject.h:26:27 def=1+adl
 constraint-implicit-subobject.h:26:47-26:48  expr  'j' def=j@constraint-implicit-subobject.h:13:52
-constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (unresolved) key=sat:J@constraint-implicit-subobject.h:26:27<N::X> unsatisfied
+constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (unresolved) key=sat:J@constraint-implicit-subobject.h:26:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->j@constraint-implicit-subobject.h:13:52) unsatisfied
 constraint-implicit-subobject.h:26:49-26:50  expr  't' -> t@constraint-implicit-subobject.h:26:42 in=J@constraint-implicit-subobject.h:26:27
 constraint-implicit-subobject.h:27:61-27:62  type  'T' -> T@constraint-implicit-subobject.h:27:16 in=Unevaluated@constraint-implicit-subobject.h:27:27
 constraint-implicit-subobject.h:27:52-27:60  template  'Explicit' -> Explicit@constraint-implicit-subobject.h:5:26 in=Unevaluated@constraint-implicit-subobject.h:27:27

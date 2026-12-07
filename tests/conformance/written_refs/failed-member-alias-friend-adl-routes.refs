@@ -1,0 +1,85 @@
+10:19-10:20  type  'T' -> T@10:16 in=smart::declval@10:23
+17:27-17:43  expr  'find_shared_base' -> (dependent) in=smart::Holder::base_t@17:9 def=0+adl
+17:27-17:43  expr  'find_shared_base' -> smart::find_shared_base@31:3 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::Enabled@40:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::Enabled@40:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3)
+17:27-17:43  expr  'find_shared_base' -> (unresolved) key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::Plain@38:8 adl-bring=smart@9:11<-smart::RefCount@12:29;user@37:11<-user::Plain@38:8 routes=none failed
+17:27-17:43  expr  'find_shared_base' -> (unresolved) key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::WrongPolicy@39:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::WrongPolicy@39:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3) failed
+17:27-17:43  expr  'find_shared_base' -> smart::find_shared_base@31:3 key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::Enabled@40:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::Enabled@40:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3)
+18:30-18:36  expr  'Policy' -> Policy@14:23 in=smart::Holder::base_t@17:9 would-be-dep
+18:21-18:29  template  'RefCount' -> smart::RefCount@12:29 in=smart::Holder::base_t@17:9
+18:7-18:14  expr  'declval' -> (dependent) in=smart::Holder::base_t@17:9 def=1+adl
+18:7-18:14  expr  'declval' def=smart::declval@10:23
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Enabled, 0>@15:8 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Plain, 0>@15:8 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::WrongPolicy, 0>@15:8 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> adl-ns= routes=ord(smart@9:11->smart::declval@10:23) failed
+18:7-18:14  expr  'declval' -> smart::declval<const smart::RefCount<0> &>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> adl-ns= routes=ord(smart@9:11->smart::declval@10:23) failed
+19:15-19:16  type  'U' -> U@16:18 in=smart::Holder::base_t@17:9
+19:7-19:14  expr  'declval' -> (dependent) in=smart::Holder::base_t@17:9 def=1+adl
+19:7-19:14  expr  'declval' def=smart::declval@10:23
+19:7-19:14  expr  'declval' -> smart::declval<user::Enabled *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+19:7-19:14  expr  'declval' -> smart::declval<user::Plain *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Plain, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+19:7-19:14  expr  'declval' -> smart::declval<user::WrongPolicy *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::WrongPolicy, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+19:7-19:14  expr  'declval' -> smart::declval<user::Enabled *>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+19:7-19:14  expr  'declval' -> smart::declval<user::Plain *>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> adl-ns= routes=ord(smart@9:11->smart::declval@10:23) failed
+19:7-19:14  expr  'declval' -> smart::declval<user::WrongPolicy *>@10:23 found=smart::declval@10:23 key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> adl-ns= routes=ord(smart@9:11->smart::declval@10:23) failed
+25:19-25:20  type  'U' -> U@24:18 in=smart::Holder::has_base@25:10
+25:36-25:37  type  'U' -> U@24:18 in=smart::Holder::has_base@25:10
+25:29-25:35  template  'base_t' -> smart::Holder::base_t@17:9 in=smart::Holder::has_base@25:10
+25:22-25:28  template  'void_t' -> smart::void_t@11:26 in=smart::Holder::has_base@25:10
+25:10-25:18  spec-target  'has_base' -> smart::Holder::has_base@22:10 in=smart::Holder::has_base@25:10
+30:16-30:26  type  'SharedBase' -> smart::SharedBase@29:8 in=smart::SharedBase::@31:3 how=injected
+31:35-31:41  expr  'Policy' -> Policy@28:23 in=(anonymous)@31:43
+31:26-31:34  template  'RefCount' -> smart::RefCount@12:29 in=(anonymous)@31:43
+31:51-31:61  type  'SharedBase' -> smart::SharedBase@29:8 in=p@31:63 how=injected
+32:12-32:13  expr  'p' -> p@31:63 in=smart::find_shared_base@31:3
+39:22-39:27  nns  'smart' -> smart@9:11 in=user::WrongPolicy@39:8 routes=ord(::->smart@9:11)
+39:40-39:51  type  'WrongPolicy' -> user::WrongPolicy@39:8 in=user::WrongPolicy@39:8 how=injected
+39:29-39:39  base  'SharedBase' -> smart::SharedBase@29:8 q=39:22 in=user::WrongPolicy@39:8 routes=qual(smart@9:11->smart::SharedBase@29:8)
+40:18-40:23  nns  'smart' -> smart@9:11 in=user::Enabled@40:8 routes=ord(::->smart@9:11)
+40:36-40:43  type  'Enabled' -> user::Enabled@40:8 in=user::Enabled@40:8 how=injected
+40:25-40:35  base  'SharedBase' -> smart::SharedBase@29:8 q=40:18 in=user::Enabled@40:8 routes=qual(smart@9:11->smart::SharedBase@29:8)
+43:16-43:21  nns  'smart' -> smart@9:11 in=static_assert@43:1 routes=ord(::->smart@9:11)
+43:30-43:34  nns  'user' -> user@37:11 in=static_assert@43:1 routes=ord(::->user@37:11)
+43:36-43:41  type  'Plain' -> user::Plain@38:8 q=43:30 in=static_assert@43:1 routes=qual(user@37:11->user::Plain@38:8)
+43:23-43:29  nns  'Holder' -> smart::Holder@15:8 q=43:16 in=static_assert@43:1 routes=qual(smart@9:11->smart::Holder@15:8)
+43:56-43:60  nns  'user' -> user@37:11 in=static_assert@43:1 routes=ord(::->user@37:11)
+43:62-43:67  type  'Plain' -> user::Plain@38:8 q=43:56 in=static_assert@43:1 routes=qual(user@37:11->user::Plain@38:8)
+43:47-43:55  nns  'has_base' -> smart::Holder<user::Plain, 0>::has_base@22:10 q=43:23 in=static_assert@43:1
+43:70-43:75  expr  'value' -> smart::Holder<user::Plain, 0>::has_base<user::Plain>::value@22:43 q=43:47 in=static_assert@43:1
+44:16-44:21  nns  'smart' -> smart@9:11 in=static_assert@44:1 routes=ord(::->smart@9:11)
+44:30-44:34  nns  'user' -> user@37:11 in=static_assert@44:1 routes=ord(::->user@37:11)
+44:36-44:47  type  'WrongPolicy' -> user::WrongPolicy@39:8 q=44:30 in=static_assert@44:1 routes=qual(user@37:11->user::WrongPolicy@39:8)
+44:23-44:29  nns  'Holder' -> smart::Holder@15:8 q=44:16 in=static_assert@44:1 routes=qual(smart@9:11->smart::Holder@15:8)
+44:62-44:66  nns  'user' -> user@37:11 in=static_assert@44:1 routes=ord(::->user@37:11)
+44:68-44:79  type  'WrongPolicy' -> user::WrongPolicy@39:8 q=44:62 in=static_assert@44:1 routes=qual(user@37:11->user::WrongPolicy@39:8)
+44:53-44:61  nns  'has_base' -> smart::Holder<user::WrongPolicy, 0>::has_base@22:10 q=44:23 in=static_assert@44:1
+44:82-44:87  expr  'value' -> smart::Holder<user::WrongPolicy, 0>::has_base<user::WrongPolicy>::value@22:43 q=44:53 in=static_assert@44:1
+45:15-45:20  nns  'smart' -> smart@9:11 in=static_assert@45:1 routes=ord(::->smart@9:11)
+45:29-45:33  nns  'user' -> user@37:11 in=static_assert@45:1 routes=ord(::->user@37:11)
+45:35-45:42  type  'Enabled' -> user::Enabled@40:8 q=45:29 in=static_assert@45:1 routes=qual(user@37:11->user::Enabled@40:8)
+45:22-45:28  nns  'Holder' -> smart::Holder@15:8 q=45:15 in=static_assert@45:1 routes=qual(smart@9:11->smart::Holder@15:8)
+45:57-45:61  nns  'user' -> user@37:11 in=static_assert@45:1 routes=ord(::->user@37:11)
+45:63-45:70  type  'Enabled' -> user::Enabled@40:8 q=45:57 in=static_assert@45:1 routes=qual(user@37:11->user::Enabled@40:8)
+45:48-45:56  nns  'has_base' -> smart::Holder<user::Enabled, 0>::has_base@22:10 q=45:22 in=static_assert@45:1
+45:73-45:78  expr  'value' -> smart::Holder<user::Enabled, 0>::has_base<user::Enabled>::value@25:65 q=45:48 in=static_assert@45:1
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> rows=3 unaccounted=0
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> root[0]=decltype(find_shared_base(declval<const RefCount<0> &>(), declval<user::Enabled *>()))
+keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> rows=3 unaccounted=0 failed
+keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> fail=sema_undeclared_var_use at=17:27
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> rows=3 unaccounted=0 failed
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> fail=sema_ovl_no_viable_function_in_call at=17:27
+keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> rows=0 unaccounted=0
+keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> root[0]=user::Enabled
+keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> root[1]=smart::void_t<smart::Holder<user::Enabled, 0>::base_t<user::Enabled>>
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> rows=0 unaccounted=0 failed
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> fail=child child=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain>
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> delegation=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain>
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> root[0]=user::Plain
+keys  key=partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void> root[1]=failed
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> rows=0 unaccounted=0 failed
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> fail=child child=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy>
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> delegation=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy>
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[0]=user::WrongPolicy
+keys  key=partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void> root[1]=failed
+token-less  19:7  builtin-conversion -> (builtin) in=smart::Holder<user::Enabled, 0>::base_t@17:9 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=builtin

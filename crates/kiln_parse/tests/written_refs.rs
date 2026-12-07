@@ -13876,6 +13876,180 @@ void use(Derived *d, Impl *p) {
     }
 }
 
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified/ADL call and operator
+/// lookup rows across alias, default-argument, partial, satisfaction, and
+/// specialization tables carry complete route sets (empty when nothing was
+/// found, or populated with every ordinary and ADL candidate found).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies failed call and operator route sets across alias, default, satisfaction keys"
+)]
+fn failed_lookup_rows_carry_complete_route_sets() {
+    use kiln_ast::written_refs::{
+        REF_UNRESOLVED, RefRole, RouteKind, RouteState, SubstKind, SubstOutcome,
+    };
+
+    const SRC: &str = r"
+namespace legacy {
+struct Empty {};
+struct WithAdl {};
+int pick(double);
+int operator+(WithAdl, int);
+}
+int ord_only(int);
+int pick(int);
+int operator-(legacy::WithAdl);
+template<class T> T* ptr();
+template<class T> T val();
+template<class...> using V = void;
+
+template<class T> using R0 = decltype(resolve(ptr<T>()));
+template<class T> using R1 = decltype(ord_only(ptr<T>()));
+template<class T> using R2 = decltype(pick(ptr<T>()));
+template<class T> using Add = decltype(val<T>() + val<T>());
+template<class T> using Neg = decltype(-val<T>());
+
+template<class T, class = decltype(resolve(ptr<T>()))> struct Def { using type = int; };
+
+template<class T, class = void> struct H0 { static constexpr bool v = false; };
+template<class T> struct H0<T, V<R0<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H1 { static constexpr bool v = false; };
+template<class T> struct H1<T, V<R1<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H2 { static constexpr bool v = false; };
+template<class T> struct H2<T, V<R2<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HAdd { static constexpr bool v = false; };
+template<class T> struct HAdd<T, V<Add<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HNeg { static constexpr bool v = false; };
+template<class T> struct HNeg<T, V<Neg<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HDef { static constexpr bool v = false; };
+template<class T> struct HDef<T, V<Def<T>>> { static constexpr bool v = true; };
+
+template<class T> concept CanResolve = requires(T* p) { resolve(p); };
+template<class T> concept CanAdd = requires(T a) { a + a; };
+
+static_assert(!H0<legacy::Empty>::v);
+static_assert(!H1<legacy::Empty>::v);
+static_assert(!H2<legacy::WithAdl>::v);
+static_assert(!HAdd<legacy::Empty>::v);
+static_assert(!HAdd<legacy::WithAdl>::v);
+static_assert(!HNeg<legacy::Empty>::v);
+static_assert(!HDef<legacy::Empty>::v);
+static_assert(!CanResolve<legacy::Empty>);
+static_assert(!CanAdd<legacy::WithAdl>);
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let find_failed = |kind: SubstKind, tmpl_name: &str, spelling: &str, role: RefRole| {
+                let mut hits = Vec::new();
+                for (kid, k) in refs.subst_keys() {
+                    if k.kind != kind
+                        || !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Unsatisfied)
+                    {
+                        continue;
+                    }
+                    let dname = ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s));
+                    if dname != Some(tmpl_name) {
+                        continue;
+                    }
+                    for row in refs.subst_rows(kid) {
+                        let e = refs.get(row.entry);
+                        if row.entity.is_none()
+                            && row.flags & REF_UNRESOLVED != 0
+                            && e.role == role
+                            && sm.span_text(e.range) == Some(spelling)
+                        {
+                            hits.push((kid, *row));
+                        }
+                    }
+                }
+                hits
+            };
+
+            // R0<legacy::Empty>: empty complete route set.
+            let r0 = find_failed(SubstKind::Alias, "R0", "resolve", RefRole::Expr);
+            assert_eq!(r0.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r0[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&r0[0].1).is_empty());
+
+            // R1<legacy::Empty>: ordinary non-viable candidate.
+            let r1 = find_failed(SubstKind::Alias, "R1", "ord_only", RefRole::Expr);
+            assert_eq!(r1.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r1[0].1), RouteState::Complete);
+            assert_eq!(refs.subst_routes(&r1[0].1).len(), 1);
+            assert!(matches!(refs.subst_routes(&r1[0].1)[0].kind, RouteKind::Ordinary { .. }));
+
+            // R2<legacy::WithAdl>: ordinary + ADL non-viable candidates.
+            let r2 = find_failed(SubstKind::Alias, "R2", "pick", RefRole::Expr);
+            assert_eq!(r2.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r2[0].1), RouteState::Complete);
+            let r2_routes = refs.subst_routes(&r2[0].1);
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })));
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. })));
+
+            // Add: both Empty and WithAdl are in `legacy`, so ADL finds `legacy::operator+`.
+            let adds = find_failed(SubstKind::Alias, "Add", "+", RefRole::Operator);
+            assert_eq!(adds.len(), 2, "compat={clang_compat}");
+            for (_, row) in &adds {
+                assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                assert!(refs.subst_adl_set(row).is_some());
+                assert!(
+                    refs.subst_routes(row)
+                        .iter()
+                        .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+                );
+            }
+
+            // Neg<legacy::Empty>: ordinary non-viable unary operator-.
+            let neg = find_failed(SubstKind::Alias, "Neg", "-", RefRole::Operator);
+            assert_eq!(neg.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&neg[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&neg[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. }))
+            );
+
+            // DefaultArg key: Def<legacy::Empty> failed call.
+            let def = find_failed(SubstKind::DefaultArg, "Def", "resolve", RefRole::Expr);
+            assert_eq!(def.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&def[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&def[0].1).is_empty());
+
+            // Satisfaction keys: CanResolve (empty complete) & CanAdd (ADL non-viable operator+).
+            let sat_call =
+                find_failed(SubstKind::Satisfaction, "CanResolve", "resolve", RefRole::Expr);
+            assert_eq!(sat_call.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_call[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&sat_call[0].1).is_empty());
+
+            let sat_op = find_failed(SubstKind::Satisfaction, "CanAdd", "+", RefRole::Operator);
+            assert_eq!(sat_op.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_op[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&sat_op[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+            );
+        });
+    }
+}
+
 /// WP-4704: late unqualified destructor-name failures record `naming` and
 /// `found` for found-but-unusable and ambiguous lookups across `Alias`,
 /// `DefaultArg`, and `PartialMatch` keys, while the fail-closed backstop
@@ -14058,6 +14232,246 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                 "compat {compat}"
             );
         });
+    }
+}
+
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified implicit-`this`
+/// overloaded member calls record empty `Complete` route sets (`routes=none`)
+/// on non-template entry rows, class-template specialization rows, and
+/// SFINAE / substitution-key rows, with zero `KILN_VERIFY_WRITTEN_REFS`
+/// invariant P faults at both clang-compat 19 and 22.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies entry, spec, subst-key, and negative cases at compat 19 and 22"
+)]
+fn failed_implicit_this_member_calls_carry_empty_complete_routes() {
+    use kiln_ast::written_refs::{REF_UNRESOLVED, RefRole, RouteState, SubstKind, SubstOutcome};
+
+    const REPRO: &str = "\
+struct M { int f(char); int f(short); void t(int* p) { f(p); } };
+template<class T> struct MT { int f(char); int f(short); void t(T* p) { f(p); } };
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        // Expect exactly 2 overload-resolution errors (`M::t` and `MT<int>::t`)
+        // and 0 `drv_verify_written_refs` faults.
+        with_ast_options(REPRO, &opts, 2, |ast, sm| {
+            let refs = &ast.written_refs;
+            let entry_f = entry_at(refs, sm, (1, 56));
+            let er = refs.get(entry_f);
+            assert!(er.entity.is_none(), "compat={clang_compat}");
+            assert_ne!(er.flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(refs.route_state(entry_f), RouteState::Complete, "compat={clang_compat}");
+            assert!(refs.routes(entry_f).is_empty(), "compat={clang_compat}");
+
+            let pat_f = entry_at(refs, sm, (2, 73));
+            let specs: Vec<_> =
+                refs.specs().filter(|(_, s)| s.entry == pat_f).map(|(_, s)| *s).collect();
+            assert_eq!(specs.len(), 1, "compat={clang_compat}");
+            assert!(specs[0].entity.is_none(), "compat={clang_compat}");
+            assert_ne!(specs[0].flags & REF_UNRESOLVED, 0, "compat={clang_compat}");
+            assert_eq!(
+                refs.spec_route_state(&specs[0]),
+                RouteState::Complete,
+                "compat={clang_compat}"
+            );
+            assert!(refs.spec_routes(&specs[0]).is_empty(), "compat={clang_compat}");
+
+            // The side table records both failed unqualified implicit-`this` call sites.
+            assert!(
+                refs.is_failed_unqual_member_call(entry_f),
+                "compat={clang_compat}: M::t entry call must be recorded"
+            );
+            assert!(
+                refs.is_failed_unqual_member_call(pat_f),
+                "compat={clang_compat}: MT<int>::t pattern entry call must be recorded"
+            );
+        });
+    }
+
+    // SFINAE / substitution-key variants (unsatisfied `requires` clauses on
+    // non-static member function templates in both a non-template class and a
+    // class template, where implicit `this` is in scope).
+    let sfinae_src = r"
+struct M {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(int* p) { (void)req_f(p); }
+};
+template<class T> struct MT {
+    int f(char);
+    int f(short);
+    template<class U> int req_f(U* p) requires requires { f(p); } { return 1; }
+    int req_f(void*) { return 0; }
+    void use(T* p) { (void)req_f(p); }
+};
+template struct MT<int>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(sfinae_src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let mut satisfaction_hits = 0usize;
+            for (kid, k) in refs.subst_keys() {
+                if k.kind != SubstKind::Satisfaction || k.outcome != SubstOutcome::Unsatisfied {
+                    continue;
+                }
+                for row in refs.subst_rows(kid) {
+                    let e = refs.get(row.entry);
+                    if row.entity.is_none()
+                        && row.flags & REF_UNRESOLVED != 0
+                        && e.role == RefRole::Expr
+                        && sm.span_text(e.range) == Some("f")
+                    {
+                        assert!(row.naming_class.is_none(), "compat={clang_compat}");
+                        assert_eq!(
+                            refs.subst_route_state(row),
+                            RouteState::Complete,
+                            "compat={clang_compat}"
+                        );
+                        assert!(refs.subst_routes(row).is_empty(), "compat={clang_compat}");
+                        satisfaction_hits += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                satisfaction_hits, 2,
+                "compat={clang_compat}: expected unsatisfied Satisfaction rows for both M::req_f and MT<int>::req_f"
+            );
+        });
+    }
+
+    // Negative check: uncalled `f;`, undeclared `unknown_var;`, explicit
+    // `this->f(p);`, and qualified `B::g(p);` stay `NotInScope` with zero
+    // `drv_verify_written_refs` faults.
+    let neg_src = "\
+struct B { int g(char); int g(short); };
+struct M : B {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    this->f(p);
+    B::g(p);
+    f;
+    unknown_var;
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("neg.cpp", neg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let verify_errs = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .count();
+        assert_eq!(verify_errs, 0, "compat={clang_compat}: unexpected invariant P fault");
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: non-call/explicit/qualified rows must not be recorded"
+        );
+        for (line, col) in [(6, 11), (7, 8), (8, 5), (9, 5)] {
+            let id = entry_at(refs, &sm, (line, col));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:{col}"
+            );
+        }
+    }
+
+    // Erroneous-argument calls abort before member overload resolution (at
+    // compat 22 call recovery drops erroneous arguments from `RecoveryExpr`):
+    // they must not trigger invariant P and must stay `NotInScope`.
+    let err_arg_src = "\
+struct E {
+  int f(char);
+  int f(short);
+  void t(int* p) {
+    f(undeclared_x);
+    f(p, undeclared_x);
+    f(undeclared_x + 1);
+    f((undeclared_x));
+  }
+};
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("err_arg.cpp", err_arg_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.diagnostics();
+        let verify_errs: Vec<_> = diags
+            .iter()
+            .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            .collect();
+        assert!(
+            verify_errs.is_empty(),
+            "compat={clang_compat}: unexpected invariant P fault on erroneous-arg call: {verify_errs:?}"
+        );
+        assert_eq!(
+            engine.error_count(),
+            4,
+            "compat={clang_compat}: expected 4 undeclared-identifier errors"
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.failed_unqual_member_calls().is_empty(),
+            "compat={clang_compat}: erroneous-arg calls must not enter failed_unqual_member_calls"
+        );
+        for line in 5..=8 {
+            let id = entry_at(refs, &sm, (line, 5));
+            assert_eq!(
+                refs.route_state(id),
+                RouteState::NotInScope,
+                "compat={clang_compat} at {line}:5"
+            );
+        }
     }
 }
 

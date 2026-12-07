@@ -12052,7 +12052,7 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -12064,7 +12064,16 @@ Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
 The other in-scope rows have a route set once their lookup selected a function
-or recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
+or recorded a failure (`REF_UNRESOLVED`, across `WrittenRef`, `SpecRef`,
+`SubstRef` in every key kind including failed alias, default-argument,
+partial-match, deduction, and satisfaction keys, and in-scope
+`TokenLessSelection` rows). A failed unqualified/ADL call, operator, or
+literal operator lookup carries a `Complete` route set listing every distinct
+ordinary and ADL route to the non-member candidates lookup found (even when
+none were viable, or empty when neither ordinary lookup nor any associated
+namespace or class found a non-member candidate, and empty for member-only
+operators), or `Incomplete` when candidate provenance is unavailable.
+Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -12072,15 +12081,20 @@ and the `Ast::token_less_route_state` forwarder) answers
   such as a name qualified by an ordinary class name or a non-call
   member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for an unqualified member or built-in winner, or
-  for a qualified lookup that found no declaration, C1);
+  of them (empty for an unqualified member or built-in winner,
+  for a qualified lookup that found no declaration, or for a failed
+  unqualified/ADL/operator/literal-operator lookup that found no
+  non-member candidates, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
 `route_set_id`/`routes_complete` stay as they were (`routes_complete` is
 `route_state == Complete`). The check is part of the invariant test
 (§18.16.5, **P**): every unqualified function name, operator, or literal
-operator row that selects a non-member function has a route set.
+operator row that selects a non-member function — and every recorded
+failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
+literal operator, or namespace-qualified lookup, as well as every in-scope
+token-less lookup row — has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
 the allocation or deallocation expression. An explicit operator name
@@ -12424,10 +12438,15 @@ PCH/BMI round-trip tests in `written_refs.rs`
   miss. A complete non-function route set for an unqualified name reached
   through a directive includes at least one ordinary route through such a
   directive. Unqualified uses of namespace-scope anonymous-union members
-  also have non-empty complete sets. Other complete sets are non-empty iff
-  a non-member function was selected. A member function or operator found
-  by those lookups, or a built-in candidate, gives empty `routes` with
-  `ROUTES_COMPLETE` set.
+  also have non-empty complete sets. For a failed unqualified/ADL call,
+  operator, or literal operator lookup (`REF_UNRESOLVED`, WP-4730), a
+  complete route set lists every distinct ordinary and ADL route to the
+  non-member candidates lookup found (even when none were viable), and is
+  empty when neither ordinary lookup nor any associated namespace or class
+  found a non-member candidate (or for a member-only operator). Other
+  complete sets are non-empty iff a non-member function was selected. A
+  member function or operator found by those lookups, or a built-in
+  candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
   raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
@@ -12590,7 +12609,18 @@ specializations.
   operator rows; before the fix 4 rows of unqualified calls in the corpus,
   in `temp.inst/constexpr-mutual-recursion.cpp` and
   `temp.friend/friend-template-body-names-own-specialization.cpp`, and
-  16 in `<bits/stdc++.h>`);
+  16 in `<bits/stdc++.h>`); WP-4730 extends invariant P to recorded failure
+  rows (`REF_UNRESOLVED`) across entries, specializations, substitution
+  keys, and in-scope token-less selections, enforced both in
+  `written_refs_accounting.rs` and in `Sema::report_written_ref_faults`
+  under `KILN_VERIFY_WRITTEN_REFS=1` / `cargo xtask written-refs census
+  --verify`, with API coverage in
+  `failed_lookup_rows_carry_complete_route_sets`, PCH/BMI carriage in
+  `failed_lookup_routes_round_trip_through_pch_and_image`, and conformance
+  goldens `failed-alias-adl-empty-routes.cpp`,
+  `failed-alias-adl-ord-routes.cpp`,
+  `failed-member-alias-friend-adl-routes.cpp`, and
+  `failed-subst-oper-routes.cpp`);
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and

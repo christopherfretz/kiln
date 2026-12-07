@@ -1329,6 +1329,114 @@ inline constexpr int def_v = ByDef<Empty>::v;
     );
 }
 
+/// spec/ast.md §18.16.1, §18.16.5 (WP-4730): complete route sets on failed
+/// unqualified/ADL call and operator lookup rows inside substitution keys
+/// survive both PCH snapshot restore and BMI declaration-image import.
+#[test]
+fn failed_lookup_routes_round_trip_through_pch_and_image() {
+    let dir = scratch("failed-lookup-routes-carry");
+    let header = "\
+namespace empty_ns { struct Empty {}; }\n\
+namespace legacy {\n\
+struct S {};\n\
+int pick(double);\n\
+int operator+(S, int);\n\
+}\n\
+int ord_only(int);\n\
+int pick(int);\n\
+template<class T> T* ptr();\n\
+template<class T> T val();\n\
+template<class...> using V = void;\n\
+template<class T> using R0 = decltype(resolve(ptr<T>()));\n\
+template<class T> using R1 = decltype(ord_only(ptr<T>()));\n\
+template<class T> using R2 = decltype(pick(ptr<T>()));\n\
+template<class T> using Add = decltype(val<T>() + val<T>());\n\
+template<class T, class = void> struct H0 { static constexpr int v = 0; };\n\
+template<class T> struct H0<T, V<R0<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct H1 { static constexpr int v = 0; };\n\
+template<class T> struct H1<T, V<R1<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct H2 { static constexpr int v = 0; };\n\
+template<class T> struct H2<T, V<R2<T>>> { static constexpr int v = 1; };\n\
+template<class T, class = void> struct HAdd { static constexpr int v = 0; };\n\
+template<class T> struct HAdd<T, V<Add<T>>> { static constexpr int v = 1; };\n\
+inline constexpr int r0_v = H0<empty_ns::Empty>::v;\n\
+inline constexpr int r1_v = H1<legacy::S>::v;\n\
+inline constexpr int r2_v = H2<legacy::S>::v;\n\
+inline constexpr int add0_v = HAdd<empty_ns::Empty>::v;\n\
+inline constexpr int add1_v = HAdd<legacy::S>::v;\n\
+";
+    let consumer = "\
+static_assert(r0_v == 0 && r1_v == 0 && r2_v == 0 && add0_v == 0 && add1_v == 0);\n\
+int consumer() { return r0_v + r1_v + r2_v + add0_v + add1_v; }\n\
+";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: Option<&str>| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        if let Some(receipt) = receipt {
+            assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        }
+        for parts in [
+            &["expr  'resolve' -> (unresolved) key=alias:R0@", "routes=none failed"][..],
+            &[
+                "expr  'ord_only' -> (unresolved) key=alias:R1@",
+                "routes=ord(::->ord_only@",
+                " failed",
+            ],
+            &[
+                "expr  'pick' -> (unresolved) key=alias:R2@",
+                "routes=ord(::->pick@",
+                ",adl-ns(legacy@",
+                " failed",
+            ],
+            &[
+                "operator  '+' -> (unresolved) key=alias:Add@",
+                "<empty_ns::Empty>",
+                "routes=none failed",
+            ],
+            &[
+                "operator  '+' -> (unresolved) key=alias:Add@",
+                "<legacy::S>",
+                "routes=adl-ns(legacy@",
+                " failed",
+            ],
+        ] {
+            assert!(
+                o.stdout.lines().any(|l| parts.iter().all(|p| l.contains(p))),
+                "missing {:?} in:\n{}",
+                parts,
+                o.stdout
+            );
+        }
+        o.stdout
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    let pch = kiln(&dir, &[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let _ = check(
+        kiln(&dir, &[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        Some("snapshot matches; restoring it"),
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let via_image = check(
+        kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        None,
+    );
+    let via_replay =
+        check(kiln(&dir, &[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()), None);
+    assert_eq!(via_image, via_replay);
+}
+
 /// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
 /// failure points, and caller delegations round-trip through both PCH
 /// snapshots and BMI declaration images.

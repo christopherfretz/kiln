@@ -1582,6 +1582,11 @@ pub struct WrittenRefs {
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// overloaded member call failed overload resolution (spec/ast.md §18.16.1,
+    /// WP-4730). Parse-time / verify-only; never carried in snapshots or
+    /// module images.
+    failed_unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -3207,6 +3212,28 @@ impl WrittenRefs {
     /// mapped into one location space and starts elsewhere (§18.2.1).
     pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
         self.lead_mut(id).expr = at;
+    }
+
+    /// Records that entry `id` (or template pattern entry `id`) reached failed
+    /// member overload resolution as an unqualified implicit-`this` call
+    /// (spec/ast.md §18.16.1, WP-4730).
+    #[inline]
+    pub fn note_failed_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.failed_unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) reached failed
+    /// unqualified implicit-`this` member overload resolution.
+    #[inline]
+    pub fn is_failed_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.failed_unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as failed unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn failed_unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.failed_unqual_member_calls
     }
 
     /// The row of entry `id`, inserted in order when it has none.
@@ -4990,6 +5017,7 @@ impl WrittenRefs {
         }
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
+        self.failed_unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
