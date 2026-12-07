@@ -2803,7 +2803,8 @@ including variable templates and their specializations, fail closed).
 Written-reference collection for both `View::stable` and the driver
 own-signature check (`check_sig_written_refs`,
 `check_sig_var_stable_inner`) uses one shared superset primitive,
-`WrittenRefCoverage::rows_covering(d)`: under the two premises that
+`WrittenRefCoverage::rows_covering(d)`: under the two premises
+(`[lex.phases]`, `[cpp.replace]`) that
 (1) the tokens of a single declaration are contiguous in the
 preprocessed token stream and (2) outermost expansion points
 `x(loc) = expansion_loc(loc)` are non-decreasing in translation-unit
@@ -2817,8 +2818,8 @@ decl-specifier rows) reaches `d` (or its template/pattern twin),
 refusing if `x(full.lo) > x(full.hi)` or either expansion endpoint is
 not a known file location, or if any row dropped from the expansion
 index for lacking a known file location cannot be proved outside `d` by
-its holder chain. Exclusion requires proof: a row is skipped as a
-function body only when `x(body.lo) < x(row.lo) < x(body.hi)` strictly
+its holder chain. Exclusion requires proof (`[dcl.fct]/5`, `[dcl.fct.def.general]`):
+a row is skipped as a function body only when `x(body.lo) < x(row.lo) < x(body.hi)` strictly
 in TU order, as a parameter default argument only when strictly before
 `x(own.hi)` and strictly after `x(begin)` (or at `x(begin)` when
 `begin` is a literal file token of the default-argument expression), or
@@ -2837,18 +2838,35 @@ unstable, or a post-front namespace alias appears in the qualifier
 chain). Both `View::stable` and the driver own-signature walk enforce a
 coverage tripwire: every non-local name-bearing leaf walked in the
 written signature (`Typedef`, `Record`, `Enum`, template names,
-`DeclRefExpr`, `ConceptSpecializationExpr`, and NNS namespace/alias
-components) must be discharged by at least one checked row (or an
-explicitly approved declaring friend tag under `Friends::Detached`),
-else refusal (`-A:coverage` / `SignatureUnstable`). Finally, in value
-and expression contexts (`check_sig_expr`, including `sizeof`,
-`alignof`, casts, `noexcept(expr)`, array bounds, requires-clauses, and
-post-front variable types and initializers), every expression node's
-type and every type operand is desugared to its canonical type and
-every class or enumeration in it must have its definition before the
-edit front and untouched by the counterfactual (`SignatureUnstable`
-otherwise); identity-only parameter and return-type positions (`W`,
-`W*`, `Box<W>`) retain the identity rule.
+`DeclRefExpr`, and NNS namespace/alias components) must be discharged by
+at least one checked row (or an explicitly approved declaring friend tag
+under `Friends::Detached`), else refusal (`-A:coverage` /
+`SignatureUnstable`). Both the type walk (`check_sig_type_inner`,
+`check_sig_type_content`, and `View::written_scan`) and the expression
+walk (`check_sig_expr`) are inverted to explicit safe lists so unhandled
+constructs always fail closed: the type walk admits only built-in types,
+pointers/references/member-pointers, arrays, function types, checked
+named/specialization types (`Typedef`, `Record`, `Enum`, `Elaborated`,
+`TemplateSpecialization`, local-tparam `DependentName`), and transparent
+sugar wrappers — refusing `UnaryTransform` (such as `__underlying_type`),
+`TypeOf`, `decltype`, `auto`, `_BitInt`, vectors, complex, and atomic
+types; `check_sig_expr` admits only literals, checked `DeclRefExpr`s,
+grouping/constant wrappers and pure built-in scalar `ImplicitCastExpr`s,
+built-in unary/binary/conditional operators whose result and
+pre-promotion operands are all built-in arithmetic (non-enum, non-class)
+types (`[basic.fundamental]/14`, `[over.match.oper]/3`,
+`[basic.lookup.argdep]`), and `sizeof`/`alignof` (`[expr.sizeof]`,
+`[expr.alignof]`) under the content rule — refusing enum/class operator
+operands, concept-ids (`[temp.constr.atomic]`, `[temp.dep.candidate]`),
+explicit casts, calls, `decltype`, and pack/fold expressions. Under the
+content rule (`[expr.sizeof]`, `[expr.alignof]`, `[dcl.enum]`), in value
+and expression contexts (`check_sig_expr`, `noexcept(expr)`, array
+bounds, and post-front variable types and initializers), every
+expression node's type and every `sizeof`/`alignof` type operand is
+desugared to its canonical type and every class or enumeration in it
+must have its definition before the edit front and untouched by the
+counterfactual (`SignatureUnstable` otherwise); identity-only parameter
+and return-type positions (`W`, `W*`, `Box<W>`) retain the identity rule.
 
 **Unqualified C-language-linkage declarations (`[dcl.link]/4, /6-7`, WP-4731):**
 Because a function or variable with C language linkage names the same entity

@@ -1,4 +1,5 @@
-//! Conformance audit over `tests/conformance/written_refs/`:
+//! Conformance audit over `tests/conformance/written_refs/`
+//! (`[lex.phases]`, `[cpp.replace]`, `[dcl.meaning.general]`; WP-4707):
 //! for every namespace-member declaration with a valid file/expansion extent,
 //! verifies that `WrittenRefCoverage::interval_rows_for` and
 //! `WrittenRefCoverage::holder_rows_for` produce the same set of rows

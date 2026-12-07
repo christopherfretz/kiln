@@ -5216,7 +5216,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// written type). Notes in `scan.elab` the classes an unqualified
     /// elaborated-type-specifier names.
     fn written_scan(&self, q: crate::ids::QualType, depth: u32, scan: &mut Scan) -> bool {
-        use crate::types::{ExcSpec, TypeOfOperand, TypeView};
+        use crate::types::{ExcSpec, TypeView};
         let ast = self.ast;
         let types = &ast.types;
         step(1);
@@ -5239,10 +5239,6 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 true
             }
-            TypeView::BitInt { .. } => {
-                scan.value = true;
-                false
-            }
             TypeView::Record(d) | TypeView::Enum(d) => {
                 if self.in_specialization(d) {
                     scan.value = true;
@@ -5255,20 +5251,12 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::RValueRef(p)
             | TypeView::IncompleteArray(p)
             | TypeView::Paren(p)
-            | TypeView::Complex(p)
-            | TypeView::Atomic(p)
             | TypeView::ExtQual { base: p, .. }
             | TypeView::Using { underlying: p, .. }
             | TypeView::Attributed { modified: p, .. }
             | TypeView::Decayed { original: p, .. }
-            | TypeView::SubstTemplateTypeParm { replacement: p, .. }
-            | TypeView::UnaryTransform { base: p, .. }
-            | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => {
+            | TypeView::SubstTemplateTypeParm { replacement: p, .. } => {
                 self.written_scan(p, next, scan)
-            }
-            TypeView::Vector { elem, .. } => {
-                scan.value = true;
-                self.written_scan(elem, next, scan)
             }
             TypeView::ConstantArray(a) => {
                 scan.value = true;
@@ -8396,6 +8384,10 @@ mod tests {
         assert_eq!(view.finish(()), Err(NsViewError::Unanswerable(f1)));
     }
 
+    /// WP-4707 (`[dcl.meaning.general]`, `[basic.lookup.general]`,
+    /// `[lex.phases]`, `[cpp.replace]`): dropping a written-reference row from
+    /// `rows_covering` triggers the `View::stable` coverage tripwire and fails
+    /// closed with `rule::COVERAGE`.
     #[test]
     fn coverage_tripwire_refuses_when_row_is_dropped_from_view_stable() {
         use crate::decl_extents::{DeclEnd, DeclExtent};

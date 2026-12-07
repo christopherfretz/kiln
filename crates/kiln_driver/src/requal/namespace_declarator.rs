@@ -8,14 +8,14 @@ use std::collections::HashSet;
 
 use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::decl_extents::DeclExtent;
-use kiln_ast::expr::{ExprFlags, ExprKind};
+use kiln_ast::expr::{CastKind, ExprFlags, ExprKind, TraitKind};
 use kiln_ast::ids::{
     ArgListId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId,
 };
 use kiln_ast::linkage::LanguageLinkageRecord;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef};
-use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeFlags, TypeOfOperand, TypeView};
+use kiln_ast::types::{ArgView, ExcSpec, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_ref_coverage::{
     LocSource, in_strict_body, in_strict_default_arg, tripwire_canon,
 };
@@ -1404,16 +1404,12 @@ fn check_sig_type_inner(
         | TypeView::RValueRef(p)
         | TypeView::IncompleteArray(p)
         | TypeView::Paren(p)
-        | TypeView::Complex(p)
-        | TypeView::Atomic(p)
         | TypeView::ExtQual { base: p, .. }
         | TypeView::Using { underlying: p, .. }
         | TypeView::Attributed { modified: p, .. }
         | TypeView::Decayed { original: p, .. }
         | TypeView::SubstTemplateTypeParm { replacement: p, .. }
-        | TypeView::UnaryTransform { base: p, .. }
-        | TypeView::PackExpansion { pattern: p, .. }
-        | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => check_sig_type(ctx, p, next),
+        | TypeView::PackExpansion { pattern: p, .. } => check_sig_type(ctx, p, next),
         TypeView::QualifiedArray { base, .. } => check_sig_type(ctx, QualType::new(base, 0), next),
         TypeView::MemberPointer { pointee, class } => {
             check_sig_type(ctx, pointee, next)?;
@@ -1671,8 +1667,6 @@ fn check_sig_type_content(
         | TypeView::LValueRef(p)
         | TypeView::RValueRef(p)
         | TypeView::IncompleteArray(p)
-        | TypeView::Complex(p)
-        | TypeView::Atomic(p)
         | TypeView::PackExpansion { pattern: p, .. } => check_sig_type_content(ctx, p, next),
         TypeView::ConstantArray(a) => check_sig_type_content(ctx, a.elem, next),
         TypeView::QualifiedArray { base, .. } => {
@@ -1724,6 +1718,73 @@ fn check_sig_tag_content(ctx: SigCtx<'_, '_, '_>, d: DeclId) -> Result<(), Requa
     }
 }
 
+/// True iff `qt`'s canonical type is a built-in arithmetic type
+/// (`[basic.fundamental]/14`), strictly excluding enumerations, classes,
+/// pointers, `_BitInt`, and dependent types.
+fn is_builtin_arithmetic_type(ast: &Ast, qt: QualType) -> bool {
+    let canon = ast.types.canonical(qt);
+    matches!(
+        ast.types.view(canon.ty()),
+        TypeView::Builtin(b) if b.is_integral() || b.is_floating()
+    )
+}
+
+/// Unwraps transparent `ParenExpr`, `ConstantExpr`, and `ImplicitCastExpr`
+/// wrappers around an operator operand so the written operand's type is
+/// inspected before implicit promotions (for example, an unscoped enumeration
+/// promoted to `int` via `IntegralCast` still triggers `[over.match.oper]/3`
+/// and `[basic.lookup.argdep]` operator lookup).
+fn unwrap_operator_operand(ast: &Ast, mut expr: ExprId) -> ExprId {
+    for _ in 0..64 {
+        let node = ast.exprs.get(expr);
+        match node.kind() {
+            ExprKind::ParenExpr | ExprKind::ConstantExpr | ExprKind::ImplicitCastExpr => {
+                let mut children = Vec::new();
+                ast.exprs.children_into(expr, &ast.lists, &mut children);
+                if children.len() == 1 {
+                    expr = children[0];
+                    continue;
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    expr
+}
+
+/// Pure built-in scalar conversions that cannot trigger user-defined
+/// conversion lookup or overloaded operators (`[conv]`).
+fn is_safe_implicit_cast(kind: CastKind) -> bool {
+    matches!(
+        kind,
+        CastKind::NoOp
+            | CastKind::LValueToRValue
+            | CastKind::IntegralCast
+            | CastKind::IntegralToBoolean
+            | CastKind::IntegralToFloating
+            | CastKind::FloatingToIntegral
+            | CastKind::FloatingToBoolean
+            | CastKind::FloatingCast
+            | CastKind::BooleanToSignedIntegral
+    )
+}
+
+/// Explicit safe-list expression walk for own-signature value contexts
+/// (`[expr.sizeof]`, `[expr.alignof]`, `[over.match.oper]/3`,
+/// `[basic.lookup.argdep]`, `[temp.constr.atomic]`). Admits ONLY:
+/// - literals and non-type template parameter substitutions,
+/// - checked `DeclRefExpr`s (discharged through the coverage tripwire),
+/// - transparent grouping/constant wrappers and pure built-in scalar
+///   `ImplicitCastExpr`s,
+/// - built-in unary, binary, and conditional operators whose result and
+///   pre-promotion operands are all built-in arithmetic (non-enum, non-class)
+///   types, and
+/// - `sizeof` / `alignof` under the canonical-type content rule.
+///
+/// Every other expression kind refuses with `SignatureUnstable` (including
+/// enum/class operator operands, concept-ids, explicit casts, calls,
+/// `decltype`, and pack/fold expressions).
 fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(), RequalReason> {
     use RequalReason as R;
     if depth >= SIG_DEPTH_LIMIT {
@@ -1755,36 +1816,44 @@ fn check_sig_expr(ctx: SigCtx<'_, '_, '_>, expr: ExprId, depth: u32) -> Result<(
             }
             Ok(())
         }
-        ExprKind::ConceptSpecializationExpr => {
-            if let Some(concept) = DeclId::try_new(node.a()) {
-                record_leaf(ctx, concept);
+        ExprKind::ParenExpr | ExprKind::ConstantExpr => check_sig_expr_children(ctx, expr, next),
+        ExprKind::ImplicitCastExpr => {
+            if !is_safe_implicit_cast(ast.exprs.cast_kind(expr)) {
+                return Err(R::SignatureUnstable);
             }
-            if let Some(args) = ArgListId::try_new(node.b()) {
-                check_sig_args(ctx, args, next)?;
+            check_sig_expr_children(ctx, expr, next)
+        }
+        ExprKind::UnaryOperator | ExprKind::BinaryOperator | ExprKind::ConditionalOperator => {
+            if !is_builtin_arithmetic_type(ast, node.ty()) {
+                return Err(R::SignatureUnstable);
+            }
+            let mut children = Vec::new();
+            ast.exprs.children_into(expr, &ast.lists, &mut children);
+            if children.is_empty() {
+                return Err(R::SignatureUnstable);
+            }
+            for child in children {
+                let written = unwrap_operator_operand(ast, child);
+                if !is_builtin_arithmetic_type(ast, ast.exprs.get(child).ty())
+                    || !is_builtin_arithmetic_type(ast, ast.exprs.get(written).ty())
+                {
+                    return Err(R::SignatureUnstable);
+                }
+                check_sig_expr(ctx, child, next)?;
             }
             Ok(())
         }
-        ExprKind::UnaryExprOrTypeTraitExpr if node.has(ExprFlags::ARG_IS_TYPE) => {
-            let ty = QualType::from_raw(node.a()).ok_or(R::SignatureUnstable)?;
-            check_sig_type(ctx, ty, next)?;
-            check_sig_type_content(ctx, ty, next)
+        ExprKind::UnaryExprOrTypeTraitExpr
+            if matches!(ast.exprs.trait_kind(expr), TraitKind::SizeOf | TraitKind::AlignOf) =>
+        {
+            if node.has(ExprFlags::ARG_IS_TYPE) {
+                let ty = QualType::from_raw(node.a()).ok_or(R::SignatureUnstable)?;
+                check_sig_type(ctx, ty, next)?;
+                check_sig_type_content(ctx, ty, next)
+            } else {
+                check_sig_expr_children(ctx, expr, next)
+            }
         }
-        ExprKind::CStyleCastExpr
-        | ExprKind::CXXStaticCastExpr
-        | ExprKind::CXXConstCastExpr
-        | ExprKind::CXXReinterpretCastExpr => {
-            check_sig_type(ctx, node.ty(), next)?;
-            check_sig_expr_children(ctx, expr, next)
-        }
-        ExprKind::ParenExpr
-        | ExprKind::ImplicitCastExpr
-        | ExprKind::ConstantExpr
-        | ExprKind::UnaryOperator
-        | ExprKind::BinaryOperator
-        | ExprKind::ConditionalOperator
-        | ExprKind::PackExpansionExpr
-        | ExprKind::CXXFoldExpr
-        | ExprKind::UnaryExprOrTypeTraitExpr => check_sig_expr_children(ctx, expr, next),
         _ => Err(R::SignatureUnstable),
     }
 }
@@ -1812,6 +1881,10 @@ mod tests {
     use crate::front_end::{FrontEndOptions, run_front_end};
     use crate::requal::respell_admissible;
 
+    /// WP-4707 (`[dcl.meaning.general]`, `[basic.lookup.general]`,
+    /// `[lex.phases]`, `[cpp.replace]`): dropping a signature or post-front
+    /// variable written-reference row triggers the coverage tripwire and fails
+    /// closed with `SignatureUnstable`.
     #[test]
     fn coverage_tripwire_refuses_when_signature_or_var_row_is_dropped() {
         let src = concat!(
