@@ -3812,7 +3812,7 @@ struct ExprNode {        // 20 bytes
     kind: ExprKind,      // u8 (§5.3)
     bits: u8,            // value category (2: prvalue/lvalue/xvalue) | object kind (2: ordinary/bitfield/vector elt)
                          //   | 4 per-kind flags (e.g. part_of_explicit_cast, postfix, arrow, adl)
-    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR (+3 spare)
+    deps: ExprDeps,      // u8: TYPE VALUE INSTANTIATION UNEXPANDED_PACK ERROR LOCAL (+2 spare)
     aux: u8,             // operator / cast kind / literal radix / trait kind
     ty: QualType,        // never a reference type ([expr.type]/1); placeholder builtins for overload sets etc.
     loc: Loc,            // operator / start token location
@@ -3825,11 +3825,24 @@ struct ExprNode {        // 20 bytes
 - **Dependence** (`deps`) is computed at construction from children and
   the node's own rule ([temp.dep.expr], [temp.dep.constexpr]); it is never
   recomputed. `ERROR` propagates from `RecoveryExpr` and error types.
-  A variably modified type contributes the `INSTANTIATION` bit of its
-  variable length array bounds (`AstBuilder::type_deps`, clang's
+  `LOCAL` (bit 5, WP-4734) is set on references to non-dependent local
+  variables, parameters, structured bindings, and contract result bindings
+  of a function/block in a dependent context (`DeclFlags::DEPENDENT_CTX`)
+  and propagates through compound expressions and variably modified array
+  bounds, so template instantiation (`Substituter::needs_rebuild`) still
+  rebuilds those expressions to remap each specialization's locals without
+  marking them `INSTANTIATION`. Consequently, a non-dependent expression
+  inside a template that names only non-dependent locals/parameters (such
+  as an unqualified call `h(*this, radix, v)` inside a member template of a
+  non-template class) does not carry `ExprDeps::INSTANTIATION`, matching
+  [temp.dep] and Clang; references to template parameters, members of a
+  dependent class (including static data members of a class template), and
+  dependent types continue to carry `INSTANTIATION`.
+  A variably modified type contributes the `INSTANTIATION` and `LOCAL` bits
+  of its variable length array bounds (`AstBuilder::type_deps`, clang's
   `ArrayType` taking its size expression's dependence): `sizeof(int[w])`
   in a function template is rebuilt by each specialization with its own
-  `w`, although `int[w]` depends on no template parameter (WP-1525).
+  `w`, although `int[w]` depends on no template parameter (WP-1525, WP-4734).
 - Inline encodings: `IntegerLiteral` ≤ 64 bits stores the value in `a|b`
   (wider: `a` = `ConstValueId`); `CharacterLiteral`/`CXXBoolLiteral`
   in `a`; `FloatingLiteral` in `a` = `ConstValueId`; unary/cast: `a` =
@@ -11723,8 +11736,27 @@ Over-reporting is acceptable; under-reporting is a defect.
 - **Parse-time regions (`RegionSpan`, `RegionPart`).** With
   `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
-  `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
+  `AliasType`, `DefaultArg`, `Constraint`, plus function template declaration
+  parts `ReturnType`, `ParamType`, `Noexcept`, and `Explicit`; WP-4245,
+  WP-4742). Primary templates retain their
   written type-constraints and requires-clause spans for satisfaction.
+  Written function templates (including member function templates, friend
+  function templates, generic lambdas, and user-defined deduction guides)
+  record their declaration pattern spans across template-head parameters
+  (`NttpType`, `TtpParams`, `DefaultArg` with template parameter index, and
+  `Constraint` where satisfaction already records one), conditional
+  `explicit(...)` (`Explicit`), return type (`ReturnType`, covering leading,
+  declarator-wrapped, conversion-type-id, and trailing return types),
+  function parameter types (`ParamType`, indexed by zero-based parameter
+  position and excluding default function arguments), and exception
+  specifications (`Noexcept`, including late-parsed member `noexcept(...)`).
+  `has_subst_region_for(decl, kind)` checks for spans belonging to `kind` so
+  recording `Deduction` spans does not alter `Satisfaction`, `Alias`,
+  `DefaultArg`, or `PartialMatch` region presence or accounting; function
+  templates with invented abbreviated parameters (`auto` / `C auto`) omit
+  `Constraint` spans so `Satisfaction` fails closed (`unaccounted=?`), and a
+  template whose region exceeds `u16::MAX` spans or `u16::MAX` parameters
+  withholds its region cleanly (no account, never panics).
   A non-template function of a templated class, including a friend or a
   constructor, owns the span of its trailing requires-clause (WP-4529).
   Its instantiated satisfaction keys use the written function's region.
@@ -11734,7 +11766,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   generated by a constrained defaulted `operator<=>`.
   Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
   `WrittenRefs::subst_region`
-  (resolving member partials to their written pattern) and
+  (resolving member partials and member templates to their written pattern,
+  and including redeclared default template arguments for `Deduction` keys)
+  and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
   `outer_bound` records, and keys (including zero-row keys) whose region lost
   an entry.
@@ -12119,9 +12153,22 @@ a specialization forms (`Succeeded`). Its `extra` is
 returns `None` when an indexed step's parameter index overflows `u16`, and
 either overflow or an index at or above the template's parameter count
 withholds the key (`not_completed`). The other steps use index zero. The
-count of explicitly supplied arguments saturates at 255. A `Deduction` key
-has an empty root, zero foreign rows, and a numeric completeness account
-(`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
+count of explicitly supplied arguments saturates at 255. A `Deduction` key has an empty root, zero foreign rows, and a numeric
+completeness account (`reach_short + misses + unlinked_delegations +
+diverged`). `WrittenRefs::subst_region(ast, id)` exposes the function
+template's declaration pattern coordinates `(WrittenRefId, RegionPart, u16)`
+for every `Deduction` key (`NttpType`, `TtpParams`, `DefaultArg` including
+redeclared defaults, `Constraint`, `Explicit`, `ReturnType`, `ParamType`, and
+`Noexcept`; WP-4742), carried across both PCH snapshots (`FORMAT_VERSION` 270)
+and native BMI declaration images (`IMAGE_VERSION` 178). When a recorded
+`Deduction` region is present, `KILN_VERIFY_WRITTEN_REFS=1` verifies that
+every non-expanded row and failure entry of the key lies in
+`subst_region(ast, id)`. Because deduction executes in non-lexical phases,
+omits unused template defaults, defers non-local `noexcept(expr)` per DR1330,
+and delegates associated constraints to `Satisfaction` keys, `Deduction` keys
+keep their reach-driven account and leave `subst_not_reached` /
+`subst_after_failure` empty; never-substituted pattern entries retain their
+static coordinates in `subst_region`. A `Failed`
 `Deduction` key records its failure point (including `FailReason::CONSTRAINT`
 with a `Satisfaction` delegation when associated constraints fail after
 earlier evidence, `FailReason::CHILD` when a child attempt key failed or
@@ -14166,7 +14213,32 @@ to evaluate a source spelling across all instantiations (an instantiated
 only when ADL is already off by exact AST evidence or when no written
 argument is type-dependent (nor an unexpanded pack, braced initializer list,
 overload set, function or member-function template-id, or error) and no
-written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
+written argument type has associated namespaces, classes, or enumerations.
+For the narrower per-call question — whether an ordinary unqualified call's
+lookup (including instantiation-time ADL) is deferred to instantiation rather
+than bound at template definition time (`[temp.dep]/2`, `[temp.dep.candidate]`,
+WP-4734) — use `Ast::call_lookup_deferred_to_instantiation(&self, expr: ExprId) -> bool`,
+passing the template-definition (pattern) `CallExpr` (an instantiated
+`CallExpr` has no dependent callee or arguments and returns `false`). It
+returns `true` only when: (1) `expr` is an ordinary `CallExpr` without
+`ExprFlags::MEMBER_SYNTAX` and is not a user-defined literal (`is_udl_call`) —
+operator-syntax calls (`CXXOperatorCallExpr`, `BinaryOperator`,
+`UnaryOperator`, `ArraySubscriptExpr`, etc.) and member calls
+(`CXXMemberCallExpr`) are explicitly out of scope and return `false`; (2) the
+callee, after peeling only `ImplicitCastExpr` (never `ParenExpr`, since
+parenthesizing `(h)(args)` disables ADL per `[basic.lookup.argdep]/1`), is an
+unqualified name eligible for ADL per `[basic.lookup.argdep]/3` — either an
+`UnresolvedLookupExpr` without a nested-name-specifier whose recorded ADL flag
+is set (`aux != 0`), or an unqualified `DeclRefExpr` naming a non-member,
+non-builtin, non-block-scope function or function template (after stripping
+using-shadows); and (3) either at least one written (non-`CXXDefaultArgExpr`)
+argument is type-dependent (`ExprDeps::TYPE` — including pack expansions
+`args...`, `*this` in a class template, and braced-init-list arguments
+containing a type-dependent initializer, while excluding value-dependent-only
+arguments such as a non-type template parameter `N` of non-dependent type), or
+the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
+function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
+argument, whose overload resolution and ADL run at instantiation). `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

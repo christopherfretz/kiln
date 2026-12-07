@@ -168,9 +168,13 @@ impl Parser<'_, '_> {
         let mid_amark_end = self.s.ast.clause_extents.attr_mark();
         self.parse_lambda_specifiers(&mut specs, &intro);
         let exc = if matches!(self.kw(), Some(Kw::Noexcept | Kw::Throw)) {
+            let exc_lo = self.s.written_ref_len();
             self.s.set_lambda_exception_spec_open(true);
             let exc = self.parse_exception_spec();
             self.s.set_lambda_exception_spec_open(false);
+            if self.s.ast.written_refs.subst_keys_on() {
+                d.noexcept_refs = Some((exc_lo, self.s.written_ref_len()));
+            }
             exc
         } else {
             kiln_ast::types::ExcSpec::None
@@ -192,6 +196,7 @@ impl Parser<'_, '_> {
         specs.attrs.extend(lb);
         let mut trailing = None;
         if let Some(arrow) = self.eat(Punct::Arrow) {
+            let ret_lo = self.s.written_ref_len();
             self.type_id_constraint = Loc::INVALID;
             let tloc = self.loc();
             let mut ty = self.parse_type_id_no_ctad().unwrap_or(kiln_ast::QualType::ERROR);
@@ -200,6 +205,9 @@ impl Parser<'_, '_> {
             }
             if !d.trailing_constraint.is_valid() {
                 d.trailing_constraint = self.type_id_constraint;
+            }
+            if self.s.ast.written_refs.subst_keys_on() {
+                d.trailing_return_refs = Some((ret_lo, self.s.written_ref_len()));
             }
             trailing = Some((ty, arrow));
         }

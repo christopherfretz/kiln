@@ -25,6 +25,8 @@ fn cli_parsing() {
         "-v",
         "--timeout",
         "2.5",
+        "--slow-threshold",
+        "12.5",
         "--oracle",
         "clang++",
         "--gcc=/opt/g++",
@@ -57,6 +59,7 @@ fn cli_parsing() {
             update: true,
             jobs: Some(3),
             run_timeout: Duration::from_millis(2500),
+            slow_threshold: Some(Duration::from_millis(12500)),
             mem_limit_mib: 512,
             verbose: true,
             pp_compare: Some(PpCompare::Text),
@@ -78,13 +81,22 @@ fn cli_parsing() {
     assert_eq!(parse_args(strings(&["--help"])).unwrap(), None);
     assert_eq!(parse_args(Vec::new()).unwrap().unwrap(), Options::default());
     assert_eq!(Options::default().mem_limit_mib, 8192, "the cap is on by default");
+    assert_eq!(
+        Options::default().slow_threshold,
+        Some(Duration::from_secs(30)),
+        "slow-test reporting defaults to 30s"
+    );
     assert_eq!(parse_args(strings(&["--mem-limit=0"])).unwrap().unwrap().mem_limit_mib, 0);
+    assert_eq!(parse_args(strings(&["--slow-threshold=0"])).unwrap().unwrap().slow_threshold, None);
     for bad in [
         &["--jobs", "0"][..],
         &["--compiler"],
         &["--bogus"],
         &["--update=1"],
         &["--timeout", "-1"],
+        &["--slow-threshold", "-1"],
+        &["--slow-threshold", "NaN"],
+        &["--slow-threshold"],
         &["--pp-compare", "bytes"],
         &["--mem-limit", "-1"],
         &["--mem-limit", "8G"],
@@ -1300,4 +1312,168 @@ fn meta_header_directive_errors() {
     }
     let dup = "//@ expect: compile-ok\n//@ meta-header: skip a\n//@ meta-header: skip b\n";
     assert!(directives::parse(dup, directives::Lang::Cxx).is_err());
+}
+
+/// WP-4733: heavy standard-module detection matches `std.cppm` / `std.compat.cppm`
+/// tests (compile-only, run, and implicit `import std;`) and ignores ordinary
+/// module tests.
+#[test]
+fn is_heavy_std_module_detection() {
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: compile-fail\n//@ std: c++20\n//@ module: std=%{libcxx_modules}/std.cppm\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++23\n//@ module: std=%{libcxx_modules}/std.cppm\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++20\n//@ module: std.compat=%{libcxx_modules}/std.compat.cppm\nimport std.compat;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: run\n//@ std: c++20\n//@ args: -stdlib=libc++\nimport std;\n"
+    ));
+    assert!(runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\nexport import std.compat;\n"
+    ));
+
+    // Ordinary module tests and non-std files must not be serialized.
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n//@ module: a=Inputs/a.cppm\nimport a;\n"
+    ));
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n//@ module: std=Inputs/tiny.cppm\nimport std;\n"
+    ));
+    assert!(!runner::is_heavy_std_module_source(
+        "//@ expect: compile-ok\n// import std;\nint main() { return 0; }\n"
+    ));
+
+    let root = repo_root();
+    for rel in [
+        "tests/conformance/module.import/import-std-compat.cpp",
+        "tests/conformance/module.import/import-std-format.cpp",
+        "tests/conformance/module.import/import-std-hidden.cpp",
+        "tests/conformance/module.import/import-std-ranges.cpp",
+        "tests/conformance/module.import/import-std-two-step.cpp",
+        "tests/conformance/module.import/import-std-vector.cpp",
+    ] {
+        assert!(runner::is_heavy_std_module_test(&root.join(rel)), "expected heavy: {rel}");
+    }
+    assert!(
+        !runner::is_heavy_std_module_test(
+            &root.join("tests/conformance/module.import/import-order.cpp")
+        ),
+        "ordinary module test must not be heavy"
+    );
+    assert!(!runner::is_heavy_std_module_test(&root.join("tests/does-not-exist.cpp")));
+}
+
+/// WP-4733: `WorkQueue` runs normal tests concurrently across the worker pool
+/// first, then runs heavy tests exclusively one at a time (`max_heavy == 1`,
+/// zero overlap with normal tests).
+#[test]
+fn work_queue_runs_heavy_exclusively_after_normal() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let heavy_indices = [1_usize, 4, 7, 10];
+    let total = 12_usize;
+    let normal_count = total - heavy_indices.len();
+    let queue = runner::WorkQueue::new(total, |i| heavy_indices.contains(&i));
+
+    let active_normal = AtomicUsize::new(0);
+    let max_normal = AtomicUsize::new(0);
+    let active_heavy = AtomicUsize::new(0);
+    let max_heavy = AtomicUsize::new(0);
+    let overlap_violations = AtomicUsize::new(0);
+    let normal_done = AtomicUsize::new(0);
+    let ran = Mutex::new(vec![0_usize; total]);
+
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(item) = queue.next() {
+                    let idx = item.index();
+                    if item.is_heavy() {
+                        if active_normal.load(Ordering::SeqCst) != 0
+                            || normal_done.load(Ordering::SeqCst) != normal_count
+                        {
+                            overlap_violations.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let now = active_heavy.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_heavy.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(8));
+                        active_heavy.fetch_sub(1, Ordering::SeqCst);
+                    } else {
+                        if active_heavy.load(Ordering::SeqCst) != 0 {
+                            overlap_violations.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let now = active_normal.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_normal.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(8));
+                        active_normal.fetch_sub(1, Ordering::SeqCst);
+                        normal_done.fetch_add(1, Ordering::SeqCst);
+                    }
+                    ran.lock().unwrap()[idx] += 1;
+                }
+            });
+        }
+    });
+
+    assert_eq!(overlap_violations.load(Ordering::SeqCst), 0, "heavy overlapped with normal");
+    assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "two heavy tests overlapped");
+    assert!(max_normal.load(Ordering::SeqCst) >= 2, "normal tests must still run in parallel");
+    assert_eq!(active_heavy.load(Ordering::SeqCst), 0);
+    assert_eq!(active_normal.load(Ordering::SeqCst), 0);
+    assert_eq!(*ran.lock().unwrap(), vec![1; total], "every test must run exactly once");
+}
+
+/// WP-4733: a panic inside a normal or heavy test drops `SlotGuard` so
+/// remaining normal and heavy tests still execute without deadlocking.
+#[test]
+fn work_queue_releases_slots_on_panic() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let queue = runner::WorkQueue::new(6, |i| i < 3);
+    let active_heavy = AtomicUsize::new(0);
+    let max_heavy = AtomicUsize::new(0);
+    let completed = Mutex::new(Vec::new());
+
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(item) = queue.next() {
+                    let idx = item.index();
+                    let is_heavy = item.is_heavy();
+                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _held = item;
+                        if is_heavy {
+                            let now = active_heavy.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_heavy.fetch_max(now, Ordering::SeqCst);
+                            if idx == 0 {
+                                active_heavy.fetch_sub(1, Ordering::SeqCst);
+                                panic!("simulated panic in heavy test");
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                            active_heavy.fetch_sub(1, Ordering::SeqCst);
+                        } else if idx == 3 {
+                            panic!("simulated panic in normal test");
+                        }
+                        idx
+                    }));
+                    if let Ok(done_idx) = res {
+                        completed.lock().unwrap().push(done_idx);
+                    }
+                }
+            });
+        }
+    });
+
+    let mut done = completed.into_inner().unwrap();
+    done.sort_unstable();
+    assert_eq!(
+        done,
+        vec![1, 2, 4, 5],
+        "all non-panicking tests must finish after normal and heavy panics"
+    );
+    assert_eq!(max_heavy.load(Ordering::SeqCst), 1, "heavy serialization must hold after panic");
 }

@@ -988,7 +988,9 @@ impl Parser<'_, '_> {
                 // [expr.prim.this]/2: `this` may appear in a member
                 // function's noexcept-specifier.
                 let scope = p.s.act_on_start_delayed_noexcept_replay(f);
+                let exc_lo = p.s.written_ref_len();
                 let spec = p.parse_exception_spec();
+                let exc_hi = p.s.written_ref_len();
                 p.s.act_on_end_delayed_noexcept_replay(scope);
                 p.s.act_on_exit_friend_ns_scope(ns_entered);
                 if !p.at_eof() {
@@ -1001,6 +1003,7 @@ impl Parser<'_, '_> {
                     p.s.act_on_exception_spec(f, spec);
                     f
                 };
+                p.s.note_function_template_noexcept_region(owner, exc_lo, exc_hi);
                 p.s.claim_written_refs(wmark, Some(owner));
                 p.finish_replay();
             });
@@ -3019,6 +3022,7 @@ impl Parser<'_, '_> {
             return;
         }
         // conversion-type-id: type-specifier-seq conversion-declarator(opt).
+        let conv_lo = self.s.written_ref_len();
         let ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
         if !ds.has_type_specifier() {
             self.error_here(DiagId::parse_expected_type);
@@ -3028,6 +3032,9 @@ impl Parser<'_, '_> {
         let mut cd = Declarator::new(DeclaratorContext::TypeName, self.loc());
         cd.site = DeclSite::ConversionId;
         self.parse_conversion_declarator(&mut cd);
+        if self.s.ast.written_refs.subst_keys_on() {
+            d.conversion_type_refs = Some((conv_lo, self.s.written_ref_len()));
+        }
         let base = self.s.type_from_declspec(&ds);
         let ty = self.s.type_for_declarator_at(base, ds.type_loc.unwrap_or(ds.loc), &cd);
         // A rejected placeholder (`operator auto()` before C++14) makes

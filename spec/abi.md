@@ -1738,11 +1738,16 @@ clang 19 agrees on every form below:
 - `co_await` / `co_yield` (never in a signature, [expr.await]/2) are
   clang's vendor forms `v18co_await` / `v18co_yield`, the unary
   `co_await` operator `aw`; `CXXStdInitializerListExpr` is its operand.
-- A `decltype` whose operand is instantiation-dependent only through
-  references to non-dependent locals or parameters of a template
-  (`decltype(t + 1)` of an `int t`) is not dependent, as in clang
-  (`computeDependence(DeclRefExpr *)`): its type, `i`, not `DTplfp_Li1EE`
-  (`Sema::names_template_local`).
+- References to non-dependent locals or parameters of a template
+  (`int t`, `int n`) carry `ExprDeps::LOCAL` rather than
+  `ExprDeps::INSTANTIATION` (`AstBuilder::decl_deps`, `spec/ast.md` §5.1),
+  matching clang's `computeDependence(DeclRefExpr *)`: a `decltype` whose
+  operand names only such locals (`decltype(t + 1)` of an `int t`) is not
+  dependent (its type, `i`, not `DTplfp_Li1EE`), and `sizeof(n)` or
+  `noexcept(h(n))` with a non-dependent parameter `n` folds in a template
+  signature (`ILm4E`, `plfp0_Lm4E`, `ILm0E`;
+  `tests/mangle/template_local_fold.cpp`) rather than mangling as an
+  instantiation-dependent expression.
 - Pack indexing writes nothing, as clang 22 (§ "Expression forms and
   member qualifiers"); the `sy` production GCC 16 uses is not clang's.
   An expression splice follows GCC 16.1, `DS <expression>
