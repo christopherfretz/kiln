@@ -869,7 +869,7 @@ impl Sema<'_, '_> {
     /// type-id's own sugar and expression nodes. The ordinary run supplies
     /// the written lookups and cache entries. A root-only closure keeps its
     /// nodes but does not advance numbering for the ordinary run.
-    fn replay_alias_key_root(
+    pub(super) fn replay_alias_key_root(
         &mut self,
         substitute: impl FnOnce(&mut Self) -> SubstResult<QualType>,
     ) -> Option<QualType> {

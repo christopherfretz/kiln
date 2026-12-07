@@ -266,6 +266,37 @@ const COLD_EVAL_REJECTED: u32 = 1_048_576;
 /// (`ColdExprData::dtor_written_type`, WP-3784; spec/ast.md §5.11): an
 /// [`F::Qt`], only on `MemberExpr`.
 const COLD_DTOR_WRITTEN: u32 = 2_097_152;
+/// The target type as written of a conversion-function-id expression
+/// (`ColdExprData::conv_written_type`, WP-4704; spec/ast.md §5.11): an
+/// [`F::Qt`], on expression kinds permitted by [`cold_conv_written_ok`].
+const COLD_CONV_WRITTEN: u32 = 4_194_304;
+
+/// Expression kinds permitted to carry [`COLD_CONV_WRITTEN`].
+fn cold_conv_written_ok(k: ExprKind) -> bool {
+    matches!(
+        k,
+        ExprKind::MemberExpr
+            | ExprKind::DeclRefExpr
+            | ExprKind::CXXDependentScopeMemberExpr
+            | ExprKind::DependentScopeDeclRefExpr
+            | ExprKind::UnresolvedLookupExpr
+            | ExprKind::CXXReflectExpr
+    )
+}
+
+fn push_cold_loc(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, loc: Option<&Loc>) {
+    if let Some(&l) = loc {
+        *cold |= bit;
+        v.push(Fv::Loc(l));
+    }
+}
+
+fn push_cold_qt(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, qt: Option<&QualType>) {
+    if let Some(&q) = qt {
+        *cold |= bit;
+        v.push(Fv::Qt(q));
+    }
+}
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -836,6 +867,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_STR_TOKS, F::LocL),
         (COLD_EVAL_REJECTED, F::Raw),
         (COLD_DTOR_WRITTEN, F::Qt),
+        (COLD_CONV_WRITTEN, F::Qt),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1701,6 +1733,7 @@ pub(super) fn validate_section(
             || (e.cold & COLD_PACK != 0 && k != ExprKind::IntegerLiteral)
             || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
             || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
+            || (e.cold & COLD_CONV_WRITTEN != 0 && !cold_conv_written_ok(k))
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps
                 & !ExprDeps::TYPE_VALUE_INST
@@ -1747,11 +1780,13 @@ pub(super) fn validate_section(
             }
         }
         if e.cold & COLD_EVAL_REJECTED != 0 {
-            let tail = if e.kind == super::ovlmember::OVL_MEMBER {
-                super::ovlmember::OVL_FIELDS.len()
-            } else {
-                0
-            };
+            let tail = usize::from(e.cold & COLD_DTOR_WRITTEN != 0)
+                + usize::from(e.cold & COLD_CONV_WRITTEN != 0)
+                + if e.kind == super::ovlmember::OVL_MEMBER {
+                    super::ovlmember::OVL_FIELDS.len()
+                } else {
+                    0
+                };
             let bits = toks.get(toks.len().saturating_sub(1 + tail)).map_or(0, |t| t.1[0]);
             if bits == 0 || bits & !0xF != 0 {
                 return bad("bad eval-rejected flags");
@@ -2155,23 +2190,14 @@ impl Writer<'_, '_, '_> {
     /// The cold annotations of expression `e` (its mask; the fields go
     /// to `v`, in mask order).
     fn cold_fields(&self, e: ExprId, v: &mut Vec<Fv>) -> u32 {
-        fn push_loc(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, loc: Option<&Loc>) {
-            if let Some(&l) = loc {
-                *cold |= bit;
-                v.push(Fv::Loc(l));
-            }
-        }
         let ast = &self.s.ast;
         let (c, t) = (&ast.exprs.cold, &ast.templates);
         let mut cold = 0u32;
-        push_loc(&mut cold, v, COLD_END, c.end_loc.get(e));
-        if let Some(&q) = c.cast_written.get(e) {
-            cold |= COLD_WRITTEN;
-            v.push(Fv::Qt(q));
-        }
-        push_loc(&mut cold, v, COLD_RHS, c.trait_rhs_loc.get(e));
-        push_loc(&mut cold, v, COLD_BEGIN, t.expr_begin.get(e));
-        push_loc(&mut cold, v, COLD_OP, t.member_op_loc.get(e));
+        push_cold_loc(&mut cold, v, COLD_END, c.end_loc.get(e));
+        push_cold_qt(&mut cold, v, COLD_WRITTEN, c.cast_written.get(e));
+        push_cold_loc(&mut cold, v, COLD_RHS, c.trait_rhs_loc.get(e));
+        push_cold_loc(&mut cold, v, COLD_BEGIN, t.expr_begin.get(e));
+        push_cold_loc(&mut cold, v, COLD_OP, t.member_op_loc.get(e));
         // The written form of a pattern's semantic list (WP-1350) shares
         // the slot: a list is never a default argument use.
         if let Some(r) = ast.exprs.default_arg_rewritten(e).or_else(|| ast.exprs.syntactic_list(e))
@@ -2179,13 +2205,13 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_REWRITE;
             v.push(Fv::E(Some(r)));
         }
-        push_loc(&mut cold, v, COLD_ELLIPSIS, self.s.templ.fold_ellipsis.get(&e));
+        push_cold_loc(&mut cold, v, COLD_ELLIPSIS, self.s.templ.fold_ellipsis.get(&e));
         let (nns, targs) = (t.expr_nns.get(e).copied(), t.expr_targs.get(e).copied());
         if nns.is_some() || targs.is_some() {
             cold |= COLD_LOOKUP;
             v.extend([Fv::Nns(nns), Fv::TA(targs)]);
         }
-        push_loc(&mut cold, v, COLD_TEMPLATE_KW, t.template_kw.get(e));
+        push_cold_loc(&mut cold, v, COLD_TEMPLATE_KW, t.template_kw.get(e));
         if let Some(sv) = ast.exprs.source_loc_values(e)
             && matches!(
                 ast.exprs.get(e).kind(),
@@ -2254,10 +2280,8 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_EVAL_REJECTED;
             v.push(Fv::Raw(u32::from(rej)));
         }
-        if let Some(&q) = c.dtor_written_type.get(e) {
-            cold |= COLD_DTOR_WRITTEN;
-            v.push(Fv::Qt(q));
-        }
+        push_cold_qt(&mut cold, v, COLD_DTOR_WRITTEN, c.dtor_written_type.get(e));
+        push_cold_qt(&mut cold, v, COLD_CONV_WRITTEN, c.conv_written_type.get(e));
         cold
     }
 
@@ -2309,6 +2333,7 @@ impl Writer<'_, '_, '_> {
                     || (c.syntactic_list.contains(e) && k != ExprKind::InitListExpr)
                     || (c.array_trait.contains(e) && k != ExprKind::ArrayTypeTraitExpr)
                     || (c.string_token_locs.contains(e) && k != ExprKind::StringLiteral)
+                    || (c.conv_written_type.contains(e) && !cold_conv_written_ok(k))
                     // A builtin call's own values, and a default argument
                     // or member initializer use's, are computed again
                     // (WP-1310).
@@ -3783,6 +3808,11 @@ impl Sema<'_, '_> {
             && let Some(q) = QualType::from_raw(next())
         {
             let _ = self.ast.exprs.cold.dtor_written_type.insert(id, q);
+        }
+        if e.cold & COLD_CONV_WRITTEN != 0
+            && let Some(q) = QualType::from_raw(next())
+        {
+            let _ = self.ast.exprs.cold.conv_written_type.insert(id, q);
         }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr

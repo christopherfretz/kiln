@@ -4080,6 +4080,14 @@ impl<'a> AstBuilder<'a> {
         let _ = self.ast.exprs.cold.dtor_written_type.insert(e, ty);
     }
 
+    /// Records the instantiation-dependent target type as written `ty` of
+    /// conversion-function-id expression `e`
+    /// ([`crate::expr::ColdExprData::conv_written_type`], spec/ast.md §5.11,
+    /// WP-4704); a second record for `e` is ignored.
+    pub fn set_conv_written_type(&mut self, e: ExprId, ty: QualType) {
+        let _ = self.ast.exprs.cold.conv_written_type.insert(e, ty);
+    }
+
     /// `dynamic_cast<T>(v)` ([expr.dynamic.cast]); `ck` is `Dynamic`, or
     /// `DerivedToBase` / `NoOp` for the statically resolved forms;
     /// `rparen` is the closing `)`.

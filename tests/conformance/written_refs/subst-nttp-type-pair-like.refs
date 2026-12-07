@@ -1,0 +1,98 @@
+14:23-14:24  type  'T' -> T@13:17 in=EnableIf@14:8
+14:8-14:16  spec-target  'EnableIf' -> EnableIf@12:8 in=EnableIf@14:8
+15:18-15:19  type  'T' -> T@13:17 in=EnableIf::type@15:11
+20:54-20:55  type  'T' -> T@18:17 in=IsDef::value@20:27
+25:5-25:7  type  'T1' -> T1@23:17 in=PairLike::first@25:8
+26:5-26:7  type  'T2' -> T2@23:27 in=PairLike::second@26:8
+29:20-29:22  type  'T1' -> T1@23:17 in=PairLike::PairLike<T1, T2>@32:15
+30:20-30:22  type  'T2' -> T2@23:27 in=PairLike::PairLike<T1, T2>@32:15
+31:33-31:35  type  'U1' -> U1@29:15 in=PairLike::PairLike<T1, T2>@32:15
+31:27-31:32  nns  'IsDef' -> IsDef@19:8 in=PairLike::PairLike<T1, T2>@32:15
+31:38-31:43  expr  'value' -> (dependent) q=31:27 in=PairLike::PairLike<T1, T2>@32:15 dep-lookup=type-member
+31:38-31:43  expr  'value' -> IsDef<int>::value@20:27 spec=PairLike<int, int>::PairLike<int, int, true>@32:15
+31:38-31:43  expr  'value' -> IsDef<int>::value@20:27 key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 failed
+31:53-31:55  type  'U2' -> U2@30:15 in=PairLike::PairLike<T1, T2>@32:15
+31:47-31:52  nns  'IsDef' -> IsDef@19:8 in=PairLike::PairLike<T1, T2>@32:15
+31:58-31:63  expr  'value' -> (dependent) q=31:47 in=PairLike::PairLike<T1, T2>@32:15 dep-lookup=type-member
+31:58-31:63  expr  'value' -> IsDef<int>::value@20:27 spec=PairLike<int, int>::PairLike<int, int, true>@32:15
+31:58-31:63  expr  'value' -> IsDef<NoDef>::value@20:27 key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 failed
+31:44-31:46  operator  '&&' -> (dependent) in=PairLike::PairLike<T1, T2>@32:15 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+31:44-31:46  operator  '&&' -> (builtin) spec=PairLike<int, int>::PairLike<int, int, true>@32:15 how=builtin routes=none
+31:44-31:46  operator  '&&' -> (builtin) key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 how=builtin routes=none failed
+31:18-31:26  nns  'EnableIf' -> EnableIf@12:8 in=PairLike::PairLike<T1, T2>@32:15
+31:72-31:76  type  'type' -> (dependent) q=31:18 in=PairLike::PairLike<T1, T2>@32:15 dep-lookup=type-member
+31:72-31:76  type  'type' -> EnableIf<true, bool>::type@15:11 spec=PairLike<int, int>::PairLike<int, int, true>@32:15
+31:72-31:76  type  'type' -> (unresolved) key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 naming=EnableIf<false, bool>@12:8 failed
+37:46-37:48  type  'T1' -> T1@23:17 in=PairLike::PairLike<T1, T2>@39:15
+37:50-37:52  type  'U1' -> U1@35:15 in=PairLike::PairLike<T1, T2>@39:15
+37:76-37:78  type  'T2' -> T2@23:27 in=PairLike::PairLike<T1, T2>@39:15
+37:80-37:82  type  'U2' -> U2@36:15 in=PairLike::PairLike<T1, T2>@39:15
+37:18-37:26  nns  'EnableIf' -> EnableIf@12:8 in=PairLike::PairLike<T1, T2>@39:15
+37:92-37:96  type  'type' -> (dependent) q=37:18 in=PairLike::PairLike<T1, T2>@39:15 dep-lookup=type-member
+37:92-37:96  type  'type' -> EnableIf<true, bool>::type@15:11 spec=PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15
+37:92-37:96  type  'type' -> EnableIf<true, bool>::type@15:11 spec=PairLike<int, int>::PairLike<int, int, true>@39:15
+39:24-39:26  type  'U1' -> U1@35:15 in=a@39:27
+39:30-39:32  type  'U2' -> U2@36:15 in=b@39:33
+32:28-32:33  mem-init  'first' -> PairLike::first@25:8 in=PairLike::PairLike<T1, T2>@32:15 would-be-dep
+32:37-32:43  mem-init  'second' -> PairLike::second@26:8 in=PairLike::PairLike<T1, T2>@32:15 would-be-dep
+39:38-39:43  mem-init  'first' -> PairLike::first@25:8 in=PairLike::PairLike<T1, T2>@39:15 would-be-dep
+39:44-39:45  expr  'a' -> a@39:27 in=PairLike::PairLike<T1, T2>@39:15
+39:48-39:54  mem-init  'second' -> PairLike::second@26:8 in=PairLike::PairLike<T1, T2>@39:15 would-be-dep
+39:55-39:56  expr  'b' -> b@39:33 in=PairLike::PairLike<T1, T2>@39:15
+45:42-45:44  type  'T1' -> T1@43:11 in=PairGate@46:8
+45:68-45:70  type  'T2' -> T2@44:11 in=PairGate@46:8
+45:14-45:22  nns  'EnableIf' -> EnableIf@12:8 in=PairGate@46:8
+45:80-45:84  type  'type' -> (dependent) q=45:14 in=PairGate@46:8 dep-lookup=type-member
+45:80-45:84  type  'type' -> EnableIf<true, bool>::type@15:11 spec=PairGate@46:8
+45:80-45:84  type  'type' -> (unresolved) key=nttp-type:PairGate@46:8<int, NoDef>#2 naming=EnableIf<false, bool>@12:8 failed
+45:80-45:84  type  'type' -> EnableIf<true, bool>::type@15:11 key=nttp-type:PairGate@46:8<int, int>#2
+58:20-58:22  type  'T1' -> T1@57:17 in=HasPairGate@58:8
+58:24-58:26  type  'T2' -> T2@57:27 in=HasPairGate@58:8
+58:43-58:45  type  'T1' -> T1@57:17 in=HasPairGate@58:8
+58:47-58:49  type  'T2' -> T2@57:27 in=HasPairGate@58:8
+58:34-58:42  template  'PairGate' -> PairGate@46:8 in=HasPairGate@58:8
+58:28-58:33  template  'VoidT' -> VoidT@51:7 in=HasPairGate@58:8
+58:8-58:19  spec-target  'HasPairGate' -> HasPairGate@54:8 in=HasPairGate@58:8
+64:30-64:31  mem-init  'v' -> NoDef::v@63:9 in=NoDef::NoDef@64:15
+64:32-64:33  expr  'x' -> x@64:25 in=NoDef::NoDef@64:15
+67:11-67:19  template  'PairLike' -> PairLike@24:8 in=p0@67:30
+68:11-68:19  template  'PairLike' -> PairLike@24:8 in=p1@68:30
+69:25-69:30  type  'NoDef' -> NoDef@62:8 in=p2@69:32
+69:11-69:19  template  'PairLike' -> PairLike@24:8 in=p2@69:32
+69:38-69:43  type  'NoDef' -> NoDef@62:8 in=p2@69:32
+71:34-71:42  template  'PairLike' -> PairLike@24:8 in=static_assert@71:1
+72:49-72:54  type  'NoDef' -> NoDef@62:8 in=static_assert@72:1
+72:35-72:43  template  'PairLike' -> PairLike@24:8 in=static_assert@72:1
+73:15-73:26  nns  'HasPairGate' -> HasPairGate@54:8 in=static_assert@73:1
+73:38-73:43  expr  'value' -> HasPairGate<int, int>::value@59:27 q=73:15 in=static_assert@73:1
+74:33-74:38  type  'NoDef' -> NoDef@62:8 in=static_assert@74:1
+74:16-74:27  nns  'HasPairGate' -> HasPairGate@54:8 in=static_assert@74:1
+74:41-74:46  expr  'value' -> HasPairGate<int, NoDef>::value@55:27 q=74:16 in=static_assert@74:1
+75:15-75:23  nns  'PairGate' -> PairGate@46:8 in=static_assert@75:1
+75:35-75:37  expr  'ok' -> PairGate<int, int>::ok@47:26 q=75:15 in=static_assert@75:1
+76:15-76:17  expr  'p0' -> p0@67:30 in=static_assert@76:1
+76:18-76:23  member  'first' -> PairLike<int, int>::first@25:8 in=static_assert@76:1
+76:32-76:34  expr  'p1' -> p1@68:30 in=static_assert@76:1
+76:35-76:41  member  'second' -> PairLike<int, int>::second@26:8 in=static_assert@76:1
+76:50-76:52  expr  'p2' -> p2@69:32 in=static_assert@76:1
+76:53-76:59  member  'second' -> PairLike<int, NoDef>::second@26:8 in=static_assert@76:1
+76:60-76:61  member  'v' -> NoDef::v@63:9 in=static_assert@76:1
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 rows=4 unaccounted=0 failed
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 fail=sema_typename_nested_not_found at=31:72
+keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 rows=1 unaccounted=0 failed
+keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 fail=sema_typename_nested_not_found at=45:80
+keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=0
+keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
+keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0
+keys  key=partial:EnableIf@14:8<true, bool> root[0]=true
+keys  key=partial:EnableIf@14:8<true, bool> root[1]=bool
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> fail=child child=nttp-type:PairGate@46:8<int, NoDef>#2
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> delegation=nttp-type:PairGate@46:8<int, NoDef>#2
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[0]=int
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[1]=NoDef
+keys  key=partial:HasPairGate@58:8<int, NoDef, void> root[2]=failed
+keys  key=partial:HasPairGate@58:8<int, int, void> rows=0 unaccounted=0
+keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
+keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
+keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
