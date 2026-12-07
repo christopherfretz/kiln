@@ -161,6 +161,99 @@ def explicit(label, template, before, after):
     return label, template.replace("{site}", SITE + before) + "\n", before, after
 
 
+VT_DECL = "namespace N { inline namespace I { template<class T> extern int vt; } }"
+VT_DEF = "template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }"
+FT_DECL = "namespace N { inline namespace I { template<class T> int g(T); } }"
+FT_DEF = "template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }"
+ALIASES = "namespace A = N::I; namespace B = N;"
+VC_DECL = "namespace N { inline namespace I { template<class T> extern const int vc; } }"
+VC_DEF = "template<class T> constexpr int {site}vc = sizeof(T);"
+VC_CHECK = ("template<int> struct Value {}; static_assert(N::I::vc<int> == sizeof(int)); "
+            "static_assert(__is_same(Value<N::I::vc<long>>, Value<sizeof(long)>));")
+GUIDE = ("namespace N { template<class T> struct S { S(int); }; {site}S(int) -> S<long>; "
+         "static_assert(__is_same(decltype(S(1)), S<long>)); }")
+GUIDE_ARG = ("namespace N { struct Tag {}; template<class T> struct S { S(int); }; "
+             "S(int) -> S<{site}Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }")
+GUIDE_RESULT = ("template<class T> struct S { S(int); }; S(int) -> {site}S<long>; "
+                "static_assert(__is_same(decltype(S(1)), S<long>));")
+GUIDE_NESTED = ("namespace N { template<class T> struct S { S(int); }; "
+                "S(int) -> S<{site}S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }")
+
+OWN_NAMESPACE_CASES = [
+    ("function", "namespace N { int f(int); int {site}f(int); int f(int) { return 1; } }", "N::"),
+    ("extern-function", "namespace N { extern int f(int); extern int {site}f(int); }", "N::"),
+    ("static-function", "namespace N { static int f(int); static int {site}f(int); }", "N::"),
+    ("constexpr-function", "namespace N { constexpr int f(int); constexpr int {site}f(int); }", "N::"),
+    ("after-definition", "namespace N { int f(int) { return 1; } int {site}f(int); }", "N::"),
+    ("nested", "namespace N::M { int f(int); int {site}f(int); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { int f(int); int {site}f(int); } }", "N::I::"),
+    ("variable-definition", "namespace N { extern int v; int {site}v = 1; }", "N::"),
+    ("extern-variable", "namespace N { extern int v; extern int {site}v; int v = 1; }", "N::"),
+]
+
+ENUM_DEFINITION_CASES = [
+    ("scoped", "namespace N { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("unscoped", "namespace N { enum E : int; enum {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("nested", "namespace N::M { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::M::E e) { return int(e); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { enum class E : int; "
+     "enum class {site}E : int { a }; } } int use(N::E e) { return int(e); }", "N::I::"),
+]
+ENUM_CASES = [
+    *(explicit(f"wp4580/{name}/{form}", source, "", after)
+      for name, source, target in ENUM_DEFINITION_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4580/enum-qualifier-removal", ENUM_DEFINITION_CASES[0][1], "N::", ""),
+    explicit("wp4580/alias-shadow", "namespace N { namespace N = ::N; "
+             "enum class E : int; enum class {site}E : int { a }; }", "", "N::"),
+    explicit("wp4580/opaque-enum", "namespace N { enum class E : int; "
+             "enum class {site}E : int; }", "", "N::"),
+]
+
+REDECL_CASES = [
+    *(explicit(f"wp4532/own-{name}/{form}", source, "", after)
+      for name, source, target in OWN_NAMESPACE_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4532/own-global-function", "int f(int); int {site}f(int);", "", "::"),
+    explicit("wp4532/own-global-variable", "extern int v; extern int {site}v;", "", "::"),
+    explicit("wp4532/inline-parent-variable", "namespace N { inline namespace I { extern int v; } extern int {site}v; int I::v = 1; }", "I::", "N::"),
+    explicit("wp4532/inline-parent-function", "namespace N { inline namespace I { int f(int); } int {site}f(int); }", "I::", "N::"),
+    explicit("wp4532/global-qualified-function", "namespace N { int f(int); } int {site}f(int);", "N::", "::N::"),
+    *(explicit(f"wp4532/vt-extern-reopened/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; namespace N::inline I {{ template<class T> int vt = 1; }} int use() {{ return N::vt<int>; }}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-global/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; {VT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-extern-alias/{target}", f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; {VT_DEF}", "A::", target)
+      for target in ("B::", "N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-mixed/{second}/{target}",
+               f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; template<class T> extern int {second}vt; {VT_DEF}",
+               "N::I::", target)
+      for second in ("N::", "::N::", "B::") for target in ("N::", "::N::", "B::")),
+    *(explicit(f"wp4532/ft-decl-global/{target}", f"{FT_DECL} template<class T> int {{site}}g(T); {FT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/ft-decl-alias/{target}", f"{FT_DECL} {ALIASES} template<class T> int {{site}}g(T); {FT_DEF}", "A::", target)
+      for target in ("B::", "N::")),
+    *(explicit(f"wp4532/vt-def-global/{target}", f"{VC_DECL} {VC_DEF} {VC_CHECK}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-alias/{target}", f"{VC_DECL} {ALIASES} {VC_DEF} {VC_CHECK}", "A::", target)
+      for target in ("B::", "N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-enclosing/{target}", f"namespace O {{ {VC_DECL} {VC_DEF} {VC_CHECK} }}", "N::I::", target)
+      for target in ("O::N::", "::O::N::", "::O::N::I::")),
+    *(explicit(f"wp4532/deduction-guide/{target}", GUIDE, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/result/{target}", f"namespace N {{ {GUIDE_RESULT} }}", "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/inline-result/{target}", f"namespace N {{ inline namespace I {{ {GUIDE_RESULT} }} }}", "", target)
+      for target in ("N::", "::N::I::")),
+    explicit("wp4532/deduction-guide/global-result", GUIDE_RESULT, "", "::"),
+    *(explicit(f"wp4532/deduction-guide-result-argument/{target}", GUIDE_ARG, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide-result-nested-template/{target}", GUIDE_NESTED, "", target)
+      for target in ("N::", "::N::")),
+]
+
 EDIT_CASES = [
     explicit("root/block-function", "void f(int); template<class T> void use(T) { void {site}f(int); }", "", "::"),
     explicit("root/block-namespace-function", "namespace N { void f(int); void use() { void {site}f(int); } }", "", "::N::"),
@@ -179,6 +272,43 @@ EDIT_CASES = [
     explicit("shadow/unqualified-variable-partial", "namespace N { namespace Y { struct X {}; } template<class T, class U> constexpr int v = 0; template<class Y> constexpr int v<Y, {site}X> = 1; static_assert(v<int, Y::X> == 1); }", "N::Y::", "Y::"),
     explicit("root/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "::N::"),
     explicit("lengthen/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "N::"),
+    explicit("root/nested-specialization-definition", "namespace N::M { template<class T> int mf(T); template<> int {site}mf<long>(long) { return 1; } }", "", "::N::M::"),
+    explicit("lengthen/nested-specialization-definition", "namespace N::M { template<class T> int mf(T); template<> int {site}mf<long>(long) { return 1; } }", "", "N::M::"),
+    explicit("root/inline-member-definition", "namespace N { inline namespace I { void f(); } void {site}f() {} }", "N::", "::N::"),
+    explicit("lengthen/inline-member-definition", "namespace N { inline namespace I { void f(); } void {site}f() {} }", "N::", "N::I::"),
+    explicit("inline-template/parent", "namespace N { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T) { return 1; } int use() { return g(0); } }", "I::", "N::"),
+    explicit("inline-template/rooted-parent", "namespace N { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T) { return 1; } int use() { return g(0); } }", "I::", "::N::"),
+    explicit("inline-template/global-instantiation", "namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int {site}g(T) { return 1; } template int N::I::g<int>(int);", "N::I::", "N::"),
+    explicit("inline-template/global-call", "namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int {site}g(T) { return 1; } int use() { return N::I::g(0); }", "::N::I::", "::N::"),
+    explicit("inline-template/abbreviated", "namespace N { inline namespace I { int g(auto); } int {site}g(auto) { return 1; } int use() { return g(0); } }", "I::", "N::"),
+    explicit("inline-template/nested-opening", "namespace N::M { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T) { return 1; } int use() { return g(0); } }", "I::", "::N::M::"),
+    explicit("inline-template/two-inline-levels", "namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } template<class T> int {site}g(T) { return 1; } int use() { return g(0); } }", "I::J::", "::N::I::"),
+    explicit("inline-template/rooted-owner", "namespace N { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T) { return 1; } int use() { return g(0); } }", "I::", "::N::I::"),
+    explicit("inline-variable-template/parent", "namespace N { inline namespace I { template<class T> extern int vt; } template<class T> int {site}vt = 3; int use() { return I::vt<int>; } }", "I::", "N::"),
+    explicit("inline-variable-template/global-definition", "namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> int {site}vt = 3; int use() { return N::I::vt<int>; }", "::N::I::", "::N::"),
+    explicit("inline-variable-template/nested-opening", "namespace N::M { inline namespace I { template<class T> extern int vt; } template<class T> int {site}vt; int use() { return I::vt<int>; } }", "I::", "::N::M::"),
+    explicit("inline-variable-template/two-inline-levels", "namespace N { inline namespace I { inline namespace J { template<class T> extern int vt; } } template<class T> int {site}vt = 3; int use() { return N::vt<int>; } }", "I::J::", "::N::I::"),
+    explicit("inline-variable-template/outer-inline-parent", "namespace N { inline namespace I { inline namespace J { template<class T> extern int vt; } } template<class T> int {site}vt = 3; int use() { return N::vt<int>; } }", "I::J::", "::N::"),
+    explicit("inline-variable-template/rooted-owner", "namespace N { inline namespace I { template<class T> extern int vt; } template<class T> int {site}vt = 3; int use() { return I::vt<int>; } }", "I::", "::N::I::"),
+    explicit("inline-variable-template/own-namespace", "namespace N { inline namespace I { template<class T> extern int vt; template<class T> int {site}vt; } int use() { return I::vt<int>; } }", "", "::N::I::"),
+    explicit("inline-template-redeclaration/extern-variable", "namespace N { inline namespace I { template<class T> extern int vt; } template<class T> extern int {site}vt; }", "I::", "N::"),
+    explicit("inline-template-redeclaration/extern-const-before-definition", "namespace N { inline namespace I { template<class T> extern const int vt; } template<class T> extern const int {site}vt; template<class T> constexpr int I::vt = 3; int use() { return N::vt<int>; } }", "I::", "::N::"),
+    explicit("inline-template-redeclaration/extern-reopened-inline", "namespace N { inline namespace I {} } namespace N::I { template<class T> extern int vt; } namespace N { template<class T> extern int {site}vt; } namespace N::I { template<class T> int vt = 3; } int use() { return N::vt<int>; }", "I::", "::N::"),
+    explicit("inline-template-redeclaration/function", "namespace N { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T); template<class T> int I::g(T) { return 3; } int use() { return g(0); } }", "I::", "N::"),
+    explicit("inline-template-redeclaration/function-rooted-parent", "namespace N { inline namespace I { template<class T> int g(T); } template<class T> int {site}g(T); template<class T> int I::g(T) { return 3; } int use() { return g(0); } }", "I::", "::N::"),
+    explicit("inline-template-redeclaration/non-template-extern", "namespace N { inline namespace I { extern int v; } extern int {site}v; int I::v = 3; int use() { return v; } }", "I::", "::N::"),
+    explicit("inline-template-redeclaration/function-own-namespace", "namespace N { template<class T> int g(T); template<class T> int {site}g(T); template<class T> int g(T) { return 3; } int use() { return g(0); } }", "N::", "::N::"),
+    explicit("inline-template-redeclaration/extern-own-namespace", "namespace N { template<class T> extern int vt; template<class T> extern int {site}vt; }", "", "::N::"),
+    explicit("inline-variable-specialization/global-parent", "namespace N { inline namespace I { template<class T> int vt = 0; } } template<> int {site}vt<int> = 3; int use() { return N::I::vt<int>; }", "::N::I::", "::N::"),
+    explicit("inline-variable-partial/global-parent", "namespace N { inline namespace I { template<class T> int vt = 0; } } template<class T> int {site}vt<T*> = 3; int use() { return N::I::vt<int*>; }", "::N::I::", "::N::"),
+    explicit("inline-friend-template/parent", "namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }", "I::", "N::"),
+    explicit("inline-friend-template/unqualified", "namespace N { inline namespace I { template<class T> int g(T); struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int g(T) { return C::secret; } } int use() { return I::g(0); } }", "", "::N::"),
+    explicit("inline-friend-template/global", "namespace N { inline namespace I { template<class T> int g(T); } } struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int N::I::g(T) { return C::secret; } int use() { return N::I::g(0); }", "::N::I::", "::N::"),
+    explicit("inline-friend-template/nested-opening", "namespace N::M { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }", "I::", "::N::M::"),
+    explicit("inline-friend-template/two-inline-levels", "namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int I::J::g(T) { return C::secret; } int use() { return I::J::g(0); } }", "I::J::", "::N::I::"),
+    explicit("inline-friend-template/rooted-owner", "namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int {site}g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }", "I::", "::N::I::"),
+    explicit("inline-non-template-friend/parent", "namespace N { inline namespace I { int g(int); } struct C { private: static constexpr int secret = 3; friend int {site}g(int); }; int I::g(int) { return C::secret; } int use() { return I::g(0); } }", "I::", "::N::"),
+    explicit("inline-friend-specialization/parent", "namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; friend int {site}g<int>(int); }; template<> int I::g<int>(int) { return C::secret; } int use() { return I::g(0); } }", "I::", "::N::"),
     explicit("root/plain-definition", "namespace N { int f(int); int {site}f(int) { return 1; } }", "", "::N::"),
     explicit("remove/using-enum", "namespace N { enum E { a }; using enum {site}E; }", "N::", ""),
     explicit("root/base", "namespace N { struct S {}; } struct D : {site}S {};", "N::", "::N::"),
@@ -191,6 +321,45 @@ EDIT_CASES = [
     explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
     explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
     explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+    *REDECL_CASES,
+    *ENUM_CASES,
+    explicit("wp4512/local-class-inline-parent", "namespace N { inline namespace I { struct CS; } struct {site}CS { static int f() { return 1; } }; } int use() { return N::I::CS::f(); }", "I::", "N::"),
+    explicit("wp4512/primary-class-inline-parent", "namespace N { inline namespace I { template<class T> struct CS; } template<class T> struct {site}CS { static int f() { return 1; } }; } int use() { return N::I::CS<int>::f(); }", "I::", "N::"),
+    explicit("wp4512/global-class-inline-parent", "namespace N { inline namespace I { struct CS; } } struct {site}CS { static int f() { return 1; } }; int use() { return N::I::CS::f(); }", "N::I::", "N::"),
+    explicit("wp4512/member-definition-prefix", "namespace N { struct S { void m(); }; void {site}m() {} }", "S::", "N::S::"),
+    explicit("wp4512/operator-definition-prefix", "namespace N { struct X {}; bool operator==(X, X); } bool {site}operator==(X, X) { return true; }", "N::", "::N::"),
+    explicit("wp4512/reopen-through-inline", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::B { int use({site}X) { return 1; } }", "I::", ""),
+    explicit("wp4512/reopen-direct-child", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::I::B { int use({site}X) { return 1; } }", "I::", ""),
+    explicit("wp4512/reopen-within-outer", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A { namespace B { int use({site}X) { return 1; } } }", "I::", ""),
+    explicit("wp4512/scoped-enum-inline-parent", "namespace N { inline namespace I { enum class E : int; } enum class {site}E : int { a }; } int use(N::E) { return 1; }", "I::", "N::"),
+    explicit("wp4512/unscoped-enum-inline-parent", "namespace N { inline namespace I { enum E : int; } enum {site}E : int { a }; } int use(N::E) { return 1; }", "I::", "N::"),
+    explicit("wp4512/global-enum-inline-parent", "namespace N { inline namespace I { enum class E : int; } } enum class {site}E : int { a }; int use(N::E) { return 1; }", "N::I::", "N::"),
+    explicit("wp4512/enum-first-inline-parent", "namespace N { inline namespace I { inline namespace J { enum class E : int; } } } enum class {site}E : int { a }; int use(N::E) { return 1; }", "N::I::J::", "N::I::"),
+    explicit("wp4512/enum-second-inline-parent", "namespace N { inline namespace I { inline namespace J { enum class E : int; } } } enum class {site}E : int { a }; int use(N::E) { return 1; }", "N::I::J::", "N::"),
+    explicit("wp4512/enum-inline-parent-in-nested-opening", "namespace N::M { inline namespace I { enum class E : int; } enum class {site}E : int { a }; } int use(N::M::E) { return 1; }", "I::", "N::M::"),
+    explicit("wp4512/member-definition-prefix-remove", "namespace N { struct S { void m(); }; void {site}m() {} }", "N::S::", "S::"),
+    explicit("wp4512/member-definition-prefix-root", "namespace N { struct S { void m(); }; } void {site}m() {}", "N::S::", "::N::S::"),
+    explicit("wp4512/member-definition-prefix-unroot", "namespace N { struct S { void m(); }; } void {site}m() {}", "::N::S::", "N::S::"),
+    explicit("wp4512/member-conversion-prefix", "namespace N { struct S { operator int() const; }; {site}operator int() const { return 1; } }", "S::", "N::S::"),
+    explicit("wp4512/member-operator-prefix", "namespace N { struct S { S operator+(S) const; }; } auto {site}operator+(S) const -> S { return {}; }", "N::S::", "::N::S::"),
+    explicit("wp4512/member-operator-prefix-glues", "namespace N { struct S { S operator+(S) const; }; } N::S {site}operator+(S) const { return {}; }", "N::S::", "::N::S::"),
+    explicit("wp4512/static-member-prefix", "namespace N { struct S { static int i; }; int {site}i = 1; }", "N::S::", "S::"),
+    explicit("wp4512/member-template-prefix", "namespace N { struct S { template<class T> void f(T); }; template<class T> void {site}f(T) {} }", "S::", "N::S::"),
+    explicit("wp4512/member-class-template-prefix", "namespace N { template<class T> struct S { template<class U> void f(U); }; template<class T> template<class U> void {site}f(U) {} }", "S<T>::", "N::S<T>::"),
+    explicit("wp4512/member-class-definition-prefix", "namespace N { struct S { struct C; }; struct {site}C {}; }", "S::", "N::S::"),
+    explicit("wp4512/operator-definition-prefix-unroot", "namespace N { struct X {}; bool operator==(X, X); } bool {site}operator==(X, X) { return true; }", "::N::", "N::"),
+    explicit("wp4512/member-definition-different-class", "namespace N { struct S { void f(); }; } namespace M { struct S { void f(); }; } void {site}f() {}", "N::S::", "M::S::"),
+    explicit("wp4512/operator-definition-different-namespace", "namespace N { struct X {}; bool operator==(X, X); } namespace M { using N::X; bool operator==(X, X); } bool {site}operator==(X, X) { return true; }", "N::", "M::"),
+    explicit("wp4512/literal-operator-prefix", 'namespace N { int operator""_demo(unsigned long long); } int {site}operator""_demo(unsigned long long) { return 1; }', "N::", "::N::"),
+    explicit("wp4512/member-ctor-prefix", "namespace N { struct S { S(); }; {site}S() {} }", "S::", "N::S::"),
+    explicit("wp4512/member-dtor-prefix", "namespace N { struct S { ~S(); }; {site}~S() {} }", "S::", "N::S::"),
+    explicit("wp4512/member-class-root-disallowed", "namespace N { struct S { struct C; }; } struct {site}C {};", "N::S::", "::N::S::"),
+    explicit("wp4512/nested-member-prefix", "namespace N { struct A { struct B { void f(); }; }; } void {site}f() {}", "N::A::B::", "::N::A::B::"),
+    explicit("wp4512/member-friend-prefix", "namespace N { inline namespace I { struct S { void f(); }; } } struct C { static int p() { return 1; } friend void {site}f(); }; void N::I::S::f() { C::p(); }", "N::I::S::", "N::S::"),
+    explicit("wp4512/enum-own-namespace", "namespace N { enum class E : int; enum class {site}E : int { a }; } int use(N::E) { return 1; }", "", "N::"),
+    explicit("wp4512/nonmember-friend-removes-qualification", "namespace N { inline namespace I { void f(); } struct C { friend void {site}f(); }; }", "I::", ""),
+    explicit("wp4512/friend-template-inline-parent", "namespace N { inline namespace I { template<class T> void g(T); } } struct C { static int p() { return 1; } template<class T> friend void {site}g(T); }; template<class T> void N::I::g(T) { C::p(); } template void N::I::g<int>(int);", "N::I::", "N::"),
+    explicit("wp4512/friend-template-rooted-inline-parent", "namespace N { inline namespace I { template<class T> void g(T); } } struct C { static int p() { return 1; } template<class T> friend void {site}g(T); }; template<class T> void N::I::g(T) { C::p(); } template void N::I::g<int>(int);", "N::I::", "::N::"),
 ]
 
 

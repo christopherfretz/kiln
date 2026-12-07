@@ -1,17 +1,19 @@
 25:32-25:33  type  'T' -> T@25:19 in=Outer::PP@25:29
 25:51-25:52  nns  'U' -> U@21:17 in=Outer::PP@25:29
-25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29
+25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29 dep-lookup=type-member
 25:54-25:55  type  'X' -> S1::X@12:9 spec=Outer<S1>@21:27
 25:54-25:55  type  'X' -> S2::X@16:9 spec=Outer<S2>@21:27
 25:66-25:67  nns  'T' -> T@25:19 in=Outer::PP@25:29
-25:69-25:70  type  'Y' -> (dependent) q=25:66 in=Outer::PP@25:29
+25:69-25:70  type  'Y' -> (dependent) q=25:66 in=Outer::PP@25:29 dep-lookup=type-member
+25:69-25:70  type  'Y' -> (unresolved) key=partial:Outer<S1>::PP@25:29<NoY, void> naming=NoY@19:8 failed
 25:69-25:70  type  'Y' -> S1::Y@13:9 key=partial:Outer<S2>::PP@25:29<S1, void>
 25:69-25:70  type  'Y' -> S2::Y@17:9 key=partial:Outer<S1>::PP@25:29<S2, void>
 25:35-25:41  template  'void_t' -> void_t@10:27 in=Outer::PP@25:29
 25:29-25:31  spec-target  'PP' -> Outer::PP@22:43 in=Outer::PP@25:29
 31:37-31:38  type  'T' -> T@31:17 in=vt@31:34
 31:56-31:57  nns  'T' -> T@31:17 in=vt@31:34
-31:59-31:60  type  'Y' -> (dependent) q=31:56 in=vt@31:34
+31:59-31:60  type  'Y' -> (dependent) q=31:56 in=vt@31:34 dep-lookup=type-member
+31:59-31:60  type  'Y' -> (unresolved) key=partial:vt@31:34<NoY, void> naming=NoY@19:8 failed
 31:59-31:60  type  'Y' -> S1::Y@13:9 key=partial:vt@31:34<S1, void>
 31:40-31:46  template  'void_t' -> void_t@10:27 in=vt@31:34
 31:34-31:36  spec-target  'vt' -> vt@30:48 in=vt@31:34
@@ -34,12 +36,20 @@
 36:15-36:17  expr  'vt' -> vt@31:34 found=vt@30:48 in=static_assert@36:1
 37:18-37:21  type  'NoY' -> NoY@19:8 in=static_assert@37:1
 37:15-37:17  expr  'vt' -> vt@30:48 found=vt@30:48 in=static_assert@37:1
+keys  key=partial:Outer<S1>::PP@25:29<NoY, void> rows=1 unaccounted=0 failed
+keys  key=partial:Outer<S1>::PP@25:29<NoY, void> fail=sema_typename_nested_not_found at=25:69
+keys  key=partial:Outer<S1>::PP@25:29<NoY, void> root[0]=NoY
+keys  key=partial:Outer<S1>::PP@25:29<NoY, void> root[1]=failed
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[0]=S2
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[1]=void_t<typename S1::X, typename S2::Y>
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[0]=S1
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[1]=void_t<typename S2::X, typename S1::Y>
+keys  key=partial:vt@31:34<NoY, void> rows=1 unaccounted=0 failed
+keys  key=partial:vt@31:34<NoY, void> fail=sema_typename_nested_not_found at=31:59
+keys  key=partial:vt@31:34<NoY, void> root[0]=NoY
+keys  key=partial:vt@31:34<NoY, void> root[1]=failed
 keys  key=partial:vt@31:34<S1, void> rows=1 unaccounted=0
 keys  key=partial:vt@31:34<S1, void> root[0]=S1
 keys  key=partial:vt@31:34<S1, void> root[1]=void_t<typename S1::Y>

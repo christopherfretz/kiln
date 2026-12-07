@@ -171,6 +171,9 @@ struct DeclNode {        // 28 bytes
     data: u32,           // index into the kind's payload arena (0 = none)
 }
 ```
+- `DeclFlags::USED` records the completed translation unit's odr-use
+  on the entity's first declaration (spec/sema.md §5.2, "The
+  `DeclFlags::USED` contract").
 - `misc.first`/`misc.definition` are query caches the arena owns
   (WP-655): set, `Ast::first(d) == d` / `Ast::definition(d) == Some(d)`;
   clear means "ask the redeclaration group" (§4.4). `DeclArena::push`
@@ -2021,6 +2024,72 @@ It reports candidate sets at using-declarations and at names found through
 using-declarations or using-directives. Overload resolution requires its
 own proof.
 
+##### Designator lookup on the finished unit (WP-3872)
+
+`kiln_driver::designator_lookup(&FrontEnd, &str, DesignatorOptions)`
+accepts a C++ qualified declarator-id, including a leading `::`, with an
+optional parameter-declaration-clause and member cv/ref qualifiers. It
+returns the first declaration of each designated entity as a `DeclId` in
+the original AST, ordered by creation. The C++ parser resolves the
+qualifier and reads types in the nominated scope. A `decltype`-specifier
+is invalid as a declarator qualifier. The fragment takes no
+return type, default argument, exception specification or trailing return
+type. It uses C++ tokens without macro expansion.
+
+For the terminal name, the query performs the redeclaration lookup of
+[dcl.meaning]/1 in the nominated context and its inline namespace set.
+It follows neither using-directives nor class bases for that name. A
+using-declaration can resolve an intermediate qualifier, and a terminal
+using-declaration is an error when no actual declaration matches.
+`DesignatorOptions::include_hidden_friends` enables declarations otherwise
+available only to ADL, and defaults to false.
+Uninstantiated dependent friend patterns and implicitly declared special
+members are excluded. Members of an uninstantiated class template
+pattern and conversion function templates are outside this query.
+
+A bare name may designate an overload set. A parameter clause matches
+adjusted canonical parameter types, with top-level cv removed, and also
+matches variadic status, explicit object parameters and member cv/ref
+qualifiers. It identifies one declaration, with ambiguity reported as an
+error. Results that are not
+an overload set are ambiguous without a clause as well, including same
+signatures in distinct inline namespaces. A bare template name can
+designate its template declaration. A name with a parameter clause and
+no template argument list selects a non-template function. To select an
+existing function template specialization with a clause, use a terminal
+template-id, such as `n::f<int>(int)` or `n::f<>(int)`. Without a clause,
+the supplied arguments and template defaults must identify the
+specialization. Class and variable template-ids can also designate
+existing specializations. A specialization made only while answering
+a query cannot appear in the result.
+
+The query returns `DesignatorError` for malformed input, a qualifier
+that cannot resolve, no matching declaration, a using-only result or
+ambiguity. `ScratchSetup` means the unit did not end at rest, for
+example after a fatal diagnostic, or the private parsing context could
+not be constructed. The original TU's AST, source manager and diagnostics
+are unchanged.
+Lookup uses the finished unit's module visibility, including names
+made visible through imports.
+The front end retains the semantic side tables used by the PCH snapshot
+path, including inherited defaults, module visibility, and template
+instantiation state. `kiln_driver::with_designator_session(frontend, f)`
+restores one private copy of those tables, the AST, the evaluator, and
+the source manager. The closure can make multiple queries through
+`DesignatorSession::lookup`. The one-shot function runs a single lookup
+in such a session. A pending member-reference error from forming the
+qualifier yields `InvalidQualifier`. Pending errors from the terminal
+name or its parameters yield `InvalidDesignator` when lookup would
+otherwise succeed or report `NotFound`. The query discards its scratch
+state after a parse or semantic
+error, when the semantic context has unfinished expression work, when the
+fragment can declare a type or local name, or when lookup changes the
+declaration tables or expands a template beyond forming its defaults. The
+next query pays the full cost of restoring this translation unit's finished
+state, including when the previous query diagnosed a miss. A fatal diagnostic
+requires an independent restore for each remaining query. Other lookups reuse their
+scratch state, and allocations can accumulate until the session ends.
+
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of
 namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
@@ -2705,16 +2774,72 @@ WP-3994.
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
 unit's written references, source, preprocessing record and a proposed
 namespace view. `requal_admissible(&session, row, target, rooted)` checks
-an insertion before an unqualified name. `respell_admissible(&session,
+an insertion before an unqualified name, including the leading `::`
+token boundary. It refuses declarator-id terminal rows as
+`DeclarativeRow`. `respell_admissible(&session,
 row, replaced, target, rooted)` replaces the first `replaced` named
 components of a qualified name. Its domain includes declarative rows
 such as using-declarators and explicit-specialization targets. Both take
 a target namespace `NsRef` and return the named components to write,
 with a leading `::` when `rooted` is true. A zero-component replacement
 with the translation unit as target and `rooted == false` tests the
-existing spelling. The terminal identifier and any components beyond
+existing spelling. The terminal name and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
+
+For a qualified operator or literal-operator declarator-id, lookup uses
+the recorded typed name and compares the full candidate set. The edit
+retains every token of the operator-function-id. For a conversion
+redeclaration, the query can replace only the namespace components before
+the class. It proves that the retained class name still denotes the same
+class and keeps its member lookup and conversion-type-id. A conversion
+with an edited namespace view gives `ConversionTypeLookup` because the view may
+change lookup inside the retained type-id (WP-4645).
+
+For a kept out-of-line member definition whose enclosing class moves,
+the class definition must be pasted before the member declarator, in a
+namespace the declarator's lexical namespace encloses. Lookup at that
+exact declarator must still find the same first class component. The
+same proof applies when a class template or an enclosing class carries
+the member. Only this owner's out-of-line declarations are treated as
+separately editable. Ordinary namespace lookups still refuse a class
+move that leaves an out-of-line declaration.
+
+`respell_member_declarator_admissible` checks one requested form of an
+out-of-line member declarator. Each result carries the namespace
+components and the affected source locations, or a reason for refusing
+the form. Unrooted qualification uses the ordinary replacement query
+for any declarator shape. Its lookup starts in the declarator's lexical
+context and can be shadowed by an enclosing namespace or a using-directive.
+A parenthesized rooted declarator-id such as `R (::ns::X::f)(...)` or
+`R (::ns::X::count) = 7` requires supported syntax and a safe macro
+boundary. A rooted declarator-id and trailing return
+`auto ::ns::X::f(...) -> R` also requires the same return-type binding
+after re-entering the class and its namespace. A class member, parameter,
+or destination-namespace name can change that binding.
+The caller writes the leading `::` for the rooted forms.
+
+The exact class lookup treats an owner's explicit member specializations
+as separately editable when the class comes from the moved primary.
+A kept class redeclaration, class specialization, or explicit instantiation
+still blocks the class move. Member friend declarations require separate
+evidence.
+The caller checks other names in the retained signature and body
+independently (WP-4671).
+
+`respell_namespace_declarator_admissible(&session, terminal, replaced,
+target, form)` checks a kept qualified namespace function or variable
+declarator under the supplied view (WP-4694). It uses the same
+`MemberDeclaratorForm` and edit record. The requested forms are
+independent. Unrooted lookup begins at the exact original lexical
+site, with the normal shadowing and ambiguity checks. A parenthesized
+rooted spelling such as `Box<int> (::ns::f)()` or `int (::ns::v) = 1`
+uses the parenthesis as its token boundary and checks the preceding
+token for macro invocation. A trailing return uses a rooted
+declarator after `auto` and checks each relocated type or template name
+and qualifier in the re-entered owner, including shadowing by
+parameters. The class member queries use the same return-type rules.
+A variable gives `TrailingReturnForm`.
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
@@ -2734,6 +2859,73 @@ gives `NoEvidence`. At the same offset in kept text, the paste precedes
 the qualifier edit. If both are insertions, supply one edit containing
 the pasted text followed by the qualifier.
 
+`respell_out_of_line_in_place(&session, terminal, openings, new_root)`
+checks a qualified ordinary function or variable definition when a
+caller renames selected lexical openings at their original positions
+(WP-4645). Use a session with the empty counterfactual and pass the
+`Redecl` terminal row. Each selected `NamespaceDef` ID designates the
+outermost namespace opening that contains it, including the first
+component of a nested-namespace-definition. The caller replaces the
+name of that outermost opening with the fresh root name. The query
+returns the revised path, which the caller writes with a leading `::`
+in place of the definition's qualifier.
+
+`respell_namespace_declarator_in_place(&session, terminal, openings,
+new_root, form)` checks the same original-site opening rename and
+returns the source edits for one requested namespace member form.
+It proves the unrooted leading component has a unique binding at
+the site and checks the parenthesized and trailing forms independently.
+The return-type lookup can use a proved lookup through the selected
+openings and names directly owned by an unchanged namespace.
+Unproved names, including possible contributions from a projected
+using-directive, give `TrailingReturnLookup`.
+
+The query reads each declaration at its original translation-unit
+position. A prior ordinary declaration in a selected opening must own
+the definition, and the complete set found by the proposed spelling
+must match the original set. A redeclaration of a carried candidate
+left in an unselected opening, a missing earlier overload or a
+destination root already present in the unit gives
+`QualifierUnstable`. The query refuses inline lookup contributions
+and using-declarations whose contributed set it cannot prove. The
+original lookup can reach the definition's namespace through a
+using-directive.
+
+`respell_member_declarator_in_place(&session, terminal, openings,
+new_root, form)` uses the same opening plan for an out-of-line class
+member definition (WP-4688). It returns the member declarator edit and
+the exact range of its old namespace prefix, including a written root
+when present. Replace that range with the new path and retain the class
+qualifier and member name. For an unqualified class component the range
+is empty. Apply the parenthesized and trailing-return edits using the
+returned declarator-id and return-type ranges.
+
+Lookup compares the class found in the renamed openings at the original
+position with the written class. The member definition may appear at
+file scope or in a selected opening that encloses its renamed owner. A
+definition in a retained sibling opening gives `QualifierUnstable`.
+Class redeclarations left in the old namespace give
+`KeptClassRedeclaration`. The class-template proof allows separate edits
+to explicit member specializations and refuses kept explicit
+instantiations. Friends require separate evidence.
+
+Request each form independently. An unrooted path needs the fresh root
+to be free of shadows at the use. Adding a root after a return type uses
+parentheses or a trailing return. A named trailing return must keep the
+original type after entering the class and the selected namespace
+openings. A type binding through a using-directive that the projection
+cannot prove gives `TrailingReturnLookup`.
+
+The ordinary namespace query needs editable file text for the selected
+opening names and the written declarator-id. The member query also checks
+the boundaries and return-type text of its additional edits. Directives
+and macro expansions in an opening's body, including an unrelated
+reopening, do not invoke the cut-and-paste rules. The queries use the
+unit's declaration identities and types to certify the definition's
+declarator-id. Check references in the signature and body and uses
+elsewhere separately, including argument-dependent lookup from retained
+associated namespaces and uses through the old namespace path.
+
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation
@@ -2743,7 +2935,7 @@ splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
 boundary check uses preprocessing tokens, skipping comments.
-The trivia check includes the terminal identifier when lookup is for a
+The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
@@ -2774,11 +2966,34 @@ does not determine the directive's lexical scope.
 | Body, including ctor-initializers and enumerators, or a use outside a qualified declaration header | The written reference's enclosing context |
 
 An unqualified declarative head uses its own written opening, including
-its function for a block-scope declaration. Block-scope declarator-ids
-cannot acquire a qualifier. An ordinary function definition in its own
-namespace gives `GccPortability` for added qualification. An explicit
-function specialization can qualify its template-id there. Every
-using-declarator requires a nested-name-specifier, including later
+its function for a block-scope declaration. A block-scope declarator-id
+or the leading name or result template-id of a deduction guide cannot
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+the written `->` to identify the result template-id. Names in its template
+arguments still use the ordinary lookup checks. A qualified non-template
+redeclaration in the entity's own namespace gives `GccPortability`,
+including an `extern` redeclaration and a definition. An unrooted enum
+definition can name its own namespace when each qualifier component names
+a namespace directly (WP-4580). A non-template redeclaration may name
+the enclosing namespace of its inline namespace from that enclosing
+namespace. A primary function template definition, a primary variable
+template redeclaration, and a friend function template declaration require
+a qualifier that directly owns the template. GCC can reject a primary variable
+template redeclaration through an inline parent when another redeclaration
+names the same inline parent. A non-defining primary function template
+redeclaration also requires direct ownership when the qualifier names the
+lexical namespace or one in its inline set. In
+these cases GCC can treat an inline parent's spelling as a separate
+template or fail to grant friendship to the template in the inline
+namespace. A qualified primary function template definition or variable
+template redeclaration in its own namespace also gives `GccPortability`.
+Ordinary friends and friends naming a function template specialization
+can still name an inline parent when the lookup and ownership checks
+pass. An explicit function specialization can qualify its template-id
+in its own namespace, including in a nested namespace opening such as
+`namespace N::M { ... }`. Every using-declarator requires a
+nested-name-specifier, including later
 entries in a list. A retained class template-id counts as a qualifier.
 A using-enum declaration may use an unqualified enum name.
 For an unrooted spelling, lookup must find the original declaration
@@ -2834,8 +3049,8 @@ The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
 and a query on a prefix of a nested head. A class specialization
 definition also refuses a qualifier that names the lexical namespace.
-A declaration without a body can retain either qualification when its
-lookup and ownership checks pass. A qualified
+A class declaration without a body can retain either qualification when
+its lookup and ownership checks pass. A qualified
 variable-template specialization or instantiation that names the lexical
 namespace gives the same reason. When a qualified specialization or
 function or variable instantiation names an enclosing inline parent, the query reports
@@ -2845,14 +3060,39 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
-For a qualifier component of a template directive, the query also checks
-the complete proposed name for the same portability refusals (WP-4427).
+For an ordinary class or primary class-template definition, qualifying the
+name with the lexical namespace gives `GccPortability`. For these definitions
+and enum definitions, changing the namespace named by the qualifier gives
+`QualifierUnstable` even if ordinary lookup reaches the same declaration
+through an inline namespace. Clang 19 and 22 can attach the definition to
+the written enclosing namespace and change its symbols (WP-4512).
 
-Dependent names, class-member paths, and source forms without sufficient lookup
-evidence are refused. A recorded associated set can affect a call even
+For a qualifier component of a template directive, a primary function or
+variable template redeclaration, or a friend function template declaration,
+the query also checks the complete proposed name for the same portability
+refusals (WP-4427, WP-4504, WP-4527).
+An edit queried on the prefix of a redeclaration or specialization also
+requires the complete declarator-id check. A member declarator's namespace
+prefix, including one in a friend declaration, may be edited when its first
+class qualifier keeps its binding and the rest of the qualified name
+remains as written. When the view changes, a member's out-of-line
+declaration must still appear in a namespace enclosing the class.
+The query gives `NoEvidence` if the view individually adds or removes the
+class. For a namespace-scope operator or literal operator declarator,
+the check uses the declared name and compares the lookup sets. It can
+reconstruct the original lookup from the written site when the route is
+incomplete (WP-4512).
+
+Dependent names and source forms without sufficient lookup evidence are
+refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
+An edit gives `NoEvidence` when either spelling relies on unrooted lookup
+inside a reopening with an omitted inline parent, including nested scopes
+in that opening. The written parent can give a different unqualified
+lookup from the semantic parent, as in `namespace A::B` when `B` was
+declared in `A::I` and `I` is inline (WP-4512).
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all
@@ -2864,6 +3104,153 @@ the file location. Missing tag evidence gives `NoEvidence`. The exact
 path certifies the program produced by applying all of the proposed
 edits, including effects on preprocessing
 and declaration identity.
+
+###### Retained openings after a namespace split (WP-4697)
+
+`RequalSession::with_retained_openings` projects the retained side of an in-place
+namespace split. The plan identifies the renamed lexical openings as for
+WP-4645 and a fresh destination root that exists only in the projection.
+The session uses the empty `NsCounterfactual`. The other openings of the
+source namespace and their declarations keep their original namespace path
+and translation-unit positions. Declarations in the renamed openings contribute
+at the destination path. Each reopening is partitioned by its lexical opening,
+including nested namespace definitions. Each side's first unnamed-namespace
+opening carries its own implicit using-directive.
+Lookup compares the projected candidate set and declarator ownership against
+the original unit's evidence.
+
+The plan can include added namespace-scope using-directives. Each addition
+supplies its insertion site, the path to write, whether the spelling is rooted
+and the intended namespace's canonical path from global scope. The site must
+be at a declaration boundary within one namespace opening or at file scope.
+A site within a declaration, within a braced linkage-specification or export
+block, a macro expansion or a different source file from the opening is
+refused. Look up the written path at
+the directive's site in its projected lexical namespace under the namespace-name
+lookup rules of [namespace.udir]. In a renamed opening this lookup starts in
+the destination namespace. It must find the specified projected namespace.
+A missing, ambiguous, or differently bound nomination gives
+`DirectiveNomination`. A site whose lexical namespace or translation-unit
+order cannot be established gives `DirectiveSite`.
+Added directives participate in qualified and unqualified lookup with the same
+visibility, transitive closure, inline-namespace and nearest-common-namespace
+rules as written directives. They take effect at their supplied position,
+before an existing token at that position, in input order for coincident sites.
+Each directive's name is resolved after earlier additions and before its own
+edge takes effect.
+
+The ordinary insertion and replacement queries and the declarator form queries
+use this projected lookup for a retained declaration. Unrooted and rooted
+forms are checked independently at the written site. The projected lexical
+namespace must still enclose the declarator's owner, and an earlier owning
+declaration must remain in the retained namespace ([namespace.memdef]/2,
+[dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
+using-directive and still require a parenthesized declarator-id or trailing
+return to separate it from a leading type. Trailing return certification also
+compares the return-type lookup after re-entering the projected owner. Macro,
+source-boundary and declarator-shape refusals still apply. An affected lookup
+or ownership that cannot be proved from exact evidence refuses certification.
+The caller checks other names in the declaration and body, the remaining edits
+and any later lookups the added directives can affect, including references
+whose spelling stays in place — for example, an unqualified leading return type
+such as `Local legacy::route::make()` when an added directive makes `::Local`
+and `mason::Local` ambiguous.
+
+###### In-place wrap segments within a namespace split (WP-4710)
+
+`RequalSession::with_split_segments` generalizes `with_retained_openings` when a
+single physical lexical namespace opening is split in place by close/reopen wraps
+into ordered half-open segments `[start, end)`. The caller supplies both
+`edited_openings: &[DeclId]` (the set of physical lexical namespace openings the
+plan edits — renames or splits) and `segments: &[OpeningWrapSegment]`. Each
+`OpeningWrapSegment` names a physical lexical namespace opening (a top-level
+opening of the old root or a nested namespace opening inside one, including
+C++17 nested-namespace-definition components and unnamed namespaces), optional
+`start` (`None` = opening's `{`) and `end` (`None` = opening's `}`) boundary
+locations, and a `SplitSide` (`Retained` or `Moved`).
+
+Completeness obligation: every opening listed in `edited_openings` must be a
+valid namespace opening described in `segments`, and every opening in
+`segments` must either be listed in `edited_openings` or be a nested opening
+whose enclosing top-level opening is listed in `edited_openings`. Construction
+refuses with a `SplitSegmentRefusal` naming `opening: Some(op)` when any
+opening in `edited_openings` is invalid or missing from `segments`, and refuses
+naming both the offending segment index and opening when any opening in
+`segments` is not covered by `edited_openings`. Every opening not listed in
+either set is treated as wholly `Retained`. `with_retained_openings` accepts
+either top-level or nested openings (including components of a
+nested-namespace-definition), resolves each selected opening to its enclosing
+top-level opening, lowers that deduplicated set to one whole-opening `Moved`
+segment (`start: None, end: None`) per root opening, passes it as both
+`edited_openings` and `segments`, and delegates to the same projection.
+
+Half-open containment `[start, end)` applies to every segment: a boundary at a
+declaration's `decl_extent.full.lo` places that declaration in the later segment
+`[boundary, ...)`, and a boundary at `decl_extent.full.hi` places it in the
+earlier segment `[..., boundary)`. Gap material (comments and written
+`using namespace` directives) belongs to the segment containing it. Adjacent
+segments on the same side (`Retained` to `Retained` or `Moved` to `Moved`) are
+accepted as explicit close/reopen boundaries and remain subject to every
+boundary, no-straddle, reopen-chain, and `at_boundary` check. A plan with no
+`Moved` segments (every segment `Retained`) is also accepted as a valid
+projection in which no destination namespace is opened and every declaration
+stays in its original namespace, while still validating `new_root`,
+`edited_openings`, and any explicit cut boundaries.
+
+A close/reopen at boundary `loc` closes and reopens the entire root-to-run
+physical brace chain from the top-level opening down to the innermost opening
+containing `loc` (including C++17 nested-namespace-definition prefix components
+sharing that brace group). For a segmented nested opening `C` inside parent `P`,
+both styles of parent tiling are accepted: (i) `P` repeats `C`'s inner boundaries
+with identical offsets and side transitions, or (ii) `P` splits only outside `C`
+while `C`'s initial and final segment sides match `P`'s active side immediately
+before and after `C`. The nested split stack invariant requires `C`'s initial
+segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
+side to match `P`'s active side at `C`'s exit.
+
+The no-straddle rule applies to leaf/text-owning declarations and unsegmented
+nested namespace openings (segmented nested openings may straddle their parent's
+tiling). Any non-namespace declaration or unsegmented nested opening whose
+`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
+against the opening's boundaries is refused. Every boundary is also refused if
+it cuts a declaration, lies inside a macro expansion, lies inside a braced
+linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
+`export { ... }` block (including namespaces lexically nested under one, naming
+the enclosing `LinkageSpec` or `Export` declaration in `decl`), lies in a
+different source file from the opening, relies on a macro-expanded close/reopen
+token (`namespace` or any reopened path identifier), or reopens any opening in
+its root-to-run brace chain that is inline (whether written `inline` or
+reopening an earlier `inline` namespace) or carries attributes
+(`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
+reopen chain, including C++17 nested-namespace-definition components sharing a
+brace). Whole-opening renames (`start: None, end: None`
+with no cuts) keep their original header and still accept attributed openings
+and nested inline openings. Every refusal from
+`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
+offending segment index, opening `DeclId`, boundary `Loc`, and declaration
+`DeclId` where applicable, together with the closed `RequalReason`.
+
+In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
+declaration and written `UsingDirective` resolves in the projected `NsRef`
+(`Real` or `New`) of the unique segment containing its extent while keeping its
+original translation-unit position; splitting redeclarations of one entity
+across `Real` and `New` refuses with `SplitRedeclaration`. A projected namespace
+exists at a lookup limit iff at least one opening or segment of that namespace
+(or of a descendant reopening it along its root-to-run brace chain) starts before
+that limit and is module-visible. Each projected parent carries an implicit
+using-directive edge to its projected unnamed child starting at that side's
+earliest unnamed opening or segment start, and inline namespaces require each
+side's first opening to be written `inline` and cannot be reopened at a cut
+boundary.
+
+`AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
+(`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
+inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming
+the offending segment, `Some(BoundarySide::EndsSegment)` resolves the directive
+in the segment ending at `at` (before the close/reopen takes effect), and
+`Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
+(after the close/reopen takes effect). When `at` is not on a segment boundary,
+any `Some(...)` value refuses with `DirectiveSite`.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
@@ -3860,8 +4247,15 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   initializer included); the concept, for one in its
   constraint-expression; else the lexical context (a class, a namespace
   or the translation unit, e.g. for a `static_assert`). A
-  requires-expression's parameter scope is skipped. An instantiated
-  closure has the instantiated owner (spec/sema-lambda.md §3.6).
+  requires-expression's parameter scope is skipped. Substitution maps the
+  pattern's owner where that owner is instantiated (spec/sema-lambda.md
+  §3.6). A closure rebuilt while checking a requirement in a deferred
+  noexcept-specifier retains the pattern closure's written owner, including
+  within lambda bodies in the specifier (WP-4478). Its lexical context is
+  the pattern's requires-expression body, whose member list includes each
+  rebuilt closure. At Clang compatibility 19 its semantic context supplies
+  the ABI numbering; at Clang compatibility 22 it has no mangling number
+  (WP-4503).
   Stored in the cold map `ColdDeclData::closure_owner` (own `MemRow`
   "closure_owner"), keyed by the closure record, only where the owner
   differs from the closure's semantic context (`closure_owner_default`,
@@ -3944,7 +4338,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
-| a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
+| a destructor call's written destroyed type | `MemberExpr`, `CXXPseudoDestructorExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784, WP-4668, WP-4715): on a destructor `MemberExpr`, stored when the destroyed type contains a written expression (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) or when written references are enabled (`has_written_exprs(destroyed) || records_written_refs()`), preserved across derived-to-base/qualification `MemberExpr` rebuilds (`bind_object_argument`) and template instantiation without mutating declaration flags; on a `CXXPseudoDestructorExpr`, reads its resolved destroyed type directly (not `QualType::DEPENDENT`); AST dumps stay unchanged |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -4169,6 +4563,8 @@ struct MemberSpecInfo { instantiated_from: DeclId, kind: SpecKind, point_of_inst
 for decls with a `TemplLink`, and a sparse map for other kinds
 (`Field`, `EnumConstant`, `ParmVar`, `Typedef`, `UsingShadow`, local
 decls), so every instantiated decl reaches its pattern in O(1).
+A member-template parameter whose default is substituted reaches its
+pattern through the sparse map in either recording mode (WP-4637).
 An unnamed member class (`struct { T x; } m;`, an anonymous struct or
 union, nested ones, those of member class templates and partial
 specializations) is a `MemberOfSpecialization` of the class it is
@@ -5601,7 +5997,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -5905,6 +6301,86 @@ the declaration-extent table, another opt-in table (§19.5). Carried:
 the snapshot section's `groups` and `group_decls` (§18.10.1) and the
 module image `refs` section's trailing groups (§18.10.2).
 
+#### 18.3.2 Function-prototype parameter text owners (WP-4702)
+
+A parameter of a function type that does not declare a function or lambda —
+for example, in a default template argument (`template<class T, typename
+Pred = bool (*)(const decltype(*value<T>()) &)> bool has();`), a template
+parameter type (`template<bool (*P)(...)>`), an alias target (`using F =
+...`), a `typedef`, a callback field (`Ret (*callback)(...)`), a nested
+callback inside a function parameter (`void sort(T *, T *, int (*cmp)(const
+T *, const T *))`), a class-template partial-specialization pattern
+(`template<class R, class... A> struct traits<R (*)(A...)>`), a function
+type nested as a template argument (`Fn<R(Arg &)>` as a field, variable,
+function parameter, or nested inside another `Fn<...>`), or a doubly-nested
+prototype (`void (*(*)(A))(B)`) — is still represented as a `ParmVar` and
+still claims the written-reference rows inside its own parameter-declaration
+(preserving `enclosing` and all existing dumps). Because no function
+declaration adopts it, its AST `ctx` remains the surrounding lexical scope
+(often a namespace or class), which does not identify the declaration whose
+source text holds the prototype.
+
+To publish the canonical text-owning declaration without changing row
+ownership, `WrittenRefs` keeps a sparse sorted side table
+`proto_param_owners: Vec<(DeclId, DeclId)>` mapping each claimed
+function-prototype `ParmVar` to its canonical real text-owning declaration:
+
+- `WrittenRefs::prototype_param_owner(param: DeclId) -> Option<DeclId>`
+  returns `Some(owner)` for a recorded, claimed function-prototype
+  `ParmVar` and `None` for non-prototype declarations (including real
+  function and lambda parameters, whose AST `ctx` is already their owning
+  function), for unowned prototype parameters, or when recording is off.
+- `WrittenRefs::prototype_param_owners() -> &[(DeclId, DeclId)]` returns
+  all recorded `(param, owner)` pairs sorted by `param`.
+- `WrittenRefs::text_owner(decl: DeclId) -> DeclId` returns
+  `prototype_param_owner(decl).unwrap_or(decl)`.
+
+**Invariants and ownership rules.** Every key is a `DeclKind::ParmVar` and
+every value is a real declaration — never another `ParmVar` and never a
+non-owning lexical scope (`TranslationUnit`, `Namespace`, `LinkageSpec`,
+`Export`, `RequiresExprBody`). Prototype parameters parsed inside a
+non-owning scope (or inside an out-of-line declarator qualifier scope such
+as `S::f`) are held in a parse-time pending list until a real declaration
+claims them; if no declaration claims them they are never published
+(`prototype_param_owner` returns `None`, `text_owner` returns `param`).
+
+- **Templates, control-flow declarations, and friend classes.** For a
+  template, the owner is its templated pattern declaration (matching
+  `enclosing`). For template heads (template-parameter defaults and
+  non-type template parameter types), `catch` and range-`for` variables,
+  and friend class declarations, the owner is the outermost claiming
+  declaration (the template pattern, the enclosing function, or the
+  befriending class), not an inner declaration. For a late-parsed default
+  argument of an adopted function or friend parameter, the owner is the
+  owning function or friend.
+- **Lambdas.** For a prototype inside a lambda (parameters, return type,
+  or body), the owner is the closure's call operator (`CXXMethod`), which
+  has no `decl_extent` (consistent with real lambda parameters).
+- **Non-template tag head attributes.** Non-template class and enumeration
+  declarations claim prototype parameters in their head attributes (for
+  example `struct alignas(sizeof(void (*)(Num))) AL {};`) for the
+  declared tag without changing `WrittenRef::enclosing` rows.
+- **Unowned shapes.** Explicit instantiations of function and variable
+  templates (`template void hi<void (*)(Tag)>(void (*)(Tag));`,
+  `template int v<void (*)(Tag)>;`) declare nothing (§18.3), so prototype
+  parameters inside them stay unowned (`prototype_param_owner` returns
+  `None`).
+
+Nested prototypes never chain to another `ParmVar`: an outer declaration's
+claim assigns every prototype `ParmVar` created after its mark that is
+pending or whose current owner existed at or before the mark.
+`has_unclaimed` inspects both pending prototype parameters and
+`proto_param_owners` alongside `entries` and `token_less` so template-head
+claims run even when every reference in the template head was claimed by a
+prototype parameter. `truncate` drops both claimed and pending prototype
+parameters created after its mark. When recording is off,
+`proto_param_owners` stays empty with zero allocation and no AST or digest
+change. Carried in PCH snapshots
+(`WrittenRefsSection::proto_param_owners`, §18.10.1, `FORMAT_VERSION` 265)
+and module declaration images (`RefsRec::proto_params` and the
+`PROTO_PARAM` word tag, §18.10.2, `IMAGE_VERSION` 170), validated on
+restore.
+
 ### 18.4 Roles
 
 `RefRole` is `#[repr(u8)]` and covers the full set; stage 1 fills
@@ -6088,12 +6564,34 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   `friend class Y;` are also stage 3;
 - a pseudo-destructor's type name (`p->~T()` with `T` a scalar typedef
   or a template parameter; from the built `CXXPseudoDestructorExpr`),
-  role `type`, entity the typedef or template parameter; in a qualified
+  role `type`, entity the typedef or template parameter (with any
+  using-shadow in `found`, and a `SpecRef` when a dependent destructor
+  name resolves at instantiation, WP-4668); in a qualified
   pseudo-destructor-name `p->[S::]F::~Q()` (WP-1934) both `F` (a
   type-name, not a nested-name-specifier: looked up as the access looks
   it up, `Sema::pseudo_destructor_first_type`) and `Q` are role `type`,
   qualified by `S`'s last component (or `::`), a simple-template-id's
   template name as the entity, both dependent under a dependent `S`;
+- a class destructor call's written type name (`p->~X()`, `p->~error_type()`,
+  `p->N::~X()`, `p->N::S::~Alias()`, `p->~X<args>()`, `X::~X()`,
+  WP-4668, WP-4721): alongside the tilde `member` (or `expr` for `X::~X()`) row
+  naming the `CXXDestructor` (which remains first and keeps the §18.11.1
+  `MemberExpr` join unchanged), a companion `type` row at the same range
+  and `tilde` lead carrying the written type's entity (typedef, alias,
+  class, or template), any using-shadow `found`, the qualifier and
+  `REF_MEMBER` flag matching the lookup step that found the type
+  (qualifier, qualifier prefix, object class, or lexical scope), lookup
+  provenance (`how`, `udir`, routes), and the same lookup-time mark.
+  `WrittenRefs` persists an explicit typed companion-to-primary link
+  (`WrittenRefs::dtor_primary`, `dtor_companion`, `is_dtor_companion`,
+  `dtor_companions`) from the companion `type` row to its primary
+  `member`/`expr` row (`primary < companion`, both carrying `tilde`,
+  one-to-one and strictly sorted in both columns). Genuine
+  pseudo-destructor `type` terminals (`p->~T()`, `p->N::T::~T()` on a
+  scalar or dependent type) have `dtor_primary(id) == None`. Consumers
+  and qualifier-chain walkers (such as `RequalSession`) use
+  `is_dtor_companion` / `dtor_primary` rather than offset or text
+  matching so companion rows never fork a qualifier chain;
 - a pack-index-specifier that begins a nested-name-specifier
   (`typename Ts...[0]::type`, WP-1934): the pack's name, role `nns`,
   entity the pack, qualifying the next component;
@@ -6449,7 +6947,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [dtor-of=<role>@<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -6466,7 +6964,10 @@ for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `expr=` the
+and `tilde=` gives the `~` of a destructor name; `dtor-of=<role>@<pos>`
+links a companion destructor `type` row to its primary `member` or
+`expr` destructor row (absent on genuine pseudo-destructors, §18.4,
+WP-4721); `expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, `would-be-dep` an entry carrying
@@ -6963,6 +7464,32 @@ a separate table: the main table keeps one entry per written name.
 
 #### 18.9.1 Contract
 
+A dependent pattern entry with no entity can carry
+`WrittenRef::dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)`.
+This says that its qualifier denotes a dependent type, which an
+instantiation resolves to a class or an enumeration, and that member
+lookup in that scope is deferred to instantiation. The qualifier can be a
+`decltype(...)::` specifier, a dependent type, class or alias template
+specialization, a pack-index-specifier, or a splice of a direct type
+reflection (`[:^^T:]::`). The classification also
+applies to intermediate dependent names looked up in such a scope
+(`T::type::m`) and to member template names
+(`decltype(...)::template tm<int>`). A namespace qualifier or a
+dependent splice whose category is still unknown does not establish
+type member lookup. A name whose definition-time member lookup is
+final does not carry the classification, even if its overload
+resolution or template arguments depend on instantiation. Absence
+of the classification conveys no lookup kind.
+
+The pattern's dump prints `dep-lookup=type-member` after the entry's
+`would-be-dep` flag (when present) and before its rewrite flags,
+`inexact`, `exp=` and lookup provenance. Its qualifier link,
+`how`, found set, routes and per-specialization rows retain their own
+contracts. The pattern classification is carried in PCH snapshots and
+declaration images. A PCH snapshot without the current dependent-lookup
+policy is replayed. Version 153 of the declaration image requires the
+classification for the supported patterns.
+
 - **The table.** `WrittenRefs::specs()` yields the rows (`SpecRef`, 32
   bytes, a `size_of` unit test), keyed by (pattern entry,
   specialization):
@@ -7054,15 +7581,18 @@ a separate table: the main table keeps one entry per written name.
   the template as `spec` (neither has specializations that are
   declarations, §18.9.2), one per distinct resolution. For a
   covered entry, no rows (`specs_of(entry)` empty) means no
-  instantiation of this translation unit substituted it, as long as
-  `spec_misses()` is empty and `unrecorded()` names no source of the
-  entry (§18.10.3). The exceptions, by design: a substitution failure, a
-  check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) ordinarily record nothing.
-  The first is benign, since a resolution dropped with a failed substitution cannot
-  change that failure (the specialization is not formed), and the
-  last records nothing new (the reused specialization's rows are
-  already there, keyed by the alias template). A partial specialization
+  instantiation of this translation unit substituted it when the
+  entry's occurrence and owning template or specialization have no
+  applicable miss, and `unrecorded()` names no source of the entry
+  (§18.10.3). Check `spec_misses()` for an occurrence at the entry's
+  location or a broader anchor for its template or specialization.
+  A miss at a delegated occurrence can name the template whose decision
+  used it. A miss owned by the translation unit can affect any entry.
+  Some checks are not instantiations (§18.9.2's last
+  paragraph), and an alias specialization reused (§18.9.3) already has
+  its rows keyed by the alias template. Failed partial matches and
+  function deductions report lookups whose evidence they discard
+  (§18.9.3). A partial specialization
   match is a check: its resolutions are covered only with keyed
   written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
   `PartialMatch` key (`key=partial:...` in the dump); without keys a
@@ -7121,22 +7651,25 @@ a separate table: the main table keeps one entry per written name.
   rows, and a client maps it by position, as for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
-  there is no specialization row, or a `SpecMiss` when neither row can
-  be placed. A specialization row may also have a keyed projection
-  (§18.14.3). If a row cannot be placed because there is no specialization
-  key, its miss names the nearest written template. If the recording
-  site cannot identify a written owner, the miss uses the translation
-  unit as its key. A repeated resolution can reuse its existing row.
+  there is no specialization row, or a miss when neither row can be
+  placed. A specialization row may also have a keyed projection
+  (§18.14.3). A substitution key that owns a concrete lookup accounts for
+  its miss under that key (§18.14.11). When the lookup also has a
+  specialization-row owner, a `SpecMiss` still names that owner. An
+  unkeyed miss with no specialization names the nearest written template,
+  falling back to the translation unit when the site cannot identify a
+  written owner. A repeated resolution can reuse its existing row.
   These are the exemptions:
 
-  - A failed substitution (SFINAE or a hard error).
+  - A failed substitution (SFINAE or a hard error). Rejected partial
+    matches and function deductions can still report a miss (§18.9.3).
   - A discarded partial-ordering or pack-sweep trial. A distinct
     instantiation started during a trial still records its resolutions.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
-    precisely, both modes report a miss at the partial specialization's
-    template-id.
+    precisely, an unkeyed match reports a miss at the partial
+    specialization's template-id. A keyed match counts its own miss.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
@@ -7185,11 +7718,10 @@ a separate table: the main table keeps one entry per written name.
   location when a dependent name resolves there.
   **Not covered yet.** Member variable template specializations can
   silently drop repeated names from the in-class declaration (WP-4377).
-  A client that relies on "no rows, never substituted" refuses or falls
-  back to a conservative answer when `spec_misses()` is not empty.
-  A miss identifies the affected specialization or written template and
-  the source location, so a client can narrow its refusal. A miss keyed
-  to the translation unit applies to the whole unit.
+  A client that relies on "no rows, never substituted" checks the
+  relevant misses in `spec_misses()`. A miss identifies the affected
+  specialization or written template and a source location. A miss
+  keyed to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -7240,7 +7772,8 @@ a separate table: the main table keeps one entry per written name.
   recorded; §18.9.6 measures it.
 - **Read access**: `specs()` (live rows with their `SpecRefId`),
   `spec(id)`, `spec_len()`, `specs_of(entry)` (an entry's rows),
-  `specs_for(spec)` (a specialization's rows), `specs_naming(d)` (rows
+  `specs_for(spec)` (a specialization's rows), `specs_at(entry, spec)` (rows
+  for one occurrence and specialization, indexed on first use), `specs_naming(d)` (rows
   whose `entity` or `found` is `d`), `specs_by_entry()` (one pass, for
   clients that query many entries), `spec_adl_set(&row)`,
   `spec_misses()` (the misses, §18.9.4, in recording order). A rename of
@@ -7472,8 +8005,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 #### 18.9.3 Failures
 
-- **Substitution failure** ([temp.deduct.general]/8) is not an
-  instantiation and records nothing. When the SFINAE frame of a function
+- **Substitution failure** ([temp.deduct.general]/8) produces no
+  specialization rows. When the SFINAE frame of a function
   template `ft`'s deduction ends (`in_sfinae_held`), the rows it
   recorded keyed by `ft` itself are dropped, and when it failed also
   those keyed by the specializations of `ft` it formed; a lookup that
@@ -7498,7 +8031,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   real instantiations nested in the deduction recorded stays (a class
   template specialization instantiated while the signature was
   substituted is instantiated, [temp.inst]/2), as do an alias
-  template's rows (§18.9.2). A constraint's substitution
+  template's rows (§18.9.2). A discarded partial match can commit a
+  failed attempt key (§18.14.12). A reached dependent lookup records a
+  `SpecMiss` when the key does not cover the occurrence or when no key
+  commits. A discarded function deduction still records a `SpecMiss`
+  for each reached lookup (WP-4530). These misses name the written
+  partial or function template, including for lookups reached through
+  delegated substitutions. A caller's active key delegates to the
+  committed partial attempt or counts a miss when an attempt reached a
+  lookup without committing. A constraint check with its own
+  Satisfaction evidence is recorded independently under that key.
+  Reusing a class or variable template specialization bypasses partial
+  deduction. The caller delegates to existing keys of unselected partials
+  that fit the argument shapes and counts a miss for compatible partials
+  whose evidence is missing or came from unrecorded source.
+  A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
   resolved is recorded for the constraint's declaration whether or not
@@ -7584,7 +8131,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation.
+  instantiation. A pointer-to-member declarator's class type
+  (`int T::X::*`) uses its terminal qualifier's written location and
+  links that qualifier's `Nns` entry to the class type's pattern node.
+  Substitution of the class type records the lookup through that entry,
+  including in a key scope or as a miss under the ordinary failure rules.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch
@@ -7786,13 +8337,16 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it cannot place a concrete resolution in either
+  kept once) when it cannot place a concrete resolution in the ordinary
   row table and the substitution has no exemption, with pattern nodes
-  recorded. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the specialization key the row
-  would have had, or the nearest written template if there is none. It
-  is the translation unit when a written owner cannot be identified,
-  printed as `spec=(translation unit)` in the dump.
+  recorded. A partial match with no ordinary row owner counts its miss
+  only on its substitution key when one is available. A key for an alias
+  or default argument may count the same miss in addition to its ordinary
+  record. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the
+  specialization key the row would have had, or the nearest written template
+  if there is none. When a written owner cannot be identified, `spec` is the
+  translation unit, printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
   An implicit deduction guide's default argument uses its guide
   template as described in §18.9.2.
@@ -7817,7 +8371,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression and operator
+  entry's (role `nns`). The component and its enclosing
+  nested-name-specifier share one substituted prefix when they represent
+  the same written occurrence (WP-4470). Expression and operator
   recording sites (WP-3933) note misses by the same contract:
   `note_written_spec_expr` and `note_written_spec_failed` note a miss at
   the pattern expression's location when
@@ -7874,15 +8430,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `written_refs/inst-written-twice.cpp`, `spec-occurrence-scopes.cpp`).
   Types written through a macro have their expansion's location, which
   cannot tell two occurrences of one macro apart: those are guesses
-  (`written_refs/spec-explicit-pch.cpp`, the corpus's only `spec-miss`
-  lines, carried in a PCH snapshot as by an include).
+  (`written_refs/spec-explicit-pch.cpp` exercises such misses through
+  a PCH snapshot and an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  Apart from that macro case (and `written_refs/pch-off.cpp`, which
-  deliberately compiles a PCH with recording off and therefore notes
-  misses for the prefix's unrecorded templates alongside its
-  `unrecorded` line) the corpus has none: no other recorded
-  `written_refs` test's dump has a `spec-miss` line. A table restored
+  Rejected deductions can also report these gaps (§18.9.3). A table restored
   from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
@@ -8107,7 +8659,11 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
   `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
   entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
-  lack an entity on restore). Maps are
+  lack an entity on restore); and `proto_param_owners` (sorted
+  `(DeclId, DeclId)` links from function-prototype `ParmVar`s to their
+  canonical non-`ParmVar`, non-scope text-owning declarations, §18.3.2,
+  WP-4702, PCH `FORMAT_VERSION` 265, validated for strict ordering,
+  `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -8160,7 +8716,14 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
   130, validated against `REF_EXTRA_MASK` and rejecting entries that
   combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
-  entity on import). The
+  entity on import), and `proto_params` (carried function-prototype
+  `ParmVar`s with their canonical non-`ParmVar`, non-scope text owners,
+  referenced via the `PROTO_PARAM` declaration word tag, §18.3.2, WP-4702,
+  `IMAGE_VERSION` 170, validated on import), and `dtor_companions`
+  (sorted `[companion, primary]` pairs linking companion destructor
+  `type` rows to their primary `member`/`expr` destructor rows, §18.4,
+  WP-4721, `IMAGE_VERSION` 172, validated for ordering, range, roles,
+  and `tilde` leads on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -8432,14 +8995,15 @@ the identifier accounting of §18.8 and every client's "one entry per
 written name" would have to except), the component after it records the
 specifier in two places: its `qualifier` is `SPECIFIER`, so a client
 sees that the name is qualified (before WP-2828 it was `NONE`, and its
-lookup provenance re-ran an unqualified walk; a `SPECIFIER` entry has
-none, as the scope is not kept), and its row's `spec` is the
+lookup provenance re-ran an unqualified walk), and its row's `spec` is the
 specifier's first token, so `qualified_lo` reaches it. The parser takes
 the link from `WrittenRefs::specifier_link(first)` where it parses the
 specifier ahead (`Parser::annotate_decltype_scope`,
 `set_decltype_scope`), through the scratch list of the leading `::`
 (bit 30 of the in-flight link marks a specifier). A pack-index-specifier
 needs neither: its pack's name is a component entry already.
+A member lookup through a type-valued specifier records the class
+searched in a `Member` route (§18.16.4, WP-4537).
 
 The locations are kiln token locations, as `range`'s are: a `::`
 spelled by a macro (`#define G ::`, `G a::f()`) is the macro's token,
@@ -8784,6 +9348,14 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
   entry (§18.9.4) and obeys the invariant.
+- **Built-in unary operator on an arithmetic template parameter.** A
+  partial substitution can rebuild a built-in operation such as
+  `!Self` with a type-dependent `SubstNonTypeTemplateParmExpr` operand
+  when `Self` has a fixed arithmetic type and a dependent argument.
+  This unwritten copy can carry a candidate set. Its original operator
+  is built-in and has no `operator` entry. Clients can identify the
+  copy by matching the operator kind and location and the substituted
+  operand's parameter and location to the original `DeclRefExpr`.
 - **Constraint normalization spine (`&&` / `||`, WP-3775).** Every `&&`
   and `||` on a constraint's normalization spine ([temp.constr.normal]/1:
   the normal form of `(E)` is that of `E`, of `E1 || E2` a disjunction,
@@ -9950,16 +10522,19 @@ The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
 alias, default-argument, constraint or non-type template parameter type
 row recorded at least once without an owning key scope (WP-4480).
-`SpecUnkeyedKind` names the four marks. The alias mark only applies to
-concrete arguments. Deduplication preserves the union of marks. When a
-provisional template key is replaced by a concrete specialization, the
-mark is removed.
+`SpecUnkeyedKind` names the four marks. The alias mark includes bound
+rows of dependent expansions. Deduplication preserves the union of
+marks. When a provisional template key is replaced by a concrete
+specialization, the mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
+A `DefaultArg` mark is a unit-level refusal for comparisons that require
+complete binding evidence.
 Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
-own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
-reuses that key's coverage.
+own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
+coverage already committed for its identity. A semantic cache hit can
+require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including
@@ -9979,24 +10554,24 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4) |
-| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied" |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5) |
+| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments |
-| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); else 0 |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template; the function template |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments; the arguments known at the deduction step |
+| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
 A key's **identity** is (kind, template, arguments, and the parameter of
-a `DefaultArg`); `outcome` and a `PartialMatch`'s deduced list are not
-part of it. One identity has one key. Keys are formed for **concrete
-arguments only**: a substitution with a dependent argument is part of
-parsing the enclosing pattern, and its names are resolved again by a
-later substitution with a key of its own. A key exists for a
-substitution that **completed**, whether or not any row was recorded
-under it, and for no substitution that failed: a satisfaction check that
-completed unsatisfied has a key (`Unsatisfied`), a partial specialization
-that did not match has none.
+a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
+`PartialMatch`'s deduced list are payload. One identity has one key.
+Keys generally use concrete arguments. Default and alias substitutions
+can also record a completed definition-time run with dependent
+arguments; a later concrete substitution records its own key. The rules
+below govern completed substitutions, including those definition-time
+runs. A satisfaction check that completes unsatisfied has outcome
+`Unsatisfied`. §18.14.12 describes representation for failed or
+rejected attempts.
 
 **Which substitutions get a key.** The general rule, for every kind: a
 completed substitution with concrete arguments whose pattern is
@@ -10020,18 +10595,54 @@ template's type-id with concrete arguments has a committed `Alias` key
 (WP-4479). This includes aliases first expanded under a suspended
 trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
-aliases. A cache entry without a key does not stand in for a key. An
-alias is trivial for this purpose when its recorded region proves it
-requires neither a dependent lookup nor a nested substitution
-(§18.14.11). The differential verifier checks completed semantic alias
-substitutions against the committed keys or the trivial region proof.
+aliases. When instantiating the enclosing class already resolved a
+dependent name in a member alias's type-id, the concrete alias key
+records that binding from the exact enclosing specialization. It preserves
+the written qualifier link and the substituted naming class and route.
+An uncovered dependent type-member lookup with no outer binding, or an
+outer binding whose route cannot be recorded, adds a key-scoped miss
+(WP-4657). Other occurrences without an outer binding use the ordinary
+region account. The specialization table indexes these rows by written
+occurrence and exact specialization, so each key visits only the rows
+relevant to its class.
+A cache entry without a key does not stand in for a key. An alias is
+trivial for this purpose when its recorded region proves it requires
+neither a dependent lookup nor a nested substitution (§18.14.11). The
+key uses the first declaration's written type-id and region when the
+alias is redeclared. The differential verifier checks completed
+semantic alias substitutions against the committed keys or the trivial
+region proof.
+
+A non-trivial alias substitution with dependent canonical arguments
+opens an `Alias` scope if the template name is settled and no argument
+names a template-template parameter, including inside a pack. It commits
+only when its completeness account is zero, no buffered row is
+`SUBST_DEPENDENT`, and it records a qualifying binding or a delegation
+to a committed key. Its root uses the ordinary substitution's canonical
+result (§18.14.10). A run that converts a dependent class-value argument
+keeps its ordinary-row marks without a key. A dependent alias contributes
+a delegation to its caller when it commits or its account is incomplete.
+A withheld run can omit that edge only
+when every entry in its region is accounted for. A cached result reuses
+the type and replays its written rows and any complete withholding
+decision. Without that decision, a committed key or a region proof of
+triviality, the caller retains a delegation. The verifier repeats
+recording when dependent arguments match a committed alias identity.
+An uncovered binding on the repeat keeps its ordinary-row mark.
+Bound ordinary rows of a completed run without a key retain or receive
+the `Alias` mark, including when a memo replays those rows (WP-4658).
+Equal ordinary rows from different expansions share one entry. Its
+mark persists when any of those expansions leaves the binding unkeyed.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
 template with concrete prior arguments has a committed key (WP-4481).
 Both substitution and checking the resulting template argument must
 succeed. The identity uses the canonical prior arguments and the
-defaulted parameter, and the root contains the converted argument.
+parameter that wrote the default. Later redeclarations that inherit it
+reuse that key and its account. A default first supplied on a later
+declaration uses that declaration's parameter (WP-4651). The root
+contains the converted argument.
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key
@@ -10039,12 +10650,48 @@ delegation handling still applies (WP-4465). The differential verifier
 checks successful concrete substitutions against their keys or the
 trivial region proof.
 
+An owning class, variable or alias template also opens a `DefaultArg`
+scope when its default is substituted with dependent prior arguments.
+A template-template parameter as the named template or as a prior
+argument excludes this definition-time key. The key retains the same
+identity fields and stores the canonical dependent prior arguments.
+It describes the substitution at that use. A later concrete
+substitution records its own key from the written default.
+
 For `Satisfaction`, a completed non-trivial check of a concept or a
 declaration's associated constraints records a key whether checked
 directly or delegated by another key (WP-4483). Its identity is the first
 declaration of the checked entity and the canonical displayed arguments.
-Checks with dependent levels, partly failed mappings, or a translation-unit
-entity are outside this contract. A successful substitution that evaluates
+For a partly failed concept-id mapping, each failed parameter has a null
+argument slot, including a pack whose mapping failed. The key records the
+remaining check and the calling key delegates to that identity (WP-4509).
+When a default is substituted after an earlier argument failed, the
+calling key records an unaccounted lookup gap. The default can look up
+names in the mapped concept's frame before its Satisfaction key opens.
+The gap stays on the key that maps the concept-id, including a nested
+concept, and the ordinary specialization rows still record its lookups.
+When a conversion substitutes a dependent non-type template parameter's
+type with a full set of prior arguments, the calling key records that
+type's dependent lookups as foreign rows (WP-4540). The argument
+conversion checks coverage against the parameter's written type span
+and charges an unaccounted miss if a required row or the span is
+unavailable. Checking an omitted argument uses its DefaultArg key when
+one exists and otherwise uses its caller's key for type substitution.
+Alias template argument checking preserves the ordinary `nttp-type`
+marks for the alias's independent region account and charges a caller
+miss if the type has uncovered references. Substituting a dependent type
+in a replayed partial concept-id mapping charges a miss on the mapping
+key, including when a later slot fails after an omitted argument.
+Function template deduction charges a conservative miss when a candidate's
+dependent non-type parameter type may look up names. Its speculative
+conversion records ordinary specialization evidence through the existing
+deduction path.
+With no owning key, an ordinary template-id conversion records its
+specialization rows and their `nttp-type` marks.
+For a non-trivial check, an unavailable target or target account makes
+the delegation unlinked.
+Checks with dependent levels or a translation-unit entity are outside this
+contract. A successful substitution that evaluates
 to false, or a substitution failure that settles an atom to false, can
 produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
@@ -10098,10 +10745,10 @@ did not bind, has none. A non-expanded keyed row qualifies to bind its
 pattern entry for close accounting (§18.14.11) when `entity.is_some()` or
 its flags include `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED`.
 A name that resolves to nothing fails the substitution (§18.14.3), so a
-committed key of the kinds other than `Satisfaction` carries an unresolved
-row (`entity: None`, `REF_UNRESOLVED`, printed `(unresolved)`) only for a
-failing name written in a requirement (or requires-parameter) of a
-`requires`-expression: a failing requirement evaluates the
+committed key can carry an unresolved row (`entity: None`,
+`REF_UNRESOLVED`, printed `(unresolved)`) for a failed attempt
+(§18.14.12), an unsatisfied atomic constraint, or a failing name written
+in a requirement or requires-parameter. A failing requirement evaluates the
 `requires`-expression to `false` without failing the enclosing
 substitution, and requirements after the first failing requirement are
 never reached and stay rowless (WP-4254). When a found variable
@@ -10171,13 +10818,40 @@ substitution in progress, each with a private row buffer
   meanwhile the keyed half is dropped.
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
-  records nothing for, §18.9.3) adds no row and *poisons* the scope.
+  records nothing for, §18.9.3) normally poisons the scope. Requirements
+  and failed `PartialMatch`, `Alias`, `DefaultArg`, and `Deduction`
+  attempts can record unresolved keyed rows (§18.14.2, §18.14.12); failing
+  sites that cannot record their failing name or qualifier prefix still
+  poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
-  not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped and nothing is written to the table. A committed
-  identity is never recorded again: later runs open `Skip`.
+  not poisoned and no error was diagnosed since the open. A discarded
+  `PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` substitution can
+  also commit its buffer as a `Failed` or `Rejected` attempt key
+  (§18.14.12). Other closes
+  discard the buffer. A default scope with dependent prior arguments
+  withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
+  region entry is silent (and always withholds on failure). These withheld
+  defaults have their own parse-local count.
+  The calling key delegates to a dependent child default after the child
+  closes. It omits the edge only when the child withholds because it has
+  `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
+  child or a child with an incomplete account keeps the edge.
+  A dependent alias scope uses the complete-account
+  and binding rules of §18.14.1.
+  When a default substitution completes without committing, every
+  template-keyed ordinary row that bound under the scope retains or
+  receives the `DefaultArg` mark. Skipping key creation for a
+  template-template parameter leaves the mark on its bound rows.
+  The same re-marking applies to concrete scopes that complete and
+  discard their rows. A committed identity is kept once: later runs
+  open `Skip`. Equal canonical prior arguments can yield different
+  bindings in a repeated dependent default, for example when
+  point-of-use ADL finds a better candidate. The verifier shadows
+  these runs and compares their buffered bindings against the committed
+  rows. In either mode, a bound ordinary row that the committed key
+  does not cover receives the `DefaultArg` mark.
 - **Suspended** (`key_scope_suspend`/`resume`): a check run inside a
   substitution that is not part of it records into no scope. A
   suspension is a depth: it silences the scopes open when it began (the
@@ -10249,10 +10923,11 @@ interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
 (WP-4456). Each copy of a repeated macro argument has its own
 occurrence. A spelling in the body, base list or requires-clause cannot
-supply an argument's row. The
-scope leaves the key's argument roots and the body's separate
-`specs()` rows intact. PCH snapshots and declaration images carry
-the bound when the producer records written references; a missing
+supply an argument's row. The scope leaves the key's argument roots and
+the body's separate `specs()` rows intact. Substitution uses the same
+scope to select locations for implicit instantiation with or without
+written-reference recording (WP-4646). PCH snapshots and declaration
+images carry the bound in both modes. With recording on, a missing
 occurrence still yields the §18.9.1 miss when the match succeeds.
 
 Where each kind's scope opens and closes:
@@ -10260,9 +10935,10 @@ Where each kind's scope opens and closes:
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
-| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
+| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
+| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
 
 #### 18.14.4 Row order
 
@@ -10278,35 +10954,44 @@ a cache. (A buffer holds one key's rows in recording order.) The order
 
 #### 18.14.5 Rollback, carriage and gaps
 
-**Rollback.** `WrittenRefs::truncate` drops every key with a row of a
-dropped entry, whole, and compacts the rows; the other keys keep their
-order and are found again by identity. Expanded nodes of dropped entries
-go. A dropped key's root goes with it (its span and slots; the slots of
-the keys kept are compacted). No key is committed inside a tentative
-parse that is then rolled back past its template (debug-asserted).
+**Rollback.** `WrittenRefs::truncate` drops a whole key if rollback
+drops the key's region or the region of its template, or an entry in
+its rows, failure point, not-reached list or reach-short list. The remaining
+keys keep their order and are found again by identity. Their rows,
+root spans and slots, and account data are compacted. Expanded nodes
+of dropped entries also go. An edge to a removed attempt stays in
+its caller and charges one if it was previously accounted (§18.14.12).
+No key is committed inside a tentative parse that is then rolled back
+past its template (debug-asserted).
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
 span per key and the slots; whole arenas are carried, so a root's nodes
-are there) and the expanded nodes (sorted); the identity index is
-rebuilt. A restore checks, each an `Invalid` error: the keys' runs tile
-the rows in order (an empty run starts where the next one does), no
-identity twice, `Unsatisfied` only on a `Satisfaction` key, every row's
-entry in range and `DEPENDENT`, every set in range, every expanded node
-a pattern node, one root span per key, the spans contiguous in key order
-and ending at the slot count, a known slot tag, only `Args` slots on a
-`PartialMatch` key, and the typed ids against the restored arenas (a
-`DefaultArg`'s parameter a declaration, a `PartialMatch`'s deduced list
-0 or an argument list, the other kinds' `extra` 0, a slot's argument
-list, expression or type in range and its unused payload 0). There is
-no "keys without roots" state: a key is carried with its rows and its
-root, or not at all. A consumer without keys drops what was carried;
+are there), account and attempt fields, and the expanded nodes
+(sorted). The identity index is rebuilt. An invalid restore includes
+key runs that fail to tile the rows in order, a repeated identity, an
+outcome incompatible with its kind (§18.14 and §18.14.12), a row with
+an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
+expanded node outside the pattern. Each key needs one root span.
+Those spans must tile the slots in key order, and every slot tag must
+be known. A `PartialMatch` root has `Args` slots followed by `Type`
+or `NotReached` slots, with `Failed` also allowed on a failed match.
+A `Deduction` root is empty and its key has a numeric account.
+Typed ids are checked against the restored arenas. `extra` is a
+parameter declaration for `DefaultArg`, zero or a deduced argument
+list for `PartialMatch`, the encoded step, count and index for
+`Deduction`, and zero for the other kinds. A slot's argument list,
+expression or type must be in range and its unused payload zero.
+The failure point and after-failure suffix are checked as in §18.14.12.
+A key is carried as a whole, including its rows and root.
+A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
-main file's appended).
+main file's appended). WP-4246 advances the snapshot format so a prefix
+with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
-parameter record or deduced list, root slots) and their rows, under the
+`extra`, root slots, account and attempt fields) and their rows, under the
 rules of `specs`, and the counts of the keys it left out. A key is
 carried with its rows and its root, or not at all: one whose template,
 parameter, arguments, a row's entry, entity, set or using-directive, or
@@ -10351,8 +11036,31 @@ key=alias:A@2:26<n::S>
 
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
-Arguments print canonical, as §18.9.5's. Every key prints, after the
-entries, in the `keys` block: one line
+Key headers print canonical arguments, including defaulted class
+template arguments. A default argument key uses the declaration that
+writes the default as its source anchor. Other template keys use the
+definition when available and choose a declaration by physical source
+position otherwise. A partial-specialization scope includes both its
+argument pattern and definition position. Template and function
+parameters display their depth and index, including references within
+expression arguments. A contract result uses the same name regardless
+of its spelling. Resolved names include their semantic scope. Function
+names include canonical parameter types and cv- and ref-qualifiers.
+A function template also includes its pattern's return type, template
+head and associated requires-clauses, and a specialization includes
+its converted arguments.
+Non-type arguments display their canonical types, and an argument pack
+displays as `pack<...>...`. An unnamed tag identifies its first
+declarator or enumerator when available. A closure identifies its owner
+and numbered instance. An owner distinguishes repeated declarations in
+the same scope by their ordinal. When the owner does not identify the
+type, the header uses the written-reference position format, including
+macro locations when applicable. Numbers for closures in default
+arguments follow instantiation order. Enclosing template specializations
+include their canonical arguments. A friend defined in a class carries the
+defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
+keys are unique. Every key prints, after the entries,
+in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
@@ -10361,7 +11069,9 @@ by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
 `NotReached`; `failed` for `Failed`; a type as written for `Type`; the
-expression for `Expr`. A root's text has no source position.
+expression for `Expr`. An expression argument with a canonical profile
+in a dependent alias root prints its template parameters by position.
+A root's text has no source position.
 The gaps print first, with §18.10.3's: `unrecorded  precompiled prefix
 keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
@@ -10417,9 +11127,15 @@ Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
 it adds no `specs()` row and removes none.
 
 Turning keys on leaves the main entries and specialization rows
-unchanged. `spec_misses()` can lose a miss only when a concrete keyed
-row covers the same resolution. A partial-specialization deduction
-with keys off can likewise become a concrete keyed row with keys on.
+unchanged. A partial-specialization match with no ordinary row owner may
+replace its `SpecMiss` with a keyed row for the same resolution or a miss
+on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
+owner retains its `SpecMiss` even if a substitution key counts it.
+
+With keys enabled, a bound row owned by a dependent alias expansion
+carries the `Alias` mark when the expansion has no key (WP-4658). A
+written name that already binds in the alias definition keeps its
+ordinary definition row.
 
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
 keys off):
@@ -10508,15 +11224,34 @@ key's root: a slice of `RootSlot`s (12 bytes, a `size_of` unit test).
 | 3 | `Type` | a `QualType` (`RootSlot::ty`, `as_type`) |
 | 4 | `Args` | an `ArgListId` (`RootSlot::args`, `as_args`) |
 
-`RootTag` is non-exhaustive. A key always has its root, and the number
-of its slots is fixed by the key's pattern:
+`RootTag` is non-exhaustive. A key always has its root. Its slots follow
+the key's pattern and the order of any substituted parameter pack elements.
 
 | kind | slots |
 |---|---|
-| `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
+| `PartialMatch` | `Args` slots for the partial specialization's written arguments in order, followed by its non-type parameter type slots in template-head order (WP-4246) |
 | `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
 | `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
+
+A partial match's argument slots cover each written argument. A written
+pack group is read element by element, and a single pack expansion's slot
+holds all its elements in order, possibly none. A bare non-type template
+parameter's argument slot holds the deduced value. Each remaining argument
+slot holds the substituted argument.
+
+The following `Type` slots hold the substituted non-type template
+parameter types before parameter adjustment. A parameter whose type is
+not substituted has `NotReached`. An expanded parameter type pack has
+one `Type` slot per substituted element, or `NotReached` for an empty
+expansion. A committed failed match records the slots it reached and
+uses `Failed` for a slot whose substitution failed and `NotReached`
+for slots it skipped.
+
+A concept-id occupies one atom slot in the calling key. If its partial
+mapping led to a completed check, that slot holds the resulting boolean
+and the delegated key holds the checked concept's individual atom slots.
+A failed mapping parameter only fails the atoms that need it.
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
@@ -10528,9 +11263,11 @@ a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
-An alias root likewise keeps types and expressions written in the alias's
-type-id. The ordinary alias specialization retains the argument sugar of
-its compatibility mode.
+A concrete alias root likewise keeps types and expressions written in
+the alias's type-id. A definition-time alias root takes the canonical
+type of the ordinary result. Producing that root does not re-substitute
+dependent arguments such as a requires-expression. The ordinary alias
+specialization retains the argument sugar of its compatibility mode.
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -10545,8 +11282,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
   `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
   written type-constraints and requires-clause spans for satisfaction.
-  Off, nothing is recorded or
-  allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
+  A non-template function of a templated class, including a friend or a
+  constructor, owns the span of its trailing requires-clause (WP-4529).
+  Its instantiated satisfaction keys use the written function's region.
+  A satisfaction check can still lack a region for an abbreviated member
+  template (such as the `subrange` constructor at libstdc++ `ranges_util.h:298`),
+  a nongeneric lambda, a deduction guide, or the implicit `operator==`
+  generated by a constrained defaulted `operator<=>`.
+  Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
+  `WrittenRefs::subst_region`
   (resolving member partials to their written pattern) and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
   `outer_bound` records, and keys (including zero-row keys) whose region lost
@@ -10557,7 +11301,175 @@ Over-reporting is acceptable; under-reporting is a defect.
   bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
   pattern (e.g. imported from a keys-off prefix or a module image whose span
-  was non-contiguous).
+  was non-contiguous). In a `Constraint` region, both `REF_DEPENDENT`
+  and `REF_WOULD_BE_DEPENDENT` entries need an account (WP-4529).
+  A definition-time binding for a would-be-dependent name, such as
+  `ok` in `requires (ok)` on a member of the current instantiation, is
+  unaccounted when the constraint has no qualifying row for it.
+  A Satisfaction key also counts a miss for a resolved variable row
+  when the variable was instantiated from a value-dependent
+  initializer (WP-4618).
+  For example, a row resolving `Trait<T>::value` records its binding
+  while evaluating that variable's initializer can perform dependent
+  lookup outside the key's region. The miss is charged whether or not
+  the variable's initializer has been instantiated yet, except when the
+  source initializer and its substituted expression form a pure constant
+  expression that cannot perform dependent lookup, invoke a function or
+  overloaded operator, or depend on a template record's layout (WP-4696,
+  WP-4712). The exempt value forms are:
+  - integer, boolean, character, floating-point, `nullptr`, and string
+    literals whose substituted expression has the same literal kind;
+  - non-pack non-type template parameters substituting to
+    `SubstNonTypeTemplateParmExpr` (dereferencing a pointer NTTP with
+    builtin `*` or reading a reference NTTP reads the bound object's
+    current value, consistent with the base model's coverage of
+    non-templated entities);
+  - non-value-dependent variable and enumerator references whose own
+    initializers are recursively pure (no dependent initializer);
+  - `sizeof...` (`SizeOfPackExpr`, outside variable-template
+    own-initializer checks) substituting to `SizeOfPackExpr` or
+    `IntegerLiteral`;
+  - `sizeof`, `alignof`, `__alignof`, and `__datasizeof` on a
+    non-dependent or non-pack type-parameter operand whose **substituted**
+    canonical type has a fixed layout: builtin, `_BitInt`, pointer,
+    reference, member pointer, `_Complex`, `_Atomic`, vector, constant
+    array of fixed-layout element, non-instantiated `enum`, or a defined
+    non-template, non-instantiated `record` whose bases and fields
+    recursively have fixed layout (a non-template record whose layout
+    depends on an unrelated template specialization, e.g. through an
+    array bound such as `struct SA { char a[Tm<4>::v]; }`, lies outside
+    this check, consistent with WP-4641's boundary for non-templated
+    code);
+  - the 28 pure builtin identity/category/qualifier type traits listed
+    below, with matching trait kind and pure type operands;
+  - transparent wrappers (`ParenExpr`, `ExprWithCleanups`,
+    `ConstantExpr`, and `ImplicitCastExpr` with a safe builtin cast kind)
+    and explicit casts (`CStyleCastExpr`, `CXXStaticCastExpr`,
+    `CXXFunctionalCastExpr`) with matching kind, pure target type, pure
+    operand, and concrete `CastKind` in `{NoOp, LValueToRValue,
+    IntegralCast, IntegralToBoolean, BooleanToSignedIntegral,
+    IntegralToFloating, FloatingToIntegral, FloatingToBoolean,
+    FloatingCast, NullToPointer, NullToMemberPointer, PointerToBoolean,
+    ToVoid}` (`CastKind::Dependent` is stripped only on the source
+    pattern, never accepted on the concrete expression); and
+  - builtin `UnaryOperator` (excluding `co_await`), `BinaryOperator`
+    (excluding `<=>`), and `ConditionalOperator` with matching source and
+    concrete operator, recursively pure operands, and every concrete
+    operand (checked both at the operand and through every `ParenExpr`,
+    `ExprWithCleanups`, `ConstantExpr`, and safe builtin
+    `ImplicitCastExpr` wrapper; non-builtin implicit conversions such as
+    user-defined conversions fail closed) having a non-dependent
+    canonical non-reference type that is neither a class (`Record`) nor
+    an enumeration (`Enum`); per `[over.match.oper]/1`, no overloaded
+    operator lookup (member, unqualified, or ADL) can occur on such
+    operands, while any enum or class operand and all
+    `CXXOperatorCallExpr` / `CXXRewrittenBinaryOperator` nodes stay
+    fail-closed.
+
+  A resolved enumerator follows
+  the same rule, including an implicit value that counts up from an
+  earlier dependent initializer. An inherited declaration contributes a
+  miss when the naming class or any reachable concrete base has a
+  dependent instantiation pattern with a pack-expansion base-specifier
+  or a dependent base-specifier type that is not provably pure (WP-4696).
+  A dependent base-specifier type is pure when it is
+  non-instantiation-dependent, a non-pack type parameter, or built from
+  pure types through transparent wrappers (`Paren`, `Typedef`, `Using`,
+  `SubstTemplateTypeParm`, `Attributed`, `InjectedClassName`,
+  non-dependent `Elaborated`), pointers/references, `UnaryTransform`, an
+  unconstrained `TypeAliasTemplate` specialization with pure arguments
+  and pure underlying type, an unconstrained `ClassTemplate`
+  specialization with pure arguments (pure types, concrete values,
+  non-dependent or pure value expressions, or packs thereof) whose
+  partial specializations are all unconstrained and use only structural
+  arguments (non-dependent types, type parameters,
+  pointers/references/arrays/member pointers/unconstrained class
+  template specializations over structural arguments, concrete values,
+  bare non-type template parameters, or packs thereof), or a
+  `DependentName` member type of a non-dependent prefix and pure direct
+  class-template specialization whose primary pattern and every partial
+  specialization either defines the member locally as typedef/type-alias
+  declarations of pure types or inherits it through non-pack pure bases
+  whose member type is recursively pure (failing closed if any base
+  walk hits a cycle, step budget, depth limit, or incomplete record,
+  even when a sibling base is pure). The base-chain walk is memoized
+  per TU (invalidated when new partial specializations are declared,
+  never caching cycle-, budget-, depth-, or incomplete-record-tainted
+  results) with a per-check step budget that fails closed when
+  exhausted. This base-chain exemption is sound because a pure chain
+  performs no unconstrained or ADL lookup, constraint evaluation, base
+  pack expansion, impure value evaluation, or non-structural partial
+  selection: its base graph is a pure structural function of the
+  specialization's template arguments, so any edit that changes which
+  specialization or base is selected changes the found specialization
+  recorded in the key's row. During constant evaluation, a call can contribute a miss when
+  substituting its constexpr function's pattern body can need dependent
+  lookup, or when the instantiated body has no pattern body to check.
+  This also covers lambda call operators, constructor bodies, written
+  mem-initializers, and default member initializers that an aggregate or
+  constructor uses. The check uses the source initializer when substitution
+  has removed its dependence. This includes evaluation of nested
+  requirements and template arguments. The account counts one miss per
+  affected lookup row or potentially evaluated call, construction, or
+  default initializer expression (WP-4635). For a construction, the check
+  follows both implicit and written initializer expressions, including
+  member and base-class initialization. It checks the written initializers
+  and body of each reached constexpr constructor for dependent lookup and
+  follows its instantiated initializers for dependent default member
+  initializers. The evaluated construction counts one miss even if several
+  subobject initializations need dependent lookup (WP-4647).
+  Transitive dependence through non-templated callee code, virtual
+  dispatch, or a function pointer is outside this check (WP-4641).
+  A committed PartialMatch or DefaultArg key also accounts for these
+  dependent value uses. A key that binds a name supplied by an accepted
+  partial with a miss records a miss of its own. It looks up the actual
+  matched partial and the specialization's canonical arguments, including
+  the partial substituted into an instantiated member template. The same
+  check applies when the specialization was formed earlier. An unavailable
+  match key contributes a miss. When a deduced default is accepted, its
+  recorded bindings to these partials, other dependent value bindings,
+  missed occurrences and evaluated calls can contribute a miss to the
+  caller before the default's rows are rekeyed (WP-4636).
+  Accepted-side evidence through a substituted function return type, an
+  alias-template key or a typedef that depends on a partial's value is
+  covered separately by WP-4649.
+  These rules are the coverage of dependence that a definition-time
+  binding hides: would-be-dependent spellings in constraint regions
+  (WP-4529), reads of value-dependent variables through resolved
+  dependent references (WP-4618), and the evaluation cases above
+  (WP-4635). Other cases are known gaps.
+  A potentially evaluated reference to a variable template specialization
+  can delegate to the Satisfaction account of its direct dependent
+  concept-id initializer (WP-4629). This also covers a definition-time
+  binding with no dependent row, as in `K<T> = flag<T>` for
+  `flag<T> = HasBar<T>`. The selected specialization provides the
+  concrete initializer on cold and warm evaluations. A full mapping of
+  plain type parameters or non-dependent types to non-pack type
+  parameters links directly to the concept's key. The same link can run
+  through a variable template id with a definition-time binding, or a
+  qualified reference to a class template's own static data member. Each
+  forwarding template-id needs a full plain type argument list and an
+  unconstrained primary without partial specializations.
+  A reference with a value-dependent initializer adds a miss when the
+  account cannot link it this way. A primary initializer consisting of
+  one of the pure constant expression forms above (excluding
+  `sizeof...`, with every non-type parameter naming one of the variable
+  template's own non-pack parameters and every type operand naming one
+  of its bare non-pack type parameters and substituting to one of the
+  key's canonical type arguments) can be exempt when the variable
+  template has no partial specializations (WP-4629, WP-4712). The exempt
+  traits are
+  `__is_same`, `__is_void`, `__is_nullptr`,
+  `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
+  `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,
+  `__is_lvalue_reference`, `__is_rvalue_reference`, `__is_reference`,
+  `__is_member_pointer`, `__is_member_function_pointer`,
+  `__is_member_object_pointer`, `__is_enum`, `__is_union`, `__is_class`,
+  `__is_function`, `__is_fundamental`, `__is_compound`, `__is_object`,
+  `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
+  `__is_unsigned`. WP-4654 tracks the missing account for selecting a
+  constrained variable template partial specialization. A key whose
+  evaluation depends only on that selection can report complete.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
@@ -10574,7 +11486,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     misses are truncated back to their pre-probe state so empty expansions
     keep no probe rows and row sets do not depend on operand order.
   - **Key-scoped misses.** Concrete resolution misses while a recording key
-    scope owns the lookup increment `scope.misses` (`subst_misses(K)`).
+    scope owns the lookup increment `scope.misses`. A completed key commits
+    these misses by `SubstKeyId` (`subst_misses(K)`). They affect only that
+    key's completeness account. The `spec_misses()` table records misses
+    independently for ordinary row owners, including aliases and defaults
+    with keys of their own (WP-4470).
   - **Explicit delegation records.** Sub-substitutions without a
     specialization identity (`alias_template_type`, `default_template_arg_in`,
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
@@ -10589,18 +11505,23 @@ Over-reporting is acceptable; under-reporting is a defect.
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`). An unlinked delegation counts as unaccounted.
+    `concept = true`). A `Constraint` region containing a would-be-dependent
+    entry cannot establish triviality. An unlinked delegation counts as
+    unaccounted.
     A consumer certifying completeness must follow the delegation records
     recursively, requiring `unaccounted() == Some(0)` on every reached key.
     It can accept a missing target key only when
     `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
-    rows (WP-4476). Non-trivial
-    alias substitutions commit their own key (§18.14.1), which also
+    rows (WP-4476). The satisfaction cache replays a cached answer to
+    establish a missing non-trivial key. An existing key keeps its account
+    when the cache reuses the answer.
+    Non-trivial alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
-    A non-trivial dependent default commits a `SubstKind::DefaultArg`
-    key after successful substitution and argument checking (§18.14.1).
+    A non-trivial dependent default can commit a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking
+    (§18.14.1, §18.14.3).
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
@@ -10616,12 +11537,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   records, delegation records, and sparse per-key metadata. Under
   `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`), the
   differential verifier independently recomputes committed key accounts from
-  committed tables and checks invariants 1–3. The hidden driver flag
+  committed tables and checks invariants 1–3. The ordinary-miss part of
+  check 3 applies when all committed `PartialMatch` keys for a written
+  partial have `unaccounted=0` and the table has no prefix or module gap.
+  It requires the absence of a match miss naming that written partial
+  at its template-id anchor. A shared source range does not identify
+  the lookup owner. An alias, default argument or other ordinary lookup
+  may record a miss there under its own owner, and a carried key gap
+  can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
-  aggregate completeness counts by kind, role, and reason. The normal
-  written-reference dump names unaccounted region entries by location,
+  aggregate completeness counts by kind, role, and reason. The census
+  also totals ordinary occurrence misses separately from key accounts.
+  The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
+  The census also counts short-circuited dependent lookups whose written
+  ranges are inside skipped atoms. This diagnostic count leaves the
+  completeness account unchanged. In libstdc++, for example, callers of
+  `__unicode::operator==` link to four keys whose accounts include the
+  skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records
@@ -10639,13 +11573,123 @@ Roots are recorded exactly when keys are: one switch. The match builds
 a root only for a scope that records (`key_scope_records`); the scope
 keeps its slots (`key_scope_set_root`, pooled like the row buffer) and
 the close commits them with the rows. A run that records and then
-commits nothing (a match whose deduction succeeded and that then did not
-complete: the comparison, the substitution or the constraints failed) is
-counted per kind, `subst_not_completed(kind)` and the memory row
+withholds its key is counted per kind, `subst_not_completed(kind)`, and
+in the memory row
 `written_refs.subst.not_completed` (count: the sum; no bytes). It counts
 runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
-not counted.
+not counted. Completed dependent defaults withheld by §18.14.3 instead
+increment `subst_withheld_defaults()` and the memory report's
+`written_refs.subst.withheld_defaults` count. That count is parse-local.
+
+#### 18.14.12 Attempt records (WP-4670)
+
+The table represents discarded substitutions with outcome `Failed` or
+`Rejected`. Partial specialization matching, alias template substitution,
+class/variable/alias default template argument substitution, and function
+template deduction commit a `Failed` key (or, for deduction, a `Rejected`
+key) when the substitution has concrete arguments and reached at least one
+lookup, delegation or miss before failing in SFINAE or being rejected. An
+unsupported lookup that poisons its scope, a newly created closure in the
+attempt, a diagnosed error, the instantiation depth limit, a canonical-root
+replay failure on a semantically completed alias, dependent arguments, a
+`SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
+per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
+`1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
+prevent committing an attempt key. A `Failed` key carries its reached rows
+and, for a failed name lookup, an unresolved row. Its `naming_class`
+identifies the class searched for a qualified or member name. An
+unqualified call can carry its ADL set. The `found` field can identify a
+declaration lookup reached but could not use.
+
+`WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
+`SubstFail` holds the failing dependent entry when available, the index of
+a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
+The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
+`Child` and `Memo`. When a child `Alias` or `DefaultArg` fails directly
+under a recording attempt scope (outside a `requires`-expression
+requirement) with a committed or matched `Failed` key, the parent records
+`FailReason::CHILD` and links `child` to that delegation. Rejection of a
+deduced template template argument uses `Mismatch` across compatibility
+modes. A failed partial match can use a `Failed` root slot and `NotReached`
+slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
+carry an empty root. `subst_after_failure` gives the suffix of
+`subst_not_reached` skipped after the failure. A failed attempt accounts
+the reached prefix of its region (or, for `Deduction`, its reached
+occurrences and delegations). Uncovered reached occurrences, unlinked
+delegations and pending lookups still count against the key. An attempt
+discarded before reaching any evidence needs no key. A repeat of the same
+`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+outcome class and failure point (`entry`, `reason`, and child delegation
+target; `Skip` repeats track their first failed lookup entry and child
+delegation, and `Deduction` repeats also compare buffered rows and
+delegations). Any disagreement marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss covered by the committed
+`Failed` `Alias` key matching the exact `(template, canonical args)`
+identity, the replay records a delegation to that failed key in place of
+the miss; absent or non-matching identities retain the ordinary miss.
+
+A `Deduction` key uses the function template's first declaration and the
+canonical arguments known at the step that ended the attempt. Its scope
+opens lazily on the first SFINAE frame of `deduce_spec` when the template
+is a written `FunctionTemplate` (synthesized implicit deduction guides,
+partial ordering, resolution trials, and image builds open no `Deduction`
+key), stays open across the deduction's frames including the function
+template's own default template-argument frames, and commits nothing when
+a specialization forms (`Succeeded`). Its `extra` is
+`step << 24 | explicit_count << 16 | index`. The steps are `Explicit` (1),
+`Deduce` (2), `Default` (3), `Signature` (4) and `Post` (5). `Explicit` and
+`Default` use a zero-based parameter index; `DeductionExtra::try_new`
+returns `None` when an indexed step's parameter index overflows `u16`, and
+either overflow or an index at or above the template's parameter count
+withholds the key (`not_completed`). The other steps use index zero. The
+count of explicitly supplied arguments saturates at 255. A `Deduction` key
+has an empty root, zero foreign rows, and a numeric completeness account
+(`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
+`Deduction` key records its failure point (including `FailReason::CONSTRAINT`
+with a `Satisfaction` delegation when associated constraints fail after
+earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
+`FailReason::MEMO` for a memoized failure). Replaying a memoized signature
+failure from `fn_spec_failures`, or a cached specialization rejected at
+`Post` without re-substituting its signature or `explicit`-specifier,
+delegates to the already committed matching `Deduction` key without
+marking divergence when every buffered row and delegation from the
+replay's explicit-argument and default-argument steps already appears in
+that committed key; any buffered row or delegation absent from the
+committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
+to rejection (arity, deduction mismatch, conversion, or incomplete
+deduction) with no failure point. Call resolution decides whether a
+candidate is viable.
+
+A caller delegation uses the target identity. `subst_delegation_key`
+resolves it to a committed key, and an unlinked edge remains incomplete.
+`subst_diverged` denotes conflicting evidence for an identity and adds
+one to a numeric account when first set. A comparison covers the whole
+key record, including outcome. Sound comparison requires keys of every
+outcome together with the specialization rows in `specs()`. Downstream
+tools fail closed if a record diverged or if a failed attempt's account
+is not exactly zero.
+
+Snapshots and native images carry these fields with the rest of the
+key. Restores validate the outcome and kind, the presence of a failure
+point on exactly the failed keys, its dependent entry and child bounds,
+the after-failure suffix, and the deduction step and parameter index.
+A native image that cannot carry a failure point leaves its whole key
+out and counts it. A carried caller retains its edge to an omitted
+attempt. If a previously accounted target is lost during image import
+or rollback, the caller charges one for that edge. An image that carries
+a diagnostic failure reason validates the ordered diagnostic table
+before interpreting its identifier.
+
+Attempt records add `failed` or `rejected` to the row and key summary.
+The summary shows `diverged` when set. An unresolved row prints its
+`naming` when available. A failed key prints
+`keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
+Other lines use `not-reached=after-failure at=<position>` for the suffix
+and `delegation=<header>` for a linked edge to or from a committed attempt.
+A deduction header uses the function template's semantic signature,
+template head and constraints, followed by the key arguments and
+`#<step>[<index>]/e<count>`.
 
 ### 18.15 Token-less selections (WP-3706)
 
@@ -10933,9 +11977,14 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified namespace or namespace-alias name at the head of a
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
+- a resolved, unqualified non-function written name found through a
+  using-directive, including functional-cast types, type-valued qualifier
+  components, and unscoped enumerators (WP-4536);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
+- a class member name qualified by a type-valued specifier such as
+  `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -10961,23 +12010,28 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
-(including nested anonymous structs/unions inside one) has a route set,
-whereas unqualified uses of plain namespace variables still have none. The
-other in-scope rows have a route set once their lookup selected a function or
-recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
+(including nested anonymous structs/unions inside one) has a route set.
+A resolved unqualified non-function written name reached through a directive
+gets its route set from the verified walk used for the first directive path.
+Each route names the raw visible declaration and all steps along that path.
+If an ambiguous lookup recovered with one declaration, its route set is
+incomplete.
+The other in-scope rows have a route set once their lookup selected a function
+or recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a class-qualified name or a non-call member access;
+  such as a name qualified by an ordinary class name or a non-call
+  member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a member or built-in winner, or for a namespace
-  lookup that found no declaration, C1);
+  of them (empty for an unqualified member or built-in winner, or
+  for a qualified lookup that found no declaration, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -11034,7 +12088,9 @@ and `RouteKind` is:
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`;
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
-  under [namespace.qual]/2.
+  under [namespace.qual]/2;
+- `Member { class: DeclId }` for class member lookup through a
+  type-valued specifier ([class.member.lookup], WP-4537).
 
 **Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
@@ -11070,11 +12126,31 @@ names each record the lookup of that component. A component looked up
 in a class is outside this rule. A lookup miss, including one in a
 qualified redeclaration or a namespace-qualified friend function
 declarator (WP-4156), has a complete empty route set.
+Namespace-qualified operator and literal-operator declarator-ids
+capture the same pre-insertion namespace lookup as identifier
+declarator-ids (WP-4535). The terminal route starts at the nominated
+namespace, and any using-directive that made a qualifier component
+visible stays on that component's route. Conversion functions,
+constructors and destructors keep those namespace routes on their
+qualifier components, as ordinary class members do.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
 specialization or substitution retains those routes when the selected
 declaration is from that set.
+
+A `Member` route starts at the first declaration of the class named by
+the type-valued qualifier. It can point to a declaration in a base
+class or to a using-shadow. The qualifier link and source location
+still describe what was written. A type splice therefore keeps
+`q=specifier` and has a `Member` route, while a namespace splice has a
+`Qualified` route. Pack indexing keeps the link to the written pack
+name and marks that entry with `REF_PACK_INDEX_QUALIFIER`. An ordinary
+pack expansion such as `Ts::member...` keeps its ordinary class-name
+qualification. The class qualifier's candidates are verified in the lookup
+context. If substitution is needed to resolve the class, the
+per-specialization and keyed rows record its member routes when the
+result becomes known.
 
 `WrittenRefs::route_selected(id, &Route)` is true when the route names
 a declaration selected by the row. Because a using-declarator introduces
@@ -11146,12 +12222,15 @@ table holds `found`. The rules:
 - **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
   nearest namespace (or the translation unit) enclosing both the
   nominated namespace holding `found` and the namespace that stands for
-  the first directive's scope (that namespace, or the innermost
-  namespace enclosing a block scope): for a chain, the first directive's
-  scope counts, not the scopes of the later directives (a directive
-  reached transitively is active in the scope of the first). A path
-  counts only when the namespace scope where lookup stopped encloses its
-  `scope`; one whose names appear farther out was never searched.
+  the first directive's scope. For a block-scope directive, that is the
+  innermost namespace lexically enclosing the directive, including in an
+  out-of-line definition whose body also searches its semantic namespace.
+  A lambda in the declarator or initializer of a qualified namespace
+  member uses the qualifier as its innermost namespace.
+  For a chain, a directive reached transitively is active in the scope of
+  the first directive. A path counts only when the namespace scope where
+  lookup stopped encloses its `scope`. A path whose names appear farther
+  out was never searched.
 - **Order.** Routes without directives come first, in lookup order;
   then the directive routes, sorted by their paths compared directive by
   directive in declaration order (the order the directives were
@@ -11297,23 +12376,30 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** a complete set for qualified namespace lookup or for
-  unqualified lookup of a namespace or alias is non-empty when lookup
-  found a declaration, and empty for a miss.
-  For the other route sets, `routes` is
-  non-empty iff a non-member function was selected.
-  A member function/operator or a built-in candidate gives empty `routes`
-  with `ROUTES_COMPLETE` set.
-- **C2:** a qualified route set records one verified path to each raw
-  declaration that lookup retained. When lookup coalesces declarations
+- **C1:** a complete set for qualified namespace lookup, class lookup
+  through a type-valued specifier, or unqualified lookup of a namespace or
+  alias is non-empty when lookup found a declaration, and empty for a
+  miss. A complete non-function route set for an unqualified name reached
+  through a directive includes at least one ordinary route through such a
+  directive. Unqualified uses of namespace-scope anonymous-union members
+  also have non-empty complete sets. Other complete sets are non-empty iff
+  a non-member function was selected. A member function or operator found
+  by those lookups, or a built-in candidate, gives empty `routes` with
+  `ROUTES_COMPLETE` set.
+- **C2:** a qualified namespace route set records one verified path to each
+  raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
   declaration contributed by the last such directive in its walk.
   The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. An ordinary or ADL route set
+  no claim about discarded paths. A member route set records each raw
+  declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
   gets one `Route` per distinct route.
+  Ordinary type lookup also keeps the routes to distinct declarations
+  that designate the same canonical type, such as a class declaration
+  and a typedef-name introduced by different directives (WP-4536).
 - **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
   iff there is no `Ordinary` route (and at least one ADL route);
   `how == Both` iff routes of both kinds exist; `how == Unqualified` iff
@@ -11332,7 +12418,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
   `found`. A `Qualified { ns, path }` follows the path from `ns` to the
-  actual namespace lookup table that contains `found`.
+  actual namespace lookup table that contains `found`. For
+  `Member { class }`, `found` is a member of that class or one of its
+  bases.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
@@ -11342,8 +12430,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   one namespace): a dependent token-less selection whose
   definition-context ordinary walk provenance was not stored (some
   `operator co_await` and defaulted-comparison rows),
-  an ordinary lookup that stopped in a class scope, a directive path step
-  that maps to no directive declaration, and directive paths past
+  an ordinary lookup that stopped in a class scope, a member lookup
+  whose candidates cannot be verified in the class, a directive path
+  step that maps to no directive declaration, and directive paths past
   `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
   `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
   this three-valued (WP-3959): `Complete` when the flag is set,
@@ -11351,7 +12440,7 @@ PCH/BMI round-trip tests in `written_refs.rs`
   the row has no set, which by §18.16.1 is never a hole. Because every
   in-scope row has a set, C1–C4 apply to every complete in-scope row
   rather than to whichever rows happened to get one.
-  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous namespace lookup.
+  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous qualified lookup.
   A complete ambiguous set records the candidates reached by lookup
   and gives no selected route.
 - **C6:** a rewritten or reversed comparison carries the routes of the
@@ -11417,7 +12506,9 @@ specializations.
   `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
   indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
   `route_strings` and route tag 3 for an `Ordinary` route through a
-  chain, `b` its index).
+  chain, `b` its index). WP-4537 carries `Member` in PCH format 258
+  and as image format 145 route tag 5. Both validate the class
+  declaration used by the route.
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):
@@ -11492,6 +12583,9 @@ specializations.
   (WP-4163) are covered by `ordinary-namespace-alias-paths.cpp`,
   `ordinary-namespace-routes.cpp`, `qualified-route-distinct-aliases.cpp`,
   and the namespace presence checks in `written_refs_accounting.rs`.
+  `ordinary-entity-udir.cpp` (WP-4536) covers types in functional casts
+  and qualifiers, unscoped enumerators, and a function reached by both
+  ordinary lookup and ADL. It also pins multiple paths to one type alias.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -12005,9 +13099,17 @@ inline`, `#define NS namespace foo {`) is a macro location whose
 and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
 `}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
 location into another file. The parser records the openings of a definition
-together, before its body, reads the flags by looking ahead from the
-header's first token to its `{` (no token is consumed, no event fires
-early), and records `rbrace` when closing the body.
+together, before its body. It obtains `HAS_ATTRS` and `NOT_SPELLED` by looking
+ahead from the header's first token to its `{` without consuming a token or
+firing an event early. It records `rbrace` when closing the body.
+
+WP-4533 also records `ATTRS_BEFORE_NAME` and `ATTRS_AFTER_NAME` in the
+header flags. `ATTRS_BEFORE_NAME` records specifiers before the first name,
+including on an unnamed namespace. `ATTRS_AFTER_NAME` records any tokens
+consumed between the last name and the opening `{`. Both flags imply
+`HAS_ATTRS`, including for empty specifiers or attributes that sema
+drops. Clause extents, when enabled, give each parsed specifier's
+raw token locations and declaration target (§27).
 
 **Namespace-definition view (`NamespaceDef`, WP-3875).**
 `DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
@@ -12029,6 +13131,8 @@ declaration order, assembled on demand from `ns_heads`, the opening's
 | `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
 | `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
 | `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `attrs_before_name` | `bool` | `NamespaceHead::ATTRS_BEFORE_NAME` |
+| `attrs_after_name` | `bool` | `NamespaceHead::ATTRS_AFTER_NAME` |
 | `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
 
 **Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
@@ -12070,8 +13174,9 @@ dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
 ` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
 (` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
 (when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
-inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
-` header-unspelled` to a namespace's row.
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs`,
+` attrs-before-name`, ` attrs-after-name` and ` header-unspelled` to a
+namespace's row when their flags are set.
 
 ### 19.5 Declarator groups
 
@@ -12132,7 +13237,8 @@ way.
   the rows' written attributes of §19.2, 117 since WP-3850, which
   carries the namespace openings' headers of §19.4, 121 since WP-3875,
   which adds `rbrace` to each namespace header entry and carries each
-  extent row's pre-computed file-range verdict of §19.10). A
+  extent row's pre-computed file-range verdict of §19.10, and 146 since
+  WP-4533, which adds the namespace attribute placement flags). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -12169,7 +13275,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [attrs-before-name] [attrs-after-name] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
@@ -12460,12 +13566,24 @@ promise that comes with them.
 - One row per kind: `TYPE_ROLES` (a `TypeNode`'s `aux` and `data`, and
   the words of its pair or triple payload, which
   `TypeContext::payload_words` returns), `EXPR_ROLES` (`a`, `b`, `aux`
-  and the per-kind flag bits 4..8 of `ExprNode::raw_bits`),
+  and the per-kind flag bits 4–7 of `ExprNode::raw_bits`),
   `STMT_ROLES` (`a`, `b`, `aux`), `ATTR_ROLES` (`a`, `b` and the
   per-kind flags, sorted by `AttrKind`; `ATTR_FLAGS` are the flags every
   attribute shares) and `COLD_MAPS` (every side map keyed by a node id:
   its owner, name, key and value). The lookups are `type_roles`,
   `expr_roles`, `stmt_roles` and `attr_roles`.
+- On index-taking allocation attributes, `format`, and `nonnull`, bit 5
+  (`WRITTEN_PARAMETER_INDICES`) marks operands still in their written form.
+  Normalizing the operands consumes the bit. A checked attribute whose
+  operands have been converted to parameter indices has the bit clear
+  (WP-4550).
+  With the bit set, `malloc` stores the deallocator and optional index
+  as expression words in `a` and `b`. Its checked operands are both
+  zero. `format` stores the two written index expression words in a
+  list in `b`, then packs the checked one-based indices as
+  `F | A << 16`. A missing expression in a written operand is encoded
+  as zero. Rejected nodes may retain their written operands in the
+  attribute arena (WP-4558).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written
@@ -12475,6 +13593,59 @@ promise that comes with them.
   `kiln_sema::bmi_image` (the image accepts no word outside its role)
   and `crates/kiln_parse/tests/operand_roles.rs` (every word of a real
   AST fits its row; `KILN_ROLES_DIR` runs it over a directory).
+
+#### Expression flag roles (WP-4544)
+
+`ExprRoles::flag_roles` provides three disjoint masks for `ExprNode::raw_bits`.
+Bits 0–3 hold the value category and object kind and are semantic for every
+kind. Unassigned per-kind bits are reserved. The masks classify these flags.
+
+| Expression kind | Semantic | Spelling and provenance | Conditional ABI |
+| --- | --- | --- | --- |
+| `IntegerLiteral` | `WIDE` | | |
+| `DeclRefExpr` | `NAMES_CLOSURE_COPY`, `REFERS_TO_ENCLOSING`, `IMMEDIATE_ESCALATING` | `HAD_MULTIPLE_CANDIDATES` | |
+| `MemberExpr` | `ARROW`, `SPLICED` | `HAD_MULTIPLE_CANDIDATES` | |
+| `SubstNonTypeTemplateParmExpr` | `REFERENCE_PARAMETER` | | |
+| `UnaryOperator` | `CANNOT_OVERFLOW` | | |
+| `CallExpr` | `ASSUME_IGNORED` | `MEMBER_SYNTAX`, `ADL` | `DEPENDENT_CALLEE_LOOKUP` |
+| `CXXOperatorCallExpr` | | `ADL` | |
+| `ImplicitCastExpr` | `PART_OF_EXPLICIT_CAST` | | |
+| `InitListExpr` | | | `DESIGNATED` |
+| `CXXConstructExpr`, `CXXTemporaryObjectExpr` | | `HAD_MULTIPLE_CANDIDATES` | |
+| `CXXNewExpr` | `GLOBAL`, `ARRAY_FORM`, `PASS_ALIGN` | | |
+| `CXXDeleteExpr` | `GLOBAL`, `ARRAY_FORM`, `ARRAY_AS_WRITTEN` | | |
+| `CXXTypeidExpr`, `UnaryExprOrTypeTraitExpr`, `GenericSelectionExpr` | `ARG_IS_TYPE` | | |
+| `ExtVectorElementExpr` | `ARROW` | | |
+
+A semantic digest can mask the header with `semantic` and account for source
+spelling and lookup provenance through the written-reference evidence. It
+incorporates conditional ABI evidence through the corresponding ABI accessor.
+For `DEPENDENT_CALLEE_LOOKUP`, use
+`kiln_abi::call_spelling_uses_dependent_lookup` or
+`kiln_abi::call_spelling_uses_dependent_lookup_in` with the encoding context
+(`CallSpellingContext::Owner`, `NonSignature`, or `Unknown`) and Clang
+compatibility (spec/abi.md §8.16, WP-4703). Recorded non-signature contexts
+(a context whose innermost holder contributes no signature bytes) and
+non-signature declarations (such as class- or namespace-scope `static_assert`
+and non-template variable initializers) return `false`; signature owners
+run the mangler's exact decision; an unknown owner keeps potentially
+significant spelling evidence. For the paired semantic check — whether
+qualifying a `CallExpr` could change its candidate set through ADL at
+definition or instantiation — use `kiln_abi::call_spelling_is_adl_open`
+(spec/abi.md §8.16), passing the template-definition (pattern) `CallExpr`
+to evaluate a source spelling across all instantiations (an instantiated
+`CallExpr` answers for that single instantiation only). It answers `false`
+only when ADL is already off by exact AST evidence or when no written
+argument is type-dependent (nor an unexpanded pack, braced initializer list,
+overload set, function or member-function template-id, or error) and no
+written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
+opened by a designator without braces. When encoding a dependent
+expression, the ABI traversal takes the designators and explicit braces
+from the associated syntactic list (spec/abi.md §8.15, WP-4552).
+`DESIGNATED` has no ABI accessor: a hash that includes
+`syntactic_list` may omit it; otherwise it must always be hashed.
+The operand roles for `a`, `b` and `aux` continue to describe how to
+read those fields.
 
 ### 20.2 Descriptors of the borrowed views
 
@@ -12911,6 +14082,7 @@ the baseline, not this table, is the gate.
 | `CXXFunctionalCastExpr`, `CXXUnresolvedConstructExpr`, `CXXStaticCastExpr`, `CXXNoexceptExpr`, `CXXThrowExpr`, `LambdaExpr`, `OffsetOfExpr`, `TypeTraitExpr`, `UnaryExprOrTypeTraitExpr`, `CompoundAssignOperator` | 2492/5382, 94/496, 105/624, 29/171, 16/229, 45/970, 12/85, 68/1760, 141/1855, 256/1150 | M (`CXXStaticCastExpr`: one in an implicit member's body) |
 | `CXXMemberCallExpr`, `CallExpr`, `MemberExpr`, `DeclRefExpr` | 2710/4809, 1472/12766, 4351/12292, 6272/45728 | M; the calls and names a coroutine, a range-`for`, a structured binding or a defaulted function makes (promise, awaiter, `begin`/`end`, `get`); the `operator()` a lambda call names; a conversion function's implicit call |
 | `CXXOperatorCallExpr` | 73/1197 | M; a range-`for`'s `++__begin`/`*__begin` and a defaulted comparison's operations on class iterators and members |
+| `CXXRewrittenBinaryOperator` | 1/142 | a range-`for`'s synthesized comparison of `__begin` and `__end` |
 | `CXXStdInitializerListExpr` | 2/71 | W (a list sema builds) |
 | `CXXThisExpr` | 2517/2921 | an implicit `this`; M |
 | `CoawaitExpr` | 48/58 | an implicit `co_await` (an initial or final suspend point) |
@@ -13424,15 +14596,28 @@ binds the same existing tag. An unqualified function or class-template
 friend whose declaration is deferred reports false in the pattern, and an
 instantiation reports true when its lookup creates the declaration.
 
+`FriendBinding::status()` distinguishes a recorded entity (`Bound`),
+an absent entity awaiting matching (`DeferredToInstantiation`), and
+an absent entity without that deferral status (`Unresolved`). A known
+pattern candidate is `Bound` for this query. Unqualified friend class
+templates, friend function templates, and non-template friend functions
+in class template patterns can defer even when there is no written
+`FriendForm`. A fully matched instantiation reports its own status
+(WP-4560).
+
 Bindings use one cold row per friend, with a twelve-byte value holding the
-rule, optional declaration IDs, and introduction flag. PCH format 232 carries
-the rows. Declaration image version 127 carries the same binding for each
-friend record it supports, with record indices for the two optional declarations.
+rule, optional declaration IDs, introduction flag, and deferral flag.
+PCH first carried these rows in format 232 and carries the deferral flag
+in format 260. Declaration images carry the same binding for supported
+friend records, with record indices for the optional declarations. Image
+version 147 stores the deferral flag in bit 6 of the binding flags byte.
 
 `-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>
 bound=<decl>@<loc> [template=<primary>@<loc>] [via=<using-decl>@<loc>]
 introduces=<bool>` with `-fsyntax-only`. The bound field is `none` without a
-declaration. A bound function specialization also prints its primary template.
+declaration. A deferred binding prints `status=deferred-to-instantiation`
+before `introduces`. A bound function specialization also prints its primary
+template.
 Names retain inline namespace components. Locations use the conventions in §23.6.
 Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
 and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.
@@ -13862,7 +15047,8 @@ macro body).
   `&Ast` (`StmtExtents::new(ast)` or `StmtExtents::from_exprs(ast, exprs)`
   to share a `WrittenExtents`). `StmtExtents::get(s) -> Option<(Loc, Loc)>`
   returns the token locations of the first and last written tokens of `s`;
-  either may lie in a macro expansion.
+  either may lie in a macro expansion. A defaulted special-member body
+  returns its clang-compatible anchor in both positions.
 - **Client view** (`kiln_parse::StmtExtents`): built over `(&Ast, &SourceManager, &Interner, LexOptions)`.
   `written_extent(s) -> Option<(Loc, Loc)>` applies the one-file-range rule
   of §21.1 (`kiln_lex::token_range_split`, rejecting scratch buffers), so a
@@ -13897,8 +15083,8 @@ All 26 `StmtKind`s of §6 are covered:
 - **Compound and enclosing statements** (end token derived from `rbrace` or
   last sub-statement, zero extra storage):
   - `CompoundStmt`: `lbrace` (`StmtNode.loc`) through `rbrace` (when
-    `lbrace != rbrace` and valid; synthesized `compound(&stmts, loc, loc)`
-    bodies are `None`).
+    `lbrace != rbrace` and valid). Defaulted special-member bodies use
+    the anchor below.
   - `IfStmt`: `if` through the `else` branch if present, else the `then`
     branch (or the pattern's recorded end in an `if constexpr`
     specialization whose trailing branch was discarded).
@@ -13926,8 +15112,16 @@ All 26 `StmtKind`s of §6 are covered:
     `return_on_alloc_failure`, `param_moves`) and any implicit `CoreturnStmt`
     (`coreturn_is_implicit`) return `None`; the written body and written
     `co_return` statements keep their extents.
-  - Defaulted (`= default;`) and implicit function bodies: all statements in
-    their synthesized bodies are marked unwritten and return `None`.
+  - The outer `CompoundStmt` of a defaulted special member or comparison
+    uses the last byte of the `default` keyword for an in-class definition
+    and the final declarator token for an out-of-line definition. An
+    implicit special member uses its declaration location. An implicit
+    `operator==` uses the body anchor of the `operator<=>` that generated
+    it (WP-4566). The fallback to the instantiated pattern preserves
+    the anchor on specializations. The byte range measures the token
+    at the anchor, so an in-class `default` contributes only its final
+    `t`. The one-file rule still applies inside macros. Generated child
+    statements and other synthesized function bodies return `None`.
 - **Instantiated statements**: `Substituter::stmt` copies the pattern's
   recorded `end_loc` onto rebuilt statements, and `Substituter::if_stmt`
   records the pattern `IfStmt`'s end on an `if constexpr` specialization
@@ -13953,7 +15147,7 @@ in §21.3):
 | Kind | `None` | Reasons |
 |---|---|---|
 | `CaseStmt`, `GotoStmt`, `LabelStmt` | 134/671, 130/177, 68/140 | M |
-| `CompoundStmt` | 749/16966 | M; synthesized bodies of defaulted (`= default;`) and implicit functions |
+| `CompoundStmt` | 642/19948 | M; synthesized bodies without an anchor and compounds of expansion statements |
 | `CoreturnStmt` | 23/41 | implicit `co_return;` (`on_fallthrough`) synthesized at coroutine fallthrough |
 | `CoroutineBodyStmt` | 26/26 | nothing written: compiler-synthesized coroutine body wrapper |
 | `DeclStmt` | 167/7598 | M; coroutine `promise_stmt` and `param_moves` |
@@ -13969,6 +15163,10 @@ end token of statements that need one is stored in a sparse, strictly
 ascending `StmtArena::end_locs: Vec<(StmtId, Loc)>` (8 bytes per entry,
 O(1) append in monotonic parse order, binary search on lookup; memory row
 `stmts.end_locs`). Compound and enclosing statements store no entry.
+The tree view derives defaulted function anchors from the declaration
+location, recorded declarator end, or synthesized comparison body location.
+PCH stores these locations. The declaration image carries the explicit
+ends in `declocs` (spec/modules.md §11.11).
 
 - **Why stored rather than lexed**: `kiln_ast::stmt_extent::StmtExtents::get`
   operates on `&Ast` alone (no `SourceManager`/`Lexer`), `DeclStmt` has no

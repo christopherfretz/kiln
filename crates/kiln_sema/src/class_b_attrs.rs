@@ -17,7 +17,7 @@ use kiln_ast::sanitize::SanitizerSet;
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{AttrId, DeclId, ExprId, StmtId};
 use kiln_diag::DiagId;
-use kiln_source::Loc;
+use kiln_source::{Loc, Span};
 
 use crate::Sema;
 use crate::decl::AttrArg;
@@ -421,6 +421,7 @@ impl Sema<'_, '_> {
                         a = u32::try_from(u).unwrap_or(0);
                     }
                     AttrKind::CODE_ALIGN => a = 0,
+                    AttrKind::XRAY_LOG_ARGS => a = u32::try_from(v).unwrap_or(u32::MAX),
                     _ => a = u32::try_from(v).unwrap_or(0),
                 }
             }
@@ -448,33 +449,18 @@ impl Sema<'_, '_> {
                 a = id.raw();
             }
             AttrKind::CALLBACK => {
-                // The arguments as written, two words each: 0 and the
-                // value of an integer, 1 and the symbol of an identifier;
-                // resolved against the parameters by
-                // [`Self::check_callback_attr`].
+                // The written expressions and name operands are checked
+                // against the function in `check_callback_attr`.
                 if args.is_empty() {
                     self.error(DiagId::sema_callback_no_callee, loc);
                     return None;
                 }
-                let mut words = Vec::with_capacity(args.len() * 2);
+                let mut words = Vec::with_capacity(args.len() * 3);
                 for arg in args {
                     match arg {
-                        AttrArg::Ident(s, at) => {
-                            words.extend([1, s.index()]);
-                            // The location rides in a third word.
-                            words.push(at.to_raw());
-                        }
-                        _ => match self.arg_int(arg) {
-                            Ok(v) => words.extend([0, u32::try_from(v).unwrap_or(u32::MAX), 0]),
-                            Err(false) => return None,
-                            Err(true) => {
-                                let msg = self
-                                    .diag(DiagId::sema_attribute_requires_integer_constant, loc)
-                                    .arg(q);
-                                self.emit(msg);
-                                return None;
-                            }
-                        },
+                        AttrArg::Ident(s, at) => words.extend([1, s.index(), at.to_raw()]),
+                        AttrArg::Expr(e) => words.extend([0, e.raw(), 0]),
+                        _ => return None,
                     }
                 }
                 a = self.ast.lists.push_raw(&words).raw();
@@ -711,17 +697,24 @@ impl Sema<'_, '_> {
                 wrong(self, false, FNS_METHODS)
             }
             AttrKind::XRAY_LOG_ARGS => {
-                let nparams = self.fn_param_count(d);
-                let this = u32::from(self.is_implicit_object_member(d));
-                if node.a < 1 || node.a > nparams + this {
-                    let msg = self
-                        .diag(DiagId::sema_attribute_param_out_of_bounds, node.loc)
-                        .arg(q)
-                        .arg("1");
-                    self.emit(msg);
-                    return false;
-                }
-                true
+                use crate::attr_index::{IndexOperand, ParamIndexUse};
+
+                let Some(proto) = self
+                    .decl_function_type(d, kind)
+                    .and_then(|ty| self.ast.types.proto(ty))
+                    .copied()
+                else {
+                    return true;
+                };
+                let slots = self.attr_param_slots(d, proto);
+                let operand = IndexOperand { name: &q, loc: node.loc, number: 1, range: None };
+                self.check_attr_param_index(
+                    slots,
+                    operand,
+                    u64::from(node.a),
+                    ParamIndexUse::XrayCount,
+                )
+                .is_some()
             }
             AttrKind::NO_SANITIZE => self.check_no_sanitize(d, kind, a, node),
             AttrKind::DISABLE_SANITIZER_INSTRUMENTATION if !func && !var => {
@@ -968,88 +961,57 @@ impl Sema<'_, '_> {
         })
     }
 
-    fn fn_param_count(&self, d: DeclId) -> u32 {
-        let t = &self.ast.types;
-        self.ast
-            .decls
-            .get(d)
-            .ty()
-            .and_then(|q| t.proto(q))
-            .map_or(0, |p| u32::try_from(t.params(p).len()).unwrap_or(0))
-    }
-
     /// clang `handleCallbackAttr`: resolves the written arguments of
     /// `callback` on function `d` to LLVM argument numbers (`this` 0;
     /// `__` -1, an unknown payload) and checks the callee is a function
     /// pointer taking one argument per payload. The node's `a` becomes
     /// the raw `ListId` of the numbers (as `i32` bit patterns).
     fn check_callback_attr(&mut self, d: DeclId, a: AttrId, node: AttrNode) -> bool {
+        if node.is_checked() {
+            return true;
+        }
         let q = format!("'{}'", self.attr_shown(&node, "callback"));
         let Some(list) = kiln_ast::ListId::from_raw(node.a) else { return false };
         let words = self.ast.lists.get(list).to_vec();
-        let this = self.is_implicit_object_member(d);
-        let params: Vec<DeclId> = self
-            .ast
-            .decls
-            .function(d)
-            .map(|f| self.ast.lists.iter::<DeclId>(f.params).collect())
-            .unwrap_or_default();
-        let ptys: Vec<kiln_ast::QualType> = {
-            let t = &self.ast.types;
-            self.ast
-                .decls
-                .get(d)
-                .ty()
-                .and_then(|q| t.proto(q))
-                .map(|p| t.params(p).to_vec())
-                .unwrap_or_default()
+        let Some(proto) = self
+            .decl_function_type(d, self.kind_of(d))
+            .and_then(|ty| self.ast.types.proto(ty))
+            .copied()
+        else {
+            return false;
         };
-        let mut enc: Vec<i32> = Vec::new();
-        for (i, w) in words.chunks(3).enumerate() {
-            let idx: i64 = if w[0] == 1 {
-                let sym = Some(kiln_source::symbol::Symbol::from_index(w[1]));
-                let text = sym.map(|s| self.ast.symbols().as_str(s).to_owned()).unwrap_or_default();
-                if text == "__" {
-                    -1
-                } else if let Some(p) = params.iter().position(|&p| {
-                    sym.is_some_and(|s| self.ast.decls.get(p).name().as_ident() == Some(s))
-                }) {
-                    i64::try_from(p).unwrap_or(0) + 1 + i64::from(this)
-                } else {
-                    let msg = self.diag(DiagId::sema_callback_argument_unknown, node.loc).arg(text);
-                    self.emit(msg);
-                    return false;
-                }
-            } else {
-                i64::from(w[1])
-            };
-            let max = i64::try_from(ptys.len()).unwrap_or(0) + i64::from(this);
-            if idx < -1 || idx > max || (idx == 0 && !this) {
-                let msg = self
-                    .diag(DiagId::sema_attribute_param_out_of_bounds, node.loc)
-                    .arg(q)
-                    .arg((i + 1).to_string());
-                self.emit(msg);
-                return false;
-            }
-            // LLVM numbers the arguments from 0; `this` is the first.
-            let llvm = if idx > 0 && !this { idx - 1 } else { idx };
-            enc.push(i32::try_from(llvm).unwrap_or(-1));
+        let slots = self.attr_param_slots(d, proto);
+        let llvm_this = self.is_implicit_object_member(d);
+        let Some(enc) = self.callback_llvm_indices(d, slots, &q, node.loc, &words) else {
+            return false;
+        };
+        let Some(&callee) = enc.first() else { return false };
+        if callee < i32::from(llvm_this) {
+            self.error(DiagId::sema_callback_invalid_callee, node.loc);
+            return false;
         }
-        let callee = enc[0];
-        let cty = usize::try_from(callee - i32::from(this)).ok().and_then(|k| ptys.get(k).copied());
         let t = &self.ast.types;
-        let fproto =
-            cty.and_then(|c| t.pointee(c).filter(|_| t.is_pointer(c))).and_then(|p| t.proto(p));
+        let cty = usize::try_from(callee - i32::from(llvm_this))
+            .ok()
+            .and_then(|index| t.params(&proto).get(index).copied());
+        let callee_type = cty.and_then(|ty| t.pointee(ty).filter(|_| t.is_pointer(ty)));
+        let fproto = callee_type.and_then(|p| t.proto(p)).filter(|p| !p.info().no_proto());
         let Some(fproto) = fproto else {
             self.error(DiagId::sema_callback_callee_no_function_type, node.loc);
             return false;
         };
         let want = t.params(fproto).len();
-        // clang names the payload count written, not the one wanted.
         let have = enc.len() - 1;
         if want != have {
-            let msg = if have <= 1 {
+            let msg = if self.clang_compat >= 22 {
+                self.diag(DiagId::sema_callback_callee_parameter_count, node.loc)
+                    .arg(q)
+                    .arg(self.ty_arg(callee_type.unwrap_or(kiln_ast::QualType::ERROR)))
+                    .arg(want.to_string())
+                    .arg(u8::from(want != 1))
+                    .arg(have.to_string())
+                    .arg(u8::from(have != 1))
+            } else if have <= 1 {
                 self.diag(DiagId::parse_attribute_wrong_arg_count, node.loc)
                     .arg(self.attr_shown(&node, "callback"))
                     .arg(have.to_string())
@@ -1061,10 +1023,84 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return false;
         }
+        if fproto.variadic() {
+            self.error(DiagId::sema_callback_callee_is_variadic, node.loc);
+            return false;
+        }
         let raw: Vec<u32> = enc.iter().map(|&v| v.cast_unsigned()).collect();
         let l = self.ast.lists.push_raw(&raw);
         self.ast.attrs.set_args(a, l.raw(), 0);
         true
+    }
+
+    /// Resolve written callback operands and encode their LLVM argument numbers.
+    fn callback_llvm_indices(
+        &mut self,
+        d: DeclId,
+        slots: crate::attr_index::ParamSlots,
+        name: &str,
+        loc: Loc,
+        words: &[u32],
+    ) -> Option<Vec<i32>> {
+        use crate::attr_index::IndexOperand;
+
+        let this = slots.implicit_object;
+        let llvm_this = self.is_implicit_object_member(d);
+        let params = self.param_decls(d);
+        let mut enc = Vec::with_capacity(words.len() / 3);
+        for (i, w) in words.chunks_exact(3).enumerate() {
+            let (idx, range) = if w[0] == 1 {
+                let sym = kiln_source::symbol::Symbol::from_index(w[1]);
+                let text = self.ast.symbols().as_str(sym);
+                let idx = match text {
+                    "__" => -1,
+                    "this" => 0,
+                    _ => {
+                        let Some(p) = params
+                            .iter()
+                            .position(|&p| self.ast.decls.get(p).name().as_ident() == Some(sym))
+                        else {
+                            let msg =
+                                self.diag(DiagId::sema_callback_argument_unknown, loc).arg(text);
+                            self.emit(msg);
+                            return None;
+                        };
+                        i32::try_from(p + 1).unwrap_or(i32::MAX)
+                    }
+                };
+                let at = Loc::from_raw(w[2]);
+                (idx, Span::new(at, at))
+            } else {
+                let expr = ExprId::from_raw(w[1]);
+                let operand = IndexOperand {
+                    name,
+                    loc,
+                    number: i + 1,
+                    range: expr.map(|e| self.expr_range(e)),
+                };
+                let Some(raw) = self.written_index_u32(operand, expr) else {
+                    operand.out_of_bounds(self);
+                    return None;
+                };
+                (raw.cast_signed(), operand.range.unwrap_or(Span::INVALID))
+            };
+            if idx < -1 || idx > 0 && !usize::try_from(idx).is_ok_and(|p| slots.has_named(p)) {
+                IndexOperand { name, loc, number: i + 1, range: Some(range) }.out_of_bounds(self);
+                return None;
+            }
+            if idx == 0 && !this {
+                let msg = self
+                    .diag(DiagId::sema_callback_implicit_this_unavailable, loc)
+                    .arg((i + 1).to_string())
+                    .range(range);
+                self.emit(msg);
+                return None;
+            }
+            // LLVM numbers the arguments from 0; `this` is the first.
+            let llvm = if idx >= 0 && !llvm_this { idx - 1 } else { idx };
+            enc.push(llvm);
+        }
+        Some(enc)
     }
 
     /// clang `handleLoaderUninitializedAttr` and the checks of

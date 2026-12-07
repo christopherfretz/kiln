@@ -506,6 +506,46 @@ struct Outcome {
     diff: Option<String>,
 }
 
+/// Attribute positions that the structural comparison strips. These
+/// fixtures use only simple direct-call and definition signatures.
+fn parameter_attribute_slice(ir: &str) -> String {
+    let groups: std::collections::HashMap<_, _> = ir
+        .lines()
+        .filter_map(|line| line.strip_prefix("attributes ")?.split_once(" = "))
+        .filter_map(|(id, attrs)| {
+            let (_, args) = attrs.split_once("allocsize(")?;
+            let (indices, _) = args.split_once(')')?;
+            Some((id, indices))
+        })
+        .collect();
+    let mut facts = Vec::new();
+    for line in ir.lines() {
+        let definition = line.starts_with("define ");
+        if !definition && !line.contains("call ") {
+            continue;
+        }
+        let Some((head, callee)) = line.split_once('@') else { continue };
+        let Some((name, args)) = callee.split_once('(') else { continue };
+        if name.starts_with("llvm.") {
+            continue;
+        }
+        let Some((params, tail)) = args.rsplit_once(')') else { continue };
+        let nonnull: Vec<_> = params
+            .split(',')
+            .enumerate()
+            .filter_map(|(i, p)| p.split_whitespace().any(|word| word == "nonnull").then_some(i))
+            .collect();
+        let size = tail.split_whitespace().find_map(|word| groups.get(word));
+        let align =
+            head.split_once(" align ").and_then(|(_, align)| align.split_whitespace().next());
+        if !nonnull.is_empty() || size.is_some() || align.is_some() {
+            facts.push(format!("{definition} {name} {nonnull:?} {size:?} {align:?}"));
+        }
+    }
+    facts.sort_unstable();
+    facts.join("\n")
+}
+
 fn run_case(name: &str, file: &Path, triple: &str, canon: bool) -> Result<Option<Outcome>, String> {
     let ir = kiln_ir(file, triple)?;
     let Some(checked) = opt(&ir) else { return Ok(None) };
@@ -531,6 +571,16 @@ fn run_case(name: &str, file: &Path, triple: &str, canon: bool) -> Result<Option
     let theirs = opt(&clang)
         .unwrap_or_else(|| panic!("{opt_name} present"))
         .map_err(|e| format!("{opt_name} rejects clang IR: {e}"))?;
+    if matches!(name, "attribute_parameter_indices_member" | "attribute_parameter_indices_knr") {
+        let our_attrs = parameter_attribute_slice(&ours);
+        let their_attrs = parameter_attribute_slice(&theirs);
+        if our_attrs != their_attrs {
+            return Err(format!(
+                "indexed IR attributes differ:\n{}",
+                diff(&our_attrs, &their_attrs)
+            ));
+        }
+    }
     let (a, b) = (ir_norm::base(&ours), ir_norm::base(&theirs));
     let (sa, sb) = (ir_norm::structural(&ours), ir_norm::structural(&theirs));
     let (aa, ab) = (ir_norm::abi_slice(&ours), ir_norm::abi_slice(&theirs));

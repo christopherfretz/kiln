@@ -1,16 +1,17 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
+pub use kiln_ast::ns_lookup::{BoundarySide, SplitSide};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
-    NsViewError, RequalTag,
+    NsViewError, PositionedLookup, RequalTag,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -27,12 +28,25 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
+mod in_place;
+mod member;
+mod namespace_declarator;
 mod position;
 mod scopes;
 mod signature;
+mod split;
+pub use in_place::{
+    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+};
+pub use member::{
+    MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
+};
+pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
+pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
@@ -41,6 +55,7 @@ pub struct RequalSession<'a, 'c> {
     sm: &'a SourceManager,
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
+    opening_split: bool,
     placements: &'c [(DeclId, Loc)],
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -55,6 +70,7 @@ impl fmt::Debug for RequalSession<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RequalSession")
             .field("view", self.cf)
+            .field("opening_split", &self.opening_split)
             .field("placements", &self.placements)
             .finish_non_exhaustive()
     }
@@ -74,6 +90,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             sm,
             pp,
             cf,
+            opening_split: false,
             placements: &[],
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -117,6 +134,69 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         Ok(session)
     }
 
+    /// Checks retained declarations against an in-place opening split and
+    /// using-directives inserted into the resulting namespace layout.
+    /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
+    /// Each selected opening (top-level or nested, including a component of a
+    /// nested-namespace-definition) resolves to its enclosing top-level opening,
+    /// lowers to one whole-opening `Moved` segment, and delegates to
+    /// [`Self::with_split_segments`].
+    /// At one insertion offset, directives are written in input order.
+    /// Other names in an edited declaration and the remaining edits require
+    /// their own checks.
+    ///
+    /// # Errors
+    /// An opening rename, insertion boundary, or directive binding is uncertain.
+    pub fn with_retained_openings(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: &[DeclId],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, RequalReason> {
+        let mut seen = HashSet::new();
+        let mut edited = Vec::with_capacity(openings.len());
+        let mut segments = Vec::with_capacity(openings.len());
+        for &opening in openings {
+            let root = in_place::outer_opening(ast, opening)?;
+            if seen.insert(root.decl) {
+                edited.push(root.decl);
+                segments.push(OpeningWrapSegment {
+                    opening: root.decl,
+                    start: None,
+                    end: None,
+                    side: SplitSide::Moved,
+                });
+            }
+        }
+        Self::with_split_segments(ast, sm, pp, &edited, &segments, new_root, added)
+            .map_err(|refusal| refusal.reason)
+    }
+
+    /// Checks declarations against an in-place namespace split partitioned into
+    /// ordered half-open wrap segments `[start, end)` per lexical opening, with
+    /// optional inserted using-directives. Every opening in `edited_openings`
+    /// must be described by `segments` and vice versa; undescribed openings are
+    /// treated as wholly `Retained`.
+    ///
+    /// # Errors
+    /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
+    /// boundary location, and declaration whenever the edited-opening set does
+    /// not match `segments`, or a segment boundary, nesting invariant, macro
+    /// state, or directive site/nomination cannot be certified.
+    pub fn with_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+    }
+
     /// Gives the tag-specific refusal at a file-spelled name location.
     /// A declaring elaborated specifier can have a tag record and no
     /// written reference, because its name introduces a declaration.
@@ -142,7 +222,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 Ok(lookup)
             })
             .as_ref()
-            .map_err(|_| RequalReason::NoEvidence)
+            .map_err(|&error| lookup_refusal(error))
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
@@ -200,11 +280,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// The raw edit must preserve trivia through the terminal of the same
     /// written name even when the requested lookup is for a prefix row.
+    /// Companion destructor `Type` rows belong to their primary destructor
+    /// `Member`/`Expr` row (WP-4721) and do not fork qualifier chains.
     fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
         let refs = &self.ast.written_refs;
         let successors = self.qualifier_successors.get_or_init(|| {
             let mut successors = vec![None; refs.len()];
             for (id, row) in refs.iter() {
+                if refs.is_dtor_companion(id) {
+                    continue;
+                }
                 if let QualLink::Entry(prefix) = row.qualifier.link()
                     && prefix.index() < id.index()
                 {
@@ -221,6 +306,23 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         }
         id
     }
+}
+
+/// One using-directive inserted by an in-place namespace split plan.
+#[derive(Clone, Copy, Debug)]
+pub struct AddedUsingDirective<'a> {
+    /// Insertion point in the original unit at a namespace-scope declaration boundary.
+    pub at: Loc,
+    /// Components to write after `using namespace`, in source order.
+    pub written: &'a [Symbol],
+    /// Write `::` before the nominated name.
+    pub rooted: bool,
+    /// Intended projected namespace's canonical path, from global scope.
+    pub target: &'a [Symbol],
+    /// Disambiguates an insertion point that coincides with a segment boundary
+    /// inside a split opening. Must be `Some(...)` on a segment boundary and
+    /// `None` away from any segment boundary.
+    pub at_boundary: Option<BoundarySide>,
 }
 
 /// Why a namespace qualifier edit could not be certified at the written site.
@@ -246,15 +348,23 @@ pub enum RequalReason {
     DeclaresTag,
     /// Every declaration of the tag comes from a moved elaborated use.
     FindsMovedTag,
-    /// The name declares a new entity.
+    /// The name introduces an entity or its declarative form forbids qualification.
     DeclaratorId,
     /// The name is a friend declaration that introduces an entity.
     FriendDeclares,
+    /// A class move does not certify the retained member friend declaration.
+    FriendMemberDeclarator,
+    /// Another declaration of the moved class stays in its old namespace.
+    KeptClassRedeclaration,
+    /// The class move lacks exact evidence for a member specialization.
+    MemberSpecialization,
+    /// The class move cannot certify lookup within a conversion type-id.
+    ConversionTypeLookup,
     /// Use the replacement query to certify a declarative reference.
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
-    /// GCC rejects this qualifier on a definition, specialization or instantiation.
+    /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
@@ -264,13 +374,33 @@ pub enum RequalReason {
     TriviaInExtent,
     /// The source form is outside the supported spelling grammar.
     UnsupportedForm,
+    /// The function's written return or declarator cannot be rewritten as a trailing return.
+    TrailingReturnForm,
+    /// Moving the return text after the declarator-id cannot preserve its name bindings.
+    TrailingReturnLookup,
+    /// An added using-directive has no exact namespace-scope insertion boundary.
+    DirectiveSite,
+    /// An added using-directive cannot name its intended projected namespace.
+    DirectiveNomination,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
+}
+
+fn lookup_refusal(error: NsViewError) -> RequalReason {
+    match error {
+        NsViewError::InlineNamespaceCollision(_) | NsViewError::SplitRedeclaration(_) => {
+            RequalReason::QualifierUnstable
+        }
+        NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        _ => RequalReason::NoEvidence,
+    }
 }
 
 /// Checks insertion of a namespace qualifier before an unqualified written
 /// name and returns the components to insert. The caller writes a leading
 /// `::` when `rooted` is true, then each component followed by `::`.
+/// The inserted root is checked at its token boundary. A declarator-id uses
+/// the declarative replacement or form-specific queries.
 ///
 /// # Errors
 /// Returns a closed refusal reason if the insertion cannot be certified.
@@ -285,7 +415,7 @@ pub fn requal_admissible(
 
 /// Checks replacing the first `replaced` named qualifier components of a
 /// written name with the returned namespace path. The remaining qualifier
-/// components and the terminal token stay in place. A zero-component
+/// components and the terminal name stay in place. A zero-component
 /// unrooted replacement with the TU as target tests the spelling as written.
 ///
 /// # Errors
@@ -305,6 +435,7 @@ struct WrittenName {
     rooted: bool,
     qualifier: Vec<Symbol>,
     terminal: Symbol,
+    name: DeclName,
 }
 
 fn check_spelling(
@@ -320,6 +451,21 @@ fn check_spelling(
     let row = refs.get(id);
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
+    let declarator = matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
+        || (head.role == RefRole::Elaborated
+            && member_declarator_class(session, terminal, head)?.is_some());
+    if row.role == RefRole::Nns
+        && (declarator || is_friend_function_template(session.ast, terminal))
+    {
+        // A qualifier's own lookup does not certify a changed declarator.
+        // Keep checking GCC portability for friend and identity queries.
+        let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
+        if declarator && (replaced != 0 || rooted || !path.is_empty())
+            || matches!(complete, Err(RequalReason::GccPortability))
+        {
+            complete?;
+        }
+    }
     if head.role == RefRole::UsingDecl
         && !head.enclosing.is_some_and(|d| session.ast.decls.get(d).kind() == DeclKind::UsingEnum)
         && !rooted
@@ -341,19 +487,6 @@ fn check_spelling(
             || path.iter().chain(&written.qualifier[usize::from(replaced)..]).ne(&written.qualifier)
         {
             return Err(RequalReason::DependentName);
-        }
-    }
-    if row.role == RefRole::Nns {
-        // A qualifier edit can keep its own binding and still spell a
-        // template directive in a form GCC rejects. Apply the directive's
-        // portability rule using the complete name and the same edit.
-        if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
-            && matches!(
-                check_row_spelling(session, terminal, replaced, target, rooted, true),
-                Err(RequalReason::GccPortability)
-            )
-        {
-            return Err(RequalReason::GccPortability);
         }
     }
     Ok(path)
@@ -395,22 +528,113 @@ fn check_row_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    if id.index() >= session.ast.written_refs.len() {
+        return Err(RequalReason::NoNameToken);
+    }
+    if declarative {
+        let terminal = session.written_terminal(id);
+        let row = session.ast.written_refs.get(terminal);
+        if id == terminal
+            && row.entity.is_some_and(|d| {
+                let ast = session.ast;
+                ast.decls.get(ast.strip_shadow(d)).name().kind() == DeclNameKind::Conversion
+            })
+            && (!session.opening_split && session.cf.is_empty()
+                || !written_builtin_conversion_type(session, row)?)
+        {
+            return check_namespace_spelling(session, id, replaced, target, rooted, true);
+        }
+        if let Some(class) = member_declarator_class(session, terminal, row)?
+            && id.index() >= class.index()
+        {
+            if written_definition_kind(session, terminal, row).is_some_and(is_tag_definition_kind) {
+                let unchanged = replaced == 0 && target == NsRef::Real(session.ast.tu);
+                if rooted
+                    || (unchanged
+                        && written_name(session, class, session.ast.written_refs.get(class))?
+                            .rooted)
+                {
+                    return Err(RequalReason::GccPortability);
+                }
+            }
+            let member = (!session.cf.is_empty()
+                && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
+            .then(|| session.ast.written_refs.declared(terminal))
+            .flatten()
+            .filter(|&d| is_member_declarator_kind(session.ast.decls.get(d).kind()));
+            return check_namespace_spelling_impl(
+                session,
+                class,
+                replaced,
+                target,
+                rooted,
+                NamespaceSpelling::Member { member, boundary: true },
+            );
+        }
+    }
+    check_namespace_spelling(session, id, replaced, target, rooted, declarative)
+}
+
+fn check_namespace_spelling(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    declarative: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
+    check_namespace_spelling_impl(
+        session,
+        id,
+        replaced,
+        target,
+        rooted,
+        NamespaceSpelling::Ordinary { declarative },
+    )
+}
+
+#[derive(Clone, Copy)]
+enum NamespaceSpelling {
+    Ordinary {
+        declarative: bool,
+    },
+    /// A surrounding syntax edit can supply its own root token boundary.
+    Member {
+        member: Option<DeclId>,
+        boundary: bool,
+    },
+    /// An explicit form keeps the requested rootedness. A parenthesized
+    /// declarator or synthesized `auto` supplies its own root boundary.
+    ShapedNamespace {
+        boundary: bool,
+    },
+}
+
+fn check_namespace_spelling_impl(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    spelling: NamespaceSpelling,
+) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
+    let (declarative, member, check_boundary, keep_root) = match spelling {
+        NamespaceSpelling::Ordinary { declarative } => (declarative, None, true, true),
+        NamespaceSpelling::Member { member, boundary } => (true, member, boundary, true),
+        NamespaceSpelling::ShapedNamespace { boundary } => (true, None, boundary, false),
+    };
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
+    if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
+        if !declarative {
+            return Err(R::DeclarativeRow);
+        }
+        return check_conversion_spelling(session, row, &original, replaced, target, rooted);
+    }
     let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
-    if refs.adl_set(id).is_some_and(|set| {
-        !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
-    }) {
-        return Err(R::HiddenEntity);
-    }
-    if session.ast.macro_state_at(original.terminal, original.start).is_none() {
-        return Err(R::NoEvidence);
-    }
-    if !declarative && (original.rooted || !original.qualifier.is_empty()) {
-        return Err(R::NotLeader);
-    }
+    check_namespace_token(session.ast, &original, declarative)?;
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
     let lookup = session.edited_lookup()?;
     if row.role == RefRole::Type
@@ -419,7 +643,7 @@ fn check_row_spelling(
         kind = LookupKind::Tag;
     }
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
-    let unchanged = replaced == 0 && path.is_empty() && !rooted;
+    let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
@@ -430,50 +654,53 @@ fn check_row_spelling(
         return Err(reason);
     }
     let qualifier: Vec<_> = path.iter().chain(suffix).copied().collect();
-    let scopes = check_edit_site(session, id, row, &original, &qualifier, &path, rooted)?;
-    let name = DeclName::ident(original.terminal);
+    let scopes = check_edit_site_with_boundary(
+        session,
+        id,
+        row,
+        &original,
+        &qualifier,
+        &path,
+        rooted,
+        check_boundary,
+    )?;
+    let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
     if expected.is_empty() {
         return Err(R::QualifierUnstable);
     }
-    let ownership = needs_ownership
-        .then(|| {
-            let entity = row.entity.ok_or(R::DeclaratorId)?;
-            let spelling =
-                declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
-            Ok((entity, spelling))
-        })
-        .transpose()?;
+    let ownership = if needs_ownership {
+        let entity = row.entity.ok_or(R::DeclaratorId)?;
+        Some((entity, declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier)))
+    } else {
+        None
+    };
     let recorded_scope = scopes.is_only(row.enclosing.unwrap_or(session.ast.tu));
     for (i, enclosing) in scopes.iter().enumerate() {
         if !recorded_scope && (i == 0 || !original.rooted) {
-            let before = original_lookup
-                .lookup(original.start, enclosing, &original.qualifier, original.rooted, name, kind)
-                .map_err(|_| R::NoEvidence)?
-                .ok_or(R::QualifierUnstable)?;
-            if found_set(session.ast, original_lookup, kind, &before.found).as_ref()
-                != Some(&expected)
-            {
-                return Err(R::QualifierUnstable);
-            }
+            check_original_namespace_found(
+                session.ast,
+                original_lookup,
+                &original,
+                enclosing,
+                kind,
+                &expected,
+            )?;
         }
         if i != 0 && rooted {
             continue;
         }
-        let after = lookup
-            .lookup(original.start, enclosing, &qualifier, rooted, name, kind)
-            .map_err(|_| R::NoEvidence)?
-            .ok_or(R::QualifierUnstable)?;
-        check_target_namespace(
+        let after = lookup_edited_namespace(
             lookup,
             (original.start, enclosing),
-            &path,
-            suffix.is_empty(),
-            target,
+            &qualifier,
             rooted,
-            after.namespace,
-        )?;
+            (name, kind),
+            member,
+            (&path, suffix.is_empty(), target),
+        )
+        .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
         if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
             return Err(R::QualifierUnstable);
         }
@@ -482,19 +709,261 @@ fn check_row_spelling(
                 session.ast,
                 lookup,
                 (original.start, enclosing),
-                after.namespace,
+                (after.namespace, &qualifier),
                 entity,
                 kind,
-                (spelling, definition),
+                (spelling, definition, row.qualifier.link()),
             )?;
         }
     }
     Ok(path)
 }
 
+fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
+    if reason == RequalReason::NoEvidence
+        && member
+            .and_then(|d| ast.member_spec_info(d))
+            .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+    {
+        RequalReason::MemberSpecialization
+    } else {
+        reason
+    }
+}
+
+fn check_namespace_token(
+    ast: &Ast,
+    written: &WrittenName,
+    declarative: bool,
+) -> Result<(), RequalReason> {
+    if ast.macro_state_at(written.terminal, written.start).is_none() {
+        return Err(RequalReason::NoEvidence);
+    }
+    if !declarative && (written.rooted || !written.qualifier.is_empty()) {
+        return Err(RequalReason::NotLeader);
+    }
+    Ok(())
+}
+
+fn check_original_namespace_found(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    original: &WrittenName,
+    enclosing: DeclId,
+    kind: LookupKind,
+    expected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let before = lookup
+        .lookup(
+            original.start,
+            enclosing,
+            &original.qualifier,
+            original.rooted,
+            original.name,
+            kind,
+        )
+        .map_err(|_| R::NoEvidence)?
+        .ok_or(R::QualifierUnstable)?;
+    if found_set(ast, lookup, kind, &before.found).as_deref() != Some(expected) {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(())
+}
+
+fn lookup_edited_namespace(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    qualifier: &[Symbol],
+    rooted: bool,
+    (name, kind): (DeclName, LookupKind),
+    member: Option<DeclId>,
+    (path, no_suffix, target): (&[Symbol], bool, NsRef),
+) -> Result<PositionedLookup, RequalReason> {
+    let after = match member {
+        Some(member) => {
+            lookup.lookup_member_declarator(member, at, enclosing, qualifier, rooted, name)
+        }
+        None => lookup.lookup(at, enclosing, qualifier, rooted, name, kind),
+    }
+    .map_err(lookup_refusal)?
+    .ok_or(RequalReason::QualifierUnstable)?;
+    check_target_namespace(
+        lookup,
+        (at, enclosing),
+        path,
+        no_suffix,
+        target,
+        rooted,
+        after.namespace,
+    )?;
+    Ok(after)
+}
+
+/// A member declarator keeps its class qualifier and every later component.
+/// Certify the changed namespace prefix at the first class component.
+fn member_declarator_class(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> Result<Option<WrittenRefId>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let Some(declared) = refs.declared(id) else { return Ok(None) };
+    let (member, friend) = match row.role {
+        RefRole::Redecl | RefRole::SpecTarget => (declared, false),
+        RefRole::Elaborated if ast.decls.get(declared).kind() == DeclKind::Friend => {
+            let FriendTarget::Decl(target) = ast.decls.friend_target(declared) else {
+                return Ok(None);
+            };
+            if !is_function_name(ast.decls.get(target).kind()) {
+                return Ok(None);
+            }
+            (target, true)
+        }
+        _ => return Ok(None),
+    };
+    let Some(owner) = ast.decls.get(member).ctx().filter(|&d| ast.decls.record(d).is_some()) else {
+        return Ok(None);
+    };
+    let QualLink::Entry(mut class) = row.qualifier.link() else { return Ok(None) };
+    if row.entity.is_none() || row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+        return Err(R::NoEvidence);
+    }
+    if row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+        return Err(R::DependentName);
+    }
+    while let QualLink::Entry(parent) = refs.get(class).qualifier.link() {
+        let entity = refs.get(parent).entity.ok_or(R::NoEvidence)?;
+        if matches!(ast.decls.get(entity).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias) {
+            break;
+        }
+        if parent.index() >= class.index() {
+            return Err(R::NoEvidence);
+        }
+        class = parent;
+    }
+    let at = refs.get(class).range.lo;
+    if !at.is_file() {
+        return Err(
+            written_macro(session, at).map_or(R::InsideMacroInvocation, R::QualifierIsMacro)
+        );
+    }
+    if session.opening_split || !session.cf.is_empty() {
+        check_member_class_placement(session, owner, at, friend)?;
+    }
+    Ok(Some(class))
+}
+
+fn check_member_class_placement(
+    session: &RequalSession<'_, '_>,
+    owner: DeclId,
+    at: Loc,
+    friend: bool,
+) -> Result<NsRef, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let lookup = session.edited_lookup()?;
+    if session.opening_split {
+        if friend {
+            return Err(R::FriendMemberDeclarator);
+        }
+        let record = in_place::owning_class(session, owner, at)?;
+        let mut all_carried = true;
+        let mut any_carried = false;
+        for d in ast.redecls_of(record.declaration) {
+            let carried = lookup.in_renamed_opening(d).map_err(lookup_refusal)?;
+            all_carried &= carried;
+            any_carried |= carried;
+        }
+        if all_carried {
+            return Err(R::QualifierUnstable);
+        }
+        if any_carried {
+            return Err(R::KeptClassRedeclaration);
+        }
+        for &d in &record.definitions {
+            if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
+                return Err(R::QualifierUnstable);
+            }
+        }
+        let namespace = NsRef::Real(record.namespace);
+        let lexical = lexical_opening(session, at)?;
+        let edited = lookup.edit_namespace(at, lexical).map_err(lookup_refusal)?;
+        return lookup
+            .namespace_encloses(edited, namespace)
+            .map_err(lookup_refusal)?
+            .then_some(namespace)
+            .ok_or(R::QualifierUnstable);
+    }
+    let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
+    let mut scope = Some(owner);
+    while let Some(ctx) = scope.filter(|&d| ast.decls.record(d).is_some()) {
+        let rec = ast.first(ctx);
+        let template = ast
+            .described_template(ctx)
+            .or_else(|| ast.spec_info(ctx).map(|(_, info)| info.template))
+            .or_else(|| ast.partial_spec_info(ctx).map(|(_, info)| info.template))
+            .map(|t| ast.first(t));
+        let matches = |d| {
+            let d = ast.first(d);
+            d == rec || Some(d) == template
+        };
+        if session.cf.add.iter().chain(session.cf.remove).any(|&(_, d)| matches(d)) {
+            if friend {
+                return Err(R::FriendMemberDeclarator);
+            }
+            let mut places = session.cf.add.iter().filter(|&&(_, d)| matches(d));
+            let &(to, moved) = places.next().ok_or(R::NoEvidence)?;
+            if !session.cf.remove.iter().any(|&(_, d)| matches(d)) {
+                return Err(R::NoEvidence);
+            }
+            if ast.redecls_of(moved).any(|d| !session.cf.remove.iter().any(|&(_, r)| r == d)) {
+                return Err(R::KeptClassRedeclaration);
+            }
+            let pattern = match ast.spec_info(ctx) {
+                None => ctx,
+                Some((_, s))
+                    if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                        && s.from_args.is_none() =>
+                {
+                    ast.template_info(s.template)
+                        .and_then(|t| t.pattern)
+                        .ok_or(R::MemberSpecialization)?
+                }
+                Some(_) => return Err(R::MemberSpecialization),
+            };
+            let definition = ast.definition(pattern).ok_or(R::NoEvidence)?;
+            let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
+            owner_ns = lookup.namespace(to).map_err(|_| R::NoEvidence)?;
+            if places.any(|&(to, _)| lookup.namespace(to) != Ok(owner_ns)) {
+                return Err(R::NoEvidence);
+            }
+            let pasted = lookup.edit_site(extent.full.lo, definition).map_err(|_| R::NoEvidence)?;
+            if lookup.edit_namespace(extent.full.lo, definition).map_err(|_| R::NoEvidence)?
+                != owner_ns
+                || pasted != at && !is_before_in_tu(session.sm, pasted, at)
+            {
+                return Err(R::QualifierUnstable);
+            }
+        }
+        scope = ast.decls.get(ctx).ctx();
+    }
+    if !friend {
+        let lexical = lexical_opening(session, at)?;
+        let edited = lookup.edit_namespace(at, lexical).map_err(|_| R::NoEvidence)?;
+        if !lookup.namespace_encloses(edited, owner_ns).map_err(|_| R::NoEvidence)? {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    Ok(owner_ns)
+}
+
 /// Proves that the edit site, preprocessing context and lookup scopes
 /// provide enough evidence for the proposed spelling.
-fn check_edit_site(
+#[expect(clippy::too_many_arguments, reason = "all inputs belong to this exact spelling check")]
+fn check_edit_site_with_boundary(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
@@ -502,6 +971,7 @@ fn check_edit_site(
     qualifier: &[Symbol],
     path: &[Symbol],
     rooted: bool,
+    check_boundary: bool,
 ) -> Result<ScopeSet, RequalReason> {
     use RequalReason as R;
     let first = |parts: &[Symbol]| parts.first().copied().unwrap_or(original.terminal);
@@ -521,9 +991,17 @@ fn check_edit_site(
         original.rooted && rooted,
         &leaders,
     )?;
-    if declared_head.is_some()
-        && (rooted || !qualifier.is_empty())
-        && session.ast.decls.get(scopes.first).kind().is_function()
+    // An opaque enum declaration records its name as an elaborated row.
+    // In that row the enclosing enum declaration owns the name token.
+    let opaque_enum = row.role == RefRole::Elaborated
+        && row.enclosing.is_some_and(|d| {
+            let decl = session.ast.decls.get(d);
+            decl.kind() == DeclKind::Enum && decl.loc() == row.range.lo
+        });
+    if (rooted || !qualifier.is_empty())
+        && (opaque_enum
+            || is_deduction_guide_name(session, row, original.start)?
+            || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
     }
@@ -531,7 +1009,14 @@ fn check_edit_site(
         .edited_lookup()?
         .edit_site(original.start, scopes.first)
         .map_err(|_| R::NoEvidence)?;
-    if rooted != original.rooted {
+    if (!rooted && has_redirected_namespace_opening(session, edit_at)?)
+        || (!original.rooted
+            && (rooted || edit_at != original.start)
+            && has_redirected_namespace_opening(session, original.start)?)
+    {
+        return Err(R::NoEvidence);
+    }
+    if check_boundary && rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     for &component in path {
@@ -545,6 +1030,117 @@ fn check_edit_site(
         return Err(R::HiddenEntity);
     }
     Ok(scopes)
+}
+
+/// A conversion is a class member. Certify the namespace edit at the
+/// class-name component and retain the class lookup and type-id together.
+fn check_conversion_spelling(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
+    use RequalReason as R;
+    if row.role != RefRole::Redecl || usize::from(replaced) >= original.qualifier.len() {
+        return Err(R::UnsupportedForm);
+    }
+    // An edited namespace could change a name inside the retained type-id.
+    // The class lookup alone proves stability only with the original namespace view.
+    if session.opening_split || !session.cf.is_empty() {
+        return Err(R::ConversionTypeLookup);
+    }
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let QualLink::Entry(class_ref) = row.qualifier.link() else { return Err(R::UnsupportedForm) };
+    let entity = row.entity.ok_or(R::NoEvidence)?;
+    let class = ast.decls.get(entity).ctx().ok_or(R::NotNamespaceMember)?;
+    let qualifier = refs.get(class_ref).entity.ok_or(R::NoEvidence)?;
+    let named_class = ast.decls.get(qualifier).ty().and_then(|ty| ast.types.as_record(ty));
+    if named_class.is_none_or(|d| ast.first(d) != ast.first(class))
+        || !ast
+            .lookup_local(class, original.name)
+            .iter_ordinary()
+            .any(|d| ast.first(d) == ast.first(entity))
+    {
+        return Err(R::NoEvidence);
+    }
+    check_row_spelling(session, class_ref, replaced, target, rooted, true)
+}
+
+fn written_builtin_conversion_type(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+) -> Result<bool, RequalReason> {
+    let ast = session.ast;
+    let tokens = lex_written_name(session, row.range, row.range.hi)?;
+    Ok(tokens.len() > 1
+        && tokens[1..].iter().all(|t| match t.kind {
+            TokKind::Identifier(word) => {
+                builtin_type_word(word.as_str(ast.symbols()))
+                    && ast.macro_state_at(word, t.span.lo) == Some(MacroState::Undefined)
+            }
+            TokKind::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => true,
+            _ => false,
+        }))
+}
+
+fn builtin_type_word(word: &str) -> bool {
+    matches!(
+        word,
+        "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "const"
+            | "volatile"
+    )
+}
+
+fn is_deduction_guide_name(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    start: Loc,
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let Some(owner) = row.enclosing.filter(|_| row.role == RefRole::Template) else {
+        return Ok(false);
+    };
+    let ast = session.ast;
+    let pattern = ast.template_info(owner).and_then(|t| t.pattern).unwrap_or(owner);
+    let decl = ast.decls.get(pattern);
+    if decl.kind() != DeclKind::CXXDeductionGuide {
+        return Ok(false);
+    }
+    if decl.loc() == row.range.lo {
+        return Ok(true);
+    }
+    let DeclNameView::DeductionGuide(template) = ast.names.view(decl.name()) else {
+        return Err(R::NoEvidence);
+    };
+    if row.entity.is_none_or(|entity| ast.first(entity) != ast.first(template)) {
+        return Ok(false);
+    }
+    // The result's simple-template-id starts after `->`. A nested template
+    // name can denote the same template but starts at a different token.
+    let (_, prev) = written_token_neighbors(session, start)?;
+    let prev = prev.ok_or(R::NoEvidence)?;
+    let source = session.source_index()?;
+    if source.macro_position(prev.span.lo) != source.macro_position(start) {
+        return Err(R::NoEvidence);
+    }
+    Ok(prev.kind == TokKind::Punct(Punct::Arrow))
 }
 
 fn check_target_namespace(
@@ -598,6 +1194,36 @@ fn written_definition_kind(
         .then(|| ast.decls.get(declared).kind())
 }
 
+fn check_tag_definition_namespace(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    written: QualLink,
+    proposed: Option<NsRef>,
+    kind: DeclKind,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let lexical = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
+    if kind != DeclKind::Enum && proposed == Some(lexical) {
+        return Err(R::GccPortability);
+    }
+    let written = match written {
+        QualLink::None => lexical,
+        QualLink::Global => NsRef::Real(ast.tu),
+        QualLink::Entry(q) => {
+            let entity = ast.written_refs.get(q).entity.ok_or(R::NoEvidence)?;
+            lookup.namespace(NsRef::Real(entity)).map_err(|_| R::NoEvidence)?
+        }
+        QualLink::Specifier => return Err(R::NoEvidence),
+    };
+    // Clang can attach the definition to the named namespace even when
+    // the previous tag was found through that namespace's inline set.
+    if proposed.unwrap_or(lexical) != written {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(())
+}
+
 fn is_tag_definition_kind(kind: DeclKind) -> bool {
     matches!(
         kind,
@@ -618,7 +1244,22 @@ fn declarative_spelling(
     qualifier: &[Symbol],
 ) -> DeclarativeSpelling {
     if row.role == RefRole::Elaborated {
-        return DeclarativeSpelling::Friend;
+        return if is_friend_function_template(ast, id) {
+            DeclarativeSpelling::FriendFunctionTemplate
+        } else {
+            DeclarativeSpelling::Friend
+        };
+    }
+    if row.role == RefRole::Redecl {
+        let Some(declared) = ast.written_refs.declared(id) else {
+            return DeclarativeSpelling::Ordinary;
+        };
+        let template = ast.described_template(declared).unwrap_or(declared);
+        return match ast.decls.get(template).kind() {
+            DeclKind::FunctionTemplate => DeclarativeSpelling::FunctionTemplateRedeclaration,
+            DeclKind::VarTemplate => DeclarativeSpelling::VariableTemplateRedeclaration,
+            _ => DeclarativeSpelling::Ordinary,
+        };
     }
     if row.role != RefRole::SpecTarget {
         return DeclarativeSpelling::Ordinary;
@@ -647,18 +1288,43 @@ fn declarative_spelling(
     }
 }
 
+fn is_friend_function_template(ast: &Ast, id: WrittenRefId) -> bool {
+    ast.written_refs.declared(id).is_some_and(|friend| {
+        ast.decls.get(friend).kind() == DeclKind::Friend
+            && matches!(
+                ast.decls.friend_target(friend),
+                FriendTarget::Decl(target) if ast.decls.get(target).kind() == DeclKind::FunctionTemplate
+            )
+    })
+}
+
 fn check_declarative_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     (at, enclosing): (Loc, DeclId),
-    namespace: Option<NsRef>,
+    (namespace, qualifier): (Option<NsRef>, &[Symbol]),
     entity: DeclId,
     kind: LookupKind,
-    (spelling, definition): (DeclarativeSpelling, Option<DeclKind>),
+    (spelling, definition, written): (DeclarativeSpelling, Option<DeclKind>, QualLink),
 ) -> Result<(), RequalReason> {
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
+    if spelling == DeclarativeSpelling::Ordinary
+        && let Some(tag @ (DeclKind::CXXRecord | DeclKind::ClassTemplate | DeclKind::Enum)) =
+            definition
+    {
+        check_tag_definition_namespace(ast, lookup, (at, enclosing), written, namespace, tag)?;
+    }
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
+    let ordinary_function_definition = matches!(
+        spelling,
+        DeclarativeSpelling::Ordinary | DeclarativeSpelling::FunctionTemplateRedeclaration
+    ) && definition.is_some_and(is_function_name);
+    let spelling = if ordinary_function_definition {
+        DeclarativeSpelling::OrdinaryFunctionDefinition
+    } else {
+        spelling
+    };
     match lookup
         .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
         .map_err(|_| R::NoEvidence)?
@@ -677,26 +1343,63 @@ fn check_declarative_ownership(
     }
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
-    let ordinary_function_definition =
-        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
-    if (template_directive || ordinary_function_definition)
-        && let Some(namespace) = namespace
-    {
-        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        let local = scope == namespace;
-        if ordinary_function_definition && local
-            || template_directive
-                && gcc_rejects_template_qualification(
-                    entity_kind,
-                    spelling,
-                    definition.is_some_and(is_tag_definition_kind),
-                    local,
-                )
+    if let Some(namespace) = namespace {
+        // Unqualified ownership tests direct membership in the edited view.
+        // GCC accepts an unrooted enum definition naming actual namespaces.
+        // A spelling that reaches the same owner through an alias can fail.
+        if matches!(
+            spelling,
+            DeclarativeSpelling::Ordinary
+                | DeclarativeSpelling::OrdinaryFunctionDefinition
+                | DeclarativeSpelling::VariableTemplateRedeclaration
+        ) && lookup
+            .owns_at(at, enclosing, None, entity, kind, spelling)
+            .map_err(|_| R::NoEvidence)?
+            && (definition != Some(DeclKind::Enum)
+                || !uses_namespace_names(ast, lookup, at, enclosing, qualifier)?)
+        {
+            return Err(R::GccPortability);
+        }
+        if template_directive
+            && gcc_rejects_template_qualification(
+                entity_kind,
+                spelling,
+                definition.is_some_and(is_tag_definition_kind),
+                lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)? == namespace,
+            )
         {
             return Err(R::GccPortability);
         }
     }
     Ok(())
+}
+
+fn uses_namespace_names(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    at: Loc,
+    enclosing: DeclId,
+    qualifier: &[Symbol],
+) -> Result<bool, RequalReason> {
+    for (i, &part) in qualifier.iter().enumerate() {
+        let found = lookup
+            .lookup(
+                at,
+                enclosing,
+                &qualifier[..i],
+                false,
+                DeclName::ident(part),
+                LookupKind::Nested,
+            )
+            .map_err(|_| RequalReason::NoEvidence)?;
+        let Some(NsLookupResult::Found(entries)) = found.map(|lookup| lookup.found) else {
+            return Ok(false);
+        };
+        if entries.iter().any(|e| ast.decls.get(e.decl).kind() != DeclKind::Namespace) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn gcc_rejects_template_qualification(
@@ -761,15 +1464,17 @@ fn original_found_set(
             recorded.dedup();
             Ok(recorded)
         }
-        RouteState::Incomplete => Err(R::NoEvidence),
-        RouteState::NotInScope => {
+        RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
+            Err(R::NoEvidence)
+        }
+        RouteState::Incomplete | RouteState::NotInScope => {
             let before = lookup
                 .lookup(
                     original.start,
                     enclosing,
                     &original.qualifier,
                     original.rooted,
-                    DeclName::ident(original.terminal),
+                    original.name,
                     kind,
                 )
                 .map_err(|_| R::NoEvidence)?
@@ -812,6 +1517,33 @@ fn lexical_opening(session: &RequalSession<'_, '_>, at: Loc) -> Result<DeclId, R
         site = sm.include_loc(site);
     }
     Ok(ast.tu)
+}
+
+/// A namespace reopening can find a child through an omitted inline
+/// namespace. Clang searches the written parent rather than the omitted
+/// namespace for unqualified names in that opening.
+fn has_redirected_namespace_opening(
+    session: &RequalSession<'_, '_>,
+    at: Loc,
+) -> Result<bool, RequalReason> {
+    let ast = session.ast;
+    let mut current = Some(lexical_opening(session, at)?);
+    while let Some(d) = current.filter(|&d| d != ast.tu) {
+        if let Some(opening) = ast.namespace_def(d) {
+            let first = ast.first(d);
+            if first != d
+                && let Some(parent) = ast.decls.get(first).ctx()
+                && ast.enclosing_namespace_by_ctx(parent)
+                    != ast.enclosing_namespace_by_ctx(opening.parent)
+            {
+                return Ok(true);
+            }
+            current = Some(opening.parent);
+        } else {
+            current = ast.decls.lexical_ctx(d);
+        }
+    }
+    Ok(false)
 }
 
 fn lookup_kind(
@@ -860,6 +1592,11 @@ fn lookup_kind(
         RefRole::Operator | RefRole::UdSuffix => return Err(R::NoNameToken),
         _ => return Err(R::UnsupportedForm),
     };
+    if ast.written_refs.adl_set(id).is_some_and(|set| {
+        !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
+    }) {
+        return Err(R::HiddenEntity);
+    }
     Ok((kind, needs_ownership))
 }
 
@@ -870,7 +1607,7 @@ fn written_name(
 ) -> Result<WrittenName, RequalReason> {
     use RequalReason as R;
     let refs = &session.ast.written_refs;
-    let mut tokens = vec![terminal.range];
+    let mut qualifier_spans = Vec::new();
     let mut current = id;
     let mut dependent = false;
     let mut inexact = false;
@@ -896,7 +1633,7 @@ fn written_name(
             QualLink::Specifier => return Err(R::UnsupportedForm),
             QualLink::Entry(q) if q.index() < current.index() => {
                 current = q;
-                tokens.push(refs.get(q).range);
+                qualifier_spans.push(refs.get(q).range);
             }
             QualLink::Entry(_) => return Err(R::NoEvidence),
         }
@@ -913,27 +1650,65 @@ fn written_name(
     if inexact {
         return Err(R::NoEvidence);
     }
-    let mut spelled = Vec::new();
-    let mut punct = rooted;
-    for token in raw {
-        if punct {
-            if token.kind != TokKind::Punct(Punct::ColonColon) {
-                return Err(R::UnsupportedForm);
-            }
-        } else {
-            let TokKind::Identifier(name) = token.kind else { return Err(R::NoNameToken) };
-            if tokens.pop() != Some(token.span) {
-                return Err(R::UnsupportedForm);
-            }
-            spelled.push(name);
-        }
-        punct = !punct;
+    let mut raw = raw.as_slice();
+    if rooted {
+        raw = after_colon_colon(raw)?;
     }
-    if !tokens.is_empty() || !punct {
+    let mut qualifier = Vec::new();
+    for span in qualifier_spans.into_iter().rev() {
+        let [token, rest @ ..] = raw else { return Err(R::UnsupportedForm) };
+        let TokKind::Identifier(name) = token.kind else { return Err(R::NoNameToken) };
+        if span != token.span {
+            return Err(R::UnsupportedForm);
+        }
+        qualifier.push(name);
+        raw = after_colon_colon(rest)?;
+    }
+    let (name, terminal) = written_terminal_name(session.ast, id, terminal, raw)?;
+    Ok(WrittenName { start, rooted, qualifier, terminal, name })
+}
+
+fn after_colon_colon(raw: &[Token]) -> Result<&[Token], RequalReason> {
+    match raw {
+        [first, rest @ ..] if first.kind == TokKind::Punct(Punct::ColonColon) => Ok(rest),
+        _ => Err(RequalReason::UnsupportedForm),
+    }
+}
+
+fn written_terminal_name(
+    ast: &Ast,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    raw: &[Token],
+) -> Result<(DeclName, Symbol), RequalReason> {
+    use RequalReason as R;
+    let [first, rest @ ..] = raw else { return Err(R::NoNameToken) };
+    let TokKind::Identifier(lead) = first.kind else { return Err(R::NoNameToken) };
+    if first.span == row.range && rest.is_empty() {
+        return Ok((DeclName::ident(lead), lead));
+    }
+    if lead.as_str(ast.symbols()) != "operator"
+        || first.span.lo != row.range.lo
+        || rest.last().is_none_or(|last| last.span.hi != row.range.hi)
+        || !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+    {
         return Err(R::UnsupportedForm);
     }
-    let terminal = spelled.pop().ok_or(R::NoNameToken)?;
-    Ok(WrittenName { start, rooted, qualifier: spelled, terminal })
+    // The full terminal spelling is retained verbatim. A specialization
+    // target names the selected entity, while a redeclaration can use the
+    // exact declaration that wrote it.
+    let declared = ast.written_refs.declared(id);
+    let entity = row.entity.map(|d| ast.strip_shadow(d));
+    let name =
+        if row.role == RefRole::SpecTarget { entity.or(declared) } else { declared.or(entity) }
+            .map(|d| ast.decls.get(d).name())
+            .ok_or(R::NoEvidence)?;
+    match ast.names.view(name) {
+        DeclNameView::Operator(_)
+        | DeclNameView::LiteralOperator(_)
+        | DeclNameView::Conversion(_) => Ok((name, lead)),
+        _ => Err(R::NoNameToken),
+    }
 }
 
 fn lex_written_name(
@@ -991,6 +1766,10 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
 
 fn is_function_name(kind: DeclKind) -> bool {
     kind.is_function() || kind == DeclKind::FunctionTemplate
+}
+
+fn is_member_declarator_kind(kind: DeclKind) -> bool {
+    is_function_name(kind) || kind == DeclKind::Var
 }
 
 fn can_unqualify_to_adl(
@@ -1057,28 +1836,12 @@ fn check_root_boundary(
     adding: bool,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
-    let base = Loc::from_raw(start.to_raw() - offset);
-    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
-    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let mut cache = session.boundary_tokens.borrow_mut();
-    let tokens =
-        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
-    let pos = tokens.partition_point(|t| t.span.lo < start);
-    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    let (current, prev) = written_token_neighbors(session, start)?;
     let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
     if !adding && separated {
         return Ok(());
     }
-    // Even at the start of the main buffer, a forced include can supply
-    // the preceding token.
-    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).ok_or(R::NoEvidence)?;
-    if prev.span.hi > start
-        || prev.kind == TokKind::Eod
-        || !is_live(session.sm, session.pp, base, prev.span.lo)
-    {
-        return Err(R::NoEvidence);
-    }
+    let prev = prev.ok_or(R::NoEvidence)?;
     if !adding {
         return match prev.kind {
             TokKind::Identifier(_)
@@ -1143,6 +1906,31 @@ fn check_root_boundary(
     }
 }
 
+/// Finds the edit token and, when the file proves it, its preceding token.
+fn written_token_neighbors(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+) -> Result<(Token, Option<Token>), RequalReason> {
+    use RequalReason as R;
+    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    let mut cache = session.boundary_tokens.borrow_mut();
+    let tokens =
+        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    // Even at the start of the main buffer, a forced include can supply
+    // the preceding token.
+    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).filter(|t| {
+        t.span.hi <= start
+            && t.kind != TokKind::Eod
+            && is_live(session.sm, session.pp, base, t.span.lo)
+    });
+    Ok((*current, prev.copied()))
+}
+
 fn lex_boundary_tokens(
     session: &RequalSession<'_, '_>,
     file: FileId,
@@ -1205,4 +1993,97 @@ fn found_key(
         _ => ast.first(found),
     };
     Some((ast.first(decl), raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::front_end::{FrontEndOptions, run_front_end};
+
+    #[test]
+    fn written_terminal_skips_dtor_companions_and_keeps_pseudo_dtor() {
+        let src = concat!(
+            "namespace legacy::detail { struct Item { ~Item() {} }; }\n",
+            "namespace legacy {\n",
+            "  struct Wrapper {\n",
+            "    detail::Item member;\n",
+            "    void destroy() { member.detail::Item::~Item(); }\n",
+            "  };\n",
+            "}\n",
+            "namespace qual_ns {\n",
+            "  struct Node { ~Node() {} };\n",
+            "  using NodeAlias = Node;\n",
+            "}\n",
+            "namespace scalar_ns { using ScalarAlias = int; }\n",
+            "void f(qual_ns::Node *np, int *ip) {\n",
+            "  np->qual_ns::Node::~NodeAlias();\n",
+            "  ip->scalar_ns::ScalarAlias::~ScalarAlias();\n",
+            "}\n",
+        );
+        let dir =
+            std::env::temp_dir().join(format!("kiln-requal-dtor-comp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = [
+            "-std=c++17".to_owned(),
+            "-fsyntax-only".to_owned(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            ..FrontEndOptions::default()
+        };
+        let rep = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let at = |needle: &str| {
+                let off = u32::try_from(src.find(needle).unwrap()).unwrap();
+                fe.sm.loc(fe.main_file.unwrap(), off)
+            };
+            let find_row = |loc: Loc, role: RefRole| {
+                refs.iter()
+                    .find(|(_, r)| r.range.lo == loc && r.role == role)
+                    .map_or_else(|| panic!("missing {role:?} row at {loc:?}"), |(id, _)| id)
+            };
+
+            // 1. Repro: member.detail::Item::~Item()
+            let detail_nns = find_row(at("detail::Item::~Item"), RefRole::Nns);
+            let item_nns = find_row(at("Item::~Item"), RefRole::Nns);
+            let item_mem = find_row(at("::~Item()").with_offset(3), RefRole::Member);
+            let item_comp = find_row(at("::~Item()").with_offset(3), RefRole::Type);
+            assert_eq!(refs.dtor_primary(item_comp), Some(item_mem));
+            assert_eq!(refs.dtor_companion(item_mem), Some(item_comp));
+            assert_eq!(session.written_terminal(detail_nns), item_mem);
+            assert_eq!(session.written_terminal(item_nns), item_mem);
+            assert_eq!(session.written_terminal(item_mem), item_mem);
+
+            // 2. Alias-qualified class dtor with InPrefix companion:
+            // np->qual_ns::Node::~NodeAlias()
+            let qns_nns = find_row(at("qual_ns::Node::~NodeAlias"), RefRole::Nns);
+            let node_nns = find_row(at("Node::~NodeAlias"), RefRole::Nns);
+            let alias_mem = find_row(at("~NodeAlias").with_offset(1), RefRole::Member);
+            let alias_comp = find_row(at("~NodeAlias").with_offset(1), RefRole::Type);
+            assert_eq!(refs.dtor_primary(alias_comp), Some(alias_mem));
+            assert_eq!(refs.get(alias_comp).qualifier.link(), QualLink::Entry(qns_nns));
+            // Must follow qual_ns -> Node -> member(~NodeAlias), NOT jump to companion type.
+            assert_eq!(session.written_terminal(qns_nns), alias_mem);
+            assert_eq!(session.written_terminal(node_nns), alias_mem);
+
+            // 3. Genuine scalar pseudo-destructor:
+            // ip->scalar_ns::ScalarAlias::~ScalarAlias()
+            let sns_nns = find_row(at("scalar_ns::ScalarAlias::~ScalarAlias"), RefRole::Nns);
+            let pseudo_tilde = find_row(at("~ScalarAlias").with_offset(1), RefRole::Type);
+            assert_eq!(refs.dtor_primary(pseudo_tilde), None);
+            assert!(!refs.is_dtor_companion(pseudo_tilde));
+            assert_eq!(session.written_terminal(sns_nns), pseudo_tilde);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    }
 }

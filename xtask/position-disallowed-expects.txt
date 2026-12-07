@@ -10,6 +10,7 @@ crates/kiln_ast/src/decl_extents.rs	position: decl-extents dump output
 crates/kiln_ast/src/decl_extents.rs	position: synthetic buffer check
 crates/kiln_ast/src/decl_order.rs	position: decl-order TU comparison
 crates/kiln_ast/src/decl_order.rs	position: decl-order violation report
+crates/kiln_ast/src/diag_names.rs	position: substitution key output
 crates/kiln_ast/src/dump/mod.rs	position: ast dump output
 crates/kiln_ast/src/dump/mod.rs	position: ast dump output
 crates/kiln_ast/src/dump/names.rs	position: logged via AstNames::pos_observer for semantic callers

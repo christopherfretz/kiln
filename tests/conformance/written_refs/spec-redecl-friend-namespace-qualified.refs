@@ -2,6 +2,7 @@ spec-redecl-friend-namespace.h:2:46-2:47  type  'T' -> T@spec-redecl-friend-name
 spec-redecl-friend-namespace.h:2:64-2:65  expr  't' -> t@spec-redecl-friend-namespace.h:2:49 in=legacy::peek@spec-redecl-friend-namespace.h:2:35
 spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> (dependent) in=legacy::peek@spec-redecl-friend-namespace.h:2:35
 spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> acme::Mine::secret@11:7 spec=legacy::peek<acme::Mine>@spec-redecl-friend-namespace.h:2:35
+spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> legacy::NoAccess::secret@spec-redecl-friend-namespace.h:8:7 key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 failed
 spec-redecl-friend-namespace.h:3:10-3:11  expr  't' -> t@spec-redecl-friend-namespace.h:2:49 in=legacy::peek@spec-redecl-friend-namespace.h:2:35
 spec-redecl-friend-namespace.h:3:12-3:18  member  'secret' -> (dependent) in=legacy::peek@spec-redecl-friend-namespace.h:2:35
 spec-redecl-friend-namespace.h:3:12-3:18  member  'secret' -> acme::Mine::secret@11:7 spec=legacy::peek<acme::Mine>@spec-redecl-friend-namespace.h:2:35
@@ -25,3 +26,5 @@ spec-redecl-friend-namespace.h:3:12-3:18  member  'secret' -> acme::Mine::secret
 18:23-18:27  expr  'peek' -> legacy::peek@spec-redecl-friend-namespace.h:5:15 q=18:15 in=static_assert@18:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:2:35),qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::peek@spec-redecl-friend-namespace.h:5:15)
 18:28-18:34  nns  'legacy' -> legacy@spec-redecl-friend-namespace.h:1:11 in=static_assert@18:1 routes=ord(::->legacy@spec-redecl-friend-namespace.h:1:11)
 18:36-18:44  type  'NoAccess' -> legacy::NoAccess@spec-redecl-friend-namespace.h:7:7 q=18:28 in=static_assert@18:1 routes=qual(legacy@spec-redecl-friend-namespace.h:1:11->legacy::NoAccess@spec-redecl-friend-namespace.h:7:7)
+keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:legacy::peek(const type-parameter-0-0 &) -> decltype(function-parameter-0-0:const type-parameter-0-0 &.secret) template<type-parameter-0-0><legacy::NoAccess>#signature/e0 fail=sema_access_member

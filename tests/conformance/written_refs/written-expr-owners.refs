@@ -31,6 +31,7 @@
 30:25-30:26  expr  'p' -> p@30:20 in=destroy@30:6
 30:31-30:32  expr  'f' -> f@10:15 in=destroy@30:6 adl-ns= routes=ord(::->f@10:15)
 30:29-30:30  member  'X' -> X<8>::~X@20:42 tilde=30:28 in=destroy@30:6
+30:29-30:30  type  'X' -> X@20:24 tilde=30:28 dtor-of=member@30:29 in=destroy@30:6
 31:46-31:47  expr  'f' -> f@10:15 in=vec_t@31:13 adl-ns= routes=ord(::->f@10:15)
 32:1-32:6  type  'vec_t' -> vec_t@31:13 in=v_gnu@32:7
 token-less  15:49  builtin-conversion -> (builtin) in=g@15:24 spec=g<short>@15:24 how=builtin

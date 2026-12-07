@@ -15,6 +15,507 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   scopes, declaration conflicts and lookup changes. They cover ordinary
   and argument-dependent lookup for explicit and implicit calls.
 
+### Fixed (WP-4728)
+
+- Read the process command line via `std::env::args_os()` in `kiln_driver`
+  entry and crash-hook paths instead of panicking in `std::env::args()` on
+  non-UTF-8 bytes. `argv[0]` is decoded lossily so non-UTF-8 symlink paths
+  or basenames never abort the driver, while non-UTF-8 arguments after
+  `argv[0]` emit a clean `<program>: error: command-line argument '...' is
+  not valid UTF-8` diagnostic and exit 1 (spec/driver.md).
+
+### Added (WP-4725)
+
+- Infer `-fclang-compat=<major>` from versioned clang driver names
+  (`clang-NN`, `clang++-NN`, `clang-cpp-NN`, stripping path and `.exe`)
+  when no explicit `-fclang-compat=` flag is present on the command line
+  (unversioned names, non-clang names, and unsupported majors keep `22`
+  silently). Report `Clang compat: <major> (flag|program name|default)`
+  under `-v`, and preserve the inferred `-fclang-compat=<major>` in `-MJ`
+  compilation-database fragments and `-grecord-command-line`
+  (spec/driver.md).
+
+### Added (WP-4670)
+
+- Record failed and rejected function template deductions as
+  `SubstKind::Deduction` written-reference substitution keys
+  (`DeductionExtra` step/explicit-count/index encoding, failure points,
+  caller delegations, cached/memoized replay divergence checks, and
+  per-TU attempt-key limits; spec/ast.md §18.14.12). Carried across PCH
+  snapshots (`written-reference attempt evidence` policy `3`,
+  `FORMAT_VERSION` unchanged at 266) and C++20 module declaration images
+  (`IMAGE_VERSION` 173).
+
+### Fixed (WP-4670)
+
+- Skip `DeclFlags::INVALID` specializations in BMI declaration image
+  emission (`bmi_image::varspec::var_spec_at` skips invalid function and
+  variable template specializations, and `bmi_image::spec::spec_rec`
+  refuses direct references to invalid specializations) so valid module
+  interface units containing SFINAE-failed template deductions emit
+  clean declaration images and import without error, including with
+  written references and substitution keys disabled.
+
+### Added (WP-4670)
+
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
+
+### Fixed (WP-4711, WP-4715)
+
+- Resolve destructor-name lookup after a current-instantiation prefix
+  (`[basic.lookup.qual.general]/4.2`, `[temp.dep.type]/1`): `nns_prefix_ctx`
+  now yields the current-instantiation class pattern for injected-class-name
+  (`E::`), template-specialization (`E<T>::`, `E<T*>::`), enclosing nested
+  or local class (`Outer<T>::Inner::`), and alias/typedef prefixes, and
+  `act_on_nested_name_template` resolves alias-template specializations
+  naming the current instantiation. Qualified destructor lookup checks the
+  prefix before non-injected members of the terminal qualifier and defers
+  lookup to instantiation when the prefix is dependent rather than falling
+  back to the object's class or lexical scope. Companion written-reference
+  `type` rows bind to the prefix qualifier (`InPrefix`) with accurate
+  using-shadow and `how` provenance (WP-4711).
+- Preserve `ColdExprData::dtor_written_type` when `bind_object_argument`
+  rebuilds a destructor `MemberExpr` for a derived-to-base or qualification
+  conversion (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
+  `p->Base::~B()` through a `Derived*`), for both non-templates and
+  templates (pattern and instantiation; WP-4715).
+
+### Added (WP-4668)
+
+- Record the written destroyed type (`ExprArena::dtor_written_type`) and
+  companion written-reference `type` entry (resolved type/alias/typedef
+  entity, using-shadow `found`, lookup qualifier/routes, and `tilde` lead)
+  for every explicit destructor call — including member aliases/typedefs,
+  qualified `p->N::~X()` and prefix-resolved `p->N::S::~Alias()`,
+  template-ids, `~decltype(...)`, and pseudo-destructors — while keeping
+  `ColdExprData::dtor_written_type` gated on
+  `has_written_exprs || records_written_refs()` so default builds retain
+  zero extra cost and unchanged declaration digests. Carried across PCH
+  snapshots (`destructor written types` policy `1`) and native BMI
+  declaration images (`IMAGE_VERSION = 169`).
+
+### Changed (WP-4703)
+
+- `kiln_abi::call_spelling_uses_dependent_lookup` (introduced in WP-4544)
+  now returns `false` for recorded non-signature owner declarations (such
+  as class- or namespace-scope `static_assert`, `consteval` blocks,
+  enumerators, fields, and plain non-template variables), instead of the
+  previous conservative `true`. Signature owners continue to return the
+  exact mangler decision, and unknown owners (`None`) keep the conservative
+  fallback.
+
+### Added (WP-4703)
+
+- Add `kiln_abi::CallSpellingContext` and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` so callers can
+  distinguish `Owner(DeclId)`, `NonSignature`, and `Unknown` contexts.
+- Add `kiln_abi::call_spelling_is_adl_open` to report whether qualifying a
+  call could change its candidate set through ADL at definition or
+  instantiation, returning `false` only when ADL is already disabled by
+  exact AST evidence or when no written argument is type-dependent and no
+  written argument type has associated namespaces, classes, or enumerations.
+
+### Added (WP-4702)
+
+- Record canonical non-`ParmVar` text-owning declaration links for
+  function-prototype `ParmVar`s in `WrittenRefs`
+  (`prototype_param_owner`, `prototype_param_owners`, `text_owner`),
+  covering prototypes in default template arguments, template parameter
+  types, alias targets, typedefs, callback fields, nested function-pointer
+  parameters, class-template partial-specialization patterns, and function
+  types nested as template arguments. Carried and validated across PCH
+  snapshots (`FORMAT_VERSION` 265) and C++20 module declaration images
+  (`IMAGE_VERSION` 170), with zero overhead when written references are
+  disabled.
+
+### Fixed (WP-4706)
+
+- Let template parameters of an out-of-line namespace-qualified template
+  definition hide members of the re-entered namespace(s) and their
+  using-directives (`[temp.local]/7-8`), covering function templates,
+  class-template members, nested namespaces, variable templates, and
+  non-type and template template parameters while preserving class-member
+  hiding of enclosing class-template parameters inside class scope.
+
+### Added (WP-4710)
+
+- Support ordered half-open in-place wrap segments (`OpeningWrapSegment`,
+  `SplitSide`, `BoundarySide`, `SplitSegmentRefusal`, and
+  `RequalSession::with_split_segments` / `NamespaceLookupAt::with_split_segments`)
+  for projecting namespace splits that close and reopen a physical lexical
+  opening in place, including an explicit `edited_openings` completeness check,
+  nested openings, C++17 nested namespace definitions, per-side unnamed-namespace
+  edges, refusals for cuts reopening inline or attributed namespaces, and
+  `at_boundary` disambiguation on `AddedUsingDirective`.
+  `RequalSession::with_retained_openings` delegates to the same segmented
+  projection as the single-segment case.
+
+### Fixed (WP-4696, WP-4712)
+
+- Exempt pure dependent value initializers (such as bare non-type template
+  parameters like `integral_constant<T, V>::value`, fixed-layout `sizeof(T)`,
+  and pure builtin expressions over a variable template's own parameters)
+  and pure dependent base-specifier chains (such as `D<T> : B<T>` and
+  `is_integral<T>`) from charging dependent-value misses on written-reference
+  substitution keys, while keeping impure bases, constrained or non-structural
+  partials, and template-instantiated layout checks fail-closed.
+
+### Fixed (WP-4655)
+
+- Resolve block-scope using-directives in out-of-line definitions using
+  their lexical namespace. Unqualified lookup and written-reference routes
+  now agree on where the nominated declarations appear.
+
+### Fixed (WP-4646)
+
+- Use the partial specialization's argument range to select the same
+  instantiation locations in every written-reference recording mode.
+  Older C++ PCH snapshots replay and older native BMI images require
+  replay to recover this source evidence.
+
+### Added (WP-4645)
+
+- Check a namespace definition's qualifier in place when selected
+  lexical openings change to a fresh outer namespace name. Qualified
+  operator and literal-operator declarators use typed lookup, and the
+  exact spelling check supports conversion declarations whose class and
+  conversion-type-id are preserved.
+
+### Fixed (WP-4512)
+
+- Require full declarator-id evidence for namespace qualifier edits
+  on redeclaration and specialization prefixes, including member and
+  operator declarators. Refuse edits that change a class or enum
+  definition's nominated namespace or rely on unrooted lookup inside
+  a namespace reopening through an omitted inline parent.
+
+### Added (WP-4626)
+
+- Written reference patterns record when member lookup is deferred through
+  a qualifier that denotes a dependent type. The written-reference dump
+  prints `dep-lookup=type-member` before any instantiation, and PCH
+  snapshots and module declaration images preserve the classification.
+
+### Fixed (WP-4636)
+
+- Include dependent value lookups in accepted partial matches and defaults.
+  Carry misses from accepted matches and deduction defaults into the
+  caller's completeness account, including when a function default reads
+  a type or value from an accepted partial and when that partial is a
+  member template.
+
+### Fixed (WP-4629)
+
+- Link a constraint that reads a variable template to the Satisfaction
+  account of its direct or forwarded concept initializer. Count a miss
+  for a value-dependent initializer whose lookup cannot be accounted for.
+
+### Fixed (WP-4647)
+
+- Count constraint completeness misses when a constexpr construction reaches
+  dependent lookups through member or base-class initialization.
+
+### Fixed (WP-4635)
+
+- Count constraint completeness misses for dependent enumerator values,
+  constexpr bodies, constructor and default member initializers, and
+  inherited names selected through dependent bases.
+
+### Fixed (WP-4618)
+
+- Count a completeness miss when a constraint resolves a variable
+  instantiated from a value-dependent initializer.
+
+### Fixed (WP-4529)
+
+- Written-reference satisfaction keys account for trailing requires-clauses
+  on non-template functions of class templates, including constrained
+  constructors and hidden friends.
+- Constraint completeness checks now require evidence for would-be-dependent
+  references such as `ok` in `requires (ok)`. A definition-time binding can
+  still depend on lookup during instantiation.
+
+### Fixed (WP-4530)
+
+- Failed partial-specialization matches and rejected function-template
+  deductions preserve each reached dependent lookup as a written-reference
+  miss and charge the caller's substitution key when it used the result.
+  The census reports both occurrence misses and per-key miss counts.
+  PCH replay and the native BMI version gate recompute or reject stale
+  accounting.
+
+### Fixed (WP-4637)
+
+- Keep the origin of an instantiated member-template parameter with a
+  substituted default consistent across written-reference recording modes.
+  Replay older C++ PCH snapshots that may omit the origin.
+
+### Fixed (WP-4650)
+
+- Preserve the producer's partial specialization deduction results in
+  native module images so import can use them while concept definitions
+  and initializers are still being loaded.
+### Fixed (WP-4658)
+
+- Mark fixed bindings from dependent alias expansions when the expansion
+  has no substitution key.
+
+### Fixed (WP-4651)
+
+- Reuse a default template argument's substitution key when later
+  redeclarations inherit the default. The key identifies the parameter
+  that wrote the default, so its completeness account is reported once.
+- Record definition-time default substitutions whose lookups settle.
+  Keep ordinary rows marked when a substitution completes without a key.
+
+### Added (WP-3872)
+
+- Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
+  Use `with_designator_session` to reuse private semantic state across
+  multiple lookups.
+
+### Fixed (WP-4540)
+
+- Record dependent lookups in non-type template parameter types on the
+  key that converted their explicit or defaulted arguments. Report a
+  coverage gap when partial concept mapping, alias conversion, or
+  function deduction cannot carry that evidence to the caller.
+
+### Fixed (WP-4509)
+
+- Keep delegated written-reference evidence when only part of a concept-id
+  argument mapping fails. The caller records the result of the delegated
+  check and reports a coverage gap when a default is substituted after an
+  earlier argument failed. The census reports dependent names in skipped
+  constraint arms.
+
+### Fixed (WP-4563)
+
+- Partial specialization matching checks the substituted type of a
+  dependent non-type template parameter against the type of the
+  template-id argument that deduced it. Previously, some mismatched
+  arguments selected the partial specialization.
+
+### Fixed (WP-4562)
+
+- Reject deduced array bounds whose substituted non-type parameter type
+  is non-integral or cannot represent the bound, including each element
+  of a parameter pack. Older PCH snapshots and capsules replay to
+  recompute overload selection.
+
+### Fixed (WP-4546)
+
+- Check a deduced non-type template argument against the function template's
+  parameter type after substitution, including dependent packs. Reject
+  mismatches when the argument is deduced from a template-id.
+
+### Fixed (WP-4553)
+
+- Classify constrained friends that name inherited members through a class
+  with a dependent base like Clang 22. Inherited type aliases in the
+  constraint now keep separate friends for each class instantiation,
+  preventing false redefinition errors and preserving their mangled names.
+
+### Fixed (WP-4572)
+
+- Diagnose a non-static member function named without an object before
+  checking operator operands or function arguments. Bare overload sets
+  of non-static members get the same diagnostic.
+
+### Fixed (WP-4549)
+
+- Diagnose non-static member functions used without an object in
+  `decltype` operands, including during template argument substitution.
+  Older PCH snapshots replay, and module declaration images require
+  this validation policy.
+
+### Fixed (WP-4548)
+
+- Report Clang-compatible compound statement extents for defaulted
+  special-member bodies.
+
+### Fixed (WP-4579)
+
+- Report an inline declaration after definition when an out-of-class
+  `constexpr` redeclaration first makes a static data member inline.
+
+### Added (WP-4544)
+
+- Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the
+  expression-header flags by semantics, spelling, and conditional ABI use.
+  Verifiers can preserve mangling evidence when a dependent-base argument
+  requires it.
+
+### Fixed (WP-4552)
+
+- Preserve field, array-index, and array-range designators when mangling
+  dependent expressions. Nested designators and explicitly braced
+  subobject initializers retain their distinct Clang encodings.
+- The public `kiln_ast::roles` `flag_roles` masks changed: the
+  `InitListExpr` flag `DESIGNATED` moved from `spelling_only` to
+  `conditional_abi`.
+
+### Fixed (WP-4558)
+
+- The AST operand roles describe the written forms of `malloc` and
+  `format`, including rejected attributes that remain in the arena.
+  PCH snapshot refusal names the attribute parameter index policy when
+  it differs.
+
+### Fixed (WP-4536)
+
+- Written references to types and values found through using-directives record
+  the visible declaration and each verified ordinary lookup path. This includes
+  functional-cast types, type names used as qualifiers, and unscoped enumerators.
+  Distinct declarations of the same canonical type retain their own routes.
+
+### Added (WP-4560)
+
+- Friend bindings identify the friends that await matching at
+  instantiation: unqualified class and function friends, and qualified
+  dependent function friends with no match. The status is available
+  without a written friend form and survives PCH and module declaration
+  images.
+
+### Fixed (WP-4580)
+
+- Certify an unrooted namespace qualifier on an enum definition in its
+  own namespace when it resolves directly and preserves the binding.
+  Refuse qualifiers on opaque enum declarations.
+
+### Fixed (WP-4532)
+
+- Refuse qualifiers on non-template redeclarations in the entity's own
+  namespace where GCC rejects explicit qualification. Non-defining function
+  template redeclarations can name a stable inline parent from an enclosing
+  scope. Variable template redeclarations require direct ownership.
+- Refuse adding a qualifier to the leading name or result template-id of a
+  deduction guide.
+
+### Fixed (WP-4543)
+
+- Diagnose ambiguous namespace-qualified variable template redeclarations
+  and class and variable template specializations that find competing
+  declarations through inline namespaces.
+- Reject ambiguous namespace-qualified tag declarations and definitions in
+  both Clang compatibility modes, following the C++ standard and GCC.
+  Clang can silently discard those definitions. Kiln skips rejected tag
+  definitions without a template-id and continues to diagnose errors
+  inside ambiguous class template specialization bodies. Standalone
+  qualified declarations retain Clang's qualifier diagnostic.
+
+### Added (WP-4516, WP-4517)
+
+- The driver exposes `used_but_undefined` and
+  `-fkiln-dump-used-but-undefined` for the final translation unit. The
+  inventory includes used functions and variables without a usable
+  definition in the unit, including members. Recognized builtins are
+  omitted. Restored PCHs, header units and usable inline module definitions
+  can supply definitions.
+- The language specification documents the final `DeclFlags::USED` bit
+  and its coverage for explicit and implicit uses. Older PCH snapshots
+  replay to recompute the flags, and declaration images require the new
+  marking policy.
+
+### Fixed (WP-4516, WP-4517)
+
+- Reflection in a template still instantiates a concrete function whose
+  definition is needed. Marking follows the selected subobject constructors
+  and constexpr defaulted special members, and zero-only value-initialization
+  does not mark a trivial default constructor as used.
+- Declaration keys qualify constructors and destructors once.
+
+### Fixed (WP-4282)
+
+- Written references record dependent class lookups in pointers to members
+  such as `int T::X::*`, including during alias substitution, partial
+  specialization matching, default arguments, and constraints.
+- Substitution errors on a dependent member-pointer class now point at
+  its qualifier, matching Clang 19.
+
+### Added (WP-4488)
+
+- Refuse compile commands when their resolved Clang driver can supply an
+  unsupported default configuration. Honor `--no-default-config` and diagnose
+  explicit configuration overrides.
+
+### Changed (WP-4488)
+
+- Match Clang's GNU response-file token boundaries, byte-order mark
+  decoding and NUL truncation. Checked expansion refuses invalid UTF-8
+  and reports a bare `@` as a directory read. The compilation-database
+  scanner uses raw arguments after an expansion error, leaving out the
+  unread response-file contents when there is no adjacent config candidate.
+- Keep unexpanded response files visible to compiler identity. Refuse
+  Windows-quoted response files and the Clang MSVC-compatible driver mode.
+- A chain of more than 512 nested response files stops the driver with
+  `response file nesting exceeds 512 files at '<path>'`, a kiln limit,
+  instead of being reported as a recursive expansion.
+
+### Fixed (WP-4527)
+
+- Refuse namespace qualifier edits that name an inline parent on a
+  primary function or variable template redeclaration or a friend
+  function template declaration, where GCC can reject the declaration,
+  introduce another template, or change friendship.
+
+### Fixed (WP-4504)
+
+- Certify qualifier edits on non-template function definitions in the
+  enclosing namespace of their inline namespace and on explicit function
+  specializations in nested namespace openings when lookup and ownership
+  agree. A function template definition's qualifier must name its own
+  namespace to preserve the template's identity in GCC.
+
+### Fixed (WP-4246)
+
+- Partial specialization match roots retain substituted non-type template
+  parameter types, including dependent `decltype` operands. The type slots
+  follow the existing written argument slots. PCH snapshot format 256
+  replays earlier prefixes to rebuild the roots. Declaration image format
+  140 rejects older images whose roots may omit the type slots.
+
+### Fixed (WP-4470)
+
+- Written-reference substitutions reuse the qualifier of a dependent
+  template-id, recording the lookup once at its written occurrence.
+  A substitution-key miss affects the account of its owning key.
+  Lookups with an ordinary specialization-row owner retain their miss
+  alongside the keyed count, including dependent alias and default arguments.
+
+### Fixed (WP-4535)
+
+- Record the namespace lookup routes of qualified operator and literal
+  operator definitions, including inline namespace paths and the earlier
+  declarations in the overload set.
+
+### Fixed (WP-4537)
+
+- Written references record the class searched by lookup through
+  `decltype`, pack indexing and type splices, including dependent
+  lookups resolved during substitution.
+
+### Fixed (WP-4551)
+
+- Diagnose empty or unknown attribute specifiers before a namespace alias
+  name at namespace and block scope. The parser recovers the alias target and
+  still warns about unknown attributes on namespace definitions.
+
+### Fixed (WP-4533)
+
+- Accept `[[...]]` after the name in a single-component namespace definition.
+  Apply the attributes to the opening and warn about the placement only under
+  `-Wpedantic`. Declaration extents record whether attributes appeared before
+  or after the name.
+- Diagnose attributes after a namespace alias name using the active Clang
+  compatibility mode and recover by parsing the alias target.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
@@ -78,6 +579,57 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Preprocessing-record inclusion queries use a file index for declaration
   images, including after PCH restore. Looking up a file in the index is
   logarithmic in the number of distinct image files.
+
+### Fixed (WP-4478)
+
+- Keep closures built during requirement checking in a deferred
+  exception specification with their lexical requires-expression body,
+  including inside nested lambdas. Preserve Itanium lambda numbering.
+
+### Fixed (WP-4503)
+
+- At the default Clang 22 compatibility, closures rebuilt while checking a
+  requirement in a deferred noexcept-specifier are no longer numbered, so
+  later closures match Clang 22 symbols. Clang 19 compatibility is
+  unchanged.
+
+### Fixed (WP-4405)
+
+- Match Clang's lambda numbering in class-template enumerator initializers,
+  including a separate stream for scoped enums outside functions at compatibility
+  level 22. Scoped enums in local classes inside templated functions use
+  their class's closure context. In a templated context, Kiln keeps distinct
+  symbols for a generic lambda's local enum closures in each call operator
+  specialization, intentionally differing from Clang 19.
+  Local enums in non-template inline functions share the function's stream
+  at both compatibility levels. This intentionally differs from Clang 22 to
+  avoid closure symbol collisions.
+  Type constraints and concept-ids accept injected class names as template
+  template arguments and preserve their written type for mangling.
+  Unresolved injected names retain their ABI tags.
+- At Clang compatibility level 22, enumerator-initializer lambdas do not
+  trigger the anonymous type's linkage warning. Later class members can
+  still determine the warning and its note.
+
+### Added (WP-4485)
+
+- Expose the filesystem identity of a compile command's compiler to driver
+  clients, including the resolved driver, proven versions and the evidence
+  for each field.
+
+### Added (WP-4267)
+
+- `FrontEndReport::thread_cpu` reports the front-end worker's CPU
+  nanoseconds on Linux, through compiler teardown. It also records CPU
+  for driver refusals that return a report without calling the callback.
+
+### Fixed (WP-4467)
+
+- Validate function attribute parameter indices against a prototype or the
+  named parameters of a K&R definition, using the applicable Clang 19 or 22
+  object-parameter and variadic rules. Diagnostics now cover type-tag and
+  ownership attributes, format-string attributes, allocation attributes,
+  `nonnull`, callback indices and XRay counts.
 
 ### Fixed (WP-4401, WP-4402)
 

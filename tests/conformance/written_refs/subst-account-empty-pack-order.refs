@@ -2,7 +2,7 @@
 21:16-21:18  type  'Ts' -> Ts@20:29 in=PA@21:8
 21:14-21:15  template  'L' -> L@11:28 in=PA@21:8
 21:43-21:44  nns  'T' -> T@20:17 in=PA@21:8
-21:46-21:47  type  'X' -> (dependent) q=21:43 in=PA@21:8
+21:46-21:47  type  'X' -> (dependent) q=21:43 in=PA@21:8 dep-lookup=type-member
 21:49-21:51  type  'Ts' -> Ts@20:29 in=PA@21:8
 21:31-21:33  template  'F2' -> F2@12:32 in=PA@21:8
 21:24-21:30  template  'void_t' -> void_t@10:27 in=PA@21:8
@@ -12,20 +12,20 @@
 28:14-28:15  template  'L' -> L@11:28 in=PB@28:8
 28:34-28:36  type  'Ts' -> Ts@27:29 in=PB@28:8
 28:47-28:48  nns  'T' -> T@27:17 in=PB@28:8
-28:50-28:51  type  'X' -> (dependent) q=28:47 in=PB@28:8
+28:50-28:51  type  'X' -> (dependent) q=28:47 in=PB@28:8 dep-lookup=type-member
 28:31-28:33  template  'F2' -> F2@12:32 in=PB@28:8
 28:24-28:30  template  'void_t' -> void_t@10:27 in=PB@28:8
 28:8-28:10  spec-target  'PB' -> PB@24:50 in=PB@28:8
 35:13-35:15  type  'Ts' -> Ts@34:20 in=PF@35:8
 35:11-35:12  template  'L' -> L@11:28 in=PF@35:8
 35:30-35:32  nns  'Ts' -> Ts@34:20 in=PF@35:8
-35:34-35:35  expr  'k' -> (dependent) q=35:30 in=PF@35:8
-35:34-35:35  expr  'k' -> S::k@15:24 key=partial:PF@35:8<L<S>, true>
+35:34-35:35  expr  'k' -> (dependent) q=35:30 in=PF@35:8 dep-lookup=type-member
+35:34-35:35  expr  'k' -> S::k@15:24 key=partial:PF@35:8<L<pack<S>...>, true>
 35:36-35:38  operator  '==' -> (dependent) in=PF@35:8 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-35:36-35:38  operator  '==' -> (builtin) key=partial:PF@35:8<L<S>, true> how=builtin routes=none
+35:36-35:38  operator  '==' -> (builtin) key=partial:PF@35:8<L<pack<S>...>, true> how=builtin routes=none
 35:26-35:28  operator  '&&' -> (dependent) in=PF@35:8 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
-35:26-35:28  operator  '&&' -> (builtin) key=partial:PF@35:8<L<>, true> how=builtin
-35:26-35:28  operator  '&&' -> (builtin) key=partial:PF@35:8<L<S>, true> how=builtin
+35:26-35:28  operator  '&&' -> (builtin) key=partial:PF@35:8<L<pack<>...>, true> how=builtin
+35:26-35:28  operator  '&&' -> (builtin) key=partial:PF@35:8<L<pack<S>...>, true> how=builtin
 35:8-35:10  spec-target  'PF' -> PF@31:40 in=PF@35:8
 38:18-38:19  type  'S' -> S@13:8 in=static_assert@38:1
 38:21-38:22  template  'L' -> L@11:28 in=static_assert@38:1
@@ -42,17 +42,17 @@
 41:18-41:19  template  'L' -> L@11:28 in=static_assert@41:1
 41:15-41:17  nns  'PF' -> PF@31:40 in=static_assert@41:1
 41:25-41:26  expr  'v' -> PF<L<S>>::v@36:24 q=41:15 in=static_assert@41:1
-keys  key=partial:PA@21:8<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PA@21:8<S, L<>, void> root[0]=S
-keys  key=partial:PA@21:8<S, L<>, void> root[1]=L<>
-keys  key=partial:PA@21:8<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PB@28:8<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PB@28:8<S, L<>, void> root[0]=S
-keys  key=partial:PB@28:8<S, L<>, void> root[1]=L<>
-keys  key=partial:PB@28:8<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PF@35:8<L<>, true> rows=1 unaccounted=0
-keys  key=partial:PF@35:8<L<>, true> root[0]=L<>
-keys  key=partial:PF@35:8<L<>, true> root[1]=true
-keys  key=partial:PF@35:8<L<S>, true> rows=3 unaccounted=0
-keys  key=partial:PF@35:8<L<S>, true> root[0]=L<S>
-keys  key=partial:PF@35:8<L<S>, true> root[1]=((S::k == 0))
+keys  key=partial:PA@21:8<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PA@21:8<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PB@28:8<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PB@28:8<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PF@35:8<L<pack<>...>, true> rows=1 unaccounted=0
+keys  key=partial:PF@35:8<L<pack<>...>, true> root[0]=L<>
+keys  key=partial:PF@35:8<L<pack<>...>, true> root[1]=true
+keys  key=partial:PF@35:8<L<pack<S>...>, true> rows=3 unaccounted=0
+keys  key=partial:PF@35:8<L<pack<S>...>, true> root[0]=L<S>
+keys  key=partial:PF@35:8<L<pack<S>...>, true> root[1]=((S::k == 0))

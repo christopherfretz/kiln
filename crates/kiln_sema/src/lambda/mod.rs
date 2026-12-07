@@ -10,7 +10,9 @@
 //! closure and returns the `LambdaExpr`. [`Sema::act_on_lambda_error`]
 //! abandons a lambda whose body could not be parsed.
 
-use kiln_ast::decl::{Access, ConstexprKind, DeclFlags, DeclKind, FnSpec, FnStorage, ParamData};
+use kiln_ast::decl::{
+    Access, ConstexprKind, DeclFlags, DeclKind, EnumData, FnSpec, FnStorage, ParamData,
+};
 use kiln_ast::ids::{AttrId, ExprId, LambdaId, StmtId};
 use kiln_ast::lambda::{CaptureDefault, CaptureKind, ClosureThunk, LambdaData};
 use kiln_ast::names::{DeclName, OverloadedOperator};
@@ -216,6 +218,9 @@ pub(crate) struct LambdaScope {
     /// belong to the enclosing context.
     pub(crate) depth: usize,
     pub(crate) saved_ctx: DeclId,
+    /// Where a re-entered qualified declarator was written, until the
+    /// lambda can be reached through its written owner.
+    declarator_lexical_ctx: Option<DeclId>,
     saved_pending_odr: Vec<ExprId>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
@@ -315,7 +320,41 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false, false)
+        let lexical = self
+            .declarator_records
+            .last()
+            .filter(|scope| scope.ctx == self.ctx && self.kind_of(scope.ctx) == DeclKind::CXXRecord)
+            .map(|scope| scope.saved_ctx);
+        let id = self.act_on_lambda_start_in(intro, false, false, None);
+        self.lambdas.last_mut().expect("open lambda").declarator_lexical_ctx = lexical;
+        id
+    }
+
+    /// The next lexical context for a block directive inside a closure.
+    /// A class-qualified declarator's lambda uses the saved lexical context
+    /// while it is being parsed. A namespace-qualified declarator enters
+    /// the namespace, which the closure keeps after parsing and across PCH
+    /// or BMI. A lambda in a function body reaches the written namespace
+    /// through its owner.
+    pub(crate) fn block_using_closure_parent(&self, closure: DeclId) -> Option<DeclId> {
+        let owner = self.ast.closure_owner(closure)?;
+        self.lambdas
+            .iter()
+            .rev()
+            .find(|l| l.closure == closure)
+            .and_then(|l| l.declarator_lexical_ctx)
+            .or_else(|| {
+                if self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX) {
+                    self.ast.decls.lexical_ctx(closure)
+                } else {
+                    self.ast
+                        .decls
+                        .get(closure)
+                        .ctx()
+                        .filter(|&ctx| self.kind_of(ctx) == DeclKind::Namespace)
+                        .or(Some(owner))
+                }
+            })
     }
 
     /// Marks the innermost open lambda as past its parameter-declaration-clause
@@ -388,6 +427,7 @@ impl Sema<'_, '_> {
         intro: &LambdaIntroducer,
         never_dependent: bool,
         always_dependent: bool,
+        lexical_ctx: Option<DeclId>,
     ) -> LambdaId {
         // A never-dependent closure type is not a declaration in a
         // dependent context, nor are its members (clang: its
@@ -402,7 +442,25 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        let h = DeclHead::new(self.ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
+        // Clang 22 uses the scoped member enum as the closure's context
+        // outside functions. A local class keeps its closure context even
+        // when its enclosing function was instantiated.
+        let mut ctx = self.ctx;
+        while self.kind_of(ctx) == DeclKind::Enum {
+            let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+            if self.clang_compat >= 22
+                && self.kind_of(parent) == DeclKind::CXXRecord
+                && self.ast.decls.enumeration(ctx).is_some_and(EnumData::is_scoped)
+                && self.enclosing_function(parent).is_none()
+                && (self.is_dependent_decl_context(parent)
+                    || self.inst.stack.in_non_alias_instantiation())
+            {
+                break;
+            }
+            ctx = parent;
+        }
+        let h = DeclHead::new(ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
+        let h = lexical_ctx.map_or(h, |ctx| h.lexical(ctx));
         let closure = self.builder().closure_record(h, never_dependent);
         let _ = self.builder().begin_record_definition(closure);
         let mut data = LambdaData::new(closure, intro.lbracket);
@@ -422,6 +480,7 @@ impl Sema<'_, '_> {
             call_op: None,
             depth: self.scopes.len(),
             saved_ctx: self.ctx,
+            declarator_lexical_ctx: None,
             saved_pending_odr: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
@@ -974,6 +1033,20 @@ impl Sema<'_, '_> {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
         }
+        // A requirement checked in a deferred noexcept-specifier has
+        // its own lexical body (WP-4478). Clang 22 leaves its closures
+        // unnumbered, so they consume no slot in the semantic parent's
+        // stream (WP-4503).
+        if self.clang_compat >= 22
+            && self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX)
+            && self
+                .ast
+                .decls
+                .lexical_ctx(closure)
+                .is_some_and(|ctx| self.kind_of(ctx) == DeclKind::RequiresExprBody)
+        {
+            return;
+        }
         let n = self.lambdas.len();
         if n >= self.lambda_base + 2 {
             let outer = &mut self.lambdas[n - 2];
@@ -986,8 +1059,15 @@ impl Sema<'_, '_> {
                 return;
             }
         }
-        let Some((key, context)) = self.lambda_numbering_context(closure) else { return };
-        self.record_lambda_number(id, f, key, context);
+        let Some(ctx) = self.ast.decls.get(closure).ctx() else { return };
+        let numbering = if self.kind_of(ctx) == DeclKind::Enum {
+            Some((ctx, None))
+        } else {
+            self.lambda_numbering_context(ctx)
+        };
+        if let Some((key, context)) = numbering {
+            self.record_lambda_number(id, f, key, context);
+        }
     }
 
     fn record_lambda_number(
@@ -1042,8 +1122,7 @@ impl Sema<'_, '_> {
 
     /// The numbering context of a closure type created in context `ctx`
     /// (its parent) and its context declaration, if it has one.
-    fn lambda_numbering_context(&self, closure: DeclId) -> Option<(DeclId, Option<DeclId>)> {
-        let ctx = self.ast.decls.get(closure).ctx()?;
+    fn lambda_numbering_context(&self, ctx: DeclId) -> Option<(DeclId, Option<DeclId>)> {
         let kind = self.kind_of(ctx);
         if self.in_lambda_declarator() {
             // In an enclosing lambda's parameter-declaration-clause or

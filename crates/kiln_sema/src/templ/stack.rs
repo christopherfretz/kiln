@@ -245,8 +245,8 @@ pub struct InstFrame {
     /// The frame's `-ftime-trace` span (`InstantiateClass` /
     /// `InstantiateFunction`; spec/driver.md "Time trace").
     pub(crate) trace: Option<kiln_source::trace::Span>,
-    /// The key scope the frame owns, as its index + 1 (0: none;
-    /// spec/ast.md §18.14.3).
+    /// The key scope the frame owns or borrows, as its index + 1
+    /// (0: none; spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
     /// Local declarations instantiated so far while this frame's function
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
@@ -607,6 +607,7 @@ impl Sema<'_, '_> {
         let start_bytes = self.ast.node_live_bytes();
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
+        crate::designator::note_designator_expansion(kind);
         self.inst.stack.push(InstFrame {
             kind,
             entity,

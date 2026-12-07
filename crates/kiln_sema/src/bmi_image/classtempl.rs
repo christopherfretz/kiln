@@ -144,6 +144,11 @@ pub(super) fn partial_of(img: &Image, rec: u32) -> Option<u32> {
     img.cspecs.get(rec).filter(|c| c.head.is_some()).map(|c| c.template)
 }
 
+/// The parameters of a carried partial specialization's head.
+pub(super) fn partial_params(img: &Image, rec: u32) -> Option<&[u32]> {
+    Some(&img.cspecs.get(rec)?.head.as_ref()?.params)
+}
+
 /// The parameter count of carried partial specialization `rec`'s
 /// template-head (WP-1292).
 pub(super) fn partial_head_len(img: &Image, rec: u32) -> Option<usize> {
@@ -615,8 +620,8 @@ fn encode_arg(w: &mut Wr, a: &CArg) {
             w.u32(*e);
             w.u8(u8::from(*p));
         }
-        // Never written: a flat pack marker.
-        CArg::Arg(ArgRec::Pack(_)) => w.u8(u8::MAX),
+        // The class template argument format has its own pack encoding.
+        CArg::Arg(ArgRec::Pack(_) | ArgRec::Hole) => w.u8(u8::MAX),
         // A template (WP-1342).
         CArg::Arg(ArgRec::Template(d, k)) => {
             w.u8(4);
@@ -825,7 +830,7 @@ pub(super) fn validate_class_specs(
             CArg::Arg(ArgRec::DepTemplate(t, _)) => {
                 qref_at(QRef { ty: *t, quals: 0 }, at) && super::tttp::dep_tname_ty(img, *t)
             }
-            CArg::Pack(_) | CArg::Arg(ArgRec::Expr(..) | ArgRec::Pack(_)) => false,
+            CArg::Pack(_) | CArg::Arg(ArgRec::Expr(..) | ArgRec::Pack(_) | ArgRec::Hole) => false,
         };
         // An explicit specialization's expression argument (WP-1344): a
         // section whose records and types are all before the record.

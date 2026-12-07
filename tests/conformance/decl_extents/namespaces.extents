@@ -11,5 +11,5 @@ Namespace 'a::v2'  full=17:1-17:26 } name=17:21-17:23 'v2' qual=17:11 body=17:24
 Namespace 'v1'  full=18:1-22:2 } name=18:18-18:20 'v1' body=18:21-22:2 ns=18:8 inline=18:1 rbrace=22:1
 Namespace 'v1::(anonymous namespace)'  full=19:1-21:2 } body=19:11-21:2 ns=19:1 rbrace=21:1
 Var 'v1::(anonymous namespace)::hidden'  full=20:1-20:12 ; own=20:5-20:11 name=20:5-20:11 'hidden' specs-end=20:4
-Namespace 'old'  full=23:1-23:32 } name=23:26-23:29 'old' body=23:30-23:32 ns=23:1 rbrace=23:31 header-attrs
+Namespace 'old'  full=23:1-23:32 } name=23:26-23:29 'old' body=23:30-23:32 ns=23:1 rbrace=23:31 header-attrs attrs-before-name
 NamespaceAlias 'al'  full=24:1-24:24 ; name=24:11-24:13 'al'

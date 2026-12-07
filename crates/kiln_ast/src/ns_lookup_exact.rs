@@ -17,7 +17,13 @@ use crate::ids::DeclId;
 use crate::lookup::{LookupEdgeProvider, LookupKind, NsLookupResult, scope_for_hiding};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
+use crate::templates::SpecKind;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
+
+#[path = "ns_lookup_split.rs"]
+mod split;
+use split::OpeningSplit;
+pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +39,20 @@ pub enum RequalTag {
 pub enum DeclarativeSpelling {
     /// An ordinary declaration or an explicit instantiation.
     Ordinary,
+    /// An ordinary function definition. A qualified function template
+    /// definition must name the namespace that directly owns the template.
+    OrdinaryFunctionDefinition,
+    /// A non-defining primary function template redeclaration. A qualifier
+    /// in the lexical namespace or its inline set must directly own it.
+    FunctionTemplateRedeclaration,
+    /// A primary variable template redeclaration, including a definition.
+    /// Its qualifier must name the namespace that directly owns the template.
+    VariableTemplateRedeclaration,
     /// A friend declaration.
     Friend,
+    /// A friend function template declaration. Its qualifier must name
+    /// its template's own namespace.
+    FriendFunctionTemplate,
     /// Keep an unqualified specialization or explicit instantiation as written.
     KeepUnqualifiedSpecialization,
     /// A full or partial specialization with a proposed namespace qualifier.
@@ -61,8 +79,9 @@ pub enum DeclarativeOwnership {
     /// Lookup and the lexical namespace both support the declaration.
     Owned,
     /// A qualified template name belongs to the named namespace's inline
-    /// set. The lexical namespace encloses the template's own namespace,
-    /// but it does not enclose the namespace written in the qualifier.
+    /// set. The spelling requires direct ownership, or the lexical
+    /// namespace encloses the template's own namespace but fails to
+    /// enclose the qualifier's namespace.
     SemanticNamespaceOnly,
     /// The declaration would not be owned here.
     Unowned,
@@ -91,6 +110,8 @@ pub(crate) struct ExactSite {
     at: Loc,
     written: Loc,
     moved: Option<DeclId>,
+    pub(super) member_owner: Option<DeclId>,
+    before_boundary: bool,
 }
 
 pub(super) struct ExactPositions<'a> {
@@ -114,6 +135,7 @@ impl ExactPositions<'_> {
 /// when it affects the lookup.
 pub struct NamespaceLookupAt<'a, 'c> {
     pub(super) view: View<'a, 'c>,
+    split: Option<Box<OpeningSplit>>,
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
     cuts: OnceCell<CutIndex>,
@@ -290,6 +312,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let view = View::new_with_positions(ast, cf, Some(exact))?;
         Ok(Self {
             view,
+            split: None,
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
             cuts: OnceCell::new(),
@@ -339,12 +362,60 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         super::rename::rename_report(self, sm)
     }
 
+    /// Projects an in-place split with a fresh root and directive insertions.
+    /// The caller certifies each opening and insertion boundary in file text.
+    ///
+    /// # Errors
+    /// The lexical partition or a directive's namespace binding is uncertain.
+    pub fn with_opening_split(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        openings: &HashSet<DeclId>,
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
+        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
+        lookup.split = Some(Box::new(OpeningSplit::new(ast, sm, openings, new_root)?));
+        lookup.add_split_directives(sm, directives)?;
+        Ok(lookup)
+    }
+
+    /// Projects an in-place split partitioned into ordered wrap segments per
+    /// lexical opening, with a fresh destination root and directive insertions.
+    /// The caller certifies every cut boundary and insertion boundary in file text.
+    ///
+    /// # Errors
+    /// The segment partition or a directive's namespace binding is uncertain.
+    pub fn with_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
+        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
+        lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        lookup.add_split_directives(sm, directives)?;
+        Ok(lookup)
+    }
+
     /// The canonical namespace of `target`, resolving namespace aliases.
     ///
     /// # Errors
     /// The target is outside the view or its alias binding is uncertain.
     pub fn namespace(&self, target: NsRef) -> Result<NsRef, NsViewError> {
+        if let Some(split) = &self.split {
+            return split.namespace(self, target);
+        }
         self.view.check_ns(target)
+    }
+
+    /// Whether `scope` is `owner` or lexically encloses it in this view.
+    ///
+    /// # Errors
+    /// A namespace is outside the view or its alias binding is uncertain.
+    pub fn namespace_encloses(&self, scope: NsRef, owner: NsRef) -> Result<bool, NsViewError> {
+        Ok(self.encloses(self.namespace(scope)?, self.namespace(owner)?))
     }
 
     /// The nearest existing namespace in which a paste creates `target`.
@@ -373,6 +444,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
     }
 
+    /// Whether a declaration is lexically within a renamed opening or moved segment.
+    ///
+    /// # Errors
+    /// The declaration does not exist in this unit or its segment is uncertain.
+    pub fn in_renamed_opening(&self, decl: DeclId) -> Result<bool, NsViewError> {
+        self.view.check_decl(decl)?;
+        let Some(split) = &self.split else { return Ok(false) };
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
+        Ok(matches!(split.decl_scope(self.view.ast, exact.sm, decl)?, NsRef::New(_)))
+    }
+
     /// Spells the named namespaces from the translation unit down to
     /// `target`. The translation unit itself gives an empty sequence.
     /// Returns `None` when an unnamed namespace prevents that spelling.
@@ -384,8 +466,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = self.view.namespace_name(ns).as_ident();
-            let (Some(name), Some(parent)) = (symbol, self.view.parent(ns)) else {
+            let symbol = match (ns, &self.split) {
+                (NsRef::New(i), Some(split)) => split.name(i),
+                _ => self.view.namespace_name(ns).as_ident(),
+            };
+            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
                 return Ok(None);
             };
             names.push(name);
@@ -409,6 +494,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         };
         let ast = view.ast;
         let entity = ast.strip_shadow(found);
+        if let Some(split) = &self.split {
+            let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            for d in ast.redecls_of(entity) {
+                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
+                    return Err(NsViewError::Unanswerable(entity));
+                }
+            }
+        }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
             table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
@@ -461,9 +554,88 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
+        self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+    }
+
+    /// Replays the first class qualifier of a written out-of-line member
+    /// declarator while that class is being moved. The lookup checks
+    /// partial redeclaration moves and destination conflicts while allowing
+    /// separate edits to this owner's out-of-line declarators, including
+    /// explicit member specializations.
+    ///
+    /// # Errors
+    /// The declarator or its enclosing class is unavailable at this site,
+    /// or exact lookup is unavailable in this view.
+    pub fn lookup_member_declarator(
+        &self,
+        member: DeclId,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        name: DeclName,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        let ast = self.view.ast;
+        self.view.check_decl(member)?;
+        let refuse = NsViewError::Unanswerable(member);
+        let extent = ast.decl_extent(member).ok_or(refuse)?;
+        let decl = ast.decls.get(member);
+        if !(decl.kind().is_function()
+            || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
+            || !extent.qual.is_valid()
+            || at != extent.qual
+        {
+            return Err(refuse);
+        }
+        let owner = decl.ctx().filter(|&d| ast.decls.record(d).is_some());
+        let mut outer = owner.ok_or(refuse)?;
+        while let Some(parent) =
+            ast.decls.get(outer).ctx().filter(|&d| ast.decls.record(d).is_some())
+        {
+            outer = parent;
+        }
+        let owner = ast.described_template(outer).or_else(|| {
+            let (_, spec) = ast.spec_info(outer)?;
+            (matches!(spec.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                && spec.from_args.is_none())
+            .then_some(spec.template)
+        });
+        self.lookup_with_owner(
+            at,
+            enclosing,
+            qualifier,
+            rooted,
+            (name, LookupKind::Nested),
+            Some(ast.first(owner.unwrap_or(outer))),
+        )
+    }
+
+    fn lookup_with_owner(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+        member_owner: Option<DeclId>,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
-        let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
+        let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
+        lookup_at.member_owner = member_owner;
+        self.lookup_from_scope((at, enclosing), scope, lookup_at, qualifier, rooted, (name, kind))
+    }
+
+    fn lookup_from_scope(
+        &self,
+        (at, enclosing): (Loc, DeclId),
+        scope: NsRef,
+        lookup_at: ExactSite,
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        let view = &self.view;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
         for &part in qualifier {
@@ -517,6 +689,97 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         Ok(PositionedLookup { namespace: None, found: found.found })
     }
 
+    /// Unqualified lookup in a re-entered member declarator at a kept
+    /// lexical site. Class and parameter shadowing must be ruled out
+    /// before looking in the owning namespace of the class.
+    ///
+    /// # Errors
+    /// The location or namespace cannot be resolved, or a local scope may
+    /// affect the name.
+    pub fn lookup_reentered_member_type(
+        &self,
+        at: Loc,
+        lexical: DeclId,
+        member: DeclId,
+        owner_namespace: NsRef,
+        name: DeclName,
+    ) -> Result<NsLookupResult, NsViewError> {
+        self.lookup_reentered_declarator_name(
+            (at, lexical),
+            (member, owner_namespace),
+            &[],
+            false,
+            (name, LookupKind::Ordinary),
+        )?
+        .map(|found| found.found)
+        .ok_or(NsViewError::Unanswerable(member))
+    }
+
+    /// Looks up a type name or qualifier after re-entering a declarator's
+    /// namespace, accounting for class and parameter scope where applicable.
+    ///
+    /// # Errors
+    /// The edit site or owner is uncertain, or a local scope can affect lookup.
+    pub fn lookup_reentered_declarator_name(
+        &self,
+        (at, lexical): (Loc, DeclId),
+        (declaration, owner_namespace): (DeclId, NsRef),
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (_, site) = self.edit_scope(at, lexical)?;
+        let scope = self.namespace(owner_namespace)?;
+        view.check_decl(declaration)?;
+        self.lookup_from_scope((at, declaration), scope, site, qualifier, rooted, (name, kind))
+    }
+
+    /// Whether moving a class template leaves a declaration tied to its
+    /// old scope. The predicate identifies declarations carried by the
+    /// same edit. Out-of-line member specializations can be edited
+    /// independently. Explicit instantiations still block.
+    /// # Errors
+    /// The declaration is unavailable in this view.
+    pub fn keeps_template_move_declaration(
+        &self,
+        template: DeclId,
+        carried: impl Fn(DeclId) -> bool,
+    ) -> Result<bool, NsViewError> {
+        self.view.check_decl(template)?;
+        Ok(self.view.keeps_template_move_declaration(template, true, carried))
+    }
+
+    /// Prove that a trailing return type can continue lookup in the
+    /// class's enclosing namespace. Reject class, parameter and local
+    /// scopes that may change the lookup.
+    /// # Errors
+    /// The member or its lookup evidence is unavailable.
+    pub fn check_member_type_scope(
+        &self,
+        at: Loc,
+        member: DeclId,
+        name: DeclName,
+    ) -> Result<(), NsViewError> {
+        self.check_declarator_type_scope(at, member, name, LookupKind::Ordinary)
+    }
+
+    /// Checks for class, parameter or local shadows of a leading type name.
+    ///
+    /// # Errors
+    /// The declaration or its scope evidence is unavailable.
+    pub fn check_declarator_type_scope(
+        &self,
+        at: Loc,
+        declaration: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<(), NsViewError> {
+        self.view.check_decl(declaration)?;
+        self.prove_no_local_shadow(declaration, at, name, kind, false)
+    }
+
     /// Whether this declarative spelling's namespace owns `entity` at the
     /// location, possibly through an inline namespace for a qualified
     /// spelling. A using-directive or using-declaration can make lookup
@@ -543,9 +806,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .map(|ownership| ownership == DeclarativeOwnership::Owned)
     }
 
-    /// Classifies ownership of a declarative spelling. When a qualified
-    /// template declaration names an enclosing inline parent, distinguish
-    /// semantic ownership from ownership under the written qualifier.
+    /// Classifies ownership of a declarative spelling, including the
+    /// direct ownership required by some qualified template declarations.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -565,11 +827,16 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.check_decl(entity)?;
         let (scope, at) = self.edit_scope(at, enclosing)?;
         let owner = match namespace {
-            Some(ns) => view.check_ns(ns)?,
+            Some(ns) => self.namespace(ns)?,
             None => scope,
         };
-        let enclosed =
-            spelling == DeclarativeSpelling::Friend || view.encloses_in_view(scope, owner);
+        if self.split.is_some() && matches!(owner, NsRef::New(_)) {
+            return Ok(Unowned);
+        }
+        let enclosed = matches!(
+            spelling,
+            DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
+        ) || self.encloses(scope, owner);
         if !enclosed
             && !matches!(
                 spelling,
@@ -597,28 +864,53 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let inline = spelling.accepts_inline_member(namespace.is_some());
         let limit = LookupLimit::Site(at);
         let mut owns = false;
-        view.own_set(
-            owner,
-            name,
-            Some(limit),
-            &|item| {
-                matches!(item, NsRef::Real(d) if ast.accept_lookup(d, kind, ast.lang_c)
+        let mut direct = false;
+        if let Some(split) = &self.split {
+            (owns, direct) = split.membership(self, owner, (name, kind), limit, inline, |raw| {
+                let d = ast.first(raw);
+                ast.shadow_using(raw).is_none() && (d == entity || Some(d) == template)
+            });
+        } else {
+            view.own_set(
+                owner,
+                name,
+                Some(limit),
+                &|item| {
+                    matches!(item, NsRef::Real(d) if ast.accept_lookup(d, kind, ast.lang_c)
                 && (ast.first(d) == entity || Some(ast.first(d)) == template))
-            },
-            Friends::Attached,
-            &mut |item, held| {
-                if let NsRef::Real(d) = item
-                    && (matches!(held, NsHeld::Own)
-                        || inline && matches!(held, NsHeld::Inline { .. }))
-                    && view.raw_before(d, limit, &self.module_visibility).is_some()
-                {
-                    owns = true;
-                }
-            },
-        );
+                },
+                Friends::Attached,
+                &mut |item, held| {
+                    let held_directly = matches!(held, NsHeld::Own);
+                    if let NsRef::Real(d) = item
+                        && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
+                        && view.raw_before(d, limit, &self.module_visibility).is_some()
+                    {
+                        owns = true;
+                        direct |= held_directly;
+                    }
+                },
+            );
+        }
+        let requires_direct = match spelling {
+            DeclarativeSpelling::OrdinaryFunctionDefinition => {
+                ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some()
+            }
+            DeclarativeSpelling::FunctionTemplateRedeclaration => {
+                owner == scope
+                    || if let Some(split) = &self.split {
+                        split.inline_set(ast, scope).contains(&owner)
+                    } else {
+                        view.holds(owner, scope).is_some()
+                    }
+            }
+            DeclarativeSpelling::VariableTemplateRedeclaration
+            | DeclarativeSpelling::FriendFunctionTemplate => true,
+            _ => false,
+        };
         view.finish(if !owns {
             Unowned
-        } else if enclosed {
+        } else if enclosed && (direct || !requires_direct) {
             Owned
         } else {
             SemanticNamespaceOnly
@@ -626,7 +918,6 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     fn qualifier_scope(&self, matched: ExactMatch) -> Result<Option<NsRef>, NsViewError> {
-        let view = &self.view;
         if !matched.new.is_empty() {
             return Ok(match (&matched.found, matched.new.as_slice()) {
                 (NsLookupResult::NotFound, [ns]) => Some(*ns),
@@ -635,9 +926,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         let NsLookupResult::Found(entries) = matched.found else { return Ok(None) };
         let Some(first) = entries.first() else { return Ok(None) };
-        let Ok(next) = view.check_ns(NsRef::Real(first.decl)) else { return Ok(None) };
+        let first_ns = NsRef::Real(first.decl);
+        let next = match self.namespace(first_ns) {
+            Ok(ns) => ns,
+            Err(NsViewError::NotANamespace(_)) => return Ok(None),
+            Err(_) if self.split.is_none() => return Ok(None),
+            Err(error) => return Err(error),
+        };
         for entry in &entries[1..] {
-            if view.check_ns(NsRef::Real(entry.decl))? != next {
+            if self.namespace(NsRef::Real(entry.decl))? != next {
                 return Ok(None);
             }
         }
@@ -672,6 +969,18 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         {
             return Err(NsViewError::Unanswerable(enclosing));
         }
+        if let Some(split) = &self.split {
+            return Ok((
+                split.site_scope(view.ast, exact.sm, enclosing, at)?,
+                ExactSite {
+                    at,
+                    written: at,
+                    moved: None,
+                    member_owner: None,
+                    before_boundary: false,
+                },
+            ));
+        }
         // A template and its pattern can supply distinct declaration IDs
         // for one written extent. Use the physical cut to decide whether
         // the token moves, even when its enclosing ID is the other one.
@@ -680,7 +989,16 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 return Err(NsViewError::Unanswerable(moved));
             };
             let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
-            return Ok((*scope, ExactSite { at: paste, written: at, moved: Some(moved) }));
+            return Ok((
+                *scope,
+                ExactSite {
+                    at: paste,
+                    written: at,
+                    moved: Some(moved),
+                    member_owner: None,
+                    before_boundary: false,
+                },
+            ));
         }
         let anchor = view.anchor(enclosing);
         if view.in_remove(anchor) || view.is_moved(anchor) {
@@ -688,13 +1006,22 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 .place_of(anchor)
                 .zip(exact.placement(anchor))
                 .map(|(scope, paste)| {
-                    (scope, ExactSite { at: paste, written: at, moved: Some(anchor) })
+                    (
+                        scope,
+                        ExactSite {
+                            at: paste,
+                            written: at,
+                            moved: Some(anchor),
+                            member_owner: None,
+                            before_boundary: false,
+                        },
+                    )
                 })
                 .ok_or(NsViewError::Unanswerable(anchor));
         }
         Ok((
             view.norm(NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing))),
-            ExactSite { at, written: at, moved: None },
+            ExactSite { at, written: at, moved: None, member_owner: None, before_boundary: false },
         ))
     }
 
@@ -708,6 +1035,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let view = &self.view;
         let edges = ExactEdges { lookup: self, kind, limit };
         if let NsRef::Real(d) = ns
+            && self.split.is_none()
             && !view.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
             && view.rename_layout.is_none()
         {
@@ -728,7 +1056,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         walk_closure(
             ns,
             ClosureOrder::DepthFirst,
-            |n, out| view.edges(n, Some(limit), &mut |target, _| out.push(target)),
+            |n, out| self.push_edges(n, limit, out),
             |n, _| {
                 let own = edges.own(n, name);
                 let stopped = !own.new.is_empty() || !own.raw.is_empty();
@@ -752,7 +1080,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut cur = Some(scope);
         while let Some(ns) = cur {
             scopes.push(ns);
-            cur = view.parent(ns);
+            cur = self.parent(ns);
         }
 
         // [namespace.udir]/2: a nomination contributes at the nearest
@@ -762,21 +1090,24 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut seen = HashSet::new();
         for (index, &ns) in scopes.iter().enumerate() {
             let mut work = Vec::new();
-            view.edges(ns, Some(limit), &mut |target, _| work.push(target));
+            self.push_edges(ns, limit, &mut work);
             work.reverse();
             while let Some(target) = work.pop() {
                 if !seen.insert(target) {
                     continue;
                 }
-                let Some(ancestor) =
-                    scopes[index..].iter().position(|&s| view.encloses_in_view(s, target))
+                let Some(ancestor) = scopes[index..].iter().position(|&s| self.encloses(s, target))
                 else {
-                    view.refuse(NsViewError::Unanswerable(view.real_above(target)));
+                    let original = self
+                        .split
+                        .as_ref()
+                        .map_or_else(|| view.real_above(target), |split| split.original(target));
+                    view.refuse(NsViewError::Unanswerable(original));
                     break;
                 };
                 nominated[index + ancestor].push(target);
                 let start = work.len();
-                view.edges(target, Some(limit), &mut |edge, _| work.push(edge));
+                self.push_edges(target, limit, &mut work);
                 work[start..].reverse();
             }
         }
@@ -792,6 +1123,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             }
         }
         ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+    }
+
+    fn parent(&self, ns: NsRef) -> Option<NsRef> {
+        match &self.split {
+            Some(split) => split.parent(self.view.ast, ns),
+            None => self.view.parent(ns),
+        }
+    }
+
+    fn encloses(&self, scope: NsRef, mut child: NsRef) -> bool {
+        if self.split.is_none() {
+            return self.view.encloses_in_view(scope, child);
+        }
+        while child != scope {
+            let Some(parent) = self.parent(child) else { return false };
+            child = parent;
+        }
+        true
+    }
+
+    fn push_edges(&self, ns: NsRef, limit: LookupLimit, out: &mut Vec<NsRef>) {
+        match &self.split {
+            Some(split) => split.edges(self, ns, limit, out),
+            None => self.view.edges(ns, Some(limit), &mut |target, _| out.push(target)),
+        }
     }
 
     fn prove_no_local_shadow(
@@ -897,6 +1253,9 @@ struct ExactEdges<'q, 'a, 'c> {
 impl ExactEdges<'_, '_, '_> {
     fn own(&self, ns: NsRef, name: DeclName) -> ExactCandidates {
         let view = &self.lookup.view;
+        if let Some(split) = &self.lookup.split {
+            return split.own(self.lookup, ns, name, self.kind, self.limit, true);
+        }
         if let Err(d) = view.tag_name_stable(name) {
             view.refuse(NsViewError::Unanswerable(d));
             return ExactCandidates::default();

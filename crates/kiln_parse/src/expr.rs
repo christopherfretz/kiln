@@ -2218,13 +2218,7 @@ impl Parser<'_, '_> {
             None
         };
         if self.s.records_written_refs() {
-            // `F`, a type-name (not a nested-name-specifier).
-            let ty = match first_ty {
-                Some(t) => Some(t),
-                None => self.s.pseudo_destructor_first_type(qual, first),
-            };
-            let span = self.token_span_at(fl);
-            self.note_type_name(span, link, ty, None, RefRole::Type);
+            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link);
         }
         self.bump();
         let tl = self.bump().span.lo;
@@ -2276,6 +2270,28 @@ impl Parser<'_, '_> {
             loc,
             arrow,
         ))
+    }
+
+    /// Records the first type-name `F` of a pseudo-destructor-name
+    /// `p->[S::]F::~Q` as a written type reference, including any using-shadow.
+    fn note_pseudo_dtor_first_type(
+        &mut self,
+        qual: Option<kiln_sema::using::Qualifier>,
+        first: kiln_source::symbol::Symbol,
+        fl: Loc,
+        first_ty: Option<QualType>,
+        link: RefQualifier,
+    ) {
+        let ty = first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first));
+        let span = self.token_span_at(fl);
+        let lookup = qual
+            .filter(|q| self.s.is_dependent_ctx(q.ctx))
+            .map_or(Some((first, qual.map(|q| q.ctx))), |_| None);
+        if let Some(id) =
+            self.s.note_written_type_found(span, ty, None, RefRole::Type, link, lookup)
+        {
+            self.last_tname = Some(id);
+        }
     }
 
     /// The simple-template-id `name<args>` of a pseudo-destructor-name

@@ -14,7 +14,9 @@ mod aarch64_levels;
 pub mod args;
 pub mod backend_hook;
 mod cdb;
+pub mod clang_config;
 pub mod codegen_cmd;
+pub mod compiler_identity;
 pub use codegen_cmd::visibility_options;
 pub mod codegen_flags;
 pub mod constexpr_opts;
@@ -44,9 +46,20 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{Placement, PlacementReason, placement_admissible};
+mod designator;
 pub mod pp_cmd;
+pub use designator::{
+    DesignatorError, DesignatorOptions, DesignatorSession, designator_lookup,
+    with_designator_session,
+};
 mod requal;
-pub use requal::{RequalReason, RequalSession, requal_admissible, respell_admissible};
+pub use requal::{
+    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, MemberDeclaratorEdit,
+    MemberDeclaratorForm, OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal,
+    SplitSide, requal_admissible, respell_admissible, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+};
 pub mod rsp;
 pub mod sanitize;
 pub mod scan_deps;
@@ -59,6 +72,13 @@ pub mod templ_opts;
 pub mod time;
 pub mod time_trace;
 pub mod toolchain;
+mod used_undefined;
+pub use used_undefined::used_but_undefined;
+mod using_directive_openings;
+pub use using_directive_openings::{
+    NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,
+    UsingDirectiveOpeningIndex, UsingDirectiveOpenings, WrittenNamespaceOpenings,
+};
 pub mod version;
 pub mod x86_features;
 pub mod x86_targets;
@@ -234,6 +254,19 @@ pub(crate) fn emit_arg_error(e: &ArgError, engine: &DiagEngine<'_>) {
         ArgError::UnsupportedValue(o, v) => {
             Diag::new(DiagId::drv_unsupported_option_argument, Span::INVALID).arg(o).arg(v)
         }
+        ArgError::ClangClMode { explicit: true } => {
+            Diag::new(DiagId::drv_unsupported_option_argument, Span::INVALID)
+                .arg("--driver-mode=")
+                .arg("cl")
+        }
+        ArgError::ClangClMode { explicit: false } => {
+            Diag::new(DiagId::drv_unsupported_flag, Span::INVALID).arg("clang-cl driver mode")
+        }
+        ArgError::WindowsResponseFiles => Diag::new(DiagId::drv_unsupported_flag, Span::INVALID)
+            .arg("Windows-quoted response files"),
+        ArgError::ClangConfigOption(option) => {
+            Diag::new(DiagId::drv_clang_config_option, Span::INVALID).arg(option)
+        }
         ArgError::UnsupportedForTarget(o, t) => {
             Diag::new(DiagId::drv_unsupported_opt_for_target, Span::INVALID).arg(o).arg(t)
         }
@@ -364,7 +397,11 @@ fn delegate(
     i32::from(!ok)
 }
 
-pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, verbose: bool) {
+pub(crate) fn print_version(
+    w: &mut dyn Write,
+    tc: &Toolchain,
+    verbose_compat: Option<(kiln_pp::ClangCompat, args::ClangCompatSource)>,
+) {
     let dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.display().to_string()))
@@ -381,12 +418,17 @@ pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, verbose: bool) {
         Ok(i) => writeln!(w, "LLVM backend: {} ({})", i.major, i.dir.display()),
         Err(_) => writeln!(w, "LLVM backend: none (kiln supports LLVM {})", llvm::supported_text()),
     };
+    if let Some((compat, source)) = verbose_compat {
+        let _ = writeln!(w, "Clang compat: {} ({})", compat.major(), source.label());
+    }
     // A wrapper with an in-process back end names it (spec/driver.md
     // "In-process back end"); the stock binary sets none.
     if let Some(l) = version::built_in_backend() {
         let _ = writeln!(w, "{l}");
     }
-    if verbose && let Some(g) = &tc.gcc {
+    if verbose_compat.is_some()
+        && let Some(g) = &tc.gcc
+    {
         for c in &tc.gcc_candidates {
             let _ = writeln!(w, "Found candidate GCC installation: {c}");
         }
@@ -971,6 +1013,23 @@ pub(crate) fn command_line_checks(args: &Args, drv: &DiagEngine<'_>) {
     }
 }
 
+pub(crate) fn unsupported_clang_command(args: &Args) -> Option<&ArgError> {
+    args.errors
+        .iter()
+        .find(|e| matches!(e, ArgError::ClangClMode { .. } | ArgError::WindowsResponseFiles))
+}
+
+pub(crate) fn refuse_clang_command(args: &Args, drv: &DiagEngine<'_>) -> bool {
+    if clang_config::refuse(args, drv) {
+        return true;
+    }
+    if let Some(error) = unsupported_clang_command(args) {
+        emit_arg_error(error, drv);
+        return true;
+    }
+    false
+}
+
 /// The driver's checks of the command line against the toolchain `tc`
 /// (target features, sanitizers), reported to `drv`.
 pub(crate) fn toolchain_checks(args: &Args, tc: &Toolchain, drv: &DiagEngine<'_>) {
@@ -1058,14 +1117,25 @@ pub fn run(command_line: &[String], io: Io) -> i32 {
 
 /// Runs the driver on `argv` (without the program name) for the program
 /// `argv0`, whose basename is the driver diagnostics' prefix and whose
-/// name picks the driver mode (`kiln` or `kiln++`; spec/driver.md "Driver
-/// modes"). Returns the exit code as [`run`].
+/// name picks the driver mode (`kiln` or `kiln++`) and default
+/// `-fclang-compat` for versioned clang names (`clang-NN`, `clang++-NN`,
+/// `clang-cpp-NN`; spec/driver.md "Driver modes"). Returns the exit code
+/// as [`run`].
+pub fn run_as(argv0: &str, command_line: &[String], io: Io) -> i32 {
+    let prepared = rsp::expand_cli_args(argv0, command_line, &kiln_source::WorkDir::process());
+    run_prepared_as(argv0, prepared, io)
+}
+
 #[allow(clippy::too_many_lines, reason = "the driver's phases in order, one dispatch per action")]
-pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
+pub(crate) fn run_prepared_as(
+    argv0: &str,
+    prepared: Result<rsp::DriverArgs, rsp::RspError>,
+    mut io: Io,
+) -> i32 {
     // clang prints an `@file` that exists but cannot be read (or that
     // names itself) bare, and stops (spec/driver.md "Response files").
-    let command_line = match rsp::expand_checked(command_line, &kiln_source::WorkDir::process()) {
-        Ok(e) => e.words,
+    let rsp::DriverArgs { words: command_line, expanded } = match prepared {
+        Ok(prepared) => prepared,
         Err(e) => {
             let _ = writeln!(io.stderr, "{e}");
             let _ = io.stderr.flush();
@@ -1077,13 +1147,21 @@ pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
     if scan_deps::is_scanner_name(args::program_basename(argv0)) {
         return scan_deps::run(argv0, &command_line, io);
     }
-    let args = Args::parse_as(argv0, &command_line);
+    let args = if expanded {
+        Args::parse_expanded_as(argv0, &command_line)
+    } else {
+        Args::parse_as(argv0, &command_line)
+    };
     pch_snapshot::phase("arguments");
     crash_for_testing(&args);
     let diag_opts = diag_options(&args);
     let dsm = SourceManager::new();
     let drv =
         make_engine(&dsm, &driver_options(&diag_opts), io.stderr.clone(), Some(&args.program));
+    if refuse_clang_command(&args, &drv) {
+        drv.flush();
+        return 1;
+    }
     command_line_checks(&args, &drv);
     let tc = toolchain_of(&args, &drv);
     pch_snapshot::phase("toolchain");
@@ -1102,11 +1180,15 @@ pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
         return rc;
     }
     if args.version {
-        print_version(&mut io.stdout, &tc, false);
+        print_version(&mut io.stdout, &tc, None);
         let _ = io.stdout.flush();
     }
     if args.verbose {
-        print_version(&mut io.stderr, &tc, true);
+        print_version(
+            &mut io.stderr,
+            &tc,
+            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
+        );
     }
     let inputs = existing_inputs(&args, None, &drv);
     if no_inputs(&args, &inputs)
@@ -1430,7 +1512,7 @@ fn run_jobs(
         // WP-1745: `-###` with `-E`, `-M` or `-fsyntax-only`: the version
         // block, then the in-process step of each input (spec/driver.md
         // "`-###`"); nothing runs.
-        print_version(&mut io.stderr, tc, false);
+        print_version(&mut io.stderr, tc, None);
         let mut err = io.stderr.clone();
         for input in inputs.iter().filter(|i| i.asm != Some(args::AsmKind::Plain)) {
             let line = if args.action == Action::SyntaxOnly && input.asm.is_none() {

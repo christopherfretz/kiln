@@ -336,6 +336,25 @@ static_assert(alignof(typename [: saved :]) == 16);
             .expect("pch-snapshot-format.txt has a `<version> <hash>` line")
     }
 
+    fn with_identity_component(pch: &[u8], name: &str, value: Option<&str>) -> Vec<u8> {
+        with_section(pch, |bytes| {
+            let (header, body) = bytes.split_at(12); // magic and format version
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let index = id.iter().position(|(key, _)| key == name).unwrap();
+            if let Some(value) = value {
+                value.clone_into(&mut id[index].1);
+            } else {
+                id.remove(index);
+            }
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        })
+    }
+
     /// A truncated, a foreign and an old-version section are refused before
     /// anything is decoded; the compile replays.
     #[test]
@@ -367,25 +386,8 @@ static_assert(alignof(typename [: saved :]) == 16);
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
-            with_section(&pch, |bytes| {
-                let (header, body) = bytes.split_at(12); // magic and format version
-                let mut reader = kiln_snap::Reader::new(body);
-                let hash: u64 = reader.get().unwrap();
-                let mut id: Vec<(String, String)> = reader.get().unwrap();
-                let index =
-                    id.iter().position(|(name, _)| name == "Itanium closure numbering").unwrap();
-                if let Some(policy) = policy {
-                    id[index].1 = policy.to_owned();
-                } else {
-                    id.remove(index);
-                }
-                let mut writer = kiln_snap::Writer::new();
-                writer.put(&hash);
-                writer.put(&id);
-                [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
-            })
-        });
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")]
+            .map(|policy| with_identity_component(&pch, "Itanium closure numbering", policy));
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
             std::fs::write(d.join("h.pch"), &pch).unwrap();
@@ -395,6 +397,313 @@ static_assert(alignof(typename [: saved :]) == 16);
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4553: an instantiated friend in the old snapshot can carry a
+    /// different classification even when the layout and build ID agree.
+    #[test]
+    fn old_member_like_constrained_friend_policy_replays() {
+        let compat = "-fclang-compat=22";
+        let d = built("old-member-like-constrained-friends", &[compat]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("1")]
+            .map(|policy| with_identity_component(&pch, "member-like constrained friends", policy));
+        for flags in [[compat].as_slice(), &[compat, "-Xclang", "-fno-validate-pch"]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: member-like constrained friends differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4558: the attribute policy is required even when the snapshot
+    /// schema and the producer record match.
+    #[test]
+    fn old_attribute_parameter_indices_replay() {
+        let d = built("old-attribute-parameter-indices", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "attribute parameter indices", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: attribute parameter indices differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
+    /// semantic namespace even though the directive is written outside it.
+    #[test]
+    fn old_block_using_directive_lookup_replays() {
+        let d = built("old-block-using-directive-lookup", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "block using-directive lookup", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: block using-directive lookup differs");
+        }
+    }
+
+    /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
+    /// (missing, policy 0, 1, or 2) replay even with `-fno-validate-pch`.
+    #[test]
+    fn old_attempt_evidence_policy_replays() {
+        let d = scratch("old-attempt-evidence");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> typename T::missing f(T);\n\
+             long f(...);\n\
+             struct X {};\n\
+             inline long v = f(X{});\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let missing = with_identity_component(&pch, "written-reference attempt evidence", None);
+        let policy0 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("0"));
+        let policy1 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("1"));
+        let policy2 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("2"));
+        for (bytes, why) in [
+            (&pch, USED),
+            (&missing, "not used: written-reference attempt evidence differs"),
+            (&policy0, "not used: written-reference attempt evidence differs"),
+            (&policy1, "not used: written-reference attempt evidence differs"),
+            (&policy2, "not used: written-reference attempt evidence differs"),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let o = ok(
+                &d,
+                &consume(&["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-refs"]),
+            );
+            assert_eq!(note(&o), why);
+            assert!(
+                o.stdout
+                    .lines()
+                    .any(|l| l.starts_with("keys  key=deduce:f(") && l.ends_with(" failed")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
+    /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
+    #[test]
+    fn dependent_type_member_pattern_in_pch() {
+        let d = scratch("dependent-type-member");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> constexpr int value = decltype(T{})::member;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "written-reference dependent lookup", None);
+        for (bytes, why) in
+            [(&pch, USED), (&old, "not used: written-reference dependent lookup differs")]
+        {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let o = ok(
+                &d,
+                &consume(&["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-refs"]),
+            );
+            assert_eq!(note(&o), why);
+            assert!(
+                o.stdout.lines().any(|line| line.contains("'member' -> (dependent)")
+                    && line.contains("dep-lookup=type-member")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
+    /// WP-4637: old C++ snapshots can omit a member-template default's origin
+    /// even when the schema and the producer record match.
+    #[test]
+    fn old_member_template_default_origins_replay() {
+        let d = scratch("old-member-template-default-origins");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct S { template<class U, class = U> void f(U) {} };\n\
+             extern template struct S<int>;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let producer =
+            ["-std=c++20", "-isystem", "sys", "-v", "-x", "c++-header", "h.h", "-o", "h.pch"];
+        assert_eq!(note(&ok(&d, &producer)), "written");
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "member template default origins", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: member template default origins differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
+    /// WP-4646: this producer evidence is required before an old C++ AST
+    /// can supply partial argument boundaries or any instantiation sites.
+    #[test]
+    fn old_partial_argument_ranges_replay() {
+        let d = built("old-partial-argument-ranges", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("0")].map(|policy| {
+            with_identity_component(&pch, "partial specialization argument ranges", policy)
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(
+                    note(&replay),
+                    "not used: partial specialization argument ranges differ"
+                );
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4651: an old snapshot can carry a key for each redeclaration's
+    /// copy of one default, even with the same layout. Policy 1 also predates definition-time keys.
+    #[test]
+    fn old_default_argument_key_origins_replay() {
+        let d = built("old-default-argument-key-origins", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = [
+            with_identity_component(&pch, "default argument key origins", None),
+            with_identity_component(&pch, "default argument key origins", Some("1")),
+        ];
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ");
+            }
+        }
+    }
+
+    /// [temp.alias]/2, WP-4657. A prefix with an older coverage policy
+    /// may contain silent member alias keys, even with the same layout.
+    #[test]
+    fn old_member_alias_key_policy_replays() {
+        let d = scratch("old-member-alias-keys");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!(
+                "../../../tests/conformance/written_refs/member-alias-dependent-typedef.cpp"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
+        let restored = ok(&d, &args);
+        assert_eq!(note(&restored), USED);
+        for policy in [None, Some("1")] {
+            let old = with_identity_component(&pch, "written-reference member alias keys", policy);
+            std::fs::write(d.join("h.pch"), old).unwrap();
+            let replayed = ok(&d, &args);
+            assert_eq!(note(&replayed), "not used: written-reference member alias keys differ");
+            assert_eq!(restored.stdout, replayed.stdout);
+        }
+        assert_eq!(
+            restored
+                .stdout
+                .lines()
+                .filter(|line| line.starts_with("keys  key=alias:")
+                    && line.contains("rows=1 unaccounted=0"))
+                .count(),
+            10,
+        );
+    }
+
+    /// WP-4658: a snapshot without the alias coverage policy can omit
+    /// marks for its definition-time bindings.
+    #[test]
+    fn old_dependent_alias_coverage_replays() {
+        let d = built("old-dependent-alias-coverage", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "dependent alias coverage marks", None);
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(
+            note(&ok(&d, &consume(&["-Xclang", "-fno-validate-pch"]))),
+            "not used: dependent alias coverage marks differ"
+        );
+    }
+
+    /// WP-4696, WP-4712: an older satisfaction-key policy can carry misses
+    /// that policy 12 exempts (pure dependent values and bases) even when
+    /// the layout and schema match.
+    #[test]
+    fn old_satisfaction_key_policy_replays() {
+        let d = scratch("old-satisfaction-key-policy");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp"),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let current =
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("12"));
+        let old_versions = [None, Some("11")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", policy)
+        });
+        for flags in [
+            [keys, "-fkiln-dump-written-refs"].as_slice(),
+            &["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"],
+        ] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &current).unwrap();
+            let restored = ok(&d, &args);
+            assert_eq!(note(&restored), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replayed = ok(&d, &args);
+                assert_eq!(note(&replayed), "not used: written-reference satisfaction keys differ");
+                assert!(replayed.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replayed.stderr);
+                assert_eq!(restored.stdout, replayed.stdout);
             }
         }
     }
@@ -726,6 +1035,193 @@ static_assert(alignof(typename [: saved :]) == 16);
         let marked =
             o.stdout.lines().filter(|l| l.contains("subst-failed=function-signature")).count();
         assert_eq!(marked, 2, "{}", o.stdout);
+    }
+
+    /// WP-4668: PCH snapshots carry both `ColdExprData::dtor_written_type` and
+    /// the companion `RefRole::Type` written-reference entries for explicit
+    /// destructor calls (including member alias `Expected<T>::~Expected()`),
+    /// matching replay and direct include, and older C++ snapshots without the
+    /// `destructor written types` policy component replay.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "end-to-end PCH snapshot + replay + old-policy test")]
+    fn destructor_written_types_round_trip() {
+        const HDR: &str = "\
+struct Impl { ~Impl() {} };
+template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+}
+namespace legacy::detail {
+struct Item { ~Item() {} };
+}
+namespace legacy {
+struct Wrapper {
+  detail::Item member;
+  void destroy() { member.detail::Item::~Item(); }
+};
+}
+namespace fwd_ns {
+class Buf;
+template <class T> T as();
+class Buf { public: ~Buf() {} };
+inline void destroy_unqual() { as<Buf>().~Buf(); }
+}
+namespace scalar_ns { using ScalarAlias = int; }
+inline void destroy_alias(detail::Box *bp, int *ip) {
+  using namespace detail;
+  bp->~BoxAlias();
+  ip->scalar_ns::ScalarAlias::~ScalarAlias();
+}
+";
+        const MAIN: &str = "\
+void force(Expected<int> *e, detail::Box *b, int *ip) {
+  e->~Expected();
+  destroy_alias(b, ip);
+  fwd_ns::destroy_unqual();
+  legacy::Wrapper w;
+  w.destroy();
+}
+";
+        let d = scratch("dtor-written-types-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "destructor written types", None);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let replay = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fno-kiln-pch-snapshot",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH dump differs from direct");
+        assert_eq!(restored.stdout, replay.stdout, "restored PCH dump differs from replay");
+        assert!(
+            restored
+                .stdout
+                .lines()
+                .any(|l| l.contains("type  'error_type' -> Expected::error_type")
+                    && l.contains("tilde=")
+                    && l.contains("dtor-of=member@")),
+            "missing ~error_type companion Type row with dtor-of:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'BoxAlias' -> detail::BoxAlias")
+                && l.contains("tilde=")
+                && l.contains("dtor-of=member@")
+                && l.contains("udir=")),
+            "missing ~BoxAlias companion Type row with dtor-of and udir:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'Item' -> legacy::detail::Item")
+                && l.contains("tilde=")
+                && l.contains("dtor-of=member@")),
+            "missing qualified ~Item companion Type row with dtor-of:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'Buf' -> fwd_ns::Buf")
+                && l.contains("tilde=")
+                && l.contains("dtor-of=member@")),
+            "missing unqualified ~Buf companion Type row with dtor-of:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored
+                .stdout
+                .lines()
+                .any(|l| l.contains("type  'ScalarAlias' -> scalar_ns::ScalarAlias")
+                    && l.contains("tilde=")
+                    && !l.contains("dtor-of=")),
+            "scalar pseudo-destructor must not carry dtor-of:\n{}",
+            restored.stdout
+        );
+
+        // Older C++ snapshot without the `destructor written types` policy component replays.
+        std::fs::write(d.join("h.pch"), &old).unwrap();
+        let old_run = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(
+            note(&old_run),
+            "not used: destructor written types differ",
+            "{}",
+            old_run.stderr
+        );
+        assert_eq!(old_run.stdout, direct.stdout);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

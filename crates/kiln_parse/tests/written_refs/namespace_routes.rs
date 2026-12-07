@@ -387,8 +387,119 @@ fn namespace_splices_keep_distinct_routes_and_selection() {
         let id = row(ast, sm, 17, "v");
         assert_eq!(refs.get(id).qualifier.link(), QualLink::Specifier);
         assert!(refs.specifier_namespace(id).is_none());
-        assert_eq!(refs.route_state(id), RouteState::NotInScope);
+        let route = only_route(ast, id);
+        let RouteKind::Member { class } = route.kind else { panic!("{route:?}") };
+        assert_eq!(name(ast, class), "Class");
+        assert_eq!(name(ast, route.found), "Class::v");
+        assert!(refs.route_selected(id, route));
     });
+}
+
+fn assert_member_route_naming_class(ast: &Ast, route: &Route) -> DeclId {
+    let RouteKind::Member { class } = route.kind else { panic!("{route:?}") };
+    assert_eq!(class, ast.first(class));
+    assert_eq!(name(ast, class), "W");
+    let (_, specialization) = ast.spec_info(class).expect("the naming specialization");
+    let [argument] = ast.types.args(specialization.args) else {
+        panic!("the naming class must have one template argument");
+    };
+    let kiln_ast::types::ArgView::Type(ty) = argument.view() else {
+        panic!("the naming class must have a type argument");
+    };
+    assert_eq!(ast.types.builtin(ty), Some(kiln_ast::types::BuiltinType::Int));
+    assert!(ast.qual_steps(route).is_empty());
+    class
+}
+
+#[test]
+fn type_specifiers_keep_the_naming_class_and_raw_overload_candidates() {
+    let src =
+        include_str!("../../../../tests/conformance/written_refs/type-specifier-member-routes.cpp");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            clang_compat,
+            reflection: true,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            for (line, spelling, target) in [
+                (17, "value", "Base::value"),
+                (18, "result", "Base::result"),
+                (21, "value", "Base::value"),
+                (22, "result", "Base::result"),
+            ] {
+                let id = row(ast, sm, line, spelling);
+                let route = only_route(ast, id);
+                assert_member_route_naming_class(ast, route);
+                assert_eq!(refs.get(id).qualifier.link(), QualLink::Specifier);
+                assert_eq!(name(ast, route.found), target);
+                assert!(refs.route_selected(id, route));
+            }
+            for (line, found_line, shadow) in [(19, 13, true), (20, 14, false)] {
+                let id = row(ast, sm, line, "call");
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                assert_eq!(refs.routes(id).len(), 2);
+                for route in refs.routes(id) {
+                    assert_member_route_naming_class(ast, route);
+                    assert_eq!(
+                        refs.route_selected(id, route),
+                        (ast.decls.get(route.found).kind() == DeclKind::UsingShadow) == shadow
+                    );
+                    if refs.route_selected(id, route) {
+                        assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, found_line);
+                    }
+                }
+            }
+            for line in [25, 28] {
+                let id = row(ast, sm, line, "value");
+                assert_eq!(refs.route_state(id), RouteState::NotInScope);
+                let specs = refs.specs_of(id).map(|(_, row)| row).collect::<Vec<_>>();
+                let [spec] = specs.as_slice() else { panic!("line {line}: {specs:?}") };
+                assert_eq!(refs.spec_route_state(spec), RouteState::Complete);
+                let [route] = refs.spec_routes(spec) else { panic!("line {line}: {spec:?}") };
+                assert_eq!(spec.naming_class, Some(assert_member_route_naming_class(ast, route)));
+                assert_eq!(name(ast, route.found), "Base::value");
+                assert!(refs.spec_route_selected(spec, route));
+            }
+            let alias = row(ast, sm, 40, "result");
+            let QualLink::Entry(pack) = refs.get(alias).qualifier.link() else {
+                panic!("pack indexing should keep its link to the pack name");
+            };
+            assert!(refs.get(pack).is_pack_index_qualifier());
+            let keyed = refs
+                .subst_keys()
+                .flat_map(|(key, _)| refs.subst_rows(key))
+                .filter(|r| r.entry == alias)
+                .collect::<Vec<_>>();
+            let [keyed] = keyed.as_slice() else { panic!("alias lookup: {keyed:?}") };
+            assert_eq!(refs.subst_route_state(keyed), RouteState::Complete);
+            let [route] = refs.subst_routes(keyed) else { panic!("alias lookup: {keyed:?}") };
+            assert_eq!(keyed.naming_class, Some(assert_member_route_naming_class(ast, route)));
+            assert_eq!(name(ast, route.found), "Base::result");
+            assert!(refs.subst_route_selected(keyed, route));
+            let ordinary = row(ast, sm, 44, "result");
+            let QualLink::Entry(pack) = refs.get(ordinary).qualifier.link() else {
+                panic!("ordinary pack expansion should link to its pack name");
+            };
+            assert!(!refs.get(pack).is_pack_index_qualifier());
+            for (_, spec) in refs.specs_of(ordinary) {
+                assert_eq!(refs.spec_route_state(spec), RouteState::NotInScope);
+            }
+            let ordinary_keyed = refs
+                .subst_keys()
+                .flat_map(|(key, _)| refs.subst_rows(key))
+                .find(|r| r.entry == ordinary)
+                .expect("the ordinary expansion was substituted");
+            assert_eq!(refs.subst_route_state(ordinary_keyed), RouteState::NotInScope);
+            for (line, spelling) in [(35, "value"), (37, "item")] {
+                assert_eq!(refs.route_state(row(ast, sm, line, spelling)), RouteState::NotInScope);
+            }
+        });
+    }
 }
 
 #[test]

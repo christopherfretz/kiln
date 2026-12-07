@@ -117,6 +117,234 @@ fn dumpversion_is_the_clang_compat_version() {
     }
 }
 
+/// WP-4725: invoking kiln through a versioned clang symlink (`clang++-19`)
+/// infers `-fclang-compat=19` unless `-fclang-compat=` is passed explicitly,
+/// and `-v` reports the compat level and its source.
+#[test]
+fn clang_compat_inferred_from_program_name_symlink() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let d = scratch("compat-symlink");
+    let link = d.join("clang++-19");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &link).unwrap();
+
+    let run_stdin = |exe: &Path, args: &[&str], stdin: &str| {
+        let mut child = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    // Inferred compat 19 via clang++-19 symlink.
+    let (code, stdout, stderr) = run_stdin(&link, &["-E", "-P", "-"], "__clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "19", ""));
+    let (code, stdout, stderr) = run_stdin(&link, &["-v"], "");
+    assert_eq!((code, stdout.as_str()), (0, ""));
+    assert!(stderr.contains("Clang compat: 19 (program name)\n"), "{stderr}");
+
+    // Explicit -fclang-compat=22 overrides the symlink name.
+    let (code, stdout, stderr) =
+        run_stdin(&link, &["-E", "-P", "-", "-fclang-compat=22"], "__clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "22", ""));
+    let (code, _, stderr) = run_stdin(&link, &["-v", "-fclang-compat=22"], "");
+    assert_eq!(code, 0);
+    assert!(stderr.contains("Clang compat: 22 (flag)\n"), "{stderr}");
+
+    // Unversioned kiln++ keeps default 22; --version omits the verbose-only compat line.
+    let o = kiln(&["-v"], "");
+    assert_eq!(o.code, 0);
+    assert!(o.stderr.contains("Clang compat: 22 (default)\n"), "{}", o.stderr);
+    let o = kiln(&["--version"], "");
+    assert_eq!(o.code, 0);
+    assert!(!o.stdout.contains("Clang compat:"), "{}", o.stdout);
+
+    // `-MJ` preserves the program-name-inferred `-fclang-compat=19` so replays
+    // against the recorded kiln binary keep compat 19, without duplicating an
+    // explicit flag or adding one for the default.
+    let src = d.join("a.cpp");
+    std::fs::write(&src, "int x = __clang_major__;\n").unwrap();
+    let frag_inferred = d.join("inferred.json");
+    let (code, _, stderr) = run_stdin(
+        &link,
+        &["-fsyntax-only", "-MJ", frag_inferred.to_str().unwrap(), src.to_str().unwrap()],
+        "",
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_inferred).unwrap();
+    assert!(text.contains("\"--driver-mode=g++\", \"-fclang-compat=19\""), "{text}");
+
+    let frag_explicit = d.join("explicit.json");
+    let (code, _, stderr) = run_stdin(
+        &link,
+        &[
+            "-fsyntax-only",
+            "-fclang-compat=22",
+            "-MJ",
+            frag_explicit.to_str().unwrap(),
+            src.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_explicit).unwrap();
+    assert!(!text.contains("\"-fclang-compat=19\""), "{text}");
+    assert_eq!(text.matches("\"-fclang-compat=").count(), 1, "{text}");
+
+    let frag_default = d.join("default.json");
+    let o =
+        kiln(&["-fsyntax-only", "-MJ", frag_default.to_str().unwrap(), src.to_str().unwrap()], "");
+    assert_eq!((o.code, o.stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_default).unwrap();
+    assert!(!text.contains("-fclang-compat="), "{text}");
+
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// WP-4728: invoking `kiln` through a symlink or directory whose path has
+/// non-UTF-8 bytes never panics or aborts; `argv[0]` is decoded lossily for
+/// driver mode, `-fclang-compat` inference, diagnostic prefixing, and the
+/// panic hook.
+#[cfg(unix)]
+#[test]
+fn non_utf8_argv0_does_not_abort() {
+    use std::ffi::OsStr;
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::{Command, Stdio};
+
+    let d = scratch("non-utf8-argv0");
+    let run_stdin = |exe: &Path, args: &[&str], stdin: &str| {
+        let mut child = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // Non-UTF-8 parent directory with a valid `clang++-19` symlink basename:
+    // basename, G++ mode, and compat 19 inference all work identically.
+    let bad_dir = d.join(OsStr::from_bytes(b"dir\xff"));
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let dir_link = bad_dir.join("clang++-19");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &dir_link).unwrap();
+
+    let (code, stdout, stderr) = run_stdin(&dir_link, &["--version"], "");
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert!(stdout.starts_with("kiln version "), "{stdout}");
+
+    let (code, stdout, stderr) =
+        run_stdin(&dir_link, &["-E", "-P", "-"], "__cplusplus __clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (Some(0), "201703L 19", ""));
+
+    let (code, _, stderr) = run_stdin(&dir_link, &["-v"], "");
+    assert_eq!(code, Some(0));
+    assert!(stderr.contains("Clang compat: 19 (program name)\n"), "{stderr}");
+
+    let (code, _, stderr) = run_stdin(&dir_link, &[], "");
+    assert_eq!((code, stderr.as_str()), (Some(1), "clang++-19: error: no input files\n"));
+
+    // Non-UTF-8 symlink basenames: never abort; mode follows the lossy name
+    // and compat falls back to the default (22).
+    let cases: &[(&[u8], bool)] = &[
+        (b"kiln\xff++", true),
+        (b"\xffclang++-19", true),
+        (b"bad\xff", false),
+        (b"clang++-19-\xff", false),
+        (b"kiln++\xff", false),
+    ];
+    for &(name, expect_cxx) in cases {
+        let link = d.join(OsStr::from_bytes(name));
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &link).unwrap();
+
+        let (code, stdout, stderr) = run_stdin(&link, &["--version"], "");
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{name:?}");
+        assert!(stdout.starts_with("kiln version "), "{name:?}: {stdout}");
+
+        let (code, stdout, stderr) =
+            run_stdin(&link, &["-E", "-P", "-"], "__cplusplus __STDC_VERSION__ __clang_major__\n");
+        let want =
+            if expect_cxx { "201703L __STDC_VERSION__ 22" } else { "__cplusplus 201710L 22" };
+        assert_eq!((code, stdout.trim(), stderr.as_str()), (Some(0), want, ""), "{name:?}");
+    }
+
+    // Panic hook also uses `args_os()` lossily and does not abort on non-UTF-8 `argv[0]`.
+    let crash_link = d.join(OsStr::from_bytes(b"bad\xff"));
+    let (code, _, stderr) =
+        run_stdin(&crash_link, &["-fkiln-crash-for-testing=driver", "-fno-crash-diagnostics"], "");
+    assert_eq!(code, Some(70), "{stderr}");
+    assert!(stderr.contains("bad\u{FFFD}: error: internal compiler error:"), "{stderr}");
+
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// WP-4728: non-UTF-8 arguments after `argv[0]` produce a clean exit-1 driver
+/// diagnostic rather than panicking or aborting.
+#[cfg(unix)]
+#[test]
+fn non_utf8_later_arguments_diagnose_cleanly() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let d = scratch("non-utf8-args");
+    let run_os = |exe: &Path, args: &[&OsStr]| {
+        let out = Command::new(exe).args(args).output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    let kiln_bin = Path::new(env!("CARGO_BIN_EXE_kiln"));
+    let (code, _, stderr) =
+        run_os(kiln_bin, &[OsStr::new("-fsyntax-only"), OsStr::from_bytes(b"foo\xff.cpp")]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(stderr, "kiln: error: command-line argument 'foo\u{FFFD}.cpp' is not valid UTF-8\n");
+
+    let (code, _, stderr) = run_os(
+        kiln_bin,
+        &[OsStr::from_bytes(b"-D\xff"), OsStr::new("-E"), OsStr::new("-P"), OsStr::new("-")],
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(stderr, "kiln: error: command-line argument '-D\u{FFFD}' is not valid UTF-8\n");
+
+    // Non-UTF-8 `argv[0]` directory + non-UTF-8 later argument still uses the
+    // clean basename as the diagnostic prefix.
+    let bad_dir = d.join(OsStr::from_bytes(b"dir\xff"));
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let dir_link = bad_dir.join("clang++-19");
+    std::os::unix::fs::symlink(kiln_bin, &dir_link).unwrap();
+    let (code, _, stderr) = run_os(&dir_link, &[OsStr::from_bytes(b"-D\xff")]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        stderr,
+        "clang++-19: error: command-line argument '-D\u{FFFD}' is not valid UTF-8\n"
+    );
+
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// spec/driver.md "Toolchain probes": the target probes answer from the
 /// target kiln compiles for, without a compile; the first probe in clang's
 /// order (`HandleImmediateArgs`) wins.

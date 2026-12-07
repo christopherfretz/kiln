@@ -7,7 +7,8 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
-use super::{Mangler, Structor, Sub};
+use super::{AnonIds, Mangler, Structor, Sub};
+use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
@@ -15,7 +16,8 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::types::{
-    ArgView, ExprOperand, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView,
+    ArgView, BuiltinType, ExprOperand, Nns, TagKeyword, TemplateArg, TemplateName, TypeFlags,
+    TypeView,
 };
 use kiln_source::symbol::Symbol;
 
@@ -76,6 +78,391 @@ pub(super) enum DepBaseSub {
     Nns(NnsId, Vec<DepBaseStep>),
     DepTemplate(NnsId, Vec<DepBaseStep>, Symbol),
     Type(DepBaseTypeKey),
+}
+
+struct CallSpelling {
+    name: ExprId,
+    dependent_base_arguments: bool,
+    dependent_lookup: bool,
+}
+
+/// Where a [`ExprKind::CallExpr`] appears for ABI call-spelling queries
+/// (`spec/abi.md` §8.16, `spec/ast.md` §20.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CallSpellingContext {
+    /// A recorded enclosing declaration. Declarations known to contribute no
+    /// ABI signature bytes (such as `StaticAssert`, `ConstevalBlock`,
+    /// `EnumConstant`, `Field`, or a plain non-template `Var`) return `false`;
+    /// declarations that may contribute to a mangled signature run the
+    /// mangler's exact decision.
+    Owner(DeclId),
+    /// A recorded context known to contribute no ABI signature bytes
+    /// (for example a `static_assert`, variable initializer, or a context
+    /// whose innermost holder contributes no signature bytes).
+    NonSignature,
+    /// An unknown owner or context: keep the conservative fallback.
+    Unknown,
+}
+
+/// Whether `d` is a recorded declaration that never contributes ABI signature
+/// bytes through a call spelling.
+fn is_non_signature_owner(ast: &Ast, d: DeclId) -> bool {
+    match ast.decls.get(d).kind() {
+        DeclKind::StaticAssert
+        | DeclKind::ConstevalBlock
+        | DeclKind::EnumConstant
+        | DeclKind::Field
+        | DeclKind::IndirectField
+        | DeclKind::Binding
+        | DeclKind::LifetimeExtendedTemporary
+        | DeclKind::FileScopeAsm
+        | DeclKind::Empty
+        | DeclKind::AccessSpec
+        | DeclKind::Label
+        | DeclKind::NamespaceAlias
+        | DeclKind::UsingDirective
+        | DeclKind::UsingEnum => true,
+        DeclKind::Var => {
+            let first = ast.first(d);
+            ast.described_template(d).is_none()
+                && ast.described_template(first).is_none()
+                && ast.spec_info(first).is_none()
+                && ast.partial_spec_info(first).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Whether to preserve the Itanium call spelling evidence carried by
+/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] in `context`.
+///
+/// - [`CallSpellingContext::NonSignature`] returns `false` because the
+///   occurrence contributes no ABI signature bytes.
+/// - [`CallSpellingContext::Owner`] returns `false` for recorded non-signature
+///   declarations (such as class- or namespace-scope `static_assert`,
+///   non-template variable initializers, enumerators, and fields), and runs
+///   the mangler's exact decision for declarations that may contribute to a
+///   mangled signature.
+/// - [`CallSpellingContext::Unknown`] conservatively returns `true` for a
+///   flagged call whose callee after transparent wrappers is a `DeclRefExpr`.
+///
+/// A non-call expression returns `false`.
+#[must_use]
+pub fn call_spelling_uses_dependent_lookup_in(
+    ast: &Ast,
+    call: ExprId,
+    context: CallSpellingContext,
+    clang_compat: u32,
+) -> bool {
+    let node = ast.exprs.get(call);
+    if node.kind() != ExprKind::CallExpr || !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
+        return false;
+    }
+    let owner = match context {
+        CallSpellingContext::NonSignature => return false,
+        CallSpellingContext::Owner(owner) => {
+            if is_non_signature_owner(ast, owner) {
+                return false;
+            }
+            Some(owner)
+        }
+        CallSpellingContext::Unknown => None,
+    };
+    let mut anon = AnonIds::new().with_clang_compat(clang_compat);
+    let mut mangler = Mangler::new_unsuppressed(ast, &mut anon, "");
+    let Some(owner) = owner else {
+        let callee = mangler.skip_transparent(ast.exprs.callee(call));
+        return ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr;
+    };
+    mangler.class_scope = mangler.class_scope_of(owner);
+    mangler.enclosing_records = mangler.enclosing_records_of(owner);
+    mangler.call_spelling(call).dependent_lookup
+}
+
+/// Whether to preserve the Itanium call spelling evidence carried by
+/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+///
+/// Convenience wrapper over [`call_spelling_uses_dependent_lookup_in`]:
+/// `Some(owner)` maps to [`CallSpellingContext::Owner`] (returning `false`
+/// for recorded non-signature declarations and running the mangler's exact
+/// decision for signature owners) and `None` maps to
+/// [`CallSpellingContext::Unknown`] (the conservative fallback).
+#[must_use]
+pub fn call_spelling_uses_dependent_lookup(
+    ast: &Ast,
+    call: ExprId,
+    owner: Option<DeclId>,
+    clang_compat: u32,
+) -> bool {
+    call_spelling_uses_dependent_lookup_in(
+        ast,
+        call,
+        owner.map_or(CallSpellingContext::Unknown, CallSpellingContext::Owner),
+        clang_compat,
+    )
+}
+
+/// Whether qualifying `call` could change its candidate set through
+/// argument-dependent lookup (`[basic.lookup.argdep]`, `[temp.dep.candidate]`),
+/// either at the point of definition or at instantiation.
+///
+/// Callers MUST pass the **template-definition (pattern) `CallExpr`** to
+/// evaluate a source spelling across all instantiations; passing an
+/// instantiated `CallExpr` answers for that single instantiation only (for
+/// example, in `template<auto N> bool f() { return isPow2(N); }`, the pattern
+/// call returns `true` while the instantiated call in `f<8>()` returns
+/// `false`).
+///
+/// Returns `false` only when kiln proves qualifying `call` cannot change its
+/// candidate set through ADL:
+/// - `call` is not a `CallExpr`, or ADL is already disabled by exact AST
+///   evidence (member syntax, a parenthesized callee, a qualified callee, a
+///   non-function / member / builtin callee, or an `UnresolvedLookupExpr`
+///   whose recorded ADL flag is clear), or
+/// - no written argument is type-dependent (nor an unexpanded pack,
+///   initializer list, overload set, function or member-function template-id,
+///   or error) and no written argument type has associated namespaces,
+///   classes, or enumerations.
+///
+/// Both type-dependent arguments and non-dependent arguments whose types or
+/// template-id arguments have associated namespaces, classes, or enumerations
+/// (such as class/enum types, `std::meta::info`, member pointers, pointers/
+/// references/arrays/functions built from them, and function/method
+/// template-ids) return `true`, because qualifying disables ADL at both
+/// definition and instantiation. Fails closed (`true`) when unsure.
+#[must_use]
+pub fn call_spelling_is_adl_open(ast: &Ast, call: ExprId) -> bool {
+    let node = ast.exprs.get(call);
+    if node.kind() != ExprKind::CallExpr {
+        return false;
+    }
+    if node.deps().contains(ExprDeps::ERROR) {
+        return true;
+    }
+    if node.has(ExprFlags::MEMBER_SYNTAX) {
+        return false;
+    }
+    if node.has(ExprFlags::ADL) {
+        return true;
+    }
+    let mut callee = ast.exprs.callee(call);
+    while ast.exprs.get(callee).kind() == ExprKind::ImplicitCastExpr {
+        callee = ast.exprs.operand(callee);
+    }
+    let callee_node = ast.exprs.get(callee);
+    if callee_node.deps().contains(ExprDeps::ERROR) {
+        return true;
+    }
+    match callee_node.kind() {
+        ExprKind::ParenExpr
+        | ExprKind::MemberExpr
+        | ExprKind::CXXDependentScopeMemberExpr
+        | ExprKind::UnresolvedMemberExpr
+        | ExprKind::CXXPseudoDestructorExpr
+        | ExprKind::DependentScopeDeclRefExpr => return false,
+        ExprKind::DeclRefExpr => {
+            if ast.exprs.decl_ref_extra(callee).is_some_and(|x| x.qualifier.is_some()) {
+                return false;
+            }
+            let target = ast.strip_shadow(ast.exprs.decl(callee));
+            let kind = ast.decls.get(target).kind();
+            if !matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+                || ast.decls.builtin_id(target).is_some()
+            {
+                return false;
+            }
+        }
+        ExprKind::UnresolvedLookupExpr => {
+            if callee_node.aux() == 0 || ast.templates.expr_nns.contains(callee) {
+                return false;
+            }
+        }
+        ExprKind::RecoveryExpr => return true,
+        _ => {}
+    }
+    ast.lists.iter::<ExprId>(ast.exprs.call_args(call)).any(|arg| {
+        ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr && arg_is_adl_open(ast, arg, 0)
+    })
+}
+
+fn arg_is_adl_open(ast: &Ast, arg: ExprId, depth: u32) -> bool {
+    if depth > kiln_ast::assoc::MAX_ASSOC_DEPTH {
+        return true;
+    }
+    let node = ast.exprs.get(arg);
+    if node.deps().intersects(ExprDeps::TYPE | ExprDeps::UNEXPANDED_PACK | ExprDeps::ERROR) {
+        return true;
+    }
+    match node.kind() {
+        ExprKind::ParenExpr
+        | ExprKind::ConstantExpr
+        | ExprKind::MaterializeTemporaryExpr
+        | ExprKind::CXXBindTemporaryExpr
+        | ExprKind::ExprWithCleanups => arg_is_adl_open(ast, ast.exprs.operand(arg), depth + 1),
+        ExprKind::ImplicitCastExpr => {
+            if ast.exprs.cast_kind(arg) == CastKind::UserDefinedConversion {
+                let mut inner = ast.exprs.operand(arg);
+                for _ in 0..kiln_ast::assoc::MAX_ASSOC_DEPTH {
+                    match ast.exprs.get(inner).kind() {
+                        ExprKind::ImplicitCastExpr
+                        | ExprKind::ConstantExpr
+                        | ExprKind::MaterializeTemporaryExpr
+                        | ExprKind::CXXBindTemporaryExpr
+                        | ExprKind::ExprWithCleanups => inner = ast.exprs.operand(inner),
+                        _ => break,
+                    }
+                }
+                if ast.exprs.get(inner).kind() == ExprKind::CXXMemberCallExpr {
+                    arg_is_adl_open(ast, ast.exprs.member_call_object(inner), depth + 1)
+                } else {
+                    true
+                }
+            } else {
+                arg_is_adl_open(ast, ast.exprs.operand(arg), depth + 1)
+            }
+        }
+        ExprKind::CXXConstructExpr => {
+            if ast.exprs.construct_info(arg).list {
+                return true;
+            }
+            let mut non_default = ast
+                .lists
+                .iter::<ExprId>(ast.exprs.construct_args(arg))
+                .filter(|&a| ast.exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr);
+            match (non_default.next(), non_default.next()) {
+                (Some(only), None) => arg_is_adl_open(ast, only, depth + 1),
+                _ => true,
+            }
+        }
+        ExprKind::PackExpansionExpr
+        | ExprKind::InitListExpr
+        | ExprKind::CXXStdInitializerListExpr
+        | ExprKind::CXXParenListInitExpr
+        | ExprKind::RecoveryExpr
+        | ExprKind::UnresolvedLookupExpr
+        | ExprKind::UnresolvedMemberExpr
+        | ExprKind::DependentScopeDeclRefExpr
+        | ExprKind::CXXDependentScopeMemberExpr => true,
+        ExprKind::UnaryOperator if ast.exprs.unary_op(arg) == UnaryOp::AddrOf => {
+            let mut sub = ast.exprs.operand(arg);
+            for _ in 0..kiln_ast::assoc::MAX_ASSOC_DEPTH {
+                if ast.exprs.get(sub).kind() == ExprKind::ParenExpr {
+                    sub = ast.exprs.operand(sub);
+                } else {
+                    break;
+                }
+            }
+            match ast.exprs.get(sub).kind() {
+                ExprKind::UnresolvedLookupExpr
+                | ExprKind::UnresolvedMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr => true,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    type_is_adl_open(ast, node.ty(), 0) || decl_ref_arg_is_adl_open(ast, sub)
+                }
+                _ => type_is_adl_open(ast, node.ty(), 0),
+            }
+        }
+        ExprKind::DeclRefExpr | ExprKind::MemberExpr => decl_ref_arg_is_adl_open(ast, arg),
+        _ => type_is_adl_open(ast, node.ty(), 0),
+    }
+}
+
+fn decl_ref_arg_is_adl_open(ast: &Ast, decl_ref: ExprId) -> bool {
+    let node = ast.exprs.get(decl_ref);
+    if node.has(ExprFlags::HAD_MULTIPLE_CANDIDATES) {
+        return true;
+    }
+    if node.kind() == ExprKind::MemberExpr && ast.exprs.member_overload(decl_ref).is_some() {
+        return true;
+    }
+    if type_is_adl_open(ast, node.ty(), 0) {
+        return true;
+    }
+    // [basic.lookup.argdep]/3: an argument naming a function or member
+    // function (or its address) may carry explicit template arguments in a
+    // template-id or have been resolved from an overload set whose other
+    // overloads contributed their associated entities before overload
+    // resolution.
+    let decl = ast.strip_shadow(ast.exprs.decl(decl_ref));
+    let kind = ast.decls.get(decl).kind();
+    if matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate | DeclKind::CXXMethod) {
+        if ast.exprs.decl_ref_extra(decl_ref).and_then(|x| x.template_args).is_some()
+            || ast.spec_info(decl).is_some()
+            || ast.spec_info(ast.first(decl)).is_some()
+        {
+            return true;
+        }
+        let name = ast.decls.get(decl).name();
+        let found = ast.exprs.decl_ref_extra(decl_ref).and_then(|x| x.found_decl);
+        for d in [Some(decl), found].into_iter().flatten() {
+            if let Some(ctx) = ast.decls.get(d).ctx() {
+                let primary = ast.primary_context(ctx);
+                for cand in ast.lookup_local(primary, name).iter() {
+                    let target = ast.strip_shadow(cand);
+                    let target_decl = match ast.decls.get(target).kind() {
+                        DeclKind::Function | DeclKind::CXXMethod => target,
+                        DeclKind::FunctionTemplate => {
+                            let Some(pat) =
+                                ast.template_info(ast.first(target)).and_then(|i| i.pattern)
+                            else {
+                                return true;
+                            };
+                            pat
+                        }
+                        _ => continue,
+                    };
+                    if ast.decls.get(target_decl).ty().is_none_or(|t| type_is_adl_open(ast, t, 0)) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn type_is_adl_open(ast: &Ast, ty: QualType, depth: u32) -> bool {
+    if depth > kiln_ast::assoc::MAX_ASSOC_DEPTH {
+        return true;
+    }
+    let open_flags = TypeFlags::DEPENDENT
+        | TypeFlags::UNEXPANDED_PACK
+        | TypeFlags::CONTAINS_ERROR
+        | TypeFlags::UNDEDUCED;
+    if ast.types.flags(ty.ty()).intersects(open_flags) {
+        return true;
+    }
+    let canon = ast.types.canonical(ty);
+    if ast.types.flags(canon.ty()).intersects(open_flags) {
+        return true;
+    }
+    match ast.types.view(canon.ty()) {
+        TypeView::Builtin(b) => {
+            !(b.is_integral()
+                || b.is_floating()
+                || b.is_sizeless()
+                || matches!(b, BuiltinType::Void | BuiltinType::NullPtr | BuiltinType::MFloat8))
+        }
+        TypeView::BitInt { .. } => false,
+        TypeView::Pointer(p)
+        | TypeView::LValueRef(p)
+        | TypeView::RValueRef(p)
+        | TypeView::IncompleteArray(p)
+        | TypeView::Atomic(p)
+        | TypeView::Complex(p)
+        | TypeView::ExtQual { base: p, .. } => type_is_adl_open(ast, p, depth + 1),
+        TypeView::ConstantArray(a) => type_is_adl_open(ast, a.elem, depth + 1),
+        TypeView::VariableArray { elem, .. } | TypeView::Vector { elem, .. } => {
+            type_is_adl_open(ast, elem, depth + 1)
+        }
+        TypeView::Function(f) => {
+            f.info().no_proto()
+                || type_is_adl_open(ast, f.ret(), depth + 1)
+                || ast.types.params(&f).iter().any(|&p| type_is_adl_open(ast, p, depth + 1))
+        }
+        _ => true,
+    }
 }
 
 impl Mangler<'_, '_> {
@@ -200,7 +587,7 @@ impl Mangler<'_, '_> {
         // is canonical `InjectedClassNameType` in clang, which hits the
         // `default: mangleType(T)` arm of `manglePrefix(QualType)` — emitting
         // `N ... E` for nested names (`NNS0_IT_EE2NTE`) and recording the
-        // `Sub::Injected` candidate (WP-4384).
+        // injected type's substitution candidate (WP-4384).
         if self.injected_template(ty).is_some() {
             self.ty(ty);
             return;
@@ -1296,6 +1683,22 @@ impl Mangler<'_, '_> {
         true
     }
 
+    /// Determine the spelling before the encoder strips default arguments
+    /// and implicit conversions. The public flag query uses this same decision.
+    fn call_spelling(&self, call: ExprId) -> CallSpelling {
+        let ast = self.ast;
+        let name = self.skip_transparent(ast.exprs.callee(call));
+        let dependent_base_arguments =
+            ast.lists.iter::<ExprId>(ast.exprs.call_args(call)).any(|arg| {
+                ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr
+                    && self.dep_base_expr(arg, true, 0)
+            });
+        let dependent_lookup = dependent_base_arguments
+            && ast.exprs.get(call).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
+            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr;
+        CallSpelling { name, dependent_base_arguments, dependent_lookup }
+    }
+
     /// clang `CallExprClass`: `cl <callee> <arg>* E`; the callee's
     /// operator name takes the argument count as its arity (unknown with
     /// a pack expansion).
@@ -1304,16 +1707,10 @@ impl Mangler<'_, '_> {
         self.out.push_str("cl");
         let mut args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(expr)).collect();
         let callee = ast.exprs.callee(expr);
-        let name = self.skip_transparent(callee);
-        let dep_base_args = args.iter().any(|&arg| {
-            ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr
-                && self.dep_base_expr(arg, true, 0)
-        });
-        let unresolved = dep_base_args
-            && ast.exprs.get(expr).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
-            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr;
+        let CallSpelling { name, dependent_base_arguments, dependent_lookup } =
+            self.call_spelling(expr);
         // A dependent call has neither default arguments nor implicit argument conversions.
-        if dep_base_args
+        if dependent_base_arguments
             || (ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
                 && self.unresolved_decl_ref(name))
         {
@@ -1321,7 +1718,7 @@ impl Mangler<'_, '_> {
         }
         let packs = args.iter().any(|&a| ast.exprs.get(a).kind() == ExprKind::PackExpansionExpr);
         let arity = if packs { UNKNOWN_ARITY } else { args.len() };
-        let ok = if unresolved {
+        let ok = if dependent_lookup {
             self.unresolved_decl_ref_expression(name, arity)
         } else {
             self.expression_arity(callee, arity)
@@ -1330,7 +1727,7 @@ impl Mangler<'_, '_> {
             return false;
         }
         for arg in args {
-            let arg = if dep_base_args { self.call_arg_as_written(arg) } else { arg };
+            let arg = if dependent_base_arguments { self.call_arg_as_written(arg) } else { arg };
             if !self.expression(arg) {
                 return false;
             }
@@ -1710,7 +2107,7 @@ impl Mangler<'_, '_> {
                     && let [one] = args[..]
                     && ast.exprs.get(one).kind() == ExprKind::InitListExpr
                 {
-                    args = ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(one)).collect();
+                    args = self.written_inits(one);
                 }
                 self.out.push_str(if list { "tl" } else { "cv" });
                 self.ty(ast.exprs.unresolved_construct_type(expr));
@@ -1936,7 +2333,7 @@ impl Mangler<'_, '_> {
                     if ast.exprs.get(il).kind() != ExprKind::InitListExpr {
                         return false;
                     }
-                    for e in ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(il)) {
+                    for e in self.written_inits(il) {
                         if !self.braced_element(e) {
                             return false;
                         }
@@ -2002,9 +2399,12 @@ impl Mangler<'_, '_> {
     /// The elements of braced list `list` as written: clang mangles the
     /// syntactic form (`mangleInitListElements`), without the value- and
     /// default-member-initialized members the semantic form fills in
-    /// (`A{}` is `tl1AE` whatever `A`'s members; WP-1214).
+    /// (`A{}` is `tl1AE` whatever `A`'s members; WP-1214). A template's
+    /// semantic designated list retains its written form, where each
+    /// designator is still attached to its initializer (WP-4552).
     fn written_inits(&self, list: ExprId) -> Vec<ExprId> {
         let ex = &self.ast.exprs;
+        let list = ex.syntactic_list(list).unwrap_or(list);
         self.ast
             .lists
             .iter::<ExprId>(ex.init_list_inits(list))
@@ -2180,6 +2580,7 @@ impl Mangler<'_, '_> {
                     return None;
                 };
                 self.symbol(s);
+                self.write_abi_tags(pattern);
                 return Some(false);
             }
             TypeView::Using { .. } => {
@@ -2401,6 +2802,16 @@ impl Mangler<'_, '_> {
                 ast.types.template_name_view(ast.types.canonical_template_name(name))
         {
             let t = ast.first(t);
+            // A namespace-scope friend is lexically inside the partial
+            // specialization even when its mangled parent is the namespace.
+            let canonical_args = ast.types.canonical_args(args);
+            if let Some(partial) = self.enclosing_records.iter().copied().find(|&r| {
+                ast.partial_spec_info(r).is_some_and(|(_, p)| {
+                    ast.first(p.template) == t && p.canonical == canonical_args
+                })
+            }) {
+                return Some(partial);
+            }
             let info = ast.template_info(t)?;
             let params: Vec<DeclId> =
                 ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();

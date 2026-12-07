@@ -9,12 +9,13 @@
 #![warn(missing_docs)]
 
 use kiln_source::Loc;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Ast;
-use crate::decl::{DeclFlags, Defaulted};
+use crate::decl::{DeclFlags, DeclKind, Defaulted};
 use crate::expr_extent::WrittenExtents;
 use crate::ids::{DeclId, StmtId};
+use crate::names::{DeclNameView, OverloadedOperator};
 use crate::stmt::{ContractKind, StmtKind};
 
 /// Bound on sub-statement chains (a well-formed tree is finite; guards a
@@ -26,10 +27,12 @@ const MAX_STEPS: u32 = 1 << 20;
 /// the desugared/synthesized statement nodes that stand for nothing written
 /// (expansion-statement preludes and synthesized compounds, coroutine body
 /// wrappers and synthesized statements), found once when the view is made.
+/// A defaulted function's outer body can have a source anchor.
 pub struct StmtExtents<'a> {
     ast: &'a Ast,
     exprs: WrittenExtents<'a>,
     unwritten: FxHashSet<StmtId>,
+    defaulted_bodies: FxHashMap<StmtId, Loc>,
 }
 
 impl std::fmt::Debug for StmtExtents<'_> {
@@ -58,14 +61,30 @@ impl<'a> StmtExtents<'a> {
     /// Like [`Self::new`], reusing an already-constructed [`WrittenExtents`].
     pub fn from_exprs(ast: &'a Ast, exprs: WrittenExtents<'a>) -> Self {
         let mut unwritten = FxHashSet::default();
+        let mut defaulted_bodies = FxHashMap::default();
         for i in 1..=ast.decls.len() {
             let d = DeclId::new(u32::try_from(i).unwrap_or(u32::MAX));
             if let Some(f) = ast.decls.function(d)
                 && let Some(body) = f.body
-                && (f.spec.defaulted() != Defaulted::No
-                    || ast.decls.get(d).has(DeclFlags::IMPLICIT))
             {
-                mark_stmt_subtree_unwritten(ast, body, &mut unwritten);
+                let stmt = ast.stmts.get(body);
+                let anchor = if stmt.kind() == StmtKind::CompoundStmt
+                    && stmt.loc() == ast.stmts.rbrace(body)
+                {
+                    defaulted_body_anchor(ast, d, f.spec.defaulted(), stmt.loc())
+                        .filter(|at| at.is_valid())
+                } else {
+                    None
+                };
+                if anchor.is_some()
+                    || f.spec.defaulted() != Defaulted::No
+                    || ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                {
+                    mark_stmt_subtree_unwritten(ast, body, &mut unwritten);
+                }
+                if let Some(at) = anchor {
+                    defaulted_bodies.insert(body, at);
+                }
             }
         }
         for i in 1..=ast.stmts.len() {
@@ -116,7 +135,7 @@ impl<'a> StmtExtents<'a> {
                 _ => {}
             }
         }
-        StmtExtents { ast, exprs, unwritten }
+        StmtExtents { ast, exprs, unwritten, defaulted_bodies }
     }
 
     /// The underlying expression-extent view.
@@ -130,7 +149,7 @@ impl<'a> StmtExtents<'a> {
     /// exact. A `Some` is never a fallback to `loc`.
     pub fn get(&self, s: StmtId) -> Option<(Loc, Loc)> {
         if self.unwritten.contains(&s) {
-            return None;
+            return self.defaulted_bodies.get(&s).map(|&at| (at, at));
         }
         let first = self.written_first(s)?;
         let last = self.written_last(s)?;
@@ -265,6 +284,52 @@ impl<'a> StmtExtents<'a> {
         }
         None
     }
+}
+
+/// Clang attaches a point range to the outer compound of a defaulted
+/// function. Its generated child statements have no written range.
+fn defaulted_body_anchor(ast: &Ast, d: DeclId, defaulted: Defaulted, body_loc: Loc) -> Option<Loc> {
+    let decl = ast.decls.get(d);
+    if defaulted == Defaulted::Implicit {
+        return Some(decl.loc());
+    }
+    let name = ast.names.view(decl.name());
+    let comparison = matches!(
+        name,
+        DeclNameView::Operator(
+            OverloadedOperator::EqualEqual
+                | OverloadedOperator::ExclaimEqual
+                | OverloadedOperator::Spaceship
+                | OverloadedOperator::Less
+                | OverloadedOperator::LessEqual
+                | OverloadedOperator::Greater
+                | OverloadedOperator::GreaterEqual
+        )
+    );
+    if comparison && decl.has(DeclFlags::IMPLICIT) && defaulted == Defaulted::Explicit {
+        // Sema builds the implicit equality comparison's body at the
+        // `default` token of the three-way comparison that declared it, so
+        // the anchor is that body's own location, not a declarator end.
+        return Some(body_loc);
+    }
+    let special = matches!(decl.kind(), DeclKind::CXXConstructor | DeclKind::CXXDestructor)
+        || (decl.kind() == DeclKind::CXXMethod
+            && matches!(name, DeclNameView::Operator(OverloadedOperator::Equal)));
+    if !special && !comparison {
+        return None;
+    }
+    let ends = &ast.decls.cold.declarator_end;
+    let pattern = ast.instantiated_from(d);
+    if defaulted == Defaulted::Explicit {
+        return ends.get(d).or_else(|| pattern.and_then(|p| ends.get(p))).copied();
+    }
+    // An instance can synthesize an out-of-line definition while retaining
+    // the first declaration's non-defaulted function specifiers.
+    let written = ast.redecls_of(pattern?).find(|&p| {
+        ast.decls.get(p).loc() == decl.loc()
+            && ast.decls.function(p).is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit)
+    })?;
+    ends.get(d).or_else(|| ends.get(written)).copied()
 }
 
 /// Marks `root` and every sub-statement reachable from it as unwritten (used

@@ -820,8 +820,10 @@ canonical form of a dependent type must identify *equivalent* types:
   referenced declarations, `(depth, index)` of template parameters,
   literal values and unresolved names; `ImplicitCast` and `ConstantExpr`
   wrappers are skipped, parentheses are kept because [temp.over.link]/5
-  is ODR-, i.e. token-based). Two expressions are equivalent iff their
-  profiles are equal; functionally-equivalent-but-not-equivalent
+  is ODR-, i.e. token-based). A designated initializer list with a
+  preserved syntactic form profiles its written clauses, including
+  designators and explicit braces (WP-4552). Two expressions are
+  equivalent iff their profiles are equal; functionally-equivalent-but-not-equivalent
   expressions are ill-formed NDR and are not diagnosed (as clang).
   The canonical node keeps the first expression seen for printing.
 - After substitution in an instantiation, the same constructors run on
@@ -1410,6 +1412,8 @@ Three printers name types, and only one is a key:
   declaration by the same rule: its whole scope (as above) and its own
   component; a function with its signature as a scope prints it
   (`n::f(int)`, `k<int>()`, `C::m() const &`), never with an ordinal;
+  a constructor or destructor uses the bare class name in its own
+  component (`n::C::C()`, `n::C::~C()`);
   a static or `thread_local` variable declared in a function after the
   first of its name there adds its ordinal (`f()::x`, `f()::x#2`, the
   mangling's discriminator `_ZZ1fvE1x_0`); anything else its scoped

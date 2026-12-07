@@ -7,18 +7,26 @@ use std::sync::Arc;
 use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
-    LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD, SpecMiss,
-    SpecRef, SpecRefId, WrittenRefs,
+    LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
+    SUBST_DEPENDENT, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstKind, SubstOutcome,
+    WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
 use crate::Sema;
 use crate::templ::concepts::AtomKey;
+use crate::written_keys::is_qualifying_subst_row;
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 enum Lookup {
-    Row { row: SpecRef, mark: u32, search: Option<OperSearch> },
+    Row {
+        row: SpecRef,
+        mark: u32,
+        search: Option<OperSearch>,
+    },
     Miss(Loc),
+    /// The alias scope withheld its key with a complete account.
+    WithheldAlias,
 }
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
@@ -27,6 +35,13 @@ pub(crate) struct WrittenMemoFact {
     /// the alias or constraint whose memo is being replayed.
     owner: Option<DeclId>,
     lookup: Lookup,
+}
+
+#[cfg(test)]
+impl WrittenMemoFact {
+    pub(crate) fn miss(owner: Option<DeclId>, at: Loc) -> Self {
+        Self { owner, lookup: Lookup::Miss(at) }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +80,24 @@ impl WrittenMemos {
         let adl = refs.adl_set_count();
         let found = refs.found_set_count();
         let routes = refs.route_set_count();
+        let without_withhold = |facts: &[WrittenMemoFact]| {
+            facts.iter().all(|f| !matches!(f.lookup, Lookup::WithheldAlias))
+        };
+        let valid_rhs = self.rhs.values().all(|facts| match facts.split_last() {
+            Some((last, rows)) if matches!(last.lookup, Lookup::WithheldAlias) => {
+                last.owner.is_none() && without_withhold(rows)
+            }
+            _ => without_withhold(facts),
+        });
+        if !valid_rhs
+            || !self
+                .satisfaction
+                .values()
+                .chain(self.atom.values())
+                .all(|facts| without_withhold(facts))
+        {
+            return Err("a written memo has a misplaced alias withholding decision");
+        }
         let facts = self
             .rhs
             .values()
@@ -106,6 +139,7 @@ impl Sema<'_, '_> {
     pub(crate) fn finish_alias_written_memo(
         &mut self,
         active: bool,
+        withheld_complete: bool,
     ) -> Option<Arc<[WrittenMemoFact]>> {
         if !active {
             return None;
@@ -135,14 +169,36 @@ impl Sema<'_, '_> {
             let owner = (owner != capture.owner).then_some(owner);
             facts.push(WrittenMemoFact { owner, lookup });
         }
+        if withheld_complete {
+            facts.push(WrittenMemoFact { owner: None, lookup: Lookup::WithheldAlias });
+        }
         (!facts.is_empty()).then(|| facts.into())
     }
 
-    pub(crate) fn replay_alias_written_memo(&mut self, facts: &[WrittenMemoFact], owner: DeclId) {
+    /// Replays the written rows and reports whether the memo carries a
+    /// complete withholding decision for this alias.
+    pub(crate) fn replay_alias_written_memo(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+    ) -> bool {
+        self.replay_alias_written_memo_with_args(facts, owner, None)
+    }
+
+    /// Replays the written rows, delegating replayed misses to uniquely
+    /// matching committed failed keys when available, and reports whether the
+    /// memo carries a complete withholding decision for this alias.
+    pub(crate) fn replay_alias_written_memo_with_args(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+    ) -> bool {
         if !self.records_written_refs() {
-            return;
+            return false;
         }
         let guide = self.direct_written_alias_guide();
+        let mut withheld = false;
         for &fact in facts {
             let natural = fact.owner.unwrap_or(owner);
             let spec = guide.unwrap_or(natural);
@@ -159,11 +215,43 @@ impl Sema<'_, '_> {
                     self.capture_written_memo(natural, Event::Row(id));
                 }
                 Lookup::Miss(at) => {
+                    let hint_args = fact.owner.is_none().then_some(args).flatten();
+                    if let Some(d) = self.failed_key_for_memo_miss(natural, hint_args, at) {
+                        self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                        continue;
+                    }
                     self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
                     self.capture_written_memo(natural, Event::Miss(at));
                 }
+                Lookup::WithheldAlias => withheld = true,
             }
         }
+        withheld
+    }
+
+    /// Resolves a replayed memo miss to a committed failed attempt key matching
+    /// the exact `(template, canonical args)` identity in O(1) via the identity
+    /// index. When no exact-identity failed key exists, keeps the ordinary miss.
+    fn failed_key_for_memo_miss(
+        &self,
+        owner: DeclId,
+        args: Option<ArgListId>,
+        at: Loc,
+    ) -> Option<SubstDelegation> {
+        let refs = &self.ast.written_refs;
+        if !refs.subst_keys_on() {
+            return None;
+        }
+        let args = self.ast.types.canonical_args(args?);
+        let template = self.ast.first(owner);
+        let id = refs.subst_key_of(SubstKind::Alias, template, args, 0)?;
+        let covers = refs.subst_key(id).outcome == SubstOutcome::Failed
+            && refs.subst_rows(id).iter().any(|row| {
+                refs.get(row.entry).range.lo == at
+                    && row.flags & SUBST_DEPENDENT == 0
+                    && is_qualifying_subst_row(row)
+            });
+        covers.then_some(SubstDelegation { kind: SubstKind::Alias, template, args, extra: 0 })
     }
 
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {

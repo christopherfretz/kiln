@@ -75,10 +75,11 @@
 27:46-27:48  nns  'n1' -> n1@9:11 in=function_use@27:5 routes=ord(::->n1@9:11)
 27:50-27:51  type  'A' -> n1::A@9:23 q=27:46 in=function_use@27:5 routes=qual(n1@9:11->n1::A@9:23)
 31:27-31:28  nns  'U' -> U@31:16 in=Value@31:44
-31:30-31:35  expr  'value' -> (dependent) q=31:27 in=Value@31:44
+31:30-31:35  expr  'value' -> (dependent) q=31:27 in=Value@31:44 dep-lookup=type-member
 31:30-31:35  expr  'value' -> Constant::value@29:40 spec=Value@31:44
 31:30-31:35  expr  'value' -> NonConstant::value@30:33 spec=Value@31:44
 31:30-31:35  expr  'value' -> Constant::value@29:40 key=default:Value@31:44<Constant>#1
+31:30-31:35  expr  'value' -> NonConstant::value@30:33 key=default:Value@31:44<NonConstant>#1 failed
 34:43-34:44  type  'U' -> U@34:16 in=HasValue@34:34
 34:57-34:58  type  'U' -> U@34:16 in=HasValue@34:34
 34:51-34:56  template  'Value' -> Value@31:44 in=HasValue@34:34
@@ -98,11 +99,18 @@ keys  key=default:DD@12:58<n2::C>#1 rows=2 unaccounted=0
 keys  key=default:DD@12:58<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=default:Value@31:44<Constant>#1 rows=1 unaccounted=0
 keys  key=default:Value@31:44<Constant>#1 root[0]=2
+keys  key=default:Value@31:44<NonConstant>#1 rows=1 unaccounted=0 failed
+keys  key=default:Value@31:44<NonConstant>#1 fail=sema_expr_not_cce
 keys  key=default:Variable@19:65<n2::C>#1 rows=2 unaccounted=0
 keys  key=default:Variable@19:65<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=partial:HasValue@34:34<Constant, void> rows=0 unaccounted=0
 keys  key=partial:HasValue@34:34<Constant, void> root[0]=Constant
 keys  key=partial:HasValue@34:34<Constant, void> root[1]=Void<Value<Constant>>
+keys  key=partial:HasValue@34:34<NonConstant, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasValue@34:34<NonConstant, void> fail=child child=default:Value@31:44<NonConstant>#1
+keys  key=partial:HasValue@34:34<NonConstant, void> delegation=default:Value@31:44<NonConstant>#1
+keys  key=partial:HasValue@34:34<NonConstant, void> root[0]=NonConstant
+keys  key=partial:HasValue@34:34<NonConstant, void> root[1]=failed
 token-less  12:40  builtin-conversion -> (builtin) in=DD@12:58 spec=DD@12:58 how=builtin
 token-less  19:40  builtin-conversion -> (builtin) in=Variable@19:65 spec=Variable@19:65 how=builtin
 token-less  19:76  builtin-conversion -> (builtin) in=Variable@19:65 how=builtin

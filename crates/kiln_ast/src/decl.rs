@@ -350,7 +350,8 @@ impl DeclFlags {
     pub const INVALID: DeclFlags = DeclFlags(1);
     /// Implicitly declared (special members, builtins, injected names).
     pub const IMPLICIT: DeclFlags = DeclFlags(2);
-    /// Odr-used ([basic.def.odr]). Monotone.
+    /// Odr-used ([basic.def.odr]), on the first declaration. Monotone
+    /// (spec/sema.md §5.2).
     pub const USED: DeclFlags = DeclFlags(4);
     /// Referenced (for `-Wunused`). Monotone.
     pub const REFERENCED: DeclFlags = DeclFlags(8);
@@ -1845,11 +1846,13 @@ pub struct ColdDeclData {
     /// A bodiless member function declaration → the start of the last
     /// token of its declarator, asm label and GNU attributes (clang's
     /// `FunctionDecl::getEndLoc` before a body is attached), where
-    /// "must be declared with 'noexcept'" points; and a block-scope
-    /// variable whose declarator ends after its name → the start of that
-    /// last token (clang `VarDecl::getEndLoc` without an initializer);
-    /// and a block-scope dependent using-declaration that is a pack
-    /// expansion (`using E<Ts>::A...;`) → its `...`.
+    /// "must be declared with 'noexcept'" points. An in-class
+    /// `= default` or `= delete` records the last byte of its keyword.
+    /// This is also the body anchor for a defaulted special member.
+    /// A block-scope variable whose declarator ends after its name
+    /// records the start of that last token (clang `VarDecl::getEndLoc`
+    /// without an initializer). A block-scope dependent using-declaration
+    /// that is a pack expansion (`using E<Ts>::A...;`) records its `...`.
     pub declarator_end: ColdMap<DeclId, Loc>,
     /// Builtin function ids of implicit builtin `Function` decls (§5.3).
     pub builtin_id: ColdMap<DeclId, u32>,

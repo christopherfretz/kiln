@@ -1072,7 +1072,9 @@ impl Substituter<'_, '_, '_> {
             // instantiation's block scope for its dependent lookups.
             DeclKind::UsingDirective => {
                 let ns = self.sema.ast.using_target(d).ok_or(SubstFail)?;
-                Ok(self.sema.act_on_using_directive(ns, loc))
+                let copy = self.sema.act_on_using_directive(ns, loc);
+                self.sema.ast.templates.set_instantiated_from(copy, d);
+                Ok(copy)
             }
             // A block-scope using-enum-declaration ([enum.udecl]; clang
             // `TemplateDeclInstantiator::VisitUsingEnumDecl`): the named

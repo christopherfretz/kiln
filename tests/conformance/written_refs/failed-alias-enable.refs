@@ -1,0 +1,34 @@
+7:42-7:43  type  'T' -> T@7:16 in=enable_if@7:26
+7:26-7:35  spec-target  'enable_if' -> enable_if@6:41 in=enable_if@7:26
+7:60-7:61  type  'T' -> T@7:16 in=enable_if::type@7:53
+8:73-8:74  expr  'B' -> B@8:15 in=enable_if_t@8:40
+8:76-8:77  type  'T' -> T@8:24 in=enable_if_t@8:40
+8:63-8:72  nns  'enable_if' -> enable_if@6:41 in=enable_if_t@8:40
+8:80-8:84  type  'type' -> (dependent) q=8:63 in=enable_if_t@8:40 dep-lookup=type-member
+8:80-8:84  type  'type' -> (unresolved) key=alias:enable_if_t@8:40<false, int> naming=enable_if<false, int>@6:41 failed
+18:31-18:32  nns  'T' -> T@18:16 in=pick@18:43
+18:34-18:36  expr  'ok' -> (dependent) q=18:31 in=pick@18:43 dep-lookup=type-member
+18:34-18:36  expr  'ok' -> X::ok@14:25 key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 failed
+18:19-18:30  template  'enable_if_t' -> enable_if_t@8:40 in=pick@18:43
+18:48-18:49  type  'T' -> T@18:16 in=(anonymous)@18:49
+21:69-21:70  nns  'T' -> T@21:16 in=HasPick@21:27
+21:72-21:74  expr  'ok' -> (dependent) q=21:69 in=HasPick@21:27 dep-lookup=type-member
+21:72-21:74  expr  'ok' -> X::ok@14:25 spec=HasPick@21:27
+21:72-21:74  expr  'ok' -> X::ok@14:25 key=sat:HasPick@21:27<X> unsatisfied
+21:57-21:68  template  'enable_if_t' -> enable_if_t@8:40 in=HasPick@21:27
+23:20-23:24  expr  'pick' -> pick@19:6 in=use@23:5 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6)
+23:25-23:26  type  'X' -> X@10:8 in=use@23:5
+28:24-28:25  type  'X' -> X@10:8 in=static_assert@28:1
+28:16-28:23  concept  'HasPick' -> HasPick@21:27 in=static_assert@28:1
+29:34-29:38  expr  'pick' -> pick@19:6 in=static_assert@29:1 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6)
+29:39-29:40  type  'X' -> X@10:8 in=static_assert@29:1
+keys  key=alias:enable_if_t@8:40<false, int> rows=1 unaccounted=0 failed
+keys  key=alias:enable_if_t@8:40<false, int> fail=sema_typename_nested_not_found_enable_if at=8:80
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 fail=child child=alias:enable_if_t@8:40<false, int>
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 delegation=alias:enable_if_t@8:40<false, int>
+keys  key=sat:HasPick@21:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasPick@21:27<X> delegation=alias:enable_if_t@8:40<false, int>
+keys  key=sat:HasPick@21:27<X> root[0]=requires { }
+token-less  19:25  builtin-conversion -> (builtin) in=pick@19:6 how=builtin
+token-less  23:24  builtin-conversion -> (builtin) in=use@23:5 how=builtin

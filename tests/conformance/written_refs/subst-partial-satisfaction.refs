@@ -1,0 +1,75 @@
+9:19-9:20  type  'T' -> T@9:16 in=mk@9:21
+10:27-10:31  base  'Base' -> Base@8:8 in=n1::A@10:23
+10:42-10:46  type  'Base' -> Base@8:8 in=(anonymous)@10:46
+11:27-11:31  base  'Base' -> Base@8:8 in=n2::B@11:23
+11:43-11:47  type  'Base' -> Base@8:8 in=(anonymous)@11:47
+14:22-14:23  expr  'f' -> (dependent) in=CP2@14:9 def=0+adl
+14:22-14:23  expr  'f' -> n1::f@10:40 spec=CP2@14:9 how=adl adl-ns=n1@10:11,:: adl-cls=n1::A@10:23,Base@8:8 adl-bring=n1@10:11<-n1::A@10:23;::<-Base@8:8 routes=adl-ns(n1@10:11->n1::f@10:40)
+14:22-14:23  expr  'f' -> n2::f@11:41 spec=CP2@14:9 how=adl adl-ns=n2@11:11,:: adl-cls=n2::B@11:23,Base@8:8 adl-bring=n2@11:11<-n2::B@11:23;::<-Base@8:8 routes=adl-ns(n2@11:11->n2::f@11:41)
+14:22-14:23  expr  'f' -> n1::f@10:40 key=sat:CP2@14:9<n1::A, (no value)> how=adl adl-ns=n1@10:11,:: adl-cls=n1::A@10:23,Base@8:8 adl-bring=n1@10:11<-n1::A@10:23;::<-Base@8:8 routes=adl-ns(n1@10:11->n1::f@10:40)
+14:22-14:23  expr  'f' -> n2::f@11:41 key=sat:CP2@14:9<n2::B, (no value)> how=adl adl-ns=n2@11:11,:: adl-cls=n2::B@11:23,Base@8:8 adl-bring=n2@11:11<-n2::B@11:23;::<-Base@8:8 routes=adl-ns(n2@11:11->n2::f@11:41) unsatisfied
+14:27-14:28  type  'T' -> T@13:16 in=CP2@14:9
+14:24-14:26  expr  'mk' -> (dependent) in=CP2@14:9 def=1+adl
+14:24-14:26  expr  'mk' def=mk@9:21
+14:24-14:26  expr  'mk' -> mk<n1::A>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)
+14:24-14:26  expr  'mk' -> mk<n2::B>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)
+14:24-14:26  expr  'mk' -> mk<n1::A>@9:21 found=mk@9:21 key=sat:CP2@14:9<n1::A, (no value)> adl-ns= routes=ord(::->mk@9:21)
+14:24-14:26  expr  'mk' -> mk<n2::B>@9:21 found=mk@9:21 key=sat:CP2@14:9<n2::B, (no value)> adl-ns= routes=ord(::->mk@9:21) unsatisfied
+14:59-14:60  type  'U' -> U@13:25 in=CP2@14:9
+15:49-15:50  type  'T' -> T@15:16 in=Bridge@15:36
+15:52-15:53  type  'U' -> U@15:25 in=Bridge@15:36
+15:45-15:48  concept  'CP2' -> CP2@14:9 in=Bridge@15:36
+16:43-16:44  type  'T' -> T@16:16 in=Mapped@16:27
+16:55-16:56  nns  'T' -> T@16:16 in=Mapped@16:27
+16:58-16:65  type  'missing' -> (dependent) q=16:55 in=Mapped@16:27 dep-lookup=type-member
+16:58-16:65  type  'missing' -> (unresolved) key=sat:Mapped@16:27<n1::A>
+16:58-16:65  type  'missing' -> (unresolved) key=sat:Mapped@16:27<n2::B> unsatisfied
+16:36-16:42  concept  'Bridge' -> Bridge@15:36 in=Mapped@16:27
+18:22-18:24  nns  'n1' -> n1@10:11 in=static_assert@18:1 routes=ord(::->n1@10:11)
+18:26-18:27  type  'A' -> n1::A@10:23 q=18:22 in=static_assert@18:1 routes=qual(n1@10:11->n1::A@10:23)
+18:15-18:21  concept  'Mapped' -> Mapped@16:27 in=static_assert@18:1
+19:23-19:25  nns  'n2' -> n2@11:11 in=static_assert@19:1 routes=ord(::->n2@11:11)
+19:27-19:28  type  'B' -> n2::B@11:23 q=19:23 in=static_assert@19:1 routes=qual(n2@11:11->n2::B@11:23)
+19:16-19:22  concept  'Mapped' -> Mapped@16:27 in=static_assert@19:1
+22:32-22:33  type  'T' -> T@22:16 in=Select@23:8
+22:44-22:45  nns  'T' -> T@22:16 in=Select@23:8
+22:47-22:54  type  'missing' -> (dependent) q=22:44 in=Select@23:8 dep-lookup=type-member
+22:47-22:54  type  'missing' -> (unresolved) key=sat:Select@23:8@23:8<n1::A>
+22:47-22:54  type  'missing' -> (unresolved) key=sat:Select@23:8@23:8<n2::B> unsatisfied
+22:28-22:31  concept  'CP2' -> CP2@14:9 in=Select@23:8
+23:15-23:16  type  'T' -> T@22:16 in=Select@23:8
+23:8-23:14  spec-target  'Select' -> Select@21:26 in=Select@23:8
+24:22-24:24  nns  'n1' -> n1@10:11 in=static_assert@24:1 routes=ord(::->n1@10:11)
+24:26-24:27  type  'A' -> n1::A@10:23 q=24:22 in=static_assert@24:1 routes=qual(n1@10:11->n1::A@10:23)
+24:15-24:21  nns  'Select' -> Select@21:26 in=static_assert@24:1
+24:30-24:35  expr  'value' -> Select<n1::A>::value@23:41 q=24:15 in=static_assert@24:1
+25:22-25:24  nns  'n2' -> n2@11:11 in=static_assert@25:1 routes=ord(::->n2@11:11)
+25:26-25:27  type  'B' -> n2::B@11:23 q=25:22 in=static_assert@25:1 routes=qual(n2@11:11->n2::B@11:23)
+25:15-25:21  nns  'Select' -> Select@21:26 in=static_assert@25:1
+25:30-25:35  expr  'value' -> Select<n2::B>::value@21:56 q=25:15 in=static_assert@25:1
+keys  key=partial:Select@23:8<n1::A> rows=0 unaccounted=0
+keys  key=partial:Select@23:8<n1::A> root[0]=n1::A
+keys  key=partial:Select@23:8<n2::B> rows=0 unaccounted=0 failed
+keys  key=partial:Select@23:8<n2::B> fail=constraint
+keys  key=partial:Select@23:8<n2::B> delegation=sat:Select@23:8@23:8<n2::B>
+keys  key=partial:Select@23:8<n2::B> root[0]=n2::B
+keys  key=sat:Bridge@15:36<n1::A, (no value)> rows=0 unaccounted=0
+keys  key=sat:Bridge@15:36<n1::A, (no value)> root[0]=true
+keys  key=sat:Bridge@15:36<n2::B, (no value)> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:Bridge@15:36<n2::B, (no value)> root[0]=false
+keys  key=sat:CP2@14:9<n1::A, (no value)> rows=2 unaccounted=0
+keys  key=sat:CP2@14:9<n1::A, (no value)> root[0]=sizeof (f(mk<n1::A>())) == sizeof(int)
+keys  key=sat:CP2@14:9<n1::A, (no value)> root[1]=-
+keys  key=sat:CP2@14:9<n2::B, (no value)> rows=2 unaccounted=0 unsatisfied
+keys  key=sat:CP2@14:9<n2::B, (no value)> root[0]=sizeof (f(mk<n2::B>())) == sizeof(int)
+keys  key=sat:CP2@14:9<n2::B, (no value)> root[1]=failed
+keys  key=sat:Mapped@16:27<n1::A> rows=1 unaccounted=0
+keys  key=sat:Mapped@16:27<n1::A> root[0]=true
+keys  key=sat:Mapped@16:27<n2::B> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Mapped@16:27<n2::B> root[0]=false
+keys  key=sat:Select@23:8@23:8<n1::A> rows=1 unaccounted=0
+keys  key=sat:Select@23:8@23:8<n1::A> root[0]=true
+keys  key=sat:Select@23:8@23:8<n2::B> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Select@23:8@23:8<n2::B> root[0]=false
+token-less  14:24  builtin-conversion -> (builtin) in=CP2@14:9 spec=CP2@14:9 how=builtin
+token-less  14:65  builtin-conversion -> (builtin) in=CP2@14:9 how=builtin

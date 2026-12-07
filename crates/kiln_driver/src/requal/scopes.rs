@@ -222,9 +222,14 @@ pub(super) fn scope_set(
                     .flatten()
             })
             .collect();
+        let decls = ast.decl_extents.iter().filter(|&(d, e)| {
+            // A nested namespace definition's qualifier introduces a lexical
+            // opening. It does not give its members a qualified declarator.
+            e.qual.is_valid() && ast.decls.get(d).kind() != DeclKind::Namespace
+        });
         Positions::new(
             sm,
-            ast.decl_extents.iter().filter(|(_, e)| e.qual.is_valid()).map(|(d, e)| {
+            decls.map(|(d, e)| {
                 let qualifier = qualifiers.get(&(d, e.name.lo)).copied();
                 (e.full, Frame::new(ast, sm, d, *e, qualifier))
             }),
@@ -318,7 +323,7 @@ fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
 /// Index each written parameter from its declaration locus to the end of
 /// the declaration bearing its head. This includes the distinct names of
 /// outer heads on an out-of-line redeclaration.
-fn written_parameter_shadow(
+pub(super) fn written_parameter_shadow(
     session: &RequalSession<'_, '_>,
     at: Loc,
     leaders: &[Option<Symbol>],

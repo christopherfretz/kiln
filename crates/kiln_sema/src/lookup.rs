@@ -85,7 +85,7 @@ pub(crate) enum UdirFrom {
     /// A directive active in a scope of the lookup: `via` names it (a
     /// block-scope directive) or its namespace, and `eff` is the namespace
     /// the directive's scope counts as ([namespace.udir]/2: the scope's
-    /// namespace, or the innermost enclosing one of a block).
+    /// namespace, or the innermost lexically enclosing one of a block).
     Root {
         /// Where the directive lives.
         via: UdirVia,
@@ -168,6 +168,32 @@ pub(crate) struct WrittenNamespaceWalk {
     pub walk: Option<WalkProvenance>,
 }
 
+/// How an explicit destructor call's written type-name (`p->~T()`,
+/// `p->N::~T()`, `p->~X<args>()`, `p->F::~Q()`) was resolved at parse time
+/// (WP-4668).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DtorLookupOrigin {
+    /// Qualified lookup in the written qualifier (`q.ctx`).
+    InQual,
+    /// Qualified lookup in the prefix of the written qualifier (`N` in
+    /// `p->N::S::~Alias()`).
+    InPrefix,
+    /// Class member lookup in the object's class (`obj.def`, or `F` in a
+    /// pseudo-destructor).
+    InObjectClass,
+    /// Unqualified lexical lookup (`lookup_name`).
+    Lexical,
+}
+
+/// Parse-time destructor type-name lookup provenance carried from
+/// `member_expr.rs` to written-reference recording (WP-4668).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DtorTypeLookup {
+    pub destroyed: QualType,
+    pub shadow: Option<DeclId>,
+    pub origin: DtorLookupOrigin,
+}
+
 /// Transient ordinary-lookup provenance carried from the original lookup to
 /// written-reference route recording (WP-3885), populated only when
 /// `Sema::records_written_refs()` is on and never serialized.
@@ -194,6 +220,15 @@ pub(crate) struct WrittenWalkScratch {
     /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
     /// consumed by `note_written_oper_call`.
     pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
+    /// Parse-time destructor type-name lookup provenance, keyed by the built
+    /// destructor expression and consumed by written-reference recording
+    /// (WP-4668).
+    pub dtor_lookup: FxHashMap<kiln_ast::ExprId, DtorTypeLookup>,
+    /// Destructor template-name lookup origin and using-shadow captured by
+    /// `classify_member_destructor_template` before parsing `<args>`, keyed
+    /// by the template-name token location and consumed by
+    /// `act_on_member_destructor_type_q` (WP-4668).
+    pub dtor_template_lookup: FxHashMap<kiln_source::Loc, (Option<DeclId>, DtorLookupOrigin)>,
     /// The namespace-scope using-directives of each scanned holder
     /// namespace (primary), keyed by nominated namespace (spec/ast.md
     /// §18.16.4, WP-3961): filled by one scan of the holder's members,
@@ -829,6 +864,54 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// A template parameter named `name` in a template parameter scope
+    /// immediately outside re-entered namespace scope `i` ([temp.local]/7-8,
+    /// [basic.lookup.unqual]): in an out-of-line definition of a namespace
+    /// member template (or a member of a class template defined outside its
+    /// namespace), the declaration's template parameter scopes lie below the
+    /// re-entered namespace scope(s) on the scope stack, yet those template
+    /// parameters hide members of the re-entered namespaces.
+    ///
+    /// Stops at any non-namespace scope between `i` and the template
+    /// parameter scopes (such as an enclosing class or block scope of a
+    /// qualified friend declaration), so unrelated outer template parameters
+    /// do not hide members of the qualified namespace. `checked` remembers
+    /// the last template parameter scope index already searched for an inner
+    /// namespace in the same contiguous chain so nested namespaces (`a::b::g`)
+    /// scan the template heads at most once per lookup walk.
+    fn template_param_outside_namespace(
+        &self,
+        i: usize,
+        tparams: &[usize],
+        checked: &mut usize,
+        name: Symbol,
+        kind: LookupKind,
+    ) -> Option<DeclId> {
+        let below = tparams.partition_point(|&j| j < i);
+        if below == 0 {
+            return None;
+        }
+        let last_tp = tparams[below - 1];
+        if *checked == last_tp {
+            return None;
+        }
+        if !self.scopes[last_tp + 1..i].iter().rev().all(|s| s.kind == ScopeKind::Namespace) {
+            return None;
+        }
+        *checked = last_tp;
+        let mut k = last_tp + 1;
+        while k > 0 && self.scopes[k - 1].kind == ScopeKind::TemplateParams {
+            k -= 1;
+            kiln_ast::expr::note_search_steps(1);
+            if let Some(d) = self.scopes[k].find(name, Ns::Ordinary)
+                && self.accept(d, kind)
+            {
+                return Some(d);
+            }
+        }
+        None
+    }
+
     /// The indices of the template parameter scopes, innermost last.
     fn template_param_scopes(&self) -> Vec<usize> {
         self.scopes.template_param_scopes()
@@ -903,9 +986,10 @@ impl Sema<'_, '_> {
         // With provenance: every edge of the directive graph explored
         // (spec/ast.md §18.16.4, WP-3961).
         let mut graph: Vec<UdirArrival> = Vec::new();
-        // The template parameter scopes, found when a class scope is
-        // first reached.
+        // The template parameter scopes, found when a class or namespace
+        // scope is first reached.
         let mut tparams: Option<Vec<usize>> = None;
+        let mut checked_ns_tparams = usize::MAX;
         // The walk skips the local scopes that hold nothing (the scope
         // stack's walk index; an `else if` chain N deep made every lookup
         // O(N)) unless a prototype parameter list or a lambda's
@@ -1052,6 +1136,24 @@ impl Sema<'_, '_> {
             if s.kind == ScopeKind::Enum && !self.is_scoped_enum(entity) {
                 continue;
             }
+            // [temp.local]/7-8: in an out-of-line definition of a template or
+            // class template member outside its namespace, the declaration's
+            // template parameters hide members of the re-entered namespace(s)
+            // (and namespaces nominated by using-directives there), even
+            // though their scopes lie below the re-entered namespace scopes.
+            if s.kind == ScopeKind::Namespace
+                && kind != LookupKind::Tag
+                && ident.is_some()
+                && let Some(d) = self.template_param_outside_namespace(
+                    i,
+                    tparams.get_or_insert_with(|| self.template_param_scopes()),
+                    &mut checked_ns_tparams,
+                    name,
+                    kind,
+                )
+            {
+                return (self.filter(vec![d], kind), p);
+            }
             let local = self.ast.lookup_local(entity, dname);
             if !matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit) {
                 let own = self.filter(local.iter_ordinary(), kind);
@@ -1185,7 +1287,8 @@ impl Sema<'_, '_> {
     /// nearest enclosing namespace of the nominated namespace and of the
     /// innermost namespace containing the directive's scope (clang's
     /// `UnqualUsingDirectiveSet`). A block-scope directive counts as in
-    /// the innermost enclosing namespace of the lookup. Each namespace
+    /// its innermost lexical namespace, even when a qualified definition
+    /// re-enters a more deeply nested namespace for lookup. Each namespace
     /// appears once; the trailing `bool` is true when the namespace was
     /// reached transitively (chain length >= 2) or via more than one
     /// directive path (deduplicated). With `graph`, every edge explored
@@ -1203,29 +1306,35 @@ impl Sema<'_, '_> {
         if tables.has_no_using_directives() && !has_local {
             return out;
         }
-        let innermost_ns = self
-            .scopes
-            .walk()
-            .map(|(_, s)| s)
-            .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
-            .find_map(|s| s.entity)
-            .unwrap_or(self.ast.tu);
+        let mut local: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
         let mut work: Vec<(DeclId, DeclId, UdirVia, bool)> = Vec::new();
         // `out`'s index by namespace once it is long (a linear search made a
         // file of N directives O(N^2) per lookup; WP-3961).
         let mut index: FxHashMap<DeclId, usize> = FxHashMap::default();
         for (_, s) in self.scopes.walk() {
             if s.is_local() {
-                work.extend(s.using_dirs.iter().rev().filter_map(|&d| {
-                    let n = self.ast.using_target(d)?;
-                    Some((n, innermost_ns, UdirVia::Directive(d), false))
-                }));
+                for &d in &s.using_dirs {
+                    if let Some(n) = self.ast.using_target(d) {
+                        let holder = self.local_using_lexical_namespace(d);
+                        local.entry(holder).or_default().push((n, d));
+                    }
+                }
             } else if matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit)
                 && let Some(e) = s.entity
             {
                 let holder = self.ast.primary_context(e);
                 let dirs = tables.using_directives(holder);
                 work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
+                // Process local directives at their lexical namespace's
+                // turn. A directive in a re-entered namespace can reach
+                // the same nominee at a nearer lookup level.
+                if let Some(dirs) = local.remove(&holder) {
+                    work.extend(
+                        dirs.into_iter()
+                            .rev()
+                            .map(|(n, d)| (n, holder, UdirVia::Directive(d), false)),
+                    );
+                }
             }
             while let Some((n, eff, via, transitive)) = work.pop() {
                 // The parse_scaling regression counts these steps to catch
@@ -1273,6 +1382,27 @@ impl Sema<'_, '_> {
             }
         }
         out
+    }
+
+    fn local_using_lexical_namespace(&self, d: DeclId) -> DeclId {
+        let mut cur = Some(d);
+        for _ in 0..10_000 {
+            let Some(c) = cur else { break };
+            cur = match self.kind_of(c) {
+                DeclKind::Namespace | DeclKind::TranslationUnit => {
+                    return self.ast.primary_context(c);
+                }
+                // A rebuilt directive still belongs to its written block.
+                DeclKind::UsingDirective => {
+                    self.ast.instantiated_from(c).or_else(|| self.ast.decls.lexical_ctx(c))
+                }
+                DeclKind::CXXRecord => {
+                    self.block_using_closure_parent(c).or_else(|| self.ast.decls.lexical_ctx(c))
+                }
+                _ => self.ast.decls.lexical_ctx(c),
+            };
+        }
+        self.ast.tu
     }
 
     /// True when namespace `child` (primary) is nested inside `ancestor`

@@ -113,6 +113,31 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 
 use crate::Sema;
 
+/// A finished semantic state whose AST and Oven have been taken separately.
+/// It can encode the same roots and side tables as a PCH snapshot.
+pub struct FinishedSema<'a, 'sm>(pub(crate) Sema<'a, 'sm>);
+
+impl std::fmt::Debug for FinishedSema<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FinishedSema").finish_non_exhaustive()
+    }
+}
+
+impl FinishedSema<'_, '_> {
+    /// Writes a snapshot of this state with the AST and Oven taken from it.
+    ///
+    /// # Errors
+    /// The Oven cannot be snapshotted.
+    pub fn snap_put(
+        &self,
+        ast: &Ast,
+        oven: &kiln_oven::Oven,
+        w: &mut Writer,
+    ) -> Result<(), String> {
+        self.0.put_snapshot(ast, oven, w)
+    }
+}
+
 /// The class of a [`Sema`] field in a snapshot and exact-path census (spec/sema.md).
 ///
 /// Snapshot `state` is split into four sub-classes (`StateEntity`, `StateAmbient`,
@@ -566,11 +591,16 @@ macro_rules! root_impl {
             /// [`Self::snapshot_ready`]'s: nothing is written then.
             pub fn snap_put(&self, w: &mut Writer) -> Result<(), String> {
                 self.snapshot_ready()?;
+                let Some(oven) = &self.oven else {
+                    return Err("Sema.oven: an evaluation is running".to_owned());
+                };
+                self.put_snapshot(&self.ast, oven, w)
+            }
+
+            fn put_snapshot(&self, ast: &Ast, oven: &kiln_oven::Oven, w: &mut Writer) -> Result<(), String> {
                 let Sema { $($s,)* $($c: _,)* $($t: _,)* $($x: _,)* $($b: _,)* $($f: _,)* $($o: _,)* } = self;
-                put_ast(&self.ast, w);
-                if let Some(o) = &self.oven {
-                    put_oven(o, w)?;
-                }
+                put_ast(ast, w);
+                put_oven(oven, w)?;
                 $( w.put($s); )*
                 Ok(())
             }
@@ -661,7 +691,9 @@ macro_rules! root_impl {
             pub const SNAP_SCHEMA_HASH: u64 = {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
-                    .root_field("written refs", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // Earlier snapshots can hold complete partial match accounts
+                    // whose roots still omit the non-type parameter types (WP-4246).
+                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -678,7 +710,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*

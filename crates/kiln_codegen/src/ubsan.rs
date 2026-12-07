@@ -2155,10 +2155,7 @@ impl Cg<'_> {
         let param_attr =
             own.get(i).and_then(|&p| self.fn_attr(p, kiln_ast::attr::AttrKind::NONNULL));
         let attr = param_attr.or_else(|| {
-            let first = ast.first(callee);
-            let this = u32::from(
-                ast.decls.get(first).kind() == DeclKind::CXXMethod && !self.is_static_method(first),
-            );
+            let this = self.nonnull_object_slot(callee);
             self.fn_attrs_of(callee, kiln_ast::attr::AttrKind::NONNULL)
                 .into_iter()
                 .find(|n| self.nonnull_covers(n, i, this))

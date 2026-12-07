@@ -6,11 +6,85 @@
 //! the same diagnostic printer (`EmitCheckTypeDescriptor`; spec/codegen.md
 //! "Sanitizers", WP-1158).
 
+use std::sync::OnceLock;
+
 use crate::decl::DeclKind;
 use crate::expr::ExprKind;
+use crate::ids::LambdaId;
 use crate::types::TypeNames;
 use crate::{Ast, ConstValueId, DeclId, ExprId, QualType};
+use kiln_source::FileId;
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
+
+/// Source and unnamed-type names shared by the substitution headers in one dump.
+#[derive(Debug)]
+pub struct SubstKeyNames {
+    pub(crate) main: Option<FileId>,
+    lambda_ordinals: Vec<u32>,
+    local_tag_owner_ordinals: OnceLock<FxHashMap<DeclId, u32>>,
+}
+
+impl SubstKeyNames {
+    pub(crate) fn new(ast: &Ast, main: Option<FileId>) -> Self {
+        let lambdas = &ast.exprs.lambdas;
+        let mut owner_counts = FxHashMap::<DeclId, u32>::default();
+        let mut lambda_ordinals = vec![0; lambdas.len() + 1];
+        for (index, ordinal) in lambda_ordinals.iter_mut().enumerate().skip(1) {
+            let closure = lambdas.get(LambdaId::new(index as u32)).closure;
+            if let Some(owner) = ast.closure_owner(closure) {
+                let count = owner_counts.entry(ast.first(owner)).or_default();
+                *count += 1;
+                *ordinal = *count;
+            }
+        }
+        Self { main, lambda_ordinals, local_tag_owner_ordinals: OnceLock::new() }
+    }
+
+    pub(crate) fn lambda_ordinal(&self, lambda: LambdaId) -> u32 {
+        self.lambda_ordinals[lambda.index() as usize]
+    }
+
+    pub(crate) fn local_tag_owner_ordinal(&self, ast: &Ast, owner: DeclId) -> u32 {
+        let ordinals = self.local_tag_owner_ordinals.get_or_init(|| {
+            let mut counts = FxHashMap::default();
+            let mut ordinals = FxHashMap::default();
+            for i in 1..ast.decls.len() as u32 {
+                let decl = DeclId::new(i);
+                let node = ast.decls.get(decl);
+                if node.name().is_empty()
+                    || !matches!(
+                        node.kind(),
+                        DeclKind::Var
+                            | DeclKind::Field
+                            | DeclKind::Typedef
+                            | DeclKind::TypeAlias
+                            | DeclKind::EnumConstant
+                    )
+                {
+                    continue;
+                }
+                let Some(function) = local_tag_owner_scope(ast, decl) else { continue };
+                let count = counts.entry((function, node.kind(), node.name())).or_insert(1);
+                if *count > 1 {
+                    ordinals.insert(decl, *count);
+                }
+                if ast.first(decl) == decl {
+                    *count += 1;
+                }
+            }
+            ordinals
+        });
+        ordinals.get(&owner).copied().unwrap_or(1)
+    }
+}
+
+pub(crate) fn local_tag_owner_scope(ast: &Ast, decl: DeclId) -> Option<DeclId> {
+    let node = ast.decls.get(decl);
+    let ctx = node.ctx()?;
+    let scope = if node.kind() == DeclKind::EnumConstant { ast.decls.get(ctx).ctx()? } else { ctx };
+    (scope.index() < decl.index() && ast.decls.get(scope).kind().is_function()).then_some(scope)
+}
 
 /// Prints names from an AST.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +119,9 @@ pub struct DiagNames<'s> {
     /// Print only the base name of the file in unnamed-tag locations
     /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
     basename_locations: bool,
+    key_arguments: bool,
+    subst_names: Option<&'s SubstKeyNames>,
+    positional_arg_profiles: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -66,6 +143,80 @@ impl<'s> DiagNames<'s> {
             local_types: false,
             exact_floats: false,
             basename_locations: false,
+            key_arguments: false,
+            subst_names: None,
+            positional_arg_profiles: false,
+        }
+    }
+
+    /// Displays positional parameter identities and pack boundaries in keys.
+    pub(crate) fn for_key_arguments(self) -> Self {
+        Self { key_arguments: true, ..self }
+    }
+
+    pub(crate) fn with_subst_names(self, names: Option<&'s SubstKeyNames>) -> Self {
+        Self { subst_names: names, ..self }
+    }
+
+    /// The written declaration anchoring a substitution header. A keyed
+    /// default identifies its written parameter even if first use found a
+    /// different redeclaration of the owning template.
+    #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
+    pub(crate) fn key_decl_origin(&self, decl: DeclId, parameter: Option<DeclId>) -> DeclId {
+        let ast = self.ast;
+        if let Some(parameter) = parameter {
+            let written = crate::written_refs::WrittenRefs::subst_written_decl(ast, decl);
+            return ast
+                .redecls_of(written)
+                .find(|&r| {
+                    ast.template_info(r).is_some_and(|t| {
+                        let head = ast.templates.param_list(t.params);
+                        ast.lists.iter::<DeclId>(head.params).any(|p| p == parameter)
+                    })
+                })
+                .unwrap_or(parameter);
+        }
+        if let Some((friend, _)) = self.key_expression_names().subst_friend_origin(decl) {
+            return friend;
+        }
+        ast.redecls_of(decl)
+            .min_by_key(|&r| {
+                let pattern = ast.template_info(r).and_then(|t| t.pattern).unwrap_or(r);
+                let def = ast.decls.get(pattern).misc().is_definition();
+                let written = self.sources.and_then(|sm| {
+                    let loc = ast.decls.get(r).loc();
+                    let p = sm.line_col(sm.spelling_loc(loc))?;
+                    let file = sm.file_name(p.file);
+                    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+                    Some((base, p.line, p.col))
+                });
+                (!def, written)
+            })
+            .unwrap_or(decl)
+    }
+
+    pub(crate) fn write_key_function(&self, decl: DeclId, out: &mut String) {
+        self.key_expression_names().write_subst_function_decl(decl, out);
+    }
+
+    /// Keeps the written type-id, using position in expression arguments
+    /// whose canonical profile can retain the first use's parameter name.
+    pub(crate) fn for_dependent_alias_root(self) -> Self {
+        Self { positional_arg_profiles: true, ..self }
+    }
+
+    fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
+        let names = match self.sources {
+            Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
+            None => crate::dump::AstNames::new(self.ast),
+        };
+        crate::dump::AstNames {
+            basename_locations: self.basename_locations,
+            exact_floats: self.exact_floats,
+            subst_key_args: self.key_arguments,
+            subst_names: self.subst_names,
+            positional_template_parms: self.positional_arg_profiles,
+            ..names
         }
     }
 
@@ -108,6 +259,9 @@ impl<'s> DiagNames<'s> {
             local_types: false,
             exact_floats: false,
             basename_locations: false,
+            key_arguments: false,
+            subst_names: None,
+            positional_arg_profiles: false,
         }
     }
 
@@ -352,7 +506,7 @@ impl<'s> DiagNames<'s> {
                 DeclKind::CXXRecord | DeclKind::Enum => {
                     let mut s = String::new();
                     self.write_unscoped(c, &mut s);
-                    if let Some(args) = self.ast.spec_print_args(c).map(|l| self.args(l)) {
+                    if let Some(args) = self.specialization_args(c) {
                         // clang `AppendScope` / `printNestedNameSpecifier`
                         // print a specialization's canonical arguments,
                         // which carry no sugar to suppress their scope
@@ -503,7 +657,7 @@ impl DiagNames<'_> {
             return;
         }
         self.write_unscoped(c, s);
-        if let Some(args) = self.ast.spec_print_args(c) {
+        if let Some(args) = self.specialization_args(c) {
             self.write_spec_args(self, c, args, s);
         }
     }
@@ -519,10 +673,16 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn specialization_args(&self, decl: DeclId) -> Option<crate::ids::ArgListId> {
+        if self.key_arguments {
+            return self.key_expression_names().key_spec_args(decl);
+        }
         self.ast.spec_print_args(decl).map(|l| self.args(l))
     }
 
     fn preferred_name(&self, decl: DeclId) -> Option<QualType> {
+        if self.key_arguments {
+            return None;
+        }
         self.ast.preferred_name_of(decl)
     }
 
@@ -549,6 +709,9 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
+        if self.key_arguments && self.key_expression_names().write_subst_scoped_decl(decl, out) {
+            return;
+        }
         let k = self.ast.decls.get(decl).kind();
         let anon_record = !scoped
             && self
@@ -583,7 +746,27 @@ impl TypeNames for DiagNames<'_> {
         }
     }
 
+    fn key_arguments(&self) -> bool {
+        self.key_arguments
+    }
+
+    fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
+        self.key_expression_names().write_key_arg_expr(expr, out);
+    }
+
+    fn write_profiled_arg_expr(&self, expr: ExprId, out: &mut String) {
+        if self.positional_arg_profiles {
+            self.key_expression_names().write_expr(expr, out);
+        } else {
+            self.write_expr(expr, out);
+        }
+    }
+
     fn write_expr(&self, expr: ExprId, out: &mut String) {
+        if self.key_arguments {
+            self.key_expression_names().write_expr(expr, out);
+            return;
+        }
         if self.ast.templates.pack_index_origin.contains(expr) {
             TypeNames::write_expr(self.ast, expr, out);
             return;

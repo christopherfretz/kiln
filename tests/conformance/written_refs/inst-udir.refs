@@ -47,7 +47,7 @@
 57:3-57:6  expr  'run' -> run<int>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)
 58:3-58:6  expr  'run' -> run<long>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)
 59:3-59:12  expr  'both_ways' -> both_ways<S>@46:25 found=both_ways@46:25 in=use@56:6 adl-ns=a@10:11 adl-cls=a::S@11:8 adl-bring=a@10:11<-a::S@11:8 routes=ord(::->both_ways@46:25)
-59:13-59:14  type  'S' -> a::S@11:8 in=use@56:6 udir=a@36:1
+59:13-59:14  type  'S' -> a::S@11:8 in=use@56:6 udir=a@36:1 routes=ord(::,udir=a@36:1->a::S@11:8)
 60:3-60:6  expr  'adl' -> adl<q::R>@49:25 found=adl@49:25 in=use@56:6 adl-ns=q@31:11 adl-cls=q::R@32:8 adl-bring=q@31:11<-q::R@32:8 routes=ord(::->adl@49:25)
 60:7-60:8  nns  'q' -> q@31:11 in=use@56:6 routes=ord(::->q@31:11)
 60:10-60:11  type  'R' -> q::R@32:8 q=60:7 in=use@56:6 routes=qual(q@31:11->q::R@32:8)

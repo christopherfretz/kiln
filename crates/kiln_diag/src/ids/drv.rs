@@ -10,6 +10,11 @@ drv_cannot_execute = Error (2) "unable to execute command: {0}: {1}";
 drv_cannot_open_output = Error (2) "unable to open output file '{0}': '{1}'";
 drv_cannot_read_input = Fatal (2) "cannot read '{0}': {1}";
 drv_cannot_read_predefines = Fatal (2) "cannot read the predefined macros '{0}': {1}";
+// WP-4488: Clang configuration files are refused before a job is prepared.
+drv_clang_config_environment = Error (1) "cannot account for Clang driver configuration with '{0}' set";
+drv_clang_config_option = Error (1) "Clang driver configuration option '{0}' is not supported by kiln";
+drv_clang_config_search = Error (2) "cannot check Clang driver configuration at '{0}': {1}";
+drv_clang_default_config = Error (1) "Clang default configuration file '{0}' may be read by the command and is not supported by kiln";
 // WP-1000: clang's x86 `-m3dnow` / `-m3dnowa` (accepted, dropped).
 drv_clang_unsupported = Warning (1) "the clang compiler does not support '{0}'";
 drv_command_failed = Error (2) "{0} command failed with exit code {1} (use -v to see invocation)";

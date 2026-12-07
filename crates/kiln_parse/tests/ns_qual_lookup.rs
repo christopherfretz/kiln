@@ -2972,7 +2972,7 @@ fn counterfactual_new_namespace_overlaps_inline_ancestor() {
             kiln_ast::ns_lookup::view_tally();
             let answer = lookup_in_namespace(&unit.ast, NsRef::Real(ancestor), unit.id("N"), &cf);
             let used = kiln_ast::ns_lookup::view_tally();
-            assert_eq!(answer, Err(NsViewError::Unanswerable(existing)));
+            assert_eq!(answer, Err(NsViewError::InlineNamespaceCollision(existing)));
             assert!(used.iter().any(|&(rule, _)| rule == "-L1:inline-ancestor"), "{used:?}");
         } else {
             assert_eq!(unit.qc("Ap", "N", &cf), "N@2 own");

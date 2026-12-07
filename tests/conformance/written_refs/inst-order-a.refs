@@ -1,6 +1,6 @@
 17:38-17:39  type  'T' -> T@17:17 in=t@17:41
 18:12-18:13  nns  'T' -> T@17:17 in=k@18:20
-18:15-18:19  type  'kind' -> (dependent) q=18:12 in=k@18:20
+18:15-18:19  type  'kind' -> (dependent) q=18:12 in=k@18:20 dep-lookup=type-member
 18:15-18:19  type  'kind' -> Alpha::kind@10:9 spec=measure<Alpha>@17:24
 18:15-18:19  type  'kind' -> Beta::kind@14:9 spec=measure<Beta>@17:24
 19:10-19:11  expr  't' -> t@17:41 in=measure@17:24

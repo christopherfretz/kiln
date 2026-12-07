@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 251)
+u32 FORMAT_VERSION                      little-endian (now 266)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -236,12 +236,53 @@ Version 251 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
 creating a synthetic type alias) and the transient `MetaState::info_values`
 scratch buffer in `kiln_oven`.
 
+Version 252 (WP-4480) carries the unkeyed marks of specialization rows.
+
 Version 253 (WP-4501) classifies the transient `PpRecord::image_by_file`
 index. Snapshot restore builds the index from the carried declaration
 image records.
 
 Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
+
+Version 255 (WP-4467) adds function attribute index diagnostics.
+
+Version 256 (WP-4246) requires non-type parameter type slots in partial
+match roots.
+
+Version 257 (WP-4488) adds the Clang configuration diagnostics.
+
+Version 258 (WP-4537) carries class member lookup routes for
+written references qualified by type-valued specifiers and the flag
+identifying a pack-index qualifier's pack name (spec/ast.md §18.16.4).
+
+Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
+The existing namespace header byte also carries the attribute placement
+flags (spec/ast.md §19.4).
+
+Version 260 (WP-4560) records whether a friend binding awaits instantiation.
+
+Version 261 (WP-4546) describes the transient argument type checks used
+during non-type template parameter deduction. Snapshots omit those checks
+and retain any resulting diagnostic.
+
+Version 262 (WP-4562) adds the transient array bounds checked against
+substituted non-type template parameter types. The bounds are also
+omitted from snapshots.
+
+Version 263 (WP-4670) carries failed substitution evidence.
+
+Version 264 (WP-4658) carries a complete withholding decision in each
+alias memo that proved it. A restored alias can reuse that proof at a
+cache hit (spec/ast.md §18.14.1).
+
+Version 265 (WP-4702) carries `WrittenRefsSection::proto_param_owners`,
+linking each function-prototype `ParmVar` to its canonical non-`ParmVar`
+text-owning declaration (spec/ast.md §18.3.2), validated on restore.
+
+Version 266 (WP-4721) carries `WrittenRefsSection::dtor_companions`,
+linking each companion destructor `RefRole::Type` row to its primary
+`Member`/`Expr` destructor row (spec/ast.md §18.4), validated on restore.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
@@ -317,6 +358,20 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
+| another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
+| another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
+| another or missing member-like constrained friend policy in clang 22 compatibility | warning `-Wpch-snapshot-unused` (`member-like constrained friends differ`), replay even with `-fno-validate-pch` |
+| another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
+| another or missing defaulted member macro location policy | warning `-Wpch-snapshot-unused` (`defaulted member macro locations differ`), replay even with `-fno-validate-pch` |
+| another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
+| another or missing default argument key origin policy in C++ | warning `-Wpch-snapshot-unused` (`default argument key origins differ`), replay even with `-fno-validate-pch` |
+| another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
+| another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
+| another or missing rejected substitution policy | warning `-Wpch-snapshot-unused` (`written-reference rejected substitutions differ`), replay even with `-fno-validate-pch` |
+| another or missing attempt evidence policy | warning `-Wpch-snapshot-unused` (`written-reference attempt evidence differs`), replay even with `-fno-validate-pch` |
+| another or missing member-template default origin policy in C++ | warning `-Wpch-snapshot-unused` (`member template default origins differ`), replay even with `-fno-validate-pch` |
+| another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
+| another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -336,9 +391,28 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 |---|---|---|
 | (schema hash) | checked first, before the identity is decoded | the layout of every root and of the lookup log |
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
+| written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
+| declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
+| written-reference satisfaction keys | `12` since WP-4696/WP-4712, `11` since WP-4647, `10` since WP-4629, `9` since WP-4636, `8` since WP-4635, `7` since WP-4618, `6` since WP-4529, `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for constraints, partial concept-id mappings, and dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
+| partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
+| member-like constrained friends | `2` since WP-4553 covers inherited type aliases, present at clang compatibility 22 and later | classification of already-instantiated friend templates (spec/abi.md), including when the producer lacks a commit ID |
+| decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
+| defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
+| designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
+| written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
+| written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
+| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12) |
+| block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
+| member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
+| default argument key origins | `2` since WP-4651(c), present in C++ (`1` in WP-4651(a)/(b)) | the written parameter owns inherited default-argument keys. Definition-time defaults can commit, and an incomplete child account leaves its parent's delegation in place (spec/ast.md §18.14) |
+| partial specialization argument ranges | `1` since WP-4646, present for C++ | the partial's template-id bound used to choose source locations during substitution in every recording mode (spec/ast.md §18.14.3) |
+| written-reference member alias keys | `2` since WP-4657, for C++ | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation (spec/ast.md §18.14.1) |
+| dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
+| destructor written types | `1` since WP-4668, present in C++ | explicit destructor calls record `ColdExprData::dtor_written_type` and companion written destructor `type` rows when written references are enabled (spec/ast.md §5.11, §18.4) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |

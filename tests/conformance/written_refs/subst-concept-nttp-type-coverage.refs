@@ -1,0 +1,146 @@
+10:19-10:20  type  'T' -> T@10:16 in=mk@10:21
+12:12-12:16  base  'Base' -> Base@8:8 in=n::A@12:8
+16:7-16:11  type  'Base' -> Base@8:8 in=(anonymous)@16:11
+21:37-21:38  expr  'g' -> (dependent) in=detail::CT@22:9 def=1+adl
+21:37-21:38  expr  'g' def=g@9:6
+21:37-21:38  expr  'g' -> n::g@16:5 spec=detail::CT@22:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+21:37-21:38  expr  'g' -> n::g@16:5 key=sat:Full@26:27<n::A> how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+21:42-21:43  type  'T' -> T@21:16 in=detail::CT@22:9
+21:39-21:41  expr  'mk' -> (dependent) in=detail::CT@22:9 def=1+adl
+21:39-21:41  expr  'mk' def=mk@10:21
+21:39-21:41  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::CT@22:9 adl-ns= routes=ord(::->mk@10:21)
+21:39-21:41  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=sat:Full@26:27<n::A> adl-ns= routes=ord(::->mk@10:21)
+22:21-22:22  expr  'N' -> N@21:49 in=detail::CT@22:9
+22:49-22:50  type  'U' -> U@21:25 in=detail::CT@22:9
+23:28-23:29  expr  'g' -> (dependent) in=detail::Early@24:9 def=1+adl
+23:28-23:29  expr  'g' def=g@9:6
+23:28-23:29  expr  'g' -> n::g@16:5 spec=detail::Early@24:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+23:33-23:34  type  'T' -> T@23:16 in=detail::Early@24:9
+23:30-23:32  expr  'mk' -> (dependent) in=detail::Early@24:9 def=1+adl
+23:30-23:32  expr  'mk' def=mk@10:21
+23:30-23:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::Early@24:9 adl-ns= routes=ord(::->mk@10:21)
+24:24-24:25  expr  'N' -> N@23:40 in=detail::Early@24:9
+24:52-24:53  type  'U' -> U@23:49 in=detail::Early@24:9
+26:34-26:40  nns  'detail' -> detail@20:11 in=Full@26:27 routes=ord(::->detail@20:11)
+26:45-26:46  type  'T' -> T@26:16 in=Full@26:27
+26:48-26:49  type  'T' -> T@26:16 in=Full@26:27
+26:42-26:44  concept  'CT' -> detail::CT@22:9 q=26:34 in=Full@26:27 routes=qual(detail@20:11->detail::CT@22:9)
+27:34-27:40  nns  'detail' -> detail@20:11 in=Hole@27:27 routes=ord(::->detail@20:11)
+27:45-27:46  type  'T' -> T@27:16 in=Hole@27:27
+27:57-27:58  nns  'T' -> T@27:16 in=Hole@27:27
+27:60-27:67  type  'missing' -> (dependent) q=27:57 in=Hole@27:27 dep-lookup=type-member
+27:60-27:67  type  'missing' -> (unresolved) key=sat:Hole@27:27<n::A>
+27:42-27:44  concept  'CT' -> detail::CT@22:9 q=27:34 in=Hole@27:27 routes=qual(detail@20:11->detail::CT@22:9)
+28:40-28:46  nns  'detail' -> detail@20:11 in=BeforeHole@28:27 routes=ord(::->detail@20:11)
+28:54-28:55  type  'T' -> T@28:16 in=BeforeHole@28:27
+28:69-28:70  nns  'T' -> T@28:16 in=BeforeHole@28:27
+28:72-28:79  type  'missing' -> (dependent) q=28:69 in=BeforeHole@28:27 dep-lookup=type-member
+28:72-28:79  type  'missing' -> (unresolved) key=sat:BeforeHole@28:27<n::A>
+28:48-28:53  concept  'Early' -> detail::Early@24:9 q=28:40 in=BeforeHole@28:27 routes=qual(detail@20:11->detail::Early@24:9)
+30:28-30:29  expr  'g' -> (dependent) in=Class@30:50 def=1+adl
+30:28-30:29  expr  'g' def=g@9:6
+30:28-30:29  expr  'g' -> n::g@16:5 spec=Class@30:50 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+30:28-30:29  expr  'g' -> n::g@16:5 key=sat:ClassCheck@34:27<n::A> how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+30:33-30:34  type  'T' -> T@30:16 in=Class@30:50
+30:30-30:32  expr  'mk' -> (dependent) in=Class@30:50 def=1+adl
+30:30-30:32  expr  'mk' def=mk@10:21
+30:30-30:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=Class@30:50 adl-ns= routes=ord(::->mk@10:21)
+30:30-30:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=sat:ClassCheck@34:27<n::A> adl-ns= routes=ord(::->mk@10:21)
+31:46-31:47  expr  'N' -> N@30:40 in=Class::width@31:31
+33:28-33:29  expr  'g' -> (dependent) in=Fn@33:48 def=1+adl
+33:28-33:29  expr  'g' def=g@9:6
+33:28-33:29  expr  'g' -> n::g@16:5 spec=Fn<n::A, 0>@33:48 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+33:33-33:34  type  'T' -> T@33:16 in=Fn@33:48
+33:30-33:32  expr  'mk' -> (dependent) in=Fn@33:48 def=1+adl
+33:30-33:32  expr  'mk' def=mk@10:21
+33:30-33:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=Fn<n::A, 0>@33:48 adl-ns= routes=ord(::->mk@10:21)
+33:65-33:66  expr  'N' -> N@33:40 in=Fn@33:48
+34:46-34:47  type  'T' -> T@34:16 in=ClassCheck@34:27
+34:40-34:45  nns  'Class' -> Class@30:50 in=ClassCheck@34:27
+34:53-34:58  expr  'width' -> (dependent) q=34:40 in=ClassCheck@34:27 dep-lookup=type-member
+34:53-34:58  expr  'width' -> Class<n::A, 0>::width@31:31 spec=ClassCheck@34:27
+34:53-34:58  expr  'width' -> Class<n::A, 0>::width@31:31 key=sat:ClassCheck@34:27<n::A>
+34:59-34:61  operator  '==' -> (dependent) in=ClassCheck@34:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+34:59-34:61  operator  '==' -> (builtin) spec=ClassCheck@34:27 how=builtin routes=none
+34:59-34:61  operator  '==' -> (builtin) key=sat:ClassCheck@34:27<n::A> how=builtin routes=none
+35:47-35:48  type  'T' -> T@35:16 in=FnCheck@35:27
+35:44-35:46  expr  'Fn' -> (dependent) in=FnCheck@35:27 def=1+adl
+35:44-35:46  expr  'Fn' def=Fn@33:48
+35:44-35:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnCheck@35:27 adl-ns= routes=ord(::->Fn@33:48)
+35:44-35:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 key=sat:FnCheck@35:27<n::A> adl-ns= routes=ord(::->Fn@33:48)
+36:47-36:48  type  'T' -> T@36:16 in=FnAgain@36:27
+36:44-36:46  expr  'Fn' -> (dependent) in=FnAgain@36:27 def=1+adl
+36:44-36:46  expr  'Fn' def=Fn@33:48
+36:44-36:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnAgain@36:27 adl-ns= routes=ord(::->Fn@33:48)
+36:44-36:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 key=sat:FnAgain@36:27<n::A> adl-ns= routes=ord(::->Fn@33:48)
+39:28-39:29  expr  'g' -> (dependent) in=detail::DefaultBeforeHole@40:9 def=1+adl
+39:28-39:29  expr  'g' def=g@9:6
+39:28-39:29  expr  'g' -> n::g@16:5 spec=detail::DefaultBeforeHole@40:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+39:28-39:29  expr  'g' -> n::g@16:5 key=sat:DefaultHole@42:27<n::A> how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+39:33-39:34  type  'T' -> T@39:16 in=detail::DefaultBeforeHole@40:9
+39:30-39:32  expr  'mk' -> (dependent) in=detail::DefaultBeforeHole@40:9 def=1+adl
+39:30-39:32  expr  'mk' def=mk@10:21
+39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::DefaultBeforeHole@40:9 adl-ns= routes=ord(::->mk@10:21)
+39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=sat:DefaultHole@42:27<n::A> adl-ns= routes=ord(::->mk@10:21)
+39:66-39:67  nns  'T' -> T@39:16 in=detail::DefaultBeforeHole@40:9
+39:69-39:76  type  'missing' -> (dependent) q=39:66 in=detail::DefaultBeforeHole@40:9 dep-lookup=type-member
+39:69-39:76  type  'missing' -> (unresolved) key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 naming=n::A@12:8 failed
+40:36-40:37  expr  'N' -> N@39:40 in=detail::DefaultBeforeHole@40:9
+40:64-40:65  type  'U' -> U@39:53 in=detail::DefaultBeforeHole@40:9
+42:41-42:47  nns  'detail' -> detail@20:11 in=DefaultHole@42:27 routes=ord(::->detail@38:11)
+42:67-42:68  type  'T' -> T@42:16 in=DefaultHole@42:27
+42:49-42:66  concept  'DefaultBeforeHole' -> detail::DefaultBeforeHole@40:9 q=42:41 in=DefaultHole@42:27 routes=qual(detail@20:11->detail::DefaultBeforeHole@40:9)
+48:20-48:21  nns  'n' -> n@11:11 in=static_assert@48:1 routes=ord(::->n@11:11)
+48:23-48:24  type  'A' -> n::A@12:8 q=48:20 in=static_assert@48:1 routes=qual(n@11:11->n::A@12:8)
+48:15-48:19  concept  'Full' -> Full@26:27 in=static_assert@48:1
+48:34-48:35  nns  'n' -> n@11:11 in=static_assert@48:1 routes=ord(::->n@11:11)
+48:37-48:38  type  'A' -> n::A@12:8 q=48:34 in=static_assert@48:1 routes=qual(n@11:11->n::A@12:8)
+48:29-48:33  concept  'Hole' -> Hole@27:27 in=static_assert@48:1
+48:54-48:55  nns  'n' -> n@11:11 in=static_assert@48:1 routes=ord(::->n@11:11)
+48:57-48:58  type  'A' -> n::A@12:8 q=48:54 in=static_assert@48:1 routes=qual(n@11:11->n::A@12:8)
+48:43-48:53  concept  'BeforeHole' -> BeforeHole@28:27 in=static_assert@48:1
+48:75-48:76  nns  'n' -> n@11:11 in=static_assert@48:1 routes=ord(::->n@11:11)
+48:78-48:79  type  'A' -> n::A@12:8 q=48:75 in=static_assert@48:1 routes=qual(n@11:11->n::A@12:8)
+48:63-48:74  concept  'DefaultHole' -> DefaultHole@42:27 in=static_assert@48:1
+49:26-49:27  nns  'n' -> n@11:11 in=static_assert@49:1 routes=ord(::->n@11:11)
+49:29-49:30  type  'A' -> n::A@12:8 q=49:26 in=static_assert@49:1 routes=qual(n@11:11->n::A@12:8)
+49:15-49:25  concept  'ClassCheck' -> ClassCheck@34:27 in=static_assert@49:1
+49:43-49:44  nns  'n' -> n@11:11 in=static_assert@49:1 routes=ord(::->n@11:11)
+49:46-49:47  type  'A' -> n::A@12:8 q=49:43 in=static_assert@49:1 routes=qual(n@11:11->n::A@12:8)
+49:35-49:42  concept  'FnCheck' -> FnCheck@35:27 in=static_assert@49:1
+49:60-49:61  nns  'n' -> n@11:11 in=static_assert@49:1 routes=ord(::->n@11:11)
+49:63-49:64  type  'A' -> n::A@12:8 q=49:60 in=static_assert@49:1 routes=qual(n@11:11->n::A@12:8)
+49:52-49:59  concept  'FnAgain' -> FnAgain@36:27 in=static_assert@49:1
+keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 rows=1 unaccounted=0 failed
+keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 fail=sema_typename_nested_not_found at=39:69
+keys  key=sat:BeforeHole@28:27<n::A> rows=1 unaccounted=1
+keys  key=sat:BeforeHole@28:27<n::A> root[0]=true
+keys  key=sat:BeforeHole@28:27<n::A> unaccounted-misses=1
+keys  key=sat:ClassCheck@34:27<n::A> rows=4 unaccounted=1 foreign=2
+keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
+keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
+keys  key=sat:DefaultHole@42:27<n::A> rows=2 unaccounted=1 foreign=2
+keys  key=sat:DefaultHole@42:27<n::A> delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
+keys  key=sat:DefaultHole@42:27<n::A> root[0]=true
+keys  key=sat:DefaultHole@42:27<n::A> unaccounted-misses=1
+keys  key=sat:FnAgain@36:27<n::A> rows=1 unaccounted=1
+keys  key=sat:FnAgain@36:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
+keys  key=sat:FnAgain@36:27<n::A> unaccounted-misses=1
+keys  key=sat:FnCheck@35:27<n::A> rows=1 unaccounted=1
+keys  key=sat:FnCheck@35:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
+keys  key=sat:FnCheck@35:27<n::A> unaccounted-misses=1
+keys  key=sat:Full@26:27<n::A> rows=2 unaccounted=0 foreign=2
+keys  key=sat:Full@26:27<n::A> root[0]=detail::CT<n::A, n::A, 0>
+keys  key=sat:Hole@27:27<n::A> rows=1 unaccounted=1
+keys  key=sat:Hole@27:27<n::A> root[0]=true
+keys  key=sat:Hole@27:27<n::A> unaccounted-misses=1
+token-less  21:39  builtin-conversion -> (builtin) in=detail::CT@22:9 spec=detail::CT@22:9 how=builtin
+token-less  22:55  builtin-conversion -> (builtin) in=detail::CT@22:9 how=builtin
+token-less  23:30  builtin-conversion -> (builtin) in=detail::Early@24:9 spec=detail::Early@24:9 how=builtin
+token-less  24:58  builtin-conversion -> (builtin) in=detail::Early@24:9 how=builtin
+token-less  30:30  builtin-conversion -> (builtin) in=Class@30:50 spec=Class@30:50 how=builtin
+token-less  31:39  builtin-conversion -> (builtin) in=Class::width@31:31 how=builtin
+token-less  33:30  builtin-conversion -> (builtin) in=Fn@33:48 spec=Fn<n::A, 0>@33:48 how=builtin
+token-less  34:53  builtin-conversion -> (builtin) in=ClassCheck@34:27 spec=ClassCheck@34:27 how=builtin
+token-less  39:30  builtin-conversion -> (builtin) in=detail::DefaultBeforeHole@40:9 spec=detail::DefaultBeforeHole@40:9 how=builtin
+token-less  40:70  builtin-conversion -> (builtin) in=detail::DefaultBeforeHole@40:9 how=builtin

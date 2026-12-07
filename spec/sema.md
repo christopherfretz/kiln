@@ -690,8 +690,9 @@ translation unit that fails costs about what it costs clang:
     scope positions); the using-directive collection and the NRVO update
     of a `return` (clang `Scope::updateNRVOCandidate`, which walks every
     scope out to the function scope) follow it always. The template
-    parameter scopes are listed too, for the [temp.local]/7 search below
-    a re-entered class scope (once per walk, not a scan per class scope).
+    parameter scopes are listed too, for the [temp.local]/7-8 searches
+    below a re-entered class or namespace scope (once per walk, not a
+    scan per class or namespace scope).
 - **Labels** of a function (`FnState::labels`, a `LabelTable`) are found
   by declaration and by name through hash maps, and a switch's case
   values (`SwitchState::value_locs`, `wide_index`) by value; the case
@@ -860,6 +861,10 @@ translation unit that fails costs about what it costs clang:
     (`reject_objectless_method_init`) and recovered as erroneous, so no
     conversion or deduction of it is diagnosed (WP-888,
     `dcl.spec.auto/member-template-id-in-template-body.cpp`).
+    Unary and binary operators and function arguments also report a
+    missing object before operand conversion. In these uses and in
+    `decltype` and `sizeof`, a bare overload set containing only
+    non-static member functions gets the same diagnostic (WP-4572).
   - An ambiguous *type* name (`S s;` with `S` in the namespace and in
     one of its inline namespaces) is diagnosed by the parser through
     `diagnose_ambiguous_name` (spec/parse.md); Sema's recovery
@@ -878,9 +883,16 @@ translation unit that fails costs about what it costs clang:
   directives of the scopes on the stack, then closes them transitively
   over the nominated namespaces' own directives; each nominated
   namespace `N` is searched at the nearest enclosing namespace that
-  contains both the directive's scope and `N` (`common_namespace`). At
-  that level its members are *joined* with the namespace's own (clang's
-  `CppNamespaceLookup`): `k(0L)` sees both `S::k(int)` and
+  contains both the directive's scope and `N` (`common_namespace`). A
+  block-scope directive uses its innermost lexical namespace. Scopes
+  re-entered for an out-of-line definition still supply their own
+  declarations and namespace-scope directives to unqualified lookup.
+  A lambda in a declarator or initializer qualified by a namespace takes
+  that namespace as its innermost file scope. A class qualifier takes
+  the file scope of the written declaration. A lambda in a function body
+  follows the written context of the function.
+  At the common namespace, the nominated members are *joined* with the
+  namespace's own (clang's `CppNamespaceLookup`): `k(0L)` sees both `S::k(int)` and
   `S::T::k(long)` from inside `S::U` with `using namespace T;`. Literal
   operators ([lex.ext]/3-8) are found the same way, through
   `std::literals::chrono_literals` and `std::chrono`'s directive.
@@ -1066,7 +1078,19 @@ translation unit that fails costs about what it costs clang:
   definition is here` at the first-declared entity, and the new
   declaration is invalid (`ambiguous_qualified_prev`, clang's
   `MergeVarDecl` on an ambiguous `Previous`; WP-235, test
-  tests/conformance/namespace.def/inline-qualified-redefinition.cpp). Redeclaration lookup leaves out using-shadows
+  tests/conformance/namespace.def/inline-qualified-redefinition.cpp).
+  Primary variable templates use the same diagnostic for an ambiguous
+  ordinary redeclaration lookup, including ambiguity between a variable
+  template and a declaration of another kind. The note points to the
+  first-declared entity, at the `using` keyword for an alias template
+  (WP-4543, both Clang compatibility modes).
+  Full and partial variable template specializations report
+  "reference to 'X' is ambiguous" with candidate notes when the
+  namespace and its inline namespace set contain competing primary
+  templates. Class template specializations do the same. The body of an
+  ambiguous explicit or partial class specialization is checked as an
+  invalid recovery class that belongs to neither primary template.
+  Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
   searches the Control scope, so `if (int x = 0) { int x; }` is
@@ -2719,8 +2743,17 @@ argument deduction not allowed in function prototype"); the ids
     the parser reports a class template-id `X<int>` the same way.
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
-    of struct cannot have a nested name specifier" at the qualifier
-    ([dcl.type.elab]/1, [dcl.enum]/1), reported before the lookup.
+    of struct cannot have a nested name specifier" (or "of enum") at
+    the qualifier ([dcl.type.elab]/1, [dcl.enum]/1). This diagnostic
+    takes precedence over an ambiguous tag lookup.
+  - A namespace-qualified tag definition must identify one target in
+    the nominated namespace and its inline namespace set ([class.pre]/3,
+    [dcl.enum]/4, [basic.scope.scope]/7). When multiple entities match,
+    both Clang compatibility modes report "reference to 'X' is ambiguous"
+    at the name with a note at each candidate. Kiln skips the rejected
+    body of a tag definition without a template-id (WP-4543).
+    This follows the standard and GCC 16.1 where Clang 19 and 22 can
+    silently discard the definition.
   - A declaration redeclares the tag in the current scope. A class
     redeclaration `struct N; struct N;` ([class.name]/2) is a new
     CXXRecordDecl in N's chain (clang `ActOnTag`; the dump's `prev`), as
@@ -2908,8 +2941,10 @@ argument deduction not allowed in function prototype"); the ids
     member initializer, member declaration, friend declaration, or lambda
     expression (closure `CXXRecord`s are checked despite `DeclFlags::IMPLICIT`;
     under `-fclang-compat=19`, member `Enum` definitions are also walked for
-    closures in enumerator initializers, matching clang 19's `DeclContext`
-    placement, whereas clang 22 leaves them inside `EnumDecl` and is silent).
+    closures in enumerator initializers). At Clang compatibility level 22,
+    the scan skips closures whose written owner is the enumeration, even when
+    the closure uses the enclosing class as its mangling context. Lambdas
+    in an enum's underlying type remain visible to the scan.
     Reports `anonymous non-C-compatible type given name for linkage purposes
     by {typedef|alias} declaration; add a tag name here` with an insertion
     fix-it after the class-key, followed by `type is not C-compatible due to
@@ -3131,6 +3166,14 @@ instantiation unless stated.
   declaration of 'f' follows non-inline definition" at the name with a
   note at the definition; also for friends, function templates, qualified
   and block-scope redeclarations. Tests: dcl.fct.spec/inline-after-definition*.cpp.
+  The first inline declaration of a variable after its definition gets
+  the same error and note (WP-4559). The merge checks earlier declarations
+  for an inline specifier and notes the actual definition, including across
+  intervening `extern` declarations. A second definition also gets the
+  redefinition error. In C++17 and later, a redeclaration of a static
+  data member that first makes it inline through `constexpr` gets the
+  inline diagnostic after a non-inline definition (WP-4579). The merge
+  also checks thread storage in that case. Tests: `dcl.inline/`.
 - **`constinit` added after initialization** ([dcl.constinit]/1,
   `Sema::constinit_added_too_late`, WP-1834): a variable redeclaration
   (namespace or block scope, `extern` or not, a static data member's
@@ -3835,18 +3878,62 @@ instantiation unless stated.
     `AddAllocAlignAttr`): integer-constant one-based indices (`requires
     parameter N to be an integer constant`; arity: `takes at least 1
     argument` / `takes no more than 2 arguments` / `takes one argument`)
-    naming an integer parameter, or for `alloc_align` one of type
+    naming an integer parameter, or for `alloc_align` a dependent
+    parameter or one of type
     `std::align_val_t` (an enumeration of that name in namespace `std`,
     through sugar; clang `Type::isAlignValT`; libstdc++ 16 `<new>`
     `operator new(size_t, align_val_t)`; WP-525,
-    `dcl.attr/gnu-alloc-align-val-t.cpp`) (`parameter N is out of bounds`, `argument
-    may only refer to a function parameter of integer type` at the
-    argument, a dependent parameter included; index 1 of an implicit
-    object member function: `is invalid for the implicit this
-    argument`); the result must be a pointer (`alloc_align`: or a
-    reference), else a `-Wignored-attributes` warning; on a non-function
-    `only applies to non-K&R-style functions`. Codegen: spec/codegen.md
-    "Allocation functions".
+    `dcl.attr/gnu-alloc-align-val-t.cpp`). An invalid index is
+    `parameter N is out of bounds`, `is invalid for the implicit this
+    argument`, or `argument may only refer to a function parameter of
+    integer type`. A nonpointer result (`alloc_align` also accepts a
+    reference) produces a `-Wignored-attributes` warning. Without a
+    prototype or the named parameters of a definition, the attribute
+    `only applies to non-K&R-style functions`.
+    See spec/codegen.md "Allocation functions" for lowering.
+  - **Function attribute parameter indices** (WP-4467, `attr_index.rs`).
+    Resolve one-based indices against the declaration's parameter types.
+    Named parameters of a K&R definition supply these types for all
+    index-taking attributes. An unprototyped declaration without named
+    parameters follows the attribute's rules for unprototyped subjects.
+    The first slot counts an implicit object parameter. Clang 19 also
+    counts that slot for explicit-object methods.
+    Both releases check written attributes on an out-of-line static
+    definition before inheriting its storage class. Allocation and format
+    attributes keep their source indices for later lowering and call
+    checking. A static definition's `nonnull` indices omit the object
+    slot from that initial check. Explicit-object `nonnull` lowering
+    counts that slot at Clang 19 compatibility and counts only the
+    written parameters at Clang 22 compatibility. Static members keep
+    these attributes from out-of-line declarations visible at class
+    instantiation. `alloc_align` revalidates its source index and
+    parameter type on the instantiated declaration. Clang 22 diagnostics
+    preserve the scope of attributes written with `[[gnu::]]` or
+    `[[clang::]]` when the message names the attribute.
+    - `argument_with_type_tag` and `pointer_with_type_tag` check both
+      indices, numbered as attribute arguments 2 and 3. The pointer tag
+      additionally requires a declared pointer at the first index.
+      Type-tag indices and `nonnull` may name variadic slots.
+    - `format` and `format_matches` require a declared format-string
+      parameter. A nonzero third `format` argument names the ellipsis
+      position for a variadic function. On a nonvariadic function it
+      must follow the format-string parameter and produces a GCC
+      compatibility warning. `format_arg`, ownership and allocation
+      indices require declared parameter types. Clang 22 rejects
+      variadic indices for these attributes at the bounds check.
+      At Clang 19 compatibility, a missing declared parameter
+      produces the attribute's parameter-type diagnostic.
+      Clang 22's `malloc(deallocator[, index])` checks the deallocator's
+      pointer parameter before warning that the signature is ignored.
+      `swift_async` checks the completion handler index against the
+      function and requires a block pointer returning `void`.
+    - `callback` resolves positive indices and names against the written
+      parameters. Payload indices can use `this`/0 where the object
+      slot is available or `__`/-1 for an unknown value. The callee
+      must name a declared function-pointer parameter with a
+      nonvariadic prototype. `xray_log_args` takes a count and can
+      include the implicit slot. Clang 19 also accepts counts reaching
+      into variadic slots.
   - `flag_enum` and `enum_extensibility(open|closed)` (GNU syntax or
     `clang::`, `AttrKind::FLAG_ENUM` / `ENUM_EXTENSIBILITY`, WP-230), on
     enumerations (else `'x' attribute only applies to enums`
@@ -7485,6 +7572,108 @@ the initializer, or after default initialization, and before the
 Names there are not odr-used.
 
 ### 5.2 Odr-use
+
+#### The `DeclFlags::USED` contract (WP-4516)
+
+After end-of-translation-unit instantiation, a function or variable
+odr-used by the translation unit has `DeclFlags::USED` on its first
+declaration. Query `Ast::first` for any redeclaration. The flag is
+monotone and represents the whole translation unit, including uses in
+headers and uses made available by PCH or module imports. The final
+answer is available after the importing translation unit finishes.
+The bit also records the constexpr special-member definitions described
+below. It records no use locations or attribution to individual files.
+Linkage and emission have separate rules (spec/abi.md, "Emission query").
+
+A reference to a known declaration in an uninstantiated dependent
+pattern can set `REFERENCED`. Instantiation can then record an odr-use
+from that reference.
+An unresolved dependent member access marks neither bit on a candidate
+declaration. Extracting a concrete function pointer through reflection
+can trigger instantiation of the specialization while the enclosing
+template pattern is being parsed.
+
+Ordinary references in unevaluated operands or discarded `if constexpr`
+branches do not set `USED`. Clang defines and marks a nondependent
+constexpr defaulted special member when constant evaluation can need it
+in a template definition or discarded statement. A default argument can
+carry uses to the call that consumes it. This includes Clang's replay of a
+consumed default in an unevaluated operand. A call discarded by
+`if constexpr` does not consume the default for `USED`, including at
+Clang compatibility level 19. Clang 19 can mark the default's callee
+used there, although neither compiler emits its body for that use.
+At compatibility level 19, a written variable initializer has its own
+potentially evaluated context, including inside a discarded statement.
+
+Implicit odr-uses include the constructors selected to default-initialize
+bases and members of a trivial default constructor. Value-initialization
+that zero-initializes using a trivial default constructor only references
+that constructor. The read of `std::tuple_size<E>::value` used to determine
+a structured binding's arity likewise records a reference.
+Kiln marks calls in a default member initializer when it checks the
+initializer. Clang defers those use marks until an initialization consumes
+it, as pinned by the unused, constructor and aggregate cases in
+`crates/kiln_parse/tests/odr_used/cases.cpp`.
+
+Potentially invoked nontrivial destructors are odr-used, including those
+of potentially constructed subobjects of a trivial default constructor,
+array elements, and by-value arguments destroyed by the caller under the
+Itanium ABI.
+An array allocation potentially invokes its element destructor even
+in a nondependent expression reused at instantiation. The uses also
+include functions selected for inherited and defaulted members,
+range-based for and coroutine operations, and the deallocation function
+selected by a virtual destructor.
+
+Calls name the member declarations of an `extern template` specialization.
+An inline member's instantiated body can add uses in the calling
+translation unit. Uses in a suppressed out-of-class definition are
+accounted for in the translation unit that instantiates the definition.
+
+#### Exceptions pinned for declaration-use tracking (WP-4538, WP-4539)
+
+- **Out-of-class defaulting (WP-4538).** Clang marks an out-of-class
+  defaulted special member `used` at its definition, including a member
+  defined by explicit instantiation. Kiln marks it `USED` on use.
+- **Defaulted comparisons in template patterns (WP-4538).** A call to a
+  defaulted `operator==` or `operator<=>` solely in a never-instantiated
+  template leaves the operator `REFERENCED` in Kiln. Clang marks it
+  `used`.
+- **Reflection in template patterns (WP-4539).** A nondependent
+  `std::meta::extract` of a function pointer in a never-instantiated
+  template marks the extracted function `USED`. If extraction
+  instantiates a function body, that body's callees can also become
+  `USED`. The inventory lists the extracted function and its callees
+  when their definitions are unavailable. GCC 16.1 can link the pinned
+  example without those definitions.
+- **Static data member initialization in template patterns (WP-4539).**
+  Naming a concrete specialization's static data member, such as
+  `SD<int>::s`, in a never-instantiated template can instantiate the
+  member's initializer in Kiln. Its callee is marked `USED` and is
+  listed if undefined. Clang leaves the callee `referenced` in the
+  pinned case.
+- **Library builtin exclusion (WP-4539).** The inventory excludes a
+  first declaration that carries a compiler builtin ID or a recorded
+  library builtin ID. Kiln records the latter when sema recognizes a
+  namespace-scope C-linkage function whose name and type match an enabled
+  library builtin table entry (ignoring its exception specification)
+  and finds its `__builtin_` twin at the selected compatibility level.
+  The dialect, `-fno-builtin`, and `-fno-builtin-<name>` govern which
+  entries are enabled. For the usual C declarations with builtins enabled,
+  the inventory excludes `strlen` and `printf` and includes a used,
+  undefined `atoi`.
+- **Anonymous union copy (WP-4539).** Kiln can mark an anonymous union's
+  implicit copy constructor `USED` when its only use is in a
+  never-instantiated template.
+
+The `o`, `c`, and `s` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
+defaulted comparisons, and static data member initialization,
+respectively. The reflection case is pinned in
+`crates/kiln_driver/tests/used_undefined.rs`.
+
+#### Recording references
+
 - A DeclRefExpr to a variable is a *potential* odr-use, queued in
   `pending_odr`.
 - `act_on_full_expr` resolves the queue at the end of each

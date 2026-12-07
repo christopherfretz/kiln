@@ -18,7 +18,7 @@
 22:28-22:32  base  'Wrap' -> lib::Wrap@11:27 found=Wrap@16:12 in=FromUsingTemplate@22:8
 24:39-24:40  base  'T' -> T@24:17 in=FromParam@24:27
 25:43-25:44  nns  'T' -> T@25:17 in=FromDependent@25:27
-25:46-25:55  base  'base_type' -> (dependent) q=25:43 in=FromDependent@25:27
+25:46-25:55  base  'base_type' -> (dependent) q=25:43 in=FromDependent@25:27 dep-lookup=type-member
 25:57-25:60  nns  'lib' -> lib@8:11 in=FromDependent@25:27 routes=ord(::->lib@8:11)
 25:67-25:68  type  'T' -> T@25:17 in=FromDependent@25:27
 25:62-25:66  base  'Wrap' -> lib::Wrap@11:27 q=25:57 in=FromDependent@25:27 routes=qual(lib@8:11->lib::Wrap@11:27)

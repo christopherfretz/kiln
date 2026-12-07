@@ -340,6 +340,49 @@ pub struct PrintArgs {
 /// (`ClangCompat::default()`, WP-413) is the same.
 pub const DEFAULT_CLANG_COMPAT: ClangCompat = ClangCompat::Clang22;
 
+/// Where [`PredefArgs::clang_compat`] came from (WP-4725).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClangCompatSource {
+    /// Neither `-fclang-compat=` nor a versioned clang program name selected a
+    /// level; [`DEFAULT_CLANG_COMPAT`] applies.
+    #[default]
+    Default,
+    /// Inferred from a versioned clang driver name (`clang-NN`, `clang++-NN`,
+    /// or `clang-cpp-NN`).
+    ProgramName,
+    /// Set explicitly by `-fclang-compat=<major>`.
+    Flag,
+}
+
+impl ClangCompatSource {
+    /// Short label for `-v` output.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::ProgramName => "program name",
+            Self::Flag => "flag",
+        }
+    }
+}
+
+/// The clang compatibility level inferred from a versioned clang driver name
+/// (`argv[0]`, WP-4725): take the basename, strip `.exe`, match `clang-NN`,
+/// `clang++-NN`, or `clang-cpp-NN` where `NN` is all ASCII digits, and parse
+/// via [`ClangCompat::from_major`]. Unversioned names, non-clang names
+/// (`kiln++-0.1`, `c++-14`), and unsupported majors return `None`.
+pub fn clang_compat_from_program_name(argv0: &str) -> Option<ClangCompat> {
+    let base = program_basename(argv0);
+    let base = base.strip_suffix(".exe").unwrap_or(base);
+    let suffix = base
+        .strip_prefix("clang++-")
+        .or_else(|| base.strip_prefix("clang-cpp-"))
+        .or_else(|| base.strip_prefix("clang-"))?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok().and_then(ClangCompat::from_major)
+}
+
 /// Flags that change predefined macros; `None` keeps clang's default.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -414,6 +457,8 @@ pub struct PredefArgs {
     /// `-fclang-compat=<major>`: whose predefined macros and feature-query
     /// answers kiln reproduces (spec/pp.md "clang compatibility level").
     pub clang_compat: ClangCompat,
+    /// Where [`Self::clang_compat`] came from (WP-4725).
+    pub clang_compat_source: ClangCompatSource,
 }
 
 impl PredefArgs {
@@ -618,6 +663,15 @@ pub enum ArgError {
     /// An option whose value kiln does not support: `(option, value)`
     /// ("unsupported argument '{v}' to option '{opt}'"; `--driver-mode=`).
     UnsupportedValue(String, String),
+    /// The Clang MSVC-compatible driver mode was selected.
+    ClangClMode {
+        /// The command line selected the mode explicitly.
+        explicit: bool,
+    },
+    /// The command may read a response file with Windows quoting.
+    WindowsResponseFiles,
+    /// An option that changes Clang's configuration files or search path.
+    ClangConfigOption(String),
     /// An option the target does not support: `(option, triple)`
     /// ("unsupported option '{opt}' for target '{triple}'").
     UnsupportedForTarget(String, String),
@@ -750,6 +804,19 @@ impl VolatileRoots {
 pub struct Args {
     /// The command line as given (for `ClangFeatures::from_args`).
     pub argv: Vec<String>,
+    /// The compiler program spelling as supplied, including directories.
+    pub argv0: String,
+    /// Whether Clang's installed directory needs facts outside the
+    /// canonical executable and invocation paths.
+    pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
+    /// Clang's last original `-canonical-prefixes` / `-no-canonical-prefixes` option.
+    pub clang_no_canonical_prefixes: bool,
+    /// Clang's driver mode option from the original, unspliced command.
+    pub clang_driver_mode_option: Option<crate::compiler_identity::ClangDriverModeOption>,
+    /// The directory the command was launched in, before `-working-directory`.
+    pub command_directory: kiln_source::WorkDir,
+    /// Driver options that select Clang's configuration files.
+    pub clang_config: crate::clang_config::ConfigOptions,
     /// The program name driver diagnostics carry (`kiln`, `kiln++`).
     pub program: String,
     /// The driver mode: the program name's, else the last
@@ -778,6 +845,9 @@ pub struct Args {
     /// every analysed function body, in clang's `debug.DumpCFG` layout
     /// (spec/sema.md §7.5.1).
     pub dump_cfg: bool,
+    /// `-fkiln-dump-used-but-undefined`: report used entities without
+    /// definitions in this translation unit (spec/driver.md, WP-4517).
+    pub dump_used_but_undefined: bool,
     /// `-fkiln-dump-written-refs` (`-fsyntax-only` and codegen): record the
     /// written-reference table and print it (spec/ast.md §18.6).
     pub dump_written_refs: bool,
@@ -1623,18 +1693,64 @@ impl Args {
     }
 
     /// Parses `argv` (without the program name) for the program `argv0`,
-    /// which sets [`Args::program`] and the default [`Args::mode`].
-    #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
+    /// which sets [`Args::program`], the default [`Args::mode`], and any
+    /// default `-fclang-compat` inferred from a versioned clang program name.
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
-        let spliced = crate::codegen_flags::splice_preprocessor_args(argv);
+        Self::parse_as_impl(argv0, argv, false)
+    }
+
+    /// Like [`Self::parse_as`] for words already expanded by the caller.
+    /// A surviving `@word` is a literal argument.
+    pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
+        Self::parse_as_impl(argv0, argv, true)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
+    fn parse_as_impl(argv0: &str, argv: &[String], response_files_expanded: bool) -> Args {
+        let unexpanded_response_file =
+            !response_files_expanded && crate::rsp::has_response_file(argv);
+        let clang_cl_error =
+            crate::rsp::clang_cl_mode(argv0, argv).then(|| ArgError::ClangClMode {
+                explicit: crate::compiler_identity::raw_driver_mode(argv) == Some("cl"),
+            });
+        let windows_response = unexpanded_response_file && crate::rsp::windows_quoting(argv0, argv);
+        let clang_install_dir_option = crate::compiler_identity::ClangInstallDirOption::from_args(
+            argv,
+            unexpanded_response_file,
+        );
+        let clang_driver_mode_option = crate::compiler_identity::ClangDriverModeOption::from_args(
+            argv,
+            unexpanded_response_file,
+        );
+        let clang_no_canonical_prefixes = argv
+            .iter()
+            .rev()
+            .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"))
+            .is_some_and(|arg| arg == "-no-canonical-prefixes");
+        let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
+        let (spliced, forwarded) =
+            crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
+            argv0: argv0.to_owned(),
+            clang_install_dir_option,
+            clang_no_canonical_prefixes,
+            clang_driver_mode_option,
+            clang_config,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
             ..Args::default()
         };
+        if let Some(error) = clang_cl_error {
+            a.errors.push(error);
+        } else if windows_response {
+            a.errors.push(ArgError::WindowsResponseFiles);
+        }
+        if clang_no_canonical_prefixes {
+            a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
+        }
         let mut x: Option<XType> = None;
         let mut verify = VerifyRaw::default();
         let mut i = 0;
@@ -1645,6 +1761,7 @@ impl Args {
                 a.claim_no_unused(m, &argv[m.0..i]);
             }
             let mut arg = argv[i].as_str();
+            let direct = !forwarded[i];
             match arg {
                 "--start-no-unused-arguments" => no_unused = true,
                 "--end-no-unused-arguments" => no_unused = false,
@@ -1656,6 +1773,36 @@ impl Args {
             i += 1;
             if matches!(arg, "--start-no-unused-arguments" | "--end-no-unused-arguments") {
                 continue;
+            }
+            if direct {
+                match arg {
+                    "--no-default-config" => {
+                        a.clang_config.disabled = true;
+                        continue;
+                    }
+                    "--config" | "-ccc-install-dir" => {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        i += usize::from(i < argv.len());
+                        continue;
+                    }
+                    "-canonical-prefixes"
+                    | "-no-canonical-prefixes"
+                    | "--rsp-quoting=posix"
+                    | "--rsp-quoting=windows" => continue,
+                    _ if [
+                        "--config=",
+                        "--config-user-dir=",
+                        "--config-system-dir=",
+                        "-ccc-install-dir=",
+                    ]
+                    .iter()
+                    .any(|prefix| arg.starts_with(prefix)) =>
+                    {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             // `-Xclang <arg>`: kiln has no separate frontend command line;
             // the argument is parsed like any other. A separate value of a
@@ -1769,6 +1916,13 @@ impl Args {
                 if let Valued::Next = value {
                     i += 1;
                 }
+                if direct && !xclang && (arg == "-target" || arg.starts_with("--target=")) {
+                    a.clang_config.target = match value {
+                        Valued::Joined(v) => Some(v.to_owned()),
+                        Valued::Next if !forwarded[i - 1] => Some(argv[i - 1].clone()),
+                        _ => None,
+                    };
+                }
                 a.split_valued_arg(opt, value, argv.get(i - 1), xclang, &mut x);
                 a.pch.note_valued(opt, given, xclang, a.includes.len());
                 continue;
@@ -1808,6 +1962,14 @@ impl Args {
         }
         if let Some(m) = quiet_from.take() {
             a.claim_no_unused(m, &argv[m.0..]);
+        }
+        // WP-4725: infer `-fclang-compat` from a versioned clang driver name
+        // only when no explicit `-fclang-compat=` appeared on the command line.
+        if a.predef.clang_compat_source != ClangCompatSource::Flag
+            && let Some(c) = clang_compat_from_program_name(argv0)
+        {
+            a.predef.clang_compat = c;
+            a.predef.clang_compat_source = ClangCompatSource::ProgramName;
         }
         a.verify = verify.finish(&mut a.errors);
         // WP-1745: `-fdump-ast` is the job's action, as clang's `-cc1
@@ -1859,6 +2021,7 @@ impl Args {
     /// `base`: `-working-directory` joined onto `base` (the option wins; a
     /// relative one is relative to `base`), else `base`.
     pub fn resolve_work_dir(&mut self, base: &kiln_source::WorkDir) {
+        self.command_directory = base.clone();
         self.work_dir = match &self.working_directory {
             Some(d) => base.resolve(std::path::Path::new(d)).unwrap_or_else(|_| base.clone()),
             None => base.clone(),
@@ -2333,6 +2496,7 @@ impl Args {
             }
             "-fdump-vtable-layouts" => self.dump_vtable_layouts = true,
             "-fkiln-dump-cfg" => self.dump_cfg = true,
+            "-fkiln-dump-used-but-undefined" => self.dump_used_but_undefined = true,
             "-fkiln-dump-written-refs" => {
                 self.written_refs = true;
                 self.dump_written_refs = true;
@@ -2492,6 +2656,8 @@ impl Args {
                 } else if let Some(v) = arg.strip_prefix("--driver-mode=") {
                     match DriverMode::from_flag(v) {
                         Some(m) => self.mode = m,
+                        None if v == "cl"
+                            && self.errors.contains(&ArgError::ClangClMode { explicit: true }) => {}
                         None => self.errors.push(ArgError::UnsupportedValue(
                             "--driver-mode=".to_owned(),
                             v.to_owned(),
@@ -2915,6 +3081,7 @@ impl Args {
             return true;
         }
         if let Some(v) = arg.strip_prefix("-fclang-compat=") {
+            self.predef.clang_compat_source = ClangCompatSource::Flag;
             match v.parse().ok().and_then(ClangCompat::from_major) {
                 Some(c) => self.predef.clang_compat = c,
                 None => self
@@ -3270,16 +3437,93 @@ mod tests {
 
     #[test]
     fn clang_compat_level() {
-        assert_eq!(parse("t.cpp").predef.clang_compat, ClangCompat::Clang22);
+        let def = parse("t.cpp");
+        assert_eq!(def.predef.clang_compat, ClangCompat::Clang22);
+        assert_eq!(def.predef.clang_compat_source, ClangCompatSource::Default);
         let a = parse("-fclang-compat=22 t.cpp");
         assert_eq!(a.predef.clang_compat, ClangCompat::Clang22);
+        assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag);
         assert_eq!(a.errors, []);
-        assert_eq!(
-            parse("-fclang-compat=22 -fclang-compat=19 t.cpp").predef.clang_compat,
-            ClangCompat::Clang19
-        );
+        let b = parse("-fclang-compat=22 -fclang-compat=19 t.cpp");
+        assert_eq!(b.predef.clang_compat, ClangCompat::Clang19);
+        assert_eq!(b.predef.clang_compat_source, ClangCompatSource::Flag);
         let bad = parse("-fclang-compat=20 t.cpp");
         assert_eq!(bad.errors, [ArgError::UnsupportedValue("-fclang-compat=".into(), "20".into())]);
+    }
+
+    #[test]
+    fn clang_compat_inferred_from_program_name() {
+        let p = |argv0: &str, args: &[&str]| {
+            Args::parse_as(argv0, &args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+        };
+        for (argv0, want) in [
+            ("clang-19", ClangCompat::Clang19),
+            ("clang++-19", ClangCompat::Clang19),
+            ("clang-cpp-19", ClangCompat::Clang19),
+            ("/usr/bin/clang++-19", ClangCompat::Clang19),
+            ("x/clang-19.exe", ClangCompat::Clang19),
+            ("clang++-19.exe", ClangCompat::Clang19),
+            ("clang-cpp-19.exe", ClangCompat::Clang19),
+            ("clang-22", ClangCompat::Clang22),
+            ("clang++-22", ClangCompat::Clang22),
+            ("/usr/lib/llvm-22/bin/clang-cpp-22", ClangCompat::Clang22),
+        ] {
+            assert_eq!(clang_compat_from_program_name(argv0), Some(want), "{argv0}");
+            let a = p(argv0, &["t.cpp"]);
+            assert_eq!(a.errors, [], "{argv0}");
+            assert_eq!(a.predef.clang_compat, want, "{argv0}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::ProgramName, "{argv0}");
+        }
+        // Unversioned, non-clang, non-major, and unsupported majors stay 22 silently.
+        for argv0 in [
+            "clang",
+            "clang++",
+            "clang-cpp",
+            "kiln",
+            "kiln++",
+            "kiln++-0.1",
+            "kiln++-19",
+            "c++-14",
+            "clang-18",
+            "clang++-20",
+            "clang-cpp-21",
+            "clang++-99",
+            "clang-19.1",
+            "clang-+19",
+            "clang-scan-deps-19",
+            "clang-c++-19",
+        ] {
+            assert_eq!(clang_compat_from_program_name(argv0), None, "{argv0}");
+            let a = p(argv0, &["t.cpp"]);
+            assert_eq!(a.errors, [], "{argv0}");
+            assert_eq!(a.predef.clang_compat, ClangCompat::Clang22, "{argv0}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Default, "{argv0}");
+        }
+        // Explicit flag always wins regardless of position.
+        for args in [
+            &["-fclang-compat=22", "t.cpp"][..],
+            &["t.cpp", "-fclang-compat=22"][..],
+            &["-O2", "-fclang-compat=22", "-Wall", "t.cpp"][..],
+            &["-Xclang", "-fclang-compat=22", "t.cpp"][..],
+        ] {
+            let a = p("/usr/bin/clang++-19", args);
+            assert_eq!(a.errors, [], "{args:?}");
+            assert_eq!(a.predef.clang_compat, ClangCompat::Clang22, "{args:?}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag, "{args:?}");
+        }
+        let a = p("clang++-22", &["t.cpp", "-fclang-compat=19"]);
+        assert_eq!(a.errors, []);
+        assert_eq!(a.predef.clang_compat, ClangCompat::Clang19);
+        assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag);
+        // Compat-19 driver checks observe inferred compat 19, and explicit 22 overrides them.
+        let c19 = p("clang++-19", &["-fsanitize-merge=undefined", "t.cpp"]);
+        assert!(
+            c19.errors
+                .iter()
+                .any(|e| matches!(e, ArgError::Unknown(s) if s == "-fsanitize-merge=undefined"))
+        );
+        let c22 = p("clang++-19", &["-fsanitize-merge=undefined", "-fclang-compat=22", "t.cpp"]);
+        assert_eq!(c22.errors, []);
     }
 
     /// WP-2121: `-working-directory <dir>` / `=<dir>` (clang's driver
@@ -4038,7 +4282,7 @@ mod tests {
         let a = p(&["--driver-mode=g++", "a.c", "--driver-mode=gcc"]);
         assert_eq!((a.mode, a.errors), (DriverMode::Gcc, vec![]));
         let a = p(&["--driver-mode=cl", "a.c"]);
-        assert_eq!(a.errors, [ArgError::UnsupportedValue("--driver-mode=".into(), "cl".into())]);
+        assert_eq!(a.errors, [ArgError::ClangClMode { explicit: true }]);
         assert_eq!(parse("a.c").mode, DriverMode::Gxx);
     }
 

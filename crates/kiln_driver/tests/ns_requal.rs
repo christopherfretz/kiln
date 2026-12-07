@@ -20,7 +20,10 @@ use kiln_driver::exact_path::{
     run_exact_path,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{RequalReason, RequalSession, requal_admissible, respell_admissible};
+use kiln_driver::{
+    MemberDeclaratorForm, RequalReason, RequalSession, requal_admissible, respell_admissible,
+    respell_member_declarator_admissible,
+};
 use kiln_source::symbol::Symbol;
 
 struct Scratch(PathBuf);
@@ -71,7 +74,21 @@ fn parse_at<T: Send>(
     src: &str,
     check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
 ) -> T {
-    let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    parse_at_compat(path, src, 22, check)
+}
+
+fn parse_at_compat<T: Send>(
+    path: &Path,
+    src: &str,
+    compat: u8,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
     let report = run_front_end("kiln++", &args, options(), |fe| check(fe, path, &args)).unwrap();
     assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
     report.value.expect("no translation unit")
@@ -2252,7 +2269,7 @@ fn generated_declarator_scope_matrix() {
             let leading_root = usize::from(before.starts_with("::")) * 2;
             first + leading_root + old[..removed].iter().map(|s| s.len() + 2).sum::<usize>()
         });
-        let edited = parse(src, |fe, _, _| {
+        let query = |fe: &FrontEnd<'_, '_>, _: &Path, _: &[String]| {
             let session =
                 RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             let target = if added.is_empty() { fe.ast.tu } else { ns(fe.ast, &added) };
@@ -2265,7 +2282,10 @@ fn generated_declarator_scope_matrix() {
                         .ast
                         .written_refs
                         .iter()
-                        .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                        .find_map(|(id, r)| {
+                            (r.range.lo == loc || fe.ast.written_refs.tilde(id) == Some(loc))
+                                .then_some(id)
+                        })
                         .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
                     respell_admissible(
                         &session,
@@ -2274,13 +2294,26 @@ fn generated_declarator_scope_matrix() {
                         NsRef::Real(target),
                         rooted,
                     )
+                    .map(|path| {
+                        path.into_iter().map(|s| s.as_str(fe.ast.symbols()).to_owned()).collect()
+                    })
                 })
                 .collect::<Vec<_>>()
-        });
+        };
+        let edited = parse(src, query);
+        if label.starts_with("wp4512/") {
+            let scratch = Scratch::new();
+            let path = scratch.write("test.cpp", src);
+            assert_eq!(parse_at_compat(&path, src, 19, query), edited, "{label}");
+        }
         if edited.len() == 2 && edited[0].is_ok() != edited[1].is_ok() {
             disagreed.push((label, edited.clone()));
         }
+        check_matrix_refusal(label, &edited);
         for result in edited {
+            if label.starts_with("wp4532/") || label.starts_with("wp4580/") {
+                check_namespace_ownership_matrix_case(label, verdict, &result);
+            }
             if verdict == "stable" {
                 match result {
                     Ok(parts) => {
@@ -2302,6 +2335,179 @@ fn generated_declarator_scope_matrix() {
     assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
     assert!(accepted >= 318, "only {accepted} valid edits certified");
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+fn check_namespace_ownership_matrix_case(
+    label: &str,
+    verdict: &str,
+    result: &Result<Vec<String>, RequalReason>,
+) {
+    // A single variable-template redeclaration can appear safe. The
+    // mixed-redeclaration cases show why it needs the direct owner.
+    let inline_parent_var = label.starts_with("wp4532/vt-extern-") && !label.ends_with("/::N::I::");
+    if verdict == "stable" && !inline_parent_var {
+        assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
+    } else {
+        let reason =
+            if label.starts_with("wp4532/deduction-guide/") || label == "wp4580/opaque-enum" {
+                RequalReason::DeclaratorId
+            } else {
+                RequalReason::GccPortability
+            };
+        assert_eq!(result, &Err(reason), "{label}");
+    }
+}
+
+#[test]
+fn deduction_guide_heads_and_results_cannot_gain_qualifiers() {
+    // [temp.deduct.guide]: the guide's name is a simple identifier.
+    for guide in ["S(int) -> S<S<long>>;", "template<class U> S(U*) -> S<S<long>>;"] {
+        let src = format!("namespace N {{ template<class T> struct S {{ S(T); }}; {guide} }}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let head =
+                row(fe, src.find(guide).unwrap() + guide.find("S(").unwrap(), RefRole::Template);
+            let result_at = src.find("S<S<long>>").unwrap();
+            let result = row(fe, result_at, RefRole::Template);
+            let argument = row(fe, result_at + "S<".len(), RefRole::Template);
+            assert_eq!(
+                respell_admissible(&session, head, 0, NsRef::Real(ast.tu), false),
+                Ok(vec![])
+            );
+            let target = NsRef::Real(ns(ast, &["N"]));
+            for rooted in [false, true] {
+                for id in [head, result] {
+                    assert_eq!(
+                        requal_admissible(&session, id, target, rooted),
+                        Err(RequalReason::DeclaratorId),
+                        "{guide}, rooted={rooted}"
+                    );
+                }
+                assert_eq!(
+                    requal_admissible(&session, argument, target, rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{guide}, rooted={rooted}"
+                );
+            }
+        });
+    }
+}
+
+fn check_matrix_refusal(label: &str, edited: &[Result<Vec<String>, RequalReason>]) {
+    match label {
+        "wp4512/member-definition-prefix"
+        | "wp4512/member-conversion-prefix"
+        | "wp4512/member-template-prefix"
+        | "wp4512/member-class-template-prefix"
+        | "wp4512/member-definition-prefix-unroot"
+        | "wp4512/member-ctor-prefix"
+        | "wp4512/member-dtor-prefix"
+        | "wp4512/member-friend-prefix"
+        | "wp4512/member-class-definition-prefix" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()]), Ok(vec!["N".to_owned()])], "{label}");
+        }
+        "wp4512/operator-definition-prefix"
+        | "wp4512/literal-operator-prefix"
+        | "wp4512/member-definition-prefix-root"
+        | "wp4512/member-definition-prefix-remove"
+        | "wp4512/member-operator-prefix"
+        | "wp4512/nested-member-prefix"
+        | "wp4512/static-member-prefix" => assert_eq!(edited, [Ok(vec![]), Ok(vec![])], "{label}"),
+        "wp4512/operator-definition-prefix-unroot" | "wp4512/enum-own-namespace" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()])], "{label}");
+        }
+        "wp4512/member-operator-prefix-glues" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::QualifierGlues), Err(RequalReason::QualifierGlues)]
+            );
+        }
+        "wp4512/member-class-root-disallowed" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::GccPortability), Err(RequalReason::GccPortability)]
+            );
+        }
+        "wp4512/member-definition-different-class"
+        | "wp4512/operator-definition-different-namespace" => {
+            assert!(edited.iter().all(Result::is_err), "{label}: {edited:?}");
+        }
+        "wp4512/scoped-enum-inline-parent"
+        | "wp4512/unscoped-enum-inline-parent"
+        | "wp4512/global-enum-inline-parent"
+        | "wp4512/enum-first-inline-parent"
+        | "wp4512/enum-second-inline-parent"
+        | "wp4512/enum-inline-parent-in-nested-opening" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)], "{label}");
+        }
+        "wp4512/reopen-through-inline" | "wp4512/reopen-within-outer" => {
+            assert_eq!(edited, [Err(RequalReason::NoEvidence)]);
+        }
+        "wp4512/nonmember-friend-removes-qualification" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)]);
+        }
+        "wp4512/friend-template-inline-parent" | "wp4512/friend-template-rooted-inline-parent" => {
+            assert_eq!(edited, [Err(RequalReason::GccPortability)]);
+        }
+        "wp4512/reopen-direct-child" => assert_eq!(edited, [Ok(vec![])]),
+        _ => {}
+    }
+}
+
+#[test]
+fn deduction_guide_result_after_a_macro_arrow_lacks_qualifier_evidence() {
+    let src = "#define RESULT() ->\n\
+               namespace N { template<class T> struct S { S(int); }; S(int) RESULT() S<long>; }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let result = row(fe, src.find("S<long>").unwrap(), RefRole::Template);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        assert_eq!(
+            requal_admissible(&session, result, target, false),
+            Err(RequalReason::NoEvidence)
+        );
+    });
+}
+
+#[test]
+fn member_declarator_checks_its_first_class_at_either_suffix() {
+    let src = concat!(
+        "namespace N { struct A; struct A { struct B { void f(); }; }; }\n",
+        "void N::A::B::f() {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let start = src.find("N::A").unwrap();
+        let a = row(fe, start + "N::".len(), RefRole::Nns);
+        let b = row(fe, start + "N::A::".len(), RefRole::Nns);
+        let f = row(fe, start + "N::A::B::".len(), RefRole::Redecl);
+        let tu = NsRef::Real(ast.tu);
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let n = NsRef::Real(ns(ast, &["N"]));
+        for id in [a, b, f] {
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 2, n, true),
+                Err(RequalReason::UnsupportedForm)
+            );
+        }
+
+        let class = ast.written_refs.get(a).entity.unwrap();
+        let def = ast.definition(class).unwrap();
+        let cf = NsCounterfactual { remove: &[(n, def)], ..NsCounterfactual::NONE };
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        for id in [a, b, f] {
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::NoEvidence)
+            );
+        }
+    });
 }
 
 #[test]
@@ -2517,6 +2723,409 @@ fn qualified_function_definition_distinguishes_explicit_specialization() {
 }
 
 #[test]
+fn qualified_definition_can_name_an_inline_parent() {
+    let src = "namespace N { inline namespace I { void f(); } void N::f() {} }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.find("N::f").unwrap();
+        for id in [row(fe, at, RefRole::Nns), row(fe, at + 3, RefRole::Redecl)] {
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), true), Ok(vec![]));
+        }
+    });
+}
+
+/// [namespace.memdef], [dcl.meaning]: GCC can take an inline parent's
+/// qualifier on a function template definition as a distinct template.
+#[test]
+fn qualified_function_template_definition_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } \
+             template<class T> int I::g(T) { return 1; } }",
+            "I::",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } } \
+             template<class T> int ::N::I::g(T) { return 1; }",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { int g(auto); } \
+             int I::g(auto) { return 1; } }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { \
+             template<class T> int g(T); } } template<class T> int I::J::g(T) { return 1; } }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let start = src.find(&format!("{written}g(")).unwrap();
+            let parts = u8::try_from(written.trim_matches(':').split("::").count()).unwrap();
+            let id = row(fe, start + written.len(), RefRole::Redecl);
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+#[test]
+fn qualified_variable_template_definition_in_an_inline_set_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int I::vt = 3; }",
+            "I::",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int I::vt; }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { \
+             template<class T> extern int vt; } } template<class T> int I::J::vt = 3; }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let start = src.find(&format!("{written}vt")).unwrap();
+            let parts = u8::try_from(written.trim_matches(':').split("::").count()).unwrap();
+            let id = row(fe, start + written.len(), RefRole::Redecl);
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+fn check_template_redeclaration(src: &str, name: &str) {
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.find(&format!("I::{name}")).unwrap() + 3, RefRole::Redecl);
+        for rooted in [false, true] {
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                Err(RequalReason::GccPortability),
+                "{src}, rooted={rooted}",
+            );
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N", "I"])), rooted),
+                Ok(["N", "I"].map(|p| ast.symbols().intern(p)).to_vec()),
+                "{src}, rooted={rooted}",
+            );
+        }
+    });
+}
+
+#[test]
+fn variable_template_redeclarations_require_their_own_namespace() {
+    for src in [
+        "namespace N { inline namespace I { template<class T> extern int vt; } \
+         template<class T> extern int I::vt; }",
+        "namespace N { inline namespace I { template<class T> extern const int vt; } \
+         template<class T> extern const int I::vt; \
+         template<class T> constexpr int I::vt = 3; int use() { return N::vt<int>; } }",
+        "namespace N { inline namespace I {} } \
+         namespace N::I { template<class T> extern int vt; } \
+         namespace N { template<class T> extern int I::vt; } \
+         namespace N::I { template<class T> int vt = 3; } \
+         int use() { return N::vt<int>; }",
+    ] {
+        check_template_redeclaration(src, "vt");
+    }
+}
+
+#[test]
+fn function_template_redeclarations_require_their_own_namespace() {
+    check_template_redeclaration(
+        "namespace N { inline namespace I { template<class T> int g(T); } \
+         template<class T> int I::g(T); template<class T> int I::g(T) { return 3; } \
+         int use() { return g(0); } }",
+        "g",
+    );
+}
+
+#[test]
+fn gcc_portability_distinguishes_template_redeclarations() {
+    for (src, site, portable) in [
+        (
+            "namespace N { inline namespace I { extern int v; } \
+             extern int I::v; int I::v = 3; int use() { return v; } }",
+            "I::v;",
+            true,
+        ),
+        (
+            "namespace N { template<class T> int g(T); template<class T> int N::g(T); \
+             template<class T> int g(T) { return 3; } int use() { return g(0); } }",
+            "N::g(T);",
+            true,
+        ),
+        (
+            "namespace N { template<class T> extern int vt; template<class T> extern int N::vt; \
+             template<class T> int vt = 3; int use() { return vt<int>; } }",
+            "N::vt;",
+            false,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(fe, src.find(site).unwrap() + 3, RefRole::Redecl);
+            let expected = if portable {
+                Ok(vec![ast.symbols().intern("N")])
+            } else {
+                Err(RequalReason::GccPortability)
+            };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                    expected,
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn friend_function_template_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int g(T); }; \
+             template<class T> int g(T) { return C::secret; } } int f() { return I::g(0); } }",
+            "",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int ::N::I::g(T); }; \
+             template<class T> int N::I::g(T) { return C::secret; } int f() { return N::I::g(0); }",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { template<class T> int g(T); } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int I::g(T); }; \
+             template<class T> int I::g(T) { return C::secret; } int f() { return I::g(0); } }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int I::J::g(T); }; \
+             template<class T> int I::J::g(T) { return C::secret; } int f() { return I::J::g(0); } }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(
+                fe,
+                src.find("friend int ").unwrap() + "friend int ".len() + written.len(),
+                RefRole::Elaborated,
+            );
+            let parts = u8::try_from(
+                written.matches("::").count() - usize::from(written.starts_with("::")),
+            )
+            .unwrap();
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+#[test]
+fn non_template_friends_and_friend_specializations_can_name_an_inline_parent() {
+    for src in [
+        "namespace N { inline namespace I { int g(int); } \
+         struct C { private: static constexpr int secret = 3; friend int I::g(int); }; \
+         int I::g(int) { return C::secret; } int f() { return I::g(0); } }",
+        "namespace N { inline namespace I { template<class T> int g(T); } \
+         struct C { private: static constexpr int secret = 3; friend int I::g<int>(int); }; \
+         template<> int I::g<int>(int) { return C::secret; } int f() { return I::g(0); } }",
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(
+                fe,
+                src.find("friend int I::g").unwrap() + "friend int I::".len(),
+                RefRole::Elaborated,
+            );
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn variable_template_directives_at_global_scope_can_name_the_inline_parent() {
+    for directive in [
+        "template<> int ::N::I::vt<int> = 3;",
+        "template<class T> int ::N::I::vt<T*> = 3;",
+        "template int ::N::I::vt<int>;",
+    ] {
+        let src = format!(
+            "namespace N {{ inline namespace I {{ template<class T> int vt = 0; }} }} {directive}"
+        );
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(fe, src.find("vt<").unwrap(), RefRole::SpecTarget);
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 2, NsRef::Real(ns(ast, &["N"])), rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn inline_parent_portability_applies_to_kept_qualifier_rows() {
+    for (src, name, role) in [
+        (
+            "namespace N { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int N::vt = 3; }",
+            "vt",
+            RefRole::Redecl,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int N::g(T); }; \
+             template<class T> int I::g(T) { return C::secret; } int f() { return I::g(0); } }",
+            "g",
+            RefRole::Elaborated,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let offset = src.find(&format!("N::{name}")).unwrap();
+            for id in [row(fe, offset, RefRole::Nns), row(fe, offset + 3, role)] {
+                assert_eq!(
+                    respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::GccPortability),
+                    "{src}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn qualified_specialization_definition_in_nested_namespace() {
+    for written in ["", "N::M::", "::N::M::"] {
+        let src = format!(
+            "namespace N::M {{ template<class T> int mf(T); \
+             template<> int {written}mf<long>(long) {{ return 1; }} }}"
+        );
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let target = NsRef::Real(ns(ast, &["N", "M"]));
+            let id = row(fe, src.find("mf<long>").unwrap(), RefRole::SpecTarget);
+            let replaced = if written.is_empty() { 0 } else { 2 };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, replaced, target, rooted),
+                    Ok(["N", "M"].map(|name| ast.symbols().intern(name)).to_vec()),
+                    "{written:?}, {rooted}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn using_enum_can_lose_its_qualifier() {
     let src = "namespace N { enum E { a }; using enum N::E; }
 ";
@@ -2622,3 +3231,562 @@ fn template_parameter_can_shadow_the_lexical_qualifier() {
         }
     });
 }
+
+#[test]
+fn operator_declarator_respelling_preserves_the_complete_lookup() {
+    // [basic.lookup.qual], [namespace.memdef], [over.oper].
+    let scratch = Scratch::new();
+    std::fs::create_dir(scratch.0.join("dep")).unwrap();
+    scratch.write(
+        "dep/lookup.h",
+        concat!(
+            "namespace legacy::detail {\n",
+            "#if 1\ninline int fixed() { return 0; }\n#endif\n",
+            "}\nusing namespace legacy;\nusing namespace detail;\n",
+        ),
+    );
+    let src = concat!(
+        "#include \"dep/lookup.h\"\n",
+        "namespace legacy::detail {\n",
+        "  struct Number { int n; };\n",
+        "  inline Number &operator+=(Number &a, int b) { a.n -= b; return a; }\n",
+        "  Number &operator+=(Number &, long);\n",
+        "  int hash_value(Number);\n",
+        "}\n",
+        "Number &detail::operator+=(Number &a, long b) { a.n += int(b); return a; }\n",
+        "int detail::hash_value(Number a) { return a.n; }\n",
+    );
+    let input = scratch.write("test.cpp", src);
+    let replacement = parse_at(&input, src, |fe, _, _| {
+        let ast = fe.ast;
+        let detail = NsRef::Real(ns(ast, &["legacy", "detail"]));
+        let start = src.rfind("detail::operator+=").unwrap();
+        let terminal = row(fe, start + "detail::".len(), RefRole::Redecl);
+        let refs = &ast.written_refs;
+        let routes = refs.routes(terminal);
+        assert_eq!(routes.len(), 2);
+        let selected = refs.get(terminal).entity.unwrap();
+        let other =
+            routes.iter().find(|r| ast.first(r.found) != ast.first(selected)).unwrap().found;
+        let unchanged =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let path = respell_admissible(&unchanged, terminal, 1, detail, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::legacy::detail::");
+
+        let cf = NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&edited, terminal, 1, detail, true),
+            Err(RequalReason::QualifierUnstable)
+        );
+        src.replacen("detail::operator+=", &format!("{}operator+=", spell(ast, &path, true)), 1)
+    });
+    parse_at(&scratch.write("edited.cpp", &replacement), &replacement, |_, _, _| {});
+}
+
+#[test]
+fn conversion_declarator_respelling_preserves_the_written_class_and_type() {
+    // [class.conv.fct], [basic.lookup.qual].
+    let src = concat!(
+        "namespace outer { namespace provider { namespace detail {\n",
+        "  using Result = unsigned long;\n",
+        "  struct T { operator Result() const; operator Result(); operator int() const; };\n",
+        "} } using namespace provider; }\n",
+        "namespace other { struct T { operator unsigned long() const; }; }\n",
+        "outer::detail::T::operator outer::detail::Result() const { return 1; }\n",
+    );
+    let replacement = parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let at = src.rfind("operator outer::detail::Result").unwrap();
+        let terminal = row(fe, at, RefRole::Redecl);
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let owner_decl = ns(ast, &["outer", "provider", "detail"]);
+        let owner = NsRef::Real(owner_decl);
+        let path = respell_admissible(&session, terminal, 2, owner, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::outer::provider::detail::");
+        assert_eq!(
+            respell_admissible(&session, terminal, 3, owner, true),
+            Err(RequalReason::UnsupportedForm)
+        );
+        let other = NsRef::Real(ns(ast, &["other"]));
+        assert_eq!(
+            respell_admissible(&session, terminal, 2, other, true),
+            Err(RequalReason::QualifierUnstable)
+        );
+        let alias = lookup(ast, owner_decl, "Result");
+        let cf = NsCounterfactual { remove: &[(owner, alias)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&edited, terminal, 2, owner, true),
+            Err(RequalReason::ConversionTypeLookup)
+        );
+        src.replace("outer::detail::T::operator", "::outer::provider::detail::T::operator")
+    });
+    parse(&replacement, |_, _, _| {});
+}
+
+#[test]
+fn operator_declarator_respelling_refuses_trivia_and_expansion() {
+    // [lex.phases], [over.oper]. The whole operator-function-id is retained.
+    let src = concat!(
+        "namespace N { struct T {}; T &operator+=(T &, int); T &operator-=(T &, int); }\n",
+        "#define SUBTRACT -=\n",
+        "N::T &N::operator /* keep */ +=(T &a, int) { return a; }\n",
+        "N::T &N::operator SUBTRACT(T &a, int) { return a; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        for (spelling, reason) in [
+            ("operator /* keep */", RequalReason::TriviaInExtent),
+            ("operator SUBTRACT", RequalReason::InsideMacroInvocation),
+        ] {
+            let terminal = row(fe, src.rfind(spelling).unwrap(), RefRole::Redecl);
+            assert_eq!(respell_admissible(&session, terminal, 1, target, true), Err(reason));
+        }
+    });
+}
+
+#[test]
+fn literal_operator_declarator_respelling_uses_the_suffix_lookup() {
+    // [over.literal], [basic.lookup.qual].
+    let src = concat!(
+        "namespace N {\n",
+        "  long double operator\"\"_probe(long double);\n",
+        "  unsigned long long operator\"\"_probe(unsigned long long);\n",
+        "}\n",
+        "long double N::operator\"\"_probe(long double x) { return x; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let terminal = row(fe, src.rfind("operator\"\"_probe").unwrap(), RefRole::Redecl);
+        assert_eq!(ast.written_refs.routes(terminal).len(), 2);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        let path = respell_admissible(&session, terminal, 1, target, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::N::");
+    });
+}
+
+fn parse_member_declarators(src: &str, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
+    let scratch = Scratch::new();
+    let path = scratch.write("member.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| check(fe));
+    }
+}
+
+#[test]
+fn moved_member_declarator_has_exact_class_placement() {
+    let src = concat!(
+        "using StringRef = int;\n",
+        "namespace legacy { struct X { StringRef get(); void nop(); }; }\n",
+        "namespace mason { }\n",
+        "using namespace legacy;\n",
+        "StringRef X::get() { return 7; }\n",
+        "void X::nop() {}\n",
+        "namespace mason { }\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["legacy"]);
+        let destination = ns(ast, &["mason"]);
+        let class = lookup(ast, legacy, "X");
+        let target = NsRef::Real(destination);
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(legacy), class)],
+            add: &[(target, class)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("mason {").unwrap() + "mason {".len() + 1;
+        let at = src.find("X::get").unwrap() + "X::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+        let unknown = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&unknown, id, 0, target, false),
+            Err(RequalReason::NoEvidence)
+        );
+        let late_at = src.rfind("mason { ").unwrap() + "mason { ".len();
+        let late_paste = [(class, base.with_offset(u32::try_from(late_at).unwrap()))];
+        let late =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &late_paste)
+                .unwrap();
+        assert_eq!(
+            respell_admissible(&late, id, 0, target, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        let mason = ast.symbols().intern("mason");
+        assert_eq!(respell_admissible(&session, id, 0, target, false), Ok(vec![mason]));
+        assert_eq!(
+            respell_admissible(&session, id, 0, target, true),
+            Err(RequalReason::QualifierGlues)
+        );
+        for member_name in ["X::get", "X::nop"] {
+            let at = src.find(member_name).unwrap();
+            let id = row(fe, at + "X::".len(), RefRole::Redecl);
+            for form in [
+                MemberDeclaratorForm::Unrooted,
+                MemberDeclaratorForm::ParenthesizedRooted,
+                MemberDeclaratorForm::TrailingReturn,
+            ] {
+                let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                    .unwrap_or_else(|reason| panic!("{member_name} {form:?}: {reason:?}"));
+                assert_eq!(edit.namespace_prefix, [mason]);
+                let offset = |loc| usize::try_from(fe.sm.offset_of(loc).unwrap().1).unwrap();
+                assert_eq!(
+                    &src[offset(edit.declarator_id.lo)..offset(edit.declarator_id.hi)],
+                    member_name,
+                );
+                if let Some((return_type, insert)) = edit.trailing_return {
+                    assert_eq!(form, MemberDeclaratorForm::TrailingReturn);
+                    assert_eq!(
+                        &src[offset(return_type.lo)..offset(return_type.hi)],
+                        if member_name == "X::get" { "StringRef" } else { "void" },
+                    );
+                    assert_eq!(&src[offset(insert) - 2..offset(insert)], "()");
+                } else {
+                    assert_ne!(form, MemberDeclaratorForm::TrailingReturn);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn moved_member_owner_can_use_a_fresh_namespace() {
+    let src = concat!(
+        "using StringRef = int;\n",
+        "namespace legacy { struct X { StringRef get(); }; }\n",
+        "using namespace legacy;\n",
+        "StringRef X::get() { return 7; }\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["legacy"]);
+        let class = lookup(ast, legacy, "X");
+        let target = NsRef::New(0);
+        let mason = ast.symbols().intern("mason");
+        let cf = NsCounterfactual {
+            new_ns: &[NewNs { parent: NsRef::Real(ast.tu), name: mason, inline: false }],
+            remove: &[(NsRef::Real(legacy), class)],
+            add: &[(target, class)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("using namespace").unwrap();
+        let at = src.find("X::get").unwrap() + "X::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        for form in [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ] {
+            let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                .unwrap_or_else(|reason| panic!("{form:?}: {reason:?}"));
+            assert_eq!(edit.namespace_prefix, [mason]);
+        }
+    });
+}
+
+#[test]
+fn moved_member_owner_spelling_changes_with_shadowing() {
+    // The first qualifier starts at the declarator's lexical namespace.
+    // The trailing-return alias starts in the moved class.
+    for (shadow_namespace, shadow_type) in [(false, false), (true, false), (false, true)] {
+        let namespace_shadow = if shadow_namespace { "using namespace poison;" } else { "" };
+        let class_shadow = if shadow_type { "using Result = long;" } else { "" };
+        let src = format!(
+            "using Result = int;\n\
+             namespace poison {{ namespace mason {{ struct X {{ Result get(); }}; }} }}\n\
+             namespace legacy {{ struct X {{ {class_shadow} ::Result get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy; {namespace_shadow}\n\
+             Result X::get() {{ return 17; }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.rfind("mason { }").unwrap() + "mason { ".len();
+            let at = src.rfind("X::get").unwrap() + "X::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            assert_eq!(
+                check(MemberDeclaratorForm::Unrooted),
+                if shadow_namespace { Err(RequalReason::QualifierUnstable) } else { Ok(()) },
+            );
+            assert_eq!(check(MemberDeclaratorForm::ParenthesizedRooted), Ok(()));
+            assert_eq!(
+                check(MemberDeclaratorForm::TrailingReturn),
+                if shadow_type { Err(RequalReason::TrailingReturnLookup) } else { Ok(()) },
+            );
+        });
+    }
+}
+
+#[test]
+fn moved_member_forms_keep_separate_source_boundaries() {
+    for (returning, directive) in [("auto", ""), ("decltype(1)", ""), ("R", "#define R(...) short")]
+    {
+        let src = format!(
+            "using R = int;\n\
+             namespace legacy {{ struct X {{ {returning} get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy;\n{directive}\n\
+             {returning} X::get() {{ return 7; }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.find("mason { }").unwrap() + "mason { ".len();
+            let at = src.find("X::get").unwrap() + "X::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            let can_expand = RequalReason::QualifierIsMacro(ast.symbols().intern("R"));
+            assert_eq!(check(MemberDeclaratorForm::Unrooted), Ok(()));
+            assert_eq!(
+                check(MemberDeclaratorForm::ParenthesizedRooted),
+                if directive.is_empty() { Ok(()) } else { Err(can_expand) },
+            );
+            assert_eq!(
+                check(MemberDeclaratorForm::TrailingReturn),
+                Err(if directive.is_empty() {
+                    RequalReason::TrailingReturnForm
+                } else {
+                    can_expand
+                }),
+            );
+        });
+    }
+}
+
+#[test]
+fn moved_member_unrooted_path_checks_enclosing_namespace_and_template_shadows() {
+    let shadow = "namespace top { namespace site::mason {} }";
+    for (outer, inner, parameter, stable) in [
+        ("", "", "T", true),
+        (shadow, "", "T", false),
+        ("", shadow, "T", false),
+        ("", "", "top", false),
+    ] {
+        let src = format!(
+            "namespace top {{ {outer}\n\
+             namespace site {{ {inner}\n\
+             namespace legacy {{ template<class T> struct X {{ int get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy;\n\
+             template<class {parameter}> int X<{parameter}>::get() {{ return 7; }}\n\
+             }} }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["top", "site", "legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["top", "site", "mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.find("mason { }").unwrap() + "mason { ".len();
+            let at = src.rfind("::get").unwrap() + "::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            assert_eq!(
+                check(MemberDeclaratorForm::Unrooted),
+                if stable { Ok(()) } else { Err(RequalReason::QualifierUnstable) }
+            );
+            assert_eq!(check(MemberDeclaratorForm::ParenthesizedRooted), Ok(()));
+            assert_eq!(check(MemberDeclaratorForm::TrailingReturn), Ok(()));
+        });
+    }
+}
+
+#[test]
+fn moved_template_and_nested_member_owner_spellings_use_inline_namespace_lookup() {
+    let src = concat!(
+        "namespace outer {\n",
+        "namespace legacy {\n",
+        "  template<class T> struct Box { struct Nested { int get(); }; };\n",
+        "}\n",
+        "namespace mason { inline namespace abi { } }\n",
+        "using namespace legacy;\n",
+        "template<class T> int Box<T>::Nested::get() { return 7; }\n",
+        "}\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["outer", "legacy"]);
+        let class_template = lookup(ast, legacy, "Box");
+        let actual = NsRef::Real(ns(ast, &["outer", "mason", "abi"]));
+        let target = NsRef::Real(ns(ast, &["outer", "mason"]));
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(legacy), class_template)],
+            add: &[(actual, class_template)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("namespace abi {").unwrap() + "namespace abi { ".len();
+        let at = src.find("Nested::get").unwrap() + "Nested::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class_template, base.with_offset(u32::try_from(paste).unwrap()))];
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        for form in [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ] {
+            let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                .unwrap_or_else(|reason| panic!("{form:?}: {reason:?}"));
+            assert_eq!(spell(ast, &edit.namespace_prefix, false), "outer::mason::");
+        }
+    });
+}
+
+#[test]
+fn dtor_companion_rows_do_not_fork_requal_qualifier_chains() {
+    let src = concat!(
+        "namespace legacy::detail { struct Item { ~Item() {} }; }\n",
+        "namespace legacy {\n",
+        "  struct Wrapper {\n",
+        "    detail::Item member;\n",
+        "    void destroy() { member.detail::Item::~Item(); }\n",
+        "  };\n",
+        "}\n",
+        "namespace qual_ns {\n",
+        "  struct Node { ~Node() {} };\n",
+        "  using NodeAlias = Node;\n",
+        "}\n",
+        "namespace scalar_ns { using ScalarAlias = int; }\n",
+        "namespace fwd_ns {\n",
+        "  class Buf;\n",
+        "  template<class T> T as();\n",
+        "  class Buf { public: ~Buf() {} };\n",
+        "  void destroy_unqual() { as<Buf>().~Buf(); }\n",
+        "}\n",
+        "void f(qual_ns::Node *np, int *ip) {\n",
+        "  np->qual_ns::Node::~NodeAlias();\n",
+        "  ip->scalar_ns::ScalarAlias::~ScalarAlias();\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+
+        // 1. Repro: member.detail::Item::~Item() — respelling `detail` works
+        // and the companion `type 'Item'` is linked without forking.
+        let detail_id = row(fe, src.find("detail::Item::~Item").unwrap(), RefRole::Nns);
+        let item_nns = row(fe, src.find("Item::~Item").unwrap(), RefRole::Nns);
+        let item_mem = row(fe, src.find("::~Item()").unwrap() + 3, RefRole::Member);
+        let item_comp = row(fe, src.find("::~Item()").unwrap() + 3, RefRole::Type);
+        assert_eq!(refs.dtor_primary(item_comp), Some(item_mem));
+        assert_eq!(refs.dtor_companion(item_mem), Some(item_comp));
+        // Non-forked successor check for `Item` NNS when skipping companions.
+        let item_succs: Vec<WrittenRefId> = refs
+            .iter()
+            .filter(|&(id, r)| {
+                !refs.is_dtor_companion(id)
+                    && r.qualifier.link() == kiln_ast::written_refs::QualLink::Entry(item_nns)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(item_succs, vec![item_mem]);
+        let legacy_ns = NsRef::Real(ns(ast, &["legacy"]));
+        let path = respell_admissible(&session, detail_id, 0, legacy_ns, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::legacy::");
+        assert_eq!(
+            respell_admissible(&session, item_comp, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::NoNameToken)
+        );
+
+        // 2. Alias-qualified class dtor: np->qual_ns::Node::~NodeAlias().
+        let qns_id = row(fe, src.find("qual_ns::Node::~NodeAlias").unwrap(), RefRole::Nns);
+        let node_nns = row(fe, src.find("Node::~NodeAlias").unwrap(), RefRole::Nns);
+        let alias_mem = row(fe, src.find("~NodeAlias").unwrap() + 1, RefRole::Member);
+        let alias_comp = row(fe, src.find("~NodeAlias").unwrap() + 1, RefRole::Type);
+        assert_eq!(refs.dtor_primary(alias_comp), Some(alias_mem));
+        let qns_succs: Vec<WrittenRefId> = refs
+            .iter()
+            .filter(|&(id, r)| {
+                !refs.is_dtor_companion(id)
+                    && r.qualifier.link() == kiln_ast::written_refs::QualLink::Entry(qns_id)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(qns_succs, vec![node_nns]);
+        let path = respell_admissible(&session, qns_id, 0, NsRef::Real(ast.tu), true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::");
+
+        // 3. Genuine scalar pseudo-destructor: ip->scalar_ns::ScalarAlias::~ScalarAlias().
+        let sns_id =
+            row(fe, src.find("scalar_ns::ScalarAlias::~ScalarAlias").unwrap(), RefRole::Nns);
+        let pseudo_tilde = row(fe, src.find("~ScalarAlias").unwrap() + 1, RefRole::Type);
+        assert_eq!(refs.dtor_primary(pseudo_tilde), None);
+        let path = respell_admissible(&session, sns_id, 0, NsRef::Real(ast.tu), true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::");
+
+        // 4. Unqualified forward-declared class dtor: as<Buf>().~Buf().
+        let buf_mem = row(fe, src.find(".~Buf()").unwrap() + 2, RefRole::Member);
+        let buf_comp = row(fe, src.find(".~Buf()").unwrap() + 2, RefRole::Type);
+        assert_eq!(refs.dtor_primary(buf_comp), Some(buf_mem));
+        assert_eq!(refs.dtor_companion(buf_mem), Some(buf_comp));
+        assert_eq!(
+            requal_admissible(&session, buf_comp, NsRef::Real(ast.tu), false),
+            Err(RequalReason::NoNameToken)
+        );
+    });
+}
+
+#[path = "ns_requal/member_declarators.rs"]
+mod member_declarators;

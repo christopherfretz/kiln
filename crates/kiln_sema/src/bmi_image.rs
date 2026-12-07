@@ -115,7 +115,60 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
 /// Version 138 (WP-4231) carries ordered leading return type locations.
 /// Version 139 (WP-4480) carries the unkeyed marks of specialization rows.
-pub(crate) const IMAGE_VERSION: u32 = 139;
+/// Version 140 (WP-4246) requires non-type parameter type slots in partial match roots.
+/// Version 141 (WP-4282) requires written member-pointer class type patterns.
+/// Version 142 (WP-4516) requires the updated declaration use marks.
+/// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
+/// and the lookup counts of short-circuited constraint slots.
+/// Version 144 (WP-4550) requires normalized parameter-index attribute flags.
+/// Version 145 (WP-4537) carries class-member route tag 5 and the flag for
+/// pack-index qualifier entries.
+/// Version 146 (WP-4533) records attribute placement in namespace headers.
+/// Version 147 (WP-4560) carries the friend binding deferral flag.
+/// Version 148 (WP-4540) requires the NTTP type coverage policy, including
+/// omitted defaults, and its written parameter spans in the refs section.
+/// Version 149 (WP-4563) requires substituted NTTP checks in partial matches.
+/// Version 150 (WP-4562) also requires them for deduced array bounds.
+/// Version 151 (WP-4549) requires validation of decltype operands.
+/// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
+/// Version 153 (WP-4626) requires classification of deferred type member
+/// lookup in written-reference patterns.
+/// Version 154 (WP-4529) requires Satisfaction accounts to include constraint
+/// entries that would have been dependent with unknown enclosing arguments.
+/// Version 155 (WP-4618) requires Satisfaction accounts to track resolved
+/// variable rows with value-dependent initializers.
+/// Version 156 (WP-4530) requires written lookup misses for rejected deduction.
+/// Version 157 (WP-4650) carries the deduced arguments of a selected partial.
+/// Version 158 (WP-4651) keys inherited template defaults by their written parameter.
+/// Version 159 (WP-4635) requires Satisfaction accounts to include dependent
+/// enumerator values, constexpr bodies, dependent construction, default member
+/// initializers and inherited names reached through dependent bases.
+/// Version 160 (WP-4636) requires accounts for dependent value lookups in
+/// accepted partial matches and defaults, including accepted member partials
+/// and function defaults that depend on a selected partial.
+/// Version 161 (WP-4629) links direct variable template initializers to their
+/// concept Satisfaction accounts and covers other value-dependent variable
+/// template initializers.
+/// Version 162 (WP-4647) includes default member initializers reached through
+/// implicit subobject construction.
+/// Version 163 (WP-4646) requires partial specialization argument bounds in
+/// all recording modes.
+/// Version 164 (WP-4651, WP-4658) records fully bound definition-time defaults,
+/// preserves coverage gaps in repeated or delegated defaults and requires
+/// marks for unkeyed dependent alias bindings.
+/// Version 165 (WP-4655) requires lexical scope for block using-directives.
+/// Version 166 (WP-4670) carries failed attempts in the written-reference keys.
+/// Version 167 (WP-4658) keys settled dependent aliases and preserves their first regions.
+/// Version 168 (WP-4670) records failed partial specialization matches.
+/// Version 169 (WP-4668) records written destructor type names and `COLD_DTOR_WRITTEN`
+/// for explicit destructor calls when written references are enabled.
+/// Version 170 (WP-4702) carries function-prototype `ParmVar`s and their canonical text owners in `refs`.
+/// Version 171 (WP-4670) records failed alias and default-argument attempts.
+/// Version 172 (WP-4721) carries typed destructor-companion links (`dtor_companions`) in `refs`.
+/// Version 173 (WP-4670) records failed and rejected function template deductions.
+/// Version 174 (WP-4696, WP-4712) exempts pure dependent initializers and
+/// pure dependent base specifiers from dependent-value misses.
+pub(crate) const IMAGE_VERSION: u32 = 174;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -372,6 +425,8 @@ enum ArgRec {
     /// arguments (WP-1344, [`spec`]): the next `n` arguments are its
     /// elements. Only at the top level of a `Payload::Spec` list.
     Pack(u32),
+    /// A failed parameter slot of a Satisfaction key or delegation.
+    Hole,
 }
 
 impl ArgRec {
@@ -380,7 +435,9 @@ impl ArgRec {
     fn q(self) -> QRef {
         match self {
             ArgRec::Type(q) | ArgRec::Value(q, _) => q,
-            ArgRec::Expr(..) | ArgRec::Template(..) | ArgRec::Pack(_) => exprs::EXPR_ARG_TY,
+            ArgRec::Expr(..) | ArgRec::Template(..) | ArgRec::Pack(_) | ArgRec::Hole => {
+                exprs::EXPR_ARG_TY
+            }
             ArgRec::DepTemplate(ty, _) => QRef { ty, quals: 0 },
         }
     }
@@ -1249,6 +1306,10 @@ impl Wr {
                     self.u8(5);
                     self.u32(n);
                 }
+                ArgRec::Hole => {
+                    self.u8(6);
+                    self.u32(0);
+                }
             }
         }
     }
@@ -1892,6 +1953,12 @@ impl<'a> Rd<'a> {
         Ok(QRef { ty, quals })
     }
     fn args(&mut self) -> Res<Vec<ArgRec>> {
+        self.args_with_holes(false)
+    }
+
+    /// A hole has a reserved zero word so all arguments still occupy at
+    /// least five bytes, as required by the count check below.
+    fn args_with_holes(&mut self, allow_holes: bool) -> Res<Vec<ArgRec>> {
         let n = self.count(5)?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
@@ -1908,6 +1975,7 @@ impl<'a> Rd<'a> {
                 3 => ArgRec::Template(self.u32()?, self.u32()?),
                 4 => ArgRec::DepTemplate(self.u32()?, self.u32()?),
                 5 => ArgRec::Pack(self.u32()?),
+                6 if allow_holes && self.u32()? == 0 => ArgRec::Hole,
                 _ => return bad("bad template argument"),
             });
         }
@@ -2952,7 +3020,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     fnspec::validate_fn_spec_uses(img)?;
     dedup::validate_dedup(img)?;
     lambdas::validate_lambdas(img, body::param_count(img))?;
-    psel::validate_partial_sels(img)?;
+    psel::validate_partial_sels(img, &qref_at)?;
     fnsugar::validate_fn_sugars(img, &qref_at)?;
     specbase::validate_member_classes(img)?;
     for (i, d) in img.decls.iter().enumerate() {
@@ -3917,6 +3985,9 @@ struct Writer<'s, 'a, 'b> {
     /// WP-1352: explicit specializations defined after other
     /// declarations ([`latedef`]).
     late: latedef::LateDefs,
+    /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
+    /// (`DeclId` -> index in `RefsRec::proto_params`).
+    proto_params: FxHashMap<DeclId, u32>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -6134,6 +6205,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             fwd_tmpl: None,
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
+            proto_params: FxHashMap::default(),
         })
     }
 }
@@ -6786,6 +6858,7 @@ impl Sema<'_, '_> {
                             bound: at(binding.bound),
                             via: at(binding.via),
                             introduces: binding.introduces(),
+                            deferred_to_instantiation: binding.deferred_to_instantiation(),
                         },
                     );
                     if let Some(cr) = class_row {

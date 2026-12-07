@@ -398,7 +398,9 @@ pub struct TemplateTables {
     /// definition (or by the module-image importer); read by
     /// [`Ast::pattern_mem_inits`] and by each instantiation.
     pub pattern_mem_inits: ColdMap<DeclId, PatternMemInits>,
-    /// Explicit template arguments of dependent and unresolved names.
+    /// Explicit template arguments of dependent and unresolved names. For
+    /// a concept-id with a converted injected-class-name, the arguments
+    /// as written for mangling (WP-4405).
     pub expr_targs: ColdMap<ExprId, ArgListId>,
     /// Nested-name-specifiers of dependent and unresolved names.
     pub expr_nns: ColdMap<ExprId, NnsId>,
@@ -997,6 +999,11 @@ impl TemplateTables {
     /// Partial specialization record `i`.
     pub fn partial(&self, i: u32) -> Option<&PartialSpecInfo> {
         self.partials.get(i as usize)
+    }
+
+    /// Number of recorded partial specializations in the unit.
+    pub fn partial_count(&self) -> usize {
+        self.partials.len()
     }
 
     /// The prefilter shapes of partial `p`'s arguments.

@@ -1,26 +1,32 @@
-files=265
-kind=alias keys=38 complete=36 no-account=0 rows=26 unkeyed=0
-  unaccounted by role:   template 1  type 1
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 2  reach-short 0
-  not-reached by reason: empty-expansion 0
+files=348
+spec-misses=7
+kind=alias keys=71 complete=68 no-account=0 rows=55 unkeyed=5 failed=6 rejected=0 diverged=0
+  unaccounted by role:   expr 2  template 1  type 1
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 4  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=39 complete=38 no-account=0 rows=44 unkeyed=4
-  unaccounted by role:   template 1
-  unaccounted by reason: silent 1  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0
-  foreign: 0  expanded: 0
-kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=10
+kind=deduce keys=35 complete=34 no-account=0 rows=41 unkeyed=0 failed=34 rejected=1 diverged=1
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=187 complete=157 no-account=0 rows=280 unkeyed=0
-  unaccounted by role:   expr 16  member 1  nns 4  operator 1  template 2  type 13
-  unaccounted by reason: silent 36  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
-  not-reached by reason: empty-expansion 26
+kind=default keys=138 complete=126 no-account=0 rows=143 unkeyed=14 failed=4 rejected=0 diverged=0
+  unaccounted by role:   template 1  type 1
+  unaccounted by reason: silent 2  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
+  foreign: 2  expanded: 0
+kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=18
+  unaccounted by role:   none
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=sat keys=98 complete=76 no-account=16 rows=124 unkeyed=3
-  unaccounted by role:   expr 5  type 2
-  unaccounted by reason: silent 7  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0
+kind=partial keys=272 complete=234 no-account=0 rows=349 unkeyed=0 failed=38 rejected=0 diverged=0
+  unaccounted by role:   expr 16  member 1  nns 3  operator 1  template 2  type 13
+  unaccounted by reason: silent 35  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
+  not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
+kind=sat keys=405 complete=259 no-account=15 rows=420 unkeyed=2
+  unaccounted by role:   expr 13  type 2
+  unaccounted by reason: silent 15  miss 116  delegation:alias 0  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 6
+  foreign: 18  expanded: 0

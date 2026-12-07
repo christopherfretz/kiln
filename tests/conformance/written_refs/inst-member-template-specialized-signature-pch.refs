@@ -1,112 +1,112 @@
 member-specialized-signature.h:8:59-8:60  nns  'U' -> U@member-specialized-signature.h:8:18 in=(anonymous)@member-specialized-signature.h:8:94
-member-specialized-signature.h:8:62-8:63  type  'Z' -> (dependent) q=member-specialized-signature.h:8:59 in=(anonymous)@member-specialized-signature.h:8:94
+member-specialized-signature.h:8:62-8:63  type  'Z' -> (dependent) q=member-specialized-signature.h:8:59 in=(anonymous)@member-specialized-signature.h:8:94 dep-lookup=type-member
 member-specialized-signature.h:8:62-8:63  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:8:74-8:75  nns  'U' -> U@member-specialized-signature.h:8:18 in=(anonymous)@member-specialized-signature.h:8:94
-member-specialized-signature.h:8:77-8:78  type  'Z' -> (dependent) q=member-specialized-signature.h:8:74 in=(anonymous)@member-specialized-signature.h:8:94
+member-specialized-signature.h:8:77-8:78  type  'Z' -> (dependent) q=member-specialized-signature.h:8:74 in=(anonymous)@member-specialized-signature.h:8:94 dep-lookup=type-member
 member-specialized-signature.h:8:77-8:78  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:8:89-8:90  nns  'U' -> U@member-specialized-signature.h:8:18 in=(anonymous)@member-specialized-signature.h:8:94
-member-specialized-signature.h:8:92-8:93  type  'Z' -> (dependent) q=member-specialized-signature.h:8:89 in=(anonymous)@member-specialized-signature.h:8:94
+member-specialized-signature.h:8:92-8:93  type  'Z' -> (dependent) q=member-specialized-signature.h:8:89 in=(anonymous)@member-specialized-signature.h:8:94 dep-lookup=type-member
 member-specialized-signature.h:8:92-8:93  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:8:40-8:49  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:8:94
 member-specialized-signature.h:9:50-9:51  nns  'U' -> U@member-specialized-signature.h:8:18 in=(anonymous)@member-specialized-signature.h:9:54
-member-specialized-signature.h:9:53-9:54  type  'Z' -> (dependent) q=member-specialized-signature.h:9:50 in=(anonymous)@member-specialized-signature.h:9:54
+member-specialized-signature.h:9:53-9:54  type  'Z' -> (dependent) q=member-specialized-signature.h:9:50 in=(anonymous)@member-specialized-signature.h:9:54 dep-lookup=type-member
 member-specialized-signature.h:9:53-9:54  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:10:47-10:48  type  'U' -> U@member-specialized-signature.h:10:18 in=x@member-specialized-signature.h:10:80
 member-specialized-signature.h:10:59-10:60  nns  'U' -> U@member-specialized-signature.h:10:18 in=x@member-specialized-signature.h:10:80
-member-specialized-signature.h:10:62-10:63  type  'Z' -> (dependent) q=member-specialized-signature.h:10:59 in=x@member-specialized-signature.h:10:80
+member-specialized-signature.h:10:62-10:63  type  'Z' -> (dependent) q=member-specialized-signature.h:10:59 in=x@member-specialized-signature.h:10:80 dep-lookup=type-member
 member-specialized-signature.h:10:62-10:63  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::two<In2>@member-specialized-signature.h:25:21
 member-specialized-signature.h:10:74-10:75  nns  'U' -> U@member-specialized-signature.h:10:18 in=x@member-specialized-signature.h:10:80
-member-specialized-signature.h:10:77-10:78  type  'Z' -> (dependent) q=member-specialized-signature.h:10:74 in=x@member-specialized-signature.h:10:80
+member-specialized-signature.h:10:77-10:78  type  'Z' -> (dependent) q=member-specialized-signature.h:10:74 in=x@member-specialized-signature.h:10:80 dep-lookup=type-member
 member-specialized-signature.h:10:77-10:78  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::two<In2>@member-specialized-signature.h:25:21
 member-specialized-signature.h:10:37-10:46  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=x@member-specialized-signature.h:10:80
 member-specialized-signature.h:11:63-11:64  nns  'U' -> U@member-specialized-signature.h:11:18 in=Member::trail@member-specialized-signature.h:11:33
-member-specialized-signature.h:11:66-11:67  type  'Z' -> (dependent) q=member-specialized-signature.h:11:63 in=Member::trail@member-specialized-signature.h:11:33
+member-specialized-signature.h:11:66-11:67  type  'Z' -> (dependent) q=member-specialized-signature.h:11:63 in=Member::trail@member-specialized-signature.h:11:33 dep-lookup=type-member
 member-specialized-signature.h:11:66-11:67  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:11:78-11:79  nns  'U' -> U@member-specialized-signature.h:11:18 in=Member::trail@member-specialized-signature.h:11:33
-member-specialized-signature.h:11:81-11:82  type  'Z' -> (dependent) q=member-specialized-signature.h:11:78 in=Member::trail@member-specialized-signature.h:11:33
+member-specialized-signature.h:11:81-11:82  type  'Z' -> (dependent) q=member-specialized-signature.h:11:78 in=Member::trail@member-specialized-signature.h:11:33 dep-lookup=type-member
 member-specialized-signature.h:11:81-11:82  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:11:93-11:94  nns  'U' -> U@member-specialized-signature.h:11:18 in=Member::trail@member-specialized-signature.h:11:33
-member-specialized-signature.h:11:96-11:97  type  'Z' -> (dependent) q=member-specialized-signature.h:11:93 in=Member::trail@member-specialized-signature.h:11:33
+member-specialized-signature.h:11:96-11:97  type  'Z' -> (dependent) q=member-specialized-signature.h:11:93 in=Member::trail@member-specialized-signature.h:11:33 dep-lookup=type-member
 member-specialized-signature.h:11:96-11:97  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:11:44-11:53  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member::trail@member-specialized-signature.h:11:33
 member-specialized-signature.h:12:40-12:41  type  'U' -> U@member-specialized-signature.h:12:18 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
 member-specialized-signature.h:12:52-12:53  nns  'U' -> U@member-specialized-signature.h:12:18 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
-member-specialized-signature.h:12:55-12:56  type  'Z' -> (dependent) q=member-specialized-signature.h:12:52 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
+member-specialized-signature.h:12:55-12:56  type  'Z' -> (dependent) q=member-specialized-signature.h:12:52 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21 dep-lookup=type-member
 member-specialized-signature.h:12:55-12:56  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16
 member-specialized-signature.h:12:67-12:68  nns  'U' -> U@member-specialized-signature.h:12:18 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
-member-specialized-signature.h:12:70-12:71  type  'Z' -> (dependent) q=member-specialized-signature.h:12:67 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
+member-specialized-signature.h:12:70-12:71  type  'Z' -> (dependent) q=member-specialized-signature.h:12:67 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21 dep-lookup=type-member
 member-specialized-signature.h:12:70-12:71  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16
 member-specialized-signature.h:12:30-12:39  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member::operator Signature<type-parameter-1-0, typename type-parameter-1-0::Z, typename type-parameter-1-0::Z>@member-specialized-signature.h:12:21
 member-specialized-signature.h:16:41-16:42  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:44-16:45  type  'Z' -> (dependent) q=member-specialized-signature.h:16:41 in=Member::constrained@member-specialized-signature.h:15:33
+member-specialized-signature.h:16:44-16:45  type  'Z' -> (dependent) q=member-specialized-signature.h:16:41 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:56-16:57  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:59-16:60  type  'Z' -> (dependent) q=member-specialized-signature.h:16:56 in=Member::constrained@member-specialized-signature.h:15:33
+member-specialized-signature.h:16:59-16:60  type  'Z' -> (dependent) q=member-specialized-signature.h:16:56 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:71-16:72  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:74-16:75  type  'Z' -> (dependent) q=member-specialized-signature.h:16:71 in=Member::constrained@member-specialized-signature.h:15:33
+member-specialized-signature.h:16:74-16:75  type  'Z' -> (dependent) q=member-specialized-signature.h:16:71 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:22-16:31  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member::constrained@member-specialized-signature.h:15:33
 member-specialized-signature.h:14:40-14:41  nns  'U' -> U@member-specialized-signature.h:13:18 in=Member::exception@member-specialized-signature.h:13:33
-member-specialized-signature.h:14:43-14:44  type  'Z' -> (dependent) q=member-specialized-signature.h:14:40 in=Member::exception@member-specialized-signature.h:13:33
+member-specialized-signature.h:14:43-14:44  type  'Z' -> (dependent) q=member-specialized-signature.h:14:40 in=Member::exception@member-specialized-signature.h:13:33 dep-lookup=type-member
 member-specialized-signature.h:14:43-14:44  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::exception<In2>@member-specialized-signature.h:13:33
 member-specialized-signature.h:14:55-14:56  nns  'U' -> U@member-specialized-signature.h:13:18 in=Member::exception@member-specialized-signature.h:13:33
-member-specialized-signature.h:14:58-14:59  type  'Z' -> (dependent) q=member-specialized-signature.h:14:55 in=Member::exception@member-specialized-signature.h:13:33
+member-specialized-signature.h:14:58-14:59  type  'Z' -> (dependent) q=member-specialized-signature.h:14:55 in=Member::exception@member-specialized-signature.h:13:33 dep-lookup=type-member
 member-specialized-signature.h:14:58-14:59  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::exception<In2>@member-specialized-signature.h:13:33
 member-specialized-signature.h:14:70-14:71  nns  'U' -> U@member-specialized-signature.h:13:18 in=Member::exception@member-specialized-signature.h:13:33
-member-specialized-signature.h:14:73-14:74  type  'Z' -> (dependent) q=member-specialized-signature.h:14:70 in=Member::exception@member-specialized-signature.h:13:33
+member-specialized-signature.h:14:73-14:74  type  'Z' -> (dependent) q=member-specialized-signature.h:14:70 in=Member::exception@member-specialized-signature.h:13:33 dep-lookup=type-member
 member-specialized-signature.h:14:73-14:74  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::exception<In2>@member-specialized-signature.h:13:33
 member-specialized-signature.h:14:21-14:30  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member::exception@member-specialized-signature.h:13:33
 member-specialized-signature.h:18:39-18:40  nns  'U' -> U@member-specialized-signature.h:17:18 in=n@member-specialized-signature.h:18:9
-member-specialized-signature.h:18:42-18:43  type  'Z' -> (dependent) q=member-specialized-signature.h:18:39 in=n@member-specialized-signature.h:18:9
+member-specialized-signature.h:18:42-18:43  type  'Z' -> (dependent) q=member-specialized-signature.h:18:39 in=n@member-specialized-signature.h:18:9 dep-lookup=type-member
 member-specialized-signature.h:18:42-18:43  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::with_default<In2>@member-specialized-signature.h:37:30
 member-specialized-signature.h:18:54-18:55  nns  'U' -> U@member-specialized-signature.h:17:18 in=n@member-specialized-signature.h:18:9
-member-specialized-signature.h:18:57-18:58  type  'Z' -> (dependent) q=member-specialized-signature.h:18:54 in=n@member-specialized-signature.h:18:9
+member-specialized-signature.h:18:57-18:58  type  'Z' -> (dependent) q=member-specialized-signature.h:18:54 in=n@member-specialized-signature.h:18:9 dep-lookup=type-member
 member-specialized-signature.h:18:57-18:58  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::with_default<In2>@member-specialized-signature.h:37:30
 member-specialized-signature.h:18:69-18:70  nns  'U' -> U@member-specialized-signature.h:17:18 in=n@member-specialized-signature.h:18:9
-member-specialized-signature.h:18:72-18:73  type  'Z' -> (dependent) q=member-specialized-signature.h:18:69 in=n@member-specialized-signature.h:18:9
+member-specialized-signature.h:18:72-18:73  type  'Z' -> (dependent) q=member-specialized-signature.h:18:69 in=n@member-specialized-signature.h:18:9 dep-lookup=type-member
 member-specialized-signature.h:18:72-18:73  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::with_default<In2>@member-specialized-signature.h:37:30
 member-specialized-signature.h:18:20-18:29  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=n@member-specialized-signature.h:18:9
 member-specialized-signature.h:22:13-22:18  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::params@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:6-22:12  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::params@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:47-22:48  nns  'U' -> U@member-specialized-signature.h:21:27 in=(anonymous)@member-specialized-signature.h:22:82
-member-specialized-signature.h:22:50-22:51  type  'Z' -> (dependent) q=member-specialized-signature.h:22:47 in=(anonymous)@member-specialized-signature.h:22:82
+member-specialized-signature.h:22:50-22:51  type  'Z' -> (dependent) q=member-specialized-signature.h:22:47 in=(anonymous)@member-specialized-signature.h:22:82 dep-lookup=type-member
 member-specialized-signature.h:22:50-22:51  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:62-22:63  nns  'U' -> U@member-specialized-signature.h:21:27 in=(anonymous)@member-specialized-signature.h:22:82
-member-specialized-signature.h:22:65-22:66  type  'Z' -> (dependent) q=member-specialized-signature.h:22:62 in=(anonymous)@member-specialized-signature.h:22:82
+member-specialized-signature.h:22:65-22:66  type  'Z' -> (dependent) q=member-specialized-signature.h:22:62 in=(anonymous)@member-specialized-signature.h:22:82 dep-lookup=type-member
 member-specialized-signature.h:22:65-22:66  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:77-22:78  nns  'U' -> U@member-specialized-signature.h:21:27 in=(anonymous)@member-specialized-signature.h:22:82
-member-specialized-signature.h:22:80-22:81  type  'Z' -> (dependent) q=member-specialized-signature.h:22:77 in=(anonymous)@member-specialized-signature.h:22:82
+member-specialized-signature.h:22:80-22:81  type  'Z' -> (dependent) q=member-specialized-signature.h:22:77 in=(anonymous)@member-specialized-signature.h:22:82 dep-lookup=type-member
 member-specialized-signature.h:22:80-22:81  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:28-22:37  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:22:82
 member-specialized-signature.h:23:37-23:38  nns  'U' -> U@member-specialized-signature.h:21:27 in=(anonymous)@member-specialized-signature.h:23:41
-member-specialized-signature.h:23:40-23:41  type  'Z' -> (dependent) q=member-specialized-signature.h:23:37 in=(anonymous)@member-specialized-signature.h:23:41
+member-specialized-signature.h:23:40-23:41  type  'Z' -> (dependent) q=member-specialized-signature.h:23:37 in=(anonymous)@member-specialized-signature.h:23:41 dep-lookup=type-member
 member-specialized-signature.h:23:40-23:41  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::params<In2>@member-specialized-signature.h:22:21
 member-specialized-signature.h:22:21-22:27  redecl  'params' -> Member<Input>::params@member-specialized-signature.h:8:33 q=member-specialized-signature.h:22:6 in=Member<Input>::params@member-specialized-signature.h:22:21
 member-specialized-signature.h:25:13-25:18  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::two@member-specialized-signature.h:25:21
 member-specialized-signature.h:25:6-25:12  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::two@member-specialized-signature.h:25:21
 member-specialized-signature.h:25:35-25:36  type  'U' -> U@member-specialized-signature.h:24:27 in=x@member-specialized-signature.h:25:68
 member-specialized-signature.h:25:47-25:48  nns  'U' -> U@member-specialized-signature.h:24:27 in=x@member-specialized-signature.h:25:68
-member-specialized-signature.h:25:50-25:51  type  'Z' -> (dependent) q=member-specialized-signature.h:25:47 in=x@member-specialized-signature.h:25:68
+member-specialized-signature.h:25:50-25:51  type  'Z' -> (dependent) q=member-specialized-signature.h:25:47 in=x@member-specialized-signature.h:25:68 dep-lookup=type-member
 member-specialized-signature.h:25:50-25:51  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::two<In2>@member-specialized-signature.h:25:21
 member-specialized-signature.h:25:62-25:63  nns  'U' -> U@member-specialized-signature.h:24:27 in=x@member-specialized-signature.h:25:68
-member-specialized-signature.h:25:65-25:66  type  'Z' -> (dependent) q=member-specialized-signature.h:25:62 in=x@member-specialized-signature.h:25:68
+member-specialized-signature.h:25:65-25:66  type  'Z' -> (dependent) q=member-specialized-signature.h:25:62 in=x@member-specialized-signature.h:25:68 dep-lookup=type-member
 member-specialized-signature.h:25:65-25:66  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::two<In2>@member-specialized-signature.h:25:21
 member-specialized-signature.h:25:25-25:34  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=x@member-specialized-signature.h:25:68
 member-specialized-signature.h:25:21-25:24  redecl  'two' -> Member<Input>::two@member-specialized-signature.h:10:33 q=member-specialized-signature.h:25:6 in=Member<Input>::two@member-specialized-signature.h:25:21
 member-specialized-signature.h:27:13-27:18  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::trail@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:6-27:12  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::trail@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:51-27:52  nns  'U' -> U@member-specialized-signature.h:26:27 in=Member<Input>::trail@member-specialized-signature.h:27:21
-member-specialized-signature.h:27:54-27:55  type  'Z' -> (dependent) q=member-specialized-signature.h:27:51 in=Member<Input>::trail@member-specialized-signature.h:27:21
+member-specialized-signature.h:27:54-27:55  type  'Z' -> (dependent) q=member-specialized-signature.h:27:51 in=Member<Input>::trail@member-specialized-signature.h:27:21 dep-lookup=type-member
 member-specialized-signature.h:27:54-27:55  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:66-27:67  nns  'U' -> U@member-specialized-signature.h:26:27 in=Member<Input>::trail@member-specialized-signature.h:27:21
-member-specialized-signature.h:27:69-27:70  type  'Z' -> (dependent) q=member-specialized-signature.h:27:66 in=Member<Input>::trail@member-specialized-signature.h:27:21
+member-specialized-signature.h:27:69-27:70  type  'Z' -> (dependent) q=member-specialized-signature.h:27:66 in=Member<Input>::trail@member-specialized-signature.h:27:21 dep-lookup=type-member
 member-specialized-signature.h:27:69-27:70  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:81-27:82  nns  'U' -> U@member-specialized-signature.h:26:27 in=Member<Input>::trail@member-specialized-signature.h:27:21
-member-specialized-signature.h:27:84-27:85  type  'Z' -> (dependent) q=member-specialized-signature.h:27:81 in=Member<Input>::trail@member-specialized-signature.h:27:21
+member-specialized-signature.h:27:84-27:85  type  'Z' -> (dependent) q=member-specialized-signature.h:27:81 in=Member<Input>::trail@member-specialized-signature.h:27:21 dep-lookup=type-member
 member-specialized-signature.h:27:84-27:85  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::trail<In2>@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:32-27:41  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member<Input>::trail@member-specialized-signature.h:27:21
 member-specialized-signature.h:27:21-27:26  redecl  'trail' -> Member<Input>::trail@member-specialized-signature.h:11:33 q=member-specialized-signature.h:27:6 in=Member<Input>::trail@member-specialized-signature.h:27:21
@@ -114,31 +114,31 @@ member-specialized-signature.h:29:8-29:13  type  'Input' -> Input@member-special
 member-specialized-signature.h:29:1-29:7  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
 member-specialized-signature.h:29:35-29:36  type  'U' -> U@member-specialized-signature.h:28:27 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
 member-specialized-signature.h:29:47-29:48  nns  'U' -> U@member-specialized-signature.h:28:27 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
-member-specialized-signature.h:29:50-29:51  type  'Z' -> (dependent) q=member-specialized-signature.h:29:47 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
+member-specialized-signature.h:29:50-29:51  type  'Z' -> (dependent) q=member-specialized-signature.h:29:47 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16 dep-lookup=type-member
 member-specialized-signature.h:29:50-29:51  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16
 member-specialized-signature.h:29:62-29:63  nns  'U' -> U@member-specialized-signature.h:28:27 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
-member-specialized-signature.h:29:65-29:66  type  'Z' -> (dependent) q=member-specialized-signature.h:29:62 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
+member-specialized-signature.h:29:65-29:66  type  'Z' -> (dependent) q=member-specialized-signature.h:29:62 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16 dep-lookup=type-member
 member-specialized-signature.h:29:65-29:66  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16
 member-specialized-signature.h:29:25-29:34  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
 member-specialized-signature.h:29:16-29:67  redecl  'operator Signature<U, typename U::Z, typename U::Z>' -> Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:12:21 q=member-specialized-signature.h:29:1 in=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:29:16
 member-specialized-signature.h:31:13-31:18  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::exception@member-specialized-signature.h:31:21
 member-specialized-signature.h:31:6-31:12  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::exception@member-specialized-signature.h:31:21
 member-specialized-signature.h:32:38-32:39  nns  'U' -> U@member-specialized-signature.h:30:27 in=Member<Input>::exception@member-specialized-signature.h:31:21
-member-specialized-signature.h:32:41-32:42  type  'Z' -> (dependent) q=member-specialized-signature.h:32:38 in=Member<Input>::exception@member-specialized-signature.h:31:21
+member-specialized-signature.h:32:41-32:42  type  'Z' -> (dependent) q=member-specialized-signature.h:32:38 in=Member<Input>::exception@member-specialized-signature.h:31:21 dep-lookup=type-member
 member-specialized-signature.h:32:53-32:54  nns  'U' -> U@member-specialized-signature.h:30:27 in=Member<Input>::exception@member-specialized-signature.h:31:21
-member-specialized-signature.h:32:56-32:57  type  'Z' -> (dependent) q=member-specialized-signature.h:32:53 in=Member<Input>::exception@member-specialized-signature.h:31:21
+member-specialized-signature.h:32:56-32:57  type  'Z' -> (dependent) q=member-specialized-signature.h:32:53 in=Member<Input>::exception@member-specialized-signature.h:31:21 dep-lookup=type-member
 member-specialized-signature.h:32:68-32:69  nns  'U' -> U@member-specialized-signature.h:30:27 in=Member<Input>::exception@member-specialized-signature.h:31:21
-member-specialized-signature.h:32:71-32:72  type  'Z' -> (dependent) q=member-specialized-signature.h:32:68 in=Member<Input>::exception@member-specialized-signature.h:31:21
+member-specialized-signature.h:32:71-32:72  type  'Z' -> (dependent) q=member-specialized-signature.h:32:68 in=Member<Input>::exception@member-specialized-signature.h:31:21 dep-lookup=type-member
 member-specialized-signature.h:32:19-32:28  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member<Input>::exception@member-specialized-signature.h:31:21
 member-specialized-signature.h:31:21-31:30  redecl  'exception' -> Member<Input>::exception@member-specialized-signature.h:13:33 q=member-specialized-signature.h:31:6 in=Member<Input>::exception@member-specialized-signature.h:31:21
 member-specialized-signature.h:34:13-34:18  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::constrained@member-specialized-signature.h:34:21
 member-specialized-signature.h:34:6-34:12  nns  'Member' -> Member@member-specialized-signature.h:7:26 in=Member<Input>::constrained@member-specialized-signature.h:34:21
 member-specialized-signature.h:35:39-35:40  nns  'U' -> U@member-specialized-signature.h:33:27 in=Member<Input>::constrained@member-specialized-signature.h:34:21
-member-specialized-signature.h:35:42-35:43  type  'Z' -> (dependent) q=member-specialized-signature.h:35:39 in=Member<Input>::constrained@member-specialized-signature.h:34:21
+member-specialized-signature.h:35:42-35:43  type  'Z' -> (dependent) q=member-specialized-signature.h:35:39 in=Member<Input>::constrained@member-specialized-signature.h:34:21 dep-lookup=type-member
 member-specialized-signature.h:35:54-35:55  nns  'U' -> U@member-specialized-signature.h:33:27 in=Member<Input>::constrained@member-specialized-signature.h:34:21
-member-specialized-signature.h:35:57-35:58  type  'Z' -> (dependent) q=member-specialized-signature.h:35:54 in=Member<Input>::constrained@member-specialized-signature.h:34:21
+member-specialized-signature.h:35:57-35:58  type  'Z' -> (dependent) q=member-specialized-signature.h:35:54 in=Member<Input>::constrained@member-specialized-signature.h:34:21 dep-lookup=type-member
 member-specialized-signature.h:35:69-35:70  nns  'U' -> U@member-specialized-signature.h:33:27 in=Member<Input>::constrained@member-specialized-signature.h:34:21
-member-specialized-signature.h:35:72-35:73  type  'Z' -> (dependent) q=member-specialized-signature.h:35:69 in=Member<Input>::constrained@member-specialized-signature.h:34:21
+member-specialized-signature.h:35:72-35:73  type  'Z' -> (dependent) q=member-specialized-signature.h:35:69 in=Member<Input>::constrained@member-specialized-signature.h:34:21 dep-lookup=type-member
 member-specialized-signature.h:35:20-35:29  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member<Input>::constrained@member-specialized-signature.h:34:21
 member-specialized-signature.h:34:21-34:32  redecl  'constrained' -> Member<Input>::constrained@member-specialized-signature.h:15:33 q=member-specialized-signature.h:34:6 in=Member<Input>::constrained@member-specialized-signature.h:34:21
 member-specialized-signature.h:37:22-37:27  type  'Input' -> Input@member-specialized-signature.h:4:8 in=Member<Input>::with_default@member-specialized-signature.h:37:30
@@ -147,59 +147,59 @@ member-specialized-signature.h:37:59-37:60  expr  'n' -> n@member-specialized-si
 member-specialized-signature.h:37:30-37:42  redecl  'with_default' -> Member<Input>::with_default@member-specialized-signature.h:17:42 q=member-specialized-signature.h:37:15 in=Member<Input>::with_default@member-specialized-signature.h:37:30
 member-specialized-signature.h:40:51-40:52  type  'U' -> U@member-specialized-signature.h:40:18 in=(anonymous)@member-specialized-signature.h:40:83
 member-specialized-signature.h:40:63-40:64  nns  'U' -> U@member-specialized-signature.h:40:18 in=(anonymous)@member-specialized-signature.h:40:83
-member-specialized-signature.h:40:66-40:67  type  'Z' -> (dependent) q=member-specialized-signature.h:40:63 in=(anonymous)@member-specialized-signature.h:40:83
+member-specialized-signature.h:40:66-40:67  type  'Z' -> (dependent) q=member-specialized-signature.h:40:63 in=(anonymous)@member-specialized-signature.h:40:83 dep-lookup=type-member
 member-specialized-signature.h:40:66-40:67  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:40:78-40:79  nns  'U' -> U@member-specialized-signature.h:40:18 in=(anonymous)@member-specialized-signature.h:40:83
-member-specialized-signature.h:40:81-40:82  type  'Z' -> (dependent) q=member-specialized-signature.h:40:78 in=(anonymous)@member-specialized-signature.h:40:83
+member-specialized-signature.h:40:81-40:82  type  'Z' -> (dependent) q=member-specialized-signature.h:40:78 in=(anonymous)@member-specialized-signature.h:40:83 dep-lookup=type-member
 member-specialized-signature.h:40:81-40:82  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:40:41-40:50  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:40:83
 member-specialized-signature.h:41:27-41:28  nns  'U' -> U@member-specialized-signature.h:40:18 in=Generic::control@member-specialized-signature.h:40:33
-member-specialized-signature.h:41:30-41:31  type  'Z' -> (dependent) q=member-specialized-signature.h:41:27 in=Generic::control@member-specialized-signature.h:40:33
+member-specialized-signature.h:41:30-41:31  type  'Z' -> (dependent) q=member-specialized-signature.h:41:27 in=Generic::control@member-specialized-signature.h:40:33 dep-lookup=type-member
 member-specialized-signature.h:41:30-41:31  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:41:42-41:43  nns  'U' -> U@member-specialized-signature.h:40:18 in=Generic::control@member-specialized-signature.h:40:33
-member-specialized-signature.h:41:45-41:46  type  'Z' -> (dependent) q=member-specialized-signature.h:41:42 in=Generic::control@member-specialized-signature.h:40:33
+member-specialized-signature.h:41:45-41:46  type  'Z' -> (dependent) q=member-specialized-signature.h:41:42 in=Generic::control@member-specialized-signature.h:40:33 dep-lookup=type-member
 member-specialized-signature.h:41:45-41:46  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:41:57-41:58  nns  'U' -> U@member-specialized-signature.h:40:18 in=Generic::control@member-specialized-signature.h:40:33
-member-specialized-signature.h:41:60-41:61  type  'Z' -> (dependent) q=member-specialized-signature.h:41:57 in=Generic::control@member-specialized-signature.h:40:33
+member-specialized-signature.h:41:60-41:61  type  'Z' -> (dependent) q=member-specialized-signature.h:41:57 in=Generic::control@member-specialized-signature.h:40:33 dep-lookup=type-member
 member-specialized-signature.h:41:60-41:61  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:41:8-41:17  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Generic::control@member-specialized-signature.h:40:33
 member-specialized-signature.h:44:14-44:15  type  'T' -> T@member-specialized-signature.h:43:16 in=Generic::control@member-specialized-signature.h:44:18
 member-specialized-signature.h:44:6-44:13  nns  'Generic' -> Generic@member-specialized-signature.h:39:26 in=Generic::control@member-specialized-signature.h:44:18
 member-specialized-signature.h:44:36-44:37  type  'U' -> U@member-specialized-signature.h:43:34 in=(anonymous)@member-specialized-signature.h:44:68
 member-specialized-signature.h:44:48-44:49  nns  'U' -> U@member-specialized-signature.h:43:34 in=(anonymous)@member-specialized-signature.h:44:68
-member-specialized-signature.h:44:51-44:52  type  'Z' -> (dependent) q=member-specialized-signature.h:44:48 in=(anonymous)@member-specialized-signature.h:44:68
+member-specialized-signature.h:44:51-44:52  type  'Z' -> (dependent) q=member-specialized-signature.h:44:48 in=(anonymous)@member-specialized-signature.h:44:68 dep-lookup=type-member
 member-specialized-signature.h:44:51-44:52  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:44:63-44:64  nns  'U' -> U@member-specialized-signature.h:43:34 in=(anonymous)@member-specialized-signature.h:44:68
-member-specialized-signature.h:44:66-44:67  type  'Z' -> (dependent) q=member-specialized-signature.h:44:63 in=(anonymous)@member-specialized-signature.h:44:68
+member-specialized-signature.h:44:66-44:67  type  'Z' -> (dependent) q=member-specialized-signature.h:44:63 in=(anonymous)@member-specialized-signature.h:44:68 dep-lookup=type-member
 member-specialized-signature.h:44:66-44:67  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:44:26-44:35  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:44:68
 member-specialized-signature.h:45:25-45:26  nns  'U' -> U@member-specialized-signature.h:43:34 in=Generic::control@member-specialized-signature.h:44:18
-member-specialized-signature.h:45:28-45:29  type  'Z' -> (dependent) q=member-specialized-signature.h:45:25 in=Generic::control@member-specialized-signature.h:44:18
+member-specialized-signature.h:45:28-45:29  type  'Z' -> (dependent) q=member-specialized-signature.h:45:25 in=Generic::control@member-specialized-signature.h:44:18 dep-lookup=type-member
 member-specialized-signature.h:45:28-45:29  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:45:40-45:41  nns  'U' -> U@member-specialized-signature.h:43:34 in=Generic::control@member-specialized-signature.h:44:18
-member-specialized-signature.h:45:43-45:44  type  'Z' -> (dependent) q=member-specialized-signature.h:45:40 in=Generic::control@member-specialized-signature.h:44:18
+member-specialized-signature.h:45:43-45:44  type  'Z' -> (dependent) q=member-specialized-signature.h:45:40 in=Generic::control@member-specialized-signature.h:44:18 dep-lookup=type-member
 member-specialized-signature.h:45:43-45:44  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:45:55-45:56  nns  'U' -> U@member-specialized-signature.h:43:34 in=Generic::control@member-specialized-signature.h:44:18
-member-specialized-signature.h:45:58-45:59  type  'Z' -> (dependent) q=member-specialized-signature.h:45:55 in=Generic::control@member-specialized-signature.h:44:18
+member-specialized-signature.h:45:58-45:59  type  'Z' -> (dependent) q=member-specialized-signature.h:45:55 in=Generic::control@member-specialized-signature.h:44:18 dep-lookup=type-member
 member-specialized-signature.h:45:58-45:59  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Generic<Input>::control<In2>@member-specialized-signature.h:44:18
 member-specialized-signature.h:45:6-45:15  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Generic::control@member-specialized-signature.h:44:18
 member-specialized-signature.h:44:18-44:25  redecl  'control' -> Generic::control@member-specialized-signature.h:40:33 q=member-specialized-signature.h:44:6 in=Generic::control@member-specialized-signature.h:44:18
 member-specialized-signature.h:48:40-48:42  type  'Ts' -> Ts@member-specialized-signature.h:47:19 in=(anonymous)@member-specialized-signature.h:48:45
 member-specialized-signature.h:48:57-48:58  type  'U' -> U@member-specialized-signature.h:48:18 in=(anonymous)@member-specialized-signature.h:48:89
 member-specialized-signature.h:48:69-48:70  nns  'U' -> U@member-specialized-signature.h:48:18 in=(anonymous)@member-specialized-signature.h:48:89
-member-specialized-signature.h:48:72-48:73  type  'Z' -> (dependent) q=member-specialized-signature.h:48:69 in=(anonymous)@member-specialized-signature.h:48:89
+member-specialized-signature.h:48:72-48:73  type  'Z' -> (dependent) q=member-specialized-signature.h:48:69 in=(anonymous)@member-specialized-signature.h:48:89 dep-lookup=type-member
 member-specialized-signature.h:48:72-48:73  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Packed<int, long>::params<In2>@member-specialized-signature.h:51:25
 member-specialized-signature.h:48:84-48:85  nns  'U' -> U@member-specialized-signature.h:48:18 in=(anonymous)@member-specialized-signature.h:48:89
-member-specialized-signature.h:48:87-48:88  type  'Z' -> (dependent) q=member-specialized-signature.h:48:84 in=(anonymous)@member-specialized-signature.h:48:89
+member-specialized-signature.h:48:87-48:88  type  'Z' -> (dependent) q=member-specialized-signature.h:48:84 in=(anonymous)@member-specialized-signature.h:48:89 dep-lookup=type-member
 member-specialized-signature.h:48:87-48:88  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Packed<int, long>::params<In2>@member-specialized-signature.h:51:25
 member-specialized-signature.h:48:47-48:56  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:48:89
 member-specialized-signature.h:51:6-51:12  nns  'Packed' -> Packed@member-specialized-signature.h:47:30 in=Packed<int, long>::params@member-specialized-signature.h:51:25
 member-specialized-signature.h:51:53-51:54  type  'U' -> U@member-specialized-signature.h:50:27 in=(anonymous)@member-specialized-signature.h:51:85
 member-specialized-signature.h:51:65-51:66  nns  'U' -> U@member-specialized-signature.h:50:27 in=(anonymous)@member-specialized-signature.h:51:85
-member-specialized-signature.h:51:68-51:69  type  'Z' -> (dependent) q=member-specialized-signature.h:51:65 in=(anonymous)@member-specialized-signature.h:51:85
+member-specialized-signature.h:51:68-51:69  type  'Z' -> (dependent) q=member-specialized-signature.h:51:65 in=(anonymous)@member-specialized-signature.h:51:85 dep-lookup=type-member
 member-specialized-signature.h:51:68-51:69  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Packed<int, long>::params<In2>@member-specialized-signature.h:51:25
 member-specialized-signature.h:51:80-51:81  nns  'U' -> U@member-specialized-signature.h:50:27 in=(anonymous)@member-specialized-signature.h:51:85
-member-specialized-signature.h:51:83-51:84  type  'Z' -> (dependent) q=member-specialized-signature.h:51:80 in=(anonymous)@member-specialized-signature.h:51:85
+member-specialized-signature.h:51:83-51:84  type  'Z' -> (dependent) q=member-specialized-signature.h:51:80 in=(anonymous)@member-specialized-signature.h:51:85 dep-lookup=type-member
 member-specialized-signature.h:51:83-51:84  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Packed<int, long>::params<In2>@member-specialized-signature.h:51:25
 member-specialized-signature.h:51:43-51:52  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=(anonymous)@member-specialized-signature.h:51:85
 member-specialized-signature.h:51:25-51:31  redecl  'params' -> Packed<int, long>::params@member-specialized-signature.h:48:33 q=member-specialized-signature.h:51:6 in=Packed<int, long>::params@member-specialized-signature.h:51:25
@@ -240,8 +240,8 @@ member-specialized-signature.h:51:25-51:31  redecl  'params' -> Packed<int, long
 19:30-19:42  expr  'with_default' -> Member<Input>::with_default<In2>@member-specialized-signature.h:37:30 found=Member<Input>::with_default@member-specialized-signature.h:37:30 q=19:15 in=static_assert@19:1
 19:70-19:73  type  'In2' -> In2@member-specialized-signature.h:5:8 in=static_assert@19:1
 19:60-19:69  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=static_assert@19:1
-keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2> rows=3 unaccounted=?
-keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2> root[0]=sizeof(Signature<typename In2::Z, typename In2::Z, typename In2::Z>) > 0
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> rows=3 unaccounted=?
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> root[0]=sizeof(Signature<typename In2::Z, typename In2::Z, typename In2::Z>) > 0
 token-less  10:34  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  15:37  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  17:42  conversion-function -> Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16 found=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:12:21 in=converted@17:30 how=member

@@ -1,0 +1,63 @@
+10:55-10:56  type  'T' -> T@10:16 in=(anonymous)@10:56
+11:17-11:25  template  'duration' -> std::chrono::duration@10:26 in=std::chrono::seconds@11:7
+17:17-17:20  nns  'std' -> std@7:11 in=llvm::Policy::Expiration@17:38 shared=llvm::Policy::Interval@17:50 routes=ord(::->std@7:11)
+17:22-17:28  nns  'chrono' -> std::chrono@9:11 q=17:17 in=llvm::Policy::Expiration@17:38 shared=llvm::Policy::Interval@17:50 routes=qual(std@7:11->std::chrono@9:11)
+17:30-17:37  type  'seconds' -> std::chrono::seconds@11:7 q=17:22 in=llvm::Policy::Expiration@17:38 shared=llvm::Policy::Interval@17:50 routes=qual(std::chrono@9:11->std::chrono::seconds@11:7)
+18:12-18:18  type  'Policy' -> llvm::Policy@17:8 in=(anonymous)@18:18
+20:22-20:31  type  'StringRef' -> llvm::StringRef@19:8 in=(anonymous)@20:31
+24:1-24:4  nns  'std' -> std@7:11 in=llvm::sys::fs::openFileForWrite@24:17 routes=ord(::->std@7:11)
+24:6-24:16  type  'error_code' -> std::error_code@8:8 q=24:1 in=llvm::sys::fs::openFileForWrite@24:17 routes=qual(std@7:11->std::error_code@8:8)
+24:40-24:45  type  'Twine' -> llvm::Twine@20:8 in=(anonymous)@24:46
+24:54-24:73  type  'CreationDisposition' -> llvm::sys::fs::CreationDisposition@22:6 in=(anonymous)@24:73
+24:75-24:84  type  'OpenFlags' -> llvm::sys::fs::OpenFlags@23:6 in=(anonymous)@24:84
+26:38-26:47  type  'StringRef' -> llvm::StringRef@19:8 in=(anonymous)@26:47
+29:6-29:10  nns  'llvm' -> llvm@16:11 in=llvm::prune@29:12 routes=ord(::->llvm@16:11)
+29:18-29:24  type  'Policy' -> llvm::Policy@17:8 in=p@29:25
+30:19-30:22  nns  'std' -> std@7:11 in=using-directive@30:3 routes=ord(::->std@7:11)
+30:24-30:30  using-directive  'chrono' -> std::chrono@9:11 q=30:19 in=using-directive@30:3 routes=qual(std@7:11->std::chrono@9:11)
+31:9-31:16  type  'seconds' -> std::chrono::seconds@11:7 in=llvm::prune@29:12 udir=std::chrono@30:3 routes=ord(::,udir=std::chrono@30:3->std::chrono::seconds@11:7)
+32:9-32:21  nns  'system_clock' -> std::chrono::system_clock@12:34 in=llvm::prune@29:12 udir=std::chrono@30:3 routes=ord(::,udir=std::chrono@30:3,steps=udir:std::chrono@30:3>inline:std::chrono::clocks@12:18->std::chrono::system_clock@12:34)
+32:23-32:26  expr  'now' -> std::chrono::system_clock::now@12:60 q=32:9 in=llvm::prune@29:12
+33:9-33:16  type  'seconds' -> std::chrono::seconds@11:7 in=llvm::prune@29:12 udir=std::chrono@30:3 routes=ord(::,udir=std::chrono@30:3->std::chrono::seconds@11:7)
+34:9-34:16  type  'seconds' -> std::chrono::seconds@11:7 in=llvm::prune@29:12 udir=std::chrono@30:3 routes=ord(::,udir=std::chrono@30:3->std::chrono::seconds@11:7)
+29:12-29:17  redecl  'prune' -> llvm::prune@18:6 q=29:6 in=llvm::prune@29:12 routes=qual(llvm@16:11->llvm::prune@18:6)
+38:17-38:21  using-directive  'llvm' -> llvm@16:11 in=using-directive@38:1 routes=ord(::->llvm@16:11)
+39:5-39:14  nns  'TarWriter' -> llvm::TarWriter@26:8 in=llvm::TarWriter::create@39:16 udir=llvm@38:1 routes=ord(::,udir=llvm@38:1->llvm::TarWriter@26:8)
+39:23-39:32  type  'StringRef' -> llvm::StringRef@19:8 in=path@39:33
+40:19-40:22  nns  'sys' -> llvm::sys@21:11 in=using-directive@40:3 routes=ord(llvm@16:11->llvm::sys@21:11)
+40:24-40:26  using-directive  'fs' -> llvm::sys::fs@21:16 q=40:19 in=using-directive@40:3 routes=qual(llvm::sys@21:11->llvm::sys::fs@21:16)
+42:7-42:10  nns  'std' -> std@7:11 in=llvm::TarWriter::create@39:16 routes=ord(::->std@7:11)
+42:12-42:22  type  'error_code' -> std::error_code@8:8 q=42:7 in=llvm::TarWriter::create@39:16 routes=qual(std@7:11->std::error_code@8:8)
+42:28-42:44  expr  'openFileForWrite' -> llvm::sys::fs::openFileForWrite@24:17 in=llvm::TarWriter::create@39:16 how=both udir=llvm::sys::fs@40:3 adl-ns=llvm@16:11,llvm::sys::fs@21:16 adl-cls=llvm::StringRef@19:8 adl-enum=llvm::sys::fs::CreationDisposition@22:6,llvm::sys::fs::OpenFlags@23:6 adl-bring=llvm@16:11<-llvm::StringRef@19:8;llvm::sys::fs@21:16<-llvm::sys::fs::CreationDisposition@22:6,llvm::sys::fs::OpenFlags@23:6 routes=ord(::,udir=llvm::sys::fs@40:3->llvm::sys::fs::openFileForWrite@24:17),adl-ns(llvm::sys::fs@21:16->llvm::sys::fs::openFileForWrite@24:17)
+42:45-42:49  expr  'path' -> path@39:33 in=llvm::TarWriter::create@39:16
+42:51-42:53  expr  'fd' -> llvm::TarWriter::fd@41:7 in=llvm::TarWriter::create@39:16
+42:55-42:70  expr  'CD_CreateAlways' -> llvm::sys::fs::CD_CreateAlways@22:39 in=llvm::TarWriter::create@39:16 udir=llvm::sys::fs@40:3 routes=ord(::,udir=llvm::sys::fs@40:3->llvm::sys::fs::CD_CreateAlways@22:39)
+42:72-42:79  expr  'OF_None' -> llvm::sys::fs::OF_None@23:29 in=llvm::TarWriter::create@39:16 udir=llvm::sys::fs@40:3 routes=ord(::,udir=llvm::sys::fs@40:3->llvm::sys::fs::OF_None@23:29)
+39:16-39:22  redecl  'create' -> llvm::TarWriter::create@26:31 q=39:5 in=llvm::TarWriter::create@39:16
+47:39-47:42  nns  'std' -> std@7:11 in=using-directive@47:23 routes=ord(::->std@7:11)
+47:44-47:50  using-directive  'chrono' -> std::chrono@9:11 q=47:39 in=using-directive@47:23 routes=qual(std@7:11->std::chrono@9:11)
+48:35-48:44  using-directive  'durations' -> durations@47:11 in=using-directive@48:19 routes=ord(::->durations@47:11)
+50:19-50:28  using-directive  'durations' -> durations@47:11 in=using-directive@50:3 routes=ord(::->durations@47:11)
+51:19-51:24  using-directive  'other' -> other@48:11 in=using-directive@51:3 routes=ord(::->other@48:11)
+52:9-52:16  type  'seconds' -> std::chrono::seconds@11:7 in=through_chain@49:6 udir=std::chrono@47:23 routes=ord(::,udir=durations@50:3>std::chrono@47:23->std::chrono::seconds@11:7),ord(::,udir=other@51:3>durations@48:19>std::chrono@47:23->std::chrono::seconds@11:7)
+56:25-56:28  nns  'td1' -> td1@55:11 in=td2::TD@56:33 routes=ord(::->td1@55:11)
+56:30-56:32  type  'TD' -> td1::TD@55:24 q=56:25 in=td2::TD@56:33 routes=qual(td1@55:11->td1::TD@55:24)
+57:17-57:20  using-directive  'td1' -> td1@55:11 in=using-directive@57:1 routes=ord(::->td1@55:11)
+58:17-58:20  using-directive  'td2' -> td2@56:11 in=using-directive@58:1 routes=ord(::->td2@56:11)
+59:1-59:3  type  'TD' -> td1::TD@55:24 in=w@59:4 udir=td1@57:1 routes=ord(::,udir=td1@57:1->td1::TD@55:24),ord(::,udir=td2@58:1->td2::TD@56:33)
+62:17-62:20  using-directive  'td1' -> td1@55:11 in=using-directive@62:1 routes=ord(::->td1@55:11)
+63:17-63:20  using-directive  'td2' -> td2@56:11 in=using-directive@63:1 routes=ord(::->td2@56:11)
+65:1-65:2  nns  'Q' -> Q@61:11 in=q@65:7 routes=ord(::->Q@61:11)
+65:4-65:6  type  'TD' -> td1::TD@55:24 q=65:1 in=q@65:7 udir=td1@62:1 routes=qual(Q@61:11,steps=udir:td1@62:1->td1::TD@55:24),qual(Q@61:11,steps=udir:td2@63:1->td2::TD@56:33)
+69:34-69:39  nns  'Mixed' -> Mixed@67:11 in=Mixed::aliases::Type@69:27 routes=ord(::->Mixed@67:11)
+69:41-69:45  type  'Type' -> Mixed::Type@68:8 q=69:34 in=Mixed::aliases::Type@69:27 routes=qual(Mixed@67:11->Mixed::Type@68:8)
+70:17-70:24  using-directive  'aliases' -> Mixed::aliases@69:11 in=using-directive@70:1 routes=ord(Mixed@67:11->Mixed::aliases@69:11)
+71:1-71:5  type  'Type' -> Mixed::Type@68:8 in=Mixed::mixed@71:6 routes=ord(Mixed@67:11->Mixed::Type@68:8),ord(Mixed@67:11,udir=Mixed::aliases@70:1->Mixed::aliases::Type@69:27)
+token-less  22:57  builtin-conversion -> (builtin) in=llvm::sys::fs::CD_CreateAlways@22:39 how=builtin
+token-less  23:39  builtin-conversion -> (builtin) in=llvm::sys::fs::OF_None@23:29 how=builtin
+token-less  31:17  builtin-conversion -> (builtin) in=llvm::prune@29:12 how=builtin
+token-less  33:17  builtin-conversion -> (builtin) in=llvm::prune@29:12 how=builtin
+token-less  34:17  builtin-conversion -> (builtin) in=llvm::prune@29:12 how=builtin
+token-less  42:23  conversion-function -> std::error_code::operator bool@8:30 in=llvm::TarWriter::create@39:16 how=member
+token-less  42:45  converting-ctor -> llvm::Twine::Twine@20:16 in=llvm::TarWriter::create@39:16 how=member
+token-less  52:17  builtin-conversion -> (builtin) in=through_chain@49:6 how=builtin

@@ -17,14 +17,18 @@
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
+//! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
+//! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
+//! | `pending_proto_params` | transient: parse-time unclaimed function-prototype `ParmVar`s inside non-owning lexical scopes; never carried (§18.3.2) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
-//! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
+//! | `subst.not_completed`, `subst.withheld_defaults` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
+//! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
@@ -36,14 +40,15 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId,
-    SubstDelegation, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
-    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeductionExtra, FailReason, FoundDecl, FoundKey,
+    FoundSetId, FoundSetRec, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink,
+    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause,
+    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -74,6 +79,10 @@ pub struct WrittenRefsSection {
     spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
+    /// `primary < companion` (§18.4, WP-4721).
+    dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
     found_sets: Vec<FoundSetRec>,
     found_decls: Vec<FoundDecl>,
@@ -102,6 +111,12 @@ pub struct WrittenRefsSection {
     subst_key_foreign: Vec<(SubstKeyId, u16)>,
     /// Sparse per-key miss counts (sorted by `SubstKeyId`).
     subst_key_misses: Vec<(SubstKeyId, u16)>,
+    /// Failed attempts, sorted by key id.
+    subst_key_failures: Vec<(SubstKeyId, SubstFail)>,
+    /// Keys whose recorded attempts diverged, sorted by key id.
+    subst_key_diverged: Vec<SubstKeyId>,
+    /// After-failure suffix lengths of not-reached runs, sorted by key id.
+    subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
     subst_key_not_reached_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_not_reached: Vec<WrittenRefId>,
@@ -115,6 +130,9 @@ pub struct WrittenRefsSection {
     /// Friend template-head written-reference ranges (`(head, start, len)`,
     /// sorted by `TemplateParamListId`; §23.4, WP-3782).
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// Canonical text-owning declarations for function-prototype `ParmVar`s,
+    /// strictly sorted by parameter `DeclId` (§18.3.2, WP-4702).
+    proto_param_owners: Vec<(DeclId, DeclId)>,
     /// The operator name search records (§18.13.10, WP-3849), by
     /// `OperSearchId` index.
     search_pool: Vec<OperSearch>,
@@ -189,6 +207,7 @@ impl WrittenRefs {
             spec_ord_routes: sorted(&self.spec_ord_routes),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
+            dtor_companions: self.dtor_companions.clone(),
             found_rows: self.found_rows.clone(),
             found_sets: self.found_sets.clone(),
             found_decls: self.found_decls.clone(),
@@ -208,6 +227,13 @@ impl WrittenRefs {
             subst_key_region_decl: sorted(&self.subst.key_region_decl),
             subst_key_foreign: sorted(&self.subst.key_foreign),
             subst_key_misses: sorted(&self.subst.key_misses),
+            subst_key_failures: sorted(&self.subst.key_failures),
+            subst_key_diverged: {
+                let mut keys: Vec<_> = self.subst.key_diverged.iter().copied().collect();
+                keys.sort_unstable();
+                keys
+            },
+            subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
@@ -219,6 +245,7 @@ impl WrittenRefs {
             },
             token_less: self.token_less_selections().copied().collect(),
             friend_head_refs: self.friend_head_refs.clone(),
+            proto_param_owners: self.proto_param_owners.clone(),
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
@@ -247,15 +274,15 @@ impl WrittenRefs {
             if end > s.subst_rows.len() {
                 return Err("a substitution key's rows out of range");
             }
-            if k.outcome == SubstOutcome::Unsatisfied && k.kind != SubstKind::Satisfaction {
-                return Err("an unsatisfied substitution key that is no satisfaction check");
+            if !k.outcome.allows(k.kind) {
+                return Err("a substitution key has an outcome incompatible with its kind");
             }
         }
         if end != s.subst_rows.len() {
             return Err("a keyed row of no substitution key");
         }
         // Roots (§18.14.10): one span per key, the spans tiling the slots
-        // in key order; a `PartialMatch` root holds argument lists only.
+        // in key order. Partial match roots end with NTTP type slots.
         if s.subst_root_spans.len() != s.subst_keys.len() {
             return Err("a substitution key without its root");
         }
@@ -268,8 +295,23 @@ impl WrittenRefs {
             let Some(slots) = s.subst_root_slots.get(lo as usize..end) else {
                 return Err("a root's slots out of range");
             };
-            if k.kind == SubstKind::PartialMatch && slots.iter().any(|x| x.tag != RootTag::Args) {
-                return Err("a partial specialization match's root slot that is no argument list");
+            if k.kind == SubstKind::Deduction && (!slots.is_empty() || k.unaccounted().is_none()) {
+                return Err("a deduction key has a root or no account");
+            }
+            if k.kind == SubstKind::PartialMatch
+                && slots.iter().skip_while(|x| x.tag == RootTag::Args).any(|x| {
+                    !matches!(x.tag, RootTag::Type | RootTag::NotReached)
+                        && (x.tag != RootTag::Failed || k.outcome != SubstOutcome::Failed)
+                })
+            {
+                return Err(
+                    "a partial specialization match's argument or parameter type slots are invalid",
+                );
+            }
+            if k.kind != SubstKind::Satisfaction
+                && slots.iter().any(|x| x.short_circuited_lookups() != 0)
+            {
+                return Err("short-circuit lookup counts on a non-satisfaction key");
             }
         }
         if end != s.subst_root_slots.len() {
@@ -380,6 +422,14 @@ impl WrittenRefs {
         {
             return Err("a substitution key reach-short run out of order or out of range");
         }
+        Self::check_subst_attempts(s)?;
+        let attempt_keys = u32::try_from(
+            s.subst_keys
+                .iter()
+                .filter(|k| matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected))
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
         Ok(SubstTable {
             on: s.keys_on,
             keys: std::mem::take(&mut s.subst_keys),
@@ -399,12 +449,69 @@ impl WrittenRefs {
             key_not_reached: std::mem::take(&mut s.subst_key_not_reached),
             key_reach_short_spans: s.subst_key_reach_short_spans.drain(..).collect(),
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
-            not_completed: [0; 4],
+            key_failures: s.subst_key_failures.drain(..).collect(),
+            key_diverged: s.subst_key_diverged.drain(..).collect(),
+            key_after_failure: s.subst_key_after_failure.drain(..).collect(),
+            not_completed: [0; SubstKind::ALL.len()],
+            withheld_defaults: 0,
+            attempt_keys,
+            attempt_limit_hits: 0,
+            attempt_limit_override: None,
             index,
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),
             last: None,
         })
+    }
+
+    /// The sparse evidence of failed or divergent attempts. The common
+    /// key, row and delegation ranges were checked by the caller.
+    fn check_subst_attempts(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let key = |id: SubstKeyId| s.subst_keys.get(id.index());
+        let failures = &s.subst_key_failures;
+        let failed = |id| key(id).is_some_and(|k| k.outcome == SubstOutcome::Failed);
+        if !failures.windows(2).all(|w| w[0].0 < w[1].0)
+            || failures.len()
+                != s.subst_keys.iter().filter(|k| k.outcome == SubstOutcome::Failed).count()
+            || !failures.iter().all(|&(id, fail)| {
+                failed(id)
+                    && FailReason::from_raw(fail.reason.raw()).is_some()
+                    && fail.entry.is_none_or(|e| {
+                        s.entries.get(e.index()).is_some_and(|r| r.flags & REF_DEPENDENT != 0)
+                    })
+                    && (fail.child == SubstFail::NO_CHILD
+                        || u32::from(fail.child) < s.subst_delegation_spans[id.index()].1)
+            })
+        {
+            return Err("invalid or missing substitution failure point");
+        }
+        let diverged = &s.subst_key_diverged;
+        if !diverged.windows(2).all(|w| w[0] < w[1])
+            || !diverged.iter().all(|&id| key(id).is_some_and(|k| k.unaccounted() != Some(0)))
+        {
+            return Err(
+                "a diverged substitution key out of range, unordered, or with zero account",
+            );
+        }
+        let after = &s.subst_key_after_failure;
+        if !after.windows(2).all(|w| w[0].0 < w[1].0)
+            || !after.iter().all(|&(id, count)| {
+                if !failed(id) || count == 0 {
+                    return false;
+                }
+                let spans = &s.subst_key_not_reached_spans;
+                let Ok(i) = spans.binary_search_by_key(&id, |&(k, _)| k) else { return false };
+                let (_, (lo, len)) = spans[i];
+                let hi = lo as usize + len as usize;
+                count <= len
+                    && s.subst_key_not_reached[hi - count as usize..hi]
+                        .iter()
+                        .all(|e| s.entries[e.index()].flags & REF_DEPENDENT != 0)
+            })
+        {
+            return Err("invalid after-failure substitution range");
+        }
+        Ok(())
     }
 
     /// The table a section decodes to, checked against itself (every
@@ -457,12 +564,15 @@ impl WrittenRefs {
         Ok(())
     }
 
-    /// Entries: known extra-flag bits, `REF_WOULD_BE_DEPENDENT` only on
-    /// resolved non-dependent entries, and every qualifier before its entry.
+    /// Entries: known extra-flag bits with their required row state,
+    /// and every qualifier before its entry.
     fn validate_entries(entries: &[WrittenRef]) -> Result<(), &'static str> {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
+            }
+            if r.is_pack_index_qualifier() && (r.role != RefRole::Nns || r.entity.is_none()) {
+                return Err("a pack-index qualifier flag without a named pack component");
             }
             if r.extra_flags & REF_WOULD_BE_DEPENDENT != 0
                 && (r.flags & REF_DEPENDENT != 0 || r.entity.is_none())
@@ -470,6 +580,13 @@ impl WrittenRefs {
                 return Err(
                     "a written-reference entry with would-be-dependent on a dependent or entity-less entry",
                 );
+            }
+            if r.extra_flags & REF_DEPENDENT_TYPE_MEMBER != 0
+                && (r.flags & REF_DEPENDENT == 0
+                    || r.entity.is_some()
+                    || !matches!(r.qualifier.link(), QualLink::Specifier | QualLink::Entry(_)))
+            {
+                return Err("a dependent type member lookup without a dependent qualified name");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -491,8 +608,37 @@ impl WrittenRefs {
         Ok(())
     }
 
+    fn validate_dtor_companions(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let has_tilde = |id: WrittenRefId| {
+            s.leads
+                .binary_search_by_key(&id, |l| l.entry)
+                .ok()
+                .is_some_and(|i| s.leads[i].tilde.is_valid())
+        };
+        let ok = s.dtor_companions.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
+            && s.dtor_companions.iter().all(|&(companion, primary)| {
+                primary < companion
+                    && s.entries.get(companion.index()).is_some_and(|r| r.role == RefRole::Type)
+                    && s.entries
+                        .get(primary.index())
+                        .is_some_and(|r| r.role.supports_dtor_primary())
+                    && has_tilde(companion)
+                    && has_tilde(primary)
+            });
+        if !ok {
+            return Err(
+                "a destructor companion link out of order, out of range, or on an invalid written reference",
+            );
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "validates and constructs every main WrittenRefs field"
+    )]
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let n = s.entries.len();
         let entry_ok = |id: WrittenRefId| id.index() < n;
@@ -503,6 +649,7 @@ impl WrittenRefs {
         Self::validate_entries(&s.entries)?;
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
+        Self::validate_dtor_companions(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -540,6 +687,7 @@ impl WrittenRefs {
         }
         let search = Self::validate_search(&s)?;
         let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
+        let spec_miss_owners = s.spec_misses.iter().map(|m| m.spec).collect();
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -579,6 +727,7 @@ impl WrittenRefs {
             spec_key: None,
             unrecorded: s.unrecorded,
             leads: s.leads,
+            dtor_companions: s.dtor_companions,
             groups: s.groups,
             group_decls: s.group_decls,
             token_less: s.token_less,
@@ -586,9 +735,11 @@ impl WrittenRefs {
             token_less_pattern,
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
+            proto_param_owners: s.proto_param_owners,
             search,
             spec_misses: s.spec_misses,
             spec_miss_seen,
+            spec_miss_owners,
             ..WrittenRefs::default()
         })
     }
@@ -885,6 +1036,7 @@ impl Ast {
             .and_then(|()| self.check_ref_udir_paths(&s))
             .and_then(|()| self.check_specifier_namespaces(&s))
             .and_then(|()| self.check_qual_path_decls(&s))
+            .and_then(|()| self.check_proto_param_owners(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -928,6 +1080,23 @@ impl Ast {
             .any(|d| d != self.tu && self.decls.get(d).kind() != DeclKind::Namespace)
         {
             return Err("a written-reference splice specifier target that is not a namespace");
+        }
+        Ok(())
+    }
+
+    /// Checks prototype parameter text-owner links after their IDs are range
+    /// checked: strictly sorted by parameter, every key a `ParmVar`, every
+    /// owner a real non-`ParmVar`, non-scope declaration (spec/ast.md §18.3.2,
+    /// WP-4702).
+    fn check_proto_param_owners(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if !s.proto_param_owners.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("prototype parameter owners out of order or duplicate");
+        }
+        if !s.proto_param_owners.iter().all(|&(param, owner)| {
+            self.decls.get(param).kind() == DeclKind::ParmVar
+                && WrittenRefs::is_valid_prototype_param_owner_kind(self.decls.get(owner).kind())
+        }) {
+            return Err("prototype parameter owner link with wrong declaration kind");
         }
         Ok(())
     }
@@ -990,8 +1159,29 @@ impl Ast {
             {
                 return Err("a qualified lookup route that does not start at a namespace");
             }
+            if let RouteKind::Member { class } = route.kind
+                && (!crate::assoc::is_class_kind(self.decls.get(class).kind())
+                    || self.first(class) != class)
+            {
+                return Err(
+                    "a member lookup route that does not start at a class's first declaration",
+                );
+            }
         }
         Ok(())
+    }
+
+    fn check_deduction_extra(&self, template: DeclId, extra: Option<DeductionExtra>) -> bool {
+        if self.decls.get(template).kind() != DeclKind::FunctionTemplate {
+            return false;
+        }
+        let Some(head) = self.template_info(template).map(|t| self.templates.param_list(t.params))
+        else {
+            return false;
+        };
+        extra.is_some_and(|extra| {
+            !extra.step.has_index() || usize::from(extra.index) < self.lists.get(head.params).len()
+        })
     }
 
     /// The untyped payload of each carried substitution key (§18.14.5): a
@@ -1007,6 +1197,7 @@ impl Ast {
             SubstKind::DefaultArg => k.extra != 0 && k.extra as usize <= self.decls.len(),
             SubstKind::PartialMatch => k.extra as usize <= args,
             SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
+            SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
         });
         if !ok {
             return Err("a substitution key's payload out of range");
@@ -1015,14 +1206,14 @@ impl Ast {
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
         let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
             SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
-            SubstKind::Satisfaction | SubstKind::Alias => d.extra == 0,
-            SubstKind::PartialMatch => false,
+            SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
+            SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
-            x.reserved() == 0
+            (x.reserved() == 0 || x.tag == RootTag::NotReached)
                 && match x.tag {
                     RootTag::NotReached | RootTag::Failed => x.raw() == 0,
                     RootTag::Args => in_space(space::ARG_LIST, x.raw()),
@@ -1133,6 +1324,116 @@ mod tests {
         assert!(WrittenRefs::from_section(bad, true).is_err());
     }
 
+    #[test]
+    fn proto_param_owners_follow_rollback_and_validate() {
+        use crate::builder::AstBuilder;
+        use crate::decl::LinkageLang;
+        use crate::names::DeclName;
+        use crate::{DeclHead, QualType};
+
+        let make_ast = || {
+            let mut ast = new_ast();
+            let tu = ast.tu;
+            let ns = AstBuilder::new(&mut ast).namespace(
+                DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                false,
+                None,
+            );
+            let linkage =
+                AstBuilder::new(&mut ast).linkage_spec(tu, LinkageLang::Cxx, Loc::INVALID);
+            let export = AstBuilder::new(&mut ast).export_decl(tu, Loc::INVALID);
+            let owner = AstBuilder::new(&mut ast).typedef(
+                DeclHead::new(ns, DeclName::EMPTY, Loc::INVALID),
+                DeclKind::TypeAlias,
+                QualType::ERROR,
+                None,
+            );
+            let p1 = AstBuilder::new(&mut ast).prototype_param(
+                ns,
+                DeclName::EMPTY,
+                Loc::INVALID,
+                QualType::ERROR,
+                0,
+                0,
+            );
+            let mark = ast.written_ref_mark();
+            let p2 = AstBuilder::new(&mut ast).prototype_param(
+                ns,
+                DeclName::EMPTY,
+                Loc::INVALID,
+                QualType::ERROR,
+                1,
+                0,
+            );
+            (ast, ns, linkage, export, owner, p1, p2, mark)
+        };
+
+        let (mut ast, ns, linkage, export, owner, p1, p2, mark) = make_ast();
+        let tu = ast.tu;
+        ast.written_refs.set_on(true);
+        // Pending prototype parameter inside a scope is never published until claimed.
+        ast.written_refs.note_prototype_param(p1, None);
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), None);
+        assert_eq!(ast.written_refs.text_owner(p1), p1);
+        assert!(ast.written_refs.prototype_param_owners().is_empty());
+
+        ast.written_refs.claim_prototype_params(tu.index(), owner);
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.text_owner(p1), owner);
+        assert_eq!(ast.written_refs.text_owner(owner), owner);
+
+        // Pending param after `mark` triggers `has_unclaimed`, stays unpublished,
+        // is not serialized, and is dropped by `truncate(mark)`.
+        ast.written_refs.note_prototype_param(p2, None);
+        assert_eq!(ast.written_refs.prototype_param_owner(p2), None);
+        assert!(ast.written_refs.has_unclaimed(mark));
+        assert_eq!(ast.written_refs.section().proto_param_owners, vec![(p1, owner)]);
+        ast.written_refs.truncate(mark);
+        assert!(!ast.written_refs.has_unclaimed(mark));
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.prototype_param_owner(p2), None);
+
+        // Valid round-trip preserves prototype parameter owners.
+        let bytes = put(&ast);
+        let (mut back, ..) = make_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0)
+            .expect("valid proto_param_owners restore");
+        assert_eq!(back.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(back.written_refs.prototype_param_owners(), &[(p1, owner)]);
+
+        let assert_rejected = |label: &str, rows: Vec<(DeclId, DeclId)>| {
+            let mut sec = ast.written_refs.section();
+            sec.proto_param_owners = rows;
+            let mut body = Writer::new();
+            body.put(&sec);
+            let mut out = Writer::new();
+            out.length(body.as_bytes().len());
+            out.bytes(body.as_bytes());
+            let (mut b, ..) = make_ast();
+            assert!(
+                b.get_written_refs(&mut Reader::new(&out.into_bytes()), (true, false), 0).is_err(),
+                "expected {label} to be rejected"
+            );
+        };
+
+        assert_rejected("duplicate keys", vec![(p1, owner), (p1, owner)]);
+        assert_rejected("unordered keys", vec![(p2, owner), (p1, owner)]);
+        assert_rejected("non-ParmVar key", vec![(owner, owner)]);
+        assert_rejected("ParmVar value", vec![(p1, p2)]);
+        for (label, bad_owner) in [
+            ("TranslationUnit owner", tu),
+            ("Namespace owner", ns),
+            ("LinkageSpec owner", linkage),
+            ("Export owner", export),
+        ] {
+            assert_rejected(label, vec![(p1, bad_owner)]);
+        }
+        assert_rejected(
+            "out-of-range DeclId",
+            vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))],
+        );
+    }
+
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
     /// recording order with their index rebuilt (a miss noted again after
     /// the restore is kept once); a miss carried twice, or of a
@@ -1207,6 +1508,38 @@ mod tests {
             WrittenRefs::from_section(no_entity, true).is_err(),
             "would-be-dependent without an entity",
         );
+    }
+
+    #[test]
+    fn dependent_type_member_pattern_round_trips() {
+        use crate::written_refs::DependentLookupKind;
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let e = WrittenRef {
+            flags: REF_DEPENDENT,
+            extra_flags: REF_DEPENDENT_TYPE_MEMBER,
+            ..entry(RefQualifier::SPECIFIER)
+        };
+        let id = ast.written_refs.push(e).unwrap();
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        assert_eq!(
+            back.written_refs.get(id).dependent_lookup_kind(),
+            Some(DependentLookupKind::TypeMember),
+        );
+
+        for bad in [
+            WrittenRef { flags: 0, ..e },
+            WrittenRef { entity: Some(ast.tu), ..e },
+            WrittenRef { qualifier: RefQualifier::NONE, ..e },
+            WrittenRef { qualifier: RefQualifier::GLOBAL, ..e },
+        ] {
+            let mut section = ast.written_refs.section();
+            section.entries[0] = bad;
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{bad:?}");
+        }
     }
 
     /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the
@@ -1751,7 +2084,8 @@ mod tests {
         let k2 = t.commit_subst(K::Satisfaction, O::Unsatisfied, tu, l, 0, &[], &[]).unwrap();
         let k3 =
             t.commit_subst(K::DefaultArg, O::Substituted, tu, l, tu.index(), &[row], &[]).unwrap();
-        let r4 = [RootSlot::args(l), RootSlot::args(l)];
+        let int = crate::types::BuiltinType::Int.qual_type();
+        let r4 = [RootSlot::args(l), RootSlot::ty(int), RootSlot::NOT_REACHED];
         let k4 = t.commit_subst(K::PartialMatch, O::Substituted, tu, l, 0, &[row], &r4).unwrap();
         let bytes = put(&ast);
         let (mut back, _) = with_args();
@@ -1848,6 +2182,9 @@ mod tests {
                     region_decl: None,
                     delegations: &[deleg],
                     not_reached: &[e1],
+                    after_failure: &[],
+                    failure: None,
+                    diverged: false,
                     reach_short: &[e0],
                 },
             )
@@ -1894,6 +2231,176 @@ mod tests {
         }
     }
 
+    fn with_deduction_template() -> (Ast, crate::ids::ArgListId, DeclId) {
+        let (mut ast, args) = with_args();
+        let head = crate::DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
+        let param = ast.builder().template_type_parm(head, 0, 0, false, false);
+        let pattern = ast.builder().function(
+            head,
+            DeclKind::Function,
+            crate::ids::QualType::ERROR,
+            crate::decl::FnSpec::new(),
+            None,
+        );
+        let params = ast.builder().template_param_list(
+            Loc::INVALID,
+            Loc::INVALID,
+            Loc::INVALID,
+            0,
+            &[param],
+            None,
+        );
+        let template =
+            ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, params, None);
+        (ast, args, template)
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "exercise an entire attempt graph in one snapshot")]
+    fn attempt_evidence_pch_round_trip() {
+        use crate::written_refs::{DeductionStep, REF_UNRESOLVED, SubstAccountCommit};
+
+        let (mut ast, args, template) = with_deduction_template();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        refs.set_keys_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let failing = refs.push(dep).unwrap();
+        let skipped = refs.push(dep).unwrap();
+        let row = SubstRef {
+            entry: failing,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: Some(tu),
+            how: RefLookup::Qualified,
+            flags: REF_UNRESOLVED,
+        };
+        let leaf_failure = SubstFail {
+            entry: Some(failing),
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::MISMATCH,
+        };
+        let leaf = refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Failed,
+                tu,
+                args,
+                0,
+                &[row],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    after_failure: &[skipped],
+                    failure: Some(leaf_failure),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let edge = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        let partial_failure = SubstFail { entry: None, child: 0, reason: FailReason::CHILD };
+        let root = [RootSlot::args(args), RootSlot::FAILED, RootSlot::NOT_REACHED];
+        let partial = refs
+            .commit_subst_with_account(
+                SubstKind::PartialMatch,
+                SubstOutcome::Failed,
+                tu,
+                args,
+                0,
+                &[],
+                &root,
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[edge],
+                    failure: Some(partial_failure),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let extra = DeductionExtra::new(DeductionStep::Default, 1, 0);
+        let partial_edge =
+            SubstDelegation { kind: SubstKind::PartialMatch, template: tu, args, extra: 0 };
+        let rejected = refs
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                template,
+                args,
+                extra.encode(),
+                &[],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[partial_edge],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        refs.mark_subst_diverged(rejected);
+        refs.mark_subst_diverged(rejected);
+
+        let bytes = put(&ast);
+        let (mut back, _, _) = with_deduction_template();
+        let mut read = Reader::new(&bytes);
+        back.get_written_refs(&mut read, (true, true), 0).unwrap();
+        assert_eq!(read.remaining(), 0);
+        let restored = &back.written_refs;
+        assert_eq!(restored.subst_rows(leaf), &[row]);
+        assert_eq!(restored.subst_fail(leaf), Some(leaf_failure));
+        assert_eq!(restored.subst_not_reached(leaf), &[skipped]);
+        assert_eq!(restored.subst_after_failure(leaf), &[skipped]);
+        assert_eq!(restored.subst_fail(partial), Some(partial_failure));
+        assert_eq!(restored.subst_root(partial), &root);
+        assert_eq!(restored.subst_delegations(partial), &[edge]);
+        assert_eq!(restored.subst_delegation_key(edge), Some(leaf));
+        assert_eq!(restored.subst_delegation_key(partial_edge), Some(partial));
+        assert_eq!(restored.subst_key(rejected).outcome, SubstOutcome::Rejected);
+        assert_eq!(restored.subst_key(rejected).deduction(), Some(extra));
+        assert_eq!(restored.subst_fail(rejected), None);
+        assert!(restored.subst_diverged(rejected));
+        assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));
+        assert_eq!(put(&back), bytes);
+
+        let section = ast.written_refs.section();
+        corrupt_attempt_evidence(&ast, &section);
+    }
+
+    fn corrupt_attempt_evidence(ast: &Ast, section: &WrittenRefsSection) {
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        let cases: &[Corrupt] = &[
+            ("missing failure point", |s| s.subst_key_failures.clear()),
+            ("wrong outcome", |s| s.subst_keys[1].outcome = SubstOutcome::Rejected),
+            ("failing entry past the table", |s| {
+                s.subst_key_failures[0].1.entry = Some(WrittenRefId::from_index(99));
+            }),
+            ("failing entry not dependent", |s| s.entries[0].flags &= !REF_DEPENDENT),
+            ("failed child past its delegations", |s| s.subst_key_failures[1].1.child = 1),
+            ("not-reached suffix too long", |s| s.subst_key_after_failure[0].1 = 2),
+            ("repeated divergence", |s| s.subst_key_diverged.push(s.subst_key_diverged[0])),
+            ("diverged zero account", |s| s.subst_keys[2].unaccounted = 0),
+            ("unknown failure reason", |s| s.subst_key_failures[0].1.reason = FailReason(50_000)),
+            ("deduction missing its account", |s| s.subst_keys[2].unaccounted = u16::MAX),
+        ];
+        for (name, corrupt) in cases {
+            let mut section = section.clone();
+            corrupt(&mut section);
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{name}");
+        }
+
+        for extra in [0, section.subst_keys[2].extra | 1] {
+            let mut bad = section.clone();
+            bad.subst_keys[2].extra = extra;
+            assert!(ast.check_subst_extras(&bad).is_err());
+        }
+        let mut bad = section.clone();
+        bad.subst_keys[2].template = ast.tu;
+        assert!(ast.check_subst_extras(&bad).is_err());
+    }
+
     /// §18.14.5: every check of a carried keyed table.
     #[test]
     fn subst_keys_are_validated() {
@@ -1922,7 +2429,8 @@ mod tests {
         let _ = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[row, row], &[]);
         let _ = t.commit_subst(K::Satisfaction, O::Unsatisfied, tu, l, 0, &[], &[]);
         let _ = t.commit_subst(K::DefaultArg, O::Substituted, tu, l, tu.index(), &[row], &[]);
-        let root = [RootSlot::args(l), RootSlot::args(l)];
+        let int = crate::types::BuiltinType::Int.qual_type();
+        let root = [RootSlot::args(l), RootSlot::ty(int), RootSlot::NOT_REACHED];
         let _ = t.commit_subst(K::PartialMatch, O::Substituted, tu, l, 0, &[], &root);
         let section = ast.written_refs.section();
         assert!(WrittenRefs::from_section(section.clone(), true).is_ok());
@@ -1951,14 +2459,13 @@ mod tests {
             // Roots (§18.14.10, WP-3541).
             ("a key without its root", |s| _ = s.subst_root_spans.pop()),
             ("a root that starts past the previous one's end", |s| s.subst_root_spans[3].0 = 1),
-            ("a root past the slots", |s| s.subst_root_spans[3].1 = 3),
+            ("a root past the slots", |s| s.subst_root_spans[3].1 = 4),
             ("a root slot of no key", |s| s.subst_root_slots.push(RootSlot::FAILED)),
-            ("a partial-match root slot that is no argument list", |s| {
-                s.subst_root_slots[1] = RootSlot::NOT_REACHED;
+            ("a failed slot on a partial-match root", |s| {
+                s.subst_root_slots[1] = RootSlot::FAILED;
             }),
-            ("a partial-match root slot that is a type", |s| {
-                s.subst_root_slots[0] =
-                    RootSlot::ty(crate::ids::QualType::unqual(crate::ids::TypeId::new(12)));
+            ("a partial-match argument slot after a parameter type slot", |s| {
+                s.subst_root_slots.swap(0, 1);
             }),
         ];
         for (what, f) in corrupt {
@@ -2438,5 +2945,70 @@ mod tests {
             let (mut back, _) = ast_with_reference_directives();
             assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
         }
+    }
+
+    #[test]
+    fn dtor_companions_round_trip_and_validate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(RefQualifier::NONE) };
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let mem = t.push(mk(RefRole::Member)).unwrap();
+        let comp = t.push(mk(RefRole::Type)).unwrap();
+        let expr_dtor = t.push(mk(RefRole::Expr)).unwrap();
+        let expr_comp = t.push(mk(RefRole::Type)).unwrap();
+        let pseudo = t.push(mk(RefRole::Type)).unwrap();
+        for id in [mem, comp, expr_dtor, expr_comp, pseudo] {
+            t.set_tilde(id, Loc::from_raw(10));
+        }
+        t.set_dtor_companion(comp, mem);
+        t.set_dtor_companion(expr_comp, expr_dtor);
+
+        let section = t.section();
+        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(restored.dtor_primary(comp), Some(mem));
+        assert_eq!(restored.dtor_companion(mem), Some(comp));
+        assert_eq!(restored.dtor_primary(expr_comp), Some(expr_dtor));
+        assert_eq!(restored.dtor_companion(expr_dtor), Some(expr_comp));
+        assert_eq!(restored.dtor_primary(pseudo), None);
+
+        let oob = WrittenRefId::from_index(99);
+        let check_bad = |why: &str, corrupt: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = section.clone();
+            corrupt(&mut bad);
+            assert!(
+                WrittenRefs::from_section(bad, true).is_err(),
+                "expected corruption rejection for: {why}"
+            );
+        };
+        check_bad("out of order companions", &|s| s.dtor_companions.swap(0, 1));
+        check_bad("duplicate companion", &|s| {
+            s.dtor_companions = vec![(comp, mem), (comp, expr_dtor)];
+        });
+        check_bad("duplicate primary", &|s| {
+            s.dtor_companions = vec![(comp, mem), (pseudo, mem)];
+        });
+        check_bad("primary >= companion", &|s| s.dtor_companions = vec![(mem, comp)]);
+        check_bad("companion out of range", &|s| s.dtor_companions = vec![(oob, mem)]);
+        check_bad("wrong primary role", &|s| {
+            s.leads.insert(
+                0,
+                RefLead {
+                    entry: nns,
+                    colon: Loc::INVALID,
+                    tilde: Loc::from_raw(10),
+                    spec: Loc::INVALID,
+                    close: Loc::INVALID,
+                    langle: Loc::INVALID,
+                    rangle: Loc::INVALID,
+                    expr: Loc::INVALID,
+                    spec_namespace: None,
+                },
+            );
+            s.dtor_companions = vec![(comp, nns)];
+        });
+        check_bad("wrong companion role", &|s| s.dtor_companions = vec![(expr_dtor, mem)]);
+        check_bad("missing tilde on companion", &|s| s.leads.retain(|l| l.entry != comp));
+        check_bad("missing tilde on primary", &|s| s.leads.retain(|l| l.entry != mem));
     }
 }

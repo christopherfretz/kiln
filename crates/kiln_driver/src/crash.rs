@@ -164,7 +164,9 @@ fn hook(info: &PanicHookInfo<'_>) {
         ..record
     };
     let mut slot = RECORD.lock().unwrap_or_else(PoisonError::into_inner);
-    let prog = std::env::args().next().unwrap_or_else(|| "kiln".to_owned());
+    let prog = std::env::args_os()
+        .next()
+        .map_or_else(|| "kiln".to_owned(), |s| s.to_string_lossy().into_owned());
     if let Some(text) = funnel(&mut slot, record, &program_name(&prog)) {
         let _ = std::io::stderr().lock().write_all(text.as_bytes());
     }
@@ -377,9 +379,14 @@ pub fn report(argv0: &str, command_line: &[String]) -> i32 {
     // there is nothing more to say.
     QUIET.with(|q| q.set(true));
     let parsed = std::panic::catch_unwind(|| {
-        let expanded = rsp::expand(command_line);
-        let args = Args::parse_as(argv0, &expanded);
-        (expanded, args)
+        let prepared = rsp::expand_cli_args(argv0, command_line, &kiln_source::WorkDir::process())
+            .unwrap_or_else(|_| rsp::DriverArgs { words: command_line.to_vec(), expanded: false });
+        let args = if prepared.expanded {
+            Args::parse_expanded_as(argv0, &prepared.words)
+        } else {
+            Args::parse_as(argv0, &prepared.words)
+        };
+        (prepared.words, args)
     });
     QUIET.with(|q| q.set(false));
     let Ok((expanded, args)) = parsed else {

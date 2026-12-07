@@ -57,14 +57,20 @@ pub(crate) struct KindStats {
     pub unkeyed: u64,
     pub complete: u64,
     pub no_account: u64,
+    pub failed: u64,
+    pub rejected: u64,
+    pub diverged: u64,
     pub foreign: u64,
     pub expanded: u64,
     pub not_reached_empty: u64,
+    pub not_reached_short_circuit: u64,
+    pub not_reached_after_failure: u64,
     pub reason_silent: u64,
     pub reason_miss: u64,
     pub reason_deleg_alias: u64,
     pub reason_deleg_sat: u64,
     pub reason_deleg_default: u64,
+    pub reason_deleg_attempt: u64,
     pub reason_ttp_head: u64,
     pub reason_nttp_type: u64,
     pub reason_reach_short: u64,
@@ -74,6 +80,7 @@ pub(crate) struct KindStats {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CensusReport {
     pub files: u64,
+    pub spec_misses: u64,
     pub kinds: BTreeMap<String, KindStats>,
 }
 
@@ -82,6 +89,10 @@ impl CensusReport {
     /// `-fkiln-dump-written-ref-census` into `self`.
     pub(crate) fn ingest(&mut self, output: &str) {
         for line in output.lines() {
+            if let Some(count) = line.strip_prefix("census-spec-misses ") {
+                self.spec_misses += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
                 && let Some((kind, count)) = rest.split_once(' ')
             {
@@ -97,11 +108,13 @@ impl CensusReport {
             let mut foreign = 0u64;
             let mut expanded = 0u64;
             let mut not_reached = 0u64;
+            let mut short_circuited = 0u64;
             let mut misses = 0u64;
             let mut reach_short = 0u64;
             let mut unlinked_alias = 0u64;
             let mut unlinked_sat = 0u64;
             let mut unlinked_default = 0u64;
+            let mut attempt = KindStats::default();
             let mut silent = Vec::new();
             let mut ttp_head = Vec::new();
             let mut nttp_type = Vec::new();
@@ -117,11 +130,17 @@ impl CensusReport {
                     "foreign" => foreign = v.parse().unwrap_or(0),
                     "expanded" => expanded = v.parse().unwrap_or(0),
                     "not_reached" => not_reached = v.parse().unwrap_or(0),
+                    "short_circuited" => short_circuited = v.parse().unwrap_or(0),
                     "misses" => misses = v.parse().unwrap_or(0),
                     "reach_short" => reach_short = v.parse().unwrap_or(0),
                     "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
                     "unlinked_sat" => unlinked_sat = v.parse().unwrap_or(0),
                     "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
+                    "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
+                    "failed" => attempt.failed = v.parse().unwrap_or(0),
+                    "rejected" => attempt.rejected = v.parse().unwrap_or(0),
+                    "diverged" => attempt.diverged = v.parse().unwrap_or(0),
+                    "after_failure" => attempt.not_reached_after_failure = v.parse().unwrap_or(0),
                     "silent" => parse_role_counts(v, &mut silent),
                     "ttp_head" => parse_role_counts(v, &mut ttp_head),
                     "nttp_type" => parse_role_counts(v, &mut nttp_type),
@@ -140,11 +159,17 @@ impl CensusReport {
             st.foreign += foreign;
             st.expanded += expanded;
             st.not_reached_empty += not_reached;
+            st.not_reached_short_circuit += short_circuited;
             st.reason_miss += misses;
             st.reason_reach_short += reach_short;
             st.reason_deleg_alias += unlinked_alias;
             st.reason_deleg_sat += unlinked_sat;
             st.reason_deleg_default += unlinked_default;
+            st.reason_deleg_attempt += attempt.reason_deleg_attempt;
+            st.failed += attempt.failed;
+            st.rejected += attempt.rejected;
+            st.diverged += attempt.diverged;
+            st.not_reached_after_failure += attempt.not_reached_after_failure;
             for (role, n) in silent {
                 st.reason_silent += n;
                 *st.unacc_by_role.entry(role).or_default() += n;
@@ -166,12 +191,21 @@ impl CensusReport {
     pub(crate) fn format_text(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
+        let _ = writeln!(out, "spec-misses={}", self.spec_misses);
         for (kind, st) in &self.kinds {
-            let _ = writeln!(
+            let _ = write!(
                 out,
                 "kind={kind} keys={} complete={} no-account={} rows={} unkeyed={}",
                 st.keys, st.complete, st.no_account, st.rows, st.unkeyed
             );
+            if st.failed != 0 || st.rejected != 0 || st.diverged != 0 {
+                let _ = write!(
+                    out,
+                    " failed={} rejected={} diverged={}",
+                    st.failed, st.rejected, st.diverged
+                );
+            }
+            out.push('\n');
             let roles = if st.unacc_by_role.is_empty() {
                 "none".to_owned()
             } else {
@@ -182,7 +216,7 @@ impl CensusReport {
                     .join("  ")
             };
             let _ = writeln!(out, "  unaccounted by role:   {roles}");
-            let _ = writeln!(
+            let _ = write!(
                 out,
                 "  unaccounted by reason: silent {}  miss {}  delegation:alias {}  delegation:sat {}  delegation:default {}  ttp-head {}  nttp-type {}  reach-short {}",
                 st.reason_silent,
@@ -194,8 +228,19 @@ impl CensusReport {
                 st.reason_nttp_type,
                 st.reason_reach_short
             );
-            let _ =
-                writeln!(out, "  not-reached by reason: empty-expansion {}", st.not_reached_empty);
+            if st.reason_deleg_attempt != 0 {
+                let _ = write!(out, "  delegation:attempt {}", st.reason_deleg_attempt);
+            }
+            out.push('\n');
+            let _ = write!(
+                out,
+                "  not-reached by reason: empty-expansion {}  short-circuit {}",
+                st.not_reached_empty, st.not_reached_short_circuit
+            );
+            if st.not_reached_after_failure != 0 {
+                let _ = write!(out, "  after-failure {}", st.not_reached_after_failure);
+            }
+            out.push('\n');
             let _ = writeln!(out, "  foreign: {}  expanded: {}", st.foreign, st.expanded);
         }
         out
@@ -212,6 +257,8 @@ impl CensusReport {
             }
             if let Some(v) = line.strip_prefix("files=") {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("spec-misses=") {
+                rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -224,6 +271,9 @@ impl CensusReport {
                         "unkeyed" => st.unkeyed = v.parse().unwrap_or(0),
                         "complete" => st.complete = v.parse().unwrap_or(0),
                         "no-account" => st.no_account = v.parse().unwrap_or(0),
+                        "failed" => st.failed = v.parse().unwrap_or(0),
+                        "rejected" => st.rejected = v.parse().unwrap_or(0),
+                        "diverged" => st.diverged = v.parse().unwrap_or(0),
                         _ => {}
                     }
                 }
@@ -251,6 +301,7 @@ impl CensusReport {
                         "delegation:alias" => st.reason_deleg_alias = v,
                         "delegation:sat" => st.reason_deleg_sat = v,
                         "delegation:default" => st.reason_deleg_default = v,
+                        "delegation:attempt" => st.reason_deleg_attempt = v,
                         "ttp-head" => st.reason_ttp_head = v,
                         "nttp-type" => st.reason_nttp_type = v,
                         "reach-short" => st.reason_reach_short = v,
@@ -262,8 +313,11 @@ impl CensusReport {
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let mut it = rest.split_whitespace();
                 while let (Some(r), Some(n)) = (it.next(), it.next()) {
-                    if r == "empty-expansion" {
-                        st.not_reached_empty = n.parse().unwrap_or(0);
+                    match r {
+                        "empty-expansion" => st.not_reached_empty = n.parse().unwrap_or(0),
+                        "short-circuit" => st.not_reached_short_circuit = n.parse().unwrap_or(0),
+                        "after-failure" => st.not_reached_after_failure = n.parse().unwrap_or(0),
+                        _ => {}
                     }
                 }
             } else if let Some(rest) = line.strip_prefix("foreign:") {
@@ -295,6 +349,8 @@ impl CensusReport {
                 ("delegation:alias", got.reason_deleg_alias, base.reason_deleg_alias),
                 ("delegation:sat", got.reason_deleg_sat, base.reason_deleg_sat),
                 ("delegation:default", got.reason_deleg_default, base.reason_deleg_default),
+                ("delegation:attempt", got.reason_deleg_attempt, base.reason_deleg_attempt),
+                ("diverged", got.diverged, base.diverged),
                 ("ttp-head", got.reason_ttp_head, base.reason_ttp_head),
                 ("nttp-type", got.reason_nttp_type, base.reason_nttp_type),
                 ("reach-short", got.reason_reach_short, base.reason_reach_short),
@@ -727,9 +783,19 @@ mod tests {
         let raw = "\
 census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=1 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
 census kind=partial complete=0 no_account=0 unaccounted=3 foreign=1 expanded=0 not_reached=0 misses=1 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=designator:1 ttp_head=- nttp_type=- reach_short_roles=-
+census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked_attempt=1
+census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
+census-spec-misses 3
+census-spec-misses 2
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
+        assert_eq!(rep.spec_misses, 5);
+        assert_eq!(rep.kinds["alias"].failed, 1);
+        assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);
+        assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);
+        assert_eq!(rep.kinds["deduce"].rejected, 1);
+        assert_eq!(rep.kinds["deduce"].diverged, 1);
         let text = rep.format_text();
         let back = CensusReport::parse_text(&text).expect("parse");
         assert_eq!(back, rep);

@@ -71,21 +71,25 @@ impl DeduceMatchOpts {
 impl Sema<'_, '_> {
     /// Enters the operand of `decltype(e)`: unevaluated, calls of an
     /// incomplete class result deferred ([dcl.type.decltype]/2), and clang's
-    /// `LambdaContextDecl` cleared (WP-3956).
-    pub fn enter_decltype(&mut self) {
+    /// `LambdaContextDecl` cleared (WP-3956). Returns the expression
+    /// arena length so only this operand's references are completed.
+    pub fn enter_decltype(&mut self) -> usize {
         self.enter_unevaluated();
         self.decltype_calls.push((self.unevaluated, Vec::new()));
+        self.ast.exprs.len()
     }
 
     /// Leaves the operand `e` (`None` after a parse error) of
     /// `decltype(e)`: the deferred calls other than `e` itself (under
     /// parentheses and as the right operand of a comma) need a complete
-    /// result type (clang `ActOnDecltypeExpression`).
-    pub fn exit_decltype(&mut self, e: Option<ExprId>) {
+    /// result type (clang `ActOnDecltypeExpression`). Returns true if
+    /// the operand had a pending reference to a member without an object.
+    pub fn exit_decltype(&mut self, e: Option<ExprId>, mark: usize) -> bool {
         self.exit_unevaluated();
-        let Some((_, calls)) = self.decltype_calls.pop() else { return };
-        if calls.is_empty() {
-            return;
+        let invalid = self.flush_member_refs_since(mark);
+        let Some((_, calls)) = self.decltype_calls.pop() else { return invalid };
+        if invalid || calls.is_empty() {
+            return invalid;
         }
         let exempt = e.and_then(|e| self.decltype_top_call(e));
         for c in calls {
@@ -98,6 +102,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        false
     }
 
     /// Enters the operand of `noexcept(e)`: unevaluated, with clang's
@@ -203,20 +208,11 @@ impl Sema<'_, '_> {
     /// `e` was parsed as an unevaluated operand.
     pub fn act_on_decltype(&mut self, e: ExprId, _loc: Loc, _rparen: Loc) -> Option<QualType> {
         let e = self.resolve_single_overload_candidate(e);
-        if self.is_err_expr(e) || self.check_overload_use(e) {
-            return None;
-        }
         // `decltype(C::f)` of a non-static member function: the operand is
         // a full-expression ([intro.execution]/5) naming the member without
         // an object ([expr.prim.id.general]/4), diagnosed here so that a
         // substitution fails in its SFINAE context ([temp.deduct.general]/8).
-        let x = self.ignore_parens(e);
-        if let Some(r) = self.member_refs.get(&x).copied()
-            && r.error
-            && self.kind_of(r.decl) == DeclKind::CXXMethod
-        {
-            self.member_refs.remove(&x);
-            self.error(DiagId::sema_member_call_without_object, self.eloc(x));
+        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_overload_use(e) {
             return None;
         }
         // A bound member function or builtin function operand can only be

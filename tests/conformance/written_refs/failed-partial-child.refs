@@ -1,0 +1,30 @@
+7:42-7:43  type  'T' -> T@7:16 in=enable_if@7:26
+7:26-7:35  spec-target  'enable_if' -> enable_if@6:39 in=enable_if@7:26
+7:60-7:61  type  'T' -> T@7:16 in=enable_if::type@7:53
+8:48-8:49  expr  'B' -> B@8:15 in=En@8:24
+8:38-8:47  nns  'enable_if' -> enable_if@6:39 in=En@8:24
+8:52-8:56  type  'type' -> (dependent) q=8:38 in=En@8:24 dep-lookup=type-member
+8:52-8:56  type  'type' -> (unresolved) key=alias:En@8:24<false> naming=enable_if<false>@6:39 failed
+17:28-17:29  type  'T' -> T@17:16 in=S@17:26
+17:34-17:35  nns  'T' -> T@17:16 in=S@17:26
+17:37-17:39  expr  'ok' -> (dependent) q=17:34 in=S@17:26 dep-lookup=type-member
+17:37-17:39  expr  'ok' -> X::ok@13:25 key=partial:S@17:26<X, void> failed
+17:31-17:33  template  'En' -> En@8:24 in=S@17:26
+17:26-17:27  spec-target  'S' -> S@16:40 in=S@17:26
+19:39-19:40  type  'T' -> T@19:16 in=Selects@19:27
+19:37-19:38  nns  'S' -> S@16:40 in=Selects@19:27
+19:43-19:51  expr  'selected' -> (dependent) q=19:37 in=Selects@19:27 dep-lookup=type-member
+19:43-19:51  expr  'selected' -> S<X>::selected@16:66 spec=Selects@19:27
+19:43-19:51  expr  'selected' -> S<X>::selected@16:66 key=sat:Selects@19:27<X> unsatisfied
+23:24-23:25  type  'X' -> X@9:8 in=static_assert@23:1
+23:16-23:23  concept  'Selects' -> Selects@19:27 in=static_assert@23:1
+keys  key=alias:En@8:24<false> rows=1 unaccounted=0 failed
+keys  key=alias:En@8:24<false> fail=sema_typename_nested_not_found_enable_if at=8:52
+keys  key=partial:S@17:26<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:S@17:26<X, void> fail=child child=alias:En@8:24<false>
+keys  key=partial:S@17:26<X, void> delegation=alias:En@8:24<false>
+keys  key=partial:S@17:26<X, void> root[0]=X
+keys  key=partial:S@17:26<X, void> root[1]=failed
+keys  key=sat:Selects@19:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Selects@19:27<X> delegation=partial:S@17:26<X, void>
+keys  key=sat:Selects@19:27<X> root[0]=S<X>::selected

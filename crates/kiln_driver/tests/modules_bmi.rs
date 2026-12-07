@@ -330,6 +330,37 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
+/// WP-4563, WP-4655. The importer validates older constant sections
+/// and re-evaluates their source under the current policy.
+#[test]
+fn old_evaluation_policies_recompute_capsule_constants() {
+    use kiln_pp::bmi;
+
+    let d = scratch("old-nttp-deduction-constants");
+    std::fs::write(d.join("m.cppm"), "export module m;\nexport constexpr int value = 1;\n")
+        .unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 0);\n").unwrap();
+    ok(&d, &["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    // Keep source offsets unchanged while making its value differ from
+    // the carried result.
+    source.text = source.text.replace("value = 1", "value = 0");
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    let args = &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+    let fresh = kiln(&d, args);
+    assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
+    assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
+
+    for version in [7u32, 8, 9] {
+        let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+        assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
+        constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        ok(&d, args);
+    }
+}
+
 /// A damaged kind-2 file is a diagnostic, never a crash: truncations and
 /// flips (caught by the checksum), and a damaged carried-constants
 /// section behind a valid checksum (caught by its own reader).
@@ -2283,6 +2314,117 @@ const IMGD_RUN: &str =
 const IMGD_ERR: &str =
     include_str!("../../../tests/conformance/module.interface/image-deptypes-errors.cpp");
 
+#[test]
+fn native_partial_matching_keeps_the_producers_concept_result() {
+    // WP-4650, [temp.spec.partial.match]. Loading the completed P<X> must
+    // preserve the producer's choice before HasBar's definition is loaded.
+    let module = r"export module chosen;
+export {
+namespace N { struct X {}; struct Y {}; }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> struct Tr { static constexpr bool value = HasBar<T>; };
+template<bool> struct Bv {};
+template<class T, class = Bv<true>> struct P { static constexpr bool value = false; };
+template<class T> struct P<T, Bv<Tr<T>::value>> { static constexpr bool value = true; };
+PROOF_DECLARATION
+constexpr bool warmed = P<N::X>::value;
+}
+";
+    let use_module = "import chosen;\nstatic_assert(warmed == EXPECTED);\n\
+                      static_assert(P<N::X>::value == EXPECTED);\n\
+                      static_assert(!P<N::Y>::value);\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for proof in [false, true] {
+            let d = scratch("image-partial-concept-result");
+            let bar = if proof { "namespace N { void bar(X); }" } else { "" };
+            std::fs::write(d.join("m.cppm"), module.replace("PROOF_DECLARATION", bar)).unwrap();
+            std::fs::write(d.join("u.cpp"), use_module.replace("EXPECTED", &proof.to_string()))
+                .unwrap();
+            for recording in [false, true] {
+                let args = ["-std=c++20", compat, "-v"];
+                let common = || args.into_iter().chain(recording.then_some("-fkiln-written-refs"));
+                let pre = common()
+                    .chain(["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
+                    .collect::<Vec<_>>();
+                let o = kiln(&d, &pre);
+                assert_eq!(o.code, 0, "{compat} {proof} {recording}: {}", o.stderr);
+                let has_image = o.stderr.contains("with a declaration image of ");
+                if !recording {
+                    assert!(has_image, "{compat} {proof}: {}", o.stderr);
+                }
+                let replay = common()
+                    .chain([
+                        "-fno-kiln-bmi-image",
+                        "-fsyntax-only",
+                        "-fmodule-file=chosen=m.pcm",
+                        "u.cpp",
+                    ])
+                    .collect::<Vec<_>>();
+                ok(&d, &replay);
+                let image_file = if has_image {
+                    blank_source(&d, "m.pcm", "blank.pcm");
+                    "-fmodule-file=chosen=blank.pcm"
+                } else {
+                    "-fmodule-file=chosen=m.pcm"
+                };
+                let image = common()
+                    .chain(["-fkiln-bmi-image", "-fsyntax-only", image_file, "u.cpp"])
+                    .collect::<Vec<_>>();
+                let o = kiln(&d, &image);
+                assert_eq!(o.code, 0, "{compat} {proof} {recording}: {}", o.stderr);
+                assert_eq!(
+                    o.stderr.contains("imported 'chosen' from its declaration image"),
+                    has_image,
+                    "{}",
+                    o.stderr
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn native_partial_deduced_arguments_with_written_refs() {
+    // [temp.spec.partial.match]. The member's alias needs the selected
+    // partial's argument int, which differs from the primary's int*.
+    let d = scratch("image-partial-args-with-refs");
+    std::fs::write(
+        d.join("m.cppm"),
+        r"export module selected;
+export {
+template<class T> struct P { static constexpr int value = 1; };
+template<class T> struct P<T*> { using Elem = T; static constexpr int value = sizeof(T); };
+struct Complete { P<int*> field; };
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import selected;\n\
+        static_assert(__is_same(decltype(Complete::field)::Elem, int));\n\
+        static_assert(P<int*>::value == sizeof(int));\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-v", "-fkiln-written-ref-keys", "-fkiln-bmi-image"];
+        let args =
+            common.into_iter().chain(["--precompile", "m.cppm", "-o", "m.pcm"]).collect::<Vec<_>>();
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains("with a declaration image of "), "{}", o.stderr);
+        blank_source(&d, "m.pcm", "blank.pcm");
+        let args = common
+            .into_iter()
+            .chain(["-fsyntax-only", "-fmodule-file=selected=blank.pcm", "u.cpp"])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            image_notes(&d, &args),
+            ["note: imported 'selected' from its declaration image"]
+        );
+    }
+}
+
 /// Builds module `name` from `src` with a declaration image, then checks
 /// that with the unit's source blanked `run` still links and prints
 /// `stdout`, that its IR is the replay's, and that `err`'s diagnostics
@@ -2516,6 +2658,47 @@ fn kind2_declaration_image_lambdas() {
     let (_dir, errs) = image_round_trip("image-lf", "imglf", IMGLF, IMGLF_RUN, err, "");
     let want = "cannot be assigned because its copy assignment operator is implicitly deleted";
     assert!(errs.contains(want), "{errs}");
+}
+
+/// WP-4655: a qualified initializer's lexical lookup context must not
+/// change the closure context carried by a declaration image.
+#[test]
+fn kind2_declaration_image_lambda_in_qualified_initializer() {
+    let src = "\
+export module m;
+export struct C { static int s; };
+int C::s = [] { return 13; }();
+export int value() { return C::s; }
+constexpr int pick(int) { return 41; }
+namespace legacy {
+  namespace fs { template<class U> constexpr int pick(U) { return 13; } }
+  template<class T> struct D { static const int result; };
+  template<class T> extern const int ns_result;
+}
+template<class T> const int legacy::D<T>::result = [] {
+  using namespace fs;
+  return pick(T{});
+}();
+template<class T> const int legacy::ns_result = [](auto q) {
+  using namespace fs;
+  return pick(q);
+}(T{});
+export template<class T> constexpr int probe() { return legacy::D<T>::result; }
+export template<class T> constexpr int probe_ns() { return legacy::ns_result<T>; }
+";
+    let run = "\
+import m;
+extern \"C\" int printf(const char *, ...);
+static_assert(probe<int>() == 41);
+static_assert(probe<long>() == 13);
+static_assert(probe_ns<int>() == 13);
+static_assert(probe_ns<long>() == 13);
+int main() { printf(\"%d\\n\", value()); }
+";
+    let err = "import m;\nstatic_assert(sizeof(C::s) == 0);\n";
+    let (_, errs) =
+        image_round_trip("image-qualified-initializer-lambda", "m", src, run, err, "13\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
 }
 
 /// WP-4050: a carried call with a function-template default argument
@@ -4238,8 +4421,13 @@ fn assert_repro_decl_file_ranges(label: &str, dir: &Path, args: &[String]) {
             Err(FileRangeError::SpansFiles),
             "{label}: h has interior #include sa.h"
         );
+        let ns = find("N", DeclKind::Namespace);
+        // WP-4533: empty specifiers still mark their position in both
+        // the source and the imported namespace opening.
+        let ns_def = ast.namespace_def(ns).unwrap();
+        assert!(ns_def.has_attrs && ns_def.attrs_before_name && ns_def.attrs_after_name, "{label}");
         assert_eq!(
-            ast.decl_file_range(find("N", DeclKind::Namespace), sm),
+            ast.decl_file_range(ns, sm),
             Err(FileRangeError::SpansFiles),
             "{label}: N has interior #include sa.h"
         );
@@ -4286,7 +4474,7 @@ fn image_decl_file_range_preserves_interior_errors_and_ok_controls() {
                  export int h() {\n\
                  #include \"sa.h\"\n\
                  return 1; }\n\
-                 export namespace N {\n\
+                 export namespace [[]] N [[]] {\n\
                  #include \"sa.h\"\n\
                  int n_val = 1;\n\
                  }\n\
@@ -8313,4 +8501,225 @@ int main() {
     ok(&d, &["use_all.o", "-o", "use_all"]);
     let run = Command::new(d.join("use_all")).output().unwrap();
     assert!(run.status.success(), "use_all failed: {:?}", run.status.code());
+}
+
+/// WP-4668: native BMI declaration images carry both `COLD_DTOR_WRITTEN`
+/// (`ExprArena::dtor_written_type`) and the companion `RefRole::Type`
+/// written-reference entries for explicit destructor calls.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end BMI image precompile + import + AST test")]
+fn destructor_written_types_round_trip_through_bmi_image() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::RefRole;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    const MOD: &str = "\
+export module dtor_mod;
+export struct Impl { ~Impl() {} };
+export template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+export namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+}
+export namespace legacy::detail {
+struct Item { ~Item() {} };
+}
+export namespace legacy {
+struct Wrapper {
+  detail::Item member;
+  void destroy() { member.detail::Item::~Item(); }
+};
+}
+export namespace fwd_ns {
+class Buf;
+template <class T> T as();
+class Buf { public: ~Buf() {} };
+inline void destroy_unqual() { as<Buf>().~Buf(); }
+}
+export namespace scalar_ns { using ScalarAlias = int; }
+export inline void destroy_alias(detail::Box *bp, int *ip) {
+  using namespace detail;
+  bp->~BoxAlias();
+  ip->scalar_ns::ScalarAlias::~ScalarAlias();
+}
+";
+    const IMP: &str = "\
+import dtor_mod;
+void force(Expected<int> *e, detail::Box *b, int *ip) {
+  e->~Expected();
+  destroy_alias(b, ip);
+  fwd_ns::destroy_unqual();
+  legacy::Wrapper w;
+  w.destroy();
+}
+";
+    let d = scratch("dtor-written-types-bmi");
+    let mod_path = d.join("dtor_mod.cppm");
+    let pcm_path = d.join("dtor_mod.pcm");
+    let imp_path = d.join("imp.cpp");
+    std::fs::write(&mod_path, MOD).unwrap();
+    std::fs::write(&imp_path, IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-refs",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "dtor_mod.cppm",
+            "-o",
+            "dtor_mod.pcm",
+        ],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let check_imp = kiln(
+        &d,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=dtor_mod=dtor_mod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(check_imp.code, 0, "importer failed:\n{}", check_imp.stderr);
+    assert!(
+        check_imp.stderr.contains("imported 'dtor_mod' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        check_imp.stderr
+    );
+
+    let args = vec![
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        format!("-fmodule-file=dtor_mod={}", pcm_path.to_str().unwrap()),
+        imp_path.to_str().unwrap().to_owned(),
+    ];
+    let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let error_sym = ast.symbols().intern("error_type");
+        let mut typedef_decls = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            if ast.exprs.get(e).kind() == ExprKind::MemberExpr
+                && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+                && let Some(qt) = ast.exprs.dtor_written_type(e)
+                && let TypeView::Typedef { decl, .. } = ast.types.view(qt.ty())
+                && ast.decls.get(decl).name().as_ident() == Some(error_sym)
+            {
+                typedef_decls.push(decl);
+            }
+        }
+        assert_eq!(
+            typedef_decls.len(),
+            2,
+            "expected imported pattern + Expected<int> instantiation dtor_written_type"
+        );
+        assert_ne!(typedef_decls[0], typedef_decls[1]);
+
+        let refs = &ast.written_refs;
+        let has_linked = |name: &str| {
+            let sym = ast.symbols().intern(name);
+            refs.iter().any(|(id, r)| {
+                r.role == RefRole::Type
+                    && refs.tilde(id).is_some()
+                    && r.entity.is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(sym))
+                    && refs.dtor_primary(id).is_some_and(|p| {
+                        refs.get(p).role == RefRole::Member && refs.dtor_companion(p) == Some(id)
+                    })
+            })
+        };
+        assert!(has_linked("error_type"), "missing linked companion ~error_type after BMI import");
+        assert!(has_linked("Item"), "missing linked companion qualified ~Item after BMI import");
+        assert!(has_linked("Buf"), "missing linked companion unqualified ~Buf after BMI import");
+        let box_alias_sym = ast.symbols().intern("BoxAlias");
+        let has_box_alias_route = refs.iter().any(|(id, r)| {
+            r.role == RefRole::Type
+                && refs.tilde(id).is_some()
+                && r.entity
+                    .is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(box_alias_sym))
+                && refs.using_directive(id).is_some()
+                && refs.dtor_primary(id).is_some_and(|p| refs.dtor_companion(p) == Some(id))
+        });
+        assert!(has_box_alias_route, "missing linked BoxAlias udir route after BMI import");
+        let scalar_sym = ast.symbols().intern("ScalarAlias");
+        let scalar_tilde = refs
+            .iter()
+            .find(|&(id, r)| {
+                r.role == RefRole::Type
+                    && refs.tilde(id).is_some()
+                    && r.entity
+                        .is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(scalar_sym))
+            })
+            .map(|(id, _)| id)
+            .expect("missing scalar pseudo-dtor after BMI import");
+        assert_eq!(refs.dtor_primary(scalar_tilde), None);
+    })
+    .unwrap();
+    assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+}
+
+/// WP-4670: a module interface unit whose valid SFINAE-failed function template
+/// deduction leaves an `INVALID` specialization in its declaration list still
+/// emits a BMI declaration image and imports cleanly with written-reference
+/// flags and substitution keys OFF.
+#[test]
+fn invalid_sfinae_specialization_imports_from_bmi_image_keys_off() {
+    const MOD: &str = "\
+export module m;
+export {
+template<class T> typename T::missing fail_fn(T);
+inline long fail_fn(...) { return 7; }
+struct Empty {};
+inline long trigger() { return fail_fn(Empty{}); }
+}
+";
+    const IMP: &str = "\
+import m;
+long use() { return trigger() + fail_fn(Empty{}); }
+";
+    let d = scratch("invalid-sfinae-spec-bmi-keys-off");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp =
+        kiln(&d, &["-v", "-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
 }

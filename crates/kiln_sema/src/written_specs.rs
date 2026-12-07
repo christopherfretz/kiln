@@ -13,7 +13,7 @@ use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId,
-    SpecUnkeyedKind, SubstRef, WrittenRefId,
+    SpecUnkeyedKind, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -22,7 +22,7 @@ use kiln_source::fx::FxHashMap;
 use crate::Sema;
 use crate::templ::stack::{FrameKind, InstFrame};
 use crate::templ::written::WrittenKey;
-use crate::written_keys::RowKeys;
+use crate::written_keys::{RowKeys, attempt_rows_cover};
 use crate::written_refs::Target;
 
 /// What [`Sema::push_written_spec_with`] recorded: the per-specialization
@@ -37,6 +37,17 @@ pub(crate) struct WrittenPush {
 enum WrittenSpecContext {
     Rows(DeclId, Option<SpecUnkeyedKind>),
     GuideMiss(DeclId),
+}
+
+/// A written deduction's provisional lookup evidence. A failed attempt
+/// retains the reached occurrences and charges the key that used it.
+#[derive(Debug)]
+pub(crate) struct WrittenLookupAttempt {
+    owner: DeclId,
+    depth: usize,
+    pub(crate) occurrences: Vec<WrittenRefId>,
+    caller: Option<crate::written_keys::KeyScopeMark>,
+    has_child_attempt: bool,
 }
 
 /// The only covered substitutions that can finish without a resolution row
@@ -278,10 +289,9 @@ impl Sema<'_, '_> {
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation => {}
                 FrameKind::AliasTemplate => {
-                    // A dependent alias expansion belongs to the enclosing
-                    // pattern. The key contract starts at concrete arguments.
-                    let concrete = self.templ.dependent_subst_frame != Some(i + 1);
-                    return Some(Rows(f.template, concrete.then_some(SpecUnkeyedKind::Alias)));
+                    // A dependent expansion can bind a name without
+                    // producing an Alias key (WP-4658).
+                    return Some(Rows(f.template, Some(SpecUnkeyedKind::Alias)));
                 }
                 FrameKind::DefaultTemplateArg => {
                     return Some(Rows(f.template, Some(SpecUnkeyedKind::DefaultArg)));
@@ -488,7 +498,21 @@ impl Sema<'_, '_> {
                 self.defer_written_spec(w, keys, x);
             }
             Target::Decl(d, f) => {
-                self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
+                if r.role == RefRole::Type
+                    && self.kind_of(d) == DeclKind::CXXDestructor
+                    && let Some(dt) = self.ast.exprs.dtor_written_type(peeled)
+                {
+                    let e = self.written_type_entity(dt, 0);
+                    self.push_written_spec(
+                        w,
+                        keys,
+                        e.map(|x| x.0),
+                        e.and_then(|x| x.1),
+                        last_naming.or(nns_class),
+                    );
+                } else {
+                    self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
+                }
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
@@ -509,14 +533,19 @@ impl Sema<'_, '_> {
             // (WP-4254, §18.14.2).
             Target::Unresolved if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_unresolved_or_poison(w, k);
-                    if self.in_requirement_for_scope(k) {
+                    let qualifier = nns.or(fallback_nns);
+                    let naming =
+                        last_naming.or_else(|| qualifier.and_then(|n| self.written_nns_class(n)));
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming, None);
+                    if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
                             w,
                             RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
-                            nns.or(fallback_nns),
+                            qualifier,
                         );
                     }
+                } else {
+                    self.note_skip_failed_lookup(w);
                 }
                 return;
             }
@@ -731,14 +760,21 @@ impl Sema<'_, '_> {
         }
         let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
         if let Some(k) = keys.key
-            && self.in_requirement_for_scope(k)
+            && self.records_unresolved_prefix(k)
         {
-            self.key_scope_unresolved_or_poison(w, k);
+            let _ = self.key_scope_unresolved_lookup(
+                w,
+                k,
+                nns.and_then(|n| self.written_nns_class(n)),
+                None,
+            );
             self.note_written_spec_qualifiers(
                 w,
                 RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 nns,
             );
+        } else if keys.key.is_none() {
+            self.note_skip_failed_lookup(w);
         }
     }
 
@@ -772,11 +808,11 @@ impl Sema<'_, '_> {
             return;
         }
         if self.nns_has_unsubstituted(prefix) {
-            self.poison_requirement_key_scope();
+            self.poison_failed_lookup_prefix();
             return;
         }
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
-            self.poison_requirement_key_scope();
+            self.poison_failed_lookup_prefix();
             return;
         };
         let target = if let Some(fail_loc) = stop_loc {
@@ -796,21 +832,28 @@ impl Sema<'_, '_> {
             (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
         };
         let Some(qid) = target else {
-            self.poison_requirement_key_scope();
+            self.poison_failed_lookup_prefix();
             return;
         };
         let keys = self.written_row_keys(qid, Some(node));
         if let Some(k) = keys.key
-            && self.in_requirement_for_scope(k)
+            && self.records_unresolved_prefix(k)
         {
             if mark_unresolved {
-                self.key_scope_unresolved_or_poison(qid, k);
+                let _ = self.key_scope_unresolved_lookup(
+                    qid,
+                    k,
+                    prefix.and_then(|n| self.written_nns_class(n)),
+                    None,
+                );
             }
             self.note_written_spec_qualifiers(
                 qid,
                 RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 prefix,
             );
+        } else if keys.key.is_none() && mark_unresolved {
+            self.note_skip_failed_lookup(qid);
         }
     }
 
@@ -890,20 +933,24 @@ impl Sema<'_, '_> {
     /// name it substituted at `at` (§18.9.4 "Misses"): the row it would
     /// have recorded for the current specialization is counted instead of
     /// dropped, so a client can tell an incomplete table from a name never
-    /// substituted. A guide transform can also record a miss before a
-    /// concrete specialization has been formed.
+    /// substituted. A key counts its own concrete miss. A partial match
+    /// without a specialization-row owner only needs the keyed count.
+    /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if concrete {
-            self.note_key_scope_miss();
+        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
+        if concrete && (key.is_none() || key == Some(SubstKind::Deduction)) {
+            self.note_deduced_default_miss();
         }
+        let partial_match = key == Some(SubstKind::PartialMatch);
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
             }
+            None if partial_match => {}
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
                 // Matching substituted a written argument, but the nearest
                 // occurrence of its interned type can be in the body. Use the
-                // partial's template-id as the anchor in either key mode.
+                // partial's template-id as the anchor for an unkeyed miss.
                 if let Some((_, pending)) = self.key_scopes.partial_misses.last_mut() {
                     *pending = Some(miss);
                 }
@@ -932,6 +979,259 @@ impl Sema<'_, '_> {
             // lookup memo, even though its frame has already been popped.
             self.ast.written_refs.note_spec_miss(miss);
         }
+    }
+
+    /// Starts a deduction that may reach a written lookup without producing
+    /// a specialization or a successful match key.
+    pub(crate) fn begin_written_substitution_attempt(
+        &mut self,
+        template: DeclId,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+    ) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
+        let owner = self
+            .written_partial_pattern(template)
+            .or_else(|| self.written_template_owner(template).map(|d| self.ast.first(d)));
+        let Some(owner) = owner else { return false };
+        let depth = self.inst.stack.len();
+        self.key_scopes.substitution_attempts.push(WrittenLookupAttempt {
+            owner,
+            depth,
+            occurrences: Vec::new(),
+            caller,
+            has_child_attempt: false,
+        });
+        true
+    }
+
+    /// Snapshot of the innermost active substitution attempt's occurrences so
+    /// a nested alias or default-argument substitution can strip the
+    /// occurrences its committed key already covers.
+    pub(crate) fn written_substitution_attempt_mark(&self) -> Option<(usize, usize)> {
+        self.key_scopes
+            .substitution_attempts
+            .last()
+            .map(|a| (self.key_scopes.substitution_attempts.len(), a.occurrences.len()))
+    }
+
+    /// Removes occurrences recorded since `mark` that committed key `key`
+    /// covers, while remembering that a child substitution ran so an unkeyed
+    /// enclosing deduction still notifies its caller on failure.
+    pub(crate) fn cover_attempt_occurrences_with_key(
+        &mut self,
+        mark: Option<(usize, usize)>,
+        key: SubstKeyId,
+    ) {
+        let Some((len, from)) = mark else { return };
+        if self.key_scopes.substitution_attempts.len() != len {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last_mut() else { return };
+        if from > attempt.occurrences.len() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let rows = refs.subst_rows(key);
+        let outcome = refs.subst_key(key).outcome;
+        let mut i = from;
+        let mut removed = false;
+        while i < attempt.occurrences.len() {
+            if attempt_rows_cover(rows, attempt.occurrences[i]) {
+                attempt.occurrences.remove(i);
+                removed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if removed || outcome == SubstOutcome::Failed {
+            attempt.has_child_attempt = true;
+        }
+    }
+
+    pub(crate) fn end_written_substitution_attempt(
+        &mut self,
+        active: bool,
+    ) -> Option<WrittenLookupAttempt> {
+        active.then(|| self.key_scopes.substitution_attempts.pop()).flatten()
+    }
+
+    /// Replace the caller's miss with an edge to an actual key and keep the
+    /// per-occurrence misses for any lookup that key does not cover.
+    pub(crate) fn record_discarded_partial(
+        &mut self,
+        attempt: Option<WrittenLookupAttempt>,
+        key: Option<SubstKeyId>,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+    ) {
+        self.record_discarded_attempt(attempt, key, caller, false);
+    }
+
+    /// Replace the caller's miss with an edge to an actual attempt key
+    /// (`PartialMatch` or `Deduction`, `Failed` or `Rejected`) and keep
+    /// per-occurrence misses for any lookup that key does not cover.
+    pub(crate) fn record_discarded_attempt(
+        &mut self,
+        attempt: Option<WrittenLookupAttempt>,
+        key: Option<SubstKeyId>,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+        memo_hit: bool,
+    ) {
+        if let Some(key) = key {
+            let k = *self.ast.written_refs.subst_key(key);
+            self.note_attempt_edge(caller, k.kind, k.template, k.args, k.extra);
+        }
+        let Some(WrittenLookupAttempt {
+            owner: spec, occurrences, caller, has_child_attempt, ..
+        }) = attempt
+        else {
+            return;
+        };
+        let memo_missed = memo_hit
+            && key.is_none()
+            && self.ast.redecls_of(spec).any(|d| self.ast.written_refs.has_spec_miss_for(d));
+        if key.is_none() && (!occurrences.is_empty() || has_child_attempt || memo_missed) {
+            self.note_rejected_deduction_miss(caller);
+        }
+        let refs = &mut self.ast.written_refs;
+        for w in occurrences {
+            if key.is_some_and(|k| {
+                matches!(refs.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                    && attempt_rows_cover(refs.subst_rows(k), w)
+            }) {
+                continue;
+            }
+            refs.note_spec_miss(SpecMiss { spec, at: refs.get(w).range.lo });
+        }
+    }
+
+    /// Reusing a completed selection bypasses deduction of its partials. A
+    /// compatible, unselected partial with an ordinary miss can affect this
+    /// choice. A selection completed in unrecorded source can have lost
+    /// those misses entirely. Preserve the caller's conservative account
+    /// without rerunning selection or attaching new occurrence misses.
+    pub(crate) fn note_reused_partial_selection(&mut self, spec: DeclId) {
+        use kiln_ast::templates::SpecKind;
+        use kiln_ast::written_refs::Unrecorded;
+
+        let Some(caller) = self.deduction_caller_mark() else { return };
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        let candidates = ast.templates.partials_of(info.template);
+        if info.kind == SpecKind::ExplicitSpecialization
+            || candidates.is_empty()
+            || (refs.spec_misses().is_empty()
+                && refs.unrecorded().is_empty()
+                && !refs.subst_keys_on())
+        {
+            return;
+        }
+
+        let sm = self.diags.sm();
+        let at = if info.point_of_instantiation.is_valid() {
+            info.point_of_instantiation
+        } else {
+            ast.decls.get(spec).loc()
+        };
+        let unrecorded = sm.offset_of(sm.expansion_loc(at)).is_some_and(|(file, _)| {
+            refs.unrecorded().iter().any(|u| match u {
+                Unrecorded::Prefix { files } | Unrecorded::PrefixKeys { files } => {
+                    file.index() < *files as usize
+                }
+                Unrecorded::Module { files, .. } | Unrecorded::ModuleKeys { files, .. } => {
+                    files.contains(&file)
+                }
+                Unrecorded::ModuleKeysLeftOut { .. } => false,
+            })
+        });
+        let selected = self.written_partial_pattern(info.from).map(|p| ast.first(p));
+        let canonical = ast.types.canonical_args(info.args);
+        let args = ast.types.args(canonical);
+        let mut may_have_missed = false;
+        let mut keys = Vec::new();
+        for &id in candidates {
+            let Some(p) = ast.templates.partial(id) else { continue };
+            let owner = self.written_partial_pattern(p.partial).unwrap_or(p.partial);
+            if selected == Some(ast.first(owner)) {
+                continue;
+            }
+            let partial = ast.first(p.partial);
+            let keyed = refs.subst_key_of(SubstKind::PartialMatch, partial, canonical, 0).is_some();
+            let missed = unrecorded || ast.redecls_of(owner).any(|d| refs.has_spec_miss_for(d));
+            if !keyed && !missed {
+                continue;
+            }
+            let shapes = ast.templates.partial_shapes(p);
+            if shapes.len() != args.len()
+                || !shapes.iter().zip(args).all(|(s, &a)| s.admits(&ast.types, a))
+            {
+                continue;
+            }
+            if keyed {
+                keys.push(partial);
+            } else {
+                may_have_missed = true;
+            }
+        }
+        for partial in keys {
+            self.note_partial_attempt_edge(Some(caller), partial, canonical);
+        }
+        if may_have_missed {
+            self.note_cached_deduction_miss(caller);
+        }
+    }
+
+    /// Keep each actual dependent occurrence as an anchor if the attempt's
+    /// rows are later discarded. Nested instantiations own their own names.
+    pub(crate) fn note_attempted_written_lookup(&mut self, w: WrittenRefId) {
+        let Some(&WrittenLookupAttempt { owner, depth, .. }) =
+            self.key_scopes.substitution_attempts.last()
+        else {
+            return;
+        };
+        let r = self.ast.written_refs.get(w);
+        let at = r.range.lo;
+        let Some(frames) = self.inst.stack.frames.get(depth..) else { return };
+        if r.flags & REF_DEPENDENT != 0
+            && at.is_valid()
+            && !self.in_written_resolution_trial()
+            && !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (self
+                .lexical_written_template(w)
+                .is_some_and(|d| self.ast.first(d) == self.ast.first(owner))
+                || Self::attempt_dependent_lookup(frames))
+        {
+            let occurrences = &mut self
+                .key_scopes
+                .substitution_attempts
+                .last_mut()
+                .expect("active attempt")
+                .occurrences;
+            if occurrences.last() != Some(&w) {
+                occurrences.push(w);
+            }
+        }
+    }
+
+    /// Aliases and default arguments can perform lookups on behalf of
+    /// the enclosing deduction. Ordinary instantiations and satisfaction
+    /// checks record their own lookup evidence.
+    fn attempt_dependent_lookup(frames: &[InstFrame]) -> bool {
+        !frames.is_empty()
+            && frames.iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::AliasTemplate
+                        | FrameKind::DefaultTemplateArg
+                        | FrameKind::DefaultArgChecking
+                        | FrameKind::PriorArgSubstitution
+                        | FrameKind::DeducedArgSubstitution
+                        | FrameKind::ExplicitArgSubstitution
+                        | FrameKind::RequirementInstantiation
+                )
+            })
     }
 
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
@@ -1056,32 +1356,32 @@ impl Sema<'_, '_> {
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
-            // A name that fails in a SFINAE context records nothing
-            // anyway (§18.9.3).
+            // Failed SFINAE lookups have no specialization row (§18.9.3).
             if entity.is_some() || !self.inst.stack.is_sfinae() {
                 self.note_written_spec_miss(loc, entity.is_some());
             }
             return;
         };
         let keys = self.written_row_keys(w, Some(node));
-        // A substitution failure records nothing in `specs()` (§18.9.3);
-        // inside a requirement of a `requires`-expression it records an
-        // `(unresolved)` keyed row instead of poisoning the key scope
-        // (WP-4254, §18.14.2).
+        let naming = naming.or_else(|| nns.and_then(|n| self.written_nns_class(n)));
+        // A substitution failure records nothing in `specs()` (§18.9.3).
+        // A requirement or a failed partial can retain the negative lookup
+        // in its key (§18.14.2, §18.14.12).
         if entity.is_none() && self.inst.stack.is_sfinae() {
             if let Some(k) = keys.key {
-                self.key_scope_unresolved_or_poison(w, k);
-                if self.in_requirement_for_scope(k) {
+                let _ = self.key_scope_unresolved_lookup(w, k, naming, found);
+                if self.records_unresolved_prefix(k) {
                     self.note_written_spec_qualifiers(
                         w,
                         RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                         nns,
                     );
                 }
+            } else {
+                self.note_skip_failed_lookup(w);
             }
             return;
         }
-        let naming = naming.or_else(|| nns.and_then(|n| self.written_nns_class(n)));
         self.push_written_spec(w, keys, entity, found, naming);
         self.note_written_spec_qualifiers(w, keys, nns);
     }
@@ -1246,10 +1546,30 @@ impl Sema<'_, '_> {
     /// The pending rows of the rebuilt overload set `x` are dropped: a
     /// substitution failure records nothing (§18.9.3), and fails the
     /// substitution a key scope records.
-    fn drop_written_spec_pending(&mut self, x: ExprId) {
-        let _ = self.ast.written_refs.take_spec_outcome(x);
+    fn drop_written_spec_pending(
+        &mut self,
+        x: ExprId,
+        facts: Option<&crate::overload::adl::AdlFacts>,
+    ) {
+        let spec_outcome = self.ast.written_refs.take_spec_outcome(x);
         if let Some((w, k)) = self.ast.written_refs.take_subst_pending(x) {
-            self.key_scope_unresolved_or_poison(w, k);
+            // The overload resolver can already have consumed the live set.
+            let naming =
+                self.ast.exprs.member_overload(x).map(|m| m.naming_class).or_else(|| {
+                    self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n))
+                });
+            if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None)
+                && self.records_failed_attempt_lookup(k)
+                && let Some(facts) = facts
+            {
+                let adl = self.ast.written_refs.intern_adl(AdlSet::from_assoc(&facts.assoc));
+                let _ = self.key_scope_update(k, i, |row| {
+                    row.adl = Some(adl);
+                    row.how = RefLookup::Adl;
+                });
+            }
+        } else if let Some((w, _)) = spec_outcome {
+            self.note_skip_failed_lookup(w);
         }
     }
 
@@ -1294,7 +1614,7 @@ impl Sema<'_, '_> {
             // Overload resolution failed: the name stays unresolved, but
             // a substitution failure records nothing (§18.9.3).
             if self.inst.stack.is_sfinae() {
-                self.drop_written_spec_pending(x);
+                self.drop_written_spec_pending(x, facts);
                 return;
             }
             let Some(q) = self.resolve_written_spec(x, None, None, None) else { return };
@@ -1354,8 +1674,8 @@ impl Sema<'_, '_> {
         if how.is_none() && set.is_none() && routes.is_none() {
             return;
         }
-        if let Some(id) = p.spec {
-            let id = self.ast.written_refs.update_spec(id, |r| {
+        if let Some(old) = p.spec {
+            let id = self.ast.written_refs.update_spec(old, |r| {
                 if let Some(h) = how {
                     r.how = h;
                     // Found only by argument-dependent lookup, which
@@ -1371,6 +1691,7 @@ impl Sema<'_, '_> {
                     r.routes = Some(rs);
                 }
             });
+            self.rekey_scope_twin(old, id);
             // The argument-dependent lookup ran at the instantiation
             // (spec/ast.md §18.17.1 case (b)).
             self.set_written_adl_mark(id, facts.map(|f| f.decls));
@@ -1429,7 +1750,7 @@ impl Sema<'_, '_> {
     pub(crate) fn fail_written_spec(&mut self, x: ExprId) {
         if self.ast.written_refs.has_spec_pending() {
             if self.inst.stack.is_sfinae() {
-                self.drop_written_spec_pending(x);
+                self.drop_written_spec_pending(x, None);
                 return;
             }
             let _ = self.resolve_written_spec(x, None, None, None);
@@ -1451,8 +1772,10 @@ impl Sema<'_, '_> {
         let r = *self.ast.written_refs.get(w);
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
-        let routes =
-            if naming_class.is_none() { self.qualified_pattern_routes(w, entity) } else { None };
+        let routes = match naming_class {
+            Some(class) => self.specifier_member_pattern_routes(&r, class, entity, found),
+            None => self.qualified_pattern_routes(w, entity),
+        };
         let routes = routes.or_else(|| {
             entity.and_then(|d| {
                 self.unqualified_function_name(&r, d).map(|name| {
@@ -1592,13 +1915,19 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| {
-            if key.is_none()
-                && let Some(kind) = keys.template_kind
+            if let Some(kind) = keys.template_kind
+                && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
                 row.unkeyed = kind as u8;
             }
             let id = self.ast.written_refs.push_spec(row);
+            if let Some(kind) = keys.template_kind
+                && row.unkeyed == 0
+                && (entity.is_some() || builtin)
+            {
+                self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+            }
             self.capture_written_memo_row(id);
             id
         });
@@ -1654,7 +1983,7 @@ impl Sema<'_, '_> {
     }
 
     /// The class named by `nns` when it is a type specifier naming a class.
-    fn written_nns_class(&self, nns: NnsId) -> Option<DeclId> {
+    pub(crate) fn written_nns_class(&self, nns: NnsId) -> Option<DeclId> {
         match self.ast.types.nns_view(nns) {
             Nns::Type { ty, .. } => self.ast.types.as_record(ty),
             _ => None,
@@ -1759,9 +2088,9 @@ impl Sema<'_, '_> {
     /// The deduction of function template `ft` that began at `mark`
     /// ended, forming `spec` (`None`: it failed). The rows its default
     /// template arguments recorded, keyed by `ft` while the
-    /// specialization did not exist yet, become `spec`'s; a failed
-    /// deduction's are dropped, as its substitution failures record
-    /// nothing (§18.9.3).
+    /// specialization did not exist yet, become `spec`'s. A failed
+    /// deduction's rows are dropped and its attempt can report a miss
+    /// (§18.9.3).
     pub(crate) fn end_written_spec_deduction(
         &mut self,
         mark: (u32, u32),
@@ -1770,6 +2099,9 @@ impl Sema<'_, '_> {
     ) {
         let (smark, tlmark) = mark;
         let ft = self.ast.first(ft);
+        if spec.is_some() {
+            self.note_accepted_default_miss(ft, smark);
+        }
         let own: Vec<DeclId> = self
             .ast
             .written_refs

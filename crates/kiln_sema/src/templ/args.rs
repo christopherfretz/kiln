@@ -195,11 +195,15 @@ impl Sema<'_, '_> {
     fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
-        if !self.ast.written_refs.has_pattern_nodes() {
+        let ast = &self.ast;
+        if !ast.written_refs.has_pattern_nodes() && !ast.written_refs.subst_keys_on() {
             return p;
         }
-        let p = WrittenRefs::subst_written_decl(&self.ast, p);
-        if self.templ.default_locs.contains_key(&p) {
+        let p = WrittenRefs::subst_written_decl(ast, p);
+        if let Some(&owner) = ast.templates.inherited_defaults.get(p) {
+            return owner;
+        }
+        if ast.templates.defaults.get(p).is_some() || self.templ.default_locs.contains_key(&p) {
             return p;
         }
         let tmpl = WrittenRefs::subst_written_decl(&self.ast, tmpl);
@@ -214,7 +218,7 @@ impl Sema<'_, '_> {
         lists
             .iter()
             .filter_map(|l| l.get(i).copied())
-            .find(|o| self.templ.default_locs.contains_key(o))
+            .find(|&o| ast.templates.defaults.get(o).is_some())
             .unwrap_or(p)
     }
 
@@ -1250,7 +1254,26 @@ impl Sema<'_, '_> {
         prior: &[TemplateArg],
         at: Loc,
     ) -> Result<QualType, ()> {
-        let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        self.nttp_type_at_element(tmpl, depth, p, prior, at, None)
+    }
+
+    /// Substitute the parameter type of one element of a deduced pack.
+    /// The prior arguments include the packs expanded by its type.
+    pub(super) fn nttp_type_at_element(
+        &mut self,
+        tmpl: DeclId,
+        depth: u16,
+        p: DeclId,
+        prior: &[TemplateArg],
+        at: Loc,
+        element: Option<u32>,
+    ) -> Result<QualType, ()> {
+        let mut ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        if element.is_some()
+            && let Some(pattern) = crate::templ::pack::type_pattern(self, ty)
+        {
+            ty = pattern;
+        }
         if !self.is_instantiation_dependent_type(ty) {
             return Ok(ty);
         }
@@ -1259,6 +1282,7 @@ impl Sema<'_, '_> {
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
+            s.pack_index = element;
             // Its type starts at its decl-specifiers when known (so a
             // declarator like `auto (*P)(typename T::X)` finds names written
             // after `P`; spec/sema-templates.md §5.8).
@@ -1392,6 +1416,11 @@ impl Sema<'_, '_> {
         let declared =
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
         let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
+        let key = if substituted {
+            self.nttp_type_key(p).filter(|_| !prior.contains(&TemplateArg::NULL))
+        } else {
+            None
+        };
         if substituted {
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
@@ -1399,6 +1428,12 @@ impl Sema<'_, '_> {
             }
             let l = self.ast.types.arg_list(prior);
             self.set_frame_args(l);
+            // The alias's separate substitution key still needs the
+            // ordinary evidence for uncovered names in its parameter head.
+            // Audit (and charge a miss to) the caller without borrowing it.
+            if self.kind_of(tmpl) != DeclKind::TypeAliasTemplate {
+                self.borrow_nttp_type_key(key.map(|(owner, _)| owner));
+            }
         }
         let r = elem.map_or_else(|| self.nttp_type(tmpl, depth, p, prior, at), Ok).and_then(|t| {
             if substituted && !self.is_error_type(t) && !self.ast.types.is_dependent(t) {
@@ -1412,6 +1447,13 @@ impl Sema<'_, '_> {
         });
         if substituted {
             self.pop_inst_frame();
+            if r.is_ok()
+                || key.is_none_or(|(owner, _)| {
+                    self.key_scopes.scopes[owner.0 as usize].kind != SubstKind::Deduction
+                })
+            {
+                self.account_nttp_type_key(key.and_then(|(_, mark)| mark), p);
+            }
         }
         let pty = r?;
         if self.is_error_type(pty) {
@@ -2426,13 +2468,29 @@ impl Sema<'_, '_> {
         let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
         let mut default_key = None;
         let mut expected_key = None;
+        let mut default_deleg = None;
+        let mut parent_owner = None;
+        let mut trapped = 0;
+        let mut saved_first = None;
+        let mut attempt_mark = None;
+        let mut lambdas = 0;
         let a = if dependent {
             let so_far = self.ast.types.arg_list(prior);
             let owns_key = matches!(
                 self.kind_of(tmpl),
                 DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate
             );
-            let delegation = self.default_arg_delegation(tmpl, p, so_far, owns_key);
+            let delegation = self.default_arg_delegation(tmpl, source, so_far, owns_key);
+            parent_owner = delegation.and_then(|_| self.written_key_owner());
+            default_deleg = delegation;
+            let parent = delegation.and_then(|d| {
+                if self.default_arg_prior_is_dependent(d.args) {
+                    self.written_key_scope()
+                } else {
+                    self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                    None
+                }
+            });
             if owns_key {
                 expected_key = delegation;
             }
@@ -2442,14 +2500,26 @@ impl Sema<'_, '_> {
             if let Some(d) = delegation {
                 let refs = &self.ast.written_refs;
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
-                // A repeated completed substitution holds a Skip scope, so
-                // its ordinary rows are still recognized as keyed.
-                if (owns_key || !committed)
-                    && (committed || !refs.is_delegation_trivial(&self.ast, d))
-                {
+                // A repeated substitution holds a Skip scope so its rows stay
+                // keyed, its outcome is checked for divergence, and failed
+                // child defaults link to enclosing attempts.
+                if committed || !refs.is_delegation_trivial(&self.ast, d) {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );
+                    if let Some(key) = default_key {
+                        self.key_scope_defer_parent(key, parent);
+                    }
+                }
+            }
+            if default_key.is_some() || expected_key.is_some() {
+                trapped = self.sfinae_errors();
+                if default_key.is_some() {
+                    if self.inst.stack.is_sfinae() {
+                        saved_first = self.save_outer_sfinae_first(trapped);
+                    }
+                    attempt_mark = self.written_substitution_attempt_mark();
+                    lambdas = self.ast.exprs.lambdas.len();
                 }
             }
             self.set_frame_args(so_far);
@@ -2513,16 +2583,39 @@ impl Sema<'_, '_> {
                     }
                     res
                 });
-                self.finish_default_arg_key(default_key, expected_key, r);
                 self.pop_inst_frame();
+                self.finish_default_arg_key(
+                    default_key,
+                    expected_key,
+                    default_deleg,
+                    parent_owner,
+                    r,
+                    trapped,
+                    saved_first,
+                    attempt_mark,
+                    lambdas,
+                    false,
+                );
                 return r;
-            }
-            if r.is_err() {
-                self.finish_default_arg_key(default_key, expected_key, r);
             }
             // Substituted: the instantiation frame ends here (clang
             // `SubstDefaultTemplateArgument`).
             self.pop_inst_frame();
+            if r.is_err() {
+                self.finish_default_arg_key(
+                    default_key,
+                    expected_key,
+                    default_deleg,
+                    parent_owner,
+                    r,
+                    trapped,
+                    saved_first,
+                    attempt_mark,
+                    lambdas,
+                    false,
+                );
+                return Err(());
+            }
             r?
         } else {
             def
@@ -2534,7 +2627,18 @@ impl Sema<'_, '_> {
         if let Some(r_angle) = checking
             && !self.push_inst_frame(FrameKind::DefaultArgChecking, p, tmpl, r_angle)
         {
-            self.finish_default_arg_key(default_key, expected_key, Err(()));
+            self.finish_default_arg_key(
+                default_key,
+                expected_key,
+                default_deleg,
+                parent_owner,
+                Err(()),
+                trapped,
+                saved_first,
+                attempt_mark,
+                lambdas,
+                true,
+            );
             return Err(());
         }
         if let Some(id) = default_key {
@@ -2549,10 +2653,21 @@ impl Sema<'_, '_> {
             self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
-        self.finish_default_arg_key(default_key, expected_key, r);
         if checking.is_some() {
             self.pop_inst_frame();
         }
+        self.finish_default_arg_key(
+            default_key,
+            expected_key,
+            default_deleg,
+            parent_owner,
+            r,
+            trapped,
+            saved_first,
+            attempt_mark,
+            lambdas,
+            false,
+        );
         if cap_expr.is_some()
             && let Some(cap) = self.nttp_resolve.capture.pop()
             && r.is_ok()
@@ -2573,52 +2688,141 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Concrete prior arguments with a template-keyed default, or with an
-    /// enclosing key that delegates its substitution (WP-4465).
+    /// Owning class, variable and alias templates record definition-time
+    /// substitutions as well as concrete ones. A function default can only
+    /// delegate a concrete substitution (WP-4465).
     fn default_arg_delegation(
         &mut self,
         tmpl: DeclId,
-        p: DeclId,
+        source: DeclId,
         args: ArgListId,
         owns_key: bool,
     ) -> Option<SubstDelegation> {
         if !self.ast.written_refs.subst_keys_on()
             || (!owns_key && self.written_key_scope().is_none())
-            || self
-                .ast
-                .types
-                .arg_list_flags(args)
-                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            || matches!(
+                self.kind_of(tmpl),
+                DeclKind::TemplateTemplateParm | DeclKind::FunctionTemplate
+            )
         {
             return None;
         }
-        let d = SubstDelegation {
+        if self.default_arg_prior_is_dependent(args)
+            && (!owns_key || self.has_template_template_argument(args))
+        {
+            return None;
+        }
+        Some(SubstDelegation {
             kind: SubstKind::DefaultArg,
             template: self.ast.first(tmpl),
             args: self.ast.types.canonical_args(args),
-            extra: p.raw(),
-        };
-        self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
-        Some(d)
+            extra: source.raw(),
+        })
     }
 
+    fn default_arg_prior_is_dependent(&self, args: ArgListId) -> bool {
+        self.ast
+            .types
+            .arg_list_flags(args)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+    }
+
+    pub(super) fn has_template_template_argument(&self, args: ArgListId) -> bool {
+        let types = &self.ast.types;
+        types.args(args).iter().any(|arg| match arg.view() {
+            ArgView::Template(name) | ArgView::TemplateExpansion { name, .. } => matches!(
+                types.template_name_view(types.canonical_template_name(name)),
+                TemplateName::CanonTemplateTemplateParm { .. }
+            ),
+            ArgView::Pack(inner) => self.has_template_template_argument(inner),
+            _ => false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "closes default-argument key with attempt state")]
     fn finish_default_arg_key(
         &mut self,
         key: Option<crate::written_keys::KeyScopeId>,
         expected: Option<SubstDelegation>,
+        deleg: Option<SubstDelegation>,
+        parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<TemplateArg, ()>,
+        trapped: u32,
+        saved_first: Option<kiln_diag::Diag>,
+        attempt_mark: Option<(usize, usize)>,
+        lambdas: usize,
+        aborted: bool,
     ) {
-        if result.is_ok() {
-            self.note_completed_written_substitution(expected);
+        if key.is_none() && expected.is_none() {
+            return;
         }
-        let Some(key) = key else { return };
-        if let Ok(arg) = result
-            && self.key_scope_records(key)
+        let sfinae_trapped = self.sfinae_errors() > trapped;
+        let failed_reason = if key.is_some() {
+            self.finish_nested_sfinae_reason(saved_first)
+        } else {
+            kiln_ast::written_refs::FailReason::MISMATCH
+        };
+        let subst_failed = result.is_err() || sfinae_trapped;
+        if let Some(key) = key {
+            if let Ok(arg) = result
+                && !sfinae_trapped
+                && !aborted
+                && self.key_scope_records(key)
+            {
+                let args = self.ast.types.arg_list(&[arg]);
+                self.key_scope_set_root(key, &[RootSlot::args(args)]);
+            }
+            let close = if aborted {
+                crate::written_keys::CloseKind::Aborted
+            } else if subst_failed {
+                if self.inst.stack.is_sfinae() && !self.inst.fatal {
+                    crate::written_keys::CloseKind::Failed {
+                        reason: failed_reason,
+                        reached: &[],
+                        stable: self.ast.exprs.lambdas.len() == lambdas,
+                    }
+                } else {
+                    crate::written_keys::CloseKind::Aborted
+                }
+            } else {
+                crate::written_keys::CloseKind::Completed(
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                )
+            };
+            let committed = self.close_attempt_key(key, close);
+            let covered_key = committed.or_else(|| {
+                (!subst_failed && !aborted)
+                    .then(|| {
+                        deleg.and_then(|d| {
+                            self.ast.written_refs.subst_key_of(d.kind, d.template, d.args, d.extra)
+                        })
+                    })
+                    .flatten()
+            });
+            if let Some(key_id) = covered_key {
+                self.cover_attempt_occurrences_with_key(attempt_mark, key_id);
+                if subst_failed
+                    && !aborted
+                    && let Some(d) = deleg
+                    && self.ast.written_refs.subst_key(key_id).outcome
+                        == kiln_ast::written_refs::SubstOutcome::Failed
+                {
+                    self.note_failed_child_delegation(parent, d);
+                }
+            }
+        }
+        if !subst_failed
+            && !aborted
+            && let Some(d) = expected
+            && (!self.default_arg_prior_is_dependent(d.args)
+                || self
+                    .ast
+                    .written_refs
+                    .subst_key_of(d.kind, d.template, d.args, d.extra)
+                    .is_some())
         {
-            let args = self.ast.types.arg_list(&[arg]);
-            self.key_scope_set_root(key, &[RootSlot::args(args)]);
+            self.note_completed_written_substitution(Some(d));
         }
-        let _ = self.key_scope_close(key, result.is_ok());
     }
 
     /// Whether the pattern parameter where `p`'s default argument was written

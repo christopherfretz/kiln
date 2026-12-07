@@ -600,6 +600,9 @@ impl CodegenJob<'_> {
         // prints the layouts as Sema completes each class, before the
         // object.
         out.dumps.push_str(&tu.cfg_dump);
+        if a.dump_used_but_undefined {
+            crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
+        }
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
@@ -806,6 +809,10 @@ fn recorded_command_line(args: &Args) -> String {
     // `kiln`).
     if DriverMode::from_program_name(&args.program) == DriverMode::Gxx {
         out.push_str(" --driver-mode=g++");
+    }
+    if args.predef.clang_compat_source == crate::args::ClangCompatSource::ProgramName {
+        use std::fmt::Write;
+        let _ = write!(out, " -fclang-compat={}", args.predef.clang_compat.major());
     }
     for a in &args.argv {
         out.push(' ');
@@ -1024,7 +1031,7 @@ pub fn compile(
         crate::cdb::write(args, tc, &jobs, &drv);
     }
     if args.print_commands {
-        print_version(&mut io.stderr, tc, false);
+        print_version(&mut io.stderr, tc, None);
         let mut err = io.stderr.clone();
         for step in &plan {
             let _ = err.write_all(render(step, true).as_bytes());
@@ -1323,6 +1330,9 @@ fn plan_asm<'a>(
 /// `-Wa,` / `-Xassembler` options, as clang's `cc1as` job receives them.
 fn assembler(args: &Args, tc: &Toolchain, source: &str, out: String) -> Command {
     let mut cmd = Command::new(tc, Tool::Assembler);
+    if args.clang_config.disabled {
+        cmd.arg("--no-default-config");
+    }
     cmd.arg(format!("--target={}", tc.target.triple));
     if let Some(m) = &args.march {
         cmd.arg(format!("-march={m}"));
@@ -1929,6 +1939,9 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
 /// (also passed with the `-print-*` probes it answers, WP-920).
 pub(crate) fn toolchain_link_args(args: &Args, tc: &Toolchain) -> Vec<String> {
     let mut v = Vec::new();
+    if args.clang_config.disabled {
+        v.push("--no-default-config".to_owned());
+    }
     if args.target.is_some() {
         v.push(format!("--target={}", tc.target.triple));
     }
@@ -2948,6 +2961,16 @@ mod tests {
     }
 
     #[test]
+    fn clang_config_opt_out_reaches_the_assembler_and_linker() {
+        let a = args(&["--no-default-config"]);
+        let tc = searched_toolchain();
+        let asm = assembler(&a, &tc, "a.s", "a.o".to_owned());
+        assert_eq!(asm.args[0], "--no-default-config");
+        let link = link_command(&a, &tc, &[(0, "a.o".to_owned())]);
+        assert_eq!(link.args[0], "--no-default-config");
+    }
+
+    #[test]
     fn link_experimental_library() {
         let a = args(&["-stdlib=libc++", "-fexperimental-library", "a.o"]);
         let tc = searched_toolchain();
@@ -3098,5 +3121,24 @@ mod tests {
                 assert!(!hod_planned(&a, &tc));
             }
         }
+    }
+
+    #[test]
+    fn recorded_command_line_preserves_inferred_clang_compat() {
+        let inferred = Args::parse_as("clang++-19", &["-g".to_owned(), "a.cpp".to_owned()]);
+        let line = recorded_command_line(&inferred);
+        assert!(line.contains(" --driver-mode=g++ -fclang-compat=19 -g a.cpp"), "{line}");
+
+        let explicit = Args::parse_as(
+            "clang++-19",
+            &["-fclang-compat=22".to_owned(), "-g".to_owned(), "a.cpp".to_owned()],
+        );
+        let line = recorded_command_line(&explicit);
+        assert!(!line.contains("-fclang-compat=19"), "{line}");
+        assert_eq!(line.matches("-fclang-compat=").count(), 1, "{line}");
+
+        let default = Args::parse_as("kiln++", &["-g".to_owned(), "a.cpp".to_owned()]);
+        let line = recorded_command_line(&default);
+        assert!(!line.contains("-fclang-compat="), "{line}");
     }
 }

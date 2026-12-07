@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::ids::{
@@ -190,6 +190,13 @@ impl RefRole {
         matches!(self, Self::Redecl | Self::SpecTarget | Self::Elaborated)
     }
 
+    /// Whether this role can be the primary destructor entry linked from a
+    /// companion destructor `Type` row (`p->~T()`, `p->N::T::~T()`, `T::~T()`,
+    /// spec/ast.md §18.4, WP-4721).
+    pub const fn supports_dtor_primary(self) -> bool {
+        matches!(self, Self::Member | Self::Expr)
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -330,8 +337,21 @@ pub const REF_INEXACT: u8 = 128;
 /// referencing an enclosing template-dependent name; spec/ast.md §18.9.1,
 /// WP-3933). Dumped `would-be-dep`.
 pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
+/// [`WrittenRef::extra_flags`]: an `nns` entry for the pack in a
+/// pack-index-specifier used as a qualifier, e.g. `Ts...[0]::member`.
+pub const REF_PACK_INDEX_QUALIFIER: u8 = 2;
+/// [`WrittenRef::extra_flags`]: member lookup through a dependent type qualifier.
+pub const REF_DEPENDENT_TYPE_MEMBER: u8 = 4;
 /// All valid bits of [`WrittenRef::extra_flags`].
-pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT;
+pub const REF_EXTRA_MASK: u8 =
+    REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER | REF_DEPENDENT_TYPE_MEMBER;
+
+/// A lookup deferred until instantiation of a written template pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DependentLookupKind {
+    /// Member lookup in the scope denoted by a dependent type qualifier.
+    TypeMember,
+}
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -614,6 +634,12 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
+    /// Class member lookup through a type-valued qualifier
+    /// ([class.member.lookup]).
+    Member {
+        /// The class searched, by its first declaration.
+        class: DeclId,
+    },
 }
 
 /// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142, WP-4290).
@@ -817,7 +843,7 @@ pub(crate) struct UdirChainRec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RouteState {
     /// No route set: the row's lookup is not one §18.16.1 covers (a
-    /// qualified name, a member access, a non-call use of a name, ...).
+    /// name qualified by an ordinary class name or a non-call member access).
     NotInScope,
     /// The route set lists every route required for this lookup
     /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
@@ -1005,8 +1031,9 @@ pub struct WrittenRef {
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`REF_GROUP`], [`REF_BUILTIN`],
     /// [`REF_INEXACT`].
     pub flags: u8,
-    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`]; spec/ast.md §18.9.1,
-    /// WP-3933). Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
+    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
+    /// [`REF_DEPENDENT_TYPE_MEMBER`]; spec/ast.md §§18.4, 18.9.1).
+    /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
@@ -1081,6 +1108,21 @@ impl WrittenRef {
     #[inline]
     pub const fn would_be_dependent(&self) -> bool {
         self.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+    }
+
+    /// Whether this component names the pack in a pack-index qualifier.
+    pub const fn is_pack_index_qualifier(&self) -> bool {
+        self.extra_flags & REF_PACK_INDEX_QUALIFIER != 0
+    }
+
+    /// The kind of deferred lookup known from the pattern. `None` means
+    /// this entry carries no such classification.
+    pub const fn dependent_lookup_kind(&self) -> Option<DependentLookupKind> {
+        if self.extra_flags & REF_DEPENDENT_TYPE_MEMBER != 0 {
+            Some(DependentLookupKind::TypeMember)
+        } else {
+            None
+        }
     }
 
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
@@ -1327,6 +1369,8 @@ struct SpecWatch {
     key: Option<(ScopeRef, u32)>,
 }
 
+type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1418,6 +1462,9 @@ pub struct WrittenRefs {
     /// The live per-specialization entries by content, so one resolution
     /// is kept once (§18.9.1).
     spec_seen: HashMap<SpecRef, u32>,
+    /// Rows by written occurrence and specialization, built on the first
+    /// lookup. This index is not carried in snapshots or declaration images.
+    spec_occurrences: Option<SpecOccurrenceIndex>,
     /// The per-specialization entry the last overload-resolution patch
     /// made, with the overload set it resolved.
     spec_last: Option<(ExprId, SpecRefId)>,
@@ -1449,15 +1496,29 @@ pub struct WrittenRefs {
     spec_misses: Vec<SpecMiss>,
     /// The index of [`Self::spec_misses`].
     spec_miss_seen: HashSet<SpecMiss>,
+    /// Owners in [`Self::spec_misses`], indexed for cached substitutions.
+    spec_miss_owners: HashSet<DeclId>,
     /// The leading `::` and `~` tokens of the entries that have one, by
     /// entry (§18.11.2).
     leads: Vec<RefLead>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows: `(companion, primary)` pairs, strictly sorted by
+    /// `companion` with `primary < companion` and strictly ascending `primary`
+    /// (spec/ast.md §18.4, WP-4721). Empty (0 bytes) when recording is off or
+    /// no class destructor call has a companion type row.
+    dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
     /// The location of every leading `::` handed out as a link
     /// ([`global_link`](Self::global_link)): scratch of the parse, never
     /// carried (no link outlives the name it qualifies).
     colons: Vec<Loc>,
     /// Namespace splice targets keyed by their parse-time specifier link.
     specifier_namespaces: FxHashMap<usize, DeclId>,
+    /// Class scopes of type-valued specifiers, keyed by parse-time links.
+    /// The finished route carries the class.
+    specifier_classes: FxHashMap<usize, DeclId>,
+    /// The parse-time links proven to denote dependent types. A generic
+    /// dependent splice may denote a namespace and does not establish this.
+    dependent_type_qualifiers: FxHashSet<RefQualifier>,
     /// The declarator groups whose shared names have entries with
     /// [`REF_GROUP`] (§18.3.1), sorted by their first declaration: runs
     /// of `group_decls`.
@@ -1490,6 +1551,18 @@ pub struct WrittenRefs {
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
     /// friend template-head was recorded.
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// Canonical text-owning declarations for function-prototype `ParmVar`s
+    /// (`(param, owner)`, strictly sorted by `param`; spec/ast.md §18.3.2,
+    /// WP-4702). Every key is a function-prototype `ParmVar` and every value
+    /// is a non-`ParmVar`, non-scope declaration whose source text holds the
+    /// prototype. Empty (0 bytes) when recording is off or no claimed
+    /// prototype parameter was recorded.
+    proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Unclaimed function-prototype `ParmVar`s recorded while inside a
+    /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
+    /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
+    /// only; never published or carried until claimed by a real declaration.
+    pending_proto_params: Vec<DeclId>,
     /// The operator name searches of the `operator` rows (§18.13.10,
     /// WP-3849): interned records and the rows that have one. Empty when
     /// off.
@@ -1562,6 +1635,12 @@ struct SubstTable {
     key_foreign: HashMap<SubstKeyId, u16>,
     /// Sparse count of key-scoped misses per key, stored only when non-zero.
     key_misses: HashMap<SubstKeyId, u16>,
+    /// Failure points, present only on failed keys.
+    key_failures: HashMap<SubstKeyId, SubstFail>,
+    /// Keys for which runs of the same identity disagreed.
+    key_diverged: HashSet<SubstKeyId>,
+    /// Number of entries skipped after failure at the end of a not-reached run.
+    key_after_failure: HashMap<SubstKeyId, u32>,
     /// Sparse runs of region entries positively marked not-reached (e.g. via
     /// `EmptySweep`) on a key, stored only when non-empty.
     key_not_reached_spans: HashMap<SubstKeyId, (u32, u32)>,
@@ -1574,7 +1653,14 @@ struct SubstTable {
     key_reach_short: Vec<WrittenRefId>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
-    not_completed: [u32; 4],
+    not_completed: [u32; SubstKind::ALL.len()],
+    withheld_defaults: u32,
+    /// Number of committed attempt (`Failed` or `Rejected`) keys.
+    attempt_keys: u32,
+    /// Attempts withheld after reaching the attempt-key table limit (parse-local).
+    attempt_limit_hits: u32,
+    /// Optional test override for [`ATTEMPT_KEY_LIMIT`].
+    attempt_limit_override: Option<u32>,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
     /// The pattern nodes reached through an alias template-id kept only
@@ -1744,12 +1830,12 @@ pub enum PendingSpec {
     Miss(DeclId),
 }
 
-/// A per-specialization row a recording site could not place
-/// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name at `at` that could not be recorded as a row.
-/// The rows of `spec` (and so of the entries of its template) are
-/// incomplete: a client reads an entry with no rows as "never substituted"
-/// only while this list is empty.
+/// A gap in substitution lookup evidence
+/// (spec/ast.md §18.9.4 "Misses"): a substitution keyed by `spec`
+/// reached a dependent name at `at` without retaining a row for it.
+/// Rejected partial matches and function deductions use the written owner.
+/// An entry with no rows remains inconclusive when a miss applies to its
+/// owner or occurrence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
     /// The row's specialization key (§18.9.2), or the nearest written
@@ -1878,12 +1964,19 @@ pub enum SubstKind {
     DefaultArg = 3,
     /// An alias template's type-id was substituted ([temp.alias]/2).
     Alias = 4,
+    /// An attempt to deduce and substitute a function template.
+    Deduction = 5,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 4] =
-        [SubstKind::PartialMatch, SubstKind::Satisfaction, SubstKind::DefaultArg, SubstKind::Alias];
+    pub const ALL: [SubstKind; 5] = [
+        SubstKind::PartialMatch,
+        SubstKind::Satisfaction,
+        SubstKind::DefaultArg,
+        SubstKind::Alias,
+        SubstKind::Deduction,
+    ];
 
     /// The kind of discriminant `b`.
     pub fn from_u8(b: u8) -> Option<SubstKind> {
@@ -1897,6 +1990,7 @@ impl SubstKind {
             SubstKind::Satisfaction => "sat",
             SubstKind::DefaultArg => "default",
             SubstKind::Alias => "alias",
+            SubstKind::Deduction => "deduce",
         }
     }
 }
@@ -1913,6 +2007,10 @@ pub enum SubstOutcome {
     /// A satisfaction check that completed with the answer "not
     /// satisfied" (`Satisfaction` only).
     Unsatisfied = 2,
+    /// Substitution failed without diagnosing an error.
+    Failed = 3,
+    /// Substitution completed and deduction or conversion rejected the candidate.
+    Rejected = 4,
 }
 
 impl SubstOutcome {
@@ -1921,9 +2019,186 @@ impl SubstOutcome {
         match b {
             1 => Some(SubstOutcome::Substituted),
             2 => Some(SubstOutcome::Unsatisfied),
+            3 => Some(SubstOutcome::Failed),
+            4 => Some(SubstOutcome::Rejected),
             _ => None,
         }
     }
+
+    /// Whether this outcome can be written on a key of this kind.
+    pub const fn allows(self, kind: SubstKind) -> bool {
+        match self {
+            Self::Substituted => true,
+            Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
+            Self::Failed => !matches!(kind, SubstKind::Satisfaction),
+            Self::Rejected => matches!(kind, SubstKind::Deduction),
+        }
+    }
+
+    /// The outcome suffix shared by a key's rows and summary.
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Self::Substituted => "",
+            Self::Unsatisfied => " unsatisfied",
+            Self::Failed => " failed",
+            Self::Rejected => " rejected",
+        }
+    }
+}
+
+/// The step where a function-template deduction attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum DeductionStep {
+    /// Substitution of an explicit argument.
+    Explicit = 1,
+    /// Deduction against the call arguments.
+    Deduce = 2,
+    /// Substitution of a default argument.
+    Default = 3,
+    /// Substitution of the function signature.
+    Signature = 4,
+    /// Checks after signature substitution.
+    Post = 5,
+}
+
+impl DeductionStep {
+    /// The header's spelling of the step.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Deduce => "deduce",
+            Self::Default => "default",
+            Self::Signature => "signature",
+            Self::Post => "post",
+        }
+    }
+
+    /// Whether the step carries a zero-based template parameter index.
+    pub const fn has_index(self) -> bool {
+        matches!(self, Self::Explicit | Self::Default)
+    }
+}
+
+/// Saturating upper bound on committed attempt (`Failed` or `Rejected`) keys
+/// per translation unit (spec/ast.md §18.14.12). Past this limit, attempts
+/// fall back to ordinary misses.
+pub const ATTEMPT_KEY_LIMIT: u32 = 1 << 20;
+
+/// The identity payload of a [`SubstKind::Deduction`] key or delegation:
+/// `step << 24 | explicit_count << 16 | index`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeductionExtra {
+    /// The step where the attempt ended.
+    pub step: DeductionStep,
+    /// The number of explicitly specified arguments, saturated at 255.
+    pub explicit_count: u8,
+    /// The zero-based template parameter index for `Explicit` or `Default`.
+    /// Zero for every other step.
+    pub index: u16,
+}
+
+impl DeductionExtra {
+    /// Construct a deduction payload from the argument count and step.
+    pub fn new(step: DeductionStep, explicit_count: usize, index: u16) -> Self {
+        let explicit_count = u8::try_from(explicit_count).unwrap_or(u8::MAX);
+        let index = if step.has_index() { index } else { 0 };
+        Self { step, explicit_count, index }
+    }
+
+    /// Construct a deduction payload from a `usize` parameter index, returning
+    /// `None` if an indexed step's parameter index overflows `u16`.
+    pub fn try_new(step: DeductionStep, explicit_count: usize, index: usize) -> Option<Self> {
+        let index = if step.has_index() { u16::try_from(index).ok()? } else { 0 };
+        Some(Self::new(step, explicit_count, index))
+    }
+
+    /// The raw value stored in `extra`.
+    pub const fn encode(self) -> u32 {
+        (self.step as u32) << 24 | (self.explicit_count as u32) << 16 | self.index as u32
+    }
+
+    /// Decode an `extra` value. The caller validates the index against the template.
+    pub const fn decode(extra: u32) -> Option<Self> {
+        let step = match extra >> 24 {
+            1 => DeductionStep::Explicit,
+            2 => DeductionStep::Deduce,
+            3 => DeductionStep::Default,
+            4 => DeductionStep::Signature,
+            5 => DeductionStep::Post,
+            _ => return None,
+        };
+        let index = extra as u16;
+        if index != 0 && !step.has_index() {
+            return None;
+        }
+        Some(Self { step, explicit_count: (extra >> 16) as u8, index })
+    }
+}
+
+/// A failed attempt's diagnostic id or a reason for failure without a diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[repr(transparent)]
+pub struct FailReason(u16);
+
+impl FailReason {
+    /// The substituted arguments of a partial specialization differ.
+    pub const MISMATCH: Self = Self(u16::MAX - 3);
+    /// A constraint was not satisfied.
+    pub const CONSTRAINT: Self = Self(u16::MAX - 2);
+    /// A child substitution failed.
+    pub const CHILD: Self = Self(u16::MAX - 1);
+    /// A cached failure was replayed without its original diagnostic.
+    pub const MEMO: Self = Self(u16::MAX);
+
+    /// The first diagnostic trapped by this substitution.
+    pub const fn diagnostic(diag: kiln_diag::DiagId) -> Self {
+        const { assert!(kiln_diag::DiagId::ALL.len() <= FailReason::MISMATCH.0 as usize) };
+        Self(diag as u16)
+    }
+
+    /// The diagnostic id when the reason records one.
+    pub fn diag(self) -> Option<kiln_diag::DiagId> {
+        kiln_diag::DiagId::ALL.get(usize::from(self.0)).copied()
+    }
+
+    /// Decode a carried diagnostic or reason.
+    pub fn from_raw(raw: u16) -> Option<Self> {
+        let reason = Self(raw);
+        (raw >= Self::MISMATCH.0 || reason.diag().is_some()).then_some(reason)
+    }
+
+    /// The value stored in a carried failure point.
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// The stable diagnostic name or reason as the dump prints it.
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::MISMATCH => "mismatch",
+            Self::CONSTRAINT => "constraint",
+            Self::CHILD => "child",
+            Self::MEMO => "memo",
+            _ => self.diag().expect("valid substitution failure reason").name(),
+        }
+    }
+}
+
+/// The point at which a [`SubstOutcome::Failed`] key's attempt failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct SubstFail {
+    /// The pattern entry of the failing name, when there is one.
+    pub entry: Option<WrittenRefId>,
+    /// A zero-based index into the key's delegations, or [`Self::NO_CHILD`].
+    pub child: u16,
+    /// The diagnostic or reason that ended the attempt.
+    pub reason: FailReason,
+}
+
+impl SubstFail {
+    /// Sentinel for a failure without a failed child.
+    pub const NO_CHILD: u16 = u16::MAX;
 }
 
 /// Sentinel value for [`SubstKey::unaccounted_raw`]: no completeness account
@@ -1981,6 +2256,7 @@ impl RegionPart {
             }
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
+            SubstKind::Deduction => false,
         }
     }
 }
@@ -2005,14 +2281,14 @@ pub struct RegionSpan {
 /// WP-4245 D1a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SubstDelegation {
-    /// Kind of sub-substitution (`Alias`, `DefaultArg`, or `Satisfaction`).
+    /// Kind of the target substitution or attempt.
     pub kind: SubstKind,
     /// Target template (first declaration): alias template, template owning
     /// the default parameter, or concept/constrained declaration.
     pub template: DeclId,
     /// Canonical arguments of the sub-substitution.
     pub args: ArgListId,
-    /// `DefaultArg`'s parameter (`DeclId` raw), else 0.
+    /// `DefaultArg`'s parameter (`DeclId` raw), a `Deduction`'s [`DeductionExtra`], or 0.
     pub extra: u32,
 }
 
@@ -2020,6 +2296,11 @@ impl SubstDelegation {
     /// The key identity of the target sub-substitution.
     pub fn identity(&self) -> SubstIdentity {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// A `Deduction` delegation's identity payload.
+    pub fn deduction(&self) -> Option<DeductionExtra> {
+        if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
     /// A `DefaultArg` delegation's template parameter.
@@ -2058,6 +2339,12 @@ pub struct SubstAccountCommit<'a> {
     pub delegations: &'a [SubstDelegation],
     /// Region entries positively marked not-reached on this key.
     pub not_reached: &'a [WrittenRefId],
+    /// Region entries skipped after the failure point.
+    pub after_failure: &'a [WrittenRefId],
+    /// Failure point for a `Failed` key.
+    pub failure: Option<SubstFail>,
+    /// A carried divergence already included in the stored account.
+    pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
 }
@@ -2071,6 +2358,9 @@ impl Default for SubstAccountCommit<'_> {
             region_decl: None,
             delegations: &[],
             not_reached: &[],
+            after_failure: &[],
+            failure: None,
+            diverged: false,
             reach_short: &[],
         }
     }
@@ -2096,7 +2386,7 @@ pub struct SubstKey {
     pub args: ArgListId,
     /// The payload (0 = none): a `PartialMatch`'s deduced argument list
     /// (an [`ArgListId`]'s raw value), a `DefaultArg`'s parameter (a
-    /// [`DeclId`]'s raw value, part of the identity).
+    /// [`DeclId`]'s raw value), or a `Deduction`'s [`DeductionExtra`].
     pub extra: u32,
     /// The key's rows: start and length in the row table (the length
     /// may be 0).
@@ -2104,8 +2394,8 @@ pub struct SubstKey {
 }
 
 impl SubstKey {
-    /// The identity the key is interned by: `extra` counts only for a
-    /// `DefaultArg` (its parameter).
+    /// The identity the key is interned by, including the parameter of
+    /// a `DefaultArg` or the step of a `Deduction`.
     pub fn identity(&self) -> SubstIdentity {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
     }
@@ -2134,6 +2424,11 @@ impl SubstKey {
         if self.kind == SubstKind::PartialMatch { ArgListId::try_new(self.extra) } else { None }
     }
 
+    /// A `Deduction` key's identity payload.
+    pub fn deduction(&self) -> Option<DeductionExtra> {
+        if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
+    }
+
     /// A `DefaultArg`'s template parameter (the one whose default was
     /// substituted).
     pub fn parameter(&self) -> Option<DeclId> {
@@ -2142,15 +2437,16 @@ impl SubstKey {
 }
 
 /// The identity of a substitution key: (kind, template, canonical
-/// arguments, the `DefaultArg` parameter or 0).
+/// arguments, the `DefaultArg` parameter, `Deduction` payload, or 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SubstIdentity(u8, DeclId, ArgListId, u32);
 
 impl SubstIdentity {
     /// The identity of a key of `kind` with these fields (`extra` kept
-    /// only for a `DefaultArg`).
+    /// for a `DefaultArg` or `Deduction`).
     pub fn new(kind: SubstKind, template: DeclId, args: ArgListId, extra: u32) -> Self {
-        let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
         SubstIdentity(kind as u8, template, args, extra)
     }
 }
@@ -2217,9 +2513,8 @@ pub const SUBST_DEPENDENT: u8 = 1;
 pub const SUBST_EXPANDED: u8 = 64;
 
 /// What one slot of a key's root holds (spec/ast.md §18.14.10).
-/// `PartialMatch` keys write `Args` only; the other tags arrive with
-/// their kinds' keys, and a later tag may be added (hence
-/// `non_exhaustive`).
+/// A partial match's argument slots precede its non-type template parameter
+/// type slots. More tags may be added for other kinds of keys.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
@@ -2259,7 +2554,8 @@ pub struct RootSlot {
     pub tag: RootTag,
     /// The handle's raw id (0 for `NotReached` and `Failed`).
     a: u32,
-    /// Reserved (0).
+    /// For `NotReached`, a count of dependent lookups in a short-circuited
+    /// constraint atom. Zero in the other slots.
     b: u32,
 }
 
@@ -2268,6 +2564,17 @@ impl RootSlot {
     pub const NOT_REACHED: RootSlot = RootSlot { tag: RootTag::NotReached, a: 0, b: 0 };
     /// A slot whose substitution failed.
     pub const FAILED: RootSlot = RootSlot { tag: RootTag::Failed, a: 0, b: 0 };
+
+    /// An atom skipped by constraint short-circuiting, with the number of
+    /// its dependent written lookups whose source ranges can be identified.
+    pub fn short_circuited(lookup_count: u32) -> RootSlot {
+        RootSlot { tag: RootTag::NotReached, a: 0, b: lookup_count }
+    }
+
+    /// A census count for a skipped constraint atom, not a completeness exemption.
+    pub fn short_circuited_lookups(&self) -> u32 {
+        if self.tag == RootTag::NotReached { self.b } else { 0 }
+    }
 
     /// A slot holding argument list `l`.
     pub fn args(l: ArgListId) -> RootSlot {
@@ -2310,9 +2617,33 @@ impl RootSlot {
         RootSlot { tag, a, b: 0 }
     }
 
-    /// The reserved word (0 in every slot kiln writes).
+    /// The raw auxiliary word, zero except for short-circuit census counts.
     pub fn reserved(&self) -> u32 {
         self.b
+    }
+}
+
+fn dump_names<'a>(ast: &'a crate::Ast, sm: &'a SourceManager) -> crate::diag_names::DiagNames<'a> {
+    crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+        .closures_as_lambda()
+        .exact_floats()
+        .basename_locations()
+}
+
+#[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
+pub(crate) fn dump_position(
+    sm: &SourceManager,
+    main: Option<FileId>,
+    loc: Loc,
+) -> (String, String) {
+    match sm.line_col(sm.spelling_loc(loc)) {
+        Some(lc) if Some(lc.file) == main => (String::new(), format!("{}:{}", lc.line, lc.col)),
+        Some(lc) => {
+            let name = sm.file_name(lc.file);
+            let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+            (format!("{base}:"), format!("{}:{}", lc.line, lc.col))
+        }
+        None => (String::new(), "?".to_owned()),
     }
 }
 
@@ -2454,6 +2785,170 @@ impl WrittenRefs {
         }
     }
 
+    /// The primary destructor `Member` (or `Expr` for `X::~X()`) entry that
+    /// companion destructor `Type` row `companion` belongs to (spec/ast.md
+    /// §18.4, WP-4721). Returns `None` for genuine pseudo-destructor `Type`
+    /// terminals (`p->~T()`, `p->N::T::~T()` on a scalar or dependent type)
+    /// and every other entry.
+    pub fn dtor_primary(&self, companion: WrittenRefId) -> Option<WrittenRefId> {
+        let at = self.dtor_companions.binary_search_by_key(&companion, |&(c, _)| c).ok()?;
+        Some(self.dtor_companions[at].1)
+    }
+
+    /// The companion destructor `Type` entry of primary destructor `Member`
+    /// (or `Expr`) row `primary`, if one was recorded (spec/ast.md §18.4,
+    /// WP-4721).
+    pub fn dtor_companion(&self, primary: WrittenRefId) -> Option<WrittenRefId> {
+        let at = self.dtor_companions.binary_search_by_key(&primary, |&(_, p)| p).ok()?;
+        Some(self.dtor_companions[at].0)
+    }
+
+    /// True when `id` is a companion destructor `Type` row linked to a primary
+    /// class destructor row ([`Self::dtor_primary`]).
+    #[inline]
+    pub fn is_dtor_companion(&self, id: WrittenRefId) -> bool {
+        self.dtor_primary(id).is_some()
+    }
+
+    /// All `(companion, primary)` destructor-companion links, strictly sorted
+    /// by `companion` (and by `primary`, with `primary < companion`).
+    pub fn dtor_companions(&self) -> &[(WrittenRefId, WrittenRefId)] {
+        &self.dtor_companions
+    }
+
+    /// Links companion destructor `Type` row `companion` to its primary
+    /// destructor `Member`/`Expr` row `primary` (spec/ast.md §18.4, WP-4721).
+    /// No-op when recording is off or roles/ordering do not satisfy the
+    /// companion invariant.
+    pub fn set_dtor_companion(&mut self, companion: WrittenRefId, primary: WrittenRefId) {
+        if !self.on || primary >= companion {
+            return;
+        }
+        let valid = self.entries.get(companion.index()).is_some_and(|r| r.role == RefRole::Type)
+            && self.entries.get(primary.index()).is_some_and(|r| r.role.supports_dtor_primary());
+        if !valid {
+            return;
+        }
+        if self.dtor_companions.last().is_none_or(|&(c, p)| c < companion && p < primary) {
+            self.dtor_companions.push((companion, primary));
+        } else if let Err(at) = self.dtor_companions.binary_search_by_key(&companion, |&(c, _)| c) {
+            let prev_ok = at == 0 || self.dtor_companions[at - 1].1 < primary;
+            let next_ok = at == self.dtor_companions.len() || primary < self.dtor_companions[at].1;
+            if prev_ok && next_ok {
+                self.dtor_companions.insert(at, (companion, primary));
+            }
+        }
+    }
+
+    /// Whether `kind` can be a canonical text owner of a function-prototype
+    /// `ParmVar` (spec/ast.md §18.3.2, WP-4702): a real declaration, never a
+    /// `ParmVar` and never a non-owning lexical scope (`TranslationUnit`,
+    /// `Namespace`, `LinkageSpec`, `Export`, `RequiresExprBody`).
+    #[inline]
+    pub const fn is_valid_prototype_param_owner_kind(kind: crate::decl::DeclKind) -> bool {
+        use crate::decl::DeclKind as K;
+        !matches!(
+            kind,
+            K::ParmVar
+                | K::TranslationUnit
+                | K::Namespace
+                | K::LinkageSpec
+                | K::Export
+                | K::RequiresExprBody
+        )
+    }
+
+    /// Inserts or updates `(param, owner)` in `proto_param_owners`, keeping
+    /// the table strictly sorted by `param`.
+    fn insert_prototype_param_owner(&mut self, param: DeclId, owner: DeclId) {
+        if self.proto_param_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.proto_param_owners.push((param, owner));
+        } else {
+            match self.proto_param_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.proto_param_owners[i].1 = owner,
+                Err(i) => self.proto_param_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// Records a newly created function-prototype `ParmVar` (spec/ast.md
+    /// §18.3.2, WP-4702). When `owner` is `Some(d)`, `d` is an active
+    /// non-scope, non-`ParmVar` declaration; when `owner` is `None`, the
+    /// parameter is held pending until a real declaration claims it (and
+    /// never published if unclaimed). No-op when recording is off.
+    pub fn note_prototype_param(&mut self, param: DeclId, owner: Option<DeclId>) {
+        if !self.on {
+            return;
+        }
+        if let Some(owner) = owner {
+            if let Ok(i) = self.pending_proto_params.binary_search(&param) {
+                self.pending_proto_params.remove(i);
+            }
+            self.insert_prototype_param_owner(param, owner);
+        } else if self.pending_proto_params.last().is_none_or(|&last| last < param) {
+            self.pending_proto_params.push(param);
+        } else if let Err(i) = self.pending_proto_params.binary_search(&param) {
+            self.pending_proto_params.insert(i, param);
+        }
+    }
+
+    /// Non-`ParmVar`, non-scope declaration `owner`, whose text started when
+    /// the declaration count was `decls`, claims every function-prototype
+    /// `ParmVar` created after `decls` that is either pending or whose
+    /// current owner existed at or before `decls` (spec/ast.md §18.3.2,
+    /// WP-4702).
+    pub fn claim_prototype_params(&mut self, decls: u32, owner: DeclId) {
+        if !self.on {
+            return;
+        }
+        for &mut (param, ref mut cur) in self.proto_param_owners.iter_mut().rev() {
+            if param.index() <= decls {
+                break;
+            }
+            if cur.index() <= decls {
+                *cur = owner;
+            }
+        }
+        let split = self.pending_proto_params.partition_point(|&p| p.index() <= decls);
+        if split < self.pending_proto_params.len() {
+            let mut claimed = self.pending_proto_params.split_off(split);
+            for param in claimed.drain(..) {
+                self.insert_prototype_param_owner(param, owner);
+            }
+        }
+    }
+
+    /// The canonical text-owning declaration of a function-prototype
+    /// `ParmVar` `param` (spec/ast.md §18.3.2, WP-4702).
+    ///
+    /// A parameter of a function type that does not declare a function or
+    /// lambda (default template arguments, template parameter types, alias
+    /// targets, typedefs, callback fields, nested function-pointer
+    /// parameters, partial specialization patterns, etc.) claims the written
+    /// references inside its own parameter-declaration, while its AST `ctx`
+    /// remains the surrounding lexical scope. This link names the canonical
+    /// non-`ParmVar` declaration whose source text holds the prototype (for a
+    /// template, its templated pattern declaration, matching `enclosing`).
+    /// Returns `None` for non-prototype declarations (including real function
+    /// and lambda parameters, whose `ctx` is already their function) or when
+    /// recording is off.
+    pub fn prototype_param_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.proto_param_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.proto_param_owners[at].1)
+    }
+
+    /// All recorded `(prototype_param, text_owner)` links, sorted by `param`.
+    pub fn prototype_param_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.proto_param_owners
+    }
+
+    /// The canonical text-owning declaration for `decl`: its
+    /// [`prototype_param_owner`](Self::prototype_param_owner) when `decl` is
+    /// a recorded function-prototype `ParmVar`, else `decl` itself.
+    pub fn text_owner(&self, decl: DeclId) -> DeclId {
+        self.prototype_param_owner(decl).unwrap_or(decl)
+    }
+
     /// The entries in `range` with their ids, in recording order.
     pub fn iter_range(
         &self,
@@ -2559,6 +3054,36 @@ impl WrittenRefs {
             self.specifier_namespaces.insert(key, ns);
         }
         link
+    }
+
+    /// Associates a resolved class with a type-valued specifier link
+    /// while the parser still holds its location.
+    pub fn note_specifier_class(&mut self, link: RefQualifier, class: DeclId) {
+        if link.link() == QualLink::Specifier
+            && let Some(key) = link.colon()
+        {
+            self.specifier_classes.insert(key, class);
+        }
+    }
+
+    /// The class reached by a parse-time type-valued specifier link.
+    pub fn specifier_class(&self, link: RefQualifier) -> Option<DeclId> {
+        if link.link() != QualLink::Specifier {
+            return None;
+        }
+        link.colon().and_then(|key| self.specifier_classes.get(&key).copied())
+    }
+
+    /// Records that a parse-time qualifier link denotes a dependent type.
+    pub fn note_dependent_type_qualifier(&mut self, link: RefQualifier) {
+        if self.on && (matches!(link.link(), QualLink::Entry(_)) || link.colon().is_some()) {
+            self.dependent_type_qualifiers.insert(link);
+        }
+    }
+
+    /// Whether the parse-time qualifier link denotes a dependent type.
+    pub fn is_dependent_type_qualifier(&self, link: RefQualifier) -> bool {
+        self.dependent_type_qualifiers.contains(&link)
     }
 
     /// Notes that entry `id` names a destructor whose `~` is at `tilde`
@@ -2783,6 +3308,9 @@ impl WrittenRefs {
         r.entity = entity;
         r.found = found;
         r.flags = flags;
+        if flags & REF_DEPENDENT == 0 || entity.is_some() {
+            r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        }
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
         }
@@ -2802,6 +3330,7 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
+        r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -2997,7 +3526,9 @@ impl WrittenRefs {
             RouteKind::Ordinary { path, .. } | RouteKind::Qualified { path, .. } => {
                 self.qual_path_steps(path)
             }
-            RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. } => &[],
+            RouteKind::AdlNamespace { .. }
+            | RouteKind::AdlFriend { .. }
+            | RouteKind::Member { .. } => &[],
         }
     }
 
@@ -3094,8 +3625,9 @@ impl WrittenRefs {
     }
 
     /// The lookup routes of entry `id` (§18.16), including all retained
-    /// candidates for qualified namespace lookup and for unqualified
-    /// lookup of a namespace name or namespace alias.
+    /// candidates for qualified namespace lookup, class lookup through a
+    /// type-valued qualifier, and unqualified lookup of a namespace name
+    /// or namespace alias.
     pub fn routes(&self, id: WrittenRefId) -> &[Route] {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
@@ -3212,6 +3744,14 @@ impl WrittenRefs {
         e.extra_flags |= REF_WOULD_BE_DEPENDENT;
     }
 
+    /// Marks the pack component of a pack-index qualifier.
+    pub fn mark_pack_index_qualifier(&mut self, id: WrittenRefId) {
+        let row = &mut self.entries[id.index()];
+        debug_assert_eq!(row.role, RefRole::Nns);
+        debug_assert!(row.entity.is_some());
+        row.extra_flags |= REF_PACK_INDEX_QUALIFIER;
+    }
+
     /// Stops (`false`) or resumes remembering pattern nodes and their
     /// using-directives, for names parsed for the table alone that no
     /// instantiation rebuilds (§18.8); returns the previous setting.
@@ -3290,21 +3830,27 @@ impl WrittenRefs {
         if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
     }
 
-    /// Notes that a recording site could not place a row of `m.spec`
-    /// (§18.9.4 "Misses"); kept once, nothing when off or while pattern
-    /// nodes are suspended.
+    /// Notes that a site could not place a specialization row of `m.spec`
+    /// (§18.9.4 "Misses"). Kept once, with no record when
+    /// written references are off or pattern nodes are suspended.
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
         if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
             self.spec_misses.push(m);
+            self.spec_miss_owners.insert(m.spec);
         }
     }
 
-    /// The rows the recording sites could not place (§18.9.4 "Misses"),
-    /// in recording order: empty when every substituted dependent name
-    /// found its entry, so that an entry with no rows was never
-    /// substituted (§18.9.1 "Completeness").
+    /// Lookup evidence missing from specialization rows (§18.9.4 "Misses"),
+    /// in recording order. Each miss has an owner and an anchor. A miss
+    /// owned by the translation unit can affect the whole table.
+    /// `subst_misses` separately counts misses that affect a substitution key.
     pub fn spec_misses(&self) -> &[SpecMiss] {
         &self.spec_misses
+    }
+
+    /// Whether `spec` has any ordinary miss, regardless of anchor.
+    pub fn has_spec_miss_for(&self, spec: DeclId) -> bool {
+        self.spec_miss_owners.contains(&spec)
     }
 
     // The found set of a dependent entry (spec/ast.md §18.12).
@@ -3325,11 +3871,20 @@ impl WrittenRefs {
         s
     }
 
-    /// Gives the dependent entry `id` the found set `s` (replacing one it
-    /// has); nothing when off, or while pattern nodes are not remembered
-    /// (§18.8).
+    /// Gives the dependent entry `id` the found set `s` when pattern
+    /// nodes are recorded (§18.8). A final lookup also clears the entry's
+    /// deferred member lookup classification.
     pub fn set_found(&mut self, id: WrittenRefId, s: FoundSetId) {
-        if !self.on || self.no_nodes {
+        if !self.on {
+            return;
+        }
+        let set = self.found_sets[s.index()];
+        if set.len != 0 && set.flags & (FOUND_DEPENDENT_BASE | FOUND_UNRESOLVED_USING) == 0 {
+            // The template arguments or overload resolution can be
+            // dependent even after member name lookup is finished.
+            self.entries[id.index()].extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        }
+        if self.no_nodes {
             return;
         }
         let at = match self.found_rows.last() {
@@ -3457,7 +4012,11 @@ impl WrittenRefs {
         self.specs.push(r);
         self.push_spec_mark();
         self.spec_seen.insert(identity, i as u32);
-        SpecRefId::from_index(i)
+        let id = SpecRefId::from_index(i);
+        if let Some(index) = &mut self.spec_occurrences {
+            index.entry((r.entry, r.spec)).or_default().push(id);
+        }
+        id
     }
 
     /// Changes entry `id` by `f`; when another live entry then has the
@@ -3490,6 +4049,14 @@ impl WrittenRefs {
         }
         self.specs[i] = new;
         self.spec_seen.insert(new_identity, i as u32);
+        if (old.entry, old.spec) != (new.entry, new.spec)
+            && let Some(index) = &mut self.spec_occurrences
+        {
+            let ids = index.entry((new.entry, new.spec)).or_default();
+            if let Err(at) = ids.binary_search(&id) {
+                ids.insert(at, id);
+            }
+        }
         id
     }
 
@@ -3792,6 +4359,31 @@ impl WrittenRefs {
     /// The per-specialization entries of specialization `d`.
     pub fn specs_for(&self, d: DeclId) -> impl Iterator<Item = (SpecRefId, &SpecRef)> + '_ {
         self.specs().filter(move |(_, r)| r.spec == d)
+    }
+
+    /// Live rows for one written occurrence and one exact specialization,
+    /// in recording order. A rekeyed or dropped row can leave an older
+    /// index entry, so the lookup checks its current owner and liveness.
+    pub fn specs_at(
+        &mut self,
+        entry: WrittenRefId,
+        spec: DeclId,
+    ) -> impl Iterator<Item = (SpecRefId, &SpecRef)> + '_ {
+        let specs = &self.specs;
+        let index = self.spec_occurrences.get_or_insert_with(|| {
+            crate::expr::note_search_steps(specs.len() as u64);
+            let mut index = SpecOccurrenceIndex::default();
+            for (i, r) in specs.iter().enumerate().filter(|(_, r)| r.flags & SPEC_DEAD == 0) {
+                index.entry((r.entry, r.spec)).or_default().push(SpecRefId::from_index(i));
+            }
+            index
+        });
+        let ids = index.get(&(entry, spec)).map_or(&[][..], Vec::as_slice);
+        crate::expr::note_search_steps(1 + ids.len() as u64);
+        ids.iter().filter_map(move |&id| {
+            let r = &specs[id.index()];
+            (r.flags & SPEC_DEAD == 0 && r.entry == entry && r.spec == spec).then_some((id, r))
+        })
     }
 
     /// The per-specialization entries that name `d`, as their entity or
@@ -4269,13 +4861,31 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
+        if !self.proto_param_owners.is_empty() {
+            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
+            self.proto_param_owners.truncate(k);
+        }
+        if !self.pending_proto_params.is_empty() {
+            let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
+            self.pending_proto_params.truncate(k);
+        }
         if n >= self.entries.len() {
             return;
+        }
+        if !self.dependent_type_qualifiers.is_empty() {
+            for i in n..self.entries.len() {
+                let link = RefQualifier::entry(WrittenRefId::from_index(i));
+                self.dependent_type_qualifiers.remove(&link);
+            }
         }
         self.entries.truncate(n);
         self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
+        if !self.dtor_companions.is_empty() {
+            let k = self.dtor_companions.partition_point(|&(c, p)| c.index() < n && p.index() < n);
+            self.dtor_companions.truncate(k);
+        }
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
@@ -4293,6 +4903,9 @@ impl WrittenRefs {
             }
         }
         self.spec_seen.retain(|r, _| r.entry.index() < n);
+        if let Some(index) = &mut self.spec_occurrences {
+            index.retain(|(entry, _), _| entry.index() < n);
+        }
         // A group whose first declaration the dropped text made.
         if !self.groups.is_empty() {
             let decls = &self.group_decls;
@@ -4468,6 +5081,13 @@ impl WrittenRefs {
                     && r.spec.is_none()
                     && r.holder.is_none_or(|e| e.index() <= m.decls)
             })
+            || self.pending_proto_params.last().is_some_and(|&p| p.index() > m.decls)
+            || self
+                .proto_param_owners
+                .iter()
+                .rev()
+                .take_while(|&&(p, _)| p.index() > m.decls)
+                .any(|&(_, o)| o.index() <= m.decls)
     }
 
     /// The memory row (`written_refs`), only when recording is on.
@@ -4480,8 +5100,10 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
+        let dtor_comp = size_of::<(WrittenRefId, WrittenRefId)>() as u64;
         let colon = size_of::<Loc>() as u64;
         let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
+        let type_qual = (size_of::<RefQualifier>() as u64) * 2;
         let (prov_live, prov_reserved) = self.provenance_mem();
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
@@ -4490,6 +5112,8 @@ impl WrittenRefs {
         let grow = size_of::<DeclGroupRec>() as u64;
         let gdecl = size_of::<DeclId>() as u64;
         let fhr = size_of::<(TemplateParamListId, u32, u32)>() as u64;
+        let ppo = size_of::<(DeclId, DeclId)>() as u64;
+        let ppp = size_of::<DeclId>() as u64;
         Some(MemRow::new(
             "written_refs",
             self.entries.len() as u64,
@@ -4498,8 +5122,10 @@ impl WrittenRefs {
                 + self.pending.len() as u64 * pend
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
+                + self.dtor_companions.len() as u64 * dtor_comp
                 + self.colons.len() as u64 * colon
-                + self.specifier_namespaces.len() as u64 * spec_ns
+                + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
+                + self.dependent_type_qualifiers.len() as u64 * type_qual
                 + prov_live
                 + spec_live
                 + found_live
@@ -4507,14 +5133,19 @@ impl WrittenRefs {
                 + search_live
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
-                + self.friend_head_refs.len() as u64 * fhr,
+                + self.friend_head_refs.len() as u64 * fhr
+                + self.proto_param_owners.len() as u64 * ppo
+                + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
+                + self.dtor_companions.capacity() as u64 * dtor_comp
                 + self.colons.capacity() as u64 * colon
-                + self.specifier_namespaces.capacity() as u64 * spec_ns
+                + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
+                    * spec_ns
+                + self.dependent_type_qualifiers.capacity() as u64 * type_qual
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
@@ -4522,12 +5153,14 @@ impl WrittenRefs {
                 + search_reserved
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
-                + self.friend_head_refs.capacity() as u64 * fhr,
+                + self.friend_head_refs.capacity() as u64 * fhr
+                + self.proto_param_owners.capacity() as u64 * ppo
+                + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }
 
     /// The bytes (live, reserved) of stage 4 (§18.9.6): the entries, the
-    /// pattern-node map, the pending overload sets and the content index
+    /// pattern-node map, the pending overload sets and the indexes
     /// (a hash map slot counted twice its pair, as in
     /// [`provenance_mem`](Self::provenance_mem)).
     pub fn spec_mem(&self) -> (u64, u64) {
@@ -4539,23 +5172,38 @@ impl WrittenRefs {
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
         // A miss in the list and in its index.
         let miss = (size_of::<SpecMiss>() as u64) * 3;
+        let miss_owner = (size_of::<DeclId>() as u64) * 2;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
-        let live = self.specs.len() as u64 * row
+        let (index_live, index_reserved) = self.spec_occurrences.as_ref().map_or((0, 0), |index| {
+            let slot = (size_of::<((WrittenRefId, DeclId), Vec<SpecRefId>)>() * 2) as u64;
+            let id = size_of::<SpecRefId>() as u64;
+            let lengths = index.values().map(Vec::len).sum::<usize>() as u64;
+            let capacities = index.values().map(Vec::capacity).sum::<usize>() as u64;
+            (
+                index.len() as u64 * slot + lengths * id,
+                index.capacity() as u64 * slot + capacities * id,
+            )
+        });
+        let live = index_live
+            + self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
             + self.pattern_udir_paths.len() as u64 * path
             + self.spec_ord_routes.len() as u64 * ord
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
             + self.spec_seen.len() as u64 * seen
-            + self.spec_misses.len() as u64 * miss;
-        let reserved = self.specs.capacity() as u64 * row
+            + self.spec_misses.len() as u64 * miss
+            + self.spec_miss_owners.len() as u64 * miss_owner;
+        let reserved = index_reserved
+            + self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
             + self.pattern_udir_paths.capacity() as u64 * path
             + self.spec_ord_routes.capacity() as u64 * ord
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
             + self.spec_seen.capacity() as u64 * seen
-            + self.spec_misses.capacity() as u64 * miss;
+            + self.spec_misses.capacity() as u64 * miss
+            + self.spec_miss_owners.capacity() as u64 * miss_owner;
         (live, reserved)
     }
 
@@ -4723,6 +5371,13 @@ impl WrittenRefs {
             out.push_str(" tilde=");
             out.push_str(&pos(t));
         }
+        if let Some(primary) = self.dtor_primary(id) {
+            let p = self.get(primary);
+            out.push_str(" dtor-of=");
+            out.push_str(p.role.spelling());
+            out.push('@');
+            out.push_str(&pos(p.range.lo));
+        }
         if let Some(e) = self.expr_lo(id) {
             out.push_str(" expr=");
             out.push_str(&pos(e));
@@ -4741,26 +5396,9 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
-    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
-            .closures_as_lambda()
-            .exact_floats()
-            .basename_locations();
-        // (file prefix outside the main file, `line:col`) of a spelling.
-        let pos2 = |loc: Loc| -> (String, String) {
-            match sm.line_col(sm.spelling_loc(loc)) {
-                Some(lc) if Some(lc.file) == main => {
-                    (String::new(), format!("{}:{}", lc.line, lc.col))
-                }
-                Some(lc) => {
-                    let n = sm.file_name(lc.file);
-                    let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
-                    (format!("{base}:"), format!("{}:{}", lc.line, lc.col))
-                }
-                None => (String::new(), "?".to_string()),
-            }
-        };
+        let names = dump_names(ast, sm);
+        let pos2 = |loc| dump_position(sm, main, loc);
         let pos = |loc: Loc| -> String {
             let (f, lc) = pos2(loc);
             f + &lc
@@ -4801,7 +5439,11 @@ impl WrittenRefs {
         // A per-specialization line prints its specializations with their
         // canonical arguments, whichever spelling instantiated them
         // first (§18.9.5).
-        let canon = names.canonical_args();
+        let subst_names =
+            (self.subst_key_len() != 0).then(|| crate::diag_names::SubstKeyNames::new(ast, main));
+        let canon = names.canonical_args().with_subst_names(subst_names.as_ref());
+        let key_headers = self.subst_headers(ast, &canon, &pos);
+        let keys = (&canon, key_headers.as_slice());
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);
         let mut out = String::new();
         let marks = marks::MarkPrinter::new(self, ast, sm);
@@ -4860,6 +5502,9 @@ impl WrittenRefs {
             if r.would_be_dependent() {
                 out.push_str(" would-be-dep");
             }
+            if r.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember) {
+                out.push_str(" dep-lookup=type-member");
+            }
             dump_rewrite_flags(r.flags, &mut out);
             if r.flags & REF_INEXACT != 0 {
                 out.push_str(" inexact");
@@ -4900,10 +5545,10 @@ impl WrittenRefs {
             // Its keyed rows (§18.14.6), sorted.
             if let Some(v) = keyed.get(&id) {
                 let head = format!("{lo}-{hi}  {}  '{text}' -> ", r.role.spelling());
-                self.dump_keyed(r, v, &head, ast, &canon, &pos, &canon_decl, &mut out);
+                self.dump_keyed(r, v, &head, ast, keys, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, sm, &canon, &names, &pos, &mut out);
+        self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
         out
@@ -5261,6 +5906,13 @@ impl WrittenRefs {
                     out.push_str("qual(");
                     dump_adl_decl(ns, ast, pos, decl, out);
                     self.dump_qual_path(path, ast, names, pos, out);
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+                RouteKind::Member { class } => {
+                    out.push_str("member(");
+                    Self::write_spec_decl(class, ast, names, pos, out);
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
                     out.push(')');
@@ -6094,6 +6746,23 @@ mod tests {
         assert_eq!(t.spec_len(), 3);
     }
 
+    #[test]
+    fn spec_occurrences_follow_rekeys_and_drops() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+        let from = DeclId::new(10);
+        let to = DeclId::new(11);
+        let a = t.push_spec(spec_row(w, 10, 20));
+        assert_eq!(t.specs_at(w, from).map(|(id, _)| id).collect::<Vec<_>>(), [a]);
+        let b = t.push_spec(spec_row(w, 11, 21));
+        t.rekey_specs_since(0, from, to);
+        assert_eq!(t.specs_at(w, from).count(), 0);
+        assert_eq!(t.specs_at(w, to).map(|(id, _)| id).collect::<Vec<_>>(), [a, b]);
+        t.drop_specs_since(1, |spec| spec == to);
+        assert_eq!(t.specs_at(w, to).map(|(id, _)| id).collect::<Vec<_>>(), [a]);
+    }
+
     /// spec/ast.md §18.13.6: an operator token is its own pattern node,
     /// apart from the expression's (a dependent `t->m` is the node of both
     /// `->` and `m`), one per slot of a binary fold; a built-in row names
@@ -6463,5 +7132,41 @@ mod tests {
         if let Some(after) = crate::expr::search_steps() {
             assert_eq!(after - before, 50, "missed replace_token_less_cause must be O(1)");
         }
+    }
+
+    #[test]
+    fn dtor_companion_links_and_truncate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(None) };
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let mem = t.push(mk(RefRole::Member)).unwrap();
+        let comp = t.push(mk(RefRole::Type)).unwrap();
+        let mark_mid = t.mark(0);
+        let expr_dtor = t.push(mk(RefRole::Expr)).unwrap();
+        let expr_comp = t.push(mk(RefRole::Type)).unwrap();
+        let pseudo = t.push(mk(RefRole::Type)).unwrap();
+
+        t.set_dtor_companion(comp, mem);
+        t.set_dtor_companion(expr_comp, expr_dtor);
+        // Invalid links are ignored: wrong roles or primary >= companion.
+        t.set_dtor_companion(pseudo, nns);
+        t.set_dtor_companion(mem, comp);
+        t.set_dtor_companion(nns, mem);
+
+        assert_eq!(t.dtor_primary(comp), Some(mem));
+        assert_eq!(t.dtor_companion(mem), Some(comp));
+        assert!(t.is_dtor_companion(comp));
+        assert!(!t.is_dtor_companion(mem));
+        assert_eq!(t.dtor_primary(expr_comp), Some(expr_dtor));
+        assert_eq!(t.dtor_companion(expr_dtor), Some(expr_comp));
+        assert_eq!(t.dtor_primary(pseudo), None);
+        assert!(!t.is_dtor_companion(pseudo));
+        assert_eq!(t.dtor_companions(), &[(comp, mem), (expr_comp, expr_dtor)]);
+
+        t.truncate(mark_mid);
+        assert_eq!(t.dtor_primary(comp), Some(mem));
+        assert_eq!(t.dtor_primary(expr_comp), None);
+        assert_eq!(t.dtor_companions(), &[(comp, mem)]);
     }
 }

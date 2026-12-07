@@ -1,5 +1,5 @@
 15:33-15:34  nns  'R' -> R@14:17 in=std::coroutine_traits::promise_type@15:9
-15:36-15:48  type  'promise_type' -> (dependent) q=15:33 in=std::coroutine_traits::promise_type@15:9
+15:36-15:48  type  'promise_type' -> (dependent) q=15:33 in=std::coroutine_traits::promise_type@15:9 dep-lookup=type-member
 15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, Ready>@14:39
 15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, const (lambda at expansion-stmt-coroutine.cpp:81:14) &>@14:39
 15:36-15:48  type  'promise_type' -> Task::promise_type@40:10 spec=std::coroutine_traits<Task, const (lambda at expansion-stmt-coroutine.cpp:92:14) &>@14:39

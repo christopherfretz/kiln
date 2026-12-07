@@ -406,7 +406,7 @@ pub fn dir_major(dir: &Path) -> Option<u32> {
 }
 
 /// The `N` of the single numeric entry of `<dir>/lib/clang`.
-fn clang_resource_major(dir: &Path) -> Option<u32> {
+pub(crate) fn clang_resource_major(dir: &Path) -> Option<u32> {
     let mut found = None;
     for e in std::fs::read_dir(dir.join("lib").join("clang")).ok()?.flatten() {
         let Some(n) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {

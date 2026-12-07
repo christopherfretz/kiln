@@ -2393,8 +2393,9 @@ silently (`diag = None`) at those sites. S3O lists them.
      non-type parameter differs from that of the corresponding parameter
      of the template named by the enclosing template-id
      ([temp.deduct.type]/20; `nttp_types`, WP-1405, §6.2), so the
-     conversion this check allows only applies to a parameter whose type
-     matches or is dependent;
+     conversion this check allows applies to a parameter whose type
+     matches once substituted, or a value deduced by an array bound
+     or exception specification (WP-4563);
    - finish the deduction: substitute the deduced args into `p.args` and
      require canonical equality with `A`;
    - check `p`'s associated constraints (§8). For a class template, their
@@ -2580,6 +2581,27 @@ parameters are still hidden by members (`own_template_param_outside`
 in `kiln_sema/src/lookup.rs`; LLVM `AArch64InstPrinter.cpp`
 `printGPRSeqPairsClassOperand<unsigned size>`). Test:
 `temp.local/p7-member-template-param-not-hidden-out-of-line.cpp`.
+
+Out-of-line namespace-qualified template definitions ([temp.local]/7-8,
+[basic.lookup.unqual]; WP-4706): in `template<class T> T legacy::g(T)`
+and `template<class T> T legacy::C<T>::f(T)` (as well as nested
+namespaces `a::b::g`, non-type template parameters, variable template
+initializers, and template template parameters), the declaration's
+template parameters hide members of the re-entered namespace(s) and of
+namespaces nominated by using-directives there, although the template
+parameter scopes sit below the re-entered namespace scopes on the scope
+stack (`template_param_outside_namespace` in `kiln_sema/src/lookup.rs`).
+Because `lookup_name_walk` backs both `lookup_name` and
+`lookup_name_provenance`, lookup provenance and written references agree
+with name lookup. The search stops at any non-namespace scope between
+the re-entered namespace chain and an outer template parameter scope
+(such as an enclosing class or block scope), and checks each contiguous
+template-head block at most once per walk. Members of an enclosing class
+template (or its bases) still hide the class template's own template
+parameters inside class scope, while the leading return type before the
+declarator-id stays outside class scope. Tests:
+`temp.local/p7-template-param-hides-namespace-member-run.cpp`,
+`temp.local/p8-class-member-hides-enclosing-tparam-return.cpp`.
 
 Out-of-line members of a partial specialization whose argument list is
 the primary's own (`template<class V> requires fw<V> class C<V>`;
@@ -3470,6 +3492,10 @@ reports a dropped statement, part or declaration lookup.
   the injected type there (libc++ `__split_buffer:160`
   `__split_buffer_pointer_layout<__split_buffer<…>, …>`, WP-398). Test:
   `tests/conformance/temp.local/injected-class-name-template-template-arg.cpp`.
+  Type-constraints make the same conversion after accounting for the
+  concept-id's implicit first argument. Concept-ids separately retain the
+  type spelling for mangling, including when other arguments are
+  substituted in a signature (WP-4405).
   An argument that does not name a template for a template template
   parameter — `H<Y<T>>` (a specialization), `H<T>`, `H<N>`,
   `H<T::X>` without `template` — is rejected when the enclosing template
@@ -3593,9 +3619,11 @@ reports a dropped statement, part or declaration lookup.
   (a template parameter at depth `< max_depth`, an enclosing templated
   class or its injected-class-name, a member of an enclosing class, an
   `UnresolvedLookupExpr` qualifier at every compat level, a non-typedef
-  `Elaborated` qualifier — or at `clang_compat < 22`, also a typedef/alias
-  qualifier — or any of these inside a lambda's captures, template head,
-  template parameter defaults, call-operator signature, or body) makes
+  `Elaborated` qualifier, a qualified inherited lookup through a class
+  with a dependent base, including inherited type aliases (WP-4553), or
+  at `clang_compat < 22` a typedef/alias qualifier, or any of these inside
+  a lambda's captures, template head, template parameter defaults,
+  call-operator signature, or body) makes
   the friend a template of its own: no earlier declaration is looked up,
   so `template<class Self, class U = T> requires
   is_same_v<remove_cvref_t<Self>, W> friend U get(Self&&)` defined in
@@ -3628,8 +3656,9 @@ reports a dropped statement, part or declaration lookup.
   level (`constraints_name_enclosing`, via the read-only AST walk
   `expr_names_enclosing` / `type_names_enclosing` / `nns_names_enclosing` /
   `lambda_names_enclosing`; an alias or the injected-class-name of the
-  enclosing template counts, a static data member or member class does
-  not, as clang's `FriendConstraintsDependOnEnclosingTemplate`) as
+  enclosing template counts, as does a qualified inherited lookup through
+  a class with a dependent base, following clang's
+  `FriendConstraintsDependOnEnclosingTemplate`) as
   `friend declaration with a constraint that depends on an enclosing template parameter must
   be a definition` (`err_friend_decl_with_enclosing_temp_constraint_must_be_def`).
   Both are at the declaration's start after its template head (the first
@@ -6656,22 +6685,34 @@ dependent, a placeholder nor a reference), deduced from an argument of a
 template-id in `P` (`<i>`), must have that argument's type
 ([temp.deduct.type]/20, second sentence): function template deduction
 (`DeducedArgs::nttp_types`, set by `deduce_spec_steps`) records the first
-mismatch (`fixed_nttp_type_mismatch`) and fails before the defaults are
+mismatch (`template_id_nttp_type_mismatch`) and fails before the defaults are
 substituted, with clang's `ConvertDeducedTemplateArgument` note
 (`sema_deduced_nttp_type_mismatch`, "deduced non-type template argument
 does not have the same type as the corresponding template parameter
 ('unsigned long' vs 'int')"): `template<int i> f(A<i>)` against `A<3ul>`,
-`template<int i> g(V<i>)` (`template<auto> struct V`) against `V<'c'>`. An
-array bound deduces a value of the parameter's type; one that type cannot
+`template<int i> g(V<i>)` (`template<auto> struct V`) against `V<'c'>`.
+For a dependent non-type parameter type, deduction keeps the type of
+each argument deduced from a template-id and compares it after substituting
+the parameter type with the prior arguments (WP-4546). A pack whose type
+expands a prior pack substitutes the type of each deduced element. A
+mismatch drops the candidate with the same substitution-failure note.
+Bare `auto` and `decltype(auto)` still deduce their type from the argument.
+An array bound deduces a value of the parameter's type; one that type cannot
 represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type
 template argument evaluates to 300, which cannot be narrowed to type
 'unsigned char'" (`sema_cce_narrowing_value`; WP-1822,
-tests/conformance/temp.deduct.type/array-bound-narrowing-note.cpp). Function
-template partial ordering (§8, `fn_at_least_as_specialized`) applies the
-same rule, a synthesized argument of a placeholder-typed parameter having
-a unique type (the reference to `auto E` is typed as `auto` deduced as
-dependent, `names_dependent_placeholder`), so `template<int E> f(V<E>)`
+tests/conformance/temp.deduct.type/array-bound-narrowing-note.cpp).
+If the parameter's type is dependent, function template deduction records
+the bound and checks it after substituting the preceding arguments.
+A substituted type that is non-integral also fails deduction. For a pack,
+each element is checked against its own substituted type (WP-4562,
+`tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp`).
+Function template partial ordering (§8, `fn_at_least_as_specialized`)
+applies the fixed-type checks. A synthesized argument of a
+placeholder-typed parameter has a unique type (the reference to `auto E`
+is typed as `auto` deduced as dependent, `names_dependent_placeholder`),
+so `template<int E> f(V<E>)`
 is more specialized than `template<auto E> f(V<E>)` (and
 `decltype(auto)`), as for class partial specializations; clang 19 and 22
 call those calls ambiguous, GCC 16.1 agrees with kiln (WP-1236,
@@ -6684,8 +6725,12 @@ recorded mismatch): `template<short s> struct X<A<s>>` does not match
 Z<Arr<N>>` match `Z<Arr<2>>` of `template<unsigned long> struct Arr`,
 while `template<int s> X<CA<s>>` matches `X<CA<1>>` of `template<const
 int> struct CA` (cv-qualifiers do not count), and a parameter whose type
-is dependent (`template<class T, T t> X<V<t> *>`) deduces its type from
-the argument instead. The rules read: [temp.deduct.type]/20, second
+is dependent (`template<class T, T t> X<V<t> *>`) can deduce its type from
+the argument. For a dependent type with a non-deduced part, such as
+`decltype(T{} + 0L)`, the partial match compares the substituted type with
+each template-id argument type that deduced the parameter (WP-4563).
+A value deduced solely from an array bound follows the array-bound rules.
+The rules read: [temp.deduct.type]/20, second
 sentence ("If P has a form that contains <i>, and if the type of i
 differs from the type of the corresponding template parameter of the
 template named by the enclosing simple-template-id, deduction fails";

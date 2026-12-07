@@ -626,14 +626,18 @@ SFINAE contexts: substitution failure (S3T). No result cache in M3 (Q6).
   object argument`. They are reported at the end of the full-expression
   (`flush_member_refs`); a constant expression (a non-type template
   argument) whose flush reported one is erroneous, with no "not a
-  constant expression" after it (clang's `ExprError`). The operand of
-  `decltype` is a full-expression ([intro.execution]/5): `decltype(C::f)`
-  of a non-static member function is the "without an object" error there,
-  so in a SFINAE context it is a substitution failure (libc++'s
-  `tuple_size<const T>`; tests
-  `temp.deduct.general/decltype-nonstatic-member-function.cpp`,
-  `dcl.type.decltype/nonstatic-member-function-error.cpp`,
-  `temp.arg.nontype/nonstatic-member-without-object.cpp`).
+  constant expression" after it (clang's `ExprError`). A `decltype`
+  operand is also a full-expression ([intro.execution]/5). It diagnoses
+  an objectless member function in `decltype(C::f)` and within a larger
+  operand such as `decltype(C::f, 0)`. Closing the operand reports
+  pending references formed by that operand and leaves earlier
+  references pending. This happens during substitution, so an invalid
+  operand in a SFINAE context causes a substitution failure. Non-static
+  data members can still appear without an object in unevaluated
+  expressions such as `decltype(C::x, 0)` and `sizeof(C::x)`.
+  Tests include `dcl.type.decltype/member-function-without-object.cpp`,
+  `temp.deduct.general/decltype-nonstatic-member-function.cpp`, and
+  `temp.arg.nontype/nonstatic-member-without-object.cpp`.
 - **Through a dependent base** ([temp.dep.type]): in a member of a class
   template with a dependent base, a qualified name `B::m` that names a
   non-static member of a class that is not (yet) a base is kept as a
@@ -3394,10 +3398,16 @@ access, out-of-line declarator scope.**
   Qualified destructor names (WP-223, [basic.lookup.qual.general]/4):
   `act_on_member_destructor_q(base, qual, first, name, ..)`. On a class
   object (`x.N::~Q`; `first` is `None`, `qual` the whole
-  nested-name-specifier) `Q` is looked up in `N`, then in the prefix of
-  `N` (`nns_prefix_ctx`: `p->N::TT::~TT()` and `p->N::T::~TT()` with `TT`
-  a typedef in namespace `N`, as clang's `getDestructorName`; WP-1152),
-  then in the object's class, then here, and the destructor of the class it names is accessed
+  nested-name-specifier) `Q` is looked up in the prefix of `N`
+  (`nns_prefix_ctx`: namespaces, non-dependent classes or enumerations,
+  and the current instantiation — `E::`, `E<T>::`, `E<T*>::`, enclosing
+  `Outer<T>::Inner::`, or an alias/typedef naming one; `p->N::TT::~TT()`,
+  `p->N::T::~TT()`, `p->E::A::~A()`, as clang's `getDestructorName`;
+  WP-1152, WP-4711) before non-injected members of `N` (preferring `N`'s
+  injected-class-name for `p->N::C::~C()` so written-ref provenance keeps
+  `InQual` + `how=injected`, WP-4668), then in `N`, then (when `N` has no
+  dependent prefix) in the object's class, then here, and the destructor of
+  the class it names is accessed
   as a qualified member of `N` through `member_access` (so `N` must be
   the object's class or a base, the call is not virtual, and the errors
   are clang's "no member named '~X' in 'W'" / "'X::~X' is not a member of

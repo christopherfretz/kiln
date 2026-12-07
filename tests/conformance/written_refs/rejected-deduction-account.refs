@@ -1,0 +1,128 @@
+16:7-16:8  type  'X' -> evidence::X@10:8 in=(anonymous)@16:8
+23:29-23:30  type  'T' -> T@23:16 in=t@23:31
+23:46-23:47  expr  'h' -> (dependent) in=evidence::pick@23:24 def=1+adl
+23:46-23:47  expr  'h' def=evidence::h@16:5
+23:46-23:47  expr  'h' -> evidence::h@16:5 key=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::h@16:5),adl-ns(evidence@9:11->evidence::h@16:5) failed
+23:48-23:49  expr  't' -> t@23:31 in=evidence::pick@23:24
+23:52-23:53  expr  'g' -> (dependent) in=evidence::pick@23:24 def=0+adl
+23:52-23:53  expr  'g' -> (unresolved) key=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0 how=adl adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 failed
+23:54-23:55  expr  't' -> t@23:31 in=evidence::pick@23:24
+23:50-23:51  operator  ',' -> (dependent) in=evidence::pick@23:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+23:56-23:57  operator  ',' -> (dependent) in=evidence::pick@23:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+25:60-25:64  expr  'pick' -> (dependent) in=evidence::ViaOverload@25:27 def=2+adl
+25:60-25:64  expr  'pick' def=evidence::pick@23:24
+25:60-25:64  expr  'pick' def=evidence::pick@24:6
+25:60-25:64  expr  'pick' -> evidence::pick@24:6 spec=evidence::ViaOverload@25:27 how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6)
+25:60-25:64  expr  'pick' -> evidence::pick@24:6 key=sat:evidence::ViaOverload@25:27<evidence::X> how=both adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=ord(evidence@9:11->evidence::pick@24:6),adl-ns(evidence@9:11->evidence::pick@24:6) unsatisfied
+25:65-25:66  type  'T' -> T@25:16 in=evidence::ViaOverload@25:27
+29:32-29:33  type  'T' -> T@29:16 in=evidence::Names@29:26
+29:51-29:52  nns  'T' -> T@29:16 in=evidence::Names@29:26
+29:54-29:55  type  's' -> (dependent) q=29:51 in=evidence::Names@29:26 dep-lookup=type-member
+29:54-29:55  type  's' -> evidence::X::s@11:9 key=partial:evidence::Names@29:26<evidence::X, void> failed
+29:66-29:67  nns  'T' -> T@29:16 in=evidence::Names@29:26
+29:69-29:76  type  'missing' -> (dependent) q=29:66 in=evidence::Names@29:26 dep-lookup=type-member
+29:69-29:76  type  'missing' -> (unresolved) key=partial:evidence::Names@29:26<evidence::X, void> naming=evidence::X@10:8 failed
+29:35-29:41  template  'void_t' -> evidence::void_t@27:26 in=evidence::Names@29:26
+29:26-29:31  spec-target  'Names' -> evidence::Names@28:40 in=evidence::Names@29:26
+32:44-32:45  type  'T' -> T@32:16 in=evidence::ViaNames@32:27
+32:38-32:43  nns  'Names' -> evidence::Names@28:40 in=evidence::ViaNames@32:27
+32:48-32:53  expr  'value' -> (dependent) q=32:38 in=evidence::ViaNames@32:27 dep-lookup=type-member
+32:48-32:53  expr  'value' -> evidence::Names<evidence::X>::value@28:70 spec=evidence::ViaNames@32:27
+32:48-32:53  expr  'value' -> evidence::Names<evidence::X>::value@28:70 key=sat:evidence::ViaNames@32:27<evidence::X> unsatisfied
+36:19-36:20  type  'T' -> T@36:16 in=evidence::make@36:21
+42:35-42:36  type  'T' -> T@42:16 in=evidence::Pointers@42:26
+42:73-42:79  expr  'result' -> (dependent) in=evidence::Pointers@42:26 def=1+adl
+42:73-42:79  expr  'result' def=evidence::result@37:6
+42:73-42:79  expr  'result' -> evidence::result@37:6 key=partial:evidence::Pointers@42:26<int, void> adl-ns= routes=ord(evidence@9:11->evidence::result@37:6) failed
+42:85-42:86  type  'T' -> T@42:16 in=evidence::Pointers@42:26
+42:80-42:84  expr  'make' -> (dependent) in=evidence::Pointers@42:26 def=1+adl
+42:80-42:84  expr  'make' def=evidence::make@36:21
+42:80-42:84  expr  'make' -> evidence::make<int>@36:21 found=evidence::make@36:21 key=partial:evidence::Pointers@42:26<int, void> adl-ns= routes=ord(evidence@9:11->evidence::make@36:21) failed
+42:38-42:44  template  'void_t' -> evidence::void_t@27:26 in=evidence::Pointers@42:26
+42:26-42:34  spec-target  'Pointers' -> evidence::Pointers@41:40 in=evidence::Pointers@42:26
+48:50-48:51  type  'T' -> T@48:16 in=evidence::ViaMismatch@48:27
+48:41-48:49  nns  'Pointers' -> evidence::Pointers@41:40 in=evidence::ViaMismatch@48:27
+48:54-48:59  expr  'value' -> (dependent) q=48:41 in=evidence::ViaMismatch@48:27 dep-lookup=type-member
+48:54-48:59  expr  'value' -> evidence::Pointers<int>::value@41:73 spec=evidence::ViaMismatch@48:27
+48:54-48:59  expr  'value' -> evidence::Pointers<int>::value@41:73 key=sat:evidence::ViaMismatch@48:27<int> unsatisfied
+49:56-49:57  type  'T' -> T@49:16 in=evidence::ViaCachedMismatch@49:27
+49:47-49:55  nns  'Pointers' -> evidence::Pointers@41:40 in=evidence::ViaCachedMismatch@49:27
+49:60-49:65  expr  'value' -> (dependent) q=49:47 in=evidence::ViaCachedMismatch@49:27 dep-lookup=type-member
+49:60-49:65  expr  'value' -> evidence::Pointers<int>::value@41:73 spec=evidence::ViaCachedMismatch@49:27
+49:60-49:65  expr  'value' -> evidence::Pointers<int>::value@41:73 key=sat:evidence::ViaCachedMismatch@49:27<int> unsatisfied
+52:48-52:49  type  'T' -> T@52:16 in=evidence::matched_value@52:34
+52:67-52:77  expr  'find_value' -> (dependent) in=evidence::matched_value@52:34 def=0+adl
+52:67-52:77  expr  'find_value' -> (unresolved) key=partial:evidence::matched_value@52:34<evidence::X, void> how=adl adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 failed
+52:78-52:79  type  'T' -> T@52:16 in=evidence::matched_value@52:34
+52:51-52:57  template  'void_t' -> evidence::void_t@27:26 in=evidence::matched_value@52:34
+52:34-52:47  spec-target  'matched_value' -> evidence::matched_value@51:48 in=evidence::matched_value@52:34
+56:52-56:53  type  'T' -> T@56:16 in=evidence::ViaValue@56:27
+56:38-56:51  expr  'matched_value' -> evidence::matched_value@51:48 in=evidence::ViaValue@56:27
+57:58-57:59  type  'T' -> T@57:16 in=evidence::ViaCachedValue@57:27
+57:44-57:57  expr  'matched_value' -> evidence::matched_value@51:48 in=evidence::ViaCachedValue@57:27
+60:37-60:38  type  'T' -> T@60:16 in=evidence::Constraints@61:8
+60:44-60:49  expr  'check' -> (dependent) in=evidence::Constraints@61:8 def=0+adl
+60:44-60:49  expr  'check' -> (unresolved) key=sat:evidence::Constraints@61:8@61:8<evidence::X> unsatisfied
+60:50-60:51  expr  't' -> t@60:39 in=evidence::Constraints@61:8
+61:20-61:21  type  'T' -> T@60:16 in=evidence::Constraints@61:8
+61:8-61:19  spec-target  'Constraints' -> evidence::Constraints@59:40 in=evidence::Constraints@61:8
+62:55-62:56  type  'T' -> T@62:16 in=evidence::ViaConstraint@62:27
+62:43-62:54  nns  'Constraints' -> evidence::Constraints@59:40 in=evidence::ViaConstraint@62:27
+62:59-62:64  expr  'value' -> (dependent) q=62:43 in=evidence::ViaConstraint@62:27 dep-lookup=type-member
+62:59-62:64  expr  'value' -> evidence::Constraints<evidence::X>::value@59:76 spec=evidence::ViaConstraint@62:27
+62:59-62:64  expr  'value' -> evidence::Constraints<evidence::X>::value@59:76 key=sat:evidence::ViaConstraint@62:27<evidence::X> unsatisfied
+68:28-68:29  type  'X' -> evidence::X@10:8 in=static_assert@68:1
+68:16-68:27  concept  'ViaOverload' -> evidence::ViaOverload@25:27 in=static_assert@68:1
+68:44-68:45  type  'X' -> evidence::X@10:8 in=static_assert@68:1
+68:35-68:43  concept  'ViaNames' -> evidence::ViaNames@32:27 in=static_assert@68:1
+68:51-68:62  concept  'ViaMismatch' -> evidence::ViaMismatch@48:27 in=static_assert@68:1
+68:72-68:89  concept  'ViaCachedMismatch' -> evidence::ViaCachedMismatch@49:27 in=static_assert@68:1
+69:28-69:29  type  'X' -> evidence::X@10:8 in=static_assert@68:1
+69:19-69:27  concept  'ViaValue' -> evidence::ViaValue@56:27 in=static_assert@68:1
+69:50-69:51  type  'X' -> evidence::X@10:8 in=static_assert@68:1
+69:35-69:49  concept  'ViaCachedValue' -> evidence::ViaCachedValue@57:27 in=static_assert@68:1
+69:71-69:72  type  'X' -> evidence::X@10:8 in=static_assert@68:1
+69:57-69:70  concept  'ViaConstraint' -> evidence::ViaConstraint@62:27 in=static_assert@68:1
+keys  key=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0 rows=2 unaccounted=0 failed
+keys  key=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0 fail=sema_undeclared_var_use at=23:52
+keys  key=partial:evidence::Constraints@61:8<evidence::X, void> rows=0 unaccounted=0 failed
+keys  key=partial:evidence::Constraints@61:8<evidence::X, void> fail=constraint
+keys  key=partial:evidence::Constraints@61:8<evidence::X, void> delegation=sat:evidence::Constraints@61:8@61:8<evidence::X>
+keys  key=partial:evidence::Constraints@61:8<evidence::X, void> root[0]=evidence::X
+keys  key=partial:evidence::Constraints@61:8<evidence::X, void> root[1]=void
+keys  key=partial:evidence::Names@29:26<evidence::X, void> rows=2 unaccounted=0 failed
+keys  key=partial:evidence::Names@29:26<evidence::X, void> fail=sema_typename_nested_not_found at=29:69
+keys  key=partial:evidence::Names@29:26<evidence::X, void> root[0]=evidence::X
+keys  key=partial:evidence::Names@29:26<evidence::X, void> root[1]=failed
+keys  key=partial:evidence::Pointers@42:26<int, void> rows=2 unaccounted=0 failed
+keys  key=partial:evidence::Pointers@42:26<int, void> fail=sema_assign_incompatible_pointer
+keys  key=partial:evidence::Pointers@42:26<int, void> root[0]=int
+keys  key=partial:evidence::Pointers@42:26<int, void> root[1]=failed
+keys  key=partial:evidence::matched_value@52:34<evidence::X, void> rows=1 unaccounted=0 failed
+keys  key=partial:evidence::matched_value@52:34<evidence::X, void> fail=sema_undeclared_var_use at=52:67
+keys  key=partial:evidence::matched_value@52:34<evidence::X, void> root[0]=evidence::X
+keys  key=partial:evidence::matched_value@52:34<evidence::X, void> root[1]=failed
+keys  key=sat:evidence::Constraints@61:8@61:8<evidence::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::Constraints@61:8@61:8<evidence::X> root[0]=requires (evidence::X t) { }
+keys  key=sat:evidence::ViaCachedMismatch@49:27<int> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaCachedMismatch@49:27<int> delegation=partial:evidence::Pointers@42:26<int, void>
+keys  key=sat:evidence::ViaCachedMismatch@49:27<int> root[0]=Pointers<int>::value
+keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> delegation=partial:evidence::matched_value@52:34<evidence::X, void>
+keys  key=sat:evidence::ViaCachedValue@57:27<evidence::X> root[0]=matched_value
+keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> delegation=partial:evidence::Constraints@61:8<evidence::X, void>
+keys  key=sat:evidence::ViaConstraint@62:27<evidence::X> root[0]=Constraints<evidence::X>::value
+keys  key=sat:evidence::ViaMismatch@48:27<int> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaMismatch@48:27<int> delegation=partial:evidence::Pointers@42:26<int, void>
+keys  key=sat:evidence::ViaMismatch@48:27<int> root[0]=Pointers<int>::value
+keys  key=sat:evidence::ViaNames@32:27<evidence::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaNames@32:27<evidence::X> delegation=partial:evidence::Names@29:26<evidence::X, void>
+keys  key=sat:evidence::ViaNames@32:27<evidence::X> root[0]=Names<evidence::X>::value
+keys  key=sat:evidence::ViaOverload@25:27<evidence::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaOverload@25:27<evidence::X> delegation=deduce:evidence::pick(type-parameter-0-0) -> decltype(h(function-parameter-0-0:type-parameter-0-0) , g(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><evidence::X>#signature/e0
+keys  key=sat:evidence::ViaOverload@25:27<evidence::X> root[0]=__is_same(decltype(pick(evidence::X{})), int)
+keys  key=sat:evidence::ViaValue@56:27<evidence::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:evidence::ViaValue@56:27<evidence::X> delegation=partial:evidence::matched_value@52:34<evidence::X, void>
+keys  key=sat:evidence::ViaValue@56:27<evidence::X> root[0]=matched_value
+token-less  42:63  builtin-conversion -> (builtin) in=evidence::Pointers@42:26 how=builtin

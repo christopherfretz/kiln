@@ -1,0 +1,50 @@
+15:41-15:42  type  'T' -> T@15:16 in=result@15:34
+15:60-15:64  expr  'pick' -> (dependent) in=result@15:34 def=0+adl
+15:60-15:64  expr  'pick' -> (unresolved) key=partial:result@15:34<n::X, void> how=adl adl-ns=n@6:11 adl-cls=n::X@7:8 adl-bring=n@6:11<-n::X@7:8 failed
+15:65-15:66  type  'T' -> T@15:16 in=result@15:34
+15:44-15:50  template  'void_t' -> void_t@13:26 in=result@15:34
+15:34-15:40  spec-target  'result' -> result@14:48 in=result@15:34
+18:37-18:38  type  'T' -> T@18:16 in=C@19:8
+18:44-18:48  expr  'pick' -> (dependent) in=C@19:8 def=0+adl
+18:44-18:48  expr  'pick' -> (unresolved) key=sat:C@19:8@19:8<n::X> unsatisfied
+18:49-18:50  expr  't' -> t@18:39 in=C@19:8
+19:10-19:11  type  'T' -> T@18:16 in=C@19:8
+19:8-19:9  spec-target  'C' -> C@17:40 in=C@19:8
+21:46-21:47  type  'T' -> T@21:16 in=FromValue@21:27
+21:39-21:45  expr  'result' -> result@14:48 in=FromValue@21:27
+22:51-22:52  type  'T' -> T@22:16 in=FromValueAgain@22:27
+22:44-22:50  expr  'result' -> result@14:48 in=FromValueAgain@22:27
+23:46-23:47  type  'T' -> T@23:16 in=FromConstraint@23:27
+23:44-23:45  nns  'C' -> C@17:40 in=FromConstraint@23:27
+23:50-23:58  expr  'selected' -> (dependent) q=23:44 in=FromConstraint@23:27 dep-lookup=type-member
+23:50-23:58  expr  'selected' -> C<n::X>::selected@17:66 spec=FromConstraint@23:27
+23:50-23:58  expr  'selected' -> C<n::X>::selected@17:66 key=sat:FromConstraint@23:27<n::X> unsatisfied
+27:26-27:27  nns  'n' -> n@6:11 in=static_assert@27:1 routes=ord(::->n@6:11)
+27:29-27:30  type  'X' -> n::X@7:8 q=27:26 in=static_assert@27:1 routes=qual(n@6:11->n::X@7:8)
+27:16-27:25  concept  'FromValue' -> FromValue@21:27 in=static_assert@27:1
+27:51-27:52  nns  'n' -> n@6:11 in=static_assert@27:1 routes=ord(::->n@6:11)
+27:54-27:55  type  'X' -> n::X@7:8 q=27:51 in=static_assert@27:1 routes=qual(n@6:11->n::X@7:8)
+27:36-27:50  concept  'FromValueAgain' -> FromValueAgain@22:27 in=static_assert@27:1
+27:76-27:77  nns  'n' -> n@6:11 in=static_assert@27:1 routes=ord(::->n@6:11)
+27:79-27:80  type  'X' -> n::X@7:8 q=27:76 in=static_assert@27:1 routes=qual(n@6:11->n::X@7:8)
+27:61-27:75  concept  'FromConstraint' -> FromConstraint@23:27 in=static_assert@27:1
+keys  key=partial:C@19:8<n::X, void> rows=0 unaccounted=0 failed
+keys  key=partial:C@19:8<n::X, void> fail=constraint
+keys  key=partial:C@19:8<n::X, void> delegation=sat:C@19:8@19:8<n::X>
+keys  key=partial:C@19:8<n::X, void> root[0]=n::X
+keys  key=partial:C@19:8<n::X, void> root[1]=void
+keys  key=partial:result@15:34<n::X, void> rows=1 unaccounted=0 failed
+keys  key=partial:result@15:34<n::X, void> fail=sema_undeclared_var_use at=15:60
+keys  key=partial:result@15:34<n::X, void> root[0]=n::X
+keys  key=partial:result@15:34<n::X, void> root[1]=failed
+keys  key=sat:C@19:8@19:8<n::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:C@19:8@19:8<n::X> root[0]=requires (n::X t) { }
+keys  key=sat:FromConstraint@23:27<n::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:FromConstraint@23:27<n::X> delegation=partial:C@19:8<n::X, void>
+keys  key=sat:FromConstraint@23:27<n::X> root[0]=C<n::X>::selected
+keys  key=sat:FromValue@21:27<n::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:FromValue@21:27<n::X> delegation=partial:result@15:34<n::X, void>
+keys  key=sat:FromValue@21:27<n::X> root[0]=result
+keys  key=sat:FromValueAgain@22:27<n::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:FromValueAgain@22:27<n::X> delegation=partial:result@15:34<n::X, void>
+keys  key=sat:FromValueAgain@22:27<n::X> root[0]=result

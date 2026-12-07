@@ -57,11 +57,7 @@ impl Sema<'_, '_> {
         // uses it (clang's `PotentiallyEvaluatedIfUsed` context): the use
         // is recorded with the argument and noted by
         // [`Sema::queue_default_arg_uses`].
-        let cur = self.func.as_ref().map(|s| s.decl);
-        if let Some((at, uses)) = self.inst.default_arg_uses.as_mut()
-            && *at == cur
-        {
-            uses.push((d, loc));
+        if self.defer_default_use(d, loc) {
             return;
         }
         if self.undefined_used_seen.insert(first) {

@@ -1,0 +1,24 @@
+16:29-16:34  type  'Fixed' -> Fixed@15:8 in=TypeKey@16:71
+16:55-16:56  nns  'F' -> F@16:25 in=TypeKey@16:71
+16:58-16:62  type  'type' -> (dependent) q=16:55 in=TypeKey@16:71 dep-lookup=type-member
+16:58-16:62  type  'type' -> Fixed::type@15:22 spec=TypeKey@16:71
+16:58-16:62  type  'type' -> Fixed::type@15:22 key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2
+16:58-16:62  type  'type' -> Fixed::type@15:22 key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2
+16:58-16:62  type  'type' -> Fixed::type@15:22 key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2
+16:58-16:62  type  'type' -> Fixed::type@15:22 key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2
+17:28-17:34  expr  'from_a' -> from_a@cfg.h:1:9 in=A@17:7
+17:11-17:18  template  'TypeKey' -> TypeKey@16:71 in=A@17:7
+18:28-18:34  expr  'from_b' -> from_b@cfg.h:1:9 in=B@18:7
+18:11-18:18  template  'TypeKey' -> TypeKey@16:71 in=B@18:7
+19:32-19:42  expr  'from_first' -> from_first@8:20 in=First@19:7
+19:15-19:22  template  'TypeKey' -> TypeKey@16:71 in=First@19:7
+20:33-20:44  expr  'from_second' -> from_second@11:20 in=Second@20:7
+20:16-20:23  template  'TypeKey' -> TypeKey@16:71 in=Second@20:7
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 root[0]=typename Fixed::type

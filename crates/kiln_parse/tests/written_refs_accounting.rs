@@ -1525,6 +1525,7 @@ struct NodeJoinCounts {
     oper_joined: usize,
     oper_tokens_joined: usize,
     exc_oper_rebuilt_subst: usize,
+    exc_oper_rebuilt_builtin_nttp: usize,
     exc_oper_table_only: usize,
     exc_oper_coyield: usize,
     rev_adl_total: usize,
@@ -1548,6 +1549,7 @@ impl NodeJoinCounts {
         self.oper_joined += other.oper_joined;
         self.oper_tokens_joined += other.oper_tokens_joined;
         self.exc_oper_rebuilt_subst += other.exc_oper_rebuilt_subst;
+        self.exc_oper_rebuilt_builtin_nttp += other.exc_oper_rebuilt_builtin_nttp;
         self.exc_oper_table_only += other.exc_oper_table_only;
         self.exc_oper_coyield += other.exc_oper_coyield;
         self.rev_adl_total += other.rev_adl_total;
@@ -1607,9 +1609,12 @@ fn pattern_node_join(
     src: &str,
     allow_errors: bool,
 ) -> Option<(NodeJoinCounts, Vec<(String, String)>)> {
+    use kiln_ast::decl::DeclKind;
     use kiln_ast::expr::ExprKind;
     use kiln_ast::names::{DeclName, OverloadedOperator as OO};
-    use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, REF_UNRESOLVED, WrittenRefId};
+    use kiln_ast::written_refs::{
+        PatternNode, REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRefId,
+    };
     use std::collections::HashMap;
 
     let sm = SourceManager::new();
@@ -1680,12 +1685,19 @@ fn pattern_node_join(
     // Locations of `DEPENDENT` entries that have neither a pattern node nor a
     // found set: names parsed for the table alone (§18.8, `set_pattern_nodes(false)`).
     let mut table_only_locs: HashSet<Loc> = HashSet::new();
+    let mut written_nttp_refs = HashSet::new();
     for (id, r) in refs.iter() {
         if r.flags & REF_DEPENDENT != 0
             && refs.found_at_definition(id).is_none()
             && !by_entry.contains_key(&id)
         {
             table_only_locs.insert(refs.name_lo(id));
+        }
+        if r.role == RefRole::Expr
+            && let Some(d) = r.entity
+            && ast.decls.get(d).kind() == DeclKind::NonTypeTemplateParm
+        {
+            written_nttp_refs.insert((refs.name_lo(id), d));
         }
     }
 
@@ -1703,12 +1715,28 @@ fn pattern_node_join(
 
     let mut counts = NodeJoinCounts { tus: 1, ..Default::default() };
     let mut bad = Vec::new();
+    let mut builtin_nttp_operators = HashSet::new();
 
     for raw in 1..=ast.exprs.len() as u32 {
         let e = kiln_ast::ExprId::new(raw);
         let n = ast.exprs.get(e);
         let in_w = written.contains(&e);
         let at = || loc_str(n.loc());
+
+        // An arithmetic parameter gives its written unary operator a
+        // fixed built-in meaning, even when the parameter's value depends
+        // on a template argument. Record its token and the exact operand
+        // that a later partial substitution can replace.
+        if n.kind() == ExprKind::UnaryOperator && !n.is_type_dependent() {
+            let operand = ast.exprs.operand(e);
+            let o = ast.exprs.get(operand);
+            if o.kind() == ExprKind::DeclRefExpr && ast.types.is_arithmetic(o.ty()) {
+                let param = ast.exprs.decl(operand);
+                if written_nttp_refs.contains(&(o.loc(), param)) {
+                    builtin_nttp_operators.insert((n.loc(), n.aux(), o.loc(), param));
+                }
+            }
+        }
 
         // 1. ADL UnresolvedLookupExpr
         if n.kind() == ExprKind::UnresolvedLookupExpr && n.aux() != 0 {
@@ -1925,6 +1953,18 @@ fn pattern_node_join(
                     counts.exc_oper_table_only += 1;
                 } else if !in_w && pattern_oper_locs.contains(&n.loc()) {
                     counts.exc_oper_rebuilt_subst += 1;
+                } else if !in_w && n.kind() == ExprKind::UnaryOperator && {
+                    let operand = ast.exprs.operand(e);
+                    let o = ast.exprs.get(operand);
+                    o.kind() == ExprKind::SubstNonTypeTemplateParmExpr
+                        && builtin_nttp_operators.contains(&(
+                            n.loc(),
+                            n.aux(),
+                            o.loc(),
+                            ast.exprs.subst_parameter(operand),
+                        ))
+                } {
+                    counts.exc_oper_rebuilt_builtin_nttp += 1;
                 } else if n.kind() == ExprKind::CoyieldExpr {
                     // `co_yield` records its `operator co_await` lookup set for
                     // two-phase lookup (WP-3805) but has no written-ref entry
@@ -2062,7 +2102,7 @@ fn pattern_nodes_join_definition_sets() {
         "pattern-node join: {} TUs | ULE(ADL)={} (joined={}, non-ADL checked={}, \
          exc: resolved_at_def={}, failed_call={}, synthetic_subscript={}, unattached={}, \
          rebuilt_call={}, sfinae_recovery={}, table_only={}) | \
-         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}, coyield={}) | \
+         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, rebuilt_builtin_nttp={}, table_only={}, coyield={}) | \
          reverse DEPENDENT+ADL={} (joined={}) | {} mismatches",
         counts.tus,
         counts.ule_adl_total,
@@ -2079,6 +2119,7 @@ fn pattern_nodes_join_definition_sets() {
         counts.oper_joined,
         counts.oper_tokens_joined,
         counts.exc_oper_rebuilt_subst,
+        counts.exc_oper_rebuilt_builtin_nttp,
         counts.exc_oper_table_only,
         counts.exc_oper_coyield,
         counts.rev_adl_total,
@@ -2132,7 +2173,8 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// unqualified function name, operator, or literal operator that selects
 /// a non-member function has a route set (WP-3962), as does every
 /// resolved namespace-qualified name (WP-4142) and unqualified namespace
-/// name or namespace alias (WP-4163). Allocation and
+/// name or namespace alias (WP-4163) and a non-function name reached
+/// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
 /// `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
@@ -2146,8 +2188,8 @@ fn verify_routes_and_bringers_in(
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
-        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, RouteState,
-        SUBST_DEPENDENT,
+        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, RefUdirPath, Route, RouteKind,
+        RouteState, SUBST_DEPENDENT,
     };
 
     let sm = SourceManager::new();
@@ -2332,6 +2374,7 @@ fn verify_routes_and_bringers_in(
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
                               class_lookup: bool,
+                              ordinary_udir: bool,
                               state: RouteState| {
         let r = refs.get(w);
         // Allocation and deallocation keywords select functions through
@@ -2379,7 +2422,7 @@ fn verify_routes_and_bringers_in(
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && (is_nonmember_fn(entity) || is_ns_anon_member(entity));
-        if !oper && !name && !qualified && !ordinary_namespace {
+        if !oper && !name && !qualified && !ordinary_namespace && !ordinary_udir {
             return;
         }
         presence_checked += 1;
@@ -2392,6 +2435,8 @@ fn verify_routes_and_bringers_in(
                 "unqualified namespace anonymous-union member reference"
             } else if name {
                 "unqualified function reference"
+            } else if ordinary_udir {
+                "unqualified reference through a using-directive"
             } else {
                 "operator"
             };
@@ -2408,7 +2453,16 @@ fn verify_routes_and_bringers_in(
         }
     };
     for (id, r) in refs.iter() {
-        check_presence(&format!("entry#{id:?}"), id, r.entity, false, refs.route_state(id));
+        let ordinary_udir =
+            r.how == RefLookup::Unqualified && refs.ref_udir_path_status(id) != RefUdirPath::Absent;
+        check_presence(
+            &format!("entry#{id:?}"),
+            id,
+            r.entity,
+            false,
+            ordinary_udir,
+            refs.route_state(id),
+        );
     }
     for (id, r) in refs.specs() {
         check_presence(
@@ -2416,6 +2470,7 @@ fn verify_routes_and_bringers_in(
             r.entry,
             r.entity,
             r.naming_class.is_some(),
+            false,
             refs.spec_route_state(r),
         );
     }
@@ -2427,11 +2482,37 @@ fn verify_routes_and_bringers_in(
                     r.entry,
                     r.entity,
                     r.naming_class.is_some(),
+                    false,
                     refs.subst_route_state(r),
                 );
             }
         }
     }
+
+    let member_owner_reachable = |class, found| {
+        let Some(mut owner) = direct_owner(found) else { return false };
+        while ast.is_anonymous_record(owner) {
+            let Some(parent) = direct_owner(owner) else { return false };
+            owner = parent;
+        }
+        let owner = ast.first(owner);
+        let mut pending = vec![class];
+        let mut visited = HashSet::new();
+        while let Some(c) = pending.pop() {
+            let c = ast.first(c);
+            if c == owner {
+                return true;
+            }
+            if visited.insert(c)
+                && let Some(def) = ast.definition(c)
+            {
+                pending.extend(
+                    ast.decls.bases(def, &ast.lists).filter_map(|b| ast.types.as_record(b.ty)),
+                );
+            }
+        }
+        false
+    };
 
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
@@ -2468,15 +2549,30 @@ fn verify_routes_and_bringers_in(
             let anon_member = is_ns_anon_member(entity);
             // C1: ordinary paths can name non-member functions, namespaces
             // or namespace aliases, and namespace-scope anonymous-union members.
-            // Qualified paths can also name types, variables, or an overload
-            // set without a selection yet.
-            let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
+            // A using-directive can also bring in other namespace-scope names.
+            // Qualified namespace and member routes can also name types,
+            // variables, or an overload set without a selection yet.
+            let qualified = routes
+                .iter()
+                .any(|r| matches!(r.kind, RouteKind::Qualified { .. } | RouteKind::Member { .. }));
+            let ordinary_udir = how == RefLookup::Unqualified
+                && entity.and_then(enclosing_ns).is_some()
+                && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
+                && routes
+                    .iter()
+                    .any(|r| matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. }));
             if (nonmember || namespace || anon_member) && routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-member function, namespace, or anonymous-union member {entity:?} has empty complete routes"
                 ));
             }
-            if !nonmember && !namespace && !anon_member && !qualified && !routes.is_empty() {
+            if !nonmember
+                && !namespace
+                && !anon_member
+                && !qualified
+                && !ordinary_udir
+                && !routes.is_empty()
+            {
                 bad.push(format!(
                     "{label}: C1 violated: non-function, non-namespace {entity:?} ({how:?}) has routes {routes:?}"
                 ));
@@ -2569,6 +2665,17 @@ fn verify_routes_and_bringers_in(
                         bad.push(format!(
                             "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_owner:?}",
                             ast.qual_steps(rt),
+                            rt.found
+                        ));
+                    }
+                }
+                RouteKind::Member { class } => {
+                    if !kiln_ast::assoc::is_class_kind(ast.decls.get(class).kind())
+                        || ast.first(class) != class
+                        || !member_owner_reachable(class, rt.found)
+                    {
+                        bad.push(format!(
+                            "{label}: C4 violated: Member start {class:?} cannot reach the owner of {:?}",
                             rt.found
                         ));
                     }

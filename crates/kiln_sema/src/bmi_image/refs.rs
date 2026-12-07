@@ -34,16 +34,18 @@ use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, OuterBoundEntry, PatternNode, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
-    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef,
-    SpecRefId, SubstAccountCommit, SubstDelegation, SubstKind, SubstOutcome, SubstRef,
-    TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
-    WrittenRef, WrittenRefId, search_names, search_reversible,
+    AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, OperSearch,
+    OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
+    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SpecRef, SpecRefId, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKind, SubstOutcome, SubstRef, TokenLessCause, TokenLessRole,
+    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
+    search_reversible,
 };
-use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -53,6 +55,9 @@ use kiln_source::{FileId, Loc, Span};
 const Q_GLOBAL: u32 = NONE - 1;
 /// A qualifier word: a `decltype(...)::` or splice specifier (WP-2828).
 const Q_SPEC: u32 = NONE - 2;
+/// A declaration word in `refs` naming an entry in [`RefsRec::proto_params`]
+/// (WP-4702). Disjoint from [`PARAM`], [`LEX_TU`] and [`NONE`].
+const PROTO_PARAM: u32 = 0x1000_0000;
 
 /// The fixed size of an entry, a row and a node (for `count`).
 const ADL_SET_BYTES: usize = 5 * 4;
@@ -71,7 +76,13 @@ const FOUND_ROW_BYTES: usize = 2 * 4;
 const GROUP_BYTES: usize = 1 + 2 * 4;
 /// The smallest key (no arguments, no deduced list, no root slot) and a
 /// keyed row.
-const KEY_BYTES: usize = 2 + 2 + 2 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
+const KEY_BYTES: usize = 3 + 2 + 2 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
+const KEY_DIVERGED: u8 = 1;
+const KEY_FAILED: u8 = 2;
+const KEYS_ON: u8 = 1;
+const KEYS_DIAG_SCHEMA: u8 = 2;
+const DELEG_ACCOUNTED_ATTEMPT: u8 = 0x80;
+const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
 const DELEG_BYTES: usize = 1 + 4 + 4 + 4;
@@ -83,6 +94,28 @@ const SEARCH_ROW_BYTES: usize = 2 * 4;
 const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
+const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
+const DTOR_COMPANION_BYTES: usize = 2 * 4;
+
+/// A function-prototype `ParmVar` carried for written references together with
+/// its canonical text-owning declaration (spec/ast.md §18.3.2, WP-4702).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct ProtoParamRec {
+    /// Lexical `ctx` (a non-prototype declaration word: record or `LEX_TU`).
+    ctx: u32,
+    /// Canonical text-owning declaration (a non-prototype declaration word).
+    owner: u32,
+    /// Parameter location offset (`NONE` when invalid).
+    loc: u32,
+    /// Parameter name index in `route_strings`, or `NONE` when unnamed.
+    name: u32,
+    /// Parameter type.
+    ty: QRef,
+    /// Parameter index (`ParamData::index`).
+    index: u16,
+    /// Parameter flags (`ParamData::flags`).
+    flags: u16,
+}
 
 /// One argument-dependent set: namespace count, class count, the
 /// concatenated declaration words (`namespaces || classes || enums`),
@@ -98,8 +131,9 @@ pub(super) struct AdlSetRec {
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
-/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain, `4 = Qualified`), `found`
-/// declaration word, `a` (`scope`/`ns`/`class`), `b` (`udir` or `NONE`;
+/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain, `4 = Qualified`,
+/// `5 = Member`), `found` declaration word, `a` (`scope`/`ns`/`class`),
+/// `b` (`udir` or `NONE`;
 /// for tag 3 an index into `route_chains`, WP-3961), and the optional
 /// `path` index (WP-4142).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -287,6 +321,13 @@ pub(super) struct RefsRec {
     pattern_paths: Vec<(u32, u32, UdirPathRec)>,
     /// A written declaration's entry and exact declaration record (WP-4215), by entry.
     declared: Vec<[u32; 2]>,
+    /// Carried function-prototype `ParmVar`s and their canonical text-owning
+    /// declarations (spec/ast.md §18.3.2, WP-4702).
+    proto_params: Vec<ProtoParamRec>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
+    /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
+    dtor_companions: Vec<[u32; 2]>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -304,13 +345,15 @@ pub(super) struct TokenLessRec {
 /// One substitution key (spec/ast.md §18.14.1, WP-4245): kind, outcome,
 /// unaccounted count (`0xFFFF` = no account), foreign/miss counts, template
 /// word, optional region declaration word (`NONE` when equal to `template`),
-/// canonical arguments, `DefaultArg` parameter word, `PartialMatch` deduced
-/// list, row count, root slots, explicit delegations (D1a), and not-reached /
-/// reach-short entry indices.
+/// canonical arguments, the `DefaultArg` parameter word or `Deduction`
+/// payload, the `PartialMatch` deduced list, row count, root slots,
+/// explicit delegations, and not-reached and reach-short entry indices.
+/// A failed key carries a failure point. One flag marks divergence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct KeyRec {
     kind: u8,
     outcome: u8,
+    diverged: bool,
     unaccounted: u16,
     foreign: u16,
     misses: u16,
@@ -324,12 +367,25 @@ pub(super) struct KeyRec {
     delegations: Vec<DelegRec>,
     not_reached: Vec<u32>,
     reach_short: Vec<u32>,
+    failure: Option<FailureRec>,
+}
+
+/// Failure point with image entry index, child delegation index and the
+/// number of trailing not-reached entries skipped after the failure.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FailureRec {
+    entry: u32,
+    child: u16,
+    reason: u16,
+    after_failure: u32,
 }
 
 /// One explicit delegation record on a carried key (WP-4245 D1a).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DelegRec {
     kind: u8,
+    /// The producer had a failed or rejected target with a numeric account.
+    accounted_attempt: bool,
     template: u32,
     args: Vec<ArgRec>,
     extra: u32,
@@ -365,7 +421,7 @@ pub(super) struct OuterBoundRec {
 /// an expression's section, a type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum SlotRec {
-    NotReached,
+    NotReached(u32),
     Failed,
     Expr(u32),
     Type(QRef),
@@ -410,15 +466,62 @@ struct RefMemos {
 }
 
 impl Writer<'_, '_, '_> {
-    /// The word of `d`: its record, the translation unit, or a parameter
-    /// of a function record.
-    fn ref_word(&self, d: DeclId) -> Option<u32> {
+    /// The word of non-parameter declaration `d`: its record or `LEX_TU`.
+    fn ref_word_non_proto(&self, d: DeclId) -> Option<u32> {
         if let Some(&r) = self.recs.get(&d) {
             Some(r)
         } else if d == self.s.ast.tu {
             Some(LEX_TU)
         } else {
-            self.bs.params.get(&d).map(|&g| PARAM | g)
+            None
+        }
+    }
+
+    /// The word of `d`: its record, the translation unit, a parameter
+    /// of a function record, or a carried prototype parameter.
+    fn ref_word(&self, d: DeclId) -> Option<u32> {
+        if let Some(w) = self.ref_word_non_proto(d) {
+            Some(w)
+        } else if let Some(&g) = self.bs.params.get(&d) {
+            Some(PARAM | g)
+        } else {
+            self.proto_params.get(&d).map(|&i| PROTO_PARAM | i)
+        }
+    }
+
+    /// Collects function-prototype `ParmVar`s belonging to this unit whose
+    /// lexical context, canonical text owner, location, and type are carried,
+    /// recording them in `out.proto_params` and `self.proto_params` (WP-4702).
+    fn ref_proto_params(&mut self, memos: &mut RefMemos, out: &mut RefsRec) {
+        let pairs: Vec<(DeclId, DeclId)> =
+            self.s.ast.written_refs.prototype_param_owners().to_vec();
+        for (param, owner) in pairs {
+            let n = *self.s.ast.decls.get(param);
+            let loc_raw = n.loc();
+            if loc_raw.is_valid() && self.ref_in_preamble(loc_raw) {
+                continue;
+            }
+            let Some(ctx_id) = n.ctx() else { continue };
+            let Some(ctx) = self.ref_word_non_proto(ctx_id) else { continue };
+            let Some(owner_w) = self.ref_word_non_proto(owner) else { continue };
+            let Ok(loc) = self.ref_loc(loc_raw) else { continue };
+            let Some(pd) = self.s.ast.decls.param(param).copied() else { continue };
+            let Ok(ty) = self.qref(n.ty().unwrap_or(QualType::ERROR)) else { continue };
+            let name = match n.name().as_ident() {
+                Some(sym) => self.ref_route_str(sym, memos, out),
+                None => NONE,
+            };
+            let idx = out.proto_params.len() as u32;
+            out.proto_params.push(ProtoParamRec {
+                ctx,
+                owner: owner_w,
+                loc,
+                name,
+                ty,
+                index: pd.index,
+                flags: pd.flags,
+            });
+            self.proto_params.insert(param, idx);
         }
     }
 
@@ -576,6 +679,9 @@ impl Writer<'_, '_, '_> {
                 RouteKind::AdlFriend { class } => {
                     RouteImgRec { tag: 2, found, a: self.ref_word(class)?, b: NONE, path: NONE }
                 }
+                RouteKind::Member { class } => {
+                    RouteImgRec { tag: 5, found, a: self.ref_word(class)?, b: NONE, path: NONE }
+                }
             };
             routes.push(item);
         }
@@ -601,15 +707,17 @@ impl Writer<'_, '_, '_> {
     /// already written, its expressions those of bodies already walked).
     pub(super) fn refs_section(&mut self) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
-        let t = &self.s.ast.written_refs;
-        if !t.is_on() {
+        if !self.s.ast.written_refs.is_on() {
             return Ok(());
         }
-        if t.unrecorded().iter().any(|u| !u.keys_only()) {
+        if self.s.ast.written_refs.unrecorded().iter().any(|u| !u.keys_only()) {
             return Err("a written-reference table with unrecorded sources");
         }
         let mut out = RefsRec::default();
         let mut memos = RefMemos::default();
+        self.proto_params.clear();
+        self.ref_proto_params(&mut memos, &mut out);
+        let t = &self.s.ast.written_refs;
         // Per entry of the unit's table, its index in the section, or
         // `NONE` for one the importer records replaying the preamble.
         let mut map = vec![NONE; t.len()];
@@ -666,6 +774,13 @@ impl Writer<'_, '_, '_> {
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
+        for &(companion, primary) in t.dtor_companions() {
+            match (map[companion.index()], map[primary.index()]) {
+                (NONE, NONE) => {}
+                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
+                _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
         self.ref_keys(&map, &mut memos, &mut out);
         self.ref_token_less(&mut memos, &mut out)?;
         self.ref_friend_heads(&map, &mut out)?;
@@ -897,6 +1012,7 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return;
         }
+        let has_attempts = t.subst_keys().any(|(_, key)| accounted_attempt(key));
         for (id, k) in t.subst_keys() {
             let rows = t.subst_rows(id);
             let rec = (|| {
@@ -925,9 +1041,10 @@ impl Writer<'_, '_, '_> {
                     ];
                     recs.push(KeyRowRec { words, flags: r.flags, how: r.how as u8 });
                 }
-                let extra = match k.parameter() {
-                    Some(p) => self.ref_word(p)?,
-                    None => 0,
+                let extra = match k.kind {
+                    SubstKind::Deduction => k.deduction()?.encode(),
+                    SubstKind::DefaultArg => self.ref_word(k.parameter()?)?,
+                    _ => 0,
                 };
                 let deduced = match k.deduced() {
                     Some(l) => Some(self.spec_arg_recs(l).ok()?),
@@ -935,18 +1052,27 @@ impl Writer<'_, '_, '_> {
                 };
                 let mut root = Vec::with_capacity(t.subst_root(id).len());
                 for slot in t.subst_root(id) {
+                    if k.kind != SubstKind::Satisfaction && slot.short_circuited_lookups() != 0 {
+                        return None;
+                    }
                     root.push(self.slot_rec(slot)?);
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
                 for &d in t.subst_delegations(id) {
-                    let dextra = match d.parameter() {
-                        Some(p) => self.ref_word(p)?,
-                        None => 0,
+                    let dextra = match d.kind {
+                        SubstKind::Deduction => d.deduction()?.encode(),
+                        SubstKind::DefaultArg => self.ref_word(d.parameter()?)?,
+                        _ => 0,
                     };
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
+                        accounted_attempt: has_attempts
+                            && t.subst_delegation_key(d)
+                                .is_some_and(|id| accounted_attempt(t.subst_key(id))),
                         template: self.ref_word(d.template)?,
-                        args: self.spec_arg_recs(d.args).ok()?,
+                        args: self
+                            .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
+                            .ok()?,
                         extra: dextra,
                     });
                 }
@@ -970,15 +1096,39 @@ impl Writer<'_, '_, '_> {
                     Some(d) => self.ref_word(d)?,
                     None => NONE,
                 };
+                let failure = match t.subst_fail(id) {
+                    Some(failure) => {
+                        let entry = match failure.entry {
+                            Some(entry) => {
+                                let image_entry = *map.get(entry.index())?;
+                                if image_entry == NONE {
+                                    return None;
+                                }
+                                image_entry
+                            }
+                            None => NONE,
+                        };
+                        Some(FailureRec {
+                            entry,
+                            child: failure.child,
+                            reason: failure.reason.raw(),
+                            after_failure: u32::try_from(t.subst_after_failure(id).len()).ok()?,
+                        })
+                    }
+                    None => None,
+                };
                 let key = KeyRec {
                     kind: k.kind as u8,
                     outcome: k.outcome as u8,
+                    diverged: t.subst_diverged(id),
                     unaccounted: k.unaccounted_raw(),
                     foreign: t.subst_foreign(id),
                     misses: t.subst_misses(id),
                     template: self.ref_word(k.template)?,
                     region_decl,
-                    args: self.spec_arg_recs(k.args).ok()?,
+                    args: self
+                        .spec_arg_recs_with_holes(k.args, k.kind == SubstKind::Satisfaction)
+                        .ok()?,
                     extra,
                     deduced,
                     rows: u32::try_from(recs.len()).ok()?,
@@ -986,6 +1136,7 @@ impl Writer<'_, '_, '_> {
                     delegations,
                     not_reached,
                     reach_short,
+                    failure,
                 };
                 Some((key, recs))
             })();
@@ -1071,7 +1222,7 @@ impl Writer<'_, '_, '_> {
     /// the image cannot carry what it holds (its key is then left out).
     fn slot_rec(&mut self, x: &RootSlot) -> Option<SlotRec> {
         Some(match x.tag {
-            RootTag::NotReached => SlotRec::NotReached,
+            RootTag::NotReached => SlotRec::NotReached(x.short_circuited_lookups()),
             RootTag::Failed => SlotRec::Failed,
             RootTag::Expr => SlotRec::Expr(self.texpr(x.as_expr()?).ok()?),
             RootTag::Type => SlotRec::Type(self.qref(x.as_type()?).ok()?),
@@ -1469,10 +1620,29 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         b.u32(entry);
         b.u32(decl);
     }
+    encode_proto_params(&mut b, &t.proto_params);
+    b.len(t.dtor_companions.len());
+    for &[companion, primary] in &t.dtor_companions {
+        b.u32(companion);
+        b.u32(primary);
+    }
     // A recorded table always includes its list counts: the length
     // tells it from the table off.
     w.len(b.0.len());
     w.0.extend_from_slice(&b.0);
+}
+
+fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
+    b.len(rows.len());
+    for p in rows {
+        b.u32(p.ctx);
+        b.u32(p.owner);
+        b.u32(p.loc);
+        b.u32(p.name);
+        b.q(p.ty);
+        b.u16(p.index);
+        b.u16(p.flags);
+    }
 }
 
 /// The section's friend template-head written-reference ranges
@@ -1523,11 +1693,20 @@ fn encode_token_less(b: &mut Wr, rows: &[TokenLessRec]) {
 /// The section's substitution keys and their rows (spec/ast.md §18.14).
 #[allow(clippy::too_many_lines, reason = "encodes keys, delegations, regions and outer_bounds")]
 fn encode_keys(b: &mut Wr, t: &RefsRec) {
-    b.u8(u8::from(t.keys_on));
+    // Diagnostic failure reasons store ordinals in the diagnostic table.
+    let diag_schema = t.keys.iter().any(|key| key.failure.is_some());
+    let flags = if t.keys_on { KEYS_ON } else { 0 };
+    b.u8(flags | if diag_schema { KEYS_DIAG_SCHEMA } else { 0 });
+    if diag_schema {
+        b.u64(DIAG_SCHEMA_HASH);
+    }
     b.len(t.keys.len());
     for k in &t.keys {
         b.u8(k.kind);
         b.u8(k.outcome);
+        let diverged = if k.diverged { KEY_DIVERGED } else { 0 };
+        let failed = if k.failure.is_some() { KEY_FAILED } else { 0 };
+        b.u8(diverged | failed);
         b.u16(k.unaccounted);
         b.u16(k.foreign);
         b.u16(k.misses);
@@ -1546,7 +1725,10 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.root.len());
         for x in &k.root {
             match x {
-                SlotRec::NotReached => b.u8(0),
+                SlotRec::NotReached(lookups) => {
+                    b.u8(0);
+                    b.u32(*lookups);
+                }
                 SlotRec::Failed => b.u8(1),
                 SlotRec::Expr(e) => {
                     b.u8(2);
@@ -1564,7 +1746,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         }
         b.len(k.delegations.len());
         for d in &k.delegations {
-            b.u8(d.kind);
+            let accounted = if d.accounted_attempt { DELEG_ACCOUNTED_ATTEMPT } else { 0 };
+            b.u8(d.kind | accounted);
             b.u32(d.template);
             b.args(&d.args);
             b.u32(d.extra);
@@ -1576,6 +1759,12 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.reach_short.len());
         for &e in &k.reach_short {
             b.u32(e);
+        }
+        if let Some(failure) = k.failure {
+            b.u32(failure.entry);
+            b.u16(failure.child);
+            b.u16(failure.reason);
+            b.u32(failure.after_failure);
         }
     }
     b.len(t.key_rows.len());
@@ -1777,19 +1966,38 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             rows.push([r.u32()?, r.u32()?]);
         }
     }
-    for _ in 0..r.count(REF_PATH_BYTES)? {
-        t.ref_paths.push((r.u32()?, UdirPathRec::decode(&mut r)?));
-    }
-    for _ in 0..r.count(PATTERN_PATH_BYTES)? {
-        t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(&mut r)?));
-    }
-    for _ in 0..r.count(DECLARED_BYTES)? {
-        t.declared.push([r.u32()?, r.u32()?]);
-    }
+    decode_refs_tail(&mut r, &mut t)?;
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
     }
     Ok(Refs::Table(Box::new(t)))
+}
+
+fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(REF_PATH_BYTES)? {
+        t.ref_paths.push((r.u32()?, UdirPathRec::decode(r)?));
+    }
+    for _ in 0..r.count(PATTERN_PATH_BYTES)? {
+        t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(r)?));
+    }
+    for _ in 0..r.count(DECLARED_BYTES)? {
+        t.declared.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(PROTO_PARAM_BYTES)? {
+        t.proto_params.push(ProtoParamRec {
+            ctx: r.u32()?,
+            owner: r.u32()?,
+            loc: r.u32()?,
+            name: r.u32()?,
+            ty: r.q()?,
+            index: r.u16()?,
+            flags: r.u16()?,
+        });
+    }
+    for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
+        t.dtor_companions.push([r.u32()?, r.u32()?]);
+    }
+    Ok(())
 }
 
 /// The substitution keys at the end of the section (spec/ast.md
@@ -1797,16 +2005,24 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
 /// counts of the keys left out.
 #[allow(clippy::too_many_lines, reason = "decodes keys, delegations, regions and outer_bounds")]
 fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
-    t.keys_on = match r.u8()? {
-        0 => false,
-        1 => true,
-        _ => return bad("bad written-reference keys"),
-    };
+    let flags = r.u8()?;
+    if flags & !(KEYS_ON | KEYS_DIAG_SCHEMA) != 0 {
+        return bad("bad written-reference keys");
+    }
+    t.keys_on = flags & KEYS_ON != 0;
+    let diag_schema = flags & KEYS_DIAG_SCHEMA != 0;
+    if diag_schema && r.u64()? != DIAG_SCHEMA_HASH {
+        return bad("unsupported diagnostic ids in written-reference keys");
+    }
     for _ in 0..r.count(KEY_BYTES)? {
         let (kind, outcome) = (r.u8()?, r.u8()?);
+        let flags = r.u8()?;
+        if flags & !(KEY_DIVERGED | KEY_FAILED) != 0 {
+            return bad("bad written-reference key flags");
+        }
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
         let (template, region_decl) = (r.u32()?, r.u32()?);
-        let args = r.args()?;
+        let args = r.args_with_holes(kind == SubstKind::Satisfaction as u8)?;
         let extra = r.u32()?;
         let deduced = match r.u8()? {
             0 => None,
@@ -1817,7 +2033,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut root = Vec::new();
         for _ in 0..r.count(1)? {
             root.push(match r.u8()? {
-                0 => SlotRec::NotReached,
+                0 => SlotRec::NotReached(r.u32()?),
                 1 => SlotRec::Failed,
                 2 => SlotRec::Expr(r.u32()?),
                 3 => SlotRec::Type(r.q()?),
@@ -1827,11 +2043,15 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         let mut delegations = Vec::new();
         for _ in 0..r.count(DELEG_BYTES)? {
-            let dk = r.u8()?;
-            let dt = r.u32()?;
-            let da = r.args()?;
-            let de = r.u32()?;
-            delegations.push(DelegRec { kind: dk, template: dt, args: da, extra: de });
+            let word = r.u8()?;
+            let kind = word & !DELEG_ACCOUNTED_ATTEMPT;
+            delegations.push(DelegRec {
+                kind,
+                accounted_attempt: word & DELEG_ACCOUNTED_ATTEMPT != 0,
+                template: r.u32()?,
+                args: r.args_with_holes(kind == SubstKind::Satisfaction as u8)?,
+                extra: r.u32()?,
+            });
         }
         let mut not_reached = Vec::new();
         for _ in 0..r.count(4)? {
@@ -1841,9 +2061,23 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(4)? {
             reach_short.push(r.u32()?);
         }
+        let failure = if flags & KEY_FAILED != 0 {
+            if !diag_schema {
+                return bad("missing diagnostic schema for a written-reference failure");
+            }
+            Some(FailureRec {
+                entry: r.u32()?,
+                child: r.u16()?,
+                reason: r.u16()?,
+                after_failure: r.u32()?,
+            })
+        } else {
+            None
+        };
         t.keys.push(KeyRec {
             kind,
             outcome,
+            diverged: flags & KEY_DIVERGED != 0,
             unaccounted,
             foreign,
             misses,
@@ -1857,6 +2091,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             delegations,
             not_reached,
             reach_short,
+            failure,
         });
     }
     for _ in 0..r.count(KEY_ROW_BYTES)? {
@@ -1925,7 +2160,7 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
             })
             && rs.routes.iter().all(|rt| match rt.tag {
                 0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b) && path_ok(rt.path),
-                1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
+                1 | 2 | 5 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
                 3 => {
                     word_ok(rt.found)
                         && word_ok(rt.a)
@@ -1960,11 +2195,30 @@ fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
                     }
             })
         }
-    }) && t
-        .route_sets
-        .iter()
-        .flat_map(|set| &set.routes)
-        .all(|r| r.tag != 4 || r.a == LEX_TU || namespace(r.a))
+    }) && t.route_sets.iter().flat_map(|set| &set.routes).all(|r| match r.tag {
+        4 => r.a == LEX_TU || namespace(r.a),
+        5 => member_route_class_ok(img, r.a),
+        _ => true,
+    })
+}
+
+/// A class carried directly, by a class-template specialization record,
+/// or by a reference to an instantiated member class.
+fn member_route_class_ok(img: &Image, class: u32) -> bool {
+    use super::Payload;
+
+    img.decls.get(class as usize).is_some_and(|d| match d.payload {
+        Payload::Record { .. } => true,
+        Payload::Spec { template, .. } => img
+            .decls
+            .get(template as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Template { kind: 1, .. })),
+        Payload::Member { pattern, .. } => img
+            .decls
+            .get(pattern as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Record { .. })),
+        _ => false,
+    })
 }
 
 /// Check the independent paths against declaration records and the shared
@@ -2001,11 +2255,30 @@ fn ref_paths_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool, ne: u32
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
+    let nproto = t.proto_params.len() as u32;
+    let word_ok_non_proto =
+        |w: u32| w == LEX_TU || (w & (PARAM | PROTO_PARAM) == 0 && (w as usize) < img.decls.len());
     let word_ok = |w: u32| {
-        w == LEX_TU
-            || if w & PARAM != 0 { (w & !PARAM) < nparams } else { (w as usize) < img.decls.len() }
+        word_ok_non_proto(w)
+            || (w != LEX_TU
+                && w != NONE
+                && ((w & PARAM != 0 && w & PROTO_PARAM == 0 && (w & !PARAM) < nparams)
+                    || (w & PROTO_PARAM != 0 && w & PARAM == 0 && (w & !PROTO_PARAM) < nproto)))
+    };
+    let proto_owner_ok = |w: u32| {
+        w != LEX_TU
+            && w & (PARAM | PROTO_PARAM) == 0
+            && img.decls.get(w as usize).is_some_and(|r| {
+                !matches!(r.payload, super::Payload::Namespace | super::Payload::Export)
+            })
     };
     let d_ok = |w: u32| w == NONE || word_ok(w);
+    let ok_proto_params = t.proto_params.iter().all(|p| {
+        word_ok_non_proto(p.ctx)
+            && proto_owner_ok(p.owner)
+            && (p.name == NONE || (p.name as usize) < t.route_strings.len())
+            && qref_ok(p.ty)
+    });
     let ns = t.sets.len() as u32;
     let nrs = t.route_sets.len() as u32;
     let ok_sets_routes = sets_and_routes_ok(t, &word_ok) && qual_paths_ok(img, t);
@@ -2020,6 +2293,13 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
+                || e.role == RefRole::Nns as u8 && entity != NONE)
+            && (e.extra_flags & REF_DEPENDENT_TYPE_MEMBER == 0
+                || e.flags & REF_DEPENDENT != 0
+                    && entity == NONE
+                    && qual != NONE
+                    && qual != Q_GLOBAL)
             && (e.extra_flags & REF_WOULD_BE_DEPENDENT == 0
                 || (e.flags & REF_DEPENDENT == 0 && entity != NONE))
             && RefLookup::from_u8(e.how).is_some()
@@ -2117,6 +2397,20 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     .and_then(|e| RefRole::from_u8(e.role))
                     .is_some_and(RefRole::supports_declared)
         });
+    let has_tilde = |entry: u32| {
+        t.leads.binary_search_by_key(&entry, |l| l[0]).ok().is_some_and(|i| t.leads[i][2] != NONE)
+    };
+    let ok_dtor_companions =
+        t.dtor_companions.windows(2).all(|w| w[0][0] < w[1][0] && w[0][1] < w[1][1])
+            && t.dtor_companions.iter().all(|&[companion, primary]| {
+                primary < companion
+                    && companion < ne
+                    && t.entries[companion as usize].role == RefRole::Type as u8
+                    && RefRole::from_u8(t.entries[primary as usize].role)
+                        .is_some_and(RefRole::supports_dtor_primary)
+                    && has_tilde(companion)
+                    && has_tilde(primary)
+            });
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -2133,6 +2427,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
+        && ok_dtor_companions
+        && ok_proto_params
     {
         Ok(())
     } else {
@@ -2244,6 +2540,46 @@ fn contiguous_friend_head_range(pushed: &[WrittenRefId], start: u32, len: u32) -
     Ok((lo, hi))
 }
 
+fn key_extra_ok(
+    img: &Image,
+    kind: SubstKind,
+    template: u32,
+    extra: u32,
+    word_ok: &dyn Fn(u32) -> bool,
+) -> bool {
+    match kind {
+        SubstKind::DefaultArg => word_ok(extra),
+        SubstKind::Deduction => {
+            let Some(extra) = DeductionExtra::decode(extra) else { return false };
+            let params = match img.decls.get(template as usize).map(|d| &d.payload) {
+                Some(super::Payload::Template { kind: 0, params, .. }) => Some(params.as_slice()),
+                Some(super::Payload::Member { .. }) => super::mtspec::params(img, template),
+                _ => None,
+            };
+            params.is_some_and(|params| {
+                !extra.step.has_index() || usize::from(extra.index) < params.len()
+            })
+        }
+        SubstKind::Alias | SubstKind::PartialMatch | SubstKind::Satisfaction => extra == 0,
+    }
+}
+
+fn key_failure_ok(key: &KeyRec, outcome: SubstOutcome, entries: &[EntryRec]) -> bool {
+    let Some(failure) = key.failure else { return outcome != SubstOutcome::Failed };
+    let Some(first_skipped) = key.not_reached.len().checked_sub(failure.after_failure as usize)
+    else {
+        return false;
+    };
+    let dependent =
+        |entry: u32| entries.get(entry as usize).is_some_and(|r| r.flags & REF_DEPENDENT != 0);
+    outcome == SubstOutcome::Failed
+        && FailReason::from_raw(failure.reason).is_some()
+        && (failure.entry == NONE || dependent(failure.entry))
+        && (failure.child == SubstFail::NO_CHILD
+            || usize::from(failure.child) < key.delegations.len())
+        && key.not_reached[first_skipped..].iter().all(|&entry| dependent(entry))
+}
+
 /// Keys of known kinds and outcomes over records and argument lists
 /// the image carries; their rows tile `key_rows`, each of a dependent
 /// entry; nothing when the unit did not record keys.
@@ -2265,17 +2601,18 @@ fn keys_ok(
         ArgRec::Template(d, 0) => (d as usize) < img.decls.len() && super::tttp::tname_rec(img, d),
         _ => false,
     };
-    let list_ok = |l: &[ArgRec]| {
+    let list_ok = |l: &[ArgRec], allow_holes: bool| {
         let mut k = 0;
         while k < l.len() {
             match l[k] {
                 ArgRec::Pack(n) => {
-                    let Some(elems) = l.get(k + 1..k + 1 + n as usize) else { return false };
+                    let Some(elems) = l[k + 1..].get(..n as usize) else { return false };
                     if !elems.iter().all(one_ok) {
                         return false;
                     }
                     k += 1 + n as usize;
                 }
+                ArgRec::Hole if allow_holes => k += 1,
                 ref a if one_ok(a) => k += 1,
                 _ => return false,
             }
@@ -2283,50 +2620,57 @@ fn keys_ok(
         true
     };
     // A root slot's argument list may hold an expression argument as
-    // written (§18.14.10); a `PartialMatch` root holds argument lists only.
+    // written (§18.14.10). Partial match roots end with NTTP type slots.
     let nt = img.texprs.len() as u32;
     let slot_arg_ok = |a: &ArgRec| match *a {
         ArgRec::Expr(e, _) => e < nt,
         ref a => one_ok(a),
     };
-    let root_ok = |k: &KeyRec, kind: Option<SubstKind>| {
+    let root_ok = |k: &KeyRec, kind: SubstKind, outcome: SubstOutcome| {
+        if kind == SubstKind::Deduction {
+            return k.root.is_empty() && k.unaccounted != SUBST_NO_ACCOUNT;
+        }
+        if kind == SubstKind::PartialMatch {
+            let failed = outcome == SubstOutcome::Failed;
+            if k.root.iter().skip_while(|x| matches!(x, SlotRec::Args(_))).any(|x| {
+                !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0))
+                    && (!failed || !matches!(x, SlotRec::Failed))
+            }) {
+                return false;
+            }
+        }
         k.root.iter().all(|x| match x {
             SlotRec::Args(l) => l.iter().all(slot_arg_ok),
-            _ if kind == Some(SubstKind::PartialMatch) => false,
-            SlotRec::NotReached | SlotRec::Failed => true,
+            SlotRec::NotReached(lookups) => *lookups == 0 || kind == SubstKind::Satisfaction,
+            SlotRec::Failed => true,
             SlotRec::Expr(e) => *e < nt,
             SlotRec::Type(q) => qref_ok(*q),
         })
     };
     t.keys.iter().all(|k| {
-        let kind = SubstKind::from_u8(k.kind);
-        root_ok(k, kind)
-            && kind.is_some()
-            && match SubstOutcome::from_u8(k.outcome) {
-                Some(SubstOutcome::Substituted) => true,
-                Some(SubstOutcome::Unsatisfied) => kind == Some(SubstKind::Satisfaction),
-                None => false,
-            }
+        let (Some(kind), Some(outcome)) =
+            (SubstKind::from_u8(k.kind), SubstOutcome::from_u8(k.outcome))
+        else {
+            return false;
+        };
+        outcome.allows(kind)
+            && (!k.diverged || k.unaccounted != 0)
+            && key_failure_ok(k, outcome, &t.entries)
+            && root_ok(k, kind, outcome)
             && word_ok(k.template)
             && (k.region_decl == NONE || word_ok(k.region_decl))
-            && list_ok(&k.args)
-            && if kind == Some(SubstKind::DefaultArg) { word_ok(k.extra) } else { k.extra == 0 }
+            && list_ok(&k.args, kind == SubstKind::Satisfaction)
+            && key_extra_ok(img, kind, k.template, k.extra, word_ok)
             && match &k.deduced {
-                Some(l) => kind == Some(SubstKind::PartialMatch) && list_ok(l),
+                Some(l) => kind == SubstKind::PartialMatch && list_ok(l, false),
                 None => true,
             }
             && k.delegations.iter().all(|d| {
-                let dk = SubstKind::from_u8(d.kind);
-                matches!(
-                    dk,
-                    Some(SubstKind::Alias | SubstKind::DefaultArg | SubstKind::Satisfaction)
-                ) && word_ok(d.template)
-                    && list_ok(&d.args)
-                    && if dk == Some(SubstKind::DefaultArg) {
-                        word_ok(d.extra)
-                    } else {
-                        d.extra == 0
-                    }
+                let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
+                (!d.accounted_attempt || SubstOutcome::Failed.allows(dk))
+                    && word_ok(d.template)
+                    && list_ok(&d.args, dk == SubstKind::Satisfaction)
+                    && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             })
             && k.not_reached.iter().all(|&e| e < ne)
             && k.reach_short.iter().all(|&e| e < ne)
@@ -2429,11 +2773,37 @@ impl Sema<'_, '_> {
             }
         };
         let tu = self.ast.tu;
+        let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
+        let dec_non_proto = |w: u32| -> Option<DeclId> {
+            match w {
+                NONE => None,
+                LEX_TU => Some(tu),
+                w if w & (PARAM | PROTO_PARAM) == 0 => cx.ids.get(w as usize).copied(),
+                _ => None,
+            }
+        };
+        let mut proto_decls: Vec<DeclId> = Vec::with_capacity(t.proto_params.len());
+        for pp in &t.proto_params {
+            let ctx = dec_non_proto(pp.ctx).unwrap_or(tu);
+            let owner = dec_non_proto(pp.owner);
+            let name = if pp.name == NONE {
+                DeclName::EMPTY
+            } else {
+                DeclName::ident(self.intern(&t.route_strings[pp.name as usize]))
+            };
+            let ty = self.image_ty(img, tys, cx.ids, pp.ty);
+            let pd = self.builder().prototype_param(ctx, name, loc(pp.loc), ty, pp.index, pp.flags);
+            if let Some(owner) = owner {
+                self.ast.written_refs.note_prototype_param(pd, Some(owner));
+            }
+            proto_decls.push(pd);
+        }
         let dec = |w: u32| -> Option<DeclId> {
             match w {
                 NONE => None,
                 LEX_TU => Some(tu),
                 w if w & PARAM != 0 => cx.params.get((w & !PARAM) as usize).copied(),
+                w if w & PROTO_PARAM != 0 => proto_decls.get((w & !PROTO_PARAM) as usize).copied(),
                 w => cx.ids.get(w as usize).copied(),
             }
         };
@@ -2453,7 +2823,6 @@ impl Sema<'_, '_> {
         let chains = self.image_udir_chains(t, &dec);
         let qual_paths = self.image_qual_paths(t, &dec);
         let route_ids = self.image_route_sets(t, &dec, &chains, &qual_paths);
-        let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
         for e in &t.entries {
             let [lo, hi, entity, found, enclosing, qual, udir, adl, routes] = e.words;
@@ -2522,6 +2891,11 @@ impl Sema<'_, '_> {
             }
         }
         self.image_leads(t, &pushed, &loc, &dec);
+        for &[companion, primary] in &t.dtor_companions {
+            self.ast
+                .written_refs
+                .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+        }
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
@@ -2687,6 +3061,7 @@ impl Sema<'_, '_> {
                         1 => RouteKind::AdlNamespace { ns: self.ast.first(dec(rt.a)?) },
                         2 => RouteKind::AdlFriend { class: self.ast.first(dec(rt.a)?) },
                         4 => RouteKind::Qualified { ns: self.ast.first(dec(rt.a)?), path },
+                        5 => RouteKind::Member { class: self.ast.first(dec(rt.a)?) },
                         _ => return None,
                     };
                     routes.push(Route { found, kind });
@@ -2900,6 +3275,7 @@ impl Sema<'_, '_> {
         let [mut left_keys, mut left_rows] = t.keys_left_out;
         let mut at = 0usize;
         let mut rows = Vec::new();
+        let mut attempt_callers = Vec::new();
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
@@ -2910,11 +3286,18 @@ impl Sema<'_, '_> {
                 let template = self.ast.first(dec(k.template)?);
                 let region_decl =
                     if k.region_decl == NONE { None } else { Some(dec(k.region_decl)?) };
-                let args = self.image_key_args(img, tys, cx.ids, &k.args)?;
+                let args = self.image_key_args(
+                    img,
+                    tys,
+                    cx.ids,
+                    &k.args,
+                    kind == SubstKind::Satisfaction,
+                )?;
                 let extra = match (kind, &k.deduced) {
                     (SubstKind::DefaultArg, _) => dec(k.extra)?.raw(),
+                    (SubstKind::Deduction, _) => k.extra,
                     (SubstKind::PartialMatch, Some(l)) => {
-                        self.image_key_args(img, tys, cx.ids, l)?.raw()
+                        self.image_key_args(img, tys, cx.ids, l, false)?.raw()
                     }
                     _ => 0,
                 };
@@ -2926,8 +3309,18 @@ impl Sema<'_, '_> {
                 for d in &k.delegations {
                     let dk = SubstKind::from_u8(d.kind)?;
                     let dt = self.ast.first(dec(d.template)?);
-                    let da = self.image_key_args(img, tys, cx.ids, &d.args)?;
-                    let de = if dk == SubstKind::DefaultArg { dec(d.extra)?.raw() } else { 0 };
+                    let da = self.image_key_args(
+                        img,
+                        tys,
+                        cx.ids,
+                        &d.args,
+                        dk == SubstKind::Satisfaction,
+                    )?;
+                    let de = match dk {
+                        SubstKind::DefaultArg => dec(d.extra)?.raw(),
+                        SubstKind::Deduction => d.extra,
+                        _ => 0,
+                    };
                     delegations.push(SubstDelegation {
                         kind: dk,
                         template: dt,
@@ -2939,6 +3332,26 @@ impl Sema<'_, '_> {
                 for &e in &k.not_reached {
                     not_reached.push(*pushed.get(e as usize)?);
                 }
+                let (failure, skipped) = match k.failure {
+                    Some(failure) => {
+                        let entry = if failure.entry == NONE {
+                            None
+                        } else {
+                            Some(*pushed.get(failure.entry as usize)?)
+                        };
+                        (
+                            Some(SubstFail {
+                                entry,
+                                child: failure.child,
+                                reason: FailReason::from_raw(failure.reason)?,
+                            }),
+                            failure.after_failure as usize,
+                        )
+                    }
+                    None => (None, 0),
+                };
+                let (not_reached, after_failure) =
+                    not_reached.split_at(not_reached.len().checked_sub(skipped)?);
                 let mut reach_short = Vec::with_capacity(k.reach_short.len());
                 for &e in &k.reach_short {
                     reach_short.push(*pushed.get(e as usize)?);
@@ -2963,7 +3376,7 @@ impl Sema<'_, '_> {
                         how: RefLookup::from_u8(r.how).unwrap_or_default(),
                     });
                 }
-                let _ = self.ast.written_refs.commit_subst_with_account(
+                let id = self.ast.written_refs.commit_subst_with_account(
                     kind,
                     outcome,
                     template,
@@ -2977,15 +3390,42 @@ impl Sema<'_, '_> {
                         misses: k.misses,
                         region_decl,
                         delegations: &delegations,
-                        not_reached: &not_reached,
+                        not_reached,
+                        after_failure,
+                        failure,
+                        diverged: k.diverged,
                         reach_short: &reach_short,
                     },
                 );
+                if let Some(id) = id
+                    && k.unaccounted != SUBST_NO_ACCOUNT
+                    && k.delegations.iter().any(|d| d.accounted_attempt)
+                {
+                    attempt_callers.push((id, &k.delegations));
+                }
                 Some(())
             })();
             if ok.is_none() {
                 left_keys += 1;
                 left_rows += k.rows;
+            }
+        }
+        // Resolve these edges after any later target in the image has been imported.
+        let refs = &mut self.ast.written_refs;
+        for (id, records) in attempt_callers {
+            let lost = refs
+                .subst_delegations(id)
+                .iter()
+                .zip(records)
+                .filter(|&(&d, record)| {
+                    record.accounted_attempt
+                        && !refs
+                            .subst_delegation_key(d)
+                            .is_some_and(|id| accounted_attempt(refs.subst_key(id)))
+                })
+                .count();
+            if lost != 0 {
+                refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
         if left_keys != 0 {
@@ -3000,41 +3440,17 @@ impl Sema<'_, '_> {
 
     /// The canonical argument list of image arguments `recs` (a pack's
     /// elements one pack); `None` for an argument the importer cannot
-    /// build.
+    /// build. An explicit hole in a Satisfaction identity is preserved.
     fn image_key_args(
         &mut self,
         img: &Image,
         tys: &mut Vec<QualType>,
         ids: &[DeclId],
         recs: &[ArgRec],
+        allow_holes: bool,
     ) -> Option<ArgListId> {
-        let mut list = Vec::with_capacity(recs.len());
-        let mut k = 0;
-        while k < recs.len() {
-            if let ArgRec::Pack(n) = recs[k] {
-                let elems = recs.get(k + 1..k + 1 + n as usize)?;
-                let mut v = Vec::with_capacity(elems.len());
-                for a in elems {
-                    let ty = self.image_ty(img, tys, ids, a.q());
-                    v.push(self.image_targ(ids, ty, a));
-                }
-                if v.contains(&TemplateArg::NULL) {
-                    return None;
-                }
-                list.push(TemplateArg::pack(self.ast.types.arg_list(&v)));
-                k += 1 + n as usize;
-                continue;
-            }
-            let ty = self.image_ty(img, tys, ids, recs[k].q());
-            let a = self.image_targ(ids, ty, &recs[k]);
-            if a == TemplateArg::NULL {
-                return None;
-            }
-            list.push(a);
-            k += 1;
-        }
-        let sugared = self.ast.types.arg_list(&list);
-        Some(self.ast.types.canonical_args(sugared))
+        let args = self.image_args_with_packs(img, tys, ids, recs, allow_holes)?;
+        Some(self.ast.types.canonical_args(args))
     }
 
     /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
@@ -3049,7 +3465,7 @@ impl Sema<'_, '_> {
     ) -> Option<RootSlot> {
         let error = TemplateArg::ty(QualType::ERROR);
         Some(match x {
-            SlotRec::NotReached => RootSlot::NOT_REACHED,
+            SlotRec::NotReached(lookups) => RootSlot::short_circuited(*lookups),
             SlotRec::Failed => RootSlot::FAILED,
             SlotRec::Expr(e) => RootSlot::expr(self.image_texpr(*e)?),
             SlotRec::Type(q) => {
@@ -3219,12 +3635,18 @@ impl Sema<'_, '_> {
     }
 }
 
+fn accounted_attempt(key: &SubstKey) -> bool {
+    matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        && key.unaccounted().is_some()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::tests::sample;
+    use super::super::tests::{sample, template_sample};
     use super::super::{decode, decode_with, encode};
     use super::*;
     use kiln_ast::types::BuiltinType;
+    use kiln_ast::written_refs::{DeductionStep, REF_UNRESOLVED};
 
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a
@@ -3241,6 +3663,7 @@ mod tests {
             KeyRec {
                 kind: SubstKind::Alias as u8,
                 outcome: 1,
+                diverged: false,
                 unaccounted: 0,
                 foreign: 0,
                 misses: 0,
@@ -3250,14 +3673,16 @@ mod tests {
                 extra: 0,
                 deduced: None,
                 rows: 2,
-                root: vec![SlotRec::Type(int), SlotRec::NotReached, SlotRec::Failed],
+                root: vec![SlotRec::Type(int), SlotRec::NotReached(0), SlotRec::Failed],
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
+                failure: None,
             },
             KeyRec {
                 kind: SubstKind::DefaultArg as u8,
                 outcome: 1,
+                diverged: false,
                 unaccounted: 1,
                 foreign: 0,
                 misses: 1,
@@ -3271,10 +3696,12 @@ mod tests {
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
+                failure: None,
             },
             KeyRec {
                 kind: SubstKind::PartialMatch as u8,
                 outcome: 1,
+                diverged: false,
                 unaccounted: 2,
                 foreign: 1,
                 misses: 0,
@@ -3284,15 +3711,21 @@ mod tests {
                 extra: 0,
                 deduced: Some(vec![ArgRec::Type(int)]),
                 rows: 0,
-                root: vec![SlotRec::Args(vec![ArgRec::Type(int)])],
+                root: vec![
+                    SlotRec::Args(vec![ArgRec::Type(int)]),
+                    SlotRec::Type(int),
+                    SlotRec::NotReached(0),
+                ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
+                    accounted_attempt: false,
                     template: 7,
                     args: vec![ArgRec::Type(int)],
                     extra: 0,
                 }],
                 not_reached: vec![1],
                 reach_short: Vec::new(),
+                failure: None,
             },
         ]
     }
@@ -3377,6 +3810,15 @@ mod tests {
                 ],
             }],
             key_outer_bounds: vec![OuterBoundRec { decl: 7, entries: vec![[1, 7]] }],
+            proto_params: vec![ProtoParamRec {
+                ctx: LEX_TU,
+                owner: 7,
+                loc: 1,
+                name: 0,
+                ty: int,
+                index: 0,
+                flags: 0,
+            }],
             ..RefsRec::default()
         }));
         img
@@ -3409,6 +3851,415 @@ mod tests {
     }
 
     #[test]
+    fn partial_satisfaction_keys_and_delegations_round_trip() {
+        let mut img = with_table();
+        let table = table(&mut img);
+        let int = table.keys[0].args[0];
+        let kind = SubstKind::Satisfaction as u8;
+        let args = vec![int, ArgRec::Hole, ArgRec::Pack(1), int, ArgRec::Hole];
+        table.keys[0].kind = kind;
+        table.keys[0].args = args.clone();
+        table.keys[0].root[1] = SlotRec::NotReached(3);
+        let mut second = table.keys[0].clone();
+        second.args.swap(0, 1);
+        second.outcome = SubstOutcome::Unsatisfied as u8;
+        second.rows = 0;
+        table.keys.push(second);
+        table.keys[2].delegations[0] =
+            DelegRec { kind, accounted_attempt: false, template: 7, args, extra: 0 };
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+    }
+
+    fn with_attempt_keys() -> Image {
+        let mut img = template_sample();
+        let deduction_template = u32::try_from(img.decls.len() - 1).unwrap();
+        img.refs = with_table().refs;
+        let t = table(&mut img);
+        t.entries[2].flags |= REF_DEPENDENT;
+        let alias = &mut t.keys[0];
+        alias.outcome = SubstOutcome::Failed as u8;
+        alias.diverged = true;
+        alias.unaccounted = 1;
+        alias.not_reached = vec![2];
+        alias.failure = Some(FailureRec {
+            entry: 1,
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::diagnostic(kiln_diag::DiagId::sema_no_member).raw(),
+            after_failure: 1,
+        });
+        t.key_rows[1].flags = REF_UNRESOLVED;
+        t.key_rows[1].words[2] = 1;
+        t.key_rows[1].words[5] = 7;
+
+        let partial = &mut t.keys[2];
+        partial.outcome = SubstOutcome::Failed as u8;
+        partial.failure = Some(FailureRec {
+            entry: NONE,
+            child: 0,
+            reason: FailReason::CHILD.raw(),
+            after_failure: 0,
+        });
+        partial.root[1] = SlotRec::Failed;
+        partial.delegations[0].accounted_attempt = true;
+
+        let mut deduction = t.keys[1].clone();
+        deduction.kind = SubstKind::Deduction as u8;
+        deduction.outcome = SubstOutcome::Failed as u8;
+        deduction.template = deduction_template;
+        deduction.extra = DeductionExtra::new(DeductionStep::Default, 1, 1).encode();
+        deduction.failure = Some(FailureRec {
+            entry: NONE,
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::MISMATCH.raw(),
+            after_failure: 0,
+        });
+        t.keys[1].delegations.push(DelegRec {
+            kind: deduction.kind,
+            accounted_attempt: true,
+            template: deduction.template,
+            args: deduction.args.clone(),
+            extra: deduction.extra,
+        });
+        t.keys.push(deduction.clone());
+        deduction.outcome = SubstOutcome::Rejected as u8;
+        deduction.extra = DeductionExtra::new(DeductionStep::Post, 1, 0).encode();
+        deduction.failure = None;
+        t.keys.push(deduction);
+        let partial_args = t.keys[2].args.clone();
+        t.keys[1].delegations.push(DelegRec {
+            kind: SubstKind::PartialMatch as u8,
+            accounted_attempt: true,
+            template: 7,
+            args: partial_args,
+            extra: 0,
+        });
+        img
+    }
+
+    #[test]
+    fn failed_attempt_keys_and_delegations_round_trip() {
+        let img = with_attempt_keys();
+        assert_eq!(decode(&encode(&img)), Ok(img));
+    }
+
+    #[test]
+    fn failed_keys_require_the_producers_diagnostic_schema() {
+        let mut img = with_attempt_keys();
+        let mut wire = Wr(Vec::new());
+        encode_keys(&mut wire, table(&mut img));
+        assert_ne!(wire.0[0] & KEYS_DIAG_SCHEMA, 0);
+        wire.0[1] ^= 1;
+        assert!(decode_keys(&mut Rd(&wire.0), &mut RefsRec::default()).is_err());
+        wire.0[0] &= !KEYS_DIAG_SCHEMA;
+        wire.0.drain(1..9);
+        assert!(decode_keys(&mut Rd(&wire.0), &mut RefsRec::default()).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_attempt_key_records() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let corrupt: &[Corrupt] = &[
+            ("missing failure point", |t| t.keys[0].failure = None),
+            ("failure on substituted key", |t| t.keys[0].outcome = SubstOutcome::Substituted as u8),
+            ("failure on satisfaction", |t| t.keys[0].kind = SubstKind::Satisfaction as u8),
+            ("rejected alias", |t| {
+                t.keys[0].outcome = SubstOutcome::Rejected as u8;
+                t.keys[0].failure = None;
+            }),
+            ("failure entry out of range", |t| t.keys[0].failure.as_mut().unwrap().entry = 99),
+            ("failure entry independent", |t| t.keys[0].failure.as_mut().unwrap().entry = 0),
+            ("failure child out of range", |t| t.keys[2].failure.as_mut().unwrap().child = 1),
+            ("unknown failure reason", |t| t.keys[0].failure.as_mut().unwrap().reason = 50_000),
+            ("divergence with zero count", |t| t.keys[0].unaccounted = 0),
+            ("after-failure count past suffix", |t| {
+                t.keys[0].failure.as_mut().unwrap().after_failure = 2;
+            }),
+            ("after-failure entry independent", |t| t.keys[0].not_reached[0] = 0),
+            ("unknown deduction step", |t| t.keys[3].extra = 0),
+            ("deduction index out of range", |t| t.keys[3].extra += 1),
+            ("index on a post check", |t| t.keys[4].extra += 1),
+            ("deduction of a non-template", |t| t.keys[3].template = LEX_TU),
+            ("deduction without a numeric account", |t| t.keys[3].unaccounted = SUBST_NO_ACCOUNT),
+            ("root on a deduction", |t| t.keys[3].root.push(SlotRec::Failed)),
+            ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
+            ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
+            ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
+        ];
+        for (what, corrupt) in corrupt {
+            let mut img = with_attempt_keys();
+            corrupt(table(&mut img));
+            assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
+    }
+
+    fn failed_attempt_keys(
+        ast: &mut kiln_ast::Ast,
+        sm: &kiln_source::SourceManager,
+        main: FileId,
+        child_account: Option<u16>,
+    ) -> (SubstFail, SubstFail, [RootSlot; 2]) {
+        let tu = ast.tu;
+        let int = TemplateArg::ty(QualType::INT);
+        let args = ast.types.arg_list(&[int]);
+        let t = &mut ast.written_refs;
+        let entries = [0, 2, 4, 6].map(|offset| {
+            t.push(WrittenRef {
+                range: Span::new(sm.loc(main, offset), sm.loc(main, offset + 1)),
+                entity: None,
+                found: None,
+                enclosing: Some(tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap()
+        });
+        // The first name is the failure point, with no keyed row. It
+        // can be left out even when all the keyed rows are carried.
+        let failure = SubstFail {
+            entry: Some(entries[0]),
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::diagnostic(kiln_diag::DiagId::sema_no_member),
+        };
+        let row = SubstRef {
+            entry: entries[1],
+            entity: None,
+            found: Some(tu),
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: Some(tu),
+            flags: REF_UNRESOLVED,
+            how: RefLookup::Qualified,
+        };
+        let edge = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        let root = [RootSlot::FAILED, RootSlot::NOT_REACHED];
+        let parent_failure = SubstFail { entry: None, child: 0, reason: FailReason::CHILD };
+        t.commit_subst_with_account(
+            SubstKind::PartialMatch,
+            SubstOutcome::Failed,
+            tu,
+            args,
+            0,
+            &[],
+            &root,
+            SubstAccountCommit {
+                unaccounted: u16::from(child_account.is_none_or(|n| n == SUBST_NO_ACCOUNT)),
+                delegations: &[edge],
+                not_reached: &[entries[2]],
+                after_failure: &[entries[3]],
+                failure: Some(parent_failure),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Place the target after its caller to exercise a forward reference in the image.
+        if let Some(unaccounted) = child_account {
+            let child = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    0,
+                    &[row],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted,
+                        failure: Some(failure),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            t.mark_subst_diverged(child);
+        }
+        (failure, parent_failure, root)
+    }
+
+    #[test]
+    fn failed_keys_survive_ast_import_and_unmappable_failure_keeps_child_edge() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("attempt.cppm", "a b c d\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let int = TemplateArg::ty(QualType::INT);
+        for (child_account, preamble) in [
+            (Some(0), NONE),
+            (Some(0), 2),
+            (Some(SUBST_NO_ACCOUNT), NONE),
+            (Some(SUBST_NO_ACCOUNT), 2),
+            (None, NONE),
+        ] {
+            let mut producer = sema();
+            let (failure, parent_failure, root) =
+                failed_attempt_keys(&mut producer.ast, &sm, main, child_account);
+            let mut writer = Writer::new(&producer, main, false).unwrap();
+            writer.img.preamble = preamble;
+            writer.refs_section().unwrap();
+            let expected_left_out = u32::from(child_account.is_some() && preamble != NONE);
+            assert_eq!(table(&mut writer.img).keys_left_out, [expected_left_out; 2]);
+            (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+            let mut consumer = sema();
+            consumer.load_module_image(
+                "attempt.pcm",
+                &encode(&writer.img),
+                &[main],
+                sm.loc(main, 0),
+                preamble != NONE,
+            );
+            assert_eq!(diag.error_count(), 0);
+            let tu = consumer.ast.tu;
+            let args = consumer.ast.types.arg_list(&[int]);
+            let t = &consumer.ast.written_refs;
+            let caller = t.subst_key_of(SubstKind::PartialMatch, tu, args, 0).unwrap();
+            let child_has_account = child_account == Some(0);
+            assert_eq!(
+                t.subst_key(caller).unaccounted(),
+                Some(u16::from(!child_has_account || preamble != NONE))
+            );
+            assert_eq!(t.subst_fail(caller), Some(parent_failure));
+            assert_eq!(t.subst_root(caller), &root);
+            let offset = |entry| sm.offset_of(t.get(entry).range.lo).unwrap().1;
+            assert_eq!(
+                t.subst_not_reached(caller).iter().copied().map(offset).collect::<Vec<_>>(),
+                [4, 6]
+            );
+            assert_eq!(
+                t.subst_after_failure(caller).iter().copied().map(offset).collect::<Vec<_>>(),
+                [6]
+            );
+            let edge = t.subst_delegations(caller)[0];
+            assert_eq!(edge, SubstDelegation { template: tu, args, ..edge });
+            if child_account.is_some() && preamble == NONE {
+                let child = t.subst_delegation_key(edge).unwrap();
+                assert_eq!(t.is_delegation_linked(&consumer.ast, edge), child_has_account);
+                assert!(t.subst_diverged(child));
+                assert_eq!(t.subst_key(child).unaccounted(), child_has_account.then_some(1));
+                let restored = t.subst_fail(child).unwrap();
+                assert_eq!(restored.reason, failure.reason);
+                assert_eq!(offset(restored.entry.unwrap()), 0);
+                assert_eq!(t.subst_rows(child)[0].found, Some(tu));
+                assert_eq!(t.subst_rows(child)[0].naming_class, Some(tu));
+                assert_eq!(t.subst_rows(child)[0].flags, REF_UNRESOLVED);
+            } else {
+                assert!(t.subst_delegation_key(edge).is_none());
+                assert!(!t.is_delegation_linked(&consumer.ast, edge));
+            }
+            assert_eq!(
+                t.unrecorded().iter().any(|gap| matches!(
+                    gap,
+                    Unrecorded::ModuleKeysLeftOut { keys: 1, rows: 1, .. }
+                )),
+                expected_left_out != 0
+            );
+        }
+    }
+
+    #[test]
+    fn partial_satisfaction_identities_survive_ast_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("satisfaction.cppm", " ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::Satisfaction;
+        let int = TemplateArg::ty(QualType::INT);
+        let hole = TemplateArg::NULL;
+        let partial = producer.ast.types.arg_list(&[int, hole, int]);
+        let full = producer.ast.types.arg_list(&[int, int, int]);
+        let delegation = SubstDelegation { kind, template: tu, args: partial, extra: 0 };
+        let t = &mut producer.ast.written_refs;
+        let root = [RootSlot::short_circuited(3), RootSlot::NOT_REACHED];
+        assert!(
+            t.commit_subst(kind, SubstOutcome::Unsatisfied, tu, partial, 0, &[], &root).is_some()
+        );
+        assert!(
+            t.commit_subst_with_account(
+                kind,
+                SubstOutcome::Substituted,
+                tu,
+                full,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { delegations: &[delegation], ..SubstAccountCommit::default() }
+            )
+            .is_some()
+        );
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        assert_eq!(writer.spec_arg_recs(partial), Err(super::super::spec::ARG));
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let mut consumer = sema();
+        consumer.load_module_image(
+            "satisfaction.pcm",
+            &encode(&writer.img),
+            &[main],
+            sm.loc(main, 0),
+            false,
+        );
+        assert_eq!(diag.error_count(), 0);
+        let tu = consumer.ast.tu;
+        let partial = consumer.ast.types.arg_list(&[int, hole, int]);
+        let full = consumer.ast.types.arg_list(&[int, int, int]);
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 2);
+        let partial_id = t.subst_key_of(kind, tu, partial, 0).unwrap();
+        let full_id = t.subst_key_of(kind, tu, full, 0).unwrap();
+        assert_ne!(partial_id, full_id);
+        assert_eq!(t.subst_root(partial_id), &root);
+        assert_eq!(
+            t.subst_delegations(full_id),
+            &[SubstDelegation { args: partial, ..delegation }]
+        );
+        assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(partial_id));
+    }
+
+    #[test]
+    fn satisfaction_hole_tag_is_reserved_to_its_argument_lists() {
+        let bytes = [1, 0, 0, 0, 6, 0, 0, 0, 0];
+        assert_eq!(Rd(&bytes).args_with_holes(true), Ok(vec![ArgRec::Hole]));
+        assert!(Rd(&bytes).args().is_err());
+        let mut malformed = bytes;
+        malformed[5] = 1;
+        assert!(Rd(&malformed).args_with_holes(true).is_err());
+    }
+
+    #[test]
     fn declared_links_round_trip_and_validate() {
         let mut img = with_table();
         let t = table(&mut img);
@@ -3419,6 +4270,49 @@ mod tests {
             table(&mut img).declared = rows;
             let bytes = encode(&img);
             assert!(decode(&bytes).is_err());
+            assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn dtor_companions_round_trip_and_validate() {
+        type Corrupt = fn(&mut RefsRec);
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Member as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        t.entries[3].role = RefRole::Type as u8;
+        t.leads = vec![
+            [1, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+            [2, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+            [3, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+        ];
+        t.dtor_companions = vec![[2, 1]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        let bad_cases: &[(&str, Corrupt)] = &[
+            ("duplicate companion", |t| t.dtor_companions = vec![[2, 1], [2, 1]]),
+            ("duplicate primary", |t| t.dtor_companions = vec![[2, 1], [3, 1]]),
+            ("primary >= companion", |t| t.dtor_companions = vec![[1, 2]]),
+            ("companion out of range", |t| t.dtor_companions = vec![[4, 1]]),
+            ("wrong companion role", |t| {
+                t.entries[2].role = RefRole::Member as u8;
+            }),
+            ("wrong primary role", |t| {
+                t.entries[1].role = RefRole::Type as u8;
+            }),
+            ("missing tilde on companion", |t| {
+                t.leads[1][2] = NONE;
+            }),
+            ("missing tilde on primary", |t| {
+                t.leads[0][2] = NONE;
+            }),
+        ];
+        for &(why, corrupt) in bad_cases {
+            let mut bad = img.clone();
+            corrupt(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
             assert!(decode_with(&bytes, false).is_ok());
         }
     }
@@ -3517,7 +4411,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 73] = [
+        let corrupt: &[Corrupt] = &[
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3570,13 +4464,22 @@ mod tests {
             ("a shared entry without its group", |t| t.groups[0][0] = 1),
             // Substitution keys (spec/ast.md §18.14, WP-3540).
             ("unknown key kind", |t| t.keys[0].kind = 9),
-            ("unknown key outcome", |t| t.keys[0].outcome = 3),
+            ("unknown key outcome", |t| t.keys[0].outcome = 99),
             ("unsatisfied outside a satisfaction key", |t| t.keys[0].outcome = 2),
             ("key template past the records", |t| t.keys[0].template = 1000),
             ("key argument of no type", |t| {
                 t.keys[0].args[0] = ArgRec::Type(QRef { ty: 999_999, quals: 0 });
             }),
             ("key pack past its elements", |t| t.keys[1].args.truncate(2)),
+            ("a hole on an alias key", |t| t.keys[0].args[0] = ArgRec::Hole),
+            ("a hole inside a satisfaction key pack", |t| {
+                t.keys[1].kind = SubstKind::Satisfaction as u8;
+                t.keys[1].extra = 0;
+                t.keys[1].args[1] = ArgRec::Hole;
+            }),
+            ("a hole in the deduced arguments", |t| {
+                t.keys[2].deduced = Some(vec![ArgRec::Hole]);
+            }),
             ("default-argument parameter past the records", |t| t.keys[1].extra = 1000),
             ("parameter on an alias key", |t| t.keys[0].extra = 1),
             ("deduced list on an alias key", |t| t.keys[0].deduced = Some(Vec::new())),
@@ -3588,8 +4491,14 @@ mod tests {
             ("keyed row of an unknown lookup", |t| t.key_rows[1].how = 99),
             ("keys from a unit that did not record them", |t| t.keys_on = false),
             // Roots (spec/ast.md §18.14.10, WP-3541).
-            ("a partial-match root slot that is no argument list", |t| {
-                t.keys[2].root[0] = SlotRec::NotReached;
+            ("a failed slot on a partial-match root", |t| {
+                t.keys[2].root[1] = SlotRec::Failed;
+            }),
+            ("a partial-match argument slot after a parameter type slot", |t| {
+                t.keys[2].root.swap(0, 1);
+            }),
+            ("a short-circuit lookup count on an alias key", |t| {
+                t.keys[0].root[1] = SlotRec::NotReached(3);
             }),
             ("root type of no type", |t| {
                 t.keys[0].root[0] = SlotRec::Type(QRef { ty: 999_999, quals: 0 });
@@ -3602,15 +4511,32 @@ mod tests {
             ("root expression argument past the sections", |t| {
                 t.keys[2].root[0] = SlotRec::Args(vec![ArgRec::Expr(0, false)]);
             }),
+            ("a hole in the root of a satisfaction key", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].root[0] = SlotRec::Args(vec![ArgRec::Hole]);
+            }),
             // Account, regions, outer_bound and delegations (WP-4245).
-            ("delegation of partial match kind", |t| {
-                t.keys[2].delegations[0].kind = SubstKind::PartialMatch as u8;
+            ("delegation of unknown kind", |t| {
+                t.keys[2].delegations[0].kind = 99;
             }),
             ("delegation template past records", |t| {
                 t.keys[2].delegations[0].template = 1000;
             }),
             ("delegation extra on alias", |t| {
                 t.keys[2].delegations[0].extra = 1;
+            }),
+            ("a hole in an alias delegation", |t| {
+                t.keys[2].delegations[0].args[0] = ArgRec::Hole;
+            }),
+            ("a parameter on a satisfaction key with a hole", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].args = vec![ArgRec::Hole];
+                t.keys[0].extra = 1;
+            }),
+            ("a hole inside a satisfaction delegation pack", |t| {
+                let d = &mut t.keys[2].delegations[0];
+                d.kind = SubstKind::Satisfaction as u8;
+                d.args = vec![ArgRec::Pack(1), ArgRec::Hole];
             }),
             ("not_reached entry out of range", |t| {
                 t.keys[2].not_reached[0] = 99;
@@ -3633,6 +4559,26 @@ mod tests {
             ("outer_bound empty entries", |t| {
                 t.key_outer_bounds[0].entries.clear();
             }),
+            // Function-prototype parameter owners (WP-4702).
+            ("proto_param ctx past records", |t| t.proto_params[0].ctx = 1000),
+            ("proto_param ctx is PARAM", |t| t.proto_params[0].ctx = PARAM),
+            ("proto_param ctx is PROTO_PARAM", |t| t.proto_params[0].ctx = PROTO_PARAM),
+            ("proto_param owner past records", |t| t.proto_params[0].owner = 1000),
+            ("proto_param owner is LEX_TU", |t| t.proto_params[0].owner = LEX_TU),
+            ("proto_param owner is Namespace", |t| t.proto_params[0].owner = 0),
+            ("proto_param owner is Export", |t| t.proto_params[0].owner = 1),
+            ("proto_param owner is PARAM", |t| t.proto_params[0].owner = PARAM),
+            ("proto_param owner is PROTO_PARAM", |t| t.proto_params[0].owner = PROTO_PARAM),
+            ("proto_param name past route strings", |t| t.proto_params[0].name = 9),
+            ("proto_param type out of range", |t| {
+                t.proto_params[0].ty = QRef { ty: 999_999, quals: 0 };
+            }),
+            ("entry enclosing PROTO_PARAM past proto_params", |t| {
+                t.entries[0].words[4] = PROTO_PARAM | 1;
+            }),
+            ("entry enclosing with both PARAM and PROTO_PARAM bits", |t| {
+                t.entries[0].words[4] = PARAM | PROTO_PARAM;
+            }),
         ];
         for (what, f) in corrupt {
             let mut img = with_table();
@@ -3652,14 +4598,14 @@ mod tests {
         let off = encode(&img);
         assert_eq!(decode(&off).as_ref(), Ok(&img));
         assert!(off.len() < encode(&with_table()).len());
-        // An unknown root slot tag: the one byte a not-reached and a
-        // failed slot differ in, set to a tag no slot has.
-        let mut failed = with_table();
-        table(&mut failed).keys[0].root[1] = SlotRec::Failed;
-        let (mut bytes, other) = (encode(&with_table()), encode(&failed));
+        // An unknown root slot tag. A not-reached slot and an expression
+        // slot have the same width and can differ in only the tag byte.
+        let mut expr_slot = with_table();
+        table(&mut expr_slot).keys[0].root[1] = SlotRec::Expr(0);
+        let (mut bytes, other) = (encode(&with_table()), encode(&expr_slot));
         assert_eq!(bytes.len(), other.len());
         let at: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != other[i]).collect();
-        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 1));
+        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 2));
         bytes[at[0]] = 9;
         assert!(decode(&bytes).is_err());
         assert!(decode_with(&bytes, false).is_ok());
@@ -3867,6 +4813,30 @@ mod tests {
         table(&mut no_entity).entries[0].words[2] = NONE;
         assert!(decode(&encode(&no_entity)).is_err(), "would-be-dependent without an entity");
         assert!(decode_with(&encode(&no_entity), false).is_ok());
+    }
+
+    #[test]
+    fn dependent_type_member_pattern_round_trips() {
+        let mut img = with_table();
+        let r = &mut table(&mut img).entries[2];
+        r.extra_flags = REF_DEPENDENT_TYPE_MEMBER;
+        r.flags = REF_DEPENDENT;
+        r.words[2] = NONE;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        for (flags, entity, qualifier) in [
+            (0, NONE, Q_SPEC),
+            (REF_DEPENDENT, 1, Q_SPEC),
+            (REF_DEPENDENT, NONE, NONE),
+            (REF_DEPENDENT, NONE, Q_GLOBAL),
+        ] {
+            let mut bad = img.clone();
+            let r = &mut table(&mut bad).entries[2];
+            r.flags = flags;
+            r.words[2] = entity;
+            r.words[5] = qualifier;
+            assert!(decode(&encode(&bad)).is_err(), "{flags} {entity} {qualifier}");
+        }
     }
 
     #[test]

@@ -351,7 +351,7 @@ impl Sema<'_, '_> {
     pub fn act_on_noexcept_expr(&mut self, e: ExprId, loc: Loc, rparen: Loc) -> ExprId {
         // [expr.ref]/7.3.2: a bound member function (or builtin function)
         // operand can only be called (clang's `CheckPlaceholderExpr`).
-        if self.is_err_expr(e) || self.check_builtin_fn_use(e) {
+        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_builtin_fn_use(e) {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);
@@ -1123,6 +1123,8 @@ impl Sema<'_, '_> {
                     // Clang substitutes the expression in the instantiated
                     // function's declaration context. Keep the definition's
                     // lookup scopes, but number its lambdas in `f`.
+                    // Substitution keeps each requirement's lexical body
+                    // for closures formed while checking it.
                     let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
                     let e = sub.expr(expr);
                     sub.sema.ctx = saved_ctx;

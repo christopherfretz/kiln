@@ -1412,6 +1412,66 @@ namespace n {
 }
 
 #[test]
+fn deferred_friend_bindings_report_the_pattern_and_instantiation_separately() {
+    use kiln_ast::FriendBindingStatus::{Bound, DeferredToInstantiation, Unresolved};
+
+    let src = concat!(
+        include_str!("../../../tests/conformance/temp.friend/deferred-binding-patterns.cpp"),
+        "\ntemplate struct sample::Entry<int>;\n",
+        "template struct sample::Pool<int>;\n",
+    );
+    let (parsed, (deferred, bound, unresolved)) = parse_with(src, false, |ast, _| {
+        let (mut deferred, mut bound, mut unresolved) = (Vec::new(), Vec::new(), 0);
+        for fd in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend) {
+            let binding = ast.friend_binding(fd);
+            match binding.status() {
+                DeferredToInstantiation => {
+                    assert_eq!(binding.rule, kiln_ast::FriendBindingRule::InnermostNamespace);
+                    assert_eq!(
+                        (binding.bound, binding.via, binding.introduces),
+                        (None, None, false)
+                    );
+                    assert!(ast.instantiated_from(fd).is_none());
+                    let FriendTarget::Decl(target) = ast.decls.friend_target(fd) else {
+                        panic!("deferred friend without a declaration pattern");
+                    };
+                    if ast.decls.get(target).kind() == DeclKind::FunctionTemplate {
+                        assert!(ast.friend_form(fd).row().unwrap().has(FriendFormFlags::DEPENDENT));
+                    } else {
+                        assert!(matches!(ast.friend_form(fd), FriendFormAnswer::None));
+                    }
+                    deferred.push(name(ast, target));
+                }
+                Bound => bound.push(name(ast, binding.bound.unwrap())),
+                Unresolved => {
+                    assert_eq!(binding.rule, kiln_ast::FriendBindingRule::Ordinary);
+                    assert!(matches!(ast.decls.friend_target(fd), FriendTarget::Type { .. }));
+                    unresolved += 1;
+                }
+            }
+        }
+        (deferred, bound, unresolved)
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(
+        deferred,
+        ["sample::EntryScope", "sample::use_entry", "sample::check_entry", "sample::PoolItem"]
+    );
+    assert_eq!(
+        bound,
+        [
+            "sample::Entry",
+            "sample::EntryScope",
+            "sample::Entry",
+            "sample::use_entry",
+            "sample::check_entry",
+            "sample::PoolItem"
+        ]
+    );
+    assert_eq!(unresolved, 1);
+}
+
+#[test]
 fn dependent_function_friends_report_definition_lookup_sets() {
     let src = "namespace acme {\n\
   int h(long);\n\

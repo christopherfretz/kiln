@@ -322,7 +322,11 @@ anonymous class (`$_N`). See abi.md §8.9.
 
 When a function template specialization instantiates its
 *noexcept-specifier*, it numbers the closures in the function's own
-context before its body. A lambda's own *noexcept-specifier* shares
+context before its body. At Clang compatibility 22 a closure rebuilt
+while checking a requires-expression's requirement in a deferred
+noexcept-specifier has no mangling number; it leaves the enclosing function or lambda's sequence for its
+other closures (WP-4503). Clang compatibility 19 numbers the requirement
+closures in their semantic context. A lambda's own *noexcept-specifier* shares
 the call operator's numbers with the same rule. Until the call operator
 is declared, nested lambdas take provisional numbers in the outer
 closure's context. Sema transfers them to the call operator before the
@@ -334,6 +338,19 @@ function's specifier parsed in place uses its enclosing scope. A specifier
 nested in a parameter's function type likewise uses the surrounding
 declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
 `tests/codegen/inline_member_noexcept_lambda_numbering.cpp`.
+
+An enumerator initializer's closure ordinarily uses the enum's enclosing
+context and numbering stream. At Clang compatibility level 22 and later,
+a scoped enum in a class template outside a function owns its closures and
+numbering stream. The scoped enum of a local class inside a templated
+function uses that class's context.
+Kiln intentionally differs from Clang 19 by giving an enum's closures
+distinct symbols for each specialization of an enclosing generic or
+templated lambda in a templated context.
+A local enum in a non-template inline function shares the function's
+stream at every compatibility level. This intentionally differs from
+Clang 22, which can give a closure in an unscoped local enum and the first
+same-signature lambda in the function the same mangled name (WP-4405).
 
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
@@ -624,7 +641,14 @@ is set for every closure. `kiln_sema::lambda::owner`:
   deducing or checking constraints, in a default template argument at a
   use, or in an alias template's type keeps the pattern's owner (the
   template parameter, the templated declaration, the alias template's
-  pattern), since no specialization of that declaration exists.
+  pattern), since no specialization of that declaration exists. During a
+  deferred noexcept-specifier substitution, a closure built while
+  checking a requirement takes the pattern closure's written owner
+  (WP-4478). This also applies inside lambda bodies in the specifier.
+  Each rebuilt closure is appended to the pattern's requires-expression
+  body member list. At Clang compatibility 19 the semantic context gives
+  its ABI numbering context; at Clang compatibility 22 it has no mangling
+  number (WP-4503).
 - **PCH and modules.** The cold map is snapshot state; module images
   carry it in the lambda record's `owner` word (spec/modules.md), so an
   importer sees the exporter's owners; a closure whose owner the image

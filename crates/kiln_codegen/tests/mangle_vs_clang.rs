@@ -26,8 +26,9 @@ use std::sync::Arc;
 use kiln_abi::mangle::{self, Structor};
 use kiln_abi::{Arch, Target};
 use kiln_ast::decl::DeclKind;
+use kiln_codegen::{CodegenOptions, emit};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
-use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
@@ -61,18 +62,8 @@ fn kiln_names_with_opts(
     opts: &ParseOptions,
     mangle_compat: u32,
 ) -> Result<BTreeSet<String>, String> {
-    let sm = SourceManager::new();
-    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
-    let interner = Arc::new(Interner::new());
-    let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(arch);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
-    let errors: Vec<String> =
-        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
-    if !errors.is_empty() {
-        return Err(format!("parse errors: {errors:?}"));
-    }
+    let tu = parse_case(src, &target, opts)?;
     let ast = &tu.ast;
     let mut names = BTreeSet::new();
     let anon = &mut mangle::AnonIds::new().with_clang_compat(mangle_compat);
@@ -121,6 +112,32 @@ fn kiln_names_with_opts(
         }
     }
     Ok(names)
+}
+
+fn parse_case(src: &str, target: &Target, opts: &ParseOptions) -> Result<ParsedTu, String> {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), opts, ConstexprLimits::default());
+    let errors: Vec<_> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    if !errors.is_empty() {
+        return Err(format!("parse errors: {errors:?}"));
+    }
+    Ok(tu)
+}
+
+fn kiln_emitted_names(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {
+    let target = Target::for_arch(arch);
+    let opts = ParseOptions { clang_compat: compat, exceptions: false, ..ParseOptions::default() };
+    let mut tu = parse_case(src, &target, &opts)?;
+    let opts =
+        CodegenOptions { clang_compat: compat, exceptions: false, ..CodegenOptions::default() };
+    let module = emit(&mut tu.ast, &mut tu.oven, &target, &opts).map_err(|e| e.to_string())?;
+    Ok(extract_z_symbols(&module.to_string()))
 }
 
 fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
@@ -1142,12 +1159,130 @@ struct L::C {};
 /// both `aarch64` and `x86_64`.
 #[test]
 fn dependent_base_lookup_matches_clang_19_and_22() {
-    let file = corpus_dir().join("dependent_base_lookup.cpp");
-    let src = std::fs::read_to_string(&file).expect("read dependent_base_lookup.cpp");
+    mangling_matches_both_oracles("dependent_base_lookup.cpp", 100);
+}
+
+/// WP-4553: a resolved inherited reference can make a friend member-like.
+#[test]
+fn inherited_friend_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("inherited_friend_constraints.cpp", 7);
+}
+
+/// WP-4553: inherited type aliases can also make a friend member-like.
+#[test]
+fn inherited_friend_alias_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("inherited_friend_alias_constraints.cpp", 5);
+}
+
+/// WP-4561: emitted constraint manglings retain the partial specialization's
+/// written qualifier for inherited references through a dependent base.
+#[test]
+fn partial_friend_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("partial_friend_constraints.cpp", 4);
+}
+
+/// WP-4405: scoped enum numbering and concept-ids with an injected class name.
+#[test]
+fn enum_lambda_and_injected_class_match_clang_19_and_22() {
+    mangling_matches_both_oracles("enum_lambda_injected_class.cpp", 10);
+}
+
+/// WP-4552: nested designators and explicitly braced subobjects have
+/// distinct encodings. Array designators mangle their written indices.
+#[test]
+fn designated_initializers_match_clang_19_and_22() {
+    let src = include_str!("../../../tests/mangle/designated_initializers.cpp");
+    let expected = BTreeSet::from([
+        "_Z12braced_valueIiEDTcmtl4Wrapdi1ailLi3EEEtlT_EES1_",
+        "_Z15dependent_indexILi1EiEDTcmtl5ArrayildxT_Li3EEEtlT0_EES1_",
+        "_Z15dependent_rangeILi1ELi2EiEDTcmtl5ArrayildXT_T0_Li3EEEtlT1_EES1_",
+        "_Z5fieldIiEDTcmtl4Pairdi1yLi3EEtlT_EES1_",
+        "_Z5indexIiEDTcmtl5ArrayildxLi1ELi3EEEtlT_EES1_",
+        "_Z5rangeIiEDTcmtl5ArrayildXLi1ELi2ELi3EEEtlT_EES1_",
+        "_Z6bracedIiEDTcmtl4Wrapdi1aildi1yLi3EEEtlT_EES1_",
+        "_Z6directIiEDTcmtl4Pairdi1xilLi3EEEtlT_EES1_",
+        "_Z6dottedIiEDTcmtl4Wrapdi1adi1yLi3EEtlT_EES1_",
+    ]);
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            assert_eq!(
+                symbols.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                expected,
+                "{arch:?} compat {compat}",
+            );
+        }
+    }
+    mangling_matches_both_oracles("designated_initializers.cpp", expected.len());
+}
+
+/// WP-4405, [expr.prim.lambda.closure]: local enums and the enclosing
+/// inline function share a numbering stream at both compatibility levels.
+#[test]
+fn local_enum_lambda_and_function_lambda_have_distinct_names() {
+    let src = "inline int g() {
+        enum { z = [] { return 1; }() };
+        return [] { return 2; }();
+    }
+    int use_local() { return g(); }";
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            assert_eq!(
+                symbols.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                BTreeSet::from(["_Z1gv", "_Z9use_localv", "_ZZ1gvENKUlvE0_clEv"]),
+                "{arch:?} compat {compat}"
+            );
+        }
+    }
+}
+
+/// WP-4405, [expr.prim.lambda.closure]: each generic call operator
+/// specialization owns its enum's closure even in Clang 19 compatibility.
+#[test]
+fn generic_lambda_enum_closures_have_distinct_specialization_names() {
+    let src = r"
+int init();
+template<class T> struct Reg { static int x; };
+template<class T> int Reg<T>::x = init();
+
+template<class T> int outer(T) {
+  auto generic = [](auto x) {
+    enum { e = (&Reg<decltype([] {})>::x != nullptr) };
+    return e + sizeof(x);
+  };
+  return generic(1) + generic('a');
+}
+template int outer(int);
+";
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            let specializations =
+                symbols.iter().map(String::as_str).filter(|s| s.starts_with("_ZN3Reg"));
+            assert_eq!(
+                specializations.collect::<BTreeSet<_>>(),
+                BTreeSet::from([
+                    "_ZN3RegIZZ5outerIiEiT_ENKUlS1_E_clIcEEDaS1_EUlvE_E1xE",
+                    "_ZN3RegIZZ5outerIiEiT_ENKUlS1_E_clIiEEDaS1_EUlvE_E1xE",
+                ]),
+                "{arch:?} compat {compat}"
+            );
+        }
+    }
+}
+
+fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
+    let file = corpus_dir().join(name);
+    let src = std::fs::read_to_string(&file).expect("read mangling fixture");
     let mut failures = Vec::new();
     for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
         for &(triple, arch) in TRIPLES {
             let Some(c) = clang_names_with(tool, &file, triple) else {
+                assert!(
+                    std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                    "{tool} not found and KILN_REQUIRE_LLVM=1"
+                );
                 eprintln!("{tool} not found; skipping compat {compat} [{triple}]");
                 continue;
             };
@@ -1158,26 +1293,26 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
                     continue;
                 }
             };
-            let ours = match kiln_names_compat(&src, arch, compat) {
+            let ours = match kiln_emitted_names(&src, arch, compat) {
                 Ok(n) => n,
                 Err(e) => {
                     failures.push(format!("compat {compat} [{triple}]: {e}"));
                     continue;
                 }
             };
-            for n in &theirs {
-                if !ours.contains(n) {
-                    failures.push(format!(
-                        "{tool} (compat {compat}) [{triple}]: kiln does not produce {n}"
-                    ));
-                }
+            if ours != theirs {
+                let missing: Vec<_> = theirs.difference(&ours).collect();
+                let extra: Vec<_> = ours.difference(&theirs).collect();
+                failures.push(format!(
+                    "{tool} (compat {compat}) [{triple}]: missing {missing:?}, extra {extra:?}"
+                ));
             }
             eprintln!(
-                "dependent_base_lookup [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
+                "{name} [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
                 theirs.len()
             );
             assert!(
-                theirs.len() >= 100,
+                theirs.len() >= min_symbols,
                 "{tool} [{triple}] produced only {} symbols",
                 theirs.len()
             );
@@ -1185,7 +1320,7 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
     }
     assert!(
         failures.is_empty(),
-        "{} WP-4384 mangling mismatches:\n{}",
+        "{} mangling mismatches in {name}:\n{}",
         failures.len(),
         failures.join("\n")
     );

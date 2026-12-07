@@ -753,6 +753,10 @@ pub enum Chunk {
         /// after an error in it was reported (the declarator's type is
         /// then the error type).
         qual: Option<crate::using::Qualifier>,
+        /// The start of the qualifier's last component.
+        class_loc: Loc,
+        /// The written qualifier's last component, if references are recorded.
+        class_ref: Option<kiln_ast::written_refs::WrittenRefId>,
         /// The cv-qualifiers after the `*`.
         quals: Quals,
         /// Where the nested-name-specifier starts.
@@ -961,6 +965,8 @@ pub struct Declarator {
     /// The trailing requires-clause of a function declarator
     /// ([dcl.decl.general]/4, [temp.pre]/9).
     pub trailing_requires: Option<ExprId>,
+    /// The written references recorded while parsing the trailing requires-clause.
+    pub trailing_requires_refs: Option<(u32, u32)>,
     /// Location of the `<` of a specialization template-id declarator-id
     /// (`f<int>`, `v<int>`), for `ClauseExtents` (WP-3703).
     pub spec_langle: Loc,
@@ -1197,6 +1203,7 @@ impl Declarator {
             ellipsis: None,
             abstract_at: None,
             trailing_requires: None,
+            trailing_requires_refs: None,
             spec_langle: Loc::INVALID,
             attr_mark: (u32::MAX, 0),
             dropped: false,

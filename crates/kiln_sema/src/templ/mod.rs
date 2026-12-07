@@ -1125,8 +1125,19 @@ impl Sema<'_, '_> {
         let mut args = Vec::with_capacity(extra.len() + 1);
         args.push(TemplateArg::ty(ty));
         args.extend_from_slice(extra);
-        let l = self.ast.types.arg_list(&args);
-        self.builder().concept_spec_expr(concept, l, QualType::BOOL, loc)
+        let written = self.ast.types.arg_list(&args);
+        let converted = self.injected_type_constraint_args(concept, extra);
+        let semantic = if let Some(converted) = &converted {
+            args[1..].copy_from_slice(converted);
+            self.ast.types.arg_list(&args)
+        } else {
+            written
+        };
+        let e = self.builder().concept_spec_expr(concept, semantic, QualType::BOOL, loc);
+        if converted.is_some() {
+            let _ = self.ast.templates.expr_targs.insert(e, written);
+        }
+        e
     }
 
     /// A non-type template parameter ([temp.param]/2) declared like a
@@ -2697,6 +2708,26 @@ impl Sema<'_, '_> {
         let _ = self.ast.templates.trailing_requires.insert(f, r);
     }
 
+    /// A function of a class template can have a trailing constraint
+    /// without introducing its own template head. In that case the function
+    /// owns the constraint region used by its instantiated satisfaction keys.
+    pub(crate) fn act_on_written_trailing_requires(&mut self, f: DeclId, d: &crate::Declarator) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let Some(r) = d.trailing_requires else { return };
+        self.act_on_trailing_requires(f, r);
+        if self.templ.cur.is_none()
+            && self.inst.stack.is_empty()
+            && self.ast.decls.function(f).is_some()
+            && let Some((lo, hi)) = d.trailing_requires_refs
+        {
+            self.ast.written_refs.set_subst_region(
+                f,
+                &[RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 }],
+            );
+        }
+    }
+
     /// The default argument recorded for template parameter `p`.
     pub fn template_default(&self, p: DeclId) -> Option<TemplateArg> {
         self.ast
@@ -2705,6 +2736,26 @@ impl Sema<'_, '_> {
             .get(p)
             .copied()
             .or_else(|| self.inherited_defaults.get(&p).copied())
+    }
+
+    /// Discard a variable template specialization when its namespace
+    /// qualification finds competing primary templates (WP-4543).
+    pub fn reject_ambiguous_variable_template_specialization(
+        &mut self,
+        tmpl: DeclId,
+        qualifier: Option<DeclId>,
+        loc: Loc,
+    ) -> bool {
+        if self.kind_of(tmpl) == DeclKind::VarTemplate
+            && !self.has_explicit_inst_head()
+            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
+            && self.diagnose_ambiguous_namespace_redecl(q, name, Some(DeclKind::VarTemplate), loc)
+        {
+            self.templ.arg_locs.clear();
+            self.discard_spec_headers();
+            return true;
+        }
+        false
     }
 
     /// A declarator-id that is a template-id `tmpl<args>` naming the
@@ -2765,10 +2816,10 @@ impl Sema<'_, '_> {
         self.ast.written_refs.span_has_dependent(lo, hi)
     }
 
-    /// Records an NTTP parameter type span on the innermost template head
-    /// (keys on only; WP-4245 §2.2). Recorded as `NttpType` when it holds a
-    /// `REF_DEPENDENT` entry, and also as `Constraint` when the parameter has
-    /// a type-constraint (placeholder constraint).
+    /// Records an NTTP type span for checking the conversion's key
+    /// (WP-4540). The innermost template head also receives the span as
+    /// `NttpType` when it holds a `REF_DEPENDENT` entry, and as `Constraint`
+    /// for a placeholder type-constraint (WP-4245 §2.2).
     pub fn note_head_nttp_span(&mut self, lo: u32, hi: u32, param: DeclId) {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
@@ -2776,14 +2827,25 @@ impl Sema<'_, '_> {
         let Some(info) = self.ast.template_parm(param).copied() else { return };
         let has_dep = self.span_has_dependent_ref(lo, hi);
         let has_constr = info.constraint.is_some();
+        let span = kiln_ast::written_refs::RegionSpan {
+            lo,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::NttpType,
+            index: info.index,
+        };
+        if has_dep
+            || self
+                .ast
+                .decls
+                .get(param)
+                .ty()
+                .is_some_and(|t| self.is_instantiation_dependent_type(t))
+        {
+            self.ast.written_refs.set_subst_region(param, &[span]);
+        }
         let Some(h) = self.templ.heads.last_mut() else { return };
         if has_dep {
-            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
-                lo,
-                hi,
-                part: kiln_ast::written_refs::RegionPart::NttpType,
-                index: info.index,
-            });
+            h.region_spans.push(span);
         }
         if has_constr {
             h.region_spans.push(kiln_ast::written_refs::RegionSpan {
@@ -2873,36 +2935,37 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
         }
-        self.ast.written_refs.set_subst_region(
-            param,
-            &[kiln_ast::written_refs::RegionSpan {
-                lo,
-                hi,
-                part: kiln_ast::written_refs::RegionPart::DefaultArg,
-                index: 0,
-            }],
-        );
+        let mut spans = self.ast.written_refs.subst_region_spans(param).to_vec();
+        spans.push(kiln_ast::written_refs::RegionSpan {
+            lo,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::DefaultArg,
+            index: 0,
+        });
+        self.ast.written_refs.set_subst_region(param, &spans);
     }
 
     /// Records the parse-time region spans of alias template `alias_decl`
     /// (`AliasType` plus any head spans; keys on only; WP-4245 §2.5, §4).
     pub fn note_alias_region(&mut self, alias_decl: DeclId, wmark: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
         }
         let Some(tmpl) = self.ast.described_template(alias_decl) else { return };
+        // Alias substitutions use the first declaration's type-id even
+        // when a later declaration repeats it. An unrecorded first
+        // declaration cannot borrow the later one's region.
+        if self.ast.first(tmpl) != tmpl {
+            return;
+        }
         let hi = self.ast.written_refs.len() as u32;
-        let mut spans = vec![kiln_ast::written_refs::RegionSpan {
-            lo: wmark,
-            hi,
-            part: kiln_ast::written_refs::RegionPart::AliasType,
-            index: 0,
-        }];
+        let mut spans = vec![RegionSpan { lo: wmark, hi, part: RegionPart::AliasType, index: 0 }];
         if let Some(h) = self.templ.heads.last() {
             spans.extend_from_slice(&h.region_spans);
         }
-        let target = self.ast.first(tmpl);
-        self.ast.written_refs.set_subst_region(target, &spans);
+        self.ast.written_refs.set_subst_region(tmpl, &spans);
     }
 
     /// Records the parse-time region spans of concept `concept` (`Constraint`

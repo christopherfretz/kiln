@@ -21,7 +21,7 @@ use super::{AtomKey, SatId, SatRecord, Satisfaction};
 use crate::Sema;
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
-use crate::templ::subst::Substituter;
+use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// Deepest note chain rendered (the chains are acyclic; this bounds
 /// the recursion).
@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
             let sfinae_before = s.sfinae_errors();
             let memo = alias_rows && cacheable && s.begin_alias_written_memo(tmpl);
             let sat = s.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
-            let facts = s.finish_alias_written_memo(memo);
+            let facts = s.finish_alias_written_memo(memo, false);
             if cacheable {
                 s.inst.concepts.checking.pop();
             }
@@ -512,7 +512,7 @@ impl Sema<'_, '_> {
     }
 
     fn satisfaction_key(
-        &mut self,
+        &self,
         entity: DeclId,
         levels: &MultiLevelArgs,
         shown: ArgListId,
@@ -524,7 +524,6 @@ impl Sema<'_, '_> {
                 self.kind_of(entity),
                 DeclKind::TranslationUnit | DeclKind::RequiresExprBody
             )
-            || self.inst.concepts.poisoned.iter().any(|&(c, _)| c == entity)
             || self.levels_dependent(levels)
             || self.ast.types.arg_list_flags(shown).contains(TypeFlags::UNEXPANDED_PACK)
         {
@@ -625,7 +624,8 @@ impl Sema<'_, '_> {
                 _ => {}
             }
         }
-        saved.push(RootSlot::NOT_REACHED);
+        let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
+        saved.push(RootSlot::short_circuited(lookups));
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -656,13 +656,25 @@ impl Sema<'_, '_> {
             // this: naming a failed parameter, it is not satisfied, rather
             // than substituted with the failed argument (which left it
             // value-dependent; WP-1571).
-            if self.is_concept_id_atom(e)
-                && let Some(ok) = self.sat_concept_id_partial(entity, e, levels, None, recs)
-            {
+            let mut root = RootSlot::FAILED;
+            if let Some(ok) = self.sat_concept_id_partial(
+                entity,
+                e,
+                levels,
+                None,
+                recs,
+                roots.is_some().then_some(&mut root),
+            ) {
+                if let Some(roots) = roots {
+                    roots.push(root);
+                }
                 return ok;
             }
             let level = self.template_param_depth(c);
             if self.used_template_params(e, level).is_none_or(|u| u & mask != 0) {
+                if let Some(roots) = roots {
+                    roots.push(root);
+                }
                 return false;
             }
         }
@@ -709,11 +721,17 @@ impl Sema<'_, '_> {
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
         let mut root = RootSlot::FAILED;
-        let ok = self.sat_atom_uncached(entity, e, levels, &mut mine, &mut root);
+        let ok = self.sat_atom_uncached(
+            entity,
+            e,
+            levels,
+            &mut mine,
+            roots.is_some().then_some(&mut root),
+        );
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
-        let facts = self.finish_alias_written_memo(memo);
+        let facts = self.finish_alias_written_memo(memo, false);
         if window.is_some()
             && let Some(k) = &key
         {
@@ -888,7 +906,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         levels: &MultiLevelArgs,
         recs: &mut Vec<SatRecord>,
-        root: &mut RootSlot,
+        root: Option<&mut RootSlot>,
     ) -> bool {
         // An atom diagnosed where it was written (a non-`bool` atom in a
         // requires-clause) is not satisfied, silently.
@@ -915,7 +933,9 @@ impl Sema<'_, '_> {
                     self.emit(d.clone());
                     return false;
                 }
-                if let Some(ok) = self.sat_concept_id_partial(entity, e, levels, Some(loc), recs) {
+                if let Some(ok) =
+                    self.sat_concept_id_partial(entity, e, levels, Some(loc), recs, root)
+                {
                     return ok;
                 }
                 let at = first.as_ref().map_or(loc, Diag::loc);
@@ -965,7 +985,9 @@ impl Sema<'_, '_> {
             return false;
         }
         let c = crate::conv::contextually_convert_to_bool(self, x).unwrap_or(x);
-        *root = RootSlot::expr(c);
+        if let Some(root) = root {
+            *root = RootSlot::expr(c);
+        }
         match self.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
             Ok(v) if self.const_truth(v) == Some(true) => true,
             Ok(_) => {
@@ -1052,6 +1074,10 @@ impl Sema<'_, '_> {
     /// position): the caller keeps the whole-atom
     /// answer. Only reached after a substitution failure, so the
     /// satisfied path is unchanged.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keep partial mapping and failure accounting together"
+    )]
     fn sat_concept_id_partial(
         &mut self,
         entity: DeclId,
@@ -1059,6 +1085,7 @@ impl Sema<'_, '_> {
         levels: &MultiLevelArgs,
         loc: Option<Loc>,
         recs: &mut Vec<SatRecord>,
+        root: Option<&mut RootSlot>,
     ) -> Option<bool> {
         use kiln_ast::decl::DeclKind;
         if !self.is_concept_id_atom(e) {
@@ -1092,6 +1119,7 @@ impl Sema<'_, '_> {
         let mut mask = 0u64;
         let mut first: Option<Diag> = None;
         let mut args = Vec::with_capacity(params.len());
+        let mut unkeyed_nttp_type = false;
         // Each group's written names follow the previous group's (§5.8).
         let mut after = at;
         for (i, &p) in params.iter().enumerate() {
@@ -1110,6 +1138,21 @@ impl Sema<'_, '_> {
                     args.push(TemplateArg::NULL);
                     continue;
                 }
+                if mask != 0 {
+                    // The default is substituted in the mapped concept's
+                    // frame, outside the caller's lookup scope. Keep the
+                    // caller incomplete until that substitution has a key.
+                    self.note_key_scope_miss();
+                } else if self.kind_of(p) == DeclKind::NonTypeTemplateParm {
+                    // If a later slot fails, this replay supplies the result
+                    // without an ordinary check of the full concept-id.
+                    unkeyed_nttp_type |= self
+                        .ast
+                        .decls
+                        .get(p)
+                        .ty()
+                        .is_some_and(|ty| self.is_instantiation_dependent_type(ty));
+                }
                 let prior = args.clone();
                 self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
                     s.default_template_arg(c, depth, p, def, at, &prior).ok()
@@ -1124,7 +1167,16 @@ impl Sema<'_, '_> {
                 let r = self.subst_concept_arg_group(entity, levels, ctx, group, i >= fixed);
                 match r {
                     Some((Some(a), Ok(()))) if self.kind_of(p) == DeclKind::NonTypeTemplateParm => {
-                        self.convert_concept_arg(c, depth, p, a, at, &args, mask)
+                        self.convert_concept_arg(
+                            c,
+                            depth,
+                            p,
+                            a,
+                            at,
+                            &args,
+                            mask,
+                            &mut unkeyed_nttp_type,
+                        )
                     }
                     r => r,
                 }
@@ -1144,11 +1196,10 @@ impl Sema<'_, '_> {
         if mask == 0 {
             return None;
         }
-        let c_levels = self.prior_levels(c, depth, &args);
-        let shown = self.ast.types.arg_list(&args);
-        self.inst.concepts.poisoned.push((c, mask));
-        let s = self.satisfy(c, &[ce], &c_levels, shown, at, None);
-        self.inst.concepts.poisoned.pop();
+        if unkeyed_nttp_type {
+            self.note_key_scope_miss();
+        }
+        let s = self.satisfy_partial_mapping(c, ce, &args, mask, at, root);
         if s.ok {
             return Some(true);
         }
@@ -1164,6 +1215,36 @@ impl Sema<'_, '_> {
         }
         recs.extend(s.records);
         Some(false)
+    }
+
+    fn satisfy_partial_mapping(
+        &mut self,
+        concept: DeclId,
+        constraint: ExprId,
+        args: &[TemplateArg],
+        mask: u64,
+        at: Loc,
+        root: Option<&mut RootSlot>,
+    ) -> Satisfaction {
+        let depth = self.template_param_depth(concept);
+        let levels = self.prior_levels(concept, depth, args);
+        let shown = self.ast.types.arg_list(args);
+        if let Some(d) = self.satisfaction_key(concept, &levels, shown) {
+            // Null argument slots identify the failed parameters and cannot
+            // collide with a fully converted mapping's key.
+            self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+        } else {
+            self.note_key_scope_miss();
+        }
+        self.inst.concepts.poisoned.push((concept, mask));
+        let sat = self.satisfy(concept, &[constraint], &levels, shown, at, None);
+        self.inst.concepts.poisoned.pop();
+        if let Some(root) = root {
+            // The concept-id did not rebuild as an expression. The
+            // delegated key holds the atoms whose result this node records.
+            *root = RootSlot::expr(self.builder().bool_literal(QualType::BOOL, sat.ok, at));
+        }
+        sat
     }
 
     /// Whether [`Self::sat_concept_id_partial`] covers a concept-id with
@@ -1207,6 +1288,7 @@ impl Sema<'_, '_> {
         at: Loc,
         prior: &[TemplateArg],
         mask: u64,
+        unkeyed_type: &mut bool,
     ) -> Option<SubstOutcome<TemplateArg>> {
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         if mask != 0
@@ -1216,6 +1298,9 @@ impl Sema<'_, '_> {
         {
             return Some((None, Ok(())));
         }
+        // The conversion frame has no key for the parameter's type.
+        // Charge the caller if this replay completes a partial mapping.
+        *unkeyed_type |= self.is_instantiation_dependent_type(ty);
         let (a, st) = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
             if let ArgView::Pack(l) = a.view() {
                 let xs = s.ast.types.args(l).to_vec();
@@ -1704,25 +1789,34 @@ impl Sema<'_, '_> {
 
 impl Substituter<'_, '_, '_> {
     /// Substitutes into concept-id `e` and checks it once non-dependent.
-    pub(crate) fn concept_id_expr(
-        &mut self,
-        e: ExprId,
-        loc: Loc,
-    ) -> crate::templ::subst::SubstResult<ExprId> {
+    pub(crate) fn concept_id_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let n = *self.sema.ast.exprs.get(e);
         let (Some(c), Some(l)) = (DeclId::from_raw(n.a()), ArgListId::from_raw(n.b())) else {
-            return Err(crate::templ::subst::SubstFail);
+            return Err(SubstFail);
         };
         // `C<args>` with `C` a concept template parameter (P2841R7).
         if let Some(r) = self.ttp_template_id(e, c, loc) {
             return r;
         }
-        let nl = self.args(l, loc)?;
+        let (nl, spellings) = if let Some(&written) = self.sema.ast.templates.expr_targs.get(e) {
+            self.concept_args_with_spellings(l, written, loc)?
+        } else {
+            (self.args(l, loc)?, Vec::new())
+        };
         let at = self.sema.ast.exprs.get(e).loc();
-        let r = self
-            .sema
-            .build_concept_id(c, nl, &[], at)
-            .map_err(|()| crate::templ::subst::SubstFail)?;
+        let r = self.sema.build_concept_id(c, nl, &[], at).map_err(|()| SubstFail)?;
+        if !spellings.is_empty()
+            && let Some(checked) = self.sema.ast.exprs.concept_spec_args(r)
+        {
+            let mut args = self.sema.ast.types.args(checked).to_vec();
+            for (arg, spelling) in args.iter_mut().zip(spellings) {
+                if let Some(ty) = spelling {
+                    *arg = TemplateArg::ty(ty);
+                }
+            }
+            let written = self.sema.ast.types.arg_list(&args);
+            let _ = self.sema.ast.templates.expr_targs.insert(r, written);
+        }
         // The written qualifier stays with the concept-id (it prints in
         // a failed `static_assert`'s requirement).
         if let Some(&q) = self.sema.ast.templates.expr_nns.get(e) {
@@ -1730,5 +1824,37 @@ impl Substituter<'_, '_, '_> {
             self.sema.set_template_id_qualifier(r, q);
         }
         Ok(r)
+    }
+
+    /// Substitute both views of a concept-id whose injected class names
+    /// serve as template template arguments. The converted template is
+    /// checked for satisfaction. Its substituted type spelling is used
+    /// by the mangler. Track the positions as other arguments expand.
+    fn concept_args_with_spellings(
+        &mut self,
+        converted: ArgListId,
+        written: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<(ArgListId, Vec<Option<QualType>>)> {
+        let count = self.sema.ast.types.args(converted).len();
+        let mut args = Vec::with_capacity(count);
+        let mut spellings = Vec::with_capacity(count);
+        for i in 0..count {
+            let a = self.sema.ast.types.args(converted)[i];
+            if let Some(elements) = self.expand_arg(a, loc)? {
+                args.extend(elements);
+                spellings.resize(args.len(), None);
+                continue;
+            }
+            let spelling = match self.sema.ast.types.args(written).get(i).map(TemplateArg::view) {
+                Some(ArgView::Type(ty)) if matches!(a.view(), ArgView::Template(_)) => {
+                    Some(self.ty(ty, loc)?)
+                }
+                _ => None,
+            };
+            args.push(self.template_arg(a, loc)?);
+            spellings.push(spelling);
+        }
+        Ok((self.sema.ast.types.arg_list(&args), spellings))
     }
 }

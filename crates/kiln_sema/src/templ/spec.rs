@@ -12,6 +12,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind, SubstFailedKind, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::ArgListId;
+use kiln_ast::names::DeclName;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TypeFlags};
 use kiln_ast::{DeclHead, DeclId, QualType};
@@ -316,6 +317,29 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
+            && self.diagnose_ambiguous_namespace_redecl(
+                q,
+                name,
+                Some(DeclKind::ClassTemplate),
+                name_loc,
+            )
+        {
+            self.templ.cur = None;
+            if use_ == TagUse::Definition {
+                // Keep the injected class name for member parsing while
+                // leaving both primary templates' lookups untouched.
+                let h = DeclHead::new(q, DeclName::ident(name), name_loc);
+                let mut h = h.flags(DeclFlags::INVALID); // ledger: born invalid
+                h.lexical = Some(self.ctx);
+                let recovery = self.builder().record(h, Self::tag_kind_of(keyword), None);
+                self.builder().unregister_name(recovery);
+                self.note_born_invalid(recovery);
+                return Ok((Some(recovery), QualType::ERROR));
+            }
+            return Err(());
+        }
         let name = self.template_name_for(tmpl);
         // [dcl.type.elab]/3: a specialization's class-key agrees with the
         // primary's (clang `ActOnClassTemplateSpecialization`), and so does

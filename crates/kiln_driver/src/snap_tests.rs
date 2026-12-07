@@ -38,13 +38,18 @@ use kiln_ast::ids::{ArgListId, TypeId};
 use kiln_source::fx::FxHasher;
 use kiln_source::{FileId, SourceManager};
 
+mod decl_used;
+mod partial_arg_ranges;
+mod using_directive_openings;
 mod written_declared;
 
 /// What a test does with the AST at the end of its translation unit.
 type Check = Box<dyn FnOnce(&mut Ast, &SourceManager, Option<FileId>)>;
+type PpCheck = Box<dyn FnOnce(&Ast, &SourceManager, Option<&kiln_pp::PpRecord>)>;
 
 thread_local! {
     static OBSERVER: RefCell<Option<Check>> = const { RefCell::new(None) };
+    static PP_OBSERVER: RefCell<Option<PpCheck>> = const { RefCell::new(None) };
 }
 
 /// The syntax job's end-of-unit hook (test builds only): hands the AST to
@@ -54,6 +59,13 @@ pub(crate) fn observe(mut ast: Ast, sm: &SourceManager, main: Option<FileId>) ->
         check(&mut ast, sm, main);
     }
     ast
+}
+
+/// Observes the same unit while its preprocessing record is still live.
+pub(crate) fn observe_pp(ast: &Ast, sm: &SourceManager, record: Option<&kiln_pp::PpRecord>) {
+    if let Some(check) = PP_OBSERVER.with(|o| o.borrow_mut().take()) {
+        check(ast, sm, record);
+    }
 }
 
 /// The repository root.

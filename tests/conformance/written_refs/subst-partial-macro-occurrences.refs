@@ -1,34 +1,35 @@
 8:26-8:30  base  'Base' -> Base@7:8 in=n::S@8:22
 17:15-17:16  type  'T' -> T@16:16 in=Single@17:8
 17:37-17:38  nns  'T' -> T@16:16 in=Single@17:8 exp=17:23
-17:40-17:41  type  'X' -> (dependent) q=17:37 in=Single@17:8 exp=17:23
+17:40-17:41  type  'X' -> (dependent) q=17:37 in=Single@17:8 dep-lookup=type-member exp=17:23
+17:40-17:41  type  'X' -> (unresolved) key=partial:Single@17:8<Missing, void> naming=Missing@9:8 failed
 17:40-17:41  type  'X' -> n::S::X@8:40 key=partial:Single@17:8<n::S, void>
 17:18-17:22  template  'Void' -> Void@6:26 in=Single@17:8
 17:8-17:14  spec-target  'Single' -> Single@15:40 in=Single@17:8
 21:14-21:15  type  'T' -> T@20:16 in=Mixed@21:8
 21:36-21:37  nns  'T' -> T@20:16 in=Mixed@21:8 exp=21:22
-21:39-21:40  type  'X' -> (dependent) q=21:36 in=Mixed@21:8 exp=21:22
+21:39-21:40  type  'X' -> (dependent) q=21:36 in=Mixed@21:8 dep-lookup=type-member exp=21:22
 21:39-21:40  type  'X' -> n::S::X@8:40 key=partial:Mixed@21:8<n::S, void>
 21:52-21:53  nns  'T' -> T@20:16 in=Mixed@21:8
-21:55-21:56  type  'X' -> (dependent) q=21:52 in=Mixed@21:8
+21:55-21:56  type  'X' -> (dependent) q=21:52 in=Mixed@21:8 dep-lookup=type-member
 21:55-21:56  type  'X' -> n::S::X@8:40 key=partial:Mixed@21:8<n::S, void>
 21:72-21:73  nns  'T' -> T@20:16 in=Mixed@21:8 exp=21:58
-21:75-21:76  type  'X' -> (dependent) q=21:72 in=Mixed@21:8 exp=21:58
+21:75-21:76  type  'X' -> (dependent) q=21:72 in=Mixed@21:8 dep-lookup=type-member exp=21:58
 21:75-21:76  type  'X' -> n::S::X@8:40 key=partial:Mixed@21:8<n::S, void>
 21:17-21:21  template  'Void' -> Void@6:26 in=Mixed@21:8
 21:8-21:13  spec-target  'Mixed' -> Mixed@19:40 in=Mixed@21:8
 27:14-27:15  type  'T' -> T@26:16 in=Whole@27:8
 12:24-12:25  nns  'T' -> T@26:16 in=Whole@27:8 exp=27:22
-12:27-12:28  type  'X' -> (dependent) q=12:24 in=Whole@27:8 exp=27:22
+12:27-12:28  type  'X' -> (dependent) q=12:24 in=Whole@27:8 dep-lookup=type-member exp=27:22
 12:27-12:28  type  'X' -> n::S::X@8:40 key=partial:Whole@27:8<n::S, void>
 27:17-27:21  template  'Void' -> Void@6:26 in=Whole@27:8
 27:8-27:13  spec-target  'Whole' -> Whole@25:40 in=Whole@27:8
 31:19-31:20  type  'T' -> T@30:16 in=Duplicated@31:8
 31:42-31:43  nns  'T' -> T@30:16 in=Duplicated@31:8 exp=31:27
-31:45-31:46  type  'X' -> (dependent) q=31:42 in=Duplicated@31:8 exp=31:27
+31:45-31:46  type  'X' -> (dependent) q=31:42 in=Duplicated@31:8 dep-lookup=type-member exp=31:27
 31:45-31:46  type  'X' -> n::S::X@8:40 key=partial:Duplicated@31:8<n::S, void>
 31:42-31:43  nns  'T' -> T@30:16 in=Duplicated@31:8 exp=31:27
-31:45-31:46  type  'X' -> (dependent) q=31:42 in=Duplicated@31:8 exp=31:27
+31:45-31:46  type  'X' -> (dependent) q=31:42 in=Duplicated@31:8 dep-lookup=type-member exp=31:27
 31:45-31:46  type  'X' -> n::S::X@8:40 key=partial:Duplicated@31:8<n::S, void>
 31:22-31:26  template  'Void' -> Void@6:26 in=Duplicated@31:8
 31:8-31:18  spec-target  'Duplicated' -> Duplicated@29:40 in=Duplicated@31:8
@@ -53,10 +54,10 @@
 34:77-34:82  expr  'match' -> Duplicated<n::S>::match@31:74 q=34:59 in=static_assert@34:1
 39:15-39:16  type  'T' -> T@38:16 in=Nested@39:8
 39:39-39:40  nns  'T' -> T@38:16 in=Nested@39:8 exp=39:25
-39:42-39:43  type  'X' -> (dependent) q=39:39 in=Nested@39:8 exp=39:25
+39:42-39:43  type  'X' -> (dependent) q=39:39 in=Nested@39:8 dep-lookup=type-member exp=39:25
 39:42-39:43  type  'X' -> n::S::X@8:40 key=partial:Nested@39:8<n::S, 1, void>
 39:66-39:67  nns  'T' -> T@38:16 in=Nested@39:8 exp=39:52
-39:69-39:70  type  'X' -> (dependent) q=39:66 in=Nested@39:8 exp=39:52
+39:69-39:70  type  'X' -> (dependent) q=39:66 in=Nested@39:8 dep-lookup=type-member exp=39:52
 39:69-39:70  type  'X' -> n::S::X@8:40 key=partial:Nested@39:8<n::S, 1, void>
 39:47-39:51  template  'Void' -> Void@6:26 in=Nested@39:8
 39:8-39:14  spec-target  'Nested' -> Nested@37:49 in=Nested@39:8
@@ -66,7 +67,7 @@
 42:29-42:34  expr  'match' -> Nested<n::S>::match@40:25 q=42:15 in=static_assert@42:1
 45:43-45:44  type  'T' -> T@45:16 in=variable@45:34
 45:65-45:66  nns  'T' -> T@45:16 in=variable@45:34 exp=45:51
-45:68-45:69  type  'X' -> (dependent) q=45:65 in=variable@45:34 exp=45:51
+45:68-45:69  type  'X' -> (dependent) q=45:65 in=variable@45:34 dep-lookup=type-member exp=45:51
 45:68-45:69  type  'X' -> n::S::X@8:40 key=partial:variable@45:34<n::S, void>
 45:46-45:50  template  'Void' -> Void@6:26 in=variable@45:34
 45:34-45:42  spec-target  'variable' -> variable@44:48 in=variable@45:34
@@ -83,6 +84,10 @@ keys  key=partial:Nested@39:8<n::S, 1, void> rows=2 unaccounted=0
 keys  key=partial:Nested@39:8<n::S, 1, void> root[0]=n::S
 keys  key=partial:Nested@39:8<n::S, 1, void> root[1]=sizeof(typename S::X)
 keys  key=partial:Nested@39:8<n::S, 1, void> root[2]=Void<typename n::S::X>
+keys  key=partial:Single@17:8<Missing, void> rows=1 unaccounted=0 failed
+keys  key=partial:Single@17:8<Missing, void> fail=sema_typename_nested_not_found at=17:40
+keys  key=partial:Single@17:8<Missing, void> root[0]=Missing
+keys  key=partial:Single@17:8<Missing, void> root[1]=failed
 keys  key=partial:Single@17:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Single@17:8<n::S, void> root[0]=n::S
 keys  key=partial:Single@17:8<n::S, void> root[1]=Void<typename n::S::X>

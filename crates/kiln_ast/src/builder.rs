@@ -1165,6 +1165,9 @@ impl<'a> AstBuilder<'a> {
         mut binding: crate::friend_form::FriendBinding,
     ) {
         debug_assert_eq!(self.ast.decls.get(d).kind(), DeclKind::Friend);
+        debug_assert!(
+            !binding.deferred_to_instantiation || binding.bound.is_none() && !binding.introduces
+        );
         binding.bound = binding.bound.map(|t| self.ast.first(t));
         let map = &mut self.ast.decls.cold.friend_bindings;
         if !map.refine(d, binding) {

@@ -322,7 +322,19 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 253 (WP-4501) adds `PpRecord::image_by_file`, rebuilt on
 /// restore from the declaration image records.
 /// Version 254 (WP-4489) adds the transient `PpRecord::read_count`.
-pub(crate) const FORMAT_VERSION: u32 = 254;
+/// Version 255 (WP-4467) adds function attribute index diagnostics.
+/// Version 256 (WP-4246) requires non-type parameter type slots in partial match roots.
+/// Version 257 (WP-4488) adds the Clang configuration diagnostics.
+/// Version 258 (WP-4537) adds `RouteKind::Member` to written references.
+/// Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
+/// Version 260 (WP-4560) records whether a friend binding awaits instantiation.
+/// Version 261 (WP-4546) adds the transient deduced argument type checks.
+/// Version 262 (WP-4562) adds the transient deduced array-bound checks.
+/// Version 263 (WP-4670) carries failed substitution evidence.
+/// Version 264 (WP-4658) carries complete dependent alias withholding decisions.
+/// Version 265 (WP-4702) carries function-prototype parameter text-owner links in written references.
+/// Version 266 (WP-4721) carries typed destructor-companion links in written references.
+pub(crate) const FORMAT_VERSION: u32 = 266;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -358,6 +370,7 @@ fn excluded(args: &Args) -> Args {
         dump_record_layouts: d.dump_record_layouts,
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
+        dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
@@ -498,6 +511,83 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
 const CLOSURE_NUMBERING_POLICY: &str = "6";
 
+/// The producer recorded member-pointer class type patterns (WP-4282).
+const WRITTEN_TYPE_PATTERNS: &str = "written type patterns";
+const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
+
+/// The producer's policy for the USED bits already stored in the AST.
+const USED_MARKING: &str = "declaration use marking";
+const USED_MARKING_POLICY: &str = "2";
+
+/// The producer's policy for the Satisfaction coverage stored in the AST.
+const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
+const SATISFACTION_KEY_POLICY: &str = "12";
+
+/// The producer keys written defaults and preserves incomplete child delegations.
+const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
+
+/// The producer keys settled dependent aliases and marks their unkeyed bindings.
+const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";
+const DEPENDENT_ALIAS_MARKS_POLICY: &str = "2";
+
+/// Whether partial matching checks the substituted types of deduced NTTPs.
+const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
+const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
+
+/// The producer's classification of already-instantiated constrained friends.
+const MEMBER_LIKE_FRIENDS: &str = "member-like constrained friends";
+const MEMBER_LIKE_FRIEND_POLICY: &str = "2";
+
+/// The producer validated objectless member function uses in decltype operands.
+const DECLTYPE_MEMBER_VALIDATION: &str = "decltype member validation";
+const DECLTYPE_MEMBER_POLICY: &str = "1";
+
+/// The producer kept macro-expansion locations of defaulted declarator ends.
+const DEFAULTED_MEMBER_LOCATIONS: &str = "defaulted member macro locations";
+const DEFAULTED_MEMBER_LOCATIONS_POLICY: &str = "1";
+
+/// The producer's policy for designated initializers in stored type profiles.
+const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
+const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
+
+/// The producer cleared the temporary parameter-index flag after normalization.
+const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
+const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
+
+/// The producer's classification of dependent type member lookup in written patterns.
+const DEPENDENT_LOOKUP: &str = "written-reference dependent lookup";
+const DEPENDENT_LOOKUP_POLICY: &str = "type member";
+
+/// The producer's policy for lookup evidence from rejected substitutions.
+const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
+const REJECTED_SUBSTITUTION_POLICY: &str = "2";
+
+/// The producer's policy for evidence from failed substitution attempts.
+const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
+const ATTEMPT_EVIDENCE_POLICY: &str = "3";
+
+/// The producer always recorded origins of instantiated member-template defaults.
+const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
+const MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY: &str = "1";
+
+/// The producer kept partial specialization argument ranges in all modes.
+const PARTIAL_ARGUMENT_RANGES: &str = "partial specialization argument ranges";
+const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
+
+/// The producer carried enclosing-class bindings on concrete member alias keys.
+const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
+const MEMBER_ALIAS_KEY_POLICY: &str = "2";
+
+/// The producer located block-scope directives in their lexical namespace.
+const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
+const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
+
+/// The producer recorded written destructor type names and `dtor_written_type`
+/// when written references are enabled (WP-4668).
+const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
+const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -510,10 +600,33 @@ fn identity_and_list(
     // WP-4050 and WP-4107 change stored numbers without changing the AST schema.
     // Two builds without a commit in their identity can share the same version.
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
+    add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
+    add(USED_MARKING, USED_MARKING_POLICY.to_owned());
+    add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
+    add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
+    if args.predef.clang_compat.major() >= 22 {
+        add(MEMBER_LIKE_FRIENDS, MEMBER_LIKE_FRIEND_POLICY.to_owned());
+    }
+    add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
+    add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
+    add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
+    add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
+    add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
+    if std.cplusplus {
+        add(ATTEMPT_EVIDENCE, ATTEMPT_EVIDENCE_POLICY.to_owned());
+        add(MEMBER_TEMPLATE_DEFAULT_ORIGINS, MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY.to_owned());
+        add(DEFAULT_ARGUMENT_KEY_ORIGINS, DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY.to_owned());
+        add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
+        add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
+        add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
+        add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+        add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
+    }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
     let rest = excluded(args);
@@ -852,6 +965,65 @@ fn without<'c>(components: &'c [(String, String)], skip: &[&str]) -> Vec<&'c (St
 }
 
 /// The text of the component `name` of `components`.
+/// The first C++-only producer policy that differs. A snapshot from
+/// another language still diagnoses the language difference.
+fn cxx_policy_difference(
+    id: &[(String, String)],
+    std: crate::toolchain::LangStd,
+) -> Option<&'static str> {
+    if std.cplusplus
+        && component(id, "language").is_some_and(|producer| producer == format!("{std:?}"))
+    {
+        for (name, policy, why) in [
+            (
+                ATTEMPT_EVIDENCE,
+                ATTEMPT_EVIDENCE_POLICY,
+                "written-reference attempt evidence differs",
+            ),
+            (
+                MEMBER_TEMPLATE_DEFAULT_ORIGINS,
+                MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY,
+                "member template default origins differ",
+            ),
+            (
+                PARTIAL_ARGUMENT_RANGES,
+                PARTIAL_ARGUMENT_RANGES_POLICY,
+                "partial specialization argument ranges differ",
+            ),
+            (
+                DEFAULT_ARGUMENT_KEY_ORIGINS,
+                DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY,
+                "default argument key origins differ",
+            ),
+            (
+                MEMBER_ALIAS_KEYS,
+                MEMBER_ALIAS_KEY_POLICY,
+                "written-reference member alias keys differ",
+            ),
+            (
+                DEPENDENT_ALIAS_MARKS,
+                DEPENDENT_ALIAS_MARKS_POLICY,
+                "dependent alias coverage marks differ",
+            ),
+            (
+                BLOCK_DIRECTIVE_LOOKUP,
+                BLOCK_DIRECTIVE_LOOKUP_POLICY,
+                "block using-directive lookup differs",
+            ),
+            (
+                DESTRUCTOR_WRITTEN_TYPES,
+                DESTRUCTOR_WRITTEN_TYPES_POLICY,
+                "destructor written types differ",
+            ),
+        ] {
+            if component(id, name) != Some(policy) {
+                return Some(why);
+            }
+        }
+    }
+    None
+}
+
 fn component<'c>(components: &'c [(String, String)], name: &str) -> Option<&'c str> {
     components.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str())
 }
@@ -1027,6 +1199,50 @@ fn snapshot_head(
     let id: Vec<(String, String)> = r.get().map_err(decode)?;
     if component(&id, CLOSURE_NUMBERING) != Some(CLOSURE_NUMBERING_POLICY) {
         return Err((Refusal::configuration("Itanium closure numbering differs"), false));
+    }
+    if component(&id, WRITTEN_TYPE_PATTERNS) != Some(WRITTEN_TYPE_PATTERNS_POLICY) {
+        return Err((Refusal::configuration("written type patterns differ"), false));
+    }
+    if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
+        return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, SATISFACTION_KEYS) != Some(SATISFACTION_KEY_POLICY) {
+        return Err((Refusal::configuration("written-reference satisfaction keys differ"), false));
+    }
+    if component(&id, PARTIAL_NTTP_TYPES) != Some(PARTIAL_NTTP_TYPES_POLICY) {
+        return Err((
+            Refusal::configuration("partial specialization parameter types differ"),
+            false,
+        ));
+    }
+    if args.predef.clang_compat.major() >= 22
+        && component(&id, MEMBER_LIKE_FRIENDS) != Some(MEMBER_LIKE_FRIEND_POLICY)
+    {
+        return Err((Refusal::configuration("member-like constrained friends differ"), false));
+    }
+    if component(&id, DECLTYPE_MEMBER_VALIDATION) != Some(DECLTYPE_MEMBER_POLICY) {
+        return Err((Refusal::configuration("decltype member validation differs"), false));
+    }
+    if component(&id, DEFAULTED_MEMBER_LOCATIONS) != Some(DEFAULTED_MEMBER_LOCATIONS_POLICY) {
+        return Err((Refusal::configuration("defaulted member macro locations differ"), false));
+    }
+    if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
+        return Err((Refusal::configuration("designated initializer profiles differ"), false));
+    }
+    if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
+        return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if component(&id, DEPENDENT_LOOKUP) != Some(DEPENDENT_LOOKUP_POLICY) {
+        return Err((Refusal::configuration("written-reference dependent lookup differs"), false));
+    }
+    if component(&id, REJECTED_SUBSTITUTIONS) != Some(REJECTED_SUBSTITUTION_POLICY) {
+        return Err((
+            Refusal::configuration("written-reference rejected substitutions differ"),
+            false,
+        ));
+    }
+    if let Some(why) = cxx_policy_difference(&id, std) {
+        return Err((Refusal::configuration(why), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
@@ -1475,6 +1691,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_record_layouts, "-fdump-record-layouts"),
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
+        (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),

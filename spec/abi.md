@@ -1643,8 +1643,12 @@ subexpression of a dependent operand mangles as the expression it stands
 for (`h()` is `clL_Z1hiELi3EE` for `int h(int = 3)`). A braced list
 mangles its elements as written (clang `mangleInitListElements` on the
 syntactic form): the value- and default-member-initialized members the
-semantic form fills in are dropped, `A{}` is `tl1AE`. A new-expression
-with any initializer is `pi` (`il` when braced) with a constructor
+semantic form fills in are dropped, `A{}` is `tl1AE`. A designated
+initializer in a template expression uses the preserved syntactic list.
+It encodes each field (`di`), index (`dx`), or range (`dX`) in order
+before the initializer. Written braces have their own `il … E` encoding,
+so `.a.y = 3` and `.a = {.y = 3}` encode differently (WP-4552).
+A new-expression with any initializer is `pi` (`il` when braced) with a constructor
 call's arguments inlined, default arguments included, so a
 default-initialized class with its implicit constructor call is `new B`
 `nw_1BpiLi1ELi2EE` for `B(int = 1, int = 2)` and `new Q` `nw_1QpiE` for
@@ -1876,7 +1880,14 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   (`tests/mangle/lambda_signature.cpp`, WP-818).
 - **Constraint expressions** (`dep.rs`): a concept-id is an unresolved
   name (`[sr <nns> E] <source-name> I <args> E`, packs flattened, the
-  written qualifier kept by `Sema::set_template_id_qualifier`); folds are
+  written qualifier kept by `Sema::set_template_id_qualifier`). An injected
+  class name written as a template template argument mangles as its written
+  type. In a trailing return type it can name the instantiated enclosing
+  class. In a constraint Clang 22 keys the injected type by its record
+  declaration, so it shares a substitution with the class prefix in a
+  nested injected name whichever one is mangled first. Clang 19 uses
+  separate candidates for the type and the prefix. An unresolved
+  injected qualifier carries the class's ABI tags (WP-4405). Folds are
   `fl`/`fr`/`fL`/`fR` + operator code (a right fold iff the left operand
   holds the unexpanded pack); requires-expressions are `rQ <param-types>
   _ <requirements> E` / `rq <requirements> E` with `X <expr> [N] [R
@@ -1904,8 +1915,67 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   qualified singleton stays resolved. In either case, the call encodes
   the written arguments, omitting implicit conversions and default
   arguments. Template-ids use the arguments and qualifier as written.
+  The qualifier of an inherited reference in a friend constraint can
+  name the lexically enclosing partial specialization, as in
+  `D<T*>::n` inside a friend of `D<T*>`. In both compatibility modes,
+  this uses the written template-id in the unresolved `sr` encoding
+  when the partial specialization has a dependent base (WP-4561).
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
+  `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703) expose
+  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
+  bit contributes to the spelling when it is set, the callee after
+  transparent wrappers is a `DeclRefExpr`, and an argument other than a
+  default argument is type-dependent through a dependent base.
+  `CallSpellingContext` distinguishes three cases:
+  - `Owner(decl)` (the `Some(decl)` case of
+    `call_spelling_uses_dependent_lookup`): recorded declarations known
+    to contribute no ABI signature bytes (`StaticAssert`,
+    `ConstevalBlock`, `EnumConstant`, `Field`, `IndirectField`,
+    `Binding`, `LifetimeExtendedTemporary`, plain non-template `Var`,
+    and non-value declarative forms) return `false`; declarations that
+    may contribute to a mangled signature — including closure call
+    operators (such as a lambda inside a field or static-member
+    initializer, or the synthesized closure of a `consteval` block) —
+    run the mangler's exact decision using the owner's enclosing class
+    scope and partial specializations.
+  - `NonSignature`: returns `false` directly when the caller knows the
+    occurrence contributes no ABI signature bytes (for example a
+    `static_assert`, variable initializer, or a context whose innermost
+    holder contributes no signature bytes).
+  - `Unknown` (the `None` case of
+    `call_spelling_uses_dependent_lookup`): conservatively returns
+    `true` for a flagged call with a `DeclRefExpr` callee after
+    transparent wrappers.
+  Verifiers hash this evidence for the conditional ABI bit
+  (spec/ast.md §20.1). Calls with the same ordinary binding encode
+  `f()` and `::f()` identically when the encoding uses the resolved
+  callee in both forms.
+  `kiln_abi::call_spelling_is_adl_open` (WP-4703) provides the paired
+  semantic query: whether qualifying a `CallExpr` could change its
+  candidate set through argument-dependent lookup
+  (`[basic.lookup.argdep]`, `[temp.dep.candidate]`), whether at the
+  point of definition or at instantiation. Callers must pass the
+  template-definition (pattern) `CallExpr` to evaluate a source
+  spelling across all instantiations; passing an instantiated
+  `CallExpr` answers for that single instantiation only (for example,
+  in `template<auto N> bool f() { return isPow2(N); }`, the pattern
+  call returns `true` while the instantiated call in `f<8>()` returns
+  `false`). It returns `false` only when kiln proves qualifying cannot
+  change the candidate set through ADL — either ADL is already
+  suppressed by exact AST evidence (member syntax, parenthesized
+  callee, qualified callee, non-function / member / builtin callee, or
+  an `UnresolvedLookupExpr` whose recorded ADL flag is clear), or no
+  written argument is type-dependent (nor an unexpanded pack, braced
+  initializer list, overload set, function or member-function
+  template-id, or error) and no written argument type has associated
+  namespaces, classes, or enumerations. Both type-dependent arguments
+  and non-dependent arguments whose types or template-id arguments have
+  associated namespaces/classes/enumerations (including class/enum
+  types, `std::meta::info`, member pointers, compound types built from
+  them, and function/method template-ids) return `true`, failing closed
+  (`true`) when unsure. Non-`CallExpr` expressions return `false`.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a
@@ -1919,6 +1989,12 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     (`<unqualified-name> ::= F <source-name>`). From clang 20 on its
     template prefix is that class's (`_ZN1AIiEF2g2IiEEiT_PS0_Q1CIS2_E`);
     at `-fclang-compat=19` it has none (`_ZNF2g2IiEEiT_P1AIiEQ1CIS0_E`).
+    Clang 22 also counts a qualified inherited member in the constraint
+    when lookup crosses an enclosing class with a dependent base (WP-4553).
+    This includes a type alias reached via the injected-class-name or a
+    `Self` alias to the enclosing class.
+    A direct member or a member introduced by a using-declaration retains
+    its resolved lookup.
     Constrained only in its template-head, its specializations stay
     unscoped: `_ZF2g3IiQ1CIT_EEiS0_P1AIiE` under both.
   - A specialization instantiated from a friend declaration with a

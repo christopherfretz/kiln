@@ -136,6 +136,21 @@ pub trait TypeNames {
     /// Writes expression `expr` as clang's `Expr::printPretty`.
     fn write_expr(&self, expr: ExprId, out: &mut String);
 
+    /// Whether to preserve canonical argument distinctions for a key header.
+    fn key_arguments(&self) -> bool {
+        false
+    }
+
+    /// Prints a non-type expression argument for a substitution key.
+    fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
+        self.write_expr(expr, out);
+    }
+
+    /// Prints an expression argument that has a canonical profile.
+    fn write_profiled_arg_expr(&self, expr: ExprId, out: &mut String) {
+        self.write_expr(expr, out);
+    }
+
     /// Writes constant value `value` of type `ty` as a template argument
     /// (spec/ast.md §9.3).
     fn write_value(&self, ty: QualType, value: ConstValueId, out: &mut String);
@@ -1844,8 +1859,11 @@ impl Printer<'_> {
                 }
                 self.space_before_ph();
             }
-            TypeView::CanonTemplateTypeParm { depth, index, .. } => {
+            TypeView::CanonTemplateTypeParm { depth, index, pack } => {
                 self.parm_name(depth, index);
+                if pack && self.names.key_arguments() {
+                    self.push("[pack]");
+                }
                 self.space_before_ph();
             }
             TypeView::SubstTemplateTypeParm { replacement, .. } => {
@@ -2440,11 +2458,14 @@ impl Printer<'_> {
                     self.num(index);
                 }
             }
-            TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
+            TemplateName::CanonTemplateTemplateParm { depth, index, pack } => {
                 self.push("template-parameter-");
                 self.num(depth);
                 self.push("-");
                 self.num(index);
+                if pack && self.names.key_arguments() {
+                    self.push("[pack]");
+                }
             }
             TemplateName::SubstTemplateTemplateParm { replacement, .. } => {
                 self.template_name(replacement, qual);
@@ -2591,13 +2612,14 @@ impl Printer<'_> {
                 break;
             }
             let start;
-            let typed = if is_pack {
-                pack_typed
-            } else {
-                template.is_some_and(|t| self.names.arg_includes_type(t, i))
-            };
+            let typed = self.names.key_arguments()
+                || if is_pack {
+                    pack_typed
+                } else {
+                    template.is_some_and(|t| self.names.arg_includes_type(t, i))
+                };
             match a.view() {
-                ArgView::Pack(inner) => {
+                ArgView::Pack(inner) if !self.names.key_arguments() => {
                     if !ctx.args(inner).is_empty() && !first {
                         self.push(", ");
                     }
@@ -2659,8 +2681,29 @@ impl Printer<'_> {
                 self.template_name(name, Qual::AsWritten);
                 self.push("...");
             }
-            ArgView::Expr { expr, .. } => self.expr(expr),
-            ArgView::Profile(p) => self.profile(p),
+            ArgView::Expr { expr, .. } if self.names.key_arguments() => {
+                self.names.write_key_arg_expr(expr, &mut self.out);
+            }
+            ArgView::Expr { expr, profile: Some(_) } => {
+                self.names.write_profiled_arg_expr(expr, &mut self.out);
+            }
+            ArgView::Expr { expr, profile: None } => self.expr(expr),
+            ArgView::Profile(p) => {
+                if let Some(expr) = self.ctx.profile_expr(p) {
+                    if self.names.key_arguments() {
+                        self.names.write_key_arg_expr(expr, &mut self.out);
+                    } else {
+                        self.names.write_profiled_arg_expr(expr, &mut self.out);
+                    }
+                } else {
+                    self.push("<expr>");
+                }
+            }
+            ArgView::Pack(l) if self.names.key_arguments() => {
+                self.push("pack");
+                self.arg_list(l, false);
+                self.push("...");
+            }
             ArgView::Pack(l) => self.arg_list(l, true),
         }
     }
