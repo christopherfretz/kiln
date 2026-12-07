@@ -21,7 +21,7 @@ use kiln_source::{Loc, SourceManager, Span};
 
 use crate::placement::{PlacementReason, placement_admissible};
 
-use super::in_place::outer_opening;
+use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::member::check_macro;
 use super::{
     AddedUsingDirective, RequalReason, RequalSession, check_source_site, lex_written_name,
@@ -110,7 +110,7 @@ pub(super) fn build_split_session<'a, 'c>(
     // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
     for &op in &order {
         let def = ast.namespace_def(op).expect("validated opening");
-        if def.parent == ast.tu {
+        if skip_cxx_linkage(ast, def.parent) == ast.tu {
             let seg0 = by_opening[&op][0];
             if seg0.side == SplitSide::Moved {
                 validate_renamed_root_header(&session, def, old_root, new_root, seg0.input_idx)?;
@@ -319,7 +319,7 @@ fn build_effective_segments(
     let mut segmented_openings = Vec::new();
     for def in ast.namespace_defs() {
         let lexical = lexical_namespace(ast, def.parent);
-        let is_root = def.parent == ast.tu;
+        let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
         if is_root {
             if ast.primary_context(def.decl) != old_root_primary {
                 continue;
