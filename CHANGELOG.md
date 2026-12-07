@@ -22,6 +22,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   replays, and preserve cached `Post` constraint-failure replay
   delegation in `-fclang-compat=19` (spec/ast.md §18.14.12).
 
+### Changed (WP-4727)
+
+- Derive `kiln_ast::written_refs::SPEC_UNKEYED_MASK` by folding
+  `SpecUnkeyedKind::ALL` in a `const` loop, add exhaustive
+  `SpecUnkeyedKind::index` and `SpecUnkeyedKind::bit` methods with a
+  compile-time assertion checking that `ALL` matches `index` densely with
+  distinct power-of-two bits, and verify that all `SpecRef::unkeyed`
+  writers stay within `SPEC_UNKEYED_MASK` and round-trip losslessly across
+  PCH snapshots and native BMI declaration images (no format change).
+
+### Fixed (WP-4728)
+
+- Read the process command line via `std::env::args_os()` in `kiln_driver`
+  entry and crash-hook paths instead of panicking in `std::env::args()` on
+  non-UTF-8 bytes. `argv[0]` is decoded lossily so non-UTF-8 symlink paths
+  or basenames never abort the driver, while non-UTF-8 arguments after
+  `argv[0]` emit a clean `<program>: error: command-line argument '...' is
+  not valid UTF-8` diagnostic and exit 1 (spec/driver.md).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names
