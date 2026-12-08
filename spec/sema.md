@@ -6048,6 +6048,17 @@ specification as written (`TypeNames` prints ` noexcept`,
   data members implicitly, is no error there, while the static
   declarator's own later implicit `this` still is
   (`expr.prim.this/static-member-declarator-nested-instantiation*.cpp`).
+  An unparenthesized qualified `&C::m` naming a non-static member
+  ([expr.unary.op]/3, WP-4803) forms a pointer to member without
+  synthesizing `this` or calling `note_this_use` (spec/sema-class.md
+  §2.5), so it is exempt from the static declarator watch (both at
+  parse time and during signature substitution), while parenthesized
+  `&(C::m)` ([expr.unary.op]/4), unqualified `&m`, postfix `&C::a[0]` /
+  `&C::mf()`, non-`&` `C::m` / `m`, and non-`&` member uses nested inside
+  template arguments of `&C::template mt<...>` still trigger the watch
+  and are rejected
+  (`expr.prim.this/static-member-declarator-member-pointer.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer-errors.cpp`).
   When a static member function template's signature is substituted for
   deduction, no `this` is formed, so a dependent call naming a
   non-static member without an object is a deduction failure (`call to non-static member function
