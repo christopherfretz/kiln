@@ -7581,3 +7581,158 @@ void use_fp() {
     );
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
 }
+
+const WP4789_SHARED: &str = "\
+struct Empty {};
+struct Base {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  int g(int) { return 3; }
+};
+template<class T> struct MT {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  void t(T*) { (void)f((char)0); (void)f((short)0); }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); }
+};
+template<class T> struct DOvl : Base, T {
+  void m() { (void)f((char)0); (void)g(0); }
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  void m() { (void)f((char)0); }
+};
+";
+
+const WP4789_USER: &str = "\
+template struct MT<int>;
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+";
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive PCH snapshots identically to direct `-include` compilation.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_pch() {
+    let dir = scratch("wp4789-pch");
+    std::fs::write(dir.join("h.h"), WP4789_SHARED).unwrap();
+    std::fs::write(dir.join("main.cpp"), WP4789_USER).unwrap();
+    let pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-emit-pch",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH snapshot vs direct parity");
+    for needle in [
+        "spec=MT<int>::t@h.h:10:8 routes=none",
+        "key=sat:MT<int>::req_ok@h.h:11:25<char> routes=none",
+        "spec=DOvl<Empty>::m@h.h:15:8 routes=incomplete",
+        "spec=DUsing<Base>::m@h.h:19:8 routes=incomplete",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive BMI declaration-image import identically to source replay.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_bmi() {
+    let dir = scratch("wp4789-bmi");
+    let mod_src = format!("export module wp4789_m;\nexport {{\n{WP4789_SHARED}}}\n");
+    std::fs::write(dir.join("wp4789_m.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("import wp4789_m;\n{WP4789_USER}")).unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4789_m.cppm",
+            "-o",
+            "wp4789_m.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4789_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    for needle in [
+        "spec=MT<int>::t@wp4789_m.cppm:12:8 routes=none",
+        "key=sat:MT<int>::req_ok@wp4789_m.cppm:13:25<char> routes=none",
+        "spec=DOvl<Empty>::m@wp4789_m.cppm:17:8 routes=incomplete",
+        "spec=DUsing<Base>::m@wp4789_m.cppm:21:8 routes=incomplete",
+    ] {
+        assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
+    }
+}

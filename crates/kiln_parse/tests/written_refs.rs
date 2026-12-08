@@ -19693,3 +19693,231 @@ void call_fn_attr() {
         });
     }
 }
+
+const WP4789_OK_SRC: &str = "\
+namespace N {
+  int f(int);
+  struct Tag { friend int h(Tag) { return 1; } };
+}
+using N::f;
+struct M {
+  int f(char);
+  int f(short);
+  template<class U> int mt(U);
+  void t() { f((char)0); f((short)0); mt(0); mt<int>(0); }
+};
+struct Base { int u(char); int u(short); };
+template<class T> struct MT : Base {
+  using Base::u;
+  int f(char);
+  int f(short);
+  static int s(char);
+  static int s(short);
+  template<class U> int mt(U);
+  void t(T* p, N::Tag tag) {
+    f((char)0);
+    f((short)0);
+    u((char)0);
+    mt(0);
+    mt<int>(0);
+    this->f((char)0);
+    MT::f((char)0);
+    int (*fp)(char) = &s;
+    (void)fp;
+    h(tag);
+    { using N::f; f(0); }
+    [this] { f((char)0); }();
+    [this](auto x) { f(x); }((short)0);
+  }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); (void)req_ok((short)0); }
+};
+template struct MT<int>;
+";
+
+/// spec/ast.md §18.16.1 (WP-4789): successful unqualified implicit-`this`
+/// member calls carry empty `Complete` route sets (`routes=none`) across
+/// non-template entry rows (including second overloads and deduced member
+/// templates), class-template specialization rows, member function templates,
+/// lambdas capturing `this`, and `Satisfaction` key rows, while non-member
+/// calls keep their ordinary/ADL routes and explicit/qualified/non-call member
+/// uses stay `NotInScope` at both clang-compat 19 and 22.
+#[test]
+fn wp4789_successful_implicit_this_member_calls_carry_routes() {
+    use kiln_ast::written_refs::{RouteState, SubstKind, SubstOutcome};
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(WP4789_OK_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            // Non-template entry rows (all 4 calls in M::t).
+            for col in [14, 26, 39, 46] {
+                let id = entry_at(refs, sm, (10, col));
+                assert_eq!(refs.route_state(id), RouteState::Complete, "M::t col={col}");
+                assert!(refs.routes(id).is_empty(), "M::t col={col}");
+            }
+            // Class-template spec rows for implicit-this calls -> Complete, routes=none.
+            for (line, col) in
+                [(21, 5), (22, 5), (23, 5), (24, 5), (25, 5), (32, 14), (33, 22), (35, 57)]
+            {
+                let pat = entry_at(refs, sm, (line, col));
+                let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+                assert!(!specs.is_empty(), "compat={clang_compat} {line}:{col}: missing spec row");
+                for s in specs {
+                    assert!(s.entity.is_some());
+                    assert_eq!(
+                        refs.spec_route_state(&s),
+                        RouteState::Complete,
+                        "compat={clang_compat} {line}:{col}"
+                    );
+                    assert!(refs.spec_routes(&s).is_empty(), "compat={clang_compat} {line}:{col}");
+                }
+            }
+            // Non-member hidden friend `h(tag)` and block-scope `using N::f; f(0);`
+            // keep their non-empty ADL / Ordinary routes.
+            let h_id = entry_at(refs, sm, (30, 5));
+            assert_eq!(refs.route_state(h_id), RouteState::Complete);
+            assert!(!refs.routes(h_id).is_empty());
+            let nf_id = entry_at(refs, sm, (31, 19));
+            assert_eq!(refs.route_state(nf_id), RouteState::Complete);
+            assert!(!refs.routes(nf_id).is_empty());
+            // Explicit `this->f`, qualified `MT::f`, and non-call `&s` stay NotInScope.
+            for (line, col) in [(26, 11), (27, 9), (28, 24)] {
+                let pat = entry_at(refs, sm, (line, col));
+                for (_, s) in refs.specs_of(pat) {
+                    assert_eq!(
+                        refs.spec_route_state(s),
+                        RouteState::NotInScope,
+                        "compat={clang_compat} {line}:{col} must stay NotInScope"
+                    );
+                }
+            }
+            // Satisfaction key rows for `requires { f(x); }` -> Complete, routes=none.
+            let sat_rows = refs
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction && k.outcome == SubstOutcome::Substituted
+                })
+                .flat_map(|(kid, _)| refs.subst_rows(kid))
+                .filter(|row| sm.span_text(refs.get(row.entry).range) == Some("f"))
+                .inspect(|row| {
+                    assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                    assert!(refs.subst_routes(row).is_empty());
+                })
+                .count();
+            assert_eq!(sat_rows, 2, "compat={clang_compat}: expected 2 satisfied sat rows");
+        });
+    }
+}
+
+/// spec/ast.md §18.16.1, C5 (WP-4789): unqualified implicit-`this` member calls
+/// that depend on a dependent base (`D : Base, T` or `using T::f;`) MUST fail
+/// closed as `RouteState::Incomplete` (never `Complete`), while a class
+/// declaring `f` itself hides `T::f` per `[class.member.lookup]/2` and stays
+/// `Complete`.
+#[test]
+fn wp4789_implicit_this_member_calls_dependent_bases_fail_closed() {
+    use kiln_ast::written_refs::RouteState;
+
+    const SRC: &str = "\
+struct Empty {};
+struct Base {
+  int f(char);
+  int f(short);
+  int g(int);
+  static int s(char);
+  static int s(short);
+};
+template<class T> struct DOvl : Base, T {
+  void m() { f((char)0); g(0); }
+  struct Inner { void sm() { s((char)0); } };
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  using T::g;
+  using T::s;
+  void m() { f((char)0); g(0); s((char)0); }
+};
+template<class T> struct DDeclares : T {
+  int f(char);
+  int f(short);
+  void m() { f((char)0); }
+};
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+template struct DDeclares<Base>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            // Dependent-base spec rows -> MUST be Incomplete (never Complete).
+            for (line, col) in [(10, 14), (17, 14), (17, 26), (17, 32)] {
+                let pat = entry_at(refs, sm, (line, col));
+                let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+                assert_eq!(specs.len(), 1, "compat={clang_compat} {line}:{col}");
+                assert_eq!(
+                    refs.spec_route_state(&specs[0]),
+                    RouteState::Incomplete,
+                    "compat={clang_compat} {line}:{col} must be Incomplete"
+                );
+            }
+            // Dependent-base entry rows (single `g(0)` in DOvl, inherited static `s` in Inner)
+            // -> MUST be Incomplete (never Complete).
+            for (line, col) in [(10, 26), (11, 30)] {
+                let id = entry_at(refs, sm, (line, col));
+                assert_eq!(
+                    refs.route_state(id),
+                    RouteState::Incomplete,
+                    "compat={clang_compat} {line}:{col} must be Incomplete"
+                );
+            }
+            // DDeclares declares `f` itself (hides T::f) -> Complete, routes=none.
+            let dec_pat = entry_at(refs, sm, (22, 14));
+            let dec_specs: Vec<_> = refs.specs_of(dec_pat).map(|(_, s)| *s).collect();
+            assert_eq!(dec_specs.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.spec_route_state(&dec_specs[0]), RouteState::Complete);
+            assert!(refs.spec_routes(&dec_specs[0]).is_empty());
+        });
+    }
+
+    // Failed implicit-this call in `D : Base, T` also fails closed to Incomplete.
+    let fail_dep_src = "\
+struct Empty {};
+struct Base { int f(char); int f(short); };
+template<class T> struct DFail : Base, T { void m(int* p) { f(p); } };
+template struct DFail<Empty>;
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(fail_dep_src, &opts, 1, |ast, sm| {
+            let refs = &ast.written_refs;
+            let pat = entry_at(refs, sm, (3, 61));
+            let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+            assert_eq!(specs.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.spec_route_state(&specs[0]), RouteState::Incomplete);
+        });
+    }
+}

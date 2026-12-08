@@ -558,21 +558,7 @@ impl Sema<'_, '_> {
                 self.defer_written_spec(w, keys, x);
             }
             Target::Decl(d, f) => {
-                if r.role == RefRole::Type
-                    && self.kind_of(d) == DeclKind::CXXDestructor
-                    && let Some(dt) = self.ast.exprs.dtor_written_type(peeled)
-                {
-                    let e = self.written_type_entity(dt, 0);
-                    self.push_written_spec(
-                        w,
-                        keys,
-                        e.map(|x| x.0),
-                        e.and_then(|x| x.1),
-                        last_naming.or(nns_class),
-                    );
-                } else {
-                    self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
-                }
+                self.push_written_spec_decl(w, &r, keys, d, f, last_naming.or(nns_class), peeled);
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);
@@ -618,6 +604,45 @@ impl Sema<'_, '_> {
         }
         self.note_written_spec_qualifiers(w, keys, nns);
         false
+    }
+
+    /// Records a resolved `Target::Decl` expression row and, for a direct
+    /// unqualified member function, remembers its spec/subst row on `peeled`
+    /// so [`Sema::note_written_direct_call`] can attach its route set when
+    /// called (WP-4789).
+    #[allow(clippy::too_many_arguments, reason = "forwards Target::Decl fields")]
+    fn push_written_spec_decl(
+        &mut self,
+        w: WrittenRefId,
+        r: &kiln_ast::written_refs::WrittenRef,
+        keys: RowKeys,
+        d: DeclId,
+        f: Option<DeclId>,
+        naming: Option<DeclId>,
+        peeled: ExprId,
+    ) {
+        if r.role == RefRole::Type
+            && self.kind_of(d) == DeclKind::CXXDestructor
+            && let Some(dt) = self.ast.exprs.dtor_written_type(peeled)
+        {
+            let e = self.written_type_entity(dt, 0);
+            self.push_written_spec(w, keys, e.map(|x| x.0), e.and_then(|x| x.1), naming);
+            return;
+        }
+        let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && self.kind_of(d).is_function()
+            && self.is_member_or_builtin_fn(d)
+        {
+            if let Some(id) = p.spec {
+                self.ast.written_refs.set_spec_last(peeled, id);
+            }
+            if let Some((k, i)) = p.key {
+                self.ast.written_refs.set_subst_last(peeled, k, i);
+            }
+        }
     }
 
     /// Still-dependent expression carry (generic lambda body, outer-only
@@ -2080,7 +2105,7 @@ impl Sema<'_, '_> {
                     if unqual_implicit_member && unqual_nonmember_syntax && name != DeclName::EMPTY
                     {
                         self.ast.written_refs.note_failed_unqual_member_call(w);
-                        Some(self.intern_empty_complete_routes(&[name]))
+                        Some(self.implicit_member_pattern_routes(w, name))
                     } else {
                         self.failed_pattern_call_routes(w, name, facts)
                     }
@@ -2184,7 +2209,12 @@ impl Sema<'_, '_> {
         {
             if let Some(e) = entity {
                 if self.is_member_or_builtin_fn(e) {
-                    Some(self.intern_empty_complete_routes(&[name]))
+                    if self.ast.decls.builtin_id(e).is_some() {
+                        Some(self.intern_empty_complete_routes(&[name]))
+                    } else {
+                        self.ast.written_refs.note_unqual_member_call(entry);
+                        Some(self.implicit_member_pattern_routes(entry, name))
+                    }
                 } else if self.kind_of(e).is_function() {
                     let winner_key = self.winner_lookup_key(e);
                     let (ord_routes, ord_ok) =
@@ -2298,9 +2328,108 @@ impl Sema<'_, '_> {
     }
 
     /// The member call of the overloaded member access `x` (named `name`)
+    /// succeeded, selecting `d` (found as `f`, naming class `naming`): patches
+    /// the entry/spec/subst row, and for an unqualified implicit-`this` call
+    /// records its route set (`Complete` when final, `Incomplete` when a
+    /// dependent base may affect lookup; spec/ast.md §18.16.1, WP-4789).
+    pub(crate) fn resolve_written_member_call(
+        &mut self,
+        x: ExprId,
+        d: DeclId,
+        f: DeclId,
+        naming: DeclId,
+        name: DeclName,
+        unqual_implicit: bool,
+    ) {
+        let pending_entry = self.pending_written_ref(x);
+        self.resolve_written_ref(x, d, Some(f), Some(naming));
+        if !unqual_implicit || name == DeclName::EMPTY {
+            return;
+        }
+        if let Some(w) = pending_entry {
+            let r = *self.ast.written_refs.get(w);
+            if r.role == RefRole::Expr
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+                && r.entity.is_some()
+            {
+                self.ast.written_refs.note_unqual_member_call(w);
+                if self.ast.written_refs.route_set_id(w).is_none() {
+                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                    self.ast.written_refs.set_routes(w, rs);
+                }
+            }
+            return;
+        }
+        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+            && scope.depth == self.inst.stack.len()
+            && let Some(w) = scope.calls.remove(&x)
+        {
+            let r = *self.ast.written_refs.get(w);
+            if r.role == RefRole::Expr
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+                && r.entity.is_some()
+            {
+                self.ast.written_refs.note_unqual_member_call(w);
+                if self.ast.written_refs.route_set_id(w).is_none() {
+                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                    self.ast.written_refs.set_routes(w, rs);
+                }
+            }
+            return;
+        }
+        let spec = self.ast.written_refs.take_spec_last(x);
+        let key = self.ast.written_refs.take_subst_last(x);
+        self.attach_implicit_member_spec_routes(spec, key, name);
+    }
+
+    /// Attaches the implicit-`this` member-call route set to a resolved
+    /// specialization and/or substitution-key row when its pattern entry uses
+    /// unqualified non-member syntax (spec/ast.md §18.16.1, WP-4789).
+    pub(crate) fn attach_implicit_member_spec_routes(
+        &mut self,
+        spec: Option<SpecRefId>,
+        key: Option<(ScopeRef, u32)>,
+        name: DeclName,
+    ) {
+        let entry = match (spec, key) {
+            (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
+            (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
+            (None, None) => None,
+        };
+        let Some(entry) = entry else { return };
+        let pat = *self.ast.written_refs.get(entry);
+        if pat.role != RefRole::Expr
+            || pat.qualifier.link() != QualLink::None
+            || pat.flags & REF_MEMBER != 0
+        {
+            return;
+        }
+        self.ast.written_refs.note_unqual_member_call(entry);
+        let rs = self.implicit_member_pattern_routes(entry, name);
+        if let Some(old) = spec
+            && self.ast.written_refs.spec(old).routes.is_none()
+        {
+            let id = self.ast.written_refs.update_spec(old, |r| {
+                r.routes = Some(rs);
+            });
+            self.rekey_scope_twin(old, id);
+            self.capture_written_memo_row(id);
+        }
+        if let Some((k, i)) = key
+            && self.key_scopes.row(k, i).is_some_and(|r| r.routes.is_none())
+        {
+            let _ = self.key_scope_update(k, i, |r| {
+                r.routes = Some(rs);
+            });
+        }
+    }
+
+    /// The member call of the overloaded member access `x` (named `name`)
     /// failed: its entry stays unresolved, and an unqualified implicit-`this`
-    /// member call records an empty `Complete` route set (spec/ast.md
-    /// §18.16.1, C1).
+    /// member call records an empty `Complete` route set (or `Incomplete` when
+    /// a dependent base may affect lookup; spec/ast.md §18.16.1, C1).
     pub(crate) fn fail_written_member_call(
         &mut self,
         x: ExprId,
@@ -2313,7 +2442,11 @@ impl Sema<'_, '_> {
                 let r = *self.ast.written_refs.get(w);
                 if r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0 {
                     self.ast.written_refs.note_failed_unqual_member_call(w);
-                    let rs = self.intern_empty_complete_routes(&[name]);
+                    let rs = if self.has_enclosing_dependent_base() {
+                        self.ast.written_refs.intern_routes(&[name], &[], 0)
+                    } else {
+                        self.intern_empty_complete_routes(&[name])
+                    };
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
@@ -2339,7 +2472,7 @@ impl Sema<'_, '_> {
                     let pat = *self.ast.written_refs.get(entry);
                     if pat.qualifier.link() == QualLink::None && pat.flags & REF_MEMBER == 0 {
                         self.ast.written_refs.note_failed_unqual_member_call(entry);
-                        let rs = self.intern_empty_complete_routes(&[name]);
+                        let rs = self.implicit_member_pattern_routes(entry, name);
                         if let Some(old) = p.spec {
                             let id = self.ast.written_refs.update_spec(old, |r| {
                                 r.routes = Some(rs);

@@ -12963,7 +12963,7 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -13004,8 +13004,12 @@ and the `Ast::token_less_route_state` forwarder) answers
 `route_set_id`/`routes_complete` stay as they were (`routes_complete` is
 `route_state == Complete`). The check is part of the invariant test
 (§18.16.5, **P**): every unqualified function name, operator, or literal
-operator row that selects a non-member function — and every recorded
-failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
+operator row that selects a non-member function — every unqualified
+implicit-`this` member call row across entries, specializations, and
+substitution keys (WP-4789; `Complete` with empty `routes` when member lookup
+is final at the definition, and `Incomplete` when a dependent base or
+unresolved `using`-declaration could affect member lookup) — and every
+recorded failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
 literal operator, or namespace-qualified lookup, as well as every in-scope
 token-less lookup row — has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
@@ -13549,7 +13553,14 @@ specializations.
   goldens `failed-alias-adl-empty-routes.cpp`,
   `failed-alias-adl-ord-routes.cpp`,
   `failed-member-alias-friend-adl-routes.cpp`, and
-  `failed-subst-oper-routes.cpp`);
+  `failed-subst-oper-routes.cpp`; WP-4789 extends invariant P to successful
+  unqualified implicit-`this` member calls across entries, specializations, and
+  substitution keys, with dependent-base fail-closed coverage in
+  `wp4789_successful_implicit_this_member_calls_carry_routes`,
+  `wp4789_implicit_this_member_calls_dependent_bases_fail_closed`,
+  `invariant_p_covers_successful_implicit_this_member_calls`, and PCH/BMI
+  carriage in `wp4789_implicit_this_spec_routes_round_trip_through_pch` and
+  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`);
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and

@@ -3714,23 +3714,17 @@ impl Sema<'_, '_> {
             if requires_route {
                 needs_route.insert(row.entry);
             }
-            let using_owner = row
-                .naming_class
-                .is_none()
-                .then(|| {
-                    row.found.and_then(|found| {
-                        (self.kind_of(found) == DeclKind::UsingShadow)
-                            .then(|| self.ast.decls.get(found).ctx())
-                            .flatten()
-                            .filter(|&ctx| {
-                                kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
-                                    && context_pairs
-                                        .iter()
-                                        .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
-                            })
+            let using_owner = row.found.and_then(|found| {
+                (self.kind_of(found) == DeclKind::UsingShadow)
+                    .then(|| self.ast.decls.get(found).ctx())
+                    .flatten()
+                    .filter(|&ctx| {
+                        kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                            && context_pairs
+                                .iter()
+                                .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
                     })
-                })
-                .flatten();
+            });
             let needs_member_routes = row.routes.is_none()
                 || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
             if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
