@@ -1243,7 +1243,7 @@ void force(Expected<int> *e, detail::Box *b, int *ip) {
         use kiln_lex::{Interner, Std};
         use kiln_parse::{ConstexprLimits, ParseOptions};
         use kiln_pp::{PpOptions, Preprocessor};
-        use kiln_sema::target::{Arch, Target};
+        use kiln_sema::target::Target;
         use kiln_source::SourceManager;
 
         const HDR: &str = "\
@@ -1326,7 +1326,8 @@ void later();
         let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
         pp.snap_restore(&mut reader).expect("Preprocessor");
         let popts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..ParseOptions::default() };
-        let target = Target::for_arch(Arch::X86_64);
+        let target = Target::from_triple(kiln_driver::toolchain::Target::host().triple)
+            .expect("host target");
         let mut sema = kiln_parse::new_sema(
             Arc::clone(&interner),
             &engine,
