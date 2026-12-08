@@ -726,6 +726,7 @@ fn keys_leave_the_corpus_dump_unchanged() {
     files.sort();
     let mut failures = String::new();
     let mut checked = 0;
+    let mut saw_keyed_deduction = false;
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
         if src.contains("//@ expect: compile-fail")
@@ -754,6 +755,28 @@ fn keys_leave_the_corpus_dump_unchanged() {
         if [&off.stdout, &on.stdout].iter().any(|dump| dump.contains("spec=(translation unit)")) {
             let _ = writeln!(failures, "{name}: a substitution miss has no template owner");
         }
+        // WP-4799 ([temp.deduct], spec/ast.md §18.9.4, §18.14.8): ensure
+        // `spec-miss-keyed-deduction.cpp` continues to exercise the keys-OFF
+        // `frame=keyless-frame` -> keys-ON `frame=instantiation` promotion.
+        if name == "spec-miss-keyed-deduction" {
+            if !off.stdout.contains("spec=k@9:23 frame=keyless-frame") {
+                let _ = writeln!(
+                    failures,
+                    "{name}: expected keys-OFF dump to contain `spec=k@9:23 frame=keyless-frame`:\n{}",
+                    off.stdout
+                );
+            }
+            if !on.stdout.contains("spec=k@9:23 frame=instantiation")
+                || on.stdout.contains("frame=keyless-frame")
+            {
+                let _ = writeln!(
+                    failures,
+                    "{name}: expected keys-ON dump to promote `spec=k@9:23` to `frame=instantiation`:\n{}",
+                    on.stdout
+                );
+            }
+            saw_keyed_deduction = true;
+        }
         if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,
@@ -765,6 +788,10 @@ fn keys_leave_the_corpus_dump_unchanged() {
     }
     assert!(failures.is_empty(), "{failures}");
     assert!(checked >= 40, "only {checked} corpus files were compared");
+    assert!(
+        saw_keyed_deduction,
+        "spec-miss-keyed-deduction.cpp must be exercised by keys_leave_the_corpus_dump_unchanged"
+    );
 }
 
 /// Pin the comparison's exceptions using the dump format.
@@ -8274,6 +8301,577 @@ int use_it() {
                 && via_bmi.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
             "BMI missing expected rows/divergence:\n{}",
             via_bmi.stdout
+        );
+    }
+}
+
+/// WP-4787 (`spec/ast.md` §18.14.11): end-to-end compiled C++ inputs drive
+/// every per-template census grouping line (`census-spec-miss` with real
+/// `SpecMissFrame` classes alongside `census-spec-miss-frame`, `census-leaf`,
+/// and `census-diverged`) to non-zero values via real sema hooks.
+#[test]
+fn wp4787_census_template_groupings() {
+    let dir = scratch("wp4787-census-groupings");
+    let groupings_src = "\
+namespace ns { struct Tag {}; }
+template <class T>
+auto probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }
+int probe(...) { return 0; }
+int ra = probe(ns::Tag{});
+namespace ns { int first_fn(Tag); }
+int rb = probe(ns::Tag{});
+
+template <class T> struct Outer {
+  template <class U> struct Inner {
+    Inner(U, typename T::X = {});
+  };
+};
+struct S { struct X { int m; }; };
+Outer<S>::Inner x(1);
+
+template <class...> using void_t = void;
+template <class T, class D = void_t<decltype([] { return requires(typename T::X p) { p.m; }; }())>>
+struct LeafR { using d = D; typename T::X other; };
+LeafR<S> lr;
+";
+    std::fs::write(dir.join("groupings.cpp"), groupings_src).unwrap();
+    let g = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "groupings.cpp",
+        ],
+    );
+    assert_eq!(g.code, 0, "groupings.cpp:\n{}", g.stderr);
+    for needle in [
+        "census-spec-misses 3\n",
+        "census-spec-miss-frame instantiation 1\n",
+        "census-spec-miss-frame keyless-frame 1\n",
+        "census-spec-miss-frame committed-repeat 1\n",
+        "census-spec-miss count=1 frame=keyless-frame template=Outer::Inner\n",
+        "census-spec-miss count=1 frame=committed-repeat template=probe\n",
+        "census-spec-miss count=1 frame=instantiation template=LeafR\n",
+        "census-leaf kind=deduce unaccounted=1 no_account=0 template=probe\n",
+        "census-leaf kind=default unaccounted=1 no_account=0 template=LeafR\n",
+        "census-diverged kind=deduce count=1 template=probe\n",
+    ] {
+        assert!(g.stdout.contains(needle), "missing `{needle}`:\n{}", g.stdout);
+    }
+}
+
+/// WP-4787 / WP-4666 (`spec/ast.md` §18.14.11): end-to-end compiled C++ inputs
+/// drive all four report-only WP-4666 census counters (`withheld-run`,
+/// `inert-key-commits`, `dependent-no-account-commits`, `failed-run-no-remark`)
+/// to non-zero values via real sema hooks.
+#[test]
+fn wp4787_wp4666_report_only_counters() {
+    let dir = scratch("wp4787-wp4666-counters");
+
+    // 1. `withheld-run` (dependent alias with no qualifying bound row) and
+    //    `failed-run-no-remark` (SFINAE alias that records a `SpecRef` twin
+    //    before creating a closure that makes `stable == false` and failing).
+    let failed_src = "\
+template <class A, class B, class C> struct Triple {};
+struct S { using Good = int; };
+template <class T> using Bad = Triple<typename T::Good, decltype([]{}), typename T::Missing>;
+template <class T> auto f(T) -> Bad<T> { return {}; }
+int f(...) { return 0; }
+int r = f(S{});
+";
+    std::fs::write(dir.join("failed_no_remark.cpp"), failed_src).unwrap();
+    let f = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "failed_no_remark.cpp",
+        ],
+    );
+    assert_eq!(f.code, 0, "failed_no_remark.cpp:\n{}", f.stderr);
+    assert!(f.stdout.contains("census-withheld-run 1\n"), "{}", f.stdout);
+    assert!(f.stdout.contains("census-failed-run-no-remark 1\n"), "{}", f.stdout);
+
+    // 2. `inert-key-commits` and `dependent-no-account-commits`: a template
+    //    compiled into a PCH with keys off (no recorded `subst_region`) whose
+    //    dependent-arg `NttpType` substitution commits with `SUBST_NO_ACCOUNT`
+    //    and no qualifying rows when consumed with keys on.
+    std::fs::write(dir.join("h.h"), "template <class T, T V = 0> struct PchNttp {};\n").unwrap();
+    std::fs::write(
+        dir.join("use_pch.cpp"),
+        "template <class T> struct UsePch { PchNttp<T> n; };\n",
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-emit-pch",
+            "-fkiln-written-refs",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(built.code, 0, "pch build:\n{}", built.stderr);
+    let u = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "-include-pch",
+            "h.pch",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(u.code, 0, "use_pch.cpp:\n{}", u.stderr);
+    assert!(
+        u.stdout
+            .contains("census-leaf kind=nttp-type unaccounted=0 no_account=1 template=PchNttp\n"),
+        "{}",
+        u.stdout
+    );
+    assert!(u.stdout.contains("census-inert-key-commits 1\n"), "{}", u.stdout);
+    assert!(u.stdout.contains("census-dependent-no-account-commits 1\n"), "{}", u.stdout);
+}
+
+/// WP-4787 / WP-4666 (`spec/ast.md` §18.14.11): a non-SFINAE hard error inside
+/// an alias template after recording a `SpecRef` twin closes the key scope via
+/// `CloseKind::Aborted` (`finish_recorded_key(..., ok=false)`), exercising the
+/// second `note_subst_failed_run_no_remark` site.
+#[test]
+fn wp4787_aborted_alias_counts_failed_run_no_remark() {
+    let dir = scratch("wp4787-aborted-alias-no-remark");
+    let src = "\
+template <class A, class B> struct Pair {};
+struct S { using Good = int; };
+template <class T> using Bad = Pair<typename T::Good, typename T::Missing>;
+Bad<S> x;
+";
+    std::fs::write(dir.join("aborted.cpp"), src).unwrap();
+    let out = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "aborted.cpp",
+        ],
+    );
+    assert_ne!(out.code, 0, "expected hard error on missing member:\n{}", out.stderr);
+    assert!(
+        out.stdout.contains("census-failed-run-no-remark 1\n"),
+        "aborted alias with twin must count failed-run-no-remark:\n{}",
+        out.stdout
+    );
+}
+
+/// WP-4815 / WP-4829 (`[temp.alias]`, `[temp.param]`, `spec/ast.md` §18.14.11):
+/// verifier-only shadow re-substitutions of cached dependent alias expansions
+/// (`KILN_VERIFY_WRITTEN_REFS=1`) must not bump `withheld-run`, any other census
+/// counter, or any `-fkiln-memory-report` `written_refs.subst.*` row (including
+/// `written_refs.subst.withheld_defaults`) relative to plain mode
+/// (`KILN_VERIFY_WRITTEN_REFS=0`).
+#[test]
+fn wp4815_verify_shadow_alias_replay_matches_plain_census() {
+    let dir = scratch("wp4815-verify-shadow-census");
+    let src = "\
+struct S { using Elem = int; };
+template <class U, class D = typename U::type> struct WithDef {};
+template <class A, class B> struct Pair {};
+template <class T, class U> using Outer = Pair<typename T::Elem, WithDef<U>>;
+template <class V> struct Use {
+  Outer<S, V> a;
+  Outer<S, V> b;
+};
+";
+    std::fs::write(dir.join("shadow.cpp"), src).unwrap();
+
+    let parse_subst_mem_counts = |stderr: &str| -> Vec<(String, u64)> {
+        stderr
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                if parts.next()? != "memory:" {
+                    return None;
+                }
+                let name = parts.next()?;
+                if !name.starts_with("written_refs.subst") {
+                    return None;
+                }
+                let count = parts.next()?.strip_prefix("count=")?.parse::<u64>().ok()?;
+                Some((name.to_owned(), count))
+            })
+            .collect()
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |verify: &str| {
+            let o = Command::new(kilnpp())
+                .args([
+                    "-std=c++20",
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-ref-census",
+                    "-fkiln-memory-report",
+                    "shadow.cpp",
+                ])
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", verify)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(0), "{compat} verify={verify}:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+            (stdout, stderr)
+        };
+        let (plain, plain_err) = run("0");
+        let (verify, verify_err) = run("1");
+        assert!(plain.contains("census kind=alias rows=1 complete=1"), "{compat} plain:\n{plain}");
+        assert!(plain.contains("census-withheld-run 2\n"), "{compat} plain:\n{plain}");
+        assert_eq!(
+            plain, verify,
+            "{compat}: census output must be byte-for-byte identical with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+        let plain_mem = parse_subst_mem_counts(&plain_err);
+        let verify_mem = parse_subst_mem_counts(&verify_err);
+        assert!(
+            plain_mem.contains(&("written_refs.subst.withheld_defaults".to_owned(), 2)),
+            "{compat}: expected written_refs.subst.withheld_defaults=2, got {plain_mem:?}\n{plain_err}"
+        );
+        assert!(
+            plain_mem.iter().any(|(n, _)| n == "written_refs.subst.not_completed")
+                && plain_mem.iter().any(|(n, _)| n == "written_refs.subst.attempt_limit"),
+            "{compat}: expected written_refs.subst.* counter rows in memory report, got {plain_mem:?}"
+        );
+        assert_eq!(
+            plain_mem, verify_mem,
+            "{compat}: written_refs.subst.* memory-report rows must match with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+    }
+}
+
+/// WP-4795 (`[basic.lookup.unqual]`, `[class.member.lookup]`; spec/ast.md
+/// §18.16.1): invariant P checks restored unqualified static-member call rows
+/// (and rows in error TUs) after PCH snapshot restore and BMI declaration-image
+/// import without relying on an uncarried side table — passing with live routes
+/// and mechanically faulting if the restored `s(0)` row's routes are stripped.
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests PCH + BMI + error-TU live and sabotaged invariant P"
+)]
+#[test]
+fn wp4795_invariant_p_checks_static_member_after_pch_and_bmi_restore() {
+    use std::sync::Arc;
+
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+    use kiln_lex::{Interner, Std};
+    use kiln_parse::{ConstexprLimits, ParseOptions};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::Target;
+    use kiln_source::{Loc, SourceManager};
+
+    const STATIC_MEMBER_HDR: &str = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  void t() { s(0); }
+};
+";
+
+    let host_target =
+        Target::from_triple(kiln_driver::toolchain::Target::host().triple).expect("host target");
+
+    let run_kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // 1. PCH round-trip: clean consumer + error consumer, live vs sabotaged.
+    {
+        let dir = scratch("wp4795-pch");
+        std::fs::write(dir.join("h.h"), STATIC_MEMBER_HDR).unwrap();
+        std::fs::write(dir.join("main.cpp"), "void use(M& m) { m.t(); }\n").unwrap();
+
+        let hdr_path = dir.join("h.h");
+        let hdr_s = hdr_path.to_string_lossy().into_owned();
+        let pre = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-x",
+                "c++-header",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                &hdr_s,
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(pre.code, 0, "pch build:\n{}", pre.stderr);
+
+        let via_pch = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.pch",
+                "-fkiln-dump-written-refs",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch verify:\n{}", via_pch.stderr);
+        assert!(
+            via_pch.stdout.contains("expr  's' -> M::s@") && via_pch.stdout.contains("routes=none"),
+            "PCH restored `s(0)` must carry routes=none:\n{}",
+            via_pch.stdout
+        );
+
+        let pch_bytes = std::fs::read(dir.join("h.pch")).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+        let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+
+        for (label, consumer_src, expect_parse_error) in [
+            ("clean-pch", "void use(M& m) { m.t(); }\n", false),
+            ("error-pch", "void use(M& m) { m.t(); int bad = undefined_ident; }\n", true),
+        ] {
+            for sabotage in [false, true] {
+                let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+                let sm: SourceManager = reader.get().expect("SourceManager");
+                let interner: Arc<Interner> = reader.get().expect("Interner");
+                let sink = MemorySink::new();
+                let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+                engine.snap_restore(&mut reader).expect("DiagEngine");
+                let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+                pp.snap_restore(&mut reader).expect("Preprocessor");
+                let popts = ParseOptions {
+                    std: Std::Cxx20,
+                    written_refs: true,
+                    verify_written_refs: true,
+                    ..ParseOptions::default()
+                };
+                let mut sema = kiln_parse::new_sema(
+                    Arc::clone(&interner),
+                    &engine,
+                    host_target.clone(),
+                    &popts,
+                    ConstexprLimits::default(),
+                );
+                sema.snap_restore(&mut reader).expect("Sema");
+                let _ = pp.snap_restore_record(&mut reader).expect("PpRecord");
+
+                let s_id = sema
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| {
+                        r.role == RefRole::Expr
+                            && r.entity.is_some_and(|e| {
+                                sema.ast
+                                    .decls
+                                    .get(e)
+                                    .name()
+                                    .as_ident()
+                                    .is_some_and(|sym| sema.ast.symbols().as_str(sym) == "s")
+                            })
+                    })
+                    .map(|(id, _)| id)
+                    .expect("restored `s` written ref");
+                assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::Complete);
+                if sabotage {
+                    sema.ast.written_refs.clear_routes(s_id);
+                    assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::NotInScope);
+                }
+
+                let main_id = sm
+                    .add_virtual(&dir.join("main.cpp").to_string_lossy(), consumer_src.to_owned())
+                    .expect("main file");
+                pp.enter_next_main_file(main_id).expect("enter main file");
+                let (_tu, _pp) = kiln_parse::continue_preprocessed(sema, pp, &host_target, &popts);
+                let faults: Vec<String> = sink
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+                    .map(|d| d.message.clone())
+                    .collect();
+                if sabotage {
+                    assert!(
+                        faults.iter().any(|m| m.contains("\"s\"") && m.contains("invariant P")),
+                        "{label}: sabotaging restored static-member `s(0)` routes must trigger invariant P, got {faults:?}"
+                    );
+                } else {
+                    if expect_parse_error {
+                        assert!(engine.error_count() > 0, "{label}: expected consumer parse error");
+                    } else {
+                        assert_eq!(engine.error_count(), 0, "{label}: unexpected consumer errors");
+                    }
+                    assert!(
+                        faults.is_empty(),
+                        "{label}: unexpected invariant-P faults with live routes: {faults:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. BMI declaration-image round-trip: live CLI verify + in-process sabotage.
+    {
+        let dir = scratch("wp4795-bmi");
+        let mod_src = format!("export module wp4795_m;\nexport {{\n{STATIC_MEMBER_HDR}}}\n");
+        std::fs::write(dir.join("wp4795_m.cppm"), &mod_src).unwrap();
+        std::fs::write(dir.join("main.cpp"), "import wp4795_m;\nvoid use(M& m) { m.t(); }\n")
+            .unwrap();
+
+        let built = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4795_m.cppm",
+                "-o",
+                "wp4795_m.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+
+        let via_bmi = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4795_m=wp4795_m.pcm",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi verify:\n{}", via_bmi.stderr);
+        assert!(
+            via_bmi.stderr.contains("imported 'wp4795_m' from its declaration image"),
+            "{}",
+            via_bmi.stderr
+        );
+        assert!(
+            via_bmi.stdout.contains("expr  's' -> M::s@") && via_bmi.stdout.contains("routes=none"),
+            "BMI imported `s(0)` must carry routes=none:\n{}",
+            via_bmi.stdout
+        );
+
+        // In-process declaration-image load + sabotage check.
+        let pcm_path = dir.join("wp4795_m.pcm");
+        let capsule = kiln_pp::bmi::read_file(&pcm_path).expect("read bmi capsule");
+        let img_sec = capsule
+            .sections
+            .iter()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("declaration image section");
+        let sm = SourceManager::new();
+        let mod_file = sm
+            .add_virtual(&dir.join("wp4795_m.cppm").to_string_lossy(), mod_src)
+            .expect("mod file");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let popts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            verify_written_refs: false,
+            ..ParseOptions::default()
+        };
+        let mut sema = kiln_parse::new_sema(
+            Arc::clone(&interner),
+            &engine,
+            host_target,
+            &popts,
+            ConstexprLimits::default(),
+        );
+        sema.load_module_image(
+            &pcm_path.to_string_lossy(),
+            &img_sec.bytes,
+            &[mod_file],
+            Loc::INVALID,
+            false,
+        );
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "unexpected image load errors: {:?}",
+            sink.diagnostics()
+        );
+
+        let s_id = sema
+            .ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && r.entity.is_some_and(|e| {
+                        sema.ast
+                            .decls
+                            .get(e)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|sym| sema.ast.symbols().as_str(sym) == "s")
+                    })
+            })
+            .map(|(id, _)| id)
+            .expect("BMI-imported `s` written ref");
+        assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::Complete);
+
+        sema.report_written_ref_faults();
+        assert_eq!(
+            sink.diagnostics()
+                .iter()
+                .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+                .count(),
+            0,
+            "BMI: unexpected faults with live routes"
+        );
+
+        sema.ast.written_refs.clear_routes(s_id);
+        assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::NotInScope);
+        sema.report_written_ref_faults();
+        let sabotaged: Vec<String> = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            sabotaged.iter().any(|m| m.contains("\"s\"") && m.contains("invariant P")),
+            "BMI: sabotaging imported static-member `s(0)` routes must trigger invariant P, got {sabotaged:?}"
         );
     }
 }
