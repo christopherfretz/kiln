@@ -986,8 +986,14 @@ DeclId, paths, ambiguity }`: the declaration set of `c` itself (O(1) table hit)
 or, if empty, the merge of each direct base's result per
 [class.member.lookup]/5–7 (subobject sets; a static member — including a
 member variable template (`DeclKind::VarTemplate`, `[temp.pre]`, WP-4809;
-`class.member.lookup/static-member-variable-template-diamond.cpp`) — type or
-enumerator found in several subobjects of the same type is not ambiguous; a
+`class.member.lookup/static-member-variable-template-diamond.cpp`) and a static
+member function template (`DeclKind::FunctionTemplate` whose templated function
+is `static`, WP-4871/WP-4898;
+`class.member.lookup/static-member-function-template-diamond-run.cpp`,
+`class.member.lookup/member-function-template-diamond-ambiguous.cpp`) — type or
+enumerator found in several subobjects of the same type is not ambiguous,
+whereas non-static member function templates and mixed static/non-static
+overload sets remain ambiguous across distinct base subobjects; a
 virtual base contributes one subobject; hiding by dominance). Ambiguity
 diagnostics: `member
 'x' found in multiple base classes of different types` / `non-static member 'x'
