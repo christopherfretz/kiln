@@ -759,38 +759,50 @@ impl Sema<'_, '_> {
         // The definition lookup's kind: the entry's syntax.
         let how = WrittenRef { entity: Some(self.ast.tu), ..r }.default_how();
         let n = *self.ast.exprs.get(x);
-        let (decls, found, naming, mut flags) = match n.kind() {
-            ExprKind::UnresolvedLookupExpr => {
-                let decls = self.ast.unresolved_decls(x);
-                let extra = self.ovl.ule_found.get(&x);
-                let found: Vec<DeclId> = decls
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &d)| {
-                        extra
-                            .and_then(|f| f.found.get(i).copied())
-                            .filter(|&f| f != d)
-                            .or_else(|| self.ast.unresolved_shadow(x, i))
-                            .unwrap_or(d)
-                    })
-                    .collect();
-                let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
-                (decls, found, extra.and_then(|f| f.naming), adl)
-            }
-            ExprKind::MemberExpr => {
-                let Some(m) = self.ovl.members.get(&x) else { return };
-                (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
-            }
-            ExprKind::CXXDependentScopeMemberExpr => {
-                let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                (f.decls, f.found, f.naming.or(Some(class)), 0)
-            }
-            ExprKind::DependentScopeDeclRefExpr => {
-                let Some((f, class)) = self.written_scope_ref_found(x) else { return };
-                (f.decls, f.found, Some(class), FOUND_DEPENDENT_BASE)
-            }
-            _ => return,
-        };
+        let (decls, found, naming, mut flags) =
+            match n.kind() {
+                ExprKind::UnresolvedLookupExpr => {
+                    let decls = self.ast.unresolved_decls(x);
+                    let extra = self.ovl.ule_found.get(&x);
+                    let found: Vec<DeclId> = decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| {
+                            extra
+                                .and_then(|f| f.found.get(i).copied())
+                                .filter(|&f| f != d)
+                                .or_else(|| self.ast.unresolved_shadow(x, i))
+                                .unwrap_or(d)
+                        })
+                        .collect();
+                    let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
+                    (decls, found, extra.and_then(|f| f.naming), adl)
+                }
+                ExprKind::MemberExpr => {
+                    let Some(m) = self.ovl.members.get(&x) else { return };
+                    (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
+                }
+                ExprKind::CXXDependentScopeMemberExpr => {
+                    let dep_found = self.ast.dependent_member_found(x);
+                    if dep_found.is_empty() {
+                        let Some((f, class)) = self.written_member_found(&r, x) else { return };
+                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                    } else {
+                        let decls: Vec<DeclId> =
+                            dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
+                        let owner =
+                            self.ast.templates.dependent_using_owner.get(x).copied().or_else(
+                                || dep_found.first().and_then(|&f| self.decl_class_owner(f)),
+                            );
+                        (decls, dep_found, owner, 0)
+                    }
+                }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    let Some((f, class)) = self.written_scope_ref_found(x) else { return };
+                    (f.decls, f.found, Some(class), FOUND_DEPENDENT_BASE)
+                }
+                _ => return,
+            };
         if naming.is_some_and(|c| !self.member_lookup_final(c, &decls, &found)) {
             flags |= FOUND_DEPENDENT_BASE;
         }

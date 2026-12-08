@@ -351,7 +351,15 @@ impl Sema<'_, '_> {
     pub fn act_on_noexcept_expr(&mut self, e: ExprId, loc: Loc, rparen: Loc) -> ExprId {
         // [expr.ref]/7.3.2: a bound member function (or builtin function)
         // operand can only be called (clang's `CheckPlaceholderExpr`).
-        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_builtin_fn_use(e) {
+        // A function template-id naming a non-addressable `std` builtin is
+        // accepted in `noexcept(...)` (clang does not re-run placeholder
+        // checking after resolving the single template specialization).
+        let skip_std_tid = self.ovl.template_id_refs.contains_key(&self.ignore_parens(e))
+            && self.is_non_addressable_std_fn_ref(e);
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || (!skip_std_tid && self.check_builtin_fn_use(e))
+        {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);

@@ -187,7 +187,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// overload set of an early-resolved function template-id).
 /// Version 184 (WP-4833) carries `VarData::local_index` (`NONE` for non-locals) on `Payload::Var`.
 /// Version 185 (WP-3930) carries `DeclExtent::locus` as the 11th location in `extents`.
-pub(crate) const IMAGE_VERSION: u32 = 185;
+/// Version 186 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
+/// `TemplateTables::dependent_member_found` (definition-time found declarations
+/// of a `CXXDependentScopeMemberExpr`).
+pub(crate) const IMAGE_VERSION: u32 = 186;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
