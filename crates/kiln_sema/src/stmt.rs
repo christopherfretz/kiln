@@ -2050,6 +2050,7 @@ impl Sema<'_, '_> {
                     let c = self.convert_for_init(e, ret, ConvCtx::Return);
                     if !self.is_err_expr(c) {
                         self.check_return_lifetime(c, ret);
+                        self.warn_new_returns_null(fdecl, c, loc);
                     }
                     // When the return type is dependent (e.g. a generic
                     // lambda's deduced `auto`), `convert_for_init` skips
@@ -2077,6 +2078,89 @@ impl Sema<'_, '_> {
             f.returns.push(r);
         }
         r
+    }
+
+    /// [basic.stc.dynamic.allocation]/3: clang `-Wnew-returns-null` when a
+    /// potentially-throwing `operator new` / `operator new[]` returns a
+    /// constant null pointer.
+    pub(crate) fn warn_new_returns_null(&mut self, fdecl: DeclId, value: ExprId, loc: Loc) {
+        use kiln_ast::names::OverloadedOperator;
+        use kiln_ast::types::{ExcSpec, NoexceptValue};
+        if !matches!(
+            self.ast.decls.get(fdecl).name().as_operator(),
+            Some(OverloadedOperator::New | OverloadedOperator::ArrayNew)
+        ) {
+            return;
+        }
+        if self.expr_is_value_dependent(value) || self.expr_is_type_dependent(value) {
+            return;
+        }
+        let first = self.ast.first(fdecl);
+        if self.ast.has_nothrow_attr(fdecl) || self.ast.has_nothrow_attr(first) {
+            return;
+        }
+        if !self.in_template() && !self.exc_unparsed(first) {
+            self.resolve_exception_spec(first, loc);
+        }
+        let is_non_throwing_or_dependent = |d: DeclId| {
+            let Some(fty) = self.ast.decls.get(d).ty() else { return true };
+            let Some(proto) = self.ast.types.proto(fty) else { return true };
+            let exc = self.ast.types.exc_spec(proto);
+            exc.is_nothrow()
+                || matches!(
+                    exc,
+                    ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+                        | ExcSpec::DependentNoexcept(_)
+                        | ExcSpec::Deferred(_)
+                )
+        };
+        if is_non_throwing_or_dependent(first) || is_non_throwing_or_dependent(fdecl) {
+            return;
+        }
+        if !self.return_evaluates_to_null(value) {
+            return;
+        }
+        let name = self.unqualified_decl_name(fdecl);
+        let cxx11 = u8::from(self.std >= kiln_lex::Std::Cxx11);
+        let d =
+            self.diag(DiagId::sema_new_returns_null, loc).arg(name).arg(cxx11).per_instantiation();
+        self.emit(d);
+    }
+
+    fn return_evaluates_to_null(&mut self, e: ExprId) -> bool {
+        if let Some(v) = self.fold_rvalue(e) {
+            return self.const_truth(v) == Some(false);
+        }
+        let stripped = self.strip_comma_rhs(e);
+        if stripped != e
+            && let Some(v) = self.fold_rvalue(stripped)
+        {
+            return self.const_truth(v) == Some(false);
+        }
+        false
+    }
+
+    fn strip_comma_rhs(&self, mut e: ExprId) -> ExprId {
+        for _ in 0..256 {
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr | ExprKind::ExprWithCleanups | ExprKind::ConstantExpr => {
+                    e = self.ast.exprs.operand(e);
+                }
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        self.ast.exprs.cast_kind(e),
+                        CastKind::NoOp | CastKind::NullToPointer | CastKind::BitCast
+                    ) =>
+                {
+                    e = self.ast.exprs.operand(e);
+                }
+                ExprKind::BinaryOperator if self.ast.exprs.binary_op(e) == BinaryOp::Comma => {
+                    e = self.ast.exprs.operands(e)[1];
+                }
+                _ => break,
+            }
+        }
+        e
     }
 
     /// Whether a local whose semantic context is `ctx` is declared in the

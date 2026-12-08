@@ -225,6 +225,9 @@ impl Sema<'_, '_> {
         // `std::initializer_list`'s backing array is a local temporary
         // ([dcl.init.list]/6).
         self.check_return_lifetime(e, ret);
+        if !self.is_err_expr(e) {
+            self.warn_new_returns_null(fdecl, e, loc);
+        }
         let e = self.act_on_full_expr(e);
         self.builder().return_stmt(Some(e), None, loc)
     }

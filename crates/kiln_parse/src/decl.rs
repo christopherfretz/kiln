@@ -2739,7 +2739,30 @@ impl Parser<'_, '_> {
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return true;
         }
+        let kw_span = self.tok().span;
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
+            let class_head = ds.friend.is_none()
+                && self.s.in_template_declaration()
+                && matches!(
+                    self.s.classify_name(n, Some(q.ctx)),
+                    NameClass::TypeTemplate(t)
+                        if self.s.ast.decls.get(t).kind()
+                            == kiln_ast::decl::DeclKind::ClassTemplate
+                )
+                && self.skip_template_args(self.pos() + 2).is_some_and(|(close, _)| {
+                    let after = self.tok_at(close + 1);
+                    matches!(after.kind, TokKind::Punct(Punct::LBrace | Punct::Colon | Punct::Semi))
+                        || (after.kind == TokKind::Punct(Punct::LSquare)
+                            && self.tok_at(close + 2).kind == TokKind::Punct(Punct::LSquare))
+                        || self
+                            .ident_of(after)
+                            .is_some_and(|id| self.s.ast.symbols().as_str(id) == "final")
+                });
+            if class_head {
+                self.bump();
+                self.tag_template_kw = Some(kw_span);
+                return false;
+            }
             let previous_type_name = self.last_tname;
             let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
             let ty = self.parse_qualified_type_rest(q, keyword, via);
@@ -2762,6 +2785,7 @@ impl Parser<'_, '_> {
         if matches!(class, NameClass::TypeTemplate(t)
             if self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate)
         {
+            self.tag_template_kw = Some(kw_span);
             return false;
         }
         self.bump();
@@ -3263,6 +3287,17 @@ impl Parser<'_, '_> {
         if is_class && use_ == TagUse::Definition && !Self::nested_tag_context(ctx) {
             self.s.act_explicit_inst_class_definition(self.loc());
         }
+        self.tag_template_kw = None;
+        // [temp.names]/5: `template` inside a declarative class-head-name or
+        // enum-head-name nested-name-specifier (`struct A<T>::template B<U>::C {}`).
+        if matches!(use_, TagUse::Definition | TagUse::Declaration)
+            && !self.s.has_explicit_inst_head()
+            && ds.friend.is_none()
+            && !qual_failed
+            && let (Some(q), Some((_, nloc))) = (qual, name)
+        {
+            self.s.diagnose_template_in_declaration_name(Some(q.nns), None, nloc);
+        }
         // [expr.prim.id.qual]/3: the nested-name-specifier of a
         // class-head-name or enum-head-name is declarative and cannot
         // contain a splice-scope-specifier; the definition declares
@@ -3649,6 +3684,7 @@ impl Parser<'_, '_> {
         let ext_qual = std::mem::replace(&mut self.ext_tag_qual, Loc::INVALID);
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let qmark = self.tag_mark.take();
+        let tag_template_kw = self.tag_template_kw.take();
         let mut name_end = Loc::INVALID;
         let arg_lo = self.s.written_ref_len();
         let mut arg_hi = arg_lo;
@@ -3678,6 +3714,16 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
+        if matches!(use_, TagUse::Definition | TagUse::Declaration)
+            && !explicit_instantiation
+            && ds.friend.is_none()
+        {
+            self.s.diagnose_template_in_declaration_name(
+                qual.map(|q| q.nns),
+                tag_template_kw.map(Some),
+                name_loc,
+            );
+        }
         let r = self.s.act_on_class_template_id_tag(
             keyword,
             tmpl,
@@ -4373,6 +4419,73 @@ impl Parser<'_, '_> {
         false
     }
 
+    /// True when the current `template` keyword introduces a declarator
+    /// template-id (`ident <...>` or `operator op <...>`).
+    fn template_kw_before_decl_template_id(&self) -> bool {
+        if self.ident_of(self.peek(1)).is_some() {
+            return self.peek_is(2, Punct::Less);
+        }
+        if self.kw_of(self.peek(1)) != Some(Kw::Operator) {
+            return false;
+        }
+        let op_tok = self.peek(2);
+        let after = match self.kw_of(op_tok) {
+            Some(Kw::New | Kw::Delete) => {
+                if self.peek_is(3, Punct::LSquare) && self.peek_is(4, Punct::RSquare) {
+                    5
+                } else {
+                    3
+                }
+            }
+            Some(Kw::CoAwait) => 3,
+            _ => match Self::punct_of(op_tok) {
+                Some(Punct::LParen) if self.peek_is(3, Punct::RParen) => 4,
+                Some(Punct::LSquare) if self.peek_is(3, Punct::RSquare) => 4,
+                Some(
+                    Punct::Plus
+                    | Punct::Minus
+                    | Punct::Star
+                    | Punct::Slash
+                    | Punct::Percent
+                    | Punct::Caret
+                    | Punct::Amp
+                    | Punct::Pipe
+                    | Punct::Tilde
+                    | Punct::Exclaim
+                    | Punct::Equal
+                    | Punct::Less
+                    | Punct::Greater
+                    | Punct::PlusEqual
+                    | Punct::MinusEqual
+                    | Punct::StarEqual
+                    | Punct::SlashEqual
+                    | Punct::PercentEqual
+                    | Punct::CaretEqual
+                    | Punct::AmpEqual
+                    | Punct::PipeEqual
+                    | Punct::LessLess
+                    | Punct::GreaterGreater
+                    | Punct::LessLessEqual
+                    | Punct::GreaterGreaterEqual
+                    | Punct::EqualEqual
+                    | Punct::ExclaimEqual
+                    | Punct::LessEqual
+                    | Punct::GreaterEqual
+                    | Punct::Spaceship
+                    | Punct::AmpAmp
+                    | Punct::PipePipe
+                    | Punct::PlusPlus
+                    | Punct::MinusMinus
+                    | Punct::Comma
+                    | Punct::ArrowStar
+                    | Punct::Arrow,
+                ) => 3,
+                _ => return false,
+            },
+        };
+        self.peek_is(after, Punct::Less)
+    }
+
     /// [dcl.meaning]/1, [expr.prim.id.qual]/3: a splice-scope-specifier
     /// never begins a declarative nested-name-specifier. The declaration
     /// is dropped; the name after the qualifier is parsed for recovery.
@@ -4448,14 +4561,14 @@ impl Parser<'_, '_> {
             d.global_qualifier = global && qual.is_some();
             // `friend void Bq<8>::template t<1>();`: the `template`
             // keyword before a qualified template-id ([temp.names]/5),
-            // kept on the friend's row (spec/ast.md §23).
+            // kept on the friend's row (spec/ast.md §23) and warned on
+            // declarative nested-name-specifiers (`-Wtemplate-in-declaration-name`).
             if qual.is_some()
                 && self.at_kw(Kw::Template)
-                && self.ident_of(self.peek(1)).is_some()
-                && self.peek_is(2, Punct::Less)
+                && self.template_kw_before_decl_template_id()
             {
-                self.bump();
                 d.template_kw = true;
+                d.template_kw_span = Some(self.bump().span);
             }
             if self.at(Punct::Tilde) || self.at_kw(Kw::Operator) {
                 d.qualifier = qual;
