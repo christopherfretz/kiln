@@ -4953,8 +4953,17 @@ here because the GCC cases reaching them are template tests:
   wrapping only those implicit nodes—so a rebuilt enclosing action
   (direct/copy/list initialization, call, operator, `new`, `return`)
   re-analyzes the operand as written instead of re-resolving on an
-  already-converted value and recording phantom `Deduction` attempts
-  (WP-4864). `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
+  already-converted value. Without stripping, re-resolution can pick the
+  wrong overload and emit wrong code (for example, calling a constrained
+  forwarding constructor template `P<const N*&, N*&>(U1&&, U2&&)` on the
+  already-converted pointer instead of the non-template
+  `P(const T1&, const T2&)` for `Res(0, rm())`, as in libstdc++
+  `_Rb_tree::_M_get_insert_hint_unique_pos`) in addition to recording phantom
+  `Deduction` attempts (WP-4864, WP-4887;
+  `tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp`,
+  `tests/conformance/temp.res/nondependent-init-overload-ir.cpp`,
+  `crates/kiln_driver/tests/codegen.rs` `libstdcxx_map_insert_hint_pair_ctor_ir`).
+  `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
   around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
   stay intact because the shared inner expression is not rebuilt. The
   checks clang would redo by rebuilding it are replayed
