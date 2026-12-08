@@ -1787,7 +1787,7 @@ impl Parser<'_, '_> {
             }
             return;
         }
-        let quiet = self.s.enter_var_initializer(var, true);
+        let saved_depr = self.s.enter_member_depr_init(var);
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1807,7 +1807,7 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
-        self.s.exit_var_initializer(quiet);
+        self.s.exit_member_depr_init(saved_depr);
     }
 
     /// The type named by a member declaration's decl-specifiers, formed

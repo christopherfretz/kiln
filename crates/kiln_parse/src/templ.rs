@@ -584,14 +584,15 @@ impl Parser<'_, '_> {
                 self.parse_using();
                 // Clang's `ParseTemplateDeclarationOrSpecialization` leaves
                 // `ParsingTemplateParams` uncompleted for an alias template,
-                // aborting delayed diagnostics collected in the template head
-                // and type-id.
+                // aborting delayed deprecation/availability diagnostics
+                // collected in the template head and type-id. Standard access
+                // checks ([class.access]/1, /4) still run.
                 if ctx == DeclaratorContext::Member {
                     if let Some(level) = self.member_depr.take() {
                         self.s.drop_delayed_deprecation_to(level);
                     }
                 } else if let Some(level) = self.template_delay_level.take() {
-                    self.s.end_delayed_access_to_enclosing(level, true);
+                    self.s.end_delayed_access_drop_deprecation_to(level);
                 }
                 return;
             }

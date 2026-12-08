@@ -4858,12 +4858,15 @@ instantiation unless stated.
     template-head, decl-specifiers and first declarator
     (`begin_delayed_deprecation`, reused across the templated member
     declaration so template-head uses are checked against the declared
-    member, and `enter_var_initializer` wraps in-place static member
-    initializers; WP-4854); they are dropped when the declared entity is
-    deprecated or in a deprecated context, discarded with a dropped access
-    or deprecation delay point (specialization class-head arguments and
-    alias templates, matching clang's uncompleted `ParsingTemplateParams`
-    pool), and otherwise join the enclosing point. Delay applies only
+    member, and `enter_member_depr_init` wraps in-place static member
+    initializers without making class members module-exposure owners;
+    WP-4854); they are dropped when the declared entity is deprecated or
+    in a deprecated context, discarded with a dropped access delay point
+    (specialization class-head arguments) or a dropped deprecation delay
+    point (alias templates, matching clang's uncompleted
+    `ParsingTemplateParams` pool while namespace-scope alias templates
+    still run their delayed access checks per `[class.access]/1`, `/4`),
+    and otherwise join the enclosing point. Delay applies only
     outside instantiation. `warn_alias_template_availability` checks
     `[[deprecated]]` and `__attribute__((unavailable))` on alias template
     patterns on all targets (not only targets with an availability

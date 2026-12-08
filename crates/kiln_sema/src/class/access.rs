@@ -1721,6 +1721,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Closes the delay points opened above `level`, discarding their held
+    /// deprecation/availability warnings while running their delayed access
+    /// checks in the current context (namespace-scope alias templates:
+    /// standard `[class.access]/1`, `/4` checks run while Clang's uncompleted
+    /// `ParsingTemplateParams` pool drops delayed deprecations).
+    pub fn end_delayed_access_drop_deprecation_to(&mut self, level: usize) {
+        while self.delayed_access_depth.len() > level {
+            let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
+            self.pop_delayed_deprecations(1, true);
+            self.run_delayed_access(start, exempt, None);
+        }
+    }
+
     /// Closes the innermost delay point, running its checks in the
     /// context of `decl` (the declaration they belong to; `None` runs
     /// them in the current context).

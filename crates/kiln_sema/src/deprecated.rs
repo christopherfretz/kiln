@@ -353,9 +353,7 @@ impl Sema<'_, '_> {
             self.delayed_deprecations.push((level, msg, unavail));
             return;
         }
-        if self.in_avail_context(self.ctx, unavail)
-            || self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
-        {
+        if self.in_avail_context(self.ctx, unavail) || self.in_depr_init_context(unavail) {
             return;
         }
         self.emit(msg);
@@ -573,6 +571,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Sets the static data member whose in-class initializer is being parsed
+    /// so deprecation/availability warnings in the initializer are suppressed
+    /// when the member is deprecated or unavailable, without making the member
+    /// a module-exposure owner ([basic.link]/15.1.2).
+    pub fn enter_member_depr_init(&mut self, v: Option<DeclId>) -> Option<DeclId> {
+        std::mem::replace(&mut self.member_depr_init, v)
+    }
+
+    /// Restores the enclosing member deprecation initializer context.
+    pub fn exit_member_depr_init(&mut self, prev: Option<DeclId>) {
+        self.member_depr_init = prev;
+    }
+
+    fn in_depr_init_context(&mut self, unavail: bool) -> bool {
+        self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+            || self.member_depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+    }
+
     /// Emits the deprecation warnings held at `level` and above for
     /// declaration `decl`, unless `decl` (or, with none, the current
     /// context) is deprecated or in a deprecated context.
@@ -584,9 +600,7 @@ impl Sema<'_, '_> {
             self.delayed_deprecations.drain(start..).map(|(_, d, u)| (d, u)).collect();
         let at = decl.unwrap_or(self.ctx);
         for (d, unavail) in held {
-            if self.in_avail_context(at, unavail)
-                || self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
-            {
+            if self.in_avail_context(at, unavail) || self.in_depr_init_context(unavail) {
                 continue;
             }
             self.emit(d);
