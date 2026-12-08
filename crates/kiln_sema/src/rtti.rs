@@ -60,9 +60,25 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_typeid_no_rtti, loc);
             return self.recover_err(&kids, loc);
         }
-        if operand.is_ok_and(|e| self.is_err_expr(e)) {
-            return self.recover_err(&kids, loc);
-        }
+        // [over.over]/1, [expr.ref]/7.3.2: an unresolved overload set,
+        // objectless member, bound member function, or builtin function
+        // operand cannot appear without a target (clang's
+        // `CheckPlaceholderExpr` in `BuildCXXTypeId`).
+        let operand = match operand {
+            Ok(e) => {
+                let e = self.resolve_single_overload_candidate(e);
+                if self.is_err_expr(e)
+                    || self.reject_objectless_method(e)
+                    || self.check_overload_use(e)
+                    || self.check_builtin_fn_use(e)
+                {
+                    return self.recover_err(&[e], loc);
+                }
+                Ok(e)
+            }
+            Err(t) => Err(t),
+        };
+        let kids: Vec<ExprId> = operand.ok().into_iter().collect();
         let written = match operand {
             Ok(e) => self.ety(e),
             Err(t) => self.non_reference(t),

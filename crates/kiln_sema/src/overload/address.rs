@@ -1341,17 +1341,16 @@ impl Sema<'_, '_> {
             return None;
         }
         // Casting an overloaded member template-id to `void` (e.g.
-        // `(void)&s.mix2<int>` where explicit args alone pick a non-static
-        // specialization) resolves that specialization first as clang's
-        // `CheckToVoid` does, then diagnoses the bound member function.
+        // `(void)&s.mix2<int>` or `(void)&s.nz<int>` where explicit args
+        // alone pick a non-static specialization) resolves that
+        // specialization first as clang's `CheckToVoid` does, then
+        // diagnoses the bound member function without the zero-argument
+        // call hint.
         if self.ast.types.is_void(target)
             && let Some((d, _)) = self.single_member_template_spec(x)
             && !self.is_static_method(d)
         {
-            let no_args = self.fn_min_args(d) == 0 && !self.inst.stack.is_sfinae();
-            let msg = self
-                .diag(DiagId::sema_bound_member_not_called, self.eloc(x))
-                .arg(u8::from(no_args));
+            let msg = self.diag(DiagId::sema_bound_member_not_called, self.eloc(x)).arg(0u8);
             self.emit(msg);
             return None;
         }

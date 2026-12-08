@@ -1918,10 +1918,12 @@ Where the code differs from (or details) the design above:
     a target type resolves it via `resolve_member_address` (rebuilt per
     instantiation because `Substituter::expr` checks
     `member_overload_operand`), targetless uses (`decltype`, `sizeof`,
-    `==`) diagnose via `check_overload_use` (`member_overload_operand`)
+    `noexcept`, `typeid`, `__is_lvalue_expr`/`__is_rvalue_expr`, `==`,
+    etc.) diagnose via `check_overload_use` (`member_overload_operand`)
     with "reference to overloaded function could not be resolved", and
     casts to `void` resolve the single non-static specialization to
-    diagnose "reference to non-static member function must be called".
+    diagnose "reference to non-static member function must be called"
+    without the zero-argument call hint (as clang's `CheckToVoid`).
     `retarget_template_id`, `mismatched_template_id`,
     `resolve_member_address`, and `deduce_call` retarget `MemberExpr`
     template-ids against non-member function-pointer/reference targets
