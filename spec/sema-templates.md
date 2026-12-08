@@ -4329,7 +4329,13 @@ and the §6.2 tests.
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
   later use reuses both. A result whose substitution checked access or
-  had an error trapped by a SFINAE context is not cached (below).
+  availability, created a lambda, had an error trapped by a SFINAE context,
+  or produced any error or SFINAE-failure-class diagnostic regardless of
+  mapped severity (such as downgraded or suppressed `-Wc++11-narrowing`;
+  WP-4828, `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  substituted again at each use (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a

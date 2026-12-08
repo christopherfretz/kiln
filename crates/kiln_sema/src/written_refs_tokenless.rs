@@ -753,6 +753,7 @@ impl Sema<'_, '_> {
             let prev_override = self.oper_override.take();
             let capture = self.open_capture(true);
             let failures = self.failures.get();
+            let emitted_failures = self.emitted_failures.get();
             let access_checks = self.access_checks;
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
@@ -790,6 +791,7 @@ impl Sema<'_, '_> {
             self.lambda_mangle.end_probe(numbering, true);
             self.access_checks = access_checks;
             self.failures.set(failures);
+            self.emitted_failures.set(emitted_failures);
             let held = self.close_capture(capture);
             self.refile_stash(held.serial, true);
             self.oper_override = prev_override;

@@ -80,6 +80,7 @@
 //! | `walk_stack`, `conv_walk_stack`, `equiv_scratch`, `cand_scratch`, `deduce_scratch` | scratch | reused walk and deduction buffers |
 //! | `complex_div_unmet` | scratch | the prefix's own end-of-TU warning list: clang does not serialize `ExcessPrecisionNotSatisfied`, so the consumer warns only about its own divisions (WP-1795) |
 //! | `recent_toks` | scratch | the last tokens the parser consumed, read only while a name it just parsed is recorded (WP-3866) |
+//! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
 //! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
@@ -299,7 +300,7 @@ macro_rules! sema_fields {
                 key_scopes, alias_guide_scope, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
-                written_walk_prov, lmarks],
+                written_walk_prov, lmarks, emitted_failures],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],

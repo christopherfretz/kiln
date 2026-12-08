@@ -22639,19 +22639,27 @@ A<Big> a2;
         "expected narrowing errors: {errors:?}"
     );
 
-    // Clean alias substitutions after earlier errors MUST still cache (only 1
-    // cache entry for repeated clean uses; no extra errors).
+    // Clean alias substitutions after earlier errors — including an alias whose
+    // own body evaluates a nested SFINAE `requires` probe that fails internally
+    // — MUST still cache in `alias_cache`.
     let errored_then_clean = r"
 template <int N> struct Box { using type = int; };
 template <class T> using A = typename Box<T::value>::type;
+template <class T> concept HasFoo = requires(T t) { t.foo(); };
+template <bool B, class T, class F> struct Cond { using type = F; };
+template <class T, class F> struct Cond<true, T, F> { using type = T; };
+template <class T> using CleanProbe = typename Cond<HasFoo<T>, int, long>::type;
 struct Big { static constexpr long long value = 1099511627776LL; };
 struct Ok { static constexpr int value = 7; };
+struct NoFoo {};
 A<Big> a1;
 A<Big> a2;
 A<Ok> ok1;
 A<Ok> ok2;
+CleanProbe<NoFoo> p1;
+CleanProbe<NoFoo> p2;
 ";
     let (cache_len, errors) = run(errored_then_clean);
-    assert_eq!(cache_len, 1, "clean A<Ok> must still be cached in alias_cache");
+    assert_eq!(cache_len, 2, "clean A<Ok> and CleanProbe<NoFoo> must both cache in alias_cache");
     assert_eq!(errors.len(), 2, "clean uses must add no errors: {errors:?}");
 }

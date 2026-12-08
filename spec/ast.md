@@ -9000,8 +9000,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   spec/sema-templates.md §4.10): its rows are recorded at that first
   substitution, keyed by the alias template (§18.9.2), and a later use
   of the same specialization takes the cached type and records none. A
-  substitution that checked access, or whose error a SFINAE context
-  trapped, is not cached and is redone (its rows are kept once,
+  substitution that checked access or availability, created a lambda, had an
+  error trapped by a SFINAE context, or produced any error or
+  SFINAE-failure-class diagnostic regardless of mapped severity (such as
+  downgraded or suppressed `-Wc++11-narrowing`; WP-4828,
+  `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  redone (its rows are kept once,
   §18.9.1). When a declaration between two uses would change what the
   substitution finds (a better function for argument-dependent lookup
   of a dependent call in the aliased type), the program is ill-formed,

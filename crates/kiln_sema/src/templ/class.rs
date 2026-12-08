@@ -753,6 +753,7 @@ impl Sema<'_, '_> {
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
         let errors_before = self.diags.error_count();
+        let emitted_failures_before = self.emitted_failures.get();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
         } else {
@@ -787,6 +788,7 @@ impl Sema<'_, '_> {
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
             && self.diags.error_count() == errors_before
+            && self.emitted_failures.get() == emitted_failures_before
             && self.ast.exprs.lambdas.len() == lambdas;
         if let Some(k) = alias_key {
             if self.key_scope_records(k) {
@@ -882,10 +884,12 @@ impl Sema<'_, '_> {
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
-        // `decltype`) or that diagnosed a hard error with recovery (such as a
-        // narrowing NTTP conversion; WP-4828) is redone too, so every use fails
-        // ([temp.deduct.general]/8, [temp.alias]/2). One that created a lambda
-        // produces a fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        // `decltype`) or that produced any error or SFINAE-failure-class
+        // diagnostic regardless of mapped severity (such as downgraded or
+        // suppressed `-Wc++11-narrowing`; WP-4828) is redone too, so every use
+        // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
+        // [dcl.init.list]/7). One that created a lambda produces a fresh closure
+        // type at each use ([expr.prim.lambda.closure]/1).
         if cacheable && !availability_checked && !self.key_scopes.replaying_alias_root {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
@@ -925,6 +929,7 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         let capture = self.open_capture(true);
         let failures = self.failures.get();
+        let emitted_failures = self.emitted_failures.get();
         let access_checks = self.access_checks;
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
@@ -940,6 +945,7 @@ impl Sema<'_, '_> {
         self.lambda_mangle.end_probe(numbering, true);
         self.access_checks = access_checks;
         self.failures.set(failures);
+        self.emitted_failures.set(emitted_failures);
         let held = self.close_capture(capture);
         self.refile_stash(held.serial, true);
         if held.has_error() { None } else { result.ok() }
