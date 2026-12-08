@@ -418,8 +418,9 @@ impl Substituter<'_, '_, '_> {
                     let l = self.braced_list(b)?;
                     return Ok(self.sema.act_on_return_list(&l, loc));
                 }
+                let ret_place = v.and_then(|pat_v| self.sema.expr_type_place(pat_v));
                 let v = self.opt_expr(v)?;
-                Ok(self.sema.act_on_return(v, loc))
+                Ok(self.sema.with_selection_place(ret_place, |s| s.act_on_return(v, loc)))
             }
             StmtKind::IfStmt => self.if_stmt(s),
             StmtKind::WhileStmt => {

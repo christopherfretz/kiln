@@ -1970,6 +1970,34 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// Strict span-bounded lookup in the recent tail of `ast.written_refs` for
+    /// a written reference inside an expression's own source range (e.g.
+    /// `return (m);` or `return *p;`; WP-4790). Never crosses outside `span`.
+    pub(crate) fn recent_written_ref_in_span(&self, span: Span) -> Option<WrittenRefId> {
+        if !span.lo.is_valid() || !span.hi.is_valid() {
+            return None;
+        }
+        let sm = self.diags.sm();
+        let (file, lo_off) = sm.offset_of(sm.expansion_loc(span.lo))?;
+        let (hi_file, hi_off) = sm.offset_of(sm.expansion_loc(span.hi))?;
+        if hi_file != file || lo_off > hi_off {
+            return None;
+        }
+        let len = self.ast.written_refs.len();
+        let scan_lo = len.saturating_sub(64);
+        for i in (scan_lo..len).rev() {
+            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
+            if let Some((rf, ro)) = sm.offset_of(sm.expansion_loc(r.range.lo))
+                && rf == file
+                && ro >= lo_off
+                && ro <= hi_off
+            {
+                return Some(id);
+            }
+        }
+        None
+    }
+
     /// Attaches direct-construction / special-member `attempts` to the enclosing
     /// `KeyScope`, active attempt collector, active selection place, or exact
     /// `WrittenRef` at `site_loc` (never scans backwards across earlier

@@ -2046,10 +2046,8 @@ impl Sema<'_, '_> {
                     // [dcl.init.general]/16), as in clang.
 
                     candidate = self.copy_elision_candidate(e, ret);
-                    let ret_place = self.decl_type_place(fdecl).or_else(|| {
-                        self.recent_written_ref_at_loc(self.expr_loc(e), |_, _| true)
-                            .map(kiln_ast::written_refs::SelectionPlace::Written)
-                    });
+                    let operand_place = self.return_operand_place(e);
+                    let ret_place = operand_place.or_else(|| self.decl_type_place(fdecl));
                     let e = self
                         .with_selection_place(ret_place, |s| s.return_operand(e, ret, fdecl, loc));
                     let c = self.with_selection_place(ret_place, |s| {
@@ -2067,7 +2065,11 @@ impl Sema<'_, '_> {
                     // as odr-uses yet ([basic.def.odr]/5, WP-4011).
                     let declared_ret = auto_ret.unwrap_or(ret);
                     let deferred_ret_l2r = ret_dep && !self.ast.types.is_reference(declared_ret);
-                    Some(self.act_on_full_expr_in(c, loc, deferred_ret_l2r))
+                    let final_e = self.act_on_full_expr_in(c, loc, deferred_ret_l2r);
+                    if self.in_template() {
+                        self.note_expr_type_place(final_e, operand_place);
+                    }
+                    Some(final_e)
                 }
             }
         };
@@ -2084,6 +2086,35 @@ impl Sema<'_, '_> {
             f.returns.push(r);
         }
         r
+    }
+
+    /// Per-return-site `SelectionPlace` for the operand `e` of `return e;` so
+    /// multiple `return` statements in the same function never share the
+    /// function's declared return-type ref during same-class copy-init
+    /// (WP-4790).
+    fn return_operand_place(&self, e: ExprId) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        use kiln_ast::written_refs::SelectionPlace;
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let eloc = self.expr_loc(e);
+        let bloc = self.begin_loc(e);
+        if self.written_spec_key().is_some()
+            && let Some(sid) = self
+                .recent_spec_ref_at_loc(eloc)
+                .or_else(|| (bloc != eloc).then(|| self.recent_spec_ref_at_loc(bloc)).flatten())
+        {
+            return Some(SelectionPlace::Spec(sid));
+        }
+        if let Some(p) = self.current_selection_place() {
+            return Some(p);
+        }
+        self.recent_written_ref_at_loc(eloc, |_, _| true)
+            .or_else(|| {
+                (bloc != eloc).then(|| self.recent_written_ref_at_loc(bloc, |_, _| true)).flatten()
+            })
+            .or_else(|| self.recent_written_ref_in_span(self.expr_range(e)))
+            .map(SelectionPlace::Written)
     }
 
     /// Whether a local whose semantic context is `ctx` is declared in the

@@ -12876,19 +12876,38 @@ special-member, type-trait, and partial-specialization match attempts:
     conversion function* (variable copy-init `T x = e;`, copy-list-init
     `T x = {e};`, return `return e;`, aggregate member copy-init `Agg{e, ...}`,
     NSDMI copy-init `T m = e;`, default-argument copy-init `void f(T x = e);`,
-    call-argument copy-init `f(e)`, user-defined casts, and CWG2327
-    conversion-function initialization): `TokenLess(TokenLessId)` of the
-    `ConvertingCtor` or `ConversionFunction` row recorded at that conversion
-    site.
+    call-argument copy-init `f(e)`, user-defined casts, CWG2327
+    conversion-function initialization, contextual implicit conversions such as
+    `switch (q)` and `delete p`, and converted constant expressions):
+    `TokenLess(TokenLessId)` of the `ConvertingCtor` or `ConversionFunction`
+    row recorded at that conversion site.
+  - *Same-class copy-initialization* (which has no `ConvertingCtor` token-less
+    row per §18.15.2, e.g., when a templated constructor `M(T&&)` is tried
+    alongside `M(const M&)`):
+    - `return e;`: its own per-return site place — the `Spec(SpecRefId)` or
+      `Written(WrittenRefId)` of the return operand `e` at that `return`
+      statement (so multiple `return` statements in one function never share
+      the function's declared return-type ref; falling back to the declared
+      return-type ref only when `e` contains no written reference, such as
+      `return *this;`).
+    - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` of
+      the declarator's type specifier `M`.
+    - call-argument copy-initialization `take(r)`: the call site's
+      `Written(WrittenRefId)` (or `Spec(SpecRefId)` inside an instantiation).
   - *Other compiler-initiated selections* (range-for hooks, structured-binding
     hooks, `new`/`delete` allocators, coroutine hooks, and defaulted comparison
     members): `TokenLess(TokenLessId)` of that hook's row (§18.15).
   - *Direct-initialization, direct-list-initialization, default/value
-    initialization, explicit/functional casts, `new T(...)`, mem-initializers,
-    and implicit special-member subobject operations:* the exact
-    `Written(WrittenRefId)` (or `Spec(SpecRefId)` inside an instantiation) of
-    the constructed type specifier, cast target type, allocated type,
-    mem-initializer target, field type, or base specifier at that site.
+    initialization, explicit/functional casts, `new T(...)`, `sizeof(T)`,
+    mem-initializers, and implicit special-member subobject operations:* the
+    exact `Written(WrittenRefId)` of the constructed type specifier, cast
+    target type, allocated type, `sizeof` operand type, mem-initializer target,
+    field type, or base specifier at that site. Inside template instantiations,
+    dependent direct-initialization, casts, `new`, and `sizeof` expressions
+    (such as `T(42)`, `Box<T> b(t)`, `new T(...)`, and `sizeof(SP<T, ...>)`)
+    link to the template pattern's `Written(WrittenRefId)` ref at that
+    construct (or `Spec(SpecRefId)` when a per-specialization row exists, such
+    as a dependent NNS or member call).
   - *Class and variable template partial-specialization selection
     (`PartialMatch`):* the exact completing or selecting site where partial
     specialization matching or cached reuse of the completed specialization
@@ -12925,6 +12944,10 @@ special-member, type-trait, and partial-specialization match attempts:
   already-committed `Deduction` or `PartialMatch` key (`KeyMode::Skip`,
   memoized signature failure, or cached class/variable specialization reuse),
   that key is linked to **every** selection place that tried or reused it.
+  A memoized **successful** deduction hit is not counted as a reuse of nested
+  `PartialMatch` keys: its result is identical by construction, and any
+  selection change at the repeat call appears directly as a written-ref
+  difference at the call row itself.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`

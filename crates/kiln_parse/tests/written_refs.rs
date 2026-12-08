@@ -20593,6 +20593,171 @@ S<int *> *later_mention;
     });
 }
 
+/// WP-4790: contextual implicit conversions (`switch (q)`, `delete p`, and
+/// converted constant expressions `case C{}:`) collect failed conversion
+/// template `Deduction` keys and link them directly to the `TokenLess`
+/// (`ConversionFunction`) row at each conversion site.
+#[test]
+fn wp4790_contextual_conversion_attempt_links() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, TokenLessRole};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+
+    let src = r"
+struct Q {
+    template <class T, class = typename T::nope> operator T() const;
+    operator int() const;
+};
+int sw(Q q) { switch (q) { default: return 0; } }
+
+struct P {
+    template <class T, class = typename T::nope> operator T() const;
+    operator int*() const;
+};
+void dl(P p) { delete p; }
+
+struct C {
+    template <class T, class = typename T::nope> constexpr operator T() const { return 0; }
+    constexpr operator int() const { return 1; }
+};
+int cce(int x) { switch (x) { case C{}: return 1; default: return 0; } }
+";
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let tl_conv_at = |target: (u32, u32)| -> SelectionPlace {
+            ast.token_less_entries()
+                .find_map(|(id, r)| {
+                    (r.role == TokenLessRole::ConversionFunction && line_col(sm, r.loc) == target)
+                        .then_some(SelectionPlace::TokenLess(id))
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing TokenLess(ConversionFunction) at {target:?}:\n{dump}")
+                })
+        };
+
+        let p_sw = tl_conv_at((6, 23));
+        let p_dl = tl_conv_at((12, 23));
+        let p_cce = tl_conv_at((18, 36));
+
+        let ded_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded_keys.len(), 3, "expected 3 failed Deduction keys:\n{dump}");
+
+        let mut actual_places: Vec<SelectionPlace> = ded_keys
+            .iter()
+            .flat_map(|&(kid, _)| ast.subst_attempt_places(kid).iter().copied())
+            .collect();
+        actual_places.sort_unstable();
+        let mut expected_places = vec![p_sw, p_dl, p_cce];
+        expected_places.sort_unstable();
+        assert_eq!(
+            actual_places, expected_places,
+            "contextual conversion attempts must link strictly to ConversionFunction TokenLess rows:\n{dump}"
+        );
+        for p in [p_sw, p_dl, p_cce] {
+            assert_eq!(
+                ast.subst_attempts_at(p).len(),
+                1,
+                "each contextual conversion TokenLess row must link its failed Deduction key:\n{dump}"
+            );
+        }
+    });
+}
+
+/// WP-4790: same-class copy-initialization on `return e;` links to each
+/// return statement's own per-return-site place (never sharing the function's
+/// declared return-type ref across multiple `return` statements), while
+/// `M c = r;` links to the declarator type and `take(r)` to the call site.
+#[test]
+fn wp4790_same_class_return_copy_init_per_site_places() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+
+    let src = r"
+struct M {
+    M() = default;
+    M(const M&) = default;
+    template <class T, class = typename T::nope> M(T&&);
+};
+
+M two_returns(M& a, M& b, bool cond) {
+    if (cond) return a;
+    return b;
+}
+
+M same_var_twice(M& m, bool cond) {
+    if (cond) return m;
+    return m;
+}
+
+template <class T>
+T templ_two_returns(T& x, T& y, bool cond) {
+    if (cond) return x;
+    return y;
+}
+
+void take(M);
+void callers(M& r, bool cond) {
+    M c = r;
+    take(r);
+    (void)templ_two_returns(r, c, cond);
+}
+";
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+
+        // Declared return types (`M two_returns`, `M same_var_twice`, `T templ_two_returns`)
+        // must NOT receive any attempts from the `return` statements inside their bodies.
+        for ret_decl_coord in [(8, 1), (13, 1), (19, 1)] {
+            let p = SelectionPlace::Written(entry_at(refs, sm, ret_decl_coord));
+            assert!(
+                ast.subst_attempts_at(p).is_empty(),
+                "declared return-type ref at {ret_decl_coord:?} must NOT share return attempts:\n{dump}"
+            );
+        }
+
+        // Each of the 6 `return` sites, `M c = r;`, and `take(r)` gets its own distinct place.
+        let mut expected = vec![
+            SelectionPlace::Written(entry_at(refs, sm, (9, 22))), // return a
+            SelectionPlace::Written(entry_at(refs, sm, (10, 12))), // return b
+            SelectionPlace::Written(entry_at(refs, sm, (14, 22))), // return m (1st)
+            SelectionPlace::Written(entry_at(refs, sm, (15, 12))), // return m (2nd)
+            SelectionPlace::Written(entry_at(refs, sm, (20, 22))), // return x (template)
+            SelectionPlace::Written(entry_at(refs, sm, (21, 12))), // return y (template)
+            SelectionPlace::Written(entry_at(refs, sm, (26, 5))), // M c = r
+            SelectionPlace::Written(entry_at(refs, sm, (27, 5))), // take(r)
+        ];
+        expected.sort_unstable();
+        expected.dedup();
+        assert_eq!(expected.len(), 8, "all 8 sites must be distinct WrittenRef places");
+
+        let ded_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded_keys.len(), 1, "expected 1 failed M(T&&) Deduction key:\n{dump}");
+        let mut actual = ast.subst_attempt_places(ded_keys[0].0).to_vec();
+        actual.sort_unstable();
+        assert_eq!(
+            actual, expected,
+            "same-class copy-init attempts must link to each distinct per-return/decl/call site:\n{dump}"
+        );
+    });
+}
+
 const WP4789_OK_SRC: &str = "\
 namespace N {
   int f(int);
