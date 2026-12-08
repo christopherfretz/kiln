@@ -4877,11 +4877,12 @@ instantiation unless stated.
     `for`-init declarations starting with a cv-qualifier (`const`,
     `volatile`, `restrict`), storage-class specifier (`static`, `extern`,
     `thread_local`, `register`, `mutable`), `inline`, `constexpr`,
-    `constinit`, `typedef`, `signed`, `unsigned`, `short`, `long`, or
-    `__extension__` (other leading type-specifier keywords such as `int`,
-    `char`, `bool`, `double`, `void`, or `struct` are not delayed at
-    function scope because tentative-declarator cases keep the alias
-    note), and in-place variable / static-member
+    `constinit`, `typedef`, or `signed`/`unsigned`/`short`/`long` when
+    the next token is not `(` (known gap, WP-4903: other leading
+    type-specifier keywords such as `int`, `char`, `bool`, `double`,
+    `void`, or `struct` are not yet delayed at block / `for`-init scope
+    and currently emit an extra alias note that clang omits), and
+    in-place variable / static-member
     initializers (`begin_delayed_init_deprecation` /
     `end_delayed_deprecation_to`, including lambda expressions nested
     within an initializer while resetting across non-lambda local
