@@ -10804,12 +10804,16 @@ impl Sema<'_, '_> {
         }
         self.act_on_uninit_inner(v);
         self.note_uninit_var(v);
-        if self.ast.is_var_definition(v) {
+        let constinit_ok = if self.ast.is_var_definition(v) {
             self.check_static_tls(v, None);
-            self.check_constinit(v);
+            let ok = self.check_constinit(v);
             self.clang_section_var(v);
             self.unify_var_section(v);
-        }
+            ok
+        } else {
+            false
+        };
+        self.report_deferred_immediates(v, constinit_ok);
         self.check_consteval_only_var(v);
     }
 

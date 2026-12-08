@@ -10055,6 +10055,29 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   instead; a constructor's reason note is `'D' is an immediate
   constructor because the default initializer of 'm' contains a call to
   a consteval function 'h' and that call is not a constant expression`.
+  **Immediate-function references in defaults (WP-4911).** A default
+  argument or default member initializer holding a `DeclRefExpr` to an
+  immediate function (`consteval` or escalated `constexpr` template
+  specialization, via `&a<int>`, function-to-pointer decay `a<int>`,
+  reference binding, or `&Host::m<int>`) outside any immediate invocation,
+  unevaluated operand, lambda body, or direct call callee is similarly
+  deferred past the definition and checked at each use
+  (`default_immediate_refs`, `default_has_immediate_ref`, walking into
+  nested `CXXDefaultArgExpr`/`CXXDefaultInitExpr` and instantiating any
+  now-defined `constexpr` template specialization): in an
+  immediate-escalating constructor or function it escalates the user (a
+  constructor's reason note uses `evaluates the address of` via
+  `note_immediate_default_init_reason`, and written mem-initializers in
+  `check_immediate_refs` pass `member_init` the same way); otherwise it
+  reports `cannot take address of consteval|immediate function ... outside
+  of an immediate invocation` once per use. Freezing a member-function
+  pointer field in `kiln_oven` (`value.rs` `freeze_into`) also enforces
+  `check_not_immediate`, and default-initialized `constexpr`/`constinit`
+  variables (`check_class_default_init` + `act_on_uninit`) defer their
+  failed immediate constructor invocations to `report_deferred_immediates`
+  after the variable's constant-initialization check.
+  Tests: `expr.const/immediate-escalating-default-{init,arg-aggr,init-cxx20,init-clang22}.cpp`,
+  `expr.const/immediate-non-escalating-default-init-run.cpp`.
   An instantiation re-checks the defaults its shared expressions and
   rebuilt init lists use (`templ/subst/shared.rs`, `subst/exprs.rs`),
   so a template use is reported at the definition and at each
