@@ -2004,8 +2004,10 @@ impl Parser<'_, '_> {
         // delayed typos as soon as it is parsed, even inside an enclosing
         // full-expression (WP-399, WP-408).
         let typos = self.begin_typo_correction();
-        // [temp.names]/4: inside the parentheses `>` is an operator again.
-        let e = self.with_greater_op(true, Self::parse_expression);
+        // [temp.names]/4: inside the parentheses `>` is an operator again,
+        // and any nested type or expression is not a base-specifier or
+        // mem-initializer class-name.
+        let e = self.without_base_type_name(|p| p.with_greater_op(true, Self::parse_expression));
         self.correct_typos(typos, e.is_some());
         let invalid = self.s.exit_decltype(e, mark);
         let Some(e) = e else {

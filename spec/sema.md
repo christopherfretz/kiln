@@ -775,7 +775,10 @@ translation unit that fails costs about what it costs clang:
     at definition time (`[namespace.udecl]`, `[class.member.lookup]`,
     WP-4915; `diagnose_nested_name_ambiguity` applies the same class-scope
     check to `LookupKind::Nested`, `diagnose_base_class_ambiguity` checks
-    base-specifiers with type-only lookup, `try_dependent_member_q` and
+    base-specifiers with type-only lookup while `without_base_type_name`
+    clears `base_type_name`/`base_specifier` inside template-argument-lists,
+    `decltype`, and splice operands so nested names keep ordinary lookup,
+    `try_dependent_member_q` and
     destructor/pseudo-destructor lookups diagnose ambiguous
     current-instantiation member accesses and destructor type names, and
     `lexically_within` checks `declarator_records.first()` so out-of-line
@@ -783,7 +786,8 @@ translation unit that fails costs about what it costs clang:
     keys declarations the same way, and its candidate note names a
     record by its canonical type. Tests:
     `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
-    `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`.
+    `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`,
+    `class.derived/base-specifier-template-arg-lookup-neg.cpp`.
   - **Ambiguity through inline namespace sets** ([namespace.def.general]/7,
     [basic.lookup.general]/1, [basic.lookup.qual]/1; WP-3856). A name
     declared in a namespace and in an element of its inline namespace set

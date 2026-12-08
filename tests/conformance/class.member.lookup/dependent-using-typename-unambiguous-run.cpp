@@ -65,8 +65,11 @@ template <class T, class U>
 struct OverloadBox : T, U {
   using T::f;
   using U::f;
-  int call_int(int a) const { return this->f(a); }
-  int call_double(double d) const { return this->OverloadBox<T, U>::f(d); }
+  int call_int(int a) const { return f(a); }
+  int call_double(double d) const { return f(d); }
+  int call_double_qual(double d) const { return OverloadBox::f(d); }
+  int call_int_this(int a) const { return this->f(a); }
+  int call_double_this_qual(double d) const { return this->OverloadBox<T, U>::f(d); }
 };
 
 template <class T, class U>
@@ -114,15 +117,18 @@ int main() {
   OverloadBox<BaseA, BaseB> ob;
   if (ob.call_int(5) != 15) return 4;
   if (ob.call_double(1.0) != 20) return 5;
+  if (ob.call_double_qual(1.0) != 20) return 6;
+  if (ob.call_int_this(5) != 15) return 7;
+  if (ob.call_double_this_qual(1.0) != 20) return 8;
 
   NnsOnly<BaseA, NonTypeB> nns{{}, {}, {11}, {13}};
-  if (nns.a.w + nns.b.w != 24) return 6;
+  if (nns.a.w + nns.b.w != 24) return 9;
   NnsOnly<BaseA, NonTypeB>::Base1 nb1{{3}};
   NnsOnly<BaseA, NonTypeB>::Base2 nb2{{4}};
   NnsOnly<BaseA, NonTypeB>::Base3 nb3{{5}};
   ValFirst<BaseA, NonTypeB>::Base1 vb1{{6}};
   ValFirst<BaseA, NonTypeB>::Base2 vb2{{7}};
   ValFirst<BaseA, NonTypeB>::Base3 vb3{{8}};
-  if (nb1.v + nb2.v + nb3.v + vb1.v + vb2.v + vb3.v != 33) return 7;
+  if (nb1.v + nb2.v + nb3.v + vb1.v + vb2.v + vb3.v != 33) return 10;
   return 0;
 }

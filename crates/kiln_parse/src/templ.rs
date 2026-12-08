@@ -1407,9 +1407,11 @@ impl Parser<'_, '_> {
         // the scope being entered: in `F<T, typename X<T>::type>::f`,
         // `X<T>` is an ordinary dependent specialization, not the current
         // instantiation of `X` ([temp.dep.type]/1; clang parses template
-        // arguments with `EnteringContext` false).
+        // arguments with `EnteringContext` false). Likewise, arguments
+        // inside a base-specifier or mem-initializer are ordinary type-ids
+        // or expressions, not the base-specifier's class-name.
         let saved = self.s.set_entering_context(false);
-        let r = self.parse_template_arg_list_in();
+        let r = self.without_base_type_name(Self::parse_template_arg_list_in);
         self.s.set_entering_context(saved);
         r
     }
@@ -2477,6 +2479,18 @@ impl Parser<'_, '_> {
         self.base_specifier = saved_spec;
         self.base_type_name = saved;
         ty
+    }
+
+    /// Runs `f` outside any enclosing base-specifier or mem-initializer
+    /// class-name context, saving and restoring both `base_type_name` and
+    /// `base_specifier`.
+    pub(crate) fn without_base_type_name<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_type = std::mem::replace(&mut self.base_type_name, false);
+        let saved_spec = std::mem::replace(&mut self.base_specifier, false);
+        let r = f(self);
+        self.base_specifier = saved_spec;
+        self.base_type_name = saved_type;
+        r
     }
 
     pub(crate) fn typename_required(&self, ctx: DeclaratorContext) -> bool {
