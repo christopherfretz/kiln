@@ -4851,11 +4851,21 @@ instantiation unless stated.
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
     deprecated context: the current context or any enclosing semantic
     context is deprecated (clang `ShouldDiagnoseAvailabilityInContext`).
+    For a friend function or friend function template declaration
+    (WP-4848), `in_avail_context` unwraps the `Friend` wrapper to the
+    befriended function (or template pattern) so availability checks walk
+    the friend's semantic context (enclosing namespace or befriended class)
+    rather than the lexical befriending class, while friend type and class
+    template declarations remain in the befriending class; an
+    injected-class-name use carries no availability diagnostic of its own.
     Warnings for uses in a declaration's decl-specifiers, declarator and
     initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
-    point, and the parser opens one alone around a member-declaration's
-    decl-specifiers and first declarator (`begin_delayed_deprecation`);
+    point, and the parser opens one around a member-declaration's template
+    head, decl-specifiers, and each member-declarator
+    (`begin_delayed_deprecation`), unwrapping active qualified declarator
+    scopes (`depr_delay_ctx`) so uses in qualified friend or out-of-line
+    member declarators still wait for the declared entity;
     they are dropped when the declared entity is deprecated or in a
     deprecated context, discarded with a dropped access delay point
     (specialization class-head arguments), and otherwise join the

@@ -114,13 +114,44 @@ impl Sema<'_, '_> {
         self.pattern_of(info.template)
     }
 
+    /// Unwraps `ctx` to the semantic declaration whose availability and
+    /// enclosing semantic contexts govern uses in its decl-specifiers and
+    /// declarator (clang `ShouldDiagnoseAvailabilityInContext`).
+    ///
+    /// A friend function or friend function template is wrapped in a `Friend`
+    /// node whose context is the lexical befriending class, whereas the friend
+    /// itself lives in its semantic context (the enclosing namespace or, for a
+    /// qualified member friend, the befriended class). Friend type and class
+    /// template declarations remain in the befriending class. A template
+    /// declaration's availability attributes sit on its pattern.
+    fn avail_context_start(&self, ctx: DeclId) -> DeclId {
+        let mut d = ctx;
+        if self.kind_of(d) == DeclKind::Friend
+            && let kiln_ast::decl::FriendTarget::Decl(t) = self.ast.decls.friend_target(d)
+            && (self.kind_of(t).is_function() || self.kind_of(t) == DeclKind::FunctionTemplate)
+        {
+            d = t;
+        }
+        if matches!(
+            self.kind_of(d),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+        ) && let Some(p) = self.pattern_of(d)
+        {
+            d = p;
+        }
+        d
+    }
+
     /// Whether `ctx` or a context enclosing it is unavailable (`unavail`)
     /// or either deprecated or unavailable: a deprecated use there is not
     /// warned, an unavailable one only in an unavailable context (clang
     /// `ShouldDiagnoseAvailabilityInContext`, which walks the semantic
     /// contexts).
     fn in_avail_context(&mut self, ctx: DeclId, unavail: bool) -> bool {
-        let mut cur = Some(ctx);
+        let mut cur = Some(self.avail_context_start(ctx));
         for _ in 0..256 {
             let Some(x) = cur else { return false };
             let r = self.availability_verdict(x).result;
@@ -272,8 +303,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The context that opened the active deprecation delay point, unwrapping
+    /// any qualified declarator scopes entered while parsing the declarator
+    /// suffix (`friend void Other::dep_mf(Old*);`, `void Other::dep_mf(Old*)`).
+    fn depr_delay_ctx(&self) -> DeclId {
+        let mut cur = self.ctx;
+        for r in self.declarator_records.iter().rev() {
+            if r.ctx == cur {
+                cur = r.saved_ctx;
+            } else {
+                break;
+            }
+        }
+        cur
+    }
+
+    /// Whether the innermost open deprecation delay point belongs to the
+    /// current context (used by member template declarations to share the
+    /// delay point opened before their template head).
+    pub fn depr_point_is_current(&self) -> bool {
+        self.depr_points.last() == Some(&self.ctx)
+    }
+
     fn delay_alias_availability(&self) -> bool {
-        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+        self.func.is_none() && self.depr_points.last() == Some(&self.depr_delay_ctx())
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -347,7 +400,7 @@ impl Sema<'_, '_> {
         }
         let alias_template =
             self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
-        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
+        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.depr_delay_ctx()))
             || (alias_template && self.delay_alias_availability())
         {
             let level = self.depr_points.len();
@@ -469,6 +522,20 @@ impl Sema<'_, '_> {
     /// class, enumeration, typedef or alias is a use (a template name is
     /// not; its specialization is, [`Sema::diagnose_template_id_use`]).
     pub(crate) fn diagnose_type_name_use(&mut self, d: DeclId, loc: Loc) {
+        self.diagnose_type_name_use_in(d, loc, false);
+    }
+
+    /// Like [`Sema::diagnose_type_name_use`], suppressing availability
+    /// diagnostics when `injected_class_name` is true: in clang, an
+    /// injected-class-name is an implicit member declaration with no
+    /// availability attributes of its own, so `friend void f(DS*);` inside a
+    /// `[[deprecated]]` class `DS` does not warn on `DS` while `::DS` does.
+    pub(crate) fn diagnose_type_name_use_in(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        injected_class_name: bool,
+    ) {
         if matches!(
             self.kind_of(d),
             DeclKind::CXXRecord
@@ -477,7 +544,14 @@ impl Sema<'_, '_> {
                 | DeclKind::Typedef
                 | DeclKind::TypeAlias
         ) {
-            self.diagnose_deprecated(d, loc);
+            if injected_class_name {
+                self.module_note_use(d, loc);
+                self.emit_suppressed_diags(d, loc);
+                self.diagnose_if_use(d, loc);
+                self.warn_used_but_marked_unused(d, loc);
+            } else {
+                self.diagnose_deprecated(d, loc);
+            }
         }
     }
 

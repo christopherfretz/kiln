@@ -643,6 +643,14 @@ impl Sema<'_, '_> {
         self.lookup_name_dn(DeclName::ident(name), kind)
     }
 
+    /// Unqualified ordinary lookup without recording lookup marks or
+    /// tentative-parse counters, for side-effect-free queries such as
+    /// checking whether a resolved class name was found as an
+    /// injected-class-name.
+    pub(crate) fn lookup_name_unrecorded(&self, name: Symbol, kind: LookupKind) -> Found {
+        self.lookup_name_walk(DeclName::ident(name), kind, false, WalkPurpose::Lookup).0
+    }
+
     /// [`Sema::lookup_name`] for any declaration name: a name that is not
     /// an identifier (an operator-function-id) is never a parameter,
     /// template parameter or block-scope name here.

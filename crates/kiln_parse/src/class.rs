@@ -1989,8 +1989,15 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_member_declaration(&mut self) {
         // Deprecation warnings in the decl-specifiers and first declarator
         // wait for the member they declare (clang's `ParsingDeclRAIIObject`).
-        let level = self.s.begin_delayed_deprecation();
-        let saved = self.member_depr.replace(level);
+        // A recursive call from a member template head shares the enclosing
+        // delay point so template-head uses flush against the declared entity.
+        let own_depr = !(self.member_depr.is_some() && self.s.depr_point_is_current());
+        let (depr_level, saved) = if own_depr {
+            let level = self.s.begin_delayed_deprecation();
+            (Some(level), self.member_depr.replace(level))
+        } else {
+            (None, None)
+        };
         // The member's declarators claim its written names (spec/ast.md
         // §18.3).
         let wmark = self.member_ref_mark;
@@ -2002,8 +2009,10 @@ impl Parser<'_, '_> {
         self.ext_drop_lead();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
-        self.member_depr = saved;
-        self.s.end_delayed_deprecation_to(level, None);
+        if let Some(level) = depr_level {
+            self.member_depr = saved;
+            self.s.end_delayed_deprecation_to(level, None);
+        }
     }
 
     /// After empty decl-specifiers: no declarator that may omit them
@@ -2052,6 +2061,9 @@ impl Parser<'_, '_> {
             self.prohibit_friend_lead_attrs(&mut ds);
             self.bump();
             let d = self.act_on_member_decl_spec_only(&ds);
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, d);
+            }
             let group = Self::ext_group(&ds, d.as_slice());
             self.ext_finish(&group, begin);
             return;
@@ -2069,6 +2081,10 @@ impl Parser<'_, '_> {
         let mut group = self.s.group_after_specifiers(self.member_ref_mark);
         let mut ext_decls = Vec::new();
         loop {
+            if !first {
+                let level = self.s.begin_delayed_deprecation();
+                self.member_depr = Some(level);
+            }
             let mut d = Declarator::new(DeclaratorContext::Member, self.loc());
             d.friend = ds.friend.is_some();
             d.typedef = is_typedef;
@@ -2181,6 +2197,9 @@ impl Parser<'_, '_> {
                 if let Some(f) = target.or(parts.friend_decl) {
                     self.push_late(LateItem::Method { f, parts });
                 }
+            }
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, None);
             }
             if !self.next_declarator(&mut tmpl_group) {
                 break;
