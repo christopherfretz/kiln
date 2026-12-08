@@ -2789,9 +2789,23 @@ the name.
     attribute list to appear here` at the attribute (the scope token of
     a scoped one), and a using-declaration's are then checked on each
     declared using-declaration. GNU `__attribute__((...))` sequences
-    before `using` are recognized at namespace scope
-    (`at_attributed_using_with_gnu`) and block scope
-    (`at_gnu_attr_before_using`): at block scope, compat 22 also
+    before non-template `using` are dispatched to `using`
+    (`at_attributed_using_with_gnu`; WP-4883, WP-4954) at
+    translation-unit scope, after a braceless linkage-specification
+    (`extern "C++"` / `extern "C"`), and under clang >= 22 inside a
+    braced linkage-specification (`extern "C++" { ... }` /
+    `extern "C" { ... }`), as well as at block scope
+    (`at_gnu_attr_before_using`). Inside namespace bodies (including
+    inline and nested namespaces), `export` declarations (`export { ... }`
+    and `export <decl>`), and clang < 22 braced linkage-specifications,
+    only pure C++11/`alignas` prefixes (`at_attributed_using`) dispatch
+    to `using`; any leading attribute sequence containing GNU
+    `__attribute__((...))` (and any leading attribute sequence after
+    `__extension__`) is rejected via `parse_rejected_attr_using` with
+    `expected unqualified-id` at `using` (checking post-GNU
+    C++11/`alignas` runs in type position and skipping semantic
+    declaration-attribute checks on dropped runs, matching clang 19 and
+    clang 22). At block scope, compat 22 also
     accepts following `[[...]]`/`alignas` specifiers in the same leading
     sequence and rejects leading attributes on block-scope
     using-directives, using-declarations, and using-enum-declarations

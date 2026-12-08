@@ -579,6 +579,48 @@ impl Parser<'_, '_> {
         self.parse_using_leading(&attrs, Some(at))
     }
 
+    /// Leading attribute-specifier-seq before `using` in a namespace-scope
+    /// context where clang does not dispatch it to `using` (any sequence
+    /// containing GNU `__attribute__((...))` inside `namespace { ... }`,
+    /// `export`, or clang < 22 braced linkage-specifications; or any attribute
+    /// sequence after `__extension__`, where `in_decl_specs` is true).
+    ///
+    /// C++11/`alignas` runs before the first decl-specifier (`!in_decl_specs`)
+    /// and all GNU runs are parsed for syntax and parse-time argument checks
+    /// only (dropped without semantic declaration-attribute checks); any
+    /// C++11/`alignas` runs once inside decl-specifiers are checked in type
+    /// position (matching clang's `ParseDeclarationSpecifiers` trailing
+    /// attributes); then `using` is rejected with `expected unqualified-id`
+    /// and skipped to `;`.
+    pub(crate) fn parse_rejected_attr_using(&mut self, mut in_decl_specs: bool) {
+        let mut post_spec_cxx11 = Vec::new();
+        loop {
+            if self.at_kw(Kw::Attribute) {
+                in_decl_specs = true;
+                self.parse_gnu_attr_seq_dropped();
+            } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                if in_decl_specs {
+                    let held = self.s.hold_unknown_attrs();
+                    let mark = self.s.held_attr_diag_mark();
+                    self.parse_cxx11_attr_seq(&mut post_spec_cxx11);
+                    self.s.discard_held_attr_diags_from(mark);
+                    self.s.release_unknown_attrs(held);
+                } else {
+                    self.parse_cxx11_attr_seq_dropped(None);
+                }
+            } else {
+                break;
+            }
+        }
+        if !post_spec_cxx11.is_empty() {
+            self.s.act_on_type_position_attrs(&mut post_spec_cxx11, false);
+        }
+        if self.at_kw(Kw::Using) {
+            self.error_here(DiagId::parse_expected_unqualified_id);
+        }
+        self.skip_to_semi();
+    }
+
     /// A `using` declaration after the attribute-specifier-seq `attrs`
     /// that starts at `at` (clang `ParseUsingDirectiveOrDeclaration`):
     /// they appertain to a using-directive ([namespace.udir]/1); before
