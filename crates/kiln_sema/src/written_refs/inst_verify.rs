@@ -156,25 +156,34 @@ impl Sema<'_, '_> {
             || decl.has(DeclFlags::IMPLICIT)
             || self.template_of(inst).is_some()
             || !Self::is_verified_decl_kind(decl.kind())
+            || (decl.kind() == DeclKind::ParmVar && self.unowned_params.contains(&inst))
         {
             return;
         }
-        let Some(pat) = self.written_pattern_decl_for(inst) else { return };
+        let Some((pat, recorded_specs)) = self.written_pattern_and_specs_for(inst) else {
+            return;
+        };
         let Some(entries) = index.by_pattern.get(&pat) else { return };
         if ast.decls.get(pat).has(DeclFlags::INVALID) {
             return;
         }
-        if decl.ty().is_some_and(|t| self.is_dependent_type(t)) {
+        let inst_ty = ast.decls.typedef(inst).map(|td| td.underlying).or_else(|| decl.ty());
+        if inst_ty.is_some_and(|t| self.is_dependent_type(t)) {
             return;
         }
         let Some(ctx) = decl.ctx() else { return };
         if self.is_dependent_ctx(ctx) {
             return;
         }
-        let Some((spec, alt_spec)) = self.inst_spec_owner(inst, pat, ctx) else { return };
-        if ast.decls.get(spec).has(DeclFlags::INVALID)
-            || ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-        {
+        let specs = self.collect_inst_spec_owners(inst, pat, ctx, recorded_specs);
+        let Some(&spec) = specs.first() else { return };
+        if specs.iter().any(|&s| {
+            ast.decls.get(s).has(DeclFlags::INVALID)
+                || ast.decls.subst_failed(s).is_some()
+                || ast
+                    .spec_info(s)
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+        }) {
             return;
         }
 
@@ -189,7 +198,8 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let pat_ty_decl = ast.decls.get(pat).ty();
+        let pat_ty_decl =
+            ast.decls.typedef(pat).map(|td| td.underlying).or_else(|| ast.decls.get(pat).ty());
         let has_bit_width = ast.decls.field(pat).and_then(|f| f.bit_width).is_some();
         if !is_fn
             && !has_bit_width
@@ -198,8 +208,7 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let has_empty_pack =
-            self.spec_has_empty_pack(spec) || alt_spec.is_some_and(|a| self.spec_has_empty_pack(a));
+        let has_empty_pack = specs.iter().any(|&s| self.spec_has_empty_pack(s));
         if has_empty_pack && pat_ty_decl.is_some_and(|t| self.type_has_pack_expansion(t)) {
             return;
         }
@@ -208,7 +217,6 @@ impl Sema<'_, '_> {
         let span_opt = self.templ.decl_type_spans.get(&pat).copied();
         let begin_loc = ast.decls.cold.begin_loc.get(pat).copied();
         let pat_loc = ast.decls.get(pat).loc();
-        let spec_loc = ast.decls.get(spec).loc();
         let pat_template = self.enclosing_template_decl(pat);
         let refs = &ast.written_refs;
 
@@ -223,8 +231,7 @@ impl Sema<'_, '_> {
             } else if !self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start) {
                 continue;
             }
-            if index.live_spec_rows.contains(&(occ.wid, spec))
-                || alt_spec.is_some_and(|a| index.live_spec_rows.contains(&(occ.wid, a)))
+            if specs.iter().any(|&s| index.live_spec_rows.contains(&(occ.wid, s)))
                 || index.keyed_entries.contains(&occ.wid)
             {
                 continue;
@@ -232,15 +239,7 @@ impl Sema<'_, '_> {
             let r = refs.get(occ.wid);
             if index.miss_locs.contains(&r.range.lo)
                 || index.miss_locs.contains(&occ.at)
-                || Self::miss_covers_decl(
-                    &index.miss_by_spec,
-                    spec,
-                    alt_spec,
-                    pat_template,
-                    ast.tu,
-                    pat_loc,
-                    spec_loc,
-                )
+                || self.miss_covers_decl(&index.miss_by_spec, &specs, pat_template, ast.tu, pat_loc)
             {
                 continue;
             }
@@ -263,20 +262,69 @@ impl Sema<'_, '_> {
         self.diag(DiagId::drv_verify_written_refs, spell).arg(msg).emit(self.diags);
     }
 
-    /// Walks `instantiated_from` to the written pattern declaration for `inst`.
-    fn written_pattern_decl_for(&self, inst: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.instantiated_from(inst)?;
+    /// Walks `verified_inst_patterns`, `instantiated_from`, and
+    /// `written_tl_patterns` to the written pattern declaration for `inst`,
+    /// collecting any concrete specialization owners observed along the chain.
+    ///
+    /// Returns `None` if `inst` is not instantiated or was created only inside
+    /// a non-recording frame (`verified_inst_patterns` recorded `spec == None`
+    /// and there is no `instantiated_from` link).
+    fn written_pattern_and_specs_for(&self, inst: DeclId) -> Option<(DeclId, Vec<DeclId>)> {
+        let mut specs = Vec::new();
+        let mut non_recording_only = false;
+        let step =
+            |d: DeclId, specs: &mut Vec<DeclId>, non_recording_only: &mut bool| -> Option<DeclId> {
+                if let Some(&(pat, spec_opt)) =
+                    self.key_scopes.verified_inst_patterns.as_ref().and_then(|m| m.get(&d))
+                {
+                    if let Some(s) = spec_opt {
+                        if !kiln_ast::templates::is_template_kind(self.kind_of(s))
+                            && !specs.contains(&s)
+                        {
+                            specs.push(s);
+                        }
+                    } else if self.ast.instantiated_from(d).is_none() {
+                        *non_recording_only = true;
+                    }
+                    return Some(pat);
+                }
+                self.ast.instantiated_from(d).or_else(|| self.written_tl_patterns.get(&d).copied())
+            };
+        let mut cur = step(inst, &mut specs, &mut non_recording_only)?;
         if cur == inst {
             return None;
         }
         for _ in 0..32 {
-            let Some(next) = self.ast.instantiated_from(cur) else { break };
+            let Some(next) = step(cur, &mut specs, &mut non_recording_only) else { break };
             if next == cur {
                 break;
             }
             cur = next;
         }
-        Some(cur)
+        if non_recording_only && specs.is_empty() {
+            return None;
+        }
+        Some((cur, specs))
+    }
+
+    fn collect_inst_spec_owners(
+        &self,
+        inst: DeclId,
+        pat: DeclId,
+        ctx: DeclId,
+        mut recorded: Vec<DeclId>,
+    ) -> Vec<DeclId> {
+        if let Some((primary, alt)) = self.inst_spec_owner(inst, pat, ctx) {
+            if !recorded.contains(&primary) {
+                recorded.push(primary);
+            }
+            if let Some(a) = alt
+                && !recorded.contains(&a)
+            {
+                recorded.push(a);
+            }
+        }
+        recorded
     }
 
     /// Returns `(primary_spec, optional_enclosing_spec)` for `inst` in `ctx`.
@@ -324,8 +372,16 @@ impl Sema<'_, '_> {
             if !ast.decls.get(ctx).kind().is_function() {
                 return None;
             }
-            if ast.spec_info(ctx).is_some() {
-                return Some((ast.first(ctx), None));
+            if let Some((_, info)) = ast.spec_info(ctx) {
+                // Constrained placeholder parameters (`C<typename T::X> auto p`)
+                // on a function template or generic lambda are associated
+                // constraints keyed by `constraint_spec_key(info.template)`
+                // (spec/ast.md §18.9.2).
+                let constraint_owner = self
+                    .pattern_of(info.template)
+                    .map(|p| ast.first(p))
+                    .filter(|&p| p != ast.first(ctx));
+                return Some((ast.first(ctx), constraint_owner));
             }
             let parent = ast.decls.get(ctx).ctx()?;
             return Some((ast.first(parent), Some(ast.first(ctx))));
@@ -342,6 +398,17 @@ impl Sema<'_, '_> {
                     ));
                 }
                 k if k.is_function() => {
+                    // A non-generic lambda's call operator records rows under
+                    // its enclosing instantiation (`LambdaSubstitution` is
+                    // transparent in `written_spec_context_with`).
+                    if ast.spec_info(cur).is_none()
+                        && self.lambda_of_call_op(cur).is_some()
+                        && let Some(closure) = ast.decls.get(cur).ctx()
+                        && let Some(&owner) = ast.decls.cold.closure_owner.get(closure)
+                    {
+                        cur = owner;
+                        continue;
+                    }
                     return Some((ast.first(cur), first_record));
                 }
                 DeclKind::CXXRecord => {
@@ -492,20 +559,20 @@ impl Sema<'_, '_> {
         None
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn miss_covers_decl(
+        &self,
         miss_by_spec: &FxHashMap<DeclId, Vec<Loc>>,
-        spec: DeclId,
-        alt_spec: Option<DeclId>,
+        specs: &[DeclId],
         pat_template: Option<DeclId>,
         tu: DeclId,
         pat_loc: Loc,
-        spec_loc: Loc,
     ) -> bool {
         if miss_by_spec.contains_key(&tu) {
             return true;
         }
-        for candidate in [Some(spec), alt_spec, pat_template].into_iter().flatten() {
+        let ast = &self.ast;
+        for candidate in specs.iter().copied().chain(pat_template) {
+            let spec_loc = ast.decls.get(candidate).loc();
             if let Some(locs) = miss_by_spec.get(&candidate)
                 && locs.iter().any(|&l| l == pat_loc || l == spec_loc)
             {
@@ -693,5 +760,203 @@ mod tests {
             s.report_written_ref_faults();
             assert!(sink.take().is_empty());
         });
+    }
+
+    fn push_dep_proto_ref(
+        s: &mut Sema<'_, '_>,
+        f_pat: DeclId,
+        pat_owner: DeclId,
+        dep_x: QualType,
+        at_x: Loc,
+    ) -> WrittenRefId {
+        let p = s.ast.builder().param(f_pat, DeclName::EMPTY, at_x, dep_x, 0, 0);
+        s.ast.written_refs.note_prototype_param(p, Some(pat_owner));
+        let wid = s
+            .ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(at_x, at_x.with_offset(1)),
+                entity: None,
+                found: None,
+                enclosing: Some(p),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .expect("written ref");
+        s.ast.written_refs.note_pattern_node(PatternNode::Type(dep_x, at_x), wid);
+        wid
+    }
+
+    fn add_local_decl_pair(
+        s: &mut Sema<'_, '_>,
+        kind: kiln_ast::decl::DeclKind,
+        (f_pat, f_spec): (DeclId, DeclId),
+        name: kiln_source::symbol::Symbol,
+        (begin, at_name, at_x): (Loc, Loc, Loc),
+        (dep_x, pat_ty, inst_ty): (QualType, QualType, QualType),
+    ) -> (DeclId, DeclId, WrittenRefId) {
+        use kiln_ast::decl::{DeclKind, VarSpec};
+        let (pat, inst) = match kind {
+            DeclKind::Var => (
+                s.ast.builder().var(
+                    DeclHead::new(f_pat, DeclName::ident(name), at_name),
+                    pat_ty,
+                    VarSpec::new(),
+                    None,
+                ),
+                s.ast.builder().var(
+                    DeclHead::new(f_spec, DeclName::ident(name), at_name),
+                    inst_ty,
+                    VarSpec::new(),
+                    None,
+                ),
+            ),
+            _ => (
+                s.ast.builder().typedef(
+                    DeclHead::new(f_pat, DeclName::ident(name), at_name),
+                    kind,
+                    pat_ty,
+                    None,
+                ),
+                s.ast.builder().typedef(
+                    DeclHead::new(f_spec, DeclName::ident(name), at_name),
+                    kind,
+                    inst_ty,
+                    None,
+                ),
+            ),
+        };
+        let _ = s.ast.decls.cold.begin_loc.insert(pat, begin);
+        let wid = push_dep_proto_ref(s, f_pat, pat, dep_x, at_x);
+        (pat, inst, wid)
+    }
+
+    fn push_live_spec_ref(s: &mut Sema<'_, '_>, entry: WrittenRefId, spec: DeclId) {
+        s.ast.written_refs.push_spec(SpecRef {
+            entry,
+            spec,
+            entity: Some(spec),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Qualified,
+            unkeyed: 0,
+        });
+    }
+
+    #[test]
+    fn wp4755_verifier_flags_local_var_typedef_and_alias_silent_drops() {
+        use kiln_ast::decl::{DeclKind, FnSpec};
+
+        let sm = SourceManager::new();
+        let src = "template<class T> void f() { typename T::X (*c)(typename T::X), (*d)(typename T::X); typedef typename T::X (*td1)(typename T::X), (*td2)(typename T::X); using ta = typename T::X (*)(typename T::X); }";
+        let fid = sm.add_virtual("local.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let off =
+            |needle: &str| base.with_offset(u32::try_from(src.find(needle).unwrap()).unwrap());
+
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let (f_sym, d_sym, td2_sym, ta_sym, x_sym) = (
+            interner.intern("f"),
+            interner.intern("d"),
+            interner.intern("td2"),
+            interner.intern("ta"),
+            interner.intern("X"),
+        );
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+        s.ast.written_refs.set_on(true);
+        s.set_verify_written_refs(true);
+
+        let tu = s.ast.tu;
+        let void_fn_ty =
+            s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let mk_fn = |s: &mut Sema<'_, '_>| {
+            s.ast.builder().function(
+                DeclHead::new(tu, DeclName::ident(f_sym), off("f()")),
+                DeclKind::Function,
+                void_fn_ty,
+                FnSpec::new(),
+                None,
+            )
+        };
+        let (f_pat, f_spec) = (mk_fn(&mut s), mk_fn(&mut s));
+        s.ast.templates.set_instantiated_from(f_spec, f_pat);
+
+        let t_ty = s.ast.types.template_type_parm(f_pat, 0, 0, false);
+        let nns = s.ast.types.nns(Nns::Type { prefix: None, ty: t_ty.into(), template_kw: false });
+        let dep_x = s.ast.types.dependent_name(TagKeyword::Typename, nns, x_sym);
+        let fn_pat_ty = s.ast.types.function(dep_x, &[dep_x], FuncInfo::default(), ExcSpec::None);
+        let fn_inst_ty = s.ast.types.function(
+            QualType::INT,
+            &[QualType::INT],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let tys = (dep_x, s.ast.types.pointer_to(fn_pat_ty), s.ast.types.pointer_to(fn_inst_ty));
+
+        let defs = [
+            (
+                DeclKind::Var,
+                d_sym,
+                off("typename T::X (*c)"),
+                off("(*d)").with_offset(2),
+                off("(*d)(typename T::X)").with_offset(17),
+            ),
+            (
+                DeclKind::Typedef,
+                td2_sym,
+                off("typedef typename"),
+                off("(*td2)").with_offset(2),
+                off("(*td2)(typename T::X)").with_offset(19),
+            ),
+            (
+                DeclKind::TypeAlias,
+                ta_sym,
+                off("using ta"),
+                off("ta ="),
+                off("(*)(typename T::X)").with_offset(16),
+            ),
+        ];
+        let pairs: Vec<_> = defs
+            .into_iter()
+            .map(|(k, sym, b, n, x)| {
+                add_local_decl_pair(&mut s, k, (f_pat, f_spec), sym, (b, n, x), tys)
+            })
+            .collect();
+
+        assert!(s.push_inst_frame(
+            crate::templ::stack::FrameKind::FunctionSpec,
+            f_spec,
+            f_pat,
+            off("(*d)"),
+        ));
+        for &(pat, inst, _) in &pairs {
+            s.note_verified_inst_pattern(inst, pat);
+        }
+        s.pop_inst_frame();
+
+        s.report_written_ref_faults();
+        let diags = sink.take();
+        assert_eq!(diags.len(), 3, "{diags:?}");
+        assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+        for name in ["'d'", "'td2'", "'ta'"] {
+            assert!(diags.iter().any(|d| d.message.contains(name)), "{diags:?}");
+        }
+
+        for &(_, _, entry) in &pairs {
+            push_live_spec_ref(&mut s, entry, f_spec);
+        }
+        s.report_written_ref_faults();
+        assert!(sink.take().is_empty());
     }
 }

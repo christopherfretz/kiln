@@ -19859,6 +19859,35 @@ Pass<S2> p2; Pass<S2>::Inner i2;
 void use() { fn<S1>(); fn<S2>(); }
 ",
     ),
+    (
+        "local_function_template_decls",
+        "\
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template<class T> void f() {
+  typename T::X a, (*c)(typename T::X) = nullptr, (*d)(typename T::X) = nullptr;
+  static typename T::X (*e)(typename T::X), (*g)(typename T::X);
+  for (typename T::X (*i)(typename T::X) = nullptr, (*j)(typename T::X) = nullptr; false; ) {
+    (void)i; (void)j;
+  }
+  typedef typename T::X (*td1)(typename T::X), (*td2)(typename T::X);
+  using ta1 = typename T::X (*)(typename T::X);
+  {
+    typename T::X (*bn1)(typename T::X) = nullptr, (*bn2)(typename T::X) = nullptr;
+    (void)bn1; (void)bn2;
+  }
+  auto lam = []() {
+    typename T::X (*la)(typename T::X) = nullptr, (*lb)(typename T::X) = nullptr;
+    typedef typename T::X (*ltd1)(typename T::X), (*ltd2)(typename T::X);
+    using lta = typename T::X (*)(typename T::X);
+    (void)la; (void)lb; (void)(ltd1)nullptr; (void)(ltd2)nullptr; (void)(lta)nullptr;
+  };
+  lam();
+  (void)a; (void)c; (void)d; (void)e; (void)g; (void)(td1)nullptr; (void)(td2)nullptr; (void)(ta1)nullptr;
+}
+void use() { f<S1>(); f<S2>(); }
+",
+    ),
 ];
 
 fn check_wp4755_case(name: &str, src: &str, std: kiln_lex::Std, compat: u32, keys: bool) {

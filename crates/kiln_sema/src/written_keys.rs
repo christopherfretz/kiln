@@ -468,6 +468,13 @@ pub(crate) struct KeyScopes {
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
+    /// Verifier-only map from an instantiated declaration without an AST
+    /// `instantiated_from` link (e.g. local `Var`, `static` local, `for`-init,
+    /// range-`for` loop variable, `catch` handler, local `Typedef`/`TypeAlias`,
+    /// local `extern` `Function`, or `ParmVar`) to `(pattern_decl, spec_owner)`
+    /// observed at instantiation time (WP-4755). Absent unless
+    /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
@@ -748,6 +755,25 @@ impl Sema<'_, '_> {
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
         if !verify {
             self.key_scopes.shadow_failed_repeats.clear();
+        }
+    }
+
+    /// Enables verifier-only tracking of instantiated declarations whose
+    /// pattern link is not stored in `Ast::instantiated_from`
+    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
+    pub fn set_verify_written_refs(&mut self, verify: bool) {
+        self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+    }
+
+    /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
+    /// instantiation verifier when `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    pub(crate) fn note_verified_inst_pattern(&mut self, inst: DeclId, pattern: DeclId) {
+        if inst == pattern || self.key_scopes.verified_inst_patterns.is_none() {
+            return;
+        }
+        let spec = self.written_spec_key().map(|s| self.ast.first(s));
+        if let Some(map) = &mut self.key_scopes.verified_inst_patterns {
+            map.insert(inst, (pattern, spec));
         }
     }
 

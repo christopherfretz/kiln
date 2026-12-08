@@ -682,6 +682,7 @@ impl Substituter<'_, '_, '_> {
         let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
         if let Some(v) = v {
             self.locals.insert(d, super::DeclOrPack::Decl(v));
+            self.sema.note_verified_inst_pattern(v, d);
             self.note_active_fn_local(v);
         }
         Ok(v)
@@ -900,6 +901,7 @@ impl Substituter<'_, '_, '_> {
                 (ds, v)
             };
             self.locals.insert(lv, super::DeclOrPack::Decl(v));
+            self.sema.note_verified_inst_pattern(v, lv);
             if !self.sema.act_on_for_range_decl(&ds, v) {
                 return Err(SubstFail);
             }
@@ -1138,6 +1140,7 @@ impl Substituter<'_, '_, '_> {
             DeclKind::Function => {
                 let x = self.function_decl(d, DeclaratorContext::Block, None)?;
                 self.sema.ast.templates.set_instantiated_from(x, d);
+                self.sema.note_verified_inst_pattern(x, d);
                 self.local_asm_label(d, x);
                 self.locals.insert(d, super::DeclOrPack::Decl(x));
                 Ok(x)

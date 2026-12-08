@@ -8306,8 +8306,12 @@ classification for the supported patterns.
   declared type (or bit-field width, or leading function return type) of
   each concretely instantiated `Field`, `Var`, `Typedef`, `TypeAlias`,
   `ParmVar`, `Function`, `CXXMethod`, or `CXXConversion` declaration —
-  including unowned function-prototype parameters attributed via
-  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  including local declarations of instantiated function templates (`Var`,
+  `static` locals, `for`-init, range-`for`, `catch`, local `Typedef` and
+  `TypeAlias`, local `extern` functions, and lambda locals/parameters)
+  tracked via a transient verify-only pattern map alongside
+  `instantiated_from`, and unowned function-prototype parameters attributed
+  via `prototype_param_owner` — and emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
