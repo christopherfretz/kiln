@@ -19971,3 +19971,41 @@ fn wp4755_shared_declspec_multi_declarator_shapes() {
         }
     }
 }
+
+#[test]
+fn wp4755_unowned_dependent_catch_emits_spec_miss() {
+    let src = "\
+struct S1 { struct X {}; };
+template<class T> void f() {
+  try {} catch (typename T::X (*e)(typename T::X)) { (void)e; }
+}
+void u() { f<S1>(); }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("catch.cpp", src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+    assert!(
+        !tu.ast.written_refs.spec_misses().is_empty(),
+        "unowned dependent catch handler must fail closed with a SpecMiss (WP-4805)"
+    );
+}

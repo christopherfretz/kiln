@@ -470,10 +470,10 @@ pub(crate) struct KeyScopes {
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
     /// Verifier-only map from an instantiated declaration without an AST
     /// `instantiated_from` link (e.g. local `Var`, `static` local, `for`-init,
-    /// range-`for` loop variable, `catch` handler, local `Typedef`/`TypeAlias`,
-    /// local `extern` `Function`, or `ParmVar`) to `(pattern_decl, spec_owner)`
-    /// observed at instantiation time (WP-4755). Absent unless
-    /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    /// range-`for` loop variable, local `Typedef`/`TypeAlias`, local `extern`
+    /// `Function`, or `ParmVar`; `catch` handler occurrences are tracked by
+    /// WP-4805) to `(pattern_decl, spec_owner)` observed at instantiation time
+    /// (WP-4755). Absent unless `KILN_VERIFY_WRITTEN_REFS=1` is active.
     pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,

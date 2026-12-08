@@ -8307,12 +8307,14 @@ classification for the supported patterns.
   each concretely instantiated `Field`, `Var`, `Typedef`, `TypeAlias`,
   `ParmVar`, `Function`, `CXXMethod`, or `CXXConversion` declaration —
   including local declarations of instantiated function templates (`Var`,
-  `static` locals, `for`-init, range-`for`, `catch`, local `Typedef` and
-  `TypeAlias`, local `extern` functions, and lambda locals/parameters)
-  tracked via a transient verify-only pattern map alongside
-  `instantiated_from`, and unowned function-prototype parameters attributed
-  via `prototype_param_owner` — and emits `drv_verify_written_refs` if it
-  received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
+  `static` locals, `for`-init, range-`for`, local `Typedef` and
+  `TypeAlias`, local `extern` functions, and lambda locals/parameters;
+  `catch` handler occurrences are tracked by WP-4805 and fail closed with
+  a `SpecMiss` when unowned) tracked via a transient verify-only pattern
+  map alongside `instantiated_from`, and unowned function-prototype
+  parameters attributed via `prototype_param_owner` — and emits
+  `drv_verify_written_refs` if it received neither a live `SpecRef`/keyed
+  row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
