@@ -2073,13 +2073,25 @@ object type 'A::template X<int>' is not a function or function pointer"
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
-inside `C`'s definition) is rebuilt at instantiation without a
-completeness check while that specialization is being defined (clang
+inside `C`'s definition, or a `CXXDependentScopeMemberExpr` carrying its
+definition-time found set in `TemplateTables::dependent_member_found`
+such as `decltype(((X*)nullptr)->fn(1))` / `decltype((*(X*)nullptr).fn(1))`
+naming dependent using-declarations, own members, or non-dependent base
+members) is rebuilt at instantiation without a completeness check while
+that specialization is being defined (clang
 `TreeTransform::RebuildMemberExpr` does not call `RequireCompleteType`;
 `Sema::pattern_member_access`, set by `subst/exprs.rs` for the rebuild
 and read once by `member_object`): libstdc++ 16 `__normal_iterator`'s
 `friend auto operator-(...) -> decltype(l.base() - r.base())` (WP-525,
-`temp.inst/friend-trailing-decltype-current-instantiation.cpp`).
+`temp.inst/friend-trailing-decltype-current-instantiation.cpp`) and
+member declarations naming dependent-using or overloaded current-instantiation
+members (WP-4921,
+`temp.dep.expr/current-instantiation-member-access-in-class-def.cpp`,
+`expr.ref/member-access-incomplete-dependent-reject.cpp`). Member accesses
+without a definition-time found set (forward-declared incomplete classes,
+dependent-base members without a preceding `using`, `using`-declarations
+appearing after the access, or non-current instantiations) continue to
+require a complete object type per `[expr.ref]/4`.
 
 The unnamed object of an anonymous struct or union in a member access
 the pattern resolved (`ct->a` is `ct->(anonymous union).a`, the first

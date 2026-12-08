@@ -1872,7 +1872,8 @@ impl Substituter<'_, '_, '_> {
             self.expand_dependent_member_found(e, qual.map(|q| q.ctx).or(bound_owner), loc)?;
         let trapped = self.sema.sfinae_errors();
         let r = if let Some(found) = pre_found {
-            self.sema.act_on_template_member_found(
+            let prev = std::mem::replace(&mut self.sema.pattern_member_access, true);
+            let r = self.sema.act_on_template_member_found(
                 base,
                 qual,
                 bound_owner,
@@ -1883,9 +1884,12 @@ impl Substituter<'_, '_, '_> {
                 loc,
                 op,
                 arrow,
-            )
+            );
+            self.sema.pattern_member_access = prev;
+            r
         } else if bound_owner.is_some() {
-            self.sema.act_on_template_member_bound(
+            let prev = std::mem::replace(&mut self.sema.pattern_member_access, true);
+            let r = self.sema.act_on_template_member_bound(
                 base,
                 bound_owner,
                 name,
@@ -1894,7 +1898,9 @@ impl Substituter<'_, '_, '_> {
                 loc,
                 op,
                 arrow,
-            )
+            );
+            self.sema.pattern_member_access = prev;
+            r
         } else {
             self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
         };
