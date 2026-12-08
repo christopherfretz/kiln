@@ -74,7 +74,11 @@ fn nth_member(
     name: &str,
     nth: usize,
 ) -> kiln_ast::DeclId {
-    ast.members(scope)
+    let mut openings: Vec<kiln_ast::DeclId> = ast.redecls_of(scope).collect();
+    openings.reverse();
+    openings
+        .into_iter()
+        .flat_map(|op| ast.members(op))
         .filter(|&d| {
             ast.decls.get(d).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
         })
@@ -303,6 +307,29 @@ namespace N {
 }
 void N::g() {}
 int main() { N::g(); return N::h(Box<int>{42}) != 42; }
+",
+    },
+    ValidFnTemplateCase {
+        label: "placed-after-earliest-with-prior-caller",
+        target_nth: 2,
+        moved_text: "template<class T> int h(T);",
+        moved_occ: 1,
+        // `caller()` calls `h(0)` before the 1st template `h`, so unplaced
+        // paste could capture `caller()`, whereas placing at `/*P*/` (after
+        // the 1st template `h`) does not grow the reachable region.
+        also_unplaced: false,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  int caller() { return h(0); }
+  template<class T> int h(T);
+  /*P*/
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller() != 1; }
 ",
     },
 ];
@@ -1103,6 +1130,304 @@ fn wp4783_moved_definition_body_rebind_refuses_and_clang_changes_runtime() {
                     def_id,
                     n_ns,
                     &format!("{label} unplaced c{compat}"),
+                );
+            });
+        }
+    }
+}
+
+struct GainedRegionCaptureCase {
+    label: &'static str,
+    target_nth: usize,
+    source: &'static str,
+    edited: &'static str,
+}
+
+const GAINED_REGION_CAPTURE_CASES: &[GainedRegionCaptureCase] = &[
+    GainedRegionCaptureCase {
+        label: "unqualified-call-in-namespace",
+        target_nth: 2,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  /*P*/
+  int caller() { return h(0); }
+  template<class T> int h(T);
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+        edited: "\
+namespace N {
+  int h(long) { return 1; }
+  template<class T> int h(T);
+  int caller() { return h(0); }
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "qualified-call-between-reopenings",
+        target_nth: 2,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  /*P*/
+}
+int caller() { return N::h(0); }
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return caller(); }
+",
+        edited: "\
+namespace N {
+  int h(long) { return 1; }
+  template<class T> int h(T);
+}
+int caller() { return N::h(0); }
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return caller(); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "earliest-moved-earlier-past-call",
+        target_nth: 1,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  /*P*/
+  int caller() { return h(0); }
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+        edited: "\
+namespace N {
+  int h(long) { return 1; }
+  template<class T> int h(T);
+  int caller() { return h(0); }
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "partial-ordering-call-capture",
+        target_nth: 1,
+        source: "\
+namespace N {
+  template<class T> int h(T) { return 1; }
+  /*P*/
+  int caller() { int i = 0; return h(&i); }
+  template<class T> int h(T*);
+  template<class T> int h(T*) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+        edited: "\
+namespace N {
+  template<class T> int h(T) { return 1; }
+  template<class T> int h(T*);
+  int caller() { int i = 0; return h(&i); }
+  template<class T> int h(T*) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return N::caller(); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "using-decl-in-other-namespace",
+        target_nth: 2,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  /*P*/
+}
+namespace M {
+  using N::h;
+  int caller() { return h(0); }
+}
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return M::caller(); }
+",
+        edited: "\
+namespace N {
+  int h(long) { return 1; }
+  template<class T> int h(T);
+}
+namespace M {
+  using N::h;
+  int caller() { return h(0); }
+}
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return M::caller(); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "using-decl-only-in-gained-region",
+        target_nth: 2,
+        source: "\
+namespace N {
+  int h(long) { return 1; }
+  /*P*/
+}
+namespace M {
+  using N::h;
+}
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return M::h(0); }
+",
+        edited: "\
+namespace N {
+  int h(long) { return 1; }
+  template<class T> int h(T);
+}
+namespace M {
+  using N::h;
+}
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return M::h(0); }
+",
+    },
+    GainedRegionCaptureCase {
+        label: "adl-call-between-reopenings",
+        target_nth: 2,
+        source: "\
+namespace N {
+  struct Base {};
+  struct Tag : Base {};
+  int h(const Base&) { return 1; }
+  /*P*/
+}
+int caller() { return h(N::Tag{}); }
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return caller(); }
+",
+        edited: "\
+namespace N {
+  struct Base {};
+  struct Tag : Base {};
+  int h(const Base&) { return 1; }
+  template<class T> int h(T);
+}
+int caller() { return h(N::Tag{}); }
+namespace N {
+  template<class T> int h(T);
+  template<class T> int h(T) { return 2; }
+  void g();
+}
+void N::g() {}
+int main() { N::g(); return caller(); }
+",
+    },
+];
+
+/// WP-4783: Moving a non-defining function-template redeclaration earlier over
+/// any lookup of its name (unqualified call in `N`, qualified `N::h` between
+/// reopenings, moving earliest decl past a call, partial ordering, `using N::h`
+/// in another namespace, or an ADL call reaching `N`) silently rebinds the
+/// lookup (confirmed by clang 19/22 exit-code change `1 -> 2`) and must refuse
+/// with `NoEvidence` (placed and unplaced).
+#[test]
+fn wp4783_gained_region_lookup_capture_refuses_and_clang_rebinds() {
+    let scratch = Scratch::new();
+    for case in GAINED_REGION_CAPTURE_CASES {
+        let file = scratch.write(&format!("wp4783-gain-{}.cpp", case.label), case.source);
+        for compat in [19, 22] {
+            if let (Some(orig_rc), Some(edit_rc)) = (
+                clang_run_exit_code(&scratch, &format!("{}-orig", case.label), case.source, compat),
+                clang_run_exit_code(&scratch, &format!("{}-edit", case.label), case.edited, compat),
+            ) {
+                assert_eq!(orig_rc, 1, "{} c{compat} orig exit", case.label);
+                assert_eq!(edit_rc, 2, "{} c{compat} edit exit (silent capture)", case.label);
+            }
+            parse_at_compat(&file, case.source, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let n_decl = ns(ast, &["N"]);
+                let n_ns = NsRef::Real(n_decl);
+                let target = nth_member(ast, n_decl, "h", case.target_nth);
+                let paste_off = case.source.find("/*P*/").unwrap();
+                let paste_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste_off).unwrap());
+                let def_id = row(fe, case.source.find("N::g()").unwrap() + 3, RefRole::Redecl);
+                let cf = NsCounterfactual {
+                    remove: &[(n_ns, target)],
+                    add: &[(n_ns, target)],
+                    ..NsCounterfactual::NONE
+                };
+                let placements = [(target, paste_loc)];
+                let placed = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &placements,
+                )
+                .unwrap();
+                assert_all_forms_no_evidence(
+                    &placed,
+                    def_id,
+                    n_ns,
+                    &format!("{} placed c{compat}", case.label),
+                );
+                let unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                assert_all_forms_no_evidence(
+                    &unplaced,
+                    def_id,
+                    n_ns,
+                    &format!("{} unplaced c{compat}", case.label),
                 );
             });
         }
