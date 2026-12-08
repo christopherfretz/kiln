@@ -10123,16 +10123,24 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   invocation, not an invocation's callee) escalates the instantiation
   too (`recheck_shared_ref`, reason "evaluates the address of"); clang
   19 neither escalates nor diagnoses it. A shared `DeclRefExpr` not
-  flagged in the pattern, not a direct call callee, not inside a shared
-  `ConstantExpr`, and not deferred as a retargetable root is checked
-  with `note_shared_immediate_ref` *after* `mark_function_referenced`
+  flagged in the pattern, not a direct call callee (unwrapping implicit
+  casts, parentheses, and unary `&` via `unwrap_call_callee`, matching
+  `act_on_call` and clang's `Expr::getReferencedDeclOfCallee`), not inside
+  a shared `ConstantExpr`, and not deferred as a retargetable root is
+  checked with `note_shared_immediate_ref` *after* `mark_function_referenced`
   has instantiated (and potentially escalated) its target (WP-4844), so
   non-root `&a<int>` / `a<int>` / `&S::m<int>`, deferred `consteval`
   template-ids, and escalating class-template members are diagnosed or
   escalate the enclosing immediate-escalating instantiation; shared
   pattern nodes tracked in `ImmPending::shared_refs` never have
   `IMMEDIATE_ESCALATING` mutated on them so every specialization of the
-  template escalates. An error taking the address of
+  template escalates. Direct callees are tracked in an `FxHashSet` for
+  O(N) lookup, and any outermost bare shared call whose callee escalated
+  to an immediate function during `mark_function_referenced` is evaluated
+  as an immediate invocation (`recheck_shared_call`). Likewise, a variable
+  whose initializer folds to a non-consteval-only constant initializer
+  (`fold_immediate_init`) clears pending `bad_refs` as a manifestly
+  constant-evaluated context ([expr.const]/15, /17). An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared

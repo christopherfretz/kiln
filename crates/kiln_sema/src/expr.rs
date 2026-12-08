@@ -6673,11 +6673,15 @@ impl Sema<'_, '_> {
         }
         let call = self.builder().call(f, &conv_args, ty, vk, loc, rparen, flags);
         let call = self.maybe_bind_temporary(call);
-        match named {
-            Some(d) => {
-                let r = self.ignore_parens(callee);
-                self.check_immediate_invocation(call, d, Some(r))
-            }
+        let imm = named.map(|d| (d, self.ignore_parens(callee))).or_else(|| {
+            let r = self.unwrap_call_callee(callee);
+            matches!(self.ast.exprs.get(r).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+                .then(|| self.ast.exprs.decl(r))
+                .filter(|&d| self.ast.decls.function(d).is_some())
+                .map(|d| (d, r))
+        });
+        match imm {
+            Some((d, r)) => self.check_immediate_invocation(call, d, Some(r)),
             None => call,
         }
     }

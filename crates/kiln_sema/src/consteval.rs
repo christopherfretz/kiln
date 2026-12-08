@@ -867,23 +867,96 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A shared call `call` in a template instantiation whose callee `f`
+    /// escalated to an immediate function when marked referenced (so the
+    /// pattern did not wrap `call` in a `ConstantExpr`): evaluates it as an
+    /// immediate invocation ([expr.const]/16-20), escalating an enclosing
+    /// immediate-escalating instantiation or reporting a non-constant call.
+    pub(crate) fn recheck_shared_call(&mut self, call: ExprId, f: DeclId) {
+        if self.immediate_exempt() || self.has_errors_in(call) || self.expr_is_value_dependent(call)
+        {
+            return;
+        }
+        if !self.imm.pending.refs.is_empty() {
+            self.forget_immediate_refs_in(call);
+        }
+        let at = self.begin_loc(call);
+        let r = self.eval_const(call, EvalContext::new(EvalKind::Consteval, at));
+        let Err(fail) = r else { return };
+        let escalating =
+            self.func.as_ref().map(|s| s.decl).filter(|&g| self.is_immediate_escalating(g));
+        if let Some(v) = self.imm.pending.shared_var
+            && escalating.is_none()
+        {
+            self.imm.after_var.push((v, call, f, true));
+            return;
+        }
+        match escalating {
+            Some(g) => {
+                let why = Escalation {
+                    loc: at,
+                    callee: f,
+                    call: true,
+                    default_init: None,
+                    written: false,
+                    consteval_only: None,
+                };
+                self.escalate(g, why);
+            }
+            None => self.report_immediate_call(call, f, fail, None, true),
+        }
+    }
+
+    /// Drops any pending immediate-function references that appear inside
+    /// `root` (a shared call newly recognized as an immediate invocation).
+    fn forget_immediate_refs_in(&mut self, root: ExprId) {
+        let mut stack = self.take_walk_stack(root);
+        while let Some(x) = stack.pop() {
+            if self.imm.pending.refs.is_empty() {
+                break;
+            }
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::LambdaExpr => continue,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    self.forget_immediate_ref(x);
+                }
+                _ => {}
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+        self.put_walk_stack(stack);
+    }
+
+    /// Unwraps implicit casts, parentheses, and a unary `&` around a call's
+    /// callee expression (clang's `Expr::getReferencedDeclOfCallee`), so
+    /// `(&f)(x)` and `((&f))(x)` are recognized as direct calls to `f` for
+    /// immediate-invocation checks ([expr.const]/18).
+    pub(crate) fn unwrap_call_callee(&self, e: ExprId) -> ExprId {
+        let x = self.ignore_implicit_for_imm(e);
+        if self.ast.exprs.get(x).kind() == ExprKind::UnaryOperator
+            && self.ast.exprs.unary_op(x) == kiln_ast::expr::UnaryOp::AddrOf
+        {
+            return self.ignore_implicit_for_imm(self.ast.exprs.operand(x));
+        }
+        x
+    }
+
     /// The callee `DeclRefExpr` of call `call`, if any (ignoring implicit
-    /// casts and parentheses, so direct calls `a<int>(x)` and `(a<int>)(x)`
-    /// are not mistaken for taking `a<int>`'s address).
+    /// casts, parentheses, and unary `&`, so direct calls `a<int>(x)`,
+    /// `(a<int>)(x)`, and `(&a<int>)(x)` are not mistaken for taking
+    /// `a<int>`'s address).
     pub(crate) fn call_callee_ref(&self, call: ExprId) -> Option<ExprId> {
-        let r = self.ignore_implicit_for_imm(self.ast.exprs.callee(call));
+        let r = self.unwrap_call_callee(self.ast.exprs.callee(call));
         (self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr).then_some(r)
     }
 
-    /// The callee `DeclRefExpr` of the immediate invocation `c`, if any.
-    pub(crate) fn invocation_callee_ref(&self, c: ExprId) -> Option<ExprId> {
-        let e = self.ignore_implicit_for_imm(self.ast.exprs.operand(c));
-        match self.ast.exprs.get(e).kind() {
-            ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
-                self.call_callee_ref(e)
-            }
-            _ => None,
-        }
+    /// The function declaration named by call `call`'s callee (ignoring
+    /// implicit casts, parentheses, and unary `&`), if any.
+    pub(crate) fn call_callee_decl(&self, call: ExprId) -> Option<DeclId> {
+        let r = self.unwrap_call_callee(self.ast.exprs.callee(call));
+        matches!(self.ast.exprs.get(r).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+            .then(|| self.ast.exprs.decl(r))
+            .filter(|&d| self.ast.decls.function(d).is_some())
     }
 
     /// Whether the immediate invocation `c` is marked as the one that
@@ -895,9 +968,8 @@ impl Sema<'_, '_> {
                 self.ast.exprs.construct_info(e).immediate_escalating
             }
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
-                let r = self.ignore_implicit_for_imm(self.ast.exprs.callee(e));
-                self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr
-                    && self.ast.exprs.get(r).has(ExprFlags::IMMEDIATE_ESCALATING)
+                self.call_callee_ref(e)
+                    .is_some_and(|r| self.ast.exprs.get(r).has(ExprFlags::IMMEDIATE_ESCALATING))
             }
             _ => false,
         }
@@ -911,9 +983,7 @@ impl Sema<'_, '_> {
                 Some(self.ast.exprs.constructor(e))
             }
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
-                let r = self.ignore_implicit_for_imm(self.ast.exprs.callee(e));
-                matches!(self.ast.exprs.get(r).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
-                    .then(|| self.ast.exprs.decl(r))
+                self.call_callee_decl(e)
             }
             _ => None,
         }
@@ -1172,11 +1242,12 @@ impl Sema<'_, '_> {
         // not take the enclosing one's variable or member (WP-1328).
         let saved = self.take_immediate_state(false);
         let before = self.impure_evals();
-        let r = self.eval_const_at(
-            self.ast.exprs.operand(c),
-            EvalContext::new(EvalKind::Consteval, at),
-            scope,
-        );
+        let target = if self.ast.exprs.get(c).kind() == ExprKind::ConstantExpr {
+            self.ast.exprs.operand(c)
+        } else {
+            c
+        };
+        let r = self.eval_const_at(target, EvalContext::new(EvalKind::Consteval, at), scope);
         if r.is_ok() && scope.is_none() {
             let rej = self.last_eval_rejected();
             self.note_expr_eval_rejected(c, rej);
@@ -1555,10 +1626,11 @@ impl Sema<'_, '_> {
         // after it ([`Sema::report_deferred_immediates`]), another's here.
         // The initializer is folded at most once for both.
         let all_ok = results.iter().all(Result::is_ok);
-        let folds = (all_ok || (report_after.is_none() && escalating.is_none()))
-            && self.fold_immediate_init(e, var, !all_ok);
-        let deferred = folds && all_ok;
-        let validated = folds && !all_ok;
+        let folded = (all_ok || (report_after.is_none() && escalating.is_none()))
+            .then(|| self.fold_immediate_init(e, var, !all_ok))
+            .flatten();
+        let deferred = folded.is_some() && all_ok;
+        let validated = folded.is_some() && !all_ok;
         for (&(c, callee), r) in outer.iter().zip(results) {
             match r {
                 Ok(_) => {
@@ -1615,13 +1687,7 @@ impl Sema<'_, '_> {
         if reported {
             bad_refs.clear();
         }
-        // A `constexpr` variable's initializer is manifestly
-        // constant-evaluated, so a reference to an immediate function in
-        // it is in an immediate function context ([expr.const.imm]/1.2);
-        // its value, a pointer to an immediate function, is consteval-only
-        // and the variable an immediate object, which /3.1 allows (P4101R1,
-        // carrying P3603's constexpr pointers to immediate functions).
-        if self.reflection && var.is_some_and(|v| self.is_constexpr_var(v)) {
+        if self.init_suppresses_immediate_refs(var, folded) {
             bad_refs.clear();
         }
         self.check_immediate_refs(bad_refs, &shared_refs, escalating);
@@ -1632,19 +1698,41 @@ impl Sema<'_, '_> {
         self.imm.pending.prefolded.clear();
     }
 
+    /// Whether a variable's initializer is a manifestly constant-evaluated
+    /// context that suppresses immediate-function address diagnostics: a
+    /// `constexpr` variable under the consteval-only value model
+    /// ([expr.const.imm]/1.2, /3.1, P4101R1), or any variable whose
+    /// initializer folded to a non-consteval-only constant initializer
+    /// ([expr.const]/15, /17).
+    fn init_suppresses_immediate_refs(
+        &self,
+        var: Option<DeclId>,
+        folded: Option<ConstValueId>,
+    ) -> bool {
+        (self.reflection && var.is_some_and(|v| self.is_constexpr_var(v)))
+            || folded
+                .is_some_and(|val| !(self.reflection && self.ast.has_consteval_only_value(val)))
+    }
+
     /// Tests constant initialization with the completed immediate calls.
     /// A call that could not fold on its own supplies no consteval-only
     /// leaf. If the whole initializer validates it, check the variable's
     /// final value once its initializer has been installed.
-    fn fold_immediate_init(&mut self, e: ExprId, var: Option<DeclId>, validates: bool) -> bool {
-        let Some(v) = var else { return false };
-        if !self.checks_constant_init(v) || self.fold_constant_init(e, v).is_none() {
-            return false;
+    fn fold_immediate_init(
+        &mut self,
+        e: ExprId,
+        var: Option<DeclId>,
+        validates: bool,
+    ) -> Option<ConstValueId> {
+        let v = var?;
+        if !self.checks_constant_init(v) {
+            return None;
         }
+        let val = self.fold_constant_init(e, v)?;
         if self.reflection && validates {
             self.consteval_only_inits.insert(v);
         }
-        true
+        Some(val)
     }
 
     /// The uses whose default argument or member initializer has a
@@ -1781,9 +1869,7 @@ impl Sema<'_, '_> {
                 self.ast.exprs.set_immediate_escalating(e);
             }
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
-                let callee = self.ast.exprs.callee(e);
-                let r = self.ignore_implicit_for_imm(callee);
-                if self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr {
+                if let Some(r) = self.call_callee_ref(e) {
                     self.ast.exprs.set_immediate_escalating(r);
                 }
             }

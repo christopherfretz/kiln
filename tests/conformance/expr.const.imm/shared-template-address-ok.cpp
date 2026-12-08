@@ -59,10 +59,39 @@ template<class P> void in_imm_dep() {
   (void)r1;
 }
 
-// 5. Direct constant call to an escalated template specialization.
+// 5. Direct and address-of constant calls to immediate functions and escalated
+// template specializations (shared and non-template), plus constant-initialized
+// static/const variables using `(*&c)(1)` / `(**&c)(1)` ([expr.const]/15-20).
+consteval int id_ce(int x) { return x; }
+struct StaticCe {
+  static consteval int m(int x) { return x; }
+};
+template<class T> struct ClassEsc {
+  static constexpr int m(T x) { return sq(x); }
+};
+int glob_addr = (&id_ce)(1);
+int glob_deref = (*&id_ce)(1);
+int glob_deref2 = (**&id_ce)(1);
+int non_template_addr_calls() {
+  int r1 = (&id_ce)(1);
+  int r2 = ((&id_ce))(1);
+  int r3 = (&(id_ce))(1);
+  int r4 = (&StaticCe::m)(1);
+  int r5 = (&ClassEsc<int>::m)(3);
+  const int r6 = (*&id_ce)(1);
+  static int r7 = (*&id_ce)(1);
+  return r1 + r2 + r3 + r4 + r5 + r6 + r7;
+}
+template<class P> int uninst_addr_ce() { return (&id_ce)(1); }
 template<class P> void direct_call() {
-  int r = a_param<int>(3);
-  (void)r;
+  int r1 = a_param<int>(3);
+  int r2 = (&a_param<int>)(3);
+  int r3 = ((&a_param<int>))(3);
+  int r4 = (&(a_param<int>))(3);
+  (void)r1;
+  (void)r2;
+  (void)r3;
+  (void)r4;
 }
 
 // 6. Manifestly constant-evaluated static_assert.

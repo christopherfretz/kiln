@@ -20,6 +20,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprFlags, ExprKind, NonOdrUse};
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 
@@ -184,16 +185,21 @@ impl Sema<'_, '_> {
             return;
         }
         let rewarn = self.null_deref_rewarn_active();
+        let track_imm = !self.immediate_exempt();
         let mut derefs = Vec::new();
         let mut varargs = Vec::new();
         let mut diagnose_ifs = Vec::new();
-        // The callees of direct calls and immediate invocations (not
-        // address-taking references).
-        let mut callees = Vec::new();
+        // The callees of direct calls (not address-taking references).
+        let mut callees: FxHashSet<ExprId> = FxHashSet::default();
         // Stack depths of enclosing shared `ConstantExpr`s: descendants
         // popped at `stack.len() >= len` are inside an immediate invocation
         // or manifestly constant-evaluated expression.
         let mut imm_ctx_below: Vec<usize> = Vec::new();
+        // Enclosing shared calls outside `ConstantExpr`, `(stack_len_below, idx)`,
+        // and the collected calls `(call_expr, enclosing_call_idx)` to recheck
+        // after `mark_function_referenced` in case a callee escalated.
+        let mut call_ctx_below: Vec<(usize, usize)> = Vec::new();
+        let mut shared_calls: Vec<(ExprId, Option<usize>)> = Vec::new();
         let mut compares = Vec::new();
         let recompare = !self.null_compare_rewarn.is_empty();
         let retargetable = self.retargetable_root_template_id(e);
@@ -201,6 +207,9 @@ impl Sema<'_, '_> {
         while let Some(x) = stack.pop() {
             while imm_ctx_below.last().is_some_and(|&len| stack.len() < len) {
                 imm_ctx_below.pop();
+            }
+            while call_ctx_below.last().is_some_and(|&(len, _)| stack.len() < len) {
+                call_ctx_below.pop();
             }
             let in_imm_ctx = !imm_ctx_below.is_empty();
             let kind = self.ast.exprs.get(x).kind();
@@ -221,7 +230,8 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
-                    if kind == ExprKind::DeclRefExpr
+                    if track_imm
+                        && kind == ExprKind::DeclRefExpr
                         && !in_imm_ctx
                         && !callees.contains(&x)
                         && defer_ule.is_none()
@@ -231,31 +241,28 @@ impl Sema<'_, '_> {
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::CXXMemberCallExpr => {
-                    callees.extend(self.call_callee_ref(x));
+                | ExprKind::CXXMemberCallExpr
+                    if track_imm && !in_imm_ctx =>
+                {
+                    if let Some(r) = self.call_callee_ref(x) {
+                        callees.insert(r);
+                    }
+                    let idx = shared_calls.len();
+                    shared_calls.push((x, call_ctx_below.last().map(|&(_, p)| p)));
+                    call_ctx_below.push((stack.len(), idx));
                 }
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-                    let c = self.ast.exprs.constructor(x);
-                    let zeroing = self.ast.exprs.construct_info(x).zeroing;
-                    self.mark_constructor_referenced(c, loc, zeroing);
-                }
-                ExprKind::CXXInheritedCtorInitExpr => {
-                    let c = self.ast.exprs.constructor(x);
-                    self.mark_function_referenced(c, loc);
-                }
-                ExprKind::CXXBindTemporaryExpr => {
-                    let d = self.ast.exprs.bound_destructor(x);
-                    self.mark_function_referenced(d, loc);
-                }
-                ExprKind::CXXNewExpr => self.mark_new_referenced(x, loc),
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::CXXNewExpr
+                | ExprKind::CXXDeleteExpr => self.reference_shared_special(x, kind, loc),
                 ExprKind::UnaryOperator if rewarn => derefs.push(x),
                 // A failed immediate invocation is reported again.
                 ExprKind::ConstantExpr => {
-                    callees.extend(self.invocation_callee_ref(x));
                     self.recheck_shared_invocation(x);
                     imm_ctx_below.push(stack.len());
                 }
-                ExprKind::CXXDeleteExpr => self.mark_delete_referenced(x, loc),
                 _ => {}
             }
             // The children, pushed onto the stack: `stack[base..]`.
@@ -271,16 +278,71 @@ impl Sema<'_, '_> {
             );
         }
         self.put_walk_stack(stack);
+        self.recheck_shared_calls(&shared_calls);
+        self.flush_shared_rechecks(&derefs, &compares, &varargs, &diagnose_ifs);
+    }
+
+    /// Marks the constructor, bound destructor, or allocation/deallocation
+    /// function odr-used by a shared expression node `x`.
+    fn reference_shared_special(&mut self, x: ExprId, kind: ExprKind, loc: Loc) {
+        match kind {
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                let c = self.ast.exprs.constructor(x);
+                let zeroing = self.ast.exprs.construct_info(x).zeroing;
+                self.mark_constructor_referenced(c, loc, zeroing);
+            }
+            ExprKind::CXXInheritedCtorInitExpr => {
+                let c = self.ast.exprs.constructor(x);
+                self.mark_function_referenced(c, loc);
+            }
+            ExprKind::CXXBindTemporaryExpr => {
+                let d = self.ast.exprs.bound_destructor(x);
+                self.mark_function_referenced(d, loc);
+            }
+            ExprKind::CXXNewExpr => self.mark_new_referenced(x, loc),
+            ExprKind::CXXDeleteExpr => self.mark_delete_referenced(x, loc),
+            _ => {}
+        }
+    }
+
+    /// Evaluates each outermost bare shared call whose callee escalated to an
+    /// immediate function when marked referenced during this instantiation.
+    fn recheck_shared_calls(&mut self, shared_calls: &[(ExprId, Option<usize>)]) {
+        if shared_calls.is_empty() {
+            return;
+        }
+        let mut covered = vec![false; shared_calls.len()];
+        for (i, &(call, parent)) in shared_calls.iter().enumerate() {
+            if parent.is_some_and(|p| covered[p]) {
+                covered[i] = true;
+                continue;
+            }
+            if let Some(f) = self.call_callee_decl(call).filter(|&f| self.is_immediate_fn(f)) {
+                covered[i] = true;
+                self.recheck_shared_call(call, f);
+            }
+        }
+    }
+
+    /// Reissues deferred warnings and argument checks collected while walking
+    /// a shared expression.
+    fn flush_shared_rechecks(
+        &mut self,
+        derefs: &[ExprId],
+        compares: &[ExprId],
+        varargs: &[(ExprId, u8)],
+        diagnose_ifs: &[ExprId],
+    ) {
         if !derefs.is_empty() {
-            self.reissue_null_derefs(&derefs);
+            self.reissue_null_derefs(derefs);
         }
         if !compares.is_empty() {
-            self.reissue_null_compares(&compares);
+            self.reissue_null_compares(compares);
         }
-        for (a, kind) in varargs {
+        for &(a, kind) in varargs {
             self.check_variadic_args(&[a], kind);
         }
-        for a in diagnose_ifs {
+        for &a in diagnose_ifs {
             self.recheck_diagnose_if(a);
         }
     }
