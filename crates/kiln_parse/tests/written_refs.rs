@@ -20354,9 +20354,10 @@ fn wp4805_class_member_ctor_try_and_member_template_catch_exact_specs() {
 }
 
 /// WP-4805: prototype parameters of function-type catch handlers (named,
-/// unnamed, nested, and non-dependent-return) are owned by their catch handler
-/// `Var` and flagged by `inst_verify` when their specialization rows are
-/// missing.
+/// unnamed, nested, non-dependent-return, and with a nested lambda inside a
+/// handler parameter) are owned by their catch handler `Var` while a nested
+/// lambda's real parameter stays a non-prototype `ParmVar`, and `inst_verify`
+/// flags all missing specialization rows.
 #[test]
 fn wp4805_function_type_catch_handler_proto_params_verified() {
     use kiln_ast::decl::DeclKind;
@@ -20372,12 +20373,11 @@ template<class T> void f() {
   try {} catch (typename T::X (typename T::Y)) {}
   try {} catch (typename T::X nested(typename T::Y (*)(typename T::Z))) { (void)nested; }
   try {} catch (void (typename T::Y)) {}
+  try {} catch (typename T::X lam(decltype([](typename T::Z){ return 0; }(typename T::Z{})), typename T::Y)) { (void)lam; }
 }
 void u() { f<S1>(); f<S2>(); }
 ";
-    let sm = SourceManager::new();
-    let interner = Arc::new(Interner::new());
-    let sink = MemorySink::new();
+    let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
     let diag = DiagOptions::default();
     let engine = DiagEngine::new(&sm, &diag, sink.clone());
     let file = sm.add_virtual("catch_fn_proto.h", src.to_owned()).expect("loc");
@@ -20408,49 +20408,59 @@ void u() { f<S1>(); f<S2>(); }
     prefix.sema.report_written_ref_faults();
     assert!(sink.take().is_empty(), "live rows must pass verification");
 
-    // Every dependent prototype-param occurrence (`Y` and `Z`) must map via
-    // `prototype_param_owner` to its enclosing catch-handler `Var`.
     let ast = &prefix.sema.ast;
-    let mut param_occ_count = 0usize;
+    let line8 = src.lines().nth(7).unwrap();
+    let lam_param_col = line8.find("typename T::Z)").unwrap() + "typename T::".len() + 1;
+    let call_arg_col = line8.find("typename T::Z{}").unwrap() + "typename T::".len() + 1;
+    let (mut handler_proto_occs, mut lambda_param_occs) = (0usize, 0usize);
     for (_, r) in ast.written_refs.iter() {
-        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0
+            || !matches!(sm.span_text(r.range).unwrap_or(""), "Y" | "Z")
+        {
             continue;
         }
-        let text = sm.span_text(r.range).unwrap_or("");
-        if matches!(text, "Y" | "Z") {
-            let enc = r.enclosing.expect("enclosing param");
+        let (lc, enc) = (sm.line_col(r.range.lo).unwrap(), r.enclosing.expect("enclosing param"));
+        if lc.line == 8 && lc.col as usize == lam_param_col {
+            assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+            assert_eq!(
+                ast.written_refs.prototype_param_owner(enc),
+                None,
+                "lambda real parameter inside catch handler must not be a prototype param"
+            );
+            lambda_param_occs += 1;
+        } else {
             let owner = ast.written_refs.prototype_param_owner(enc).expect("proto param owner");
             assert_eq!(ast.decls.get(owner).kind(), DeclKind::Var);
             assert!(ast.decls.var(owner).is_some_and(|v| v.spec.is_exception_var()));
-            param_occ_count += 1;
+            handler_proto_occs += 1;
         }
     }
-    assert_eq!(param_occ_count, 5, "expected 4 Y + 1 Z prototype param occurrences");
+    assert_eq!((handler_proto_occs, lambda_param_occs), (7, 1));
 
-    // Sabotage every specialization row; all 8 dependent occurrences across
-    // the 4 function-type catch handlers (3 X + 4 Y + 1 Z) must be flagged.
+    // Sabotage every specialization row; all 12 dependent occurrences across
+    // the 5 function-type catch handlers (4 X + 5 Y + 3 Z) must be flagged.
     prefix.sema.ast.written_refs.drop_specs_since(0, |_| true);
     prefix.sema.report_written_ref_faults();
     let faults: Vec<_> = sink
         .take()
         .into_iter()
         .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
-        .map(|d| (sm.line_col(d.span.lo).unwrap().line, d.message))
+        .map(|d| (sm.line_col(d.span.lo).unwrap(), d.message))
         .collect();
-    assert_eq!(faults.len(), 8, "{faults:?}");
-    for (line, name) in [
-        (4, "'X'"),
-        (4, "'Y'"),
-        (5, "'X'"),
-        (5, "'Y'"),
-        (6, "'X'"),
-        (6, "'Y'"),
-        (6, "'Z'"),
-        (7, "'Y'"),
-    ] {
-        assert!(
-            faults.iter().any(|(l, m)| *l == line && m.contains(name)),
-            "line {line} {name}: {faults:?}"
-        );
+    assert_eq!(faults.len(), 12, "{faults:?}");
+    for (line, names) in [(4, "XY"), (5, "XY"), (6, "XYZ"), (7, "Y"), (8, "XY")] {
+        for ch in names.chars() {
+            let needle = format!("'{ch}'");
+            assert!(
+                faults.iter().any(|(lc, m)| lc.line == line && m.contains(&needle)),
+                "line {line} {needle}: {faults:?}"
+            );
+        }
+    }
+    for col in [lam_param_col, call_arg_col] {
+        let hit = faults
+            .iter()
+            .any(|(lc, m)| lc.line == 8 && lc.col as usize == col && m.contains("'Z'"));
+        assert!(hit, "line 8 'Z' at col {col}: {faults:?}");
     }
 }

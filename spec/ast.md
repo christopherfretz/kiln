@@ -6812,12 +6812,18 @@ claims them; if no declaration claims them they are never published
 - **Templates, control-flow declarations, and friend classes.** For a
   template, the owner is its templated pattern declaration (matching
   `enclosing`). For template heads (template-parameter defaults and
-  non-type template parameter types), `catch` and range-`for` variables,
-  and friend class declarations, the owner is the outermost claiming
-  declaration (the template pattern, the enclosing function, or the
-  befriending class), not an inner declaration. For a late-parsed default
-  argument of an adopted function or friend parameter, the owner is the
-  owning function or friend.
+  non-type template parameter types), range-`for` variables, and friend
+  class declarations, the owner is the outermost claiming declaration (the
+  template pattern, the enclosing function, or the befriending class), not
+  an inner declaration. For **exception-declarations** (`catch` handlers,
+  named or unnamed — pointer-to-function, reference-to-function,
+  array-of-pointer-to-function, and undecayed function-type handlers),
+  prototype parameters inside the exception-declaration are owned by the
+  handler `Var` (whereas real parameters of a lambda nested inside an
+  exception-declaration are NOT prototype parameters; `prototype_param_owner`
+  returns `None` for them). For a late-parsed default argument of an
+  adopted function or friend parameter, the owner is the owning function
+  or friend.
 - **Lambdas.** For a prototype inside a lambda (parameters, return type,
   or body), the owner is the closure's call operator (`CXXMethod`), which
   has no `decl_extent` (consistent with real lambda parameters).
