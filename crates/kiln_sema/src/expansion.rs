@@ -299,8 +299,17 @@ impl Sema<'_, '_> {
         for _ in 0..h.depth {
             args.push(ArgListId::EMPTY, self.ctx, LevelMode::Substitute);
         }
+        // Locals created by parse-time expansion copy their pattern's
+        // `local_index` via `copy_local_index`; restore `next_local_index` so
+        // the expanded copies do not shift locals declared after the
+        // `template for` in a non-template function (spec/ast.md §4.2, WP-4833).
+        let saved_local_index = self.func.as_ref().map(|f| f.next_local_index);
         let mut sub = Substituter::new(self, &args);
-        sub.expand_expansion(h.init, src, &data, h.depth, h.loc).ok()
+        let out = sub.expand_expansion(h.init, src, &data, h.depth, h.loc).ok();
+        if let (Some(f), Some(saved)) = (self.func.as_mut(), saved_local_index) {
+            f.next_local_index = saved;
+        }
+        out
     }
 
     /// An implicit `constexpr` variable of an iterating expansion

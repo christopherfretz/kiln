@@ -15,14 +15,18 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, SourceManager};
 
-fn parse_cpp(src: &str, written_refs: bool) -> (Ast, SourceManager, FileId, Vec<String>) {
+fn parse_cpp_std(
+    src: &str,
+    std: kiln_lex::Std,
+    written_refs: bool,
+) -> (Ast, SourceManager, FileId, Vec<String>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let opts = ParseOptions {
-        std: kiln_lex::Std::Cxx20,
+        std,
         clang_compat: 22,
         written_refs,
         written_ref_keys: written_refs,
@@ -42,6 +46,10 @@ fn parse_cpp(src: &str, written_refs: bool) -> (Ast, SourceManager, FileId, Vec<
     let diags: Vec<String> =
         sink.take().iter().filter(|d| d.level >= Level::Error).map(|d| d.message.clone()).collect();
     (tu.ast, sm, file, diags)
+}
+
+fn parse_cpp(src: &str, written_refs: bool) -> (Ast, SourceManager, FileId, Vec<String>) {
+    parse_cpp_std(src, kiln_lex::Std::Cxx20, written_refs)
 }
 
 fn decl_name(ast: &Ast, d: DeclId) -> String {
@@ -76,6 +84,11 @@ fn find_fns(ast: &Ast, name: &str) -> Vec<DeclId> {
         .collect()
 }
 
+/// `[basic.scope.block]`, `[basic.scope.pdecl]`, `[dcl.stc]`: non-local
+/// declarations (namespace/global vars, fields, static data members, parameters,
+/// block-scope `extern`) return `None`, while block-scope variables (including
+/// shadowed names and `static`/`thread_local`/`constexpr` locals) number in
+/// locus order.
 #[test]
 fn non_locals_return_none_and_nested_blocks_number_in_locus_order() {
     let src = r"
@@ -138,6 +151,11 @@ int f(int param) {
     );
 }
 
+/// `[stmt.select]`, `[stmt.iter]`, `[stmt.ranged]`, `[except.handle]`,
+/// `[class.union.anon]`, `[temp.inst]`: init-statement vars, condition vars,
+/// range-for loop vars, named/unnamed catch handlers, and block-scope anonymous
+/// union objects keep identical `local_index` across pattern and instantiation,
+/// while implicit range-for variables return `None`.
 #[test]
 fn init_statements_conditions_range_for_catch_and_anon_union() {
     let src = r"
@@ -232,6 +250,8 @@ int instantiate() { return run(1); }
     }
 }
 
+/// `[stmt.if]`, `[temp.inst]`: locals in `if constexpr` branches keep their
+/// pattern `local_index` even when the other branch is discarded.
 #[test]
 fn if_constexpr_discarded_branches_preserve_pattern_indices() {
     let src = r"
@@ -305,6 +325,10 @@ int t2 = branchy<false>();
     assert!(saw_true && saw_false);
 }
 
+/// `[expr.prim.lambda]`, `[expr.prim.lambda.capture]`, `[class.local]`,
+/// `[temp.inst]`: lambdas, generic lambdas, nested lambdas, and local-class
+/// methods each number their own body from 0, and init-capture vars return
+/// `None` without shifting body locals.
 #[test]
 fn lambdas_generic_lambdas_init_captures_and_local_classes() {
     let src = r"
@@ -396,6 +420,9 @@ int go() { return outer_fn(2); }
     assert!(counts[4] >= 3 && counts[5] == counts[4], "nested counts={:?}", &counts[4..]);
 }
 
+/// `[dcl.struct.bind]`, `[temp.inst]`: structured-binding decomposition vars
+/// hold a single `local_index` across pattern and instantiation while
+/// `BindingDecl`s and tuple-like implicit holding vars return `None`.
 #[test]
 fn structured_bindings_and_tuple_like_holding_vars_do_not_shift_indices() {
     let src = r"
@@ -471,6 +498,8 @@ int test_unpack() {
     }
 }
 
+/// `[dcl.fct.def.coroutine]`, `[temp.inst]`: implicit coroutine state variables
+/// return `None` and do not shift user locals in pattern or instantiation.
 #[test]
 fn coroutine_implicit_vars_return_none_and_do_not_shift_locals() {
     let src = r"
@@ -524,6 +553,9 @@ Task run_coro() { return coro(1); }
     }
 }
 
+/// `[basic.scope.block]`, `[dcl.struct.bind]`, `[temp.inst]`: substitution-key
+/// headers print `[local=N]` for shadowed locals and `[local=N.P]` for
+/// structured bindings without header collisions.
 #[test]
 fn written_refs_dump_prints_local_index_in_keys_for_locals_and_bindings() {
     let src = r"
@@ -577,4 +609,241 @@ void trigger() { use_locals(Pair{1, 2.0}); }
         ast.written_refs.duplicate_subst_headers(&ast, &sm, Some(file)).is_empty(),
         "duplicate headers in:\n{dump}"
     );
+}
+
+const TEMPLATE_FOR_LOCAL_INDEX_SRC: &str = r"
+struct Pair { int k; int v; };
+
+void nt() {
+  int a0 = 0;
+  template for (auto e : {1, 2, 3}) {
+    int inner = e;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+void nt5() {
+  int a0 = 0;
+  template for (auto e : {1, 2, 3, 4, 5}) {
+    int inner = e;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+template <class T>
+void tt() {
+  int a0 = 0;
+  template for (auto e : {T(1), T(2), T(3)}) {
+    int inner = int(e);
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+template void tt<int>();
+
+void nt_sb() {
+  int a0 = 0;
+  template for (auto [k, v] : {Pair{1, 2}, Pair{3, 4}, Pair{5, 6}}) {
+    int inner = k + v;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+void nt_lam() {
+  int a0 = 0;
+  template for (auto e : {1, 2, 3}) {
+    auto lam = [e]() {
+      int k = e;
+      return k;
+    };
+    (void)lam();
+  }
+  int z = a0;
+  (void)z;
+}
+";
+
+/// `[stmt.expand]`, `[basic.scope.block]`, `[dcl.struct.bind]`,
+/// `[expr.prim.lambda]`, `[temp.inst]`: parse-time `template for` expansion in
+/// a non-template function must copy pattern `local_index` onto every expanded
+/// local without advancing `next_local_index` for locals declared after the
+/// expansion (independent of element count, and matching template patterns and
+/// instantiations, structured-binding heads, and lambdas inside the expansion).
+#[test]
+fn template_for_expansion_preserves_local_indices_in_non_template_and_template() {
+    let (ast, _, _, diags) =
+        parse_cpp_std(TEMPLATE_FOR_LOCAL_INDEX_SRC, kiln_lex::Std::Cxx26, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+
+    let check_fn = |fn_id: DeclId, label: &str, expected_expansions: usize| {
+        let vars = fn_vars(&ast, fn_id);
+        let mut a0 = Vec::new();
+        let mut e = Vec::new();
+        let mut inner = Vec::new();
+        let mut z = Vec::new();
+        for (name, d, idx) in vars {
+            if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                assert_eq!(idx, None, "{label}: implicit var {name} must return None");
+                continue;
+            }
+            match name.as_str() {
+                "a0" => a0.push(idx),
+                "e" => e.push(idx),
+                "inner" => inner.push(idx),
+                "z" => z.push(idx),
+                other => panic!("{label}: unexpected local {other} ({idx:?})"),
+            }
+        }
+        assert_eq!(a0, vec![Some(0)], "{label}: a0");
+        assert_eq!(e, vec![Some(1); expected_expansions], "{label}: e");
+        assert_eq!(inner, vec![Some(2); expected_expansions], "{label}: inner");
+        assert_eq!(z, vec![Some(3)], "{label}: z must be 3 (not shifted by expansion count)");
+    };
+
+    // Non-template 3-element (`nt`): pattern + 3 expansions = 4 copies of e & inner; z == 3.
+    check_fn(find_fns(&ast, "nt")[0], "nt", 4);
+    // Non-template 5-element (`nt5`): pattern + 5 expansions = 6 copies of e & inner; z == 3.
+    check_fn(find_fns(&ast, "nt5")[0], "nt5", 6);
+
+    // Template (`tt`): pattern has 1 copy of e & inner; instantiation has 3; both have z == 3.
+    let tts = find_fns(&ast, "tt");
+    assert_eq!(tts.len(), 2, "expected pattern + explicit instantiation of tt");
+    let tt_pat = tts.iter().copied().find(|&f| ast.spec_info(f).is_none()).unwrap();
+    let tt_inst = tts.iter().copied().find(|&f| ast.spec_info(f).is_some()).unwrap();
+    check_fn(tt_pat, "tt pattern", 1);
+    check_fn(tt_inst, "tt<int>", 3);
+
+    // Structured-binding `template for (auto [k, v] : ...)` in non-template fn (`nt_sb`).
+    let sb_vars = fn_vars(&ast, find_fns(&ast, "nt_sb")[0]);
+    let mut sb_decomp = Vec::new();
+    let mut sb_inner = Vec::new();
+    let mut sb_z = Vec::new();
+    for (name, d, idx) in sb_vars {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            assert_eq!(idx, None, "nt_sb: implicit var {name} must return None");
+        } else if ast.decls.is_decomposition(d) {
+            sb_decomp.push(idx);
+        } else if name == "a0" {
+            assert_eq!(idx, Some(0));
+        } else if name == "inner" {
+            sb_inner.push(idx);
+        } else if name == "z" {
+            sb_z.push(idx);
+        }
+    }
+    assert_eq!(sb_decomp, vec![Some(1); 4], "nt_sb: decomp vars");
+    assert_eq!(sb_inner, vec![Some(2); 4], "nt_sb: inner vars");
+    assert_eq!(sb_z, vec![Some(3)], "nt_sb: z must be 3");
+
+    // Lambda inside `template for` in non-template fn (`nt_lam`): outer `z == 3`,
+    // lambda's own local `k == 0` in pattern and all 3 expanded closures.
+    let lam_outer = fn_vars(&ast, find_fns(&ast, "nt_lam")[0]);
+    let mut lam_z = Vec::new();
+    let mut lam_vars = Vec::new();
+    for (name, d, idx) in lam_outer {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            assert_eq!(idx, None);
+        } else if name == "a0" {
+            assert_eq!(idx, Some(0));
+        } else if name == "e" {
+            assert_eq!(idx, Some(1));
+        } else if name == "lam" {
+            lam_vars.push(idx);
+        } else if name == "z" {
+            lam_z.push(idx);
+        }
+    }
+    assert_eq!(lam_vars, vec![Some(2); 4], "nt_lam: lam vars");
+    assert_eq!(lam_z, vec![Some(3)], "nt_lam: z must be 3");
+    let k_indices: Vec<Option<u32>> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::Var && decl_name(&ast, d) == "k")
+        .map(|d| ast.local_index(d))
+        .collect();
+    assert_eq!(k_indices, vec![Some(0); 4], "nt_lam: lambda local k must be 0 in all copies");
+}
+
+/// `[dcl.struct.bind]`, `[stmt.ranged]`, `[stmt.select]`, `[temp.inst]`:
+/// range-for (`for (auto [ra, rb] : arr)`) and C++26 condition
+/// (`if (auto [ca, cb] = cond)`) structured bindings inside a function template
+/// preserve identical decomposition `local_index` and subsequent local indices
+/// between pattern and instantiation.
+#[test]
+fn range_for_and_condition_structured_bindings_in_templates() {
+    let src = r"
+struct CondPair {
+  int a;
+  int b;
+  explicit operator bool() const { return a != 0; }
+};
+
+template <class T>
+int scan(T p) {
+  int before = 0;
+  T arr[2] = {p, p};
+  int sum = 0;
+  for (auto [ra, rb] : arr) {
+    sum += ra + rb;
+  }
+  if (auto [ca, cb] = p) {
+    sum += ca + cb;
+  }
+  int tail = before + sum;
+  return tail;
+}
+
+int call_scan() { return scan(CondPair{1, 2}); }
+";
+    let (ast, _, _, diags) = parse_cpp_std(src, kiln_lex::Std::Cxx26, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+
+    let fns = find_fns(&ast, "scan");
+    assert_eq!(fns.len(), 2, "expected pattern + instantiation of scan");
+    let pat = fns.iter().copied().find(|&f| ast.spec_info(f).is_none()).unwrap();
+    let inst = fns.iter().copied().find(|&f| ast.spec_info(f).is_some()).unwrap();
+
+    let expected = vec![
+        ("before".to_owned(), Some(0)),
+        ("arr".to_owned(), Some(1)),
+        ("sum".to_owned(), Some(2)),
+        ("<decomp:ra,rb>".to_owned(), Some(3)),
+        ("<decomp:ca,cb>".to_owned(), Some(4)),
+        ("tail".to_owned(), Some(5)),
+    ];
+
+    for (label, f) in [("pattern", pat), ("instantiation", inst)] {
+        let mut user = Vec::new();
+        for (name, d, idx) in fn_vars(&ast, f) {
+            if ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                || name.starts_with("__range")
+                || name.starts_with("__begin")
+                || name.starts_with("__end")
+            {
+                assert_eq!(idx, None, "{label}: implicit var {name} must return None");
+                continue;
+            }
+            if ast.decls.is_decomposition(d) {
+                let bnames: Vec<String> = ast
+                    .lists
+                    .iter::<DeclId>(ast.decls.decomp_bindings(d).unwrap())
+                    .map(|b| {
+                        assert_eq!(ast.local_index(b), None);
+                        decl_name(&ast, b)
+                    })
+                    .collect();
+                user.push((format!("<decomp:{}>", bnames.join(",")), idx));
+            } else {
+                user.push((name, idx));
+            }
+        }
+        assert_eq!(user, expected, "{label} mismatch");
+    }
 }

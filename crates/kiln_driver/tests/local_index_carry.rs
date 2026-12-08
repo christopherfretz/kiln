@@ -72,6 +72,10 @@ fn collect_fn_locals(ast: &Ast, fn_name: &str) -> Vec<FnLocals> {
     out
 }
 
+/// `[dcl.struct.bind]`, `[temp.inst]`: libstdc++ `std::map<int, int>::emplace`
+/// keeps identical `(local_index, decomp_bindings pos)` for `__a` across
+/// pattern and instantiation, and prints `__a[local=N.P]` in the written-refs
+/// substitution key header.
 #[test]
 fn libstdcxx_map_emplace_local_index_matches_pattern_and_instantiation() {
     let dir = scratch::scratch("local-index-map-emplace");
@@ -143,6 +147,10 @@ fn run_cli(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// `[basic.scope.block]`, `[stmt.if]`, `[dcl.struct.bind]`, `[temp.inst]`:
+/// PCH snapshot save/restore (`-fkiln-pch-snapshot=check`) preserves
+/// `Ast::local_index` across `if constexpr` branches and structured bindings
+/// and produces a written-refs dump identical to direct `-include`.
 #[test]
 fn pch_snapshot_preserves_local_index_and_written_ref_keys() {
     let dir = scratch::scratch("local-index-pch");
@@ -246,6 +254,10 @@ int tmpl(T p) {
     assert!(pch_dump.contains("::ka[local=3.0])"), "missing local tag in dump:\n{pch_dump}");
 }
 
+/// `[module.unit]`, `[stmt.if]`, `[dcl.struct.bind]`, `[temp.inst]`: native
+/// BMI module declaration images preserve `Ast::local_index` across module
+/// export/import for template patterns and instantiations with `if constexpr`
+/// branches and structured bindings.
 #[test]
 fn bmi_image_preserves_local_index_across_module_import() {
     let dir = scratch::scratch("local-index-bmi");
