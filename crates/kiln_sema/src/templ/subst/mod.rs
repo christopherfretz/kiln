@@ -859,14 +859,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         nns: NnsId,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) {
-        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+        if !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        if r == n && !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
         let at = self.template_name_loc(n, loc);
-        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
-        let i = v.partition_point(|&l| l < at);
-        if v.get(i) != Some(&at) {
-            v.insert(i, at);
+        if r != n {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
         }
         // A guessed occurrence stands for no entry: the instantiation that
         // resolves it then finds no node, a miss.
@@ -877,11 +882,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
-        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
-            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
-        });
-        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        let new = PatternNode::Template(r, at);
+        if r != n {
+            self.sema.ast.written_refs.note_pattern_node(new, w);
+        }
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
+            self.sema.note_keyed_still_dependent(w, key, old, new);
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_nns(w, key, Some(nns));
         let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
         self.sema.finish_carry_node(carry_mark, kept);
     }

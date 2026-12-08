@@ -9066,11 +9066,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation. A pointer-to-member declarator's class type
-  (`int T::X::*`) uses its terminal qualifier's written location and
-  links that qualifier's `Nns` entry to the class type's pattern node.
-  Substitution of the class type records the lookup through that entry,
-  including in a key scope or as a miss under the ordinary failure rules.
+  instantiation (and, under a recording substitution key scope, records
+  a `SUBST_DEPENDENT` keyed row alongside any qualifier components that
+  already bound; §18.14.2, WP-4843). A pointer-to-member declarator's
+  class type (`int T::X::*`) uses its terminal qualifier's written
+  location and links that qualifier's `Nns` entry to the class type's
+  pattern node. Substitution of the class type records the lookup
+  through that entry, including in a key scope or as a miss under the
+  ordinary failure rules.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch
@@ -11807,7 +11810,12 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 - `SUBST_DEPENDENT` (1): the entry was substituted under the key and is
   still dependent; its name is resolved by a later substitution. No
-  entity, `how` `None`.
+  entity, `how` `None`. During a still-dependent carry (an expression,
+  dependent type, or dependent template name whose qualifier remains
+  dependent), each dependent qualifier component (`RefRole::Nns`) that
+  likewise remains dependent records a `SUBST_DEPENDENT` row on the
+  recording key scope, while any qualifier component whose prefix bound
+  during that step records its concrete row (WP-4843).
 - `SUBST_EXPANDED` (64): the row's entry is not written in the key's own
   template. It was reached through an alias template-id that the key's
   pattern keeps only as its expansion ([temp.alias]/2). The table notes

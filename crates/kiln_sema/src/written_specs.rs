@@ -2806,11 +2806,14 @@ impl Sema<'_, '_> {
         self.note_written_spec_still_dependent_nns(w, key, nns);
     }
 
-    /// Walks `(w.qualifier, nns)` from right to left, skipping components that
-    /// remain dependent, and records each dependent qualifier component whose
-    /// substituted NNS component bound during this step: marks it as a reached
-    /// attempt lookup (fail-closed if no key records it) and pushes its keyed
-    /// row when `key` is recording.
+    /// Walks `(w.qualifier, nns)` from right to left and records each dependent
+    /// qualifier component during a still-dependent carry:
+    /// - if the substituted NNS component bound during this step, marks it as a
+    ///   reached attempt lookup (fail-closed if no key records it) and pushes
+    ///   its concrete keyed row when `key` is recording;
+    /// - if the substituted NNS component remains dependent, pushes a
+    ///   `SUBST_DEPENDENT` keyed row when `key` is recording (spec/ast.md
+    ///   §18.14.2, WP-4843).
     pub(crate) fn note_written_spec_still_dependent_nns(
         &mut self,
         w: WrittenRefId,
@@ -2835,18 +2838,30 @@ impl Sema<'_, '_> {
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
                     Nns::Global => Some(None),
                 };
-                if let Some(entity) = bound
-                    && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
-                {
-                    self.note_attempted_written_lookup(qid);
-                    self.note_verifier_carried_bound_qual(qid);
-                    if let Some(k) = key {
-                        let prefix_cls =
-                            self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
-                        let qual_keys =
-                            RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                if let Some(entity) = bound {
+                    if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
+                        self.note_attempted_written_lookup(qid);
+                        self.note_verifier_carried_bound_qual(qid);
+                        if let Some(k) = key {
+                            let prefix_cls = self
+                                .ast
+                                .types
+                                .nns_prefix(c)
+                                .and_then(|p| self.written_nns_class(p));
+                            let qual_keys = RowKeys {
+                                spec: None,
+                                key: Some(k),
+                                miss: None,
+                                template_kind: None,
+                            };
+                            self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                        }
                     }
+                } else if q.entity.is_none()
+                    && q.flags & REF_DEPENDENT != 0
+                    && let Some(k) = key
+                {
+                    self.push_keyed_still_dependent(qid, k);
                 }
             }
             link = q.qualifier;
