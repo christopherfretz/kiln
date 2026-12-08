@@ -123,7 +123,8 @@ impl Sema<'_, '_> {
         let mut cur = Some(ctx);
         for _ in 0..256 {
             let Some(x) = cur else { return false };
-            let r = self.availability_verdict(x).result;
+            let check = self.pattern_of(x).unwrap_or(x);
+            let r = self.availability_verdict(check).result;
             let hit =
                 if unavail { r == AvailResult::Unavailable } else { r >= AvailResult::Deprecated };
             if hit {
@@ -250,9 +251,7 @@ impl Sema<'_, '_> {
         pattern: DeclId,
         loc: Loc,
     ) {
-        if self.ast.availability_target.is_none()
-            || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
-        {
+        if !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS) {
             return;
         }
         let verdict = self.availability_verdict(pattern);
@@ -541,6 +540,16 @@ impl Sema<'_, '_> {
             self.flush_delayed_deprecations(l, decl);
         }
         self.module_drop_declarator_uses(level);
+    }
+
+    /// Closes the deprecation delay points opened above `level`, discarding
+    /// their held warnings without emitting them (clang's
+    /// `ParsingDeclRAIIObject::abort`).
+    pub fn drop_delayed_deprecation_to(&mut self, level: usize) {
+        let n = self.depr_points.len().saturating_sub(level);
+        if n > 0 {
+            self.pop_delayed_deprecations(n, true);
+        }
     }
 
     /// Closes the innermost `n` deprecation delay points without

@@ -4851,15 +4851,23 @@ instantiation unless stated.
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
     deprecated context: the current context or any enclosing semantic
     context is deprecated (clang `ShouldDiagnoseAvailabilityInContext`).
-    Warnings for uses in a declaration's decl-specifiers, declarator and
-    initializer wait for that declaration (clang's delayed
+    Warnings for uses in a declaration's template-head, decl-specifiers,
+    declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
     point, and the parser opens one alone around a member-declaration's
-    decl-specifiers and first declarator (`begin_delayed_deprecation`);
-    they are dropped when the declared entity is deprecated or in a
-    deprecated context, discarded with a dropped access delay point
-    (specialization class-head arguments), and otherwise join the
-    enclosing point. Delay applies only outside instantiation.
+    template-head, decl-specifiers and first declarator
+    (`begin_delayed_deprecation`, reused across the templated member
+    declaration so template-head uses are checked against the declared
+    member, and `enter_var_initializer` wraps in-place static member
+    initializers; WP-4854); they are dropped when the declared entity is
+    deprecated or in a deprecated context, discarded with a dropped access
+    or deprecation delay point (specialization class-head arguments and
+    alias templates, matching clang's uncompleted `ParsingTemplateParams`
+    pool), and otherwise join the enclosing point. Delay applies only
+    outside instantiation. `warn_alias_template_availability` checks
+    `[[deprecated]]` and `__attribute__((unavailable))` on alias template
+    patterns on all targets (not only targets with an availability
+    platform).
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that

@@ -542,7 +542,7 @@ impl Parser<'_, '_> {
         let d = self.s.diag(DiagId::sema_template_tag_noparams, loc).arg(key).arg(name);
         self.s.extraneous_tag_head = Some(d);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             self.parse_simple_declaration(DeclaratorContext::File, true);
         }
@@ -556,7 +556,7 @@ impl Parser<'_, '_> {
     /// instantiation ([temp.expl.spec]/1, [temp.explicit]/1).
     fn parse_spec_declaration(&mut self, ctx: DeclaratorContext) {
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             // [temp.spec.general]/6: its decl-specifiers and declarator
             // are not access checked.
@@ -582,6 +582,17 @@ impl Parser<'_, '_> {
             Some(Kw::Concept) => return self.parse_concept_definition(head),
             Some(Kw::Using) => {
                 self.parse_using();
+                // Clang's `ParseTemplateDeclarationOrSpecialization` leaves
+                // `ParsingTemplateParams` uncompleted for an alias template,
+                // aborting delayed diagnostics collected in the template head
+                // and type-id.
+                if ctx == DeclaratorContext::Member {
+                    if let Some(level) = self.member_depr.take() {
+                        self.s.drop_delayed_deprecation_to(level);
+                    }
+                } else if let Some(level) = self.template_delay_level.take() {
+                    self.s.end_delayed_access_to_enclosing(level, true);
+                }
                 return;
             }
             Some(Kw::StaticAssert) => {
@@ -609,7 +620,7 @@ impl Parser<'_, '_> {
         }
         self.template_decl_kind = Some(TemplateDeclKind::Template);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             let ds = self.parse_simple_declaration(DeclaratorContext::File, true);
             self.templated_decl = ds.last().copied();
