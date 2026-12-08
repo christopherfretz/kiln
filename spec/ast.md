@@ -10435,13 +10435,14 @@ with recording off has no entries at all, so there is no "entries
 without sets" state (§18.10.3). PCH `FORMAT_VERSION` 154,
 `IMAGE_VERSION` 82.
 
-Not done: the `[temp.dep.type]/6` lookup-difference check is now diagnosed as
+Done (WP-4801): the `[temp.dep.type]/6` lookup-difference check is diagnosed as
 ambiguous for qualified-ids (`Small::...`, `Small<T>::...`, `Small::Sub::...`)
 and explicit class member accesses (`this->...`, `this->Small::...`) naming
-inherited members of a current instantiation with a dependent base (WP-4801),
-while standalone qualified type lookups (`typename VD::VT`) remain bound at
-definition time (`[temp.dep.type]/5.4`, WP-4384); folding the per-candidate
-using-directives of §18.9.1 into the elements.
+inherited members of a current instantiation with a dependent base, while
+standalone qualified type lookups (`typename VD::VT`) remain bound at
+definition time (`[temp.dep.type]/5.4`, WP-4384).
+
+Not done: folding the per-candidate using-directives of §18.9.1 into the elements.
 
 #### 18.12.7 Tests
 

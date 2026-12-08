@@ -11,6 +11,10 @@
 //   inherited through two base subobjects of the same type (`L, R : Base` and
 //   `Mid : Base` + dependent `D : Base`) refer to the same static declaration
 //   and are unambiguous (`[class.member.lookup]/6`, matching clang 19 & 22)
+// - local classes of function templates and nested classes named from an
+//   enclosing class outside their own definition are not current instantiations
+//   (`[temp.dep.type]/1`), so virtual-base dominance selects `Dom`'s members
+//   without triggering `[temp.dep.type]/6` ambiguity (matching clang 19 & 22)
 //@ expect: run
 //@ stdout: ok
 
@@ -164,6 +168,35 @@ template <class T> struct SmallTmpl : Mid, T {
   int j() { return SmallTmpl::template ft<int>(); }
 };
 
+// [temp.dep.type]/1: a local class of a function template is NOT the current
+// instantiation in the enclosing function body, so accessing its inherited
+// members via object/pointer/qualified-id selects `Dom`'s dominating members.
+template <class T> int check_local_class() {
+  struct L : virtual Base, T {};
+  L l;
+  L* p = &l;
+  if (l.field != 20) return 71;
+  if (l.arg != 20) return 72;
+  if (l.L::field != 20) return 73;
+  if (p->field != 20) return 74;
+  if (L::arg != 20) return 75;
+  if (L::Sub::sub_arg != 20) return 76;
+  return 0;
+}
+
+// [temp.dep.type]/1: a nested class `N` named from its enclosing class `Outer`
+// outside `N`'s definition is NOT the current instantiation of `Outer::h`.
+template <class T> struct OuterNested {
+  struct N : virtual Base, T {};
+  int h(N& n) {
+    if (n.field != 20) return 81;
+    if (n.N::field != 20) return 82;
+    if (N::arg != 20) return 83;
+    if (N::Sub::sub_arg != 20) return 84;
+    return 0;
+  }
+};
+
 int main() {
   Small<VPass> sp;
   int r = sp.check_same_virtual_diamond();
@@ -186,6 +219,14 @@ int main() {
   SmallTmpl<D> st;
   if (st.i() != 1) return 62;
   if (st.j() != 1) return 63;
+
+  r = check_local_class<Dom>();
+  if (r != 0) return r;
+
+  OuterNested<Dom> on;
+  OuterNested<Dom>::N nested;
+  r = on.h(nested);
+  if (r != 0) return r;
 
   printf("ok\n");
   return 0;

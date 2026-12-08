@@ -923,7 +923,11 @@ that instantiation re-runs member lookup in the complete instantiated class
   (`[temp.dep.type]/6`), kiln diagnoses the lookup-set change as ambiguous
   (`Substituter::diagnose_dep_base_lookup_changed`) for both qualified-ids
   (`Small::...`, `Small<T>::...`, `Small::Sub::...`) and explicit class member
-  accesses (`this->...`, `this->Small::...`). A virtual diamond without hiding
+  accesses (`this->...`, `this->Small::...`) when the class is the current
+  instantiation or an enclosing current instantiation (`[temp.dep.type]/1`).
+  Local classes of function templates and nested classes named from an
+  enclosing class outside their own definition are not current instantiations
+  and select the dominating member as usual. A virtual diamond without hiding
   (`VPass : virtual Base`) finds the same declaration set and succeeds.
 - **Static member templates across multiple base subobjects**
   (`[class.member.lookup]/6`): `Sema::is_static_member_kind` looks through

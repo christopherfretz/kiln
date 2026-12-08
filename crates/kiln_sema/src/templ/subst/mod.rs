@@ -2223,19 +2223,74 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         Ok(self.sema.nns_component(Some(p), c, spelled))
     }
 
+    /// Returns the pattern class that `c` was instantiated from, if any
+    /// (covering class template specializations, member classes, and local
+    /// classes of function templates).
+    fn pattern_of_inst_class(&self, c: DeclId) -> Option<DeclId> {
+        let ast = &self.sema.ast;
+        ast.instantiated_from(c)
+            .or_else(|| ast.definition(c).and_then(|d| ast.instantiated_from(d)))
+            .or_else(|| {
+                ast.spec_info(c).and_then(|(_, s)| self.sema.pattern_of(s.from).or(Some(s.from)))
+            })
+    }
+
+    /// True iff `inst_ctx` was instantiated from `pat` AND `inst_ctx` (or a
+    /// class instantiated from `pat`) is `self.sema.ctx` or encloses it
+    /// (`[temp.dep.type]/1`: `pat` was the current instantiation at definition
+    /// time, excluding local classes named from their enclosing function
+    /// template and nested classes named from outside their definition).
+    fn is_enclosing_inst_pattern(&self, pat: DeclId, inst_ctx: DeclId) -> bool {
+        let pat_first = self.sema.ast.first(pat);
+        let inst_first = self.sema.ast.first(inst_ctx);
+        let inst_matches = inst_first == pat_first
+            || self
+                .pattern_of_inst_class(inst_ctx)
+                .is_some_and(|p| self.sema.ast.first(p) == pat_first);
+        if !inst_matches {
+            return false;
+        }
+        let mut cur = Some(self.sema.ctx);
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if self.sema.kind_of(c) == DeclKind::CXXRecord
+                && (self.sema.ast.first(c) == inst_first
+                    || self.sema.ast.first(c) == pat_first
+                    || self
+                        .pattern_of_inst_class(c)
+                        .is_some_and(|p| self.sema.ast.first(p) == pat_first))
+            {
+                return true;
+            }
+            cur = self
+                .sema
+                .ast
+                .decls
+                .cold
+                .closure_owner
+                .get(c)
+                .copied()
+                .or_else(|| self.sema.ast.decls.get(c).ctx());
+        }
+        false
+    }
+
     /// Pattern class that `ty` (the un-substituted qualifier or object type
     /// from the template definition) denoted as the current instantiation of
-    /// `inst_ctx`, handling both `InjectedClassName` (`Small::`) and explicit
-    /// `TemplateSpecialization` (`Small<T>::`, `Partial<T*>::`) once
-    /// instantiation has left the template's lexical scope (WP-4801).
+    /// `inst_ctx`, handling `InjectedClassName` (`Small::`), nested/local
+    /// `Record` (`N::`, `L::`), and explicit `TemplateSpecialization`
+    /// (`Small<T>::`, `Partial<T*>::`) once instantiation has left the
+    /// template's lexical scope (WP-4801).
     fn dep_base_pattern_class(&self, ty: QualType, inst_ctx: DeclId) -> Option<DeclId> {
         let mut q = ty;
         for _ in 0..16 {
             match self.sema.ast.types.view(q.ty()) {
                 kiln_ast::types::TypeView::InjectedClassName { pattern, .. } => {
-                    return Some(pattern);
+                    return self.is_enclosing_inst_pattern(pattern, inst_ctx).then_some(pattern);
                 }
-                kiln_ast::types::TypeView::Record(r) => return Some(r),
+                kiln_ast::types::TypeView::Record(r) => {
+                    return self.is_enclosing_inst_pattern(r, inst_ctx).then_some(r);
+                }
                 kiln_ast::types::TypeView::TemplateSpecialization {
                     name,
                     args,
@@ -2257,34 +2312,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             .find_partial(self.sema.ast.first(tmpl), canonical)?;
                         self.sema.ast.templates.partial(i)?.partial
                     };
-                    let pat_first = self.sema.ast.first(pat);
-                    let inst_pat = self.sema.ast.instantiated_from(inst_ctx).or_else(|| {
-                        self.sema
-                            .ast
-                            .spec_info(inst_ctx)
-                            .and_then(|(_, s)| self.sema.pattern_of(s.from).or(Some(s.from)))
-                    })?;
-                    if self.sema.ast.first(inst_pat) != pat_first {
-                        return None;
-                    }
-                    // Confirm `pat` was an enclosing current instantiation at
-                    // definition time (not an unrelated template `Other<T>`).
-                    let mut cur = Some(self.sema.ctx);
-                    for _ in 0..64 {
-                        let Some(c) = cur else { break };
-                        if self.sema.kind_of(c) == DeclKind::CXXRecord {
-                            let c_pat = self.sema.ast.instantiated_from(c).or_else(|| {
-                                self.sema.ast.spec_info(c).and_then(|(_, s)| {
-                                    self.sema.pattern_of(s.from).or(Some(s.from))
-                                })
-                            });
-                            if c_pat.is_some_and(|p| self.sema.ast.first(p) == pat_first) {
-                                return Some(pat);
-                            }
-                        }
-                        cur = self.sema.ast.decls.get(c).ctx();
-                    }
-                    return None;
+                    return self.is_enclosing_inst_pattern(pat, inst_ctx).then_some(pat);
                 }
                 _ => {}
             }
@@ -2320,6 +2348,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// instantiated class (`inst_ctx`) unambiguously finds a different
     /// declaration set (such as virtual-base dominance selecting a member in
     /// the dependent base), diagnose the lookup as ambiguous.
+    #[inline(never)]
     pub(super) fn diagnose_dep_base_lookup_changed(
         &mut self,
         pat_class: DeclId,
@@ -2391,6 +2420,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// (`this->m`, `this->Small::m`, `o.m`) whose pattern object or qualifier
     /// is a current instantiation with a dependent base. Implicit `this`
     /// accesses (unqualified member names) are excluded.
+    #[inline(never)]
     pub(super) fn check_member_access_dep_base_lookup_changed(
         &mut self,
         (orig_base, orig_q, orig_name): (
