@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use kiln_ast::assoc::{
-    AssocSet, add_type_associated, associated_entities, associated_entities_with_bringers, std_meta,
+    AssocSet, add_type_associated, add_type_associated_concrete, associated_entities,
+    associated_entities_with_bringers, std_meta,
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::ArgView;
@@ -809,6 +810,276 @@ fn associated_entities_member_specializations_and_partial_spec_owners() {
     let s_ps_inner = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_mem_specs", 8));
     assert_eq!(u.format_assoc(&s_ps_inner), (strs(&["lib"]), vec![], vec![]));
     assert_eq!(u.assoc_bringers(&s_ps_inner), vec![("lib".to_owned(), strs(&["Gen", "Inner"]))]);
+}
+
+/// WP-4862 (`[basic.lookup.argdep]/3`): inside a class template definition,
+/// current-instantiation records/enums and their nested members are templated
+/// patterns, not concrete classes or enums. They contribute only their
+/// guaranteed enclosing namespaces and never leak pattern classes, enums,
+/// bases, or friends.
+#[test]
+fn associated_entities_templated_pattern_records_and_enums() {
+    let u = parse(
+        "template<class T> struct Outer {\n\
+           struct Inner {};\n\
+           template<class... Us> void g_repro(const Inner&, const Inner&);\n\
+           void g_self(const Outer&);\n\
+         };\n\
+         namespace base_ns { struct OuterBase {}; struct InnerBase {}; }\n\
+         namespace box_ns { template<class X> struct Box {}; }\n\
+         namespace ns {\n\
+           template<class T> struct OuterWithBase : base_ns::OuterBase {\n\
+             struct Inner : base_ns::InnerBase { friend void h_friend(Inner); };\n\
+             struct Mid {\n\
+               struct Deep : base_ns::InnerBase {};\n\
+               enum MidE { m0 };\n\
+               void g_deep(const Deep&);\n\
+               void g_mid_enum(MidE);\n\
+             };\n\
+             enum E { e0 };\n\
+             enum class EC { e0 };\n\
+             template<class U> struct MemberTpl {\n\
+               struct Sub : base_ns::InnerBase {};\n\
+               enum SubE { s0 };\n\
+               void g_mt_self(const MemberTpl&);\n\
+               void g_mt_sub(const Sub&);\n\
+               void g_mt_sube(SubE);\n\
+             };\n\
+             void g_inner_base(const Inner&);\n\
+             void g_outer_enum(E, EC);\n\
+             void g_memtpl_int(const MemberTpl<int>&);\n\
+             void g_box_inner(const box_ns::Box<Inner>&);\n\
+           };\n\
+         }\n",
+    );
+
+    // Exact current-instantiation member type repro in global namespace + injected-class-name.
+    let outer_ct = u.one(DeclKind::ClassTemplate, "Outer");
+    let repro_ty = u.fn_param_type("g_repro", 0);
+    let repro_assoc = associated_entities_with_bringers(&u.ast, repro_ty);
+    assert_eq!(u.format_assoc(&repro_assoc), (strs(&["::"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&repro_assoc), vec![("::".to_owned(), strs(&["Inner", "Outer"]))]);
+    assert!(repro_assoc.bringers_by_namespace()[0].contains(&outer_ct));
+
+    let mut concrete_assoc = AssocSet::with_bringers();
+    add_type_associated_concrete(&u.ast, repro_ty, &mut concrete_assoc, 0, &|| std_meta(&u.ast));
+    assert!(
+        concrete_assoc.namespaces.is_empty()
+            && concrete_assoc.classes.is_empty()
+            && concrete_assoc.enums.is_empty()
+    );
+
+    let self_assoc = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_self", 0));
+    assert_eq!(u.format_assoc(&self_assoc), (strs(&["::"]), vec![], vec![]));
+    assert_eq!(self_assoc.bringers_by_namespace(), vec![vec![outer_ct]]);
+
+    // Nested members, bases, friends, member enums, and member class templates.
+    for (fn_name, idx) in [
+        ("g_inner_base", 0),
+        ("g_deep", 0),
+        ("g_mid_enum", 0),
+        ("g_outer_enum", 0),
+        ("g_outer_enum", 1),
+        ("g_mt_self", 0),
+        ("g_mt_sub", 0),
+        ("g_mt_sube", 0),
+        ("g_memtpl_int", 0),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["ns"]), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+    let box_inner = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_box_inner", 0));
+    assert_eq!(u.format_assoc(&box_inner), (strs(&["box_ns", "ns"]), vec![], vec![]));
+}
+
+/// WP-4862 (`[basic.lookup.argdep]/3`): class template partial specialization
+/// members, function-template local classes/enums, and out-of-line member class
+/// definitions contribute only guaranteed namespaces (plus concrete partial-spec
+/// template arguments on the partial specialization itself).
+#[test]
+fn associated_entities_templated_partial_specs_and_locals() {
+    let u = parse(
+        "namespace base_ns { struct OuterBase {}; struct InnerBase {}; }\n\
+         namespace arg_ns { struct Tag {}; }\n\
+         namespace ps_ns {\n\
+           template<class T> struct Ps { struct Inner {}; };\n\
+           template<class T> struct Ps<T*> : base_ns::OuterBase {\n\
+             struct Inner : base_ns::InnerBase {};\n\
+             enum E { e0 };\n\
+             void g_ps_self(const Ps&);\n\
+             void g_ps_inner(const Inner&);\n\
+             void g_ps_enum(E);\n\
+           };\n\
+           template<class T, class U> struct PsPair {};\n\
+           template<class T> struct PsPair<T, arg_ns::Tag> {\n\
+             struct Inner {};\n\
+             void g_ps_pair_self(const PsPair&);\n\
+             void g_ps_pair_inner(const Inner&);\n\
+           };\n\
+         }\n\
+         namespace fn_ns {\n\
+           template<class T> void fn_tpl() {\n\
+             struct Local : base_ns::InnerBase {\n\
+               struct Sub {};\n\
+               enum LE { a };\n\
+               void g_local_m(const Local&, const Sub&, LE);\n\
+             };\n\
+             enum FnE { b };\n\
+             void g_local_fn(const Local&, FnE);\n\
+           }\n\
+           template<class T> struct CWithMethod {\n\
+             void m() {\n\
+               struct MethodLocal : base_ns::InnerBase { void g_method_local(const MethodLocal&); };\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace ool_ns {\n\
+           template<class T> struct FwdOuter;\n\
+           template<class T> struct FwdOuter {\n\
+             struct Inner;\n\
+             void g_ool_fwd(const Inner&);\n\
+           };\n\
+           template<class T> struct FwdOuter<T>::Inner {\n\
+             struct Deep : base_ns::InnerBase {};\n\
+             void g_ool_deep(const Deep&);\n\
+             void g_ool_compound(int Deep::*, void (*)(const Deep&));\n\
+           };\n\
+         }\n",
+    );
+
+    for fn_name in ["g_ps_self", "g_ps_inner", "g_ps_enum", "g_ps_pair_inner"] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, 0));
+        assert_eq!(u.format_assoc(&s), (strs(&["ps_ns"]), vec![], vec![]), "{fn_name}");
+    }
+    let ps_pair = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_ps_pair_self", 0));
+    assert_eq!(u.format_assoc(&ps_pair), (strs(&["arg_ns", "ps_ns"]), strs(&["Tag"]), vec![]));
+
+    for (fn_name, idx) in [
+        ("g_local_m", 0),
+        ("g_local_m", 1),
+        ("g_local_m", 2),
+        ("g_local_fn", 0),
+        ("g_local_fn", 1),
+        ("g_method_local", 0),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["fn_ns"]), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+
+    for (fn_name, idx) in
+        [("g_ool_fwd", 0), ("g_ool_deep", 0), ("g_ool_compound", 0), ("g_ool_compound", 1)]
+    {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["ool_ns"]), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+}
+
+/// WP-4862 (`[basic.lookup.argdep]/3`, `[namespace.def]/7`): inline namespace
+/// chains with transparent `extern "C++"` wrappers, member templates of
+/// concrete classes, explicit member specializations, and concrete controls.
+#[test]
+fn associated_entities_templated_inline_ns_and_concrete_controls() {
+    let u = parse(
+        "namespace base_ns { struct InnerBase {}; }\n\
+         namespace other { struct B {}; }\n\
+         namespace legacy { inline namespace v1 { extern \"C++\" {\n\
+           template<class T> struct InlOuter {\n\
+             struct Inner {}; enum E { x };\n\
+             void g_inl_inner(const Inner&, E);\n\
+           };\n\
+         } } }\n\
+         namespace deep_legacy { inline namespace v1 { inline namespace v2 {\n\
+           template<class T> struct DeepInlOuter {\n\
+             struct Inner {}; void g_deep_inl(const Inner&);\n\
+           };\n\
+         } } }\n\
+         namespace host_ns { struct Host {\n\
+           template<class T> struct HostOuter {\n\
+             struct Inner {};\n\
+             void g_host_outer(const HostOuter&);\n\
+             void g_host_inner(const Inner&);\n\
+           };\n\
+         }; }\n\
+         namespace spec_test {\n\
+           template<class T> struct SpecOuter {\n\
+             struct Inner : base_ns::InnerBase {}; enum E { e0 };\n\
+             void g_dep(const Inner&, E);\n\
+           };\n\
+           template<> struct SpecOuter<int>::Inner : other::B {};\n\
+           SpecOuter<double>::Inner inst_inner;\n\
+           SpecOuter<int>::Inner expl_inner;\n\
+           SpecOuter<double>::E inst_enum;\n\
+           void concrete_expl(const SpecOuter<int>::Inner&);\n\
+           void concrete_inst(const SpecOuter<double>::Inner&, SpecOuter<double>::E);\n\
+         }\n\
+         namespace concrete_ctrl_ns {\n\
+           template<class T> struct HasFriend { friend struct ConcreteFriend; };\n\
+           struct ConcreteFriend {};\n\
+           void g_concrete_friend(const ConcreteFriend&);\n\
+           template<class T> struct FullSpec { struct Inner {}; };\n\
+           template<> struct FullSpec<int> {\n\
+             struct Inner {}; void g_full_spec_inner(const Inner&);\n\
+           };\n\
+           void non_tpl_fn() {\n\
+             struct ConcreteLocal {}; void g_concrete_local(const ConcreteLocal&);\n\
+           }\n\
+         }\n",
+    );
+
+    // Inline namespace chains + transparent `extern "C++"` ([namespace.def]/7).
+    for idx in [0, 1] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_inl_inner", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["legacy", "v1"]), vec![], vec![]), "inl[{idx}]");
+    }
+    let deep_inl = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_deep_inl", 0));
+    assert_eq!(u.format_assoc(&deep_inl), (strs(&["deep_legacy", "v1", "v2"]), vec![], vec![]));
+
+    // Member class template of concrete `Host`: `HostOuter` associates `Host`, `Inner` does not.
+    let host_outer = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_host_outer", 0));
+    assert_eq!(u.format_assoc(&host_outer), (strs(&["host_ns"]), strs(&["Host"]), vec![]));
+    let host_inner = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_host_inner", 0));
+    assert_eq!(u.format_assoc(&host_inner), (strs(&["host_ns"]), vec![], vec![]));
+
+    // Explicit member specialization vs implicit instantiation vs dependent pattern.
+    for idx in [0, 1] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_dep", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["spec_test"]), vec![], vec![]), "g_dep[{idx}]");
+    }
+    let expl_assoc = associated_entities_with_bringers(&u.ast, u.fn_param_type("concrete_expl", 0));
+    assert_eq!(
+        u.format_assoc(&expl_assoc),
+        (strs(&["other", "spec_test"]), strs(&["B", "Inner", "SpecOuter"]), vec![])
+    );
+    let inst_cls = associated_entities_with_bringers(&u.ast, u.fn_param_type("concrete_inst", 0));
+    assert_eq!(
+        u.format_assoc(&inst_cls),
+        (strs(&["base_ns", "spec_test"]), strs(&["Inner", "InnerBase", "SpecOuter"]), vec![])
+    );
+    let inst_enum = associated_entities_with_bringers(&u.ast, u.fn_param_type("concrete_inst", 1));
+    assert_eq!(
+        u.format_assoc(&inst_enum),
+        (strs(&["spec_test"]), strs(&["SpecOuter"]), strs(&["E"]))
+    );
+
+    // Concrete controls: friend class declared in template, full explicit spec, non-template local.
+    let friend_assoc =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("g_concrete_friend", 0));
+    assert_eq!(
+        u.format_assoc(&friend_assoc),
+        (strs(&["concrete_ctrl_ns"]), strs(&["ConcreteFriend"]), vec![])
+    );
+    let full_spec =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("g_full_spec_inner", 0));
+    assert_eq!(
+        u.format_assoc(&full_spec),
+        (strs(&["concrete_ctrl_ns"]), strs(&["FullSpec", "Inner"]), vec![])
+    );
+    let local_assoc =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("g_concrete_local", 0));
+    assert_eq!(
+        u.format_assoc(&local_assoc),
+        (strs(&["concrete_ctrl_ns"]), strs(&["ConcreteLocal"]), vec![])
+    );
 }
 
 /// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an

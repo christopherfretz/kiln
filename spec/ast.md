@@ -16946,7 +16946,7 @@ qualifiers, function types and member pointers; a template template
 argument's namespace and class; `std::meta::info` associates `std::meta`
 and `std::meta::operators` (/3.1, P2996R13).
 
-For dependent types (WP-4808), `associated_entities`,
+For dependent types (WP-4808, WP-4862), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
@@ -16960,6 +16960,22 @@ contributions guaranteed across every specialization:
   contributions from its template arguments (non-pack concrete or dependent
   template-id type arguments and concrete template template arguments; pack
   expansions are skipped because an empty pack contributes nothing).
+- A templated pattern record or enumeration reached directly through
+  `TypeView::Record` or `TypeView::Enum` (WP-4862) — a class template
+  pattern, a class template partial specialization, a nested member class or
+  enumeration of one (current-instantiation member types such as `const
+  Inner&` or `E` inside `template<class T> struct Outer`), or a local class
+  or enumeration inside a function template — never adds the pattern record
+  or enumeration, any templated enclosing class, or any base classes to
+  `classes` or `enums` (each specialization has its own distinct class/enum,
+  and explicit specializations can replace bases and friends). Instead, it
+  contributes only its guaranteed innermost enclosing namespace (walking
+  transparent `extern "C++"`/`export` wrappers and applying inline-namespace
+  transparency per `[namespace.def]/7`) with the member and its enclosing
+  class/template as bringers (plus the direct concrete non-templated
+  enclosing class and any partial-specialization template arguments when the
+  record itself is a template pattern or partial specialization). Concrete
+  specializations and explicit member specializations are unaffected.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the
