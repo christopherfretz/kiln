@@ -168,7 +168,13 @@ impl Sema<'_, '_> {
             return;
         }
         let inst_ty = ast.decls.typedef(inst).map(|td| td.underlying).or_else(|| decl.ty());
-        if inst_ty.is_some_and(|t| self.is_dependent_type(t)) {
+        // Instantiation-dependent, not just dependent: a parameter of a
+        // member function template of an instantiated class keeps the
+        // member template's own parameters, and a C++11/14 `noexcept(U::v)`
+        // on its function pointer type or a `__void_t<typename U::X>*`
+        // leaves its type non-dependent; those occurrences are substituted
+        // (and rowed) only when the member template is specialized.
+        if inst_ty.is_some_and(|t| self.is_instantiation_dependent_type(t)) {
             return;
         }
         let Some(ctx) = decl.ctx() else { return };
@@ -388,6 +394,7 @@ impl Sema<'_, '_> {
         }
         let mut cur = ctx;
         let mut first_record = None;
+        let mut via_unnamed = false;
         for _ in 0..32 {
             let ck = ast.decls.get(cur).kind();
             match ck {
@@ -412,8 +419,20 @@ impl Sema<'_, '_> {
                     return Some((ast.first(cur), first_record));
                 }
                 DeclKind::CXXRecord => {
-                    if first_record.is_none() && ast.instantiated_from(cur).is_some() {
-                        first_record = Some(ast.first(cur));
+                    // An unnamed member class (an anonymous union or struct,
+                    // or `struct { .. } m;`) is instantiated with its
+                    // enclosing class (`unnamed_member_class`), so its
+                    // members' rows are keyed by that enclosing class.
+                    let unnamed = ast.decls.get(cur).name().is_empty();
+                    match first_record {
+                        None if ast.instantiated_from(cur).is_some() => {
+                            first_record = Some(ast.first(cur));
+                            via_unnamed = unnamed;
+                        }
+                        Some(r) if via_unnamed && !unnamed => {
+                            return Some((r, Some(ast.first(cur))));
+                        }
+                        _ => {}
                     }
                     let Some(p) = ast.decls.get(cur).ctx() else { break };
                     cur = p;
