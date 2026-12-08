@@ -912,7 +912,8 @@ in each instantiation of a nested generic lambda, kiln reports it once.
 (WP-716) A generic lambda's call operator instantiated later gets the
 enclosing `this` ([expr.prim.this]/2), not the closure's: the enclosing
 member function's, through each enclosing lambda, or an NSDMI's class
-under a capture-default or `this` capture (`instantiated_lambda_this`).
+(`instantiated_lambda_this`; capture is still enforced separately when
+the body odr-uses `this`).
 (WP-4814) A lambda's declarator (trailing return type, *noexcept-specifier*)
 and `requires`-clause likewise resolve `this` to the enclosing class rather
 than the closure type ([expr.prim.this]/2, [expr.prim.lambda.closure]/12):
@@ -924,8 +925,9 @@ operator, `closure_enclosing_this` walks out through nested lambdas
 (`instantiated_lambda_this`) or takes the enclosing method's `method_this_type`.
 When the closure's context is a class (`CXXRecord`), `closure_enclosing_this`
 inspects `Ast::closure_owner`: a non-static data member (`DeclKind::Field`,
-NSDMI) provides the enclosing class's `this` (`C*`) without requiring a
-capture (valid in unevaluated declarator contexts such as `decltype(...)`);
+NSDMI) provides the enclosing class's `this` (`C*`) with no capture check
+(capture is enforced separately when a body odr-uses `this`, so unevaluated
+uses such as `decltype(...)` or `sizeof(this)` succeed without a capture);
 a function owner uses `method_this_type(owner)` (yielding the non-static
 member function's `this`, or `None` for a `static` member function); and any
 other owner (a `static` data member initializer, default argument, or
