@@ -394,7 +394,7 @@ impl Parser<'_, '_> {
             }
             (_, Some(Kw::Export)) => self.parse_export_template(DeclaratorContext::File),
             (_, Some(Kw::Asm)) => self.parse_file_scope_asm(),
-            _ if self.at_attributed_using() => {
+            _ if self.at_attributed_using_with_gnu() => {
                 self.parse_attributed_using();
             }
             _ => {
@@ -1248,7 +1248,7 @@ impl Parser<'_, '_> {
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
         ds.attrs = std::mem::take(&mut self.lead_decl_attrs);
-        ds.lead_cxx11 = self.stmt_attrs_loc.take().filter(|_| !ds.attrs.is_empty());
+        ds.lead_cxx11 = self.stmt_attrs_loc.take();
         // The spelling of the thread storage class (`_Thread_local`).
         let mut thread_spelling: Option<String> = None;
         // The end of the leading attribute-specifier-seq: attributes there

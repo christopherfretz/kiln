@@ -428,6 +428,15 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// True at `using` starting an alias-declaration (`using name [attrs] = ...`).
+    pub(crate) fn at_using_alias(&self) -> bool {
+        self.at_kw(Kw::Using)
+            && self.ident_of(self.peek(1)).is_some()
+            && (self.peek_is(2, Punct::Equal)
+                || self.peek_is(2, Punct::LSquare)
+                || matches!(self.kw_of(self.peek(2)), Some(Kw::Attribute | Kw::Alignas)))
+    }
+
     /// True at a `[[...]]` / `alignas(...)` attribute-specifier-seq
     /// followed by `using`.
     pub(crate) fn at_attributed_using(&self) -> bool {
@@ -437,21 +446,96 @@ impl Parser<'_, '_> {
         self.after_cxx11_attrs().is_some_and(|j| self.kw_of(self.tok_at(j)) == Some(Kw::Using))
     }
 
+    /// True at a C++11, `alignas`, or GNU `__attribute__((...))` sequence
+    /// followed by `using` (namespace scope).
+    pub(crate) fn at_attributed_using_with_gnu(&self) -> bool {
+        if !self.at_attr() {
+            return false;
+        }
+        let mut i = self.pos();
+        loop {
+            if self.kw_of(self.tok_at(i)) == Some(Kw::Attribute)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LParen)
+            {
+                let Some(j) = self.skip_balanced(i + 1) else { return false };
+                i = j;
+                continue;
+            }
+            let Some(j) = self.after_cxx11_attrs_at(i) else { return false };
+            if j == i {
+                break;
+            }
+            i = j;
+        }
+        self.kw_of(self.tok_at(i)) == Some(Kw::Using)
+    }
+
+    /// True at GNU `__attribute__((...))` followed by `using` at block scope
+    /// (compat 22 also allows following `[[...]]` / `alignas(...)` specifiers).
+    pub(crate) fn at_gnu_attr_before_using(&self) -> bool {
+        if !self.at_kw(Kw::Attribute) {
+            return false;
+        }
+        let mut i = self.pos();
+        loop {
+            if self.kw_of(self.tok_at(i)) == Some(Kw::Attribute)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LParen)
+            {
+                let Some(j) = self.skip_balanced(i + 1) else { return false };
+                i = j;
+                continue;
+            }
+            if self.s.clang_compat >= 22 {
+                let Some(j) = self.after_cxx11_attrs_at(i) else { return false };
+                if j != i {
+                    i = j;
+                    continue;
+                }
+            }
+            break;
+        }
+        self.kw_of(self.tok_at(i)) == Some(Kw::Using)
+    }
+
     /// `[[...]] using ...`: the attribute-specifier-seq, then the
     /// using-directive, using-declaration or alias-declaration
     /// ([`Parser::parse_using_leading`]).
     pub(crate) fn parse_attributed_using(&mut self) -> Vec<kiln_ast::DeclId> {
-        let at = self.loc();
+        self.parse_attributed_using_inner().1
+    }
+
+    /// [`Self::parse_attributed_using`], returning whether an alias-declaration
+    /// was parsed (for template-declaration handling).
+    pub(crate) fn parse_attributed_using_is_alias(&mut self) -> bool {
+        self.parse_attributed_using_inner().0
+    }
+
+    fn parse_attributed_using_inner(&mut self) -> (bool, Vec<kiln_ast::DeclId>) {
+        let mut at = self.loc();
+        let held = self.s.hold_unknown_attrs();
+        let mark = self.s.held_attr_diag_mark();
         let mut attrs = Vec::new();
+        if self.at_kw(Kw::Attribute) {
+            self.parse_gnu_attr_seq(&mut attrs);
+            if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                at = self.loc();
+            }
+        }
         self.parse_attributes(&mut attrs);
-        self.parse_using_leading(&attrs, Some(at))
+        let is_alias = self.at_using_alias();
+        if is_alias {
+            self.s.discard_held_attr_diags_from(mark);
+        }
+        self.s.release_unknown_attrs(held);
+        let decls = self.parse_using_leading(&attrs, Some(at));
+        (is_alias, decls)
     }
 
     /// A `using` declaration after the attribute-specifier-seq `attrs`
     /// that starts at `at` (clang `ParseUsingDirectiveOrDeclaration`):
     /// they appertain to a using-directive ([namespace.udir]/1); before
     /// an alias-declaration they are an error, `an attribute list cannot
-    /// appear here`, and dropped ([dcl.pre]/5);
+    /// appear here`, and dropped ([dcl.pre]/5, even when empty like `[[]]`);
     /// before a using-declaration or using-enum-declaration they are a
     /// clang extension, `ISO C++ does not allow an attribute list to
     /// appear here` at each C++11 attribute, and appertain to each
@@ -461,18 +545,14 @@ impl Parser<'_, '_> {
         attrs: &[AttrId],
         at: Option<Loc>,
     ) -> Vec<kiln_ast::DeclId> {
-        if attrs.is_empty() || at.is_none() {
+        if at.is_none() {
             return self.parse_using();
         }
         let next = self.peek(1);
         if self.kw_of(next) == Some(Kw::Namespace) {
             return self.parse_using_attrs(attrs);
         }
-        let alias = self.ident_of(next).is_some()
-            && (self.peek_is(2, Punct::Equal)
-                || self.peek_is(2, Punct::LSquare)
-                || matches!(self.kw_of(self.peek(2)), Some(Kw::Attribute | Kw::Alignas)));
-        if alias {
+        if self.at_using_alias() {
             self.prohibit_attrs_at(at);
             return self.parse_using();
         }

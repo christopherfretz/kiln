@@ -617,12 +617,12 @@ impl Parser<'_, '_> {
                 return false;
             }
             Some(Kw::Using) => {
-                let is_alias = self.ident_of(self.peek(1)).is_some()
-                    && (self.peek_is(2, Punct::Equal)
-                        || self.peek_is(2, Punct::LSquare)
-                        || matches!(self.kw_of(self.peek(2)), Some(Kw::Attribute | Kw::Alignas)));
+                let is_alias = self.at_using_alias();
                 self.parse_using();
                 return is_alias;
+            }
+            _ if self.at_attributed_using() => {
+                return self.parse_attributed_using_is_alias();
             }
             Some(Kw::StaticAssert) => {
                 self.error_here(DiagId::parse_expected_unqualified_id);

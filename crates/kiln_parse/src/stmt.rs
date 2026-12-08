@@ -190,26 +190,45 @@ impl Parser<'_, '_> {
             );
             return Some(s);
         }
-        if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) || self.at_gnu_attr_null_stmt() {
+        if self.at_cxx11_attr()
+            || self.at_kw(Kw::Alignas)
+            || self.at_gnu_attr_null_stmt()
+            || self.at_gnu_attr_before_using()
+        {
             let amark = self.s.ast.clause_extents.attr_mark();
-            let start = self.loc();
+            let mut start = self.loc();
+            let held = self.s.hold_unknown_attrs();
+            let mark = self.s.held_attr_diag_mark();
             let mut attrs = Vec::new();
+            if self.at_kw(Kw::Attribute) {
+                self.parse_gnu_attr_seq(&mut attrs);
+                if self.at_attributed_using() {
+                    start = self.loc();
+                }
+            }
             self.parse_attributes(&mut attrs);
             let amark_end = self.s.ast.clause_extents.attr_mark();
+            let using_alias = self.at_using_alias();
+            if using_alias {
+                self.s.discard_held_attr_diags_from(mark);
+            }
+            self.s.release_unknown_attrs(held);
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
             // `[[likely]]`, `[[unlikely]]` and `[[fallthrough]]` are kept
             // (spec/parse.md §6).
-            if attrs.iter().any(|&a| {
-                matches!(
-                    self.s.ast.attrs.get(a).kind,
-                    AttrKind::ASSUME
-                        | AttrKind::LIKELY
-                        | AttrKind::UNLIKELY
-                        | AttrKind::FALLTHROUGH
-                        | AttrKind::MUSTTAIL
-                )
-            }) {
+            if !using_alias
+                && attrs.iter().any(|&a| {
+                    matches!(
+                        self.s.ast.attrs.get(a).kind,
+                        AttrKind::ASSUME
+                            | AttrKind::LIKELY
+                            | AttrKind::UNLIKELY
+                            | AttrKind::FALLTHROUGH
+                            | AttrKind::MUSTTAIL
+                    )
+                })
+            {
                 let sub = self.parse_statement_after_attrs()?;
                 let mut all = std::mem::take(hints);
                 all.extend_from_slice(&attrs);
@@ -547,7 +566,7 @@ impl Parser<'_, '_> {
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
         let lead_attrs = std::mem::take(&mut self.stmt_attrs);
-        let lead_loc = self.stmt_attrs_loc.take().filter(|_| !lead_attrs.is_empty());
+        let lead_loc = self.stmt_attrs_loc.take();
         let in_stmt_expr = std::mem::take(&mut self.in_stmt_expr);
         let loc = self.loc();
         // A block declaration starts at its attributes (spec/ast.md
