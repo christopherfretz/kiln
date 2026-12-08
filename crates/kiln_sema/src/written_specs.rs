@@ -3023,7 +3023,7 @@ impl Sema<'_, '_> {
 
     /// Peels implicit casts, constant wrappers and parens around `e` as
     /// [`Sema::written_target`] does, to match [`WrittenRefs::take_last_naming`].
-    fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
+    pub(crate) fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
         let exprs = &self.ast.exprs;
         for _ in 0..16 {
             match exprs.get(e).kind() {

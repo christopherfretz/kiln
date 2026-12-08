@@ -20368,6 +20368,65 @@ void test() {
     }
 }
 
+/// WP-4792 (`[temp.alias]`, `[temp.deduct]`, `spec/ast.md` §18.14.10):
+/// when a canonical-root alias replay (`Sema::replay_alias_key_root`) runs
+/// inside a carried, still-dependent type or expression node of an enclosing
+/// failing deduction attempt, `in_written_resolution_trial()` must remain true
+/// across nested `AliasTemplate` frames (`replaying_alias_root || !records_written_refs()`)
+/// so semantic lookups inside the replay do not call `note_attempt_bound_lookup`
+/// and inflate the carried node's bound-lookup delta.
+#[test]
+fn wp4792_alias_root_replay_inside_carried_still_dependent_node() {
+    // During explicit-arg substitution of `probe_type<MyInt>(0, 0, 0)` ([temp.deduct]):
+    // `T` substitutes to sugared `MyInt` while `U` stays dependent, so
+    // `typename StillDep<Outer<T>, U>::type` is carried as still-dependent.
+    // Substituting its first template argument `Outer<MyInt>` ([temp.alias])
+    // triggers `replay_alias_key_root` with canonical `int`, which pushes a
+    // nested `AliasTemplate` frame for `Inner<int>` and performs a concrete
+    // member lookup on `Wrap<int>::type`. The attempt then fails SFINAE on
+    // its second parameter (`typename Wrap<T>::missing`) before the carried
+    // node ever resolves.
+    let carried_type_src = "\
+template<class X> struct Wrap { using type = X; };
+template<class X> using Inner = typename Wrap<X>::type;
+template<class X> using Outer = Inner<X>;
+template<class A, class B> struct StillDep { using type = int; };
+
+template<class T, class U>
+int probe_type(typename StillDep<Outer<T>, U>::type, typename Wrap<T>::missing, U);
+template<class T>
+int probe_type(...);
+
+using MyInt = int;
+int r = probe_type<MyInt>(0, 0, 0);
+";
+
+    // Same mechanism on a carried, still-dependent expression node
+    // (`StillDep<Outer<T>, U>::val` inside `decltype(...)`) during explicit-arg
+    // substitution of `probe_expr<MyInt>(0, 0, 0)`.
+    let carried_expr_src = "\
+template<class X> struct Wrap { using type = X; };
+template<class X> using Inner = typename Wrap<X>::type;
+template<class X> using Outer = Inner<X>;
+template<class A, class B> struct StillDep { static constexpr int val = 0; };
+
+template<class T, class U>
+int probe_expr(decltype(StillDep<Outer<T>, U>::val), typename Wrap<T>::missing, U);
+template<class T>
+int probe_expr(...);
+
+using MyInt = int;
+int r = probe_expr<MyInt>(0, 0, 0);
+";
+
+    for (label, src) in [
+        ("carried_still_dependent_expr_with_nested_alias_replay", carried_expr_src),
+        ("carried_still_dependent_type_with_nested_alias_replay", carried_type_src),
+    ] {
+        assert_wp4757_case(label, src, 1);
+    }
+}
+
 const WP4669_CASES: &[(&str, &str)] = &[
     (
         "basic",
@@ -21927,4 +21986,1025 @@ int run_neg() {
         aneg.known_divergences()
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
+}
+
+/// WP-4804: substitution-key headers must distinguish class-type, pointer,
+/// member-pointer, float, large-array NTTP values (`[temp.type]/2`) and
+/// `CXXNewExpr` CTAD return types without header collisions.
+#[test]
+fn wp4804_subst_key_headers_distinguish_nttp_values_and_new_expr() {
+    let src = r"
+struct idx {
+  const int* p;
+  constexpr bool operator==(const idx&) const = default;
+};
+template <class T> inline constexpr int tag_v = 0;
+template <idx Id> struct Box { using type = int; };
+template <idx Id> using splice = typename Box<Id>::type;
+
+// 1. Class-type NTTP with pointer to variable-template specializations.
+using S1 = splice<idx{&tag_v<int>}>;
+using S2 = splice<idx{&tag_v<double>}>;
+
+// 2. Deduced `auto` NTTP with distinct pointer types to the same object / nullptr.
+int g_obj = 0;
+template <auto P> struct PtrBox { using type = decltype(P); };
+template <auto P> using ptr_alias = typename PtrBox<P>::type;
+using P1 = ptr_alias<&g_obj>;
+using P2 = ptr_alias<(const int*)&g_obj>;
+using P3 = ptr_alias<(const void*)&g_obj>;
+using P4 = ptr_alias<(int*)nullptr>;
+using P5 = ptr_alias<(char*)nullptr>;
+
+// 3. Base subobject vs. complete object void* inside a class-type NTTP.
+struct Base { int a; };
+struct Derived : Base { int b; };
+Derived g_der{1, 2};
+struct VoidPtr { const void* p; };
+template <VoidPtr V> struct VBox { using type = int; };
+template <VoidPtr V> using v_alias = typename VBox<V>::type;
+using V1 = v_alias<VoidPtr{&g_der}>;
+using V2 = v_alias<VoidPtr{static_cast<const Base*>(&g_der)}>;
+
+// 4. Diamond member-pointer conversion paths inside a class-type NTTP.
+struct MA { int x; };
+struct MB : MA {};
+struct MC : MA {};
+struct MD : MB, MC {};
+struct MemPtr { int MD::* p; };
+template <MemPtr M> struct MBox { using type = int; };
+template <MemPtr M> using m_alias = typename MBox<M>::type;
+using M1 = m_alias<MemPtr{static_cast<int MD::*>(static_cast<int MB::*>(&MA::x))}>;
+using M2 = m_alias<MemPtr{static_cast<int MD::*>(static_cast<int MC::*>(&MA::x))}>;
+
+// 5. Large array (>32 elements) inside a class-type NTTP differing past index 32.
+struct LongStr {
+  char buf[40];
+  constexpr LongStr(char last) : buf{} { buf[39] = last; }
+};
+template <LongStr L> struct LBox { using type = int; };
+template <LongStr L> using l_alias = typename LBox<L>::type;
+using L1 = l_alias<LongStr{'a'}>;
+using L2 = l_alias<LongStr{'b'}>;
+
+// 6. Signed zero (+0.0 vs -0.0) inside a class-type NTTP.
+struct Flt { double d; };
+template <Flt F> struct FBox { using type = int; };
+template <Flt F> using f_alias = typename FBox<F>::type;
+using F1 = f_alias<Flt{+0.0}>;
+using F2 = f_alias<Flt{-0.0}>;
+
+// 7. Dependent CTAD `new` return types in overloaded function templates.
+template <class T> struct NA { T v; NA(T x) : v(x) {} };
+template <class T> struct NK { T v; NK(T x) : v(x) {} };
+template <class T> auto f_new(T t) -> decltype(new NA(t)) { return new NA(t); }
+template <class T> auto f_new(T t) -> decltype(new NK(t)) { return new NK(t); }
+NA<int>* (*fn1)(int) = &f_new<int>;
+NK<int>* (*fn2)(int) = &f_new<int>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        assert!(
+            tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+            "compat={compat}: unexpected duplicate substitution-key headers"
+        );
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(dump.contains("idx{&tag_v<int>}"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("idx{&tag_v<double>}"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(int *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(const int *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(const void *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(int *)nullptr"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(char *)nullptr"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_der.(Base)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&MA::x[base:MB->MD]"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&MA::x[base:MC->MD]"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("new NA("), "compat={compat}:\n{dump}");
+        assert!(dump.contains("new NK("), "compat={compat}:\n{dump}");
+    }
+}
+
+/// WP-4804: diamond base chains (pointer-to-base and pointer-to-field) and
+/// template base classes (pointer-to-base, pointer-to-field, and member
+/// pointers) stay distinct in substitution-key headers.
+#[test]
+fn wp4804_subst_key_headers_distinguish_diamond_and_template_base_paths() {
+    let src = r"
+struct VoidPtr { const void* p; };
+template <VoidPtr V> struct VBox { using type = int; };
+template <VoidPtr V> using v_alias = typename VBox<V>::type;
+
+struct IntPtr { const int* p; };
+template <IntPtr P> struct IBox { using type = int; };
+template <IntPtr P> using i_alias = typename IBox<P>::type;
+
+// 1. Diamond pointer-to-base and pointer-to-field subobject paths.
+struct MA { int x; };
+struct MB : MA {};
+struct MC : MA {};
+struct MD : MB, MC {};
+MD g_md{};
+using D1 = v_alias<VoidPtr{static_cast<const MA*>(static_cast<const MB*>(&g_md))}>;
+using D2 = v_alias<VoidPtr{static_cast<const MA*>(static_cast<const MC*>(&g_md))}>;
+using DF1 = i_alias<IntPtr{&static_cast<const MB&>(g_md).x}>;
+using DF2 = i_alias<IntPtr{&static_cast<const MC&>(g_md).x}>;
+
+// 2. Template-base pointer-to-base, pointer-to-field, and member-pointer paths.
+template <int N> struct TB { int y; };
+struct TE : TB<1>, TB<2> {};
+TE g_te{};
+using TB1 = v_alias<VoidPtr{static_cast<const TB<1>*>(&g_te)}>;
+using TB2 = v_alias<VoidPtr{static_cast<const TB<2>*>(&g_te)}>;
+using TBF1 = i_alias<IntPtr{&static_cast<const TB<1>&>(g_te).y}>;
+using TBF2 = i_alias<IntPtr{&static_cast<const TB<2>&>(g_te).y}>;
+
+struct TBase { int z; };
+template <int N> struct TMid : TBase {};
+struct TDer : TMid<1>, TMid<2> {};
+struct TMemPtr { int TDer::* p; };
+template <TMemPtr M> struct TMBox { using type = int; };
+template <TMemPtr M> using tm_alias = typename TMBox<M>::type;
+using TM1 = tm_alias<TMemPtr{static_cast<int TDer::*>(static_cast<int TMid<1>::*>(&TBase::z))}>;
+using TM2 = tm_alias<TMemPtr{static_cast<int TDer::*>(static_cast<int TMid<2>::*>(&TBase::z))}>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804_bases.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        assert!(
+            tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+            "compat={compat}: unexpected duplicate substitution-key headers"
+        );
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(dump.contains("&g_md.(MB).(MA)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MC).(MA)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MB).(MA).x"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MC).(MA).x"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<1>)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<2>)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<1>).y"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<2>).y"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&TBase::z[base:TMid<1>->TDer]"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&TBase::z[base:TMid<2>->TDer]"), "compat={compat}:\n{dump}");
+    }
+}
+
+/// WP-4804: deeply nested class-type NTTP aggregates (`W<200>`, `W<500>`)
+/// print completely without depth truncation or call-stack overflow in
+/// substitution-key headers.
+#[test]
+fn wp4804_deep_aggregate_nttp_keys_do_not_truncate_or_overflow() {
+    let run_depth = |depth: u32| {
+        let src = format!(
+            r"
+template <int N> struct W {{
+  W<N - 1> inner;
+  constexpr W(int x) : inner(x) {{}}
+}};
+template <> struct W<0> {{
+  int leaf;
+  constexpr W(int x) : leaf(x) {{}}
+}};
+template <auto V> struct Box {{ using type = int; }};
+template <auto V> using alias_v = typename Box<V>::type;
+
+using A1 = alias_v<W<{depth}>(1)>;
+using A2 = alias_v<W<{depth}>(2)>;
+"
+        );
+        for compat in [19, 22] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4804_deep.cpp", src.clone()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(
+                engine.error_count(),
+                0,
+                "depth={depth} compat={compat} diags: {:?}",
+                sink.diagnostics()
+            );
+            assert!(
+                tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+                "depth={depth} compat={compat}: unexpected duplicate substitution-key headers"
+            );
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            let headers: Vec<&str> = dump
+                .lines()
+                .filter_map(|l| l.strip_prefix("keys  key="))
+                .filter_map(|l| l.split_once(" rows=").map(|(h, _)| h))
+                .collect();
+            assert_eq!(headers.len(), 2, "depth={depth} compat={compat}:\n{dump}");
+            for h in &headers {
+                assert!(!h.contains("{...}"), "depth={depth} compat={compat}: truncated key {h}");
+            }
+            let open = "{".repeat(depth as usize + 1);
+            let close = "}".repeat(depth as usize + 1);
+            assert!(
+                headers.iter().any(|h| h.contains(&format!("W<{depth}>{open}1{close}"))),
+                "depth={depth} compat={compat}:\n{dump}"
+            );
+            assert!(
+                headers.iter().any(|h| h.contains(&format!("W<{depth}>{open}2{close}"))),
+                "depth={depth} compat={compat}:\n{dump}"
+            );
+        }
+    };
+    // Deep recursive template instantiation (W<200>, W<500>) needs more than
+    // Rust's 2 MiB unit-test thread stack in unoptimized debug builds (sema
+    // recursion); the aggregate printer itself is iterative (tested at depth
+    // 5000 on the default stack in `kiln_ast::consts::print::tests`).
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            run_depth(200);
+            run_depth(500);
+        })
+        .expect("spawn")
+        .join()
+        .expect("W<200> and W<500>");
+}
+
+/// WP-4804: implicit-`this` member calls in template instantiations keep
+/// their route set when nested argument calls or lazy instantiation of the
+/// callee's body overwrite `spec_last` / `subst.last` before `act_on_call`.
+#[test]
+fn wp4804_nested_implicit_this_member_call_keeps_routes() {
+    let src = r"
+template <class T> struct Alloc {
+  constexpr int tag() const { return 1; }
+};
+template <class T> struct Vec {
+  Alloc<T> a;
+  constexpr Vec() = default;
+  constexpr explicit Vec(Alloc<T> al) : a(al) {}
+  constexpr const Alloc<T>& base_alloc() const { return a; }
+  constexpr Alloc<T> get_allocator() const { return Alloc<T>(base_alloc()); }
+  constexpr int leaf() const { return a.tag(); }
+  constexpr int outer(int x) const { return x; }
+  constexpr int run() const {
+    Vec tmp(get_allocator());
+    return outer(leaf()) + tmp.leaf();
+  }
+};
+constexpr int v = Vec<int>{}.run();
+static_assert(v == 2);
+";
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804_routes.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions::default();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let _tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "keys={keys} diags: {:?}", sink.diagnostics());
+    }
+}
+
+const WP4809_SRC: &str = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+
+template<class T> inline constexpr bool IsNullable = false;
+template<class T> inline constexpr bool IsNullable<T*> = true;
+
+template<class T, class Enable = void> struct ValueIsPresent {
+  static bool isPresent(const T&) { return true; }
+};
+template<class T>
+struct ValueIsPresent<T, enable_if_t<IsNullable<T>>> {
+  static bool isPresent(const T& t) { return bool(t); }
+};
+
+template<class Outer> struct Wrap {
+  template<class T, class Enable = void> struct VIP {};
+  template<class T> struct VIP<T, enable_if_t<IsNullable<T>>> {};
+  template<class U> using Res = enable_if_t<IsNullable<U>>;
+  template<class U, bool B = IsNullable<U>> static bool check() { return B; }
+};
+
+template<class T, bool B = IsNullable<T>> struct Holder {};
+template<class U> struct UseHolder { Holder<U> h; };
+
+namespace inner {
+  template<class T> inline constexpr bool AliasedFlag = false;
+}
+namespace mid {
+  using inner::AliasedFlag;
+}
+namespace outer_ns {
+  using mid::AliasedFlag;
+  template<class T, bool B = AliasedFlag<T>> struct AliasedHolder {};
+  template<class U> struct UseAliased {
+    AliasedHolder<U> h;
+    using R = enable_if_t<outer_ns::AliasedFlag<U>>;
+  };
+}
+
+struct BaseFlag {
+  template<class U> static constexpr bool MemberFlag = true;
+};
+template<class T> struct DerivedFlag : BaseFlag {
+  using BaseFlag::MemberFlag;
+  template<class U> static auto m() -> enable_if_t<MemberFlag<U>>;
+};
+
+namespace scope_v {
+  template<class T> inline constexpr bool same_name = true;
+  template<class T> constexpr bool use_v_unqual() { return same_name<T>; }
+}
+namespace scope_f {
+  template<class T> constexpr bool same_name() { return false; }
+  template<class T> constexpr bool use_f_unqual() { return same_name<T>(); }
+}
+template<class T> constexpr bool use_v_qual() { return scope_v::same_name<T>; }
+template<class T> constexpr bool use_f_qual() { return scope_f::same_name<T>(); }
+
+template<class T> int ovl(T);
+template<class T> int ovl(T, int);
+template<class T> int call_ovl(T x) { return ovl(x); }
+template<class T> int call_ovl_tid(T x) { return ovl<T>(x); }
+
+int plain_var = 1;
+template<class T> constexpr bool dep_qual_flag() { return T::template MemberFlag<T>; }
+
+void instantiate() {
+  (void)ValueIsPresent<int*>::isPresent(nullptr);
+  Wrap<int> w; (void)w;
+  DerivedFlag<int> d; (void)d;
+  (void)IsNullable<int>;
+  (void)plain_var;
+}
+";
+
+fn wp4809_find_var_template(ast: &kiln_ast::Ast, name: &str) -> kiln_ast::ids::DeclId {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::ids::DeclId;
+
+    (1..ast.decls.len())
+        .map(|i| DeclId::new(i as u32))
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::VarTemplate
+                && ast.first(d) == d
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == name)
+        })
+        .unwrap_or_else(|| panic!("missing VarTemplate '{name}'"))
+}
+
+#[allow(clippy::too_many_lines, reason = "end-to-end variable-template-id matrix check")]
+fn wp4809_check_exprs(ast: &kiln_ast::Ast, sm: &SourceManager, compat: u32, keys: bool) {
+    use std::collections::HashMap;
+
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::{DeclId, ExprId};
+
+    let is_nullable = wp4809_find_var_template(ast, "IsNullable");
+    let aliased_flag = wp4809_find_var_template(ast, "AliasedFlag");
+    let member_flag = wp4809_find_var_template(ast, "MemberFlag");
+    let same_name_var = wp4809_find_var_template(ast, "same_name");
+
+    let mut written_by_loc: HashMap<kiln_source::Loc, (Option<DeclId>, Option<DeclId>)> =
+        HashMap::new();
+    for (_, r) in ast.written_refs.iter() {
+        written_by_loc.insert(sm.spelling_loc(r.range.lo), (r.entity, r.found));
+    }
+
+    let mut is_nullable_nodes = Vec::new();
+    let mut aliased_nodes = Vec::new();
+    let mut member_nodes = Vec::new();
+    let mut same_name_var_nodes = Vec::new();
+    let mut non_var_ules = 0usize;
+    let mut dep_qual_seen = 0usize;
+
+    for i in 1..ast.exprs.len() {
+        let e = ExprId::new(i as u32);
+        let k = ast.exprs.get(e).kind();
+        let got = ast.unresolved_var_template_with_shadow(e);
+        assert_eq!(ast.unresolved_var_template(e), got.map(|(t, _)| t));
+        if k == ExprKind::DependentScopeDeclRefExpr {
+            dep_qual_seen += 1;
+            assert_eq!(got, None);
+            continue;
+        }
+        if k != ExprKind::UnresolvedLookupExpr {
+            assert_eq!(got, None, "non-UnresolvedLookupExpr {k:?} must return None");
+            continue;
+        }
+        let uname = ast.unresolved_name(e).as_ident().map_or("", |s| ast.symbols().as_str(s));
+        let loc = sm.spelling_loc(ast.exprs.get(e).loc());
+        let lc = sm.line_col(loc).expect("lc");
+        match uname {
+            "IsNullable" => {
+                assert_eq!(got, Some((is_nullable, None)), "compat={compat} keys={keys} at {lc:?}");
+                is_nullable_nodes.push((e, lc));
+            }
+            "AliasedFlag" => {
+                let (t, sh) = got.expect("AliasedFlag must bind to VarTemplate");
+                assert_eq!(t, aliased_flag, "compat={compat} keys={keys} at {lc:?}");
+                let sh = sh.expect("AliasedFlag must preserve UsingShadow");
+                assert_eq!(ast.decls.get(sh).kind(), DeclKind::UsingShadow);
+                aliased_nodes.push((e, lc));
+            }
+            "MemberFlag" => {
+                let (t, sh) = got.expect("MemberFlag must bind to VarTemplate");
+                assert_eq!(t, member_flag, "compat={compat} keys={keys} at {lc:?}");
+                let sh = sh.expect("MemberFlag must preserve UsingShadow");
+                assert_eq!(ast.decls.get(sh).kind(), DeclKind::UsingShadow);
+                member_nodes.push((e, lc));
+            }
+            "same_name" if lc.line == 51 || lc.line == 57 => {
+                assert_eq!(got, Some((same_name_var, None)), "at {lc:?}");
+                same_name_var_nodes.push((e, lc));
+            }
+            "same_name" | "ovl" => {
+                assert_eq!(
+                    got, None,
+                    "function template / overload '{uname}' at {lc:?} must return None"
+                );
+                non_var_ules += 1;
+            }
+            _ => {}
+        }
+        // Single-source-of-truth parity with written-refs on every pattern node
+        // (instantiation copies of class-template members hold the instantiated
+        // class's `UsingShadow`, whose `instantiated_from` is the pattern's).
+        if let Some((t, sh)) = got
+            && let Some(&(wr_ent, wr_found)) = written_by_loc.get(&loc)
+        {
+            assert_eq!(wr_ent, Some(t), "written_refs entity mismatch at {lc:?}");
+            if let Some(wf) = wr_found {
+                let sh_matches = sh == Some(wf)
+                    || sh.is_some_and(|s| {
+                        ast.strip_shadow(s) == t && ast.decls.get(s).kind() == DeclKind::UsingShadow
+                    });
+                assert!(
+                    sh_matches,
+                    "written_refs found mismatch at {lc:?}: wr_found={wf:?} sh={sh:?}"
+                );
+            }
+        }
+    }
+
+    // Pattern + instantiation/default-arg copies:
+    // - IsNullable: line 12 (ValueIsPresent partial spec), line 18 (Wrap::VIP pattern + Wrap<int>::VIP copy),
+    //   line 19 (Wrap::Res pattern + Wrap<int>::Res copy), line 20 (Wrap::check pattern + Wrap<int>::check copy),
+    //   line 23 (Holder default arg pattern + UseHolder<U> default-arg substitution copy).
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 12).count() >= 1,
+        "Casting.h ValueIsPresent partial spec head missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 18).count() >= 2,
+        "partial-spec instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 19).count() >= 2,
+        "class-template member alias instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 20).count() >= 2,
+        "function default-arg instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 23).count() >= 2,
+        "default template-argument substitution copy missing: {is_nullable_nodes:?}"
+    );
+    // AliasedFlag: line 34 (pattern + UseAliased default-arg copy) + line 37 (qualified).
+    assert!(
+        aliased_nodes.iter().filter(|(_, lc)| lc.line == 34).count() >= 2,
+        "using-shadowed default-arg copy missing: {aliased_nodes:?}"
+    );
+    assert!(
+        aliased_nodes.iter().any(|(_, lc)| lc.line == 37),
+        "qualified using-shadowed VarTemplate missing: {aliased_nodes:?}"
+    );
+    // MemberFlag: line 46 (DerivedFlag pattern + DerivedFlag<int> instantiation copy).
+    assert!(
+        member_nodes.iter().filter(|(_, lc)| lc.line == 46).count() >= 2,
+        "class using-shadowed instantiation copy missing: {member_nodes:?}"
+    );
+    assert_eq!(same_name_var_nodes.len(), 2, "unqualified + qualified var same_name");
+    assert!(non_var_ules >= 4, "function template same_name + ovl controls: {non_var_ules}");
+    assert!(dep_qual_seen >= 1, "dependent qualifier control missing");
+
+    // Confirm instantiation copies genuinely lack their own written-ref rows
+    // (one written-ref row per written occurrence, multiple AST ExprIds).
+    let is_nullable_wr_count =
+        ast.written_refs.iter().filter(|(_, r)| r.entity == Some(is_nullable)).count();
+    assert!(
+        is_nullable_nodes.len() > is_nullable_wr_count,
+        "expected more IsNullable ULEs ({}) than written-ref rows ({is_nullable_wr_count})",
+        is_nullable_nodes.len()
+    );
+}
+
+#[test]
+fn wp4809_unresolved_var_template_query_and_copies() {
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4809.cpp", WP4809_SRC.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                decl_extents: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+            assert!(tu.ast.written_refs.spec_misses().is_empty());
+            wp4809_check_exprs(&tu.ast, &sm, compat, keys);
+        }
+    }
+
+    // Ambiguous lookup error control: every expression returns None.
+    let ambig_src = "\
+namespace A { template<class T> constexpr bool amb = true; }
+namespace B { template<class T> constexpr bool amb = false; }
+using namespace A;
+using namespace B;
+template<class T> constexpr bool f() { return amb<T>; }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("ambig.cpp", ambig_src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() },
+        ConstexprLimits::default(),
+    );
+    assert!(engine.error_count() > 0, "ambiguous lookup must diagnose");
+    for i in 1..tu.ast.exprs.len() {
+        let e = kiln_ast::ids::ExprId::new(i as u32);
+        assert_eq!(tu.ast.unresolved_var_template(e), None);
+    }
+}
+
+fn collect_wp4824_tmpl_arg0s(
+    ast: &kiln_ast::Ast,
+    ty: kiln_ast::QualType,
+    tmpl_name: &str,
+    out: &mut Vec<kiln_ast::types::ArgView>,
+) {
+    use kiln_ast::types::{ArgView, Nns, TypeView};
+
+    match ast.types.view(ty.ty()) {
+        TypeView::TemplateSpecialization { name, args, underlying, .. } => {
+            if let Some(d) = ast.types.template_decl(name)
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == tmpl_name)
+                && let Some(&a0) = ast.types.args(args).first()
+            {
+                out.push(a0.view());
+            }
+            for &a in ast.types.args(args) {
+                if let ArgView::Type(t) = a.view() {
+                    collect_wp4824_tmpl_arg0s(ast, t, tmpl_name, out);
+                }
+            }
+            if let Some(u) = underlying {
+                collect_wp4824_tmpl_arg0s(ast, u, tmpl_name, out);
+            }
+        }
+        TypeView::DependentName { nns, .. }
+        | TypeView::DependentTemplateSpecialization { nns, .. } => {
+            let mut cur = Some(nns);
+            while let Some(n) = cur {
+                if let Nns::Type { ty, .. } = ast.types.nns_view(n) {
+                    collect_wp4824_tmpl_arg0s(ast, ty, tmpl_name, out);
+                }
+                cur = ast.types.nns_prefix(n);
+            }
+        }
+        TypeView::Pointer(inner)
+        | TypeView::LValueRef(inner)
+        | TypeView::RValueRef(inner)
+        | TypeView::Elaborated { named: inner, .. }
+        | TypeView::Typedef { underlying: inner, .. }
+        | TypeView::Using { underlying: inner, .. }
+        | TypeView::Paren(inner) => collect_wp4824_tmpl_arg0s(ast, inner, tmpl_name, out),
+        TypeView::Function(p) => {
+            collect_wp4824_tmpl_arg0s(ast, p.ret(), tmpl_name, out);
+            for &param in ast.types.params(&p) {
+                collect_wp4824_tmpl_arg0s(ast, param, tmpl_name, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn assert_wp4824_expr_with_profile(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    args: &[kiln_ast::types::ArgView],
+    expected_line: u32,
+    shared_profile_line: Option<u32>,
+    ctx: &str,
+) {
+    use kiln_ast::types::{ArgView, TemplateArg};
+
+    assert!(!args.is_empty(), "{ctx}: expected at least one template argument");
+    for &av in args {
+        match av {
+            ArgView::Expr { expr, profile: Some(p) } => {
+                let prof_expr = ast
+                    .types
+                    .profile_expr(p)
+                    .unwrap_or_else(|| panic!("{ctx}: profile must carry expr"));
+                let expr_lc = sm
+                    .line_col(ast.exprs.get(expr).loc())
+                    .unwrap_or_else(|| panic!("{ctx}: kept expr must have valid source loc"));
+                assert_eq!(
+                    expr_lc.line, expected_line,
+                    "{ctx}: kept expr must come from line {expected_line}, got {expr_lc:?}"
+                );
+                if let Some(other_line) = shared_profile_line {
+                    let prof_lc =
+                        sm.line_col(ast.exprs.get(prof_expr).loc()).unwrap_or_else(|| {
+                            panic!("{ctx}: profile_expr must have valid source loc")
+                        });
+                    assert_eq!(
+                        prof_lc.line, other_line,
+                        "{ctx}: profile_expr(p) must point to earlier shared-profile line {other_line}, got {prof_lc:?}"
+                    );
+                    assert_ne!(
+                        expr, prof_expr,
+                        "{ctx}: kept expr must not be replaced by profile_expr(p)"
+                    );
+                }
+                let ta = TemplateArg::expr(expr, Some(p));
+                assert_eq!(
+                    ast.types.canonical_arg(ta),
+                    TemplateArg::profile(p),
+                    "{ctx}: profile must remain canonical"
+                );
+            }
+            other => panic!("{ctx}: expected ArgView::Expr with profile, got {other:?}"),
+        }
+    }
+}
+
+const WP4824_SRC: &str = r"
+template <bool B, class T = void> struct en { using type = T; };
+template <class A, class B> struct same { static constexpr bool value = false; };
+template <class T> T&& dv();
+template <class S> using gen_t = decltype(dv<S&>().generate());
+template <class U> struct eng;
+template <class S> using other = typename en<same<S, eng<unsigned>>::value>::type;
+template <class S, class = other<S>> void use_other(S&) {}
+template <class S, class E, class G = gen_t<S>> using ifs_for = typename en<same<S, E>::value>::type;
+template <class S, class E> using ifs_for_no_g = typename en<same<S, E>::value>::type;
+
+template <class U> struct eng {
+  template <class S> using ifs = ifs_for<S, eng>;
+  template <class S> using ifs_ptr = ifs_for<S, eng>*;
+  template <class S> using ifs_no_g = ifs_for_no_g<S, eng>;
+  struct nested {
+    template <class S> using nifs = ifs_for<S, eng>;
+    template <class S, class = nifs<S>> void apply(S&) {}
+  };
+  eng() {}
+  template <class S, class = ifs<S>> explicit eng(S&) {}
+  template <class S, class = ifs_ptr<S>> void seed_ptr(S&) {}
+  template <class S, class = ifs_no_g<S>> void seed_no_g(S&) {}
+  template <class S, class = ifs<S>> void seed_ool(S&);
+};
+template <class U> template <class S, class> void eng<U>::seed_ool(S&) {}
+
+using MyU = unsigned;
+eng<MyU> e;
+eng<unsigned>::nested ne;
+
+template <class S> using top_ifs = ifs_for<S, eng<MyU>>;
+template <class S> using top_ifs_fn = void(ifs_for<S, eng<unsigned>>*);
+template <class S, class = top_ifs<S>> void top_fn(S&) {}
+template <class S, class = top_ifs_fn<S>> void top_fn2(S&) {}
+";
+
+/// WP-4824: a dependent alias or NTTP-type key root (including a member alias
+/// template instantiated through its class, such as `eng<unsigned>::ifs<S>`,
+/// nested/non-member aliases, and pointer/function wrappers) must keep
+/// `ArgView::Expr` with its profile rather than collapsing non-type expression
+/// arguments to `ArgView::Profile` alone, must keep the alias's own expression
+/// rather than an earlier declaration sharing the same `ProfileId`, and must
+/// canonicalize use-site sugar while preserving profile identity.
+#[test]
+#[allow(clippy::too_many_lines, reason = "compat 19 and 22 alias root and shared-profile test")]
+fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::types::{ArgView, TemplateArg};
+    use kiln_ast::written_refs::SubstKind;
+
+    const OTHER_LINE: u32 = 7;
+    const IFS_FOR_LINE: u32 = 9;
+    const IFS_FOR_NO_G_LINE: u32 = 10;
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx23,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(WP4824_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut alias_keys = 0;
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::Alias {
+                    continue;
+                }
+                alias_keys += 1;
+                let root = refs.subst_root(id);
+                assert_eq!(root.len(), 1, "compat={clang_compat}\n{dump}");
+                let ty = root[0].as_type().expect("alias root type");
+                let mut en_args = Vec::new();
+                collect_wp4824_tmpl_arg0s(ast, ty, "en", &mut en_args);
+                assert_wp4824_expr_with_profile(
+                    ast,
+                    sm,
+                    &en_args,
+                    IFS_FOR_LINE,
+                    Some(OTHER_LINE),
+                    &format!("compat={clang_compat} alias root\n{dump}"),
+                );
+            }
+            assert_eq!(
+                alias_keys, 5,
+                "compat={clang_compat} expected ifs, ifs_ptr, nifs, top_ifs, top_ifs_fn\n{dump}"
+            );
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  ") && l.contains("MyU")),
+                "compat={clang_compat}: typedef sugar MyU leaked into canonical keys\n{dump}"
+            );
+
+            let mut checked_aliases = 0;
+            let mut checked_ctor_default = false;
+            for d in ast.decls.ids() {
+                let kind = ast.decls.get(d).kind();
+                if kind == DeclKind::TypeAliasTemplate
+                    && ast.instantiated_from(d).is_some()
+                    && let Some(name) = ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s))
+                        .filter(|&n| matches!(n, "ifs" | "ifs_ptr" | "ifs_no_g" | "nifs"))
+                {
+                    let pat = ast.template_info(d).and_then(|i| i.pattern).unwrap();
+                    let u = ast.decls.typedef(pat).unwrap().underlying;
+                    let mut en_args = Vec::new();
+                    collect_wp4824_tmpl_arg0s(ast, u, "en", &mut en_args);
+                    let expected_line =
+                        if name == "ifs_no_g" { IFS_FOR_NO_G_LINE } else { IFS_FOR_LINE };
+                    assert_wp4824_expr_with_profile(
+                        ast,
+                        sm,
+                        &en_args,
+                        expected_line,
+                        Some(OTHER_LINE),
+                        &format!("compat={clang_compat} member alias {name}"),
+                    );
+                    checked_aliases += 1;
+                }
+                if kind == DeclKind::FunctionTemplate
+                    && ast.instantiated_from(d).is_some()
+                    && let Some(pat) = ast.template_info(d).and_then(|i| i.pattern)
+                    && ast.decls.get(pat).kind() == DeclKind::CXXConstructor
+                    && let Some(pl) = ast.template_info(d).map(|i| i.params)
+                    && let Some(p1) = ast
+                        .lists
+                        .iter::<kiln_ast::DeclId>(ast.templates.param_list(pl).params)
+                        .nth(1)
+                    && let Some(ArgView::Type(def_ty)) =
+                        ast.templates.defaults.get(p1).map(TemplateArg::view)
+                {
+                    let mut en_args = Vec::new();
+                    collect_wp4824_tmpl_arg0s(ast, def_ty, "en", &mut en_args);
+                    assert_wp4824_expr_with_profile(
+                        ast,
+                        sm,
+                        &en_args,
+                        IFS_FOR_LINE,
+                        Some(OTHER_LINE),
+                        &format!("compat={clang_compat} ctor default"),
+                    );
+                    checked_ctor_default = true;
+                }
+            }
+            assert_eq!(
+                checked_aliases, 4,
+                "compat={clang_compat}: expected 4 instantiated member aliases"
+            );
+            assert!(
+                checked_ctor_default,
+                "compat={clang_compat}: missing instantiated ctor default"
+            );
+        });
+    }
+}
+
+/// WP-4824: a dependent-prior `NttpType` key root (such as `nttp-type:PairGate`
+/// with a dependent prior template argument and explicit NTTP argument) must
+/// keep `ArgView::Expr` with its profile rather than collapsing the expression
+/// argument to `ArgView::Profile` alone, must keep `PairGate`'s own expression
+/// rather than an earlier declaration sharing the same `ProfileId`, and must
+/// canonicalize use-site typedef sugar, at both Clang 19 and Clang 22
+/// compatibility modes.
+#[test]
+fn wp4824_nttp_type_dependent_root_keeps_expr_arg_and_profile() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const OTHER_GATE_LINE: u32 = 6;
+    const PAIR_GATE_NTTP_LINE: u32 = 12;
+
+    let src = "\
+template <bool B> struct Box {};
+template <class T> struct IsDef { static constexpr bool value = __is_constructible(T); };
+
+using MyInt = int;
+template <class S>
+using other_gate = Box<__is_constructible(S) && IsDef<int>::value>*;
+template <class S, class = other_gate<S>> void use_other_gate(S&) {}
+
+template <
+    class T1,
+    class T2,
+    Box<__is_constructible(T1) && IsDef<T2>::value>* = nullptr>
+struct PairGate {
+    static constexpr int ok = 1;
+};
+
+template <class S> using GateUse = PairGate<S, MyInt>;
+template <class S> int take_gate(GateUse<S>*);
+int check = PairGate<int, int>::ok;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut dep_nttp_keys = 0;
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::NttpType {
+                    continue;
+                }
+                let root = refs.subst_root(id);
+                if root.len() != 1 {
+                    continue;
+                }
+                let Some(ty) = root[0].as_type() else { continue };
+                if !ast.types.is_dependent(ty) {
+                    continue;
+                }
+                dep_nttp_keys += 1;
+                let mut box_args = Vec::new();
+                collect_wp4824_tmpl_arg0s(ast, ty, "Box", &mut box_args);
+                assert_wp4824_expr_with_profile(
+                    ast,
+                    sm,
+                    &box_args,
+                    PAIR_GATE_NTTP_LINE,
+                    Some(OTHER_GATE_LINE),
+                    &format!("compat={clang_compat} PairGate NttpType root\n{dump}"),
+                );
+            }
+            assert_eq!(
+                dep_nttp_keys, 1,
+                "compat={clang_compat}: expected 1 dependent PairGate NttpType key\n{dump}"
+            );
+            assert!(
+                dump.lines().any(|l| l.starts_with("keys  key=nttp-type:PairGate@")
+                    && l.contains("<type-parameter-0-0, int>#2")),
+                "compat={clang_compat}: expected canonical dependent PairGate NttpType key\n{dump}"
+            );
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  key=nttp-type:PairGate@")
+                    && l.contains("<type-parameter-0-0, MyInt>#2")),
+                "compat={clang_compat}: typedef sugar MyInt leaked into NttpType key identity\n{dump}"
+            );
+        });
+    }
 }
