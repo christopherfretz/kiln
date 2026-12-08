@@ -19986,13 +19986,14 @@ template<class T> struct MT : Base {
 template struct MT<int>;
 ";
 
-/// spec/ast.md §18.16.1 (WP-4789): successful unqualified implicit-`this`
-/// member calls carry empty `Complete` route sets (`routes=none`) across
-/// non-template entry rows (including second overloads and deduced member
-/// templates), class-template specialization rows, member function templates,
-/// lambdas capturing `this`, and `Satisfaction` key rows, while non-member
-/// calls keep their ordinary/ADL routes and explicit/qualified/non-call member
-/// uses stay `NotInScope` at both clang-compat 19 and 22.
+/// spec/ast.md §18.16.1 (WP-4789, WP-4795): successful unqualified member-function
+/// expressions (implicit-`this` calls and non-call static `&s`) carry empty
+/// `Complete` route sets (`routes=none`) across non-template entry rows
+/// (including second overloads and deduced member templates), class-template
+/// specialization rows, member function templates, lambdas capturing `this`,
+/// and `Satisfaction` key rows, while non-member calls keep their ordinary/ADL
+/// routes and explicit `this->f` / qualified `MT::f` member uses stay
+/// `NotInScope` at both clang-compat 19 and 22.
 #[test]
 fn wp4789_successful_implicit_this_member_calls_carry_routes() {
     use kiln_ast::written_refs::{RouteState, SubstKind, SubstOutcome};
@@ -20039,8 +20040,8 @@ fn wp4789_successful_implicit_this_member_calls_carry_routes() {
             let nf_id = entry_at(refs, sm, (31, 19));
             assert_eq!(refs.route_state(nf_id), RouteState::Complete);
             assert!(!refs.routes(nf_id).is_empty());
-            // Explicit `this->f`, qualified `MT::f`, and non-call `&s` stay NotInScope.
-            for (line, col) in [(26, 11), (27, 9), (28, 24)] {
+            // Explicit `this->f` and qualified `MT::f` stay NotInScope.
+            for (line, col) in [(26, 11), (27, 9)] {
                 let pat = entry_at(refs, sm, (line, col));
                 for (_, s) in refs.specs_of(pat) {
                     assert_eq!(
@@ -20050,6 +20051,13 @@ fn wp4789_successful_implicit_this_member_calls_carry_routes() {
                     );
                 }
             }
+            // WP-4795: unqualified non-call static member `&s` also carries
+            // `Complete` (`routes=none`) so invariant P is purely row-derived.
+            let pat_s = entry_at(refs, sm, (28, 24));
+            let specs_s: Vec<_> = refs.specs_of(pat_s).map(|(_, s)| *s).collect();
+            assert_eq!(specs_s.len(), 1, "compat={clang_compat} 28:24: expected one spec row");
+            assert_eq!(refs.spec_route_state(&specs_s[0]), RouteState::Complete);
+            assert!(refs.spec_routes(&specs_s[0]).is_empty());
             // Satisfaction key rows for `requires { f(x); }` -> Complete, routes=none.
             let sat_rows = refs
                 .subst_keys()

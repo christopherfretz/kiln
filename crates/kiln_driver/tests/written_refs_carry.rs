@@ -8277,3 +8277,317 @@ int use_it() {
         );
     }
 }
+
+/// WP-4795 (`[basic.lookup.unqual]`, `[class.member.lookup]`; spec/ast.md
+/// §18.16.1): invariant P checks restored unqualified static-member call rows
+/// (and rows in error TUs) after PCH snapshot restore and BMI declaration-image
+/// import without relying on an uncarried side table — passing with live routes
+/// and mechanically faulting if the restored `s(0)` row's routes are stripped.
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests PCH + BMI + error-TU live and sabotaged invariant P"
+)]
+#[test]
+fn wp4795_invariant_p_checks_static_member_after_pch_and_bmi_restore() {
+    use std::sync::Arc;
+
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+    use kiln_lex::{Interner, Std};
+    use kiln_parse::{ConstexprLimits, ParseOptions};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::Target;
+    use kiln_source::{Loc, SourceManager};
+
+    const STATIC_MEMBER_HDR: &str = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  void t() { s(0); }
+};
+";
+
+    let host_target =
+        Target::from_triple(kiln_driver::toolchain::Target::host().triple).expect("host target");
+
+    let run_kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // 1. PCH round-trip: clean consumer + error consumer, live vs sabotaged.
+    {
+        let dir = scratch("wp4795-pch");
+        std::fs::write(dir.join("h.h"), STATIC_MEMBER_HDR).unwrap();
+        std::fs::write(dir.join("main.cpp"), "void use(M& m) { m.t(); }\n").unwrap();
+
+        let hdr_path = dir.join("h.h");
+        let hdr_s = hdr_path.to_string_lossy().into_owned();
+        let pre = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-x",
+                "c++-header",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                &hdr_s,
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(pre.code, 0, "pch build:\n{}", pre.stderr);
+
+        let via_pch = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.pch",
+                "-fkiln-dump-written-refs",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch verify:\n{}", via_pch.stderr);
+        assert!(
+            via_pch.stdout.contains("expr  's' -> M::s@") && via_pch.stdout.contains("routes=none"),
+            "PCH restored `s(0)` must carry routes=none:\n{}",
+            via_pch.stdout
+        );
+
+        let pch_bytes = std::fs::read(dir.join("h.pch")).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch_bytes).expect("pch layout");
+        let section = &pch_bytes[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+
+        for (label, consumer_src, expect_parse_error) in [
+            ("clean-pch", "void use(M& m) { m.t(); }\n", false),
+            ("error-pch", "void use(M& m) { m.t(); int bad = undefined_ident; }\n", true),
+        ] {
+            for sabotage in [false, true] {
+                let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+                let sm: SourceManager = reader.get().expect("SourceManager");
+                let interner: Arc<Interner> = reader.get().expect("Interner");
+                let sink = MemorySink::new();
+                let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+                engine.snap_restore(&mut reader).expect("DiagEngine");
+                let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+                pp.snap_restore(&mut reader).expect("Preprocessor");
+                let popts = ParseOptions {
+                    std: Std::Cxx20,
+                    written_refs: true,
+                    verify_written_refs: true,
+                    ..ParseOptions::default()
+                };
+                let mut sema = kiln_parse::new_sema(
+                    Arc::clone(&interner),
+                    &engine,
+                    host_target.clone(),
+                    &popts,
+                    ConstexprLimits::default(),
+                );
+                sema.snap_restore(&mut reader).expect("Sema");
+                let _ = pp.snap_restore_record(&mut reader).expect("PpRecord");
+
+                let s_id = sema
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| {
+                        r.role == RefRole::Expr
+                            && r.entity.is_some_and(|e| {
+                                sema.ast
+                                    .decls
+                                    .get(e)
+                                    .name()
+                                    .as_ident()
+                                    .is_some_and(|sym| sema.ast.symbols().as_str(sym) == "s")
+                            })
+                    })
+                    .map(|(id, _)| id)
+                    .expect("restored `s` written ref");
+                assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::Complete);
+                if sabotage {
+                    sema.ast.written_refs.clear_routes(s_id);
+                    assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::NotInScope);
+                }
+
+                let main_id = sm
+                    .add_virtual(&dir.join("main.cpp").to_string_lossy(), consumer_src.to_owned())
+                    .expect("main file");
+                pp.enter_next_main_file(main_id).expect("enter main file");
+                let (_tu, _pp) = kiln_parse::continue_preprocessed(sema, pp, &host_target, &popts);
+                let faults: Vec<String> = sink
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+                    .map(|d| d.message.clone())
+                    .collect();
+                if sabotage {
+                    assert!(
+                        faults.iter().any(|m| m.contains("\"s\"") && m.contains("invariant P")),
+                        "{label}: sabotaging restored static-member `s(0)` routes must trigger invariant P, got {faults:?}"
+                    );
+                } else {
+                    if expect_parse_error {
+                        assert!(engine.error_count() > 0, "{label}: expected consumer parse error");
+                    } else {
+                        assert_eq!(engine.error_count(), 0, "{label}: unexpected consumer errors");
+                    }
+                    assert!(
+                        faults.is_empty(),
+                        "{label}: unexpected invariant-P faults with live routes: {faults:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. BMI declaration-image round-trip: live CLI verify + in-process sabotage.
+    {
+        let dir = scratch("wp4795-bmi");
+        let mod_src = format!("export module wp4795_m;\nexport {{\n{STATIC_MEMBER_HDR}}}\n");
+        std::fs::write(dir.join("wp4795_m.cppm"), &mod_src).unwrap();
+        std::fs::write(dir.join("main.cpp"), "import wp4795_m;\nvoid use(M& m) { m.t(); }\n")
+            .unwrap();
+
+        let built = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4795_m.cppm",
+                "-o",
+                "wp4795_m.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+
+        let via_bmi = run_kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4795_m=wp4795_m.pcm",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi verify:\n{}", via_bmi.stderr);
+        assert!(
+            via_bmi.stderr.contains("imported 'wp4795_m' from its declaration image"),
+            "{}",
+            via_bmi.stderr
+        );
+        assert!(
+            via_bmi.stdout.contains("expr  's' -> M::s@") && via_bmi.stdout.contains("routes=none"),
+            "BMI imported `s(0)` must carry routes=none:\n{}",
+            via_bmi.stdout
+        );
+
+        // In-process declaration-image load + sabotage check.
+        let pcm_path = dir.join("wp4795_m.pcm");
+        let capsule = kiln_pp::bmi::read_file(&pcm_path).expect("read bmi capsule");
+        let img_sec = capsule
+            .sections
+            .iter()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("declaration image section");
+        let sm = SourceManager::new();
+        let mod_file = sm
+            .add_virtual(&dir.join("wp4795_m.cppm").to_string_lossy(), mod_src)
+            .expect("mod file");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let popts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            verify_written_refs: false,
+            ..ParseOptions::default()
+        };
+        let mut sema = kiln_parse::new_sema(
+            Arc::clone(&interner),
+            &engine,
+            host_target,
+            &popts,
+            ConstexprLimits::default(),
+        );
+        sema.load_module_image(
+            &pcm_path.to_string_lossy(),
+            &img_sec.bytes,
+            &[mod_file],
+            Loc::INVALID,
+            false,
+        );
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "unexpected image load errors: {:?}",
+            sink.diagnostics()
+        );
+
+        let s_id = sema
+            .ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && r.entity.is_some_and(|e| {
+                        sema.ast
+                            .decls
+                            .get(e)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|sym| sema.ast.symbols().as_str(sym) == "s")
+                    })
+            })
+            .map(|(id, _)| id)
+            .expect("BMI-imported `s` written ref");
+        assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::Complete);
+
+        sema.report_written_ref_faults();
+        assert_eq!(
+            sink.diagnostics()
+                .iter()
+                .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+                .count(),
+            0,
+            "BMI: unexpected faults with live routes"
+        );
+
+        sema.ast.written_refs.clear_routes(s_id);
+        assert_eq!(sema.ast.written_refs.route_state(s_id), RouteState::NotInScope);
+        sema.report_written_ref_faults();
+        let sabotaged: Vec<String> = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            sabotaged.iter().any(|m| m.contains("\"s\"") && m.contains("invariant P")),
+            "BMI: sabotaging imported static-member `s(0)` routes must trigger invariant P, got {sabotaged:?}"
+        );
+    }
+}

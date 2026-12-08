@@ -2387,23 +2387,6 @@ fn verify_routes_and_bringers_with(
             }))
     };
 
-    let is_implicit_object_member_fn = |entity: Option<kiln_ast::DeclId>| -> bool {
-        let Some(e) = entity else { return false };
-        if ast.decls.builtin_id(e).is_some() {
-            return false;
-        }
-        let d = if ast.decls.get(e).kind() == DeclKind::FunctionTemplate {
-            ast.template_info(e).and_then(|i| i.pattern).unwrap_or(e)
-        } else {
-            e
-        };
-        matches!(ast.decls.get(d).kind(), DeclKind::CXXMethod | DeclKind::CXXConversion)
-            && ast.decls.function(d).is_some_and(|f| {
-                f.spec.storage() != kiln_ast::decl::FnStorage::Static
-                    && !f.spec.has_explicit_object()
-            })
-    };
-
     let is_namespace_name = |entity: Option<kiln_ast::DeclId>| {
         entity.is_some_and(|d| {
             matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
@@ -2517,9 +2500,7 @@ fn verify_routes_and_bringers_with(
         let unqual_member_call = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
-            && is_member_fn(entity)
-            && (refs.is_unqual_member_call(w)
-                || (!allow_errors && is_implicit_object_member_fn(entity)));
+            && is_member_fn(entity);
         let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -3595,4 +3576,72 @@ template struct DUsing<Base>;
         .expect("source must compile without errors");
     assert!(c.bad.is_empty(), "WP-4789 invariant violations:\n{}", c.bad.join("\n"));
     assert!(c.presence >= 14, "expected >= 14 presence checks, got {}", c.presence);
+}
+
+/// WP-4795 (`[basic.lookup.unqual]`, `[class.member.lookup]`; spec/ast.md
+/// §18.16.1): row-derived invariant P covers static-member calls, non-call
+/// static-member references (`&s`, `s`), C++23 explicit-object member calls,
+/// and unqualified member-function rows in TUs with errors without false
+/// positives.
+#[test]
+fn wp4795_invariant_p_covers_static_noncall_and_error_tu_member_fns() {
+    let ok_src = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  static int u(int);
+  int eo(this M&);
+  void t() {
+    s(0);
+    int (*p)(int) = &s;
+    int (*q)(char*) = s;
+    auto r = &u;
+    int (*w)(int) = u;
+    eo();
+    (void)p; (void)q; (void)r; (void)w;
+  }
+};
+template<class T> struct TM {
+  static int s(T);
+  void t() {
+    s(T{});
+    int (*p)(T) = &s;
+    (void)p;
+  }
+};
+template struct TM<int>;
+";
+    let c = verify_routes_and_bringers_in(Path::new("wp4795_static_ok.cpp"), ok_src, None)
+        .expect("source must compile without errors");
+    assert!(c.bad.is_empty(), "WP-4795 valid TU invariant violations:\n{}", c.bad.join("\n"));
+    assert!(c.presence >= 8, "expected >= 8 presence checks, got {}", c.presence);
+
+    let err_src = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  void f(int);
+  void t() {
+    s(0);
+    f(0);
+    auto p = &f;
+    auto q = f;
+    int bad = undefined_ident;
+    (void)p; (void)q; (void)bad;
+  }
+};
+";
+    let c_err =
+        verify_routes_and_bringers_with(Path::new("wp4795_error_tu.cpp"), err_src, None, true)
+            .expect("error TU should still parse");
+    assert!(
+        c_err.bad.is_empty(),
+        "WP-4795 error TU invariant violations:\n{}",
+        c_err.bad.join("\n")
+    );
+    assert!(
+        c_err.presence >= 4,
+        "expected >= 4 presence checks in error TU, got {}",
+        c_err.presence
+    );
 }
