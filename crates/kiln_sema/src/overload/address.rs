@@ -373,7 +373,9 @@ impl Sema<'_, '_> {
             .pending_written_ref(ule)
             .map(kiln_ast::written_refs::SelectionPlace::Written)
             .or_else(|| self.expr_row_place(ule));
-        self.with_selection_place(place, |s| s.template_candidates(cands, explicit, loc, target))
+        self.with_collected_selection_place(place, |s| {
+            s.template_candidates(cands, explicit, loc, target)
+        })
     }
 
     /// Of `cands`, the specializations of the templates deduced from
@@ -792,7 +794,7 @@ impl Sema<'_, '_> {
             .map(kiln_ast::written_refs::SelectionPlace::Written)
             .or_else(|| self.expr_row_place(ule));
         let run = |s: &mut Self| {
-            s.with_selection_place(rerun_place, |s| {
+            s.with_collected_selection_place(rerun_place, |s| {
                 s.holding_pending_uses(|s| {
                     for (d, _) in s.ule_candidates(ule) {
                         // `AddMatchingTemplateFunction` deduces only the
@@ -1168,37 +1170,37 @@ impl Sema<'_, '_> {
                 .pending_written_ref(ule)
                 .map(kiln_ast::written_refs::SelectionPlace::Written)
                 .or_else(|| self.expr_row_place(ule));
-            let pushed = self.push_selection_place(note_place);
-            for &(d, _) in cands {
-                if self.kind_of(d) != DeclKind::FunctionTemplate {
-                    continue;
-                }
-                let at = self.ast.decls.get(d).loc();
-                match self.deduce_funcaddr(d, explicit, fnty, loc) {
-                    Err(f) if f.tdk != crate::templ::deduce::Tdk::Invalid => {
-                        failed.push((at, self.deduction_note(d, &f, at)));
+            self.with_collected_selection_place(note_place, |s| {
+                for &(d, _) in cands {
+                    if s.kind_of(d) != DeclKind::FunctionTemplate {
+                        continue;
                     }
-                    // A specialization whose type differs from the target's
-                    // in what deduction does not compare (the calling
-                    // convention, GNU `noreturn`, the Swift parameter ABIs):
-                    // clang's `DeduceTemplateArguments` checks it against
-                    // `ArgFunctionType` (`isSameOrCompatibleFunctionType`)
-                    // and notes the pair (WP-1857).
-                    Ok(spec) => {
-                        let member = self.is_implicit_object_member(self.templated_or_self(d));
-                        if !self.address_matches_ignoring_exc(spec, (fnty, member))
-                            && let Some(sty) = self.ast.decls.get(spec).ty()
-                        {
-                            let n = self
-                                .diag(DiagId::note_deduction_non_deduced_mismatch, at)
-                                .diff_args(self, sty, fnty);
-                            failed.push((at, n));
+                    let at = s.ast.decls.get(d).loc();
+                    match s.deduce_funcaddr(d, explicit, fnty, loc) {
+                        Err(f) if f.tdk != crate::templ::deduce::Tdk::Invalid => {
+                            failed.push((at, s.deduction_note(d, &f, at)));
                         }
+                        // A specialization whose type differs from the target's
+                        // in what deduction does not compare (the calling
+                        // convention, GNU `noreturn`, the Swift parameter ABIs):
+                        // clang's `DeduceTemplateArguments` checks it against
+                        // `ArgFunctionType` (`isSameOrCompatibleFunctionType`)
+                        // and notes the pair (WP-1857).
+                        Ok(spec) => {
+                            let member = s.is_implicit_object_member(s.templated_or_self(d));
+                            if !s.address_matches_ignoring_exc(spec, (fnty, member))
+                                && let Some(sty) = s.ast.decls.get(spec).ty()
+                            {
+                                let n = s
+                                    .diag(DiagId::note_deduction_non_deduced_mismatch, at)
+                                    .diff_args(s, sty, fnty);
+                                failed.push((at, n));
+                            }
+                        }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
-            }
-            self.pop_selection_place(pushed);
+            });
             self.discard_explicit_nttp_resolutions(explicit);
         }
         let mut notes: Vec<Diag> = Vec::with_capacity(cands.len());

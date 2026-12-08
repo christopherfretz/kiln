@@ -9721,12 +9721,12 @@ impl Sema<'_, '_> {
         {
             init = Initializer::Expr(self.complete_expr_array_bound(e));
         }
-        let fallback_place = if self.current_selection_place().is_none() {
-            self.decl_type_place(v).or_else(|| self.init_selection_place(&init))
-        } else {
-            None
-        };
+        let fallback_place =
+            if self.current_selection_place().is_none() { self.decl_type_place(v) } else { None };
         let pushed_place = self.push_selection_place(fallback_place);
+        let collecting_decl_init = self.current_selection_place().is_none()
+            && !self.has_local_attempt_sink()
+            && self.push_attempt_collector();
         let deduces = self.ast.modules.active
             && self.ast.decls.get(v).ty().is_some_and(|t| self.contains_undeduced_auto(t));
         self.act_on_init_inner(v, init);
@@ -9751,6 +9751,11 @@ impl Sema<'_, '_> {
         self.lambda_mangle.var = None;
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.complete_decomposition(v);
+        }
+        if collecting_decl_init {
+            let attempts = self.pop_attempt_collector();
+            let loc = self.ast.decls.get(v).loc();
+            self.finish_decl_init_attempts(Some(v), loc, attempts);
         }
         self.pop_selection_place(pushed_place);
     }

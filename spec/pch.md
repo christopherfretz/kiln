@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 279)
+u32 FORMAT_VERSION                      little-endian (now 280)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -445,7 +445,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 279), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots |
+| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 279, updated in 280 with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

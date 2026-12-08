@@ -614,12 +614,16 @@ impl Sema<'_, '_> {
             } else {
                 quals
             };
-            let sub_place = field
-                .and_then(|f| self.decl_type_place(f))
-                .or_else(|| self.base_type_place(w.class, rec));
-            let sel = self.with_selection_place(sub_place, |s| {
-                s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
-            });
+            let sel = if let Some(f) = field {
+                self.with_field_selection_place(f, |s| {
+                    s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
+                })
+            } else {
+                let sub_place = self.base_type_place(w.class, rec);
+                self.with_selection_place(sub_place, |s| {
+                    s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
+                })
+            };
             if self.delete_for_call(w, sub, sel, false) == DeleteReason::Yes {
                 return DeleteReason::Yes;
             }

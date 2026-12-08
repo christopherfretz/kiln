@@ -1161,22 +1161,28 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let field_place = if self.current_selection_place().is_none() {
-            match entity {
-                InitEntity::Field(f) => self.decl_type_place(f),
-                InitEntity::Base { .. } => self
-                    .synth
-                    .last()
-                    .and_then(|s| self.ast.decls.get(s.member).ctx())
-                    .or_else(|| self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx()))
-                    .and_then(|owner| self.base_type_place(owner, class)),
-                InitEntity::Var => None,
-            }
+        let sel = if self.current_selection_place().is_none()
+            && let InitEntity::Field(f) = entity
+        {
+            self.with_field_selection_place(f, |s| s.select_special(class, k, rq, Quals::NONE))
         } else {
-            None
+            let field_place = if self.current_selection_place().is_none() {
+                match entity {
+                    InitEntity::Base { .. } => self
+                        .synth
+                        .last()
+                        .and_then(|s| self.ast.decls.get(s.member).ctx())
+                        .or_else(|| {
+                            self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx())
+                        })
+                        .and_then(|owner| self.base_type_place(owner, class)),
+                    InitEntity::Field(_) | InitEntity::Var => None,
+                }
+            } else {
+                None
+            };
+            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE))
         };
-        let sel =
-            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE));
         let args: &[ExprId] = match &arg {
             Some(a) => std::slice::from_ref(a),
             None => &[],
@@ -1700,9 +1706,7 @@ impl Sema<'_, '_> {
                 let this = self.builder().this_expr(this_ty, false, loc);
                 self.field_access(this, m, obj_q, true, loc)
             };
-            let field_place = self.decl_type_place(m);
-            match self.with_selection_place(field_place, |s| s.assign_subobject(fty, to, from, loc))
-            {
+            match self.with_field_selection_place(m, |s| s.assign_subobject(fty, to, from, loc)) {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }

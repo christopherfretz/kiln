@@ -329,8 +329,7 @@ impl Sema<'_, '_> {
                 _ => quals,
             };
             let lhs = if k.is_assign() { quals } else { Quals::NONE };
-            let fplace = self.decl_type_place(fld);
-            if !self.with_selection_place(fplace, |s| {
+            if !self.with_field_selection_place(fld, |s| {
                 s.visit_exc_subobject(rec, k, rhs, lhs, at, visit)
             }) {
                 return false;

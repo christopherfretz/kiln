@@ -1824,6 +1824,207 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// Records a `DeclInit` token-less row at `loc` (declarator-id, `[` of a
+    /// structured binding, or `:` of a range-for/expansion head) when
+    /// `-fkiln-written-ref-keys` is enabled.
+    pub(crate) fn note_token_less_decl_init_in(
+        &mut self,
+        decl: Option<DeclId>,
+        loc: Loc,
+        override_spec: Option<DeclId>,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() || !loc.is_valid()
+        {
+            return None;
+        }
+        let cause = match decl {
+            Some(d) => TokenLessCause::Decl(self.ast.first(d)),
+            None => TokenLessCause::None,
+        };
+        self.push_token_less_row(
+            cause,
+            loc,
+            TokenLessRole::DeclInit,
+            0,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            0,
+            override_spec,
+        )
+    }
+
+    /// Attaches `attempts` raised during initialization, deduction, or
+    /// completion of a declaration without a written type specifier to its
+    /// `DeclInit` token-less row at `loc` (creating the row on demand when
+    /// `-fkiln-written-ref-keys` is enabled).
+    pub fn finish_decl_init_attempts(
+        &mut self,
+        decl: Option<DeclId>,
+        loc: Loc,
+        mut attempts: crate::written_keys::AttemptBuf,
+    ) {
+        use kiln_ast::written_refs::SelectionPlace;
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_place = self
+            .note_token_less_decl_init_in(decl, loc, None)
+            .map(SelectionPlace::TokenLess)
+            .or_else(|| self.existing_token_less_place(loc, TokenLessRole::DeclInit));
+        if tl_place.is_none() {
+            self.retain_unlinked_for_enclosing_token_less(
+                loc,
+                TokenLessRole::DeclInit,
+                &mut attempts,
+            );
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_place = tl_place.or_else(|| {
+            let spec = self.written_spec_key()?;
+            self.note_token_less_decl_init_in(decl, loc, Some(spec)).map(SelectionPlace::TokenLess)
+        });
+        if let Some(place) = tl_place {
+            self.attach_selection_attempts(place, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
+    /// Records a `LambdaCapture` token-less row for capture `index` at `loc`
+    /// (the capture name for explicit captures, or the capture-default for
+    /// implicit captures) when `-fkiln-written-ref-keys` is enabled.
+    pub(crate) fn note_token_less_lambda_capture(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        self.note_token_less_lambda_capture_with_spec(cause, loc, index, None, false)
+    }
+
+    /// Like [`Self::note_token_less_lambda_capture`], used lazily when a
+    /// closure's implicit special member raises an attempt on a capture field
+    /// that had no attempts during capture initialization.
+    pub(crate) fn note_token_less_lambda_capture_in_special(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+        enclosing_spec: Option<DeclId>,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        self.note_token_less_lambda_capture_with_spec(cause, loc, index, enclosing_spec, true)
+    }
+
+    fn note_token_less_lambda_capture_with_spec(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+        enclosing_spec: Option<DeclId>,
+        in_special: bool,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || !loc.is_valid()
+            || (!in_special && self.in_implicit_special_def())
+        {
+            return None;
+        }
+        let spec = if in_special {
+            enclosing_spec
+        } else {
+            let non_transparent = self.inst.stack.frames.iter().any(|f| {
+                !matches!(
+                    f.kind,
+                    crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::LambdaSubstitution
+                )
+            });
+            if !non_transparent && self.ast.written_refs.spec_key().is_none() {
+                None
+            } else {
+                Some(self.written_spec_key()?)
+            }
+        };
+        self.push_token_less_resolved(
+            cause,
+            loc,
+            spec,
+            TokenLessRole::LambdaCapture,
+            index,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            None,
+            0,
+        )
+    }
+
+    /// Attaches `attempts` raised while completing a `decltype(e)::` or
+    /// `template [: r :]<args>::` nested-name-specifier to a `DecltypeScope`
+    /// token-less row at `loc` (the `decltype` or `template` keyword).
+    pub fn finish_decltype_scope_attempts(
+        &mut self,
+        loc: Loc,
+        mut attempts: crate::written_keys::AttemptBuf,
+    ) {
+        use kiln_ast::written_refs::SelectionPlace;
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let emit = |s: &mut Self, override_spec: Option<DeclId>| {
+            if !s.records_written_refs() || !s.ast.written_refs.subst_keys_on() || !loc.is_valid() {
+                return None;
+            }
+            s.push_token_less_row(
+                TokenLessCause::None,
+                loc,
+                TokenLessRole::DecltypeScope,
+                0,
+                None,
+                None,
+                RefLookup::None,
+                None,
+                None,
+                0,
+                override_spec,
+            )
+            .map(SelectionPlace::TokenLess)
+        };
+        let tl_place = emit(self, None)
+            .or_else(|| self.existing_token_less_place(loc, TokenLessRole::DecltypeScope));
+        if tl_place.is_none() {
+            self.retain_unlinked_for_enclosing_token_less(
+                loc,
+                TokenLessRole::DecltypeScope,
+                &mut attempts,
+            );
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_place = tl_place.or_else(|| {
+            let spec = self.written_spec_key()?;
+            emit(self, Some(spec))
+        });
+        if let Some(place) = tl_place {
+            self.attach_selection_attempts(place, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
     // -- 4. new / delete (§18.15.2) ------------------------------------------
 
     /// Records `OperatorNew` (and the matching usual or placement

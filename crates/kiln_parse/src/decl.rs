@@ -6042,7 +6042,6 @@ impl Parser<'_, '_> {
         // is corrected to `::val`, `long (*q)(int) = val<int>;` is not,
         // WP-399).
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
-        let init_mark = self.s.written_place_mark();
         let outer_invalid = std::mem::replace(&mut self.expr_invalid, false);
         let init = self.parse_initializer(d.init_style, d.is_function_declarator());
         // clang's `ParseDeclarationAfterDeclaratorAndAttributes`: an
@@ -6066,14 +6065,7 @@ impl Parser<'_, '_> {
             }
             (t, _) => t,
         };
-        let init_place = ds_place.or_else(|| self.s.written_operand_place_since(init_mark));
-        if ds_place.is_none()
-            && let Some(vd) = v
-            && init_place.is_some()
-        {
-            self.s.note_decl_type_place(vd, init_place);
-        }
-        let r = self.finish_declarator_initializer(d, v, init, init_place);
+        let r = self.finish_declarator_initializer(d, v, init, ds_place);
         if let Some(m) = typos {
             self.s.end_delayed_typos(m);
         }
@@ -6431,13 +6423,10 @@ impl Parser<'_, '_> {
             let ref_mark = self.s.written_place_mark();
             self.note_declarator_ref(v, &d);
             if !decl_attempts.is_empty() {
-                let place = self.s.written_operand_place_since(ref_mark).or_else(|| {
-                    wmark.and_then(|m| self.s.written_operand_place_since(m.entries as usize))
-                });
-                if let Some(p) = place {
+                if let Some(p) = self.s.written_operand_place_since(ref_mark) {
                     self.s.attach_selection_attempts(p, decl_attempts);
                 } else {
-                    self.s.propagate_selection_attempts(decl_attempts);
+                    self.s.finish_decl_init_attempts(v, d.name_loc(), decl_attempts);
                 }
             }
             self.s.claim_written_refs(wmark, v);

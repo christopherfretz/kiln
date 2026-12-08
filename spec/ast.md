@@ -13194,8 +13194,48 @@ special-member, type-trait, and partial-specialization match attempts:
       before the return's copy-init place is computed (R5).
     - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` (or
       `SpecEntry` inside a specialization) of the declarator's type specifier `M`.
+    - declarations without a written type specifier (`auto` / `decltype(auto)`
+      variables and static data members, condition declarations `if (auto c = ...)`,
+      structured bindings `auto [p, q] = ...`, range-for and expansion-statement
+      loop variables `for (auto c : ...)` / `template for (auto c : ...)`, and
+      declarators without a written declarator-id ref): an on-demand
+      `TokenLessRole::DeclInit` row at the declarator-id (`[` for structured
+      bindings; `:` for failed range-for or expansion-statement range protocol
+      completion without a `RangeBegin` row), emitted only when substitution
+      keys are enabled and an attempt occurs, so keys never guess an unrelated
+      operand ref inside the initializer or range expression.
+    - lambda captures and closure special members: an on-demand
+      `TokenLessRole::LambdaCapture` row (indexed by 0-based capture ordinal
+      `#i`) at each capture's own written location (the capture identifier for
+      explicit `[c]`, `[&c]`, `[c = expr]`, `[*this]`, or the capture-default
+      `=` / `&` for implicit captures) with `cause = Decl(field)` (retargeted
+      from the init-capture variable once the closure field is created). Both
+      capture initialization/deduction/completion and closure special-member
+      analysis/synthesis (`deletion`, `excspec`, `constexpr`, triviality,
+      copy/move ctor/assign) link to that capture's own `LambdaCapture` row —
+      never to the captured variable's earlier declaration type or an operand
+      inside an init-capture expression. The sink accepts a `LambdaCapture` row
+      for any `Entity { entity, synth_class: Some(cls) }` owner when
+      `first(parent_ctx(cause)) == first(cls)`.
+    - `decltype(e)::` and `template [: r :]<args>::` nested-name-specifiers:
+      an on-demand `TokenLessRole::DecltypeScope` row at the `decltype` (or
+      `template`) keyword when completing the deduced qualifier type raises
+      attempts (never an operand inside `e`). Pack-index qualifiers `Ts...[I]::`
+      use the written type/template ref of `Ts`.
     - call-argument copy-initialization `take(r)`: the call site's
-      `Written(WrittenRefId)` (or `Spec(SpecRefId)` / `SpecEntry` inside an instantiation).
+      `Written(WrittenRefId)` (or `Spec(SpecRefId)` / `SpecEntry` inside an
+      instantiation), pushed around argument conversion and dependent calls so
+      argument conversions attach to the callee rather than an unrelated
+      sibling argument.
+    - member declarators, deferred static data members, attributes, friends,
+      explicit instantiations, member variable templates, failed/ambiguous NNS
+      or variable template-ids, failed calls inside `requires`-expressions, and
+      address-of-overload (`&fn<T>`) resolution: link to the declarator-id's
+      `Written`/`SpecTarget` ref (or declared type ref / `DeclInit` at the
+      declarator-id), the NNS/template-id's own `Written` ref, the failed
+      call's `SpecEntry` pattern place, or the `UnresolvedLookupExpr`'s own
+      `Written`/`ExprRow` ref (collected directly so nested address-of-overload
+      deduction claims its own ref even inside a `DeclInit` initializer).
   - *Conditional-operator arms (`b ? t : f`, `[expr.cond]/4`, `[expr.cond]/6`,
     `[expr.cond]/7`):* user-defined conversions in arm unification or built-in
     `operator?:` overload resolution link to their `ConvertingCtor` or
@@ -13464,6 +13504,9 @@ can query `Ast::token_less_for(cause)` directly:
 | `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
 | `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
 | `ConditionalArm` (`conditional-arm`) | `Expr` (the arm's `CXXConstructExpr` or conversion expression) | the conditional-operator arm copy/unification conversion (`[expr.cond]/4`, `[expr.cond]/7`) has no written class name or UDC row of its own; `loc` is the `?` token | selected `CXXConstructor` (`found` = ctor template or using-shadow, `Member`) for class arm copy/move construction, or `None` (`Builtin`) for non-UDC reference unification; `index` = 0 for the true arm, 1 for the false arm |
+| `DeclInit` (`decl-init`) | `Decl(Var)` (or `None` for a declarator that built no declaration) | a declaration without a written type specifier (`auto` / `decltype(auto)` var or static member, condition decl, structured binding, range-for/expansion loop var, or failed range-for/expansion protocol) has no written type ref of its own; `loc` is the declarator-id (`[` for structured bindings, `:` for range-for/expansion head); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
+| `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 
 No other implicit call has a row: a copy or move constructor that
 initializes an object from one of its own class (or a derived one; a

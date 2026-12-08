@@ -192,7 +192,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// of a `CXXDependentScopeMemberExpr`).
 /// Version 187 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
 /// links (`place_attempts`) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 187;
+/// Version 188 (WP-4790) adds `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}`.
+pub(crate) const IMAGE_VERSION: u32 = 188;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

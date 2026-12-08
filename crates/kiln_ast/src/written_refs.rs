@@ -1236,11 +1236,17 @@ pub enum TokenLessRole {
     DefaultedCmpMember = 27,
     /// Conditional-operator arm copy/unification conversion (`[expr.cond]/4`, `[expr.cond]/7`; `index` = 0 for true arm, 1 for false arm).
     ConditionalArm = 28,
+    /// Declaration initialization, deduction, or completion without a written type specifier (at the declarator-id, `[` of a structured binding, or `:` of a range-for/expansion head).
+    DeclInit = 29,
+    /// Lambda capture initialization, completion, or closure-field special-member selection (at the capture name or capture-default; `index` = 0-based capture ordinal).
+    LambdaCapture = 30,
+    /// `decltype(e)::` or splice nested-name-specifier completion (at the `decltype`/`template` keyword).
+    DecltypeScope = 31,
 }
 
 impl TokenLessRole {
     /// Every role, in discriminant order.
-    pub const ALL: [TokenLessRole; 29] = [
+    pub const ALL: [TokenLessRole; 32] = [
         TokenLessRole::RangeBegin,
         TokenLessRole::RangeEnd,
         TokenLessRole::RangeNe,
@@ -1270,6 +1276,9 @@ impl TokenLessRole {
         TokenLessRole::PromiseGetReturnObjectOnAllocFailure,
         TokenLessRole::DefaultedCmpMember,
         TokenLessRole::ConditionalArm,
+        TokenLessRole::DeclInit,
+        TokenLessRole::LambdaCapture,
+        TokenLessRole::DecltypeScope,
     ];
 
     /// The role whose `as u8` is `b`.
@@ -1311,6 +1320,9 @@ impl TokenLessRole {
             }
             TokenLessRole::DefaultedCmpMember => "defaulted-cmp-member",
             TokenLessRole::ConditionalArm => "conditional-arm",
+            TokenLessRole::DeclInit => "decl-init",
+            TokenLessRole::LambdaCapture => "lambda-capture",
+            TokenLessRole::DecltypeScope => "decltype-scope",
         }
     }
 
@@ -1322,6 +1334,7 @@ impl TokenLessRole {
                 | TokenLessRole::Get
                 | TokenLessRole::DefaultedCmpMember
                 | TokenLessRole::ConditionalArm
+                | TokenLessRole::LambdaCapture
         )
     }
 }
@@ -5310,6 +5323,64 @@ impl WrittenRefs {
             self.token_less_seen.insert(updated, idx);
             self.index_token_less_cause(new, idx);
         }
+    }
+
+    /// Replaces the cause of live token-less row `id` with `new`, rekeying any
+    /// selection-place attempt links if the updated row deduplicates against an
+    /// existing live row. Returns the surviving live [`TokenLessId`].
+    pub fn replace_token_less_cause_by_id(
+        &mut self,
+        id: TokenLessId,
+        new: TokenLessCause,
+    ) -> TokenLessId {
+        if !self.on {
+            return id;
+        }
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return id };
+        if r.flags & TOKEN_LESS_DEAD != 0 || r.cause == new {
+            return id;
+        }
+        let idx = i as u32;
+        if self.token_less_seen.get(&r) == Some(&idx) {
+            self.token_less_seen.remove(&r);
+        }
+        self.unindex_token_less_cause(r.cause, idx);
+        let mut updated = r;
+        updated.cause = new;
+        if let Some(&existing) = self.token_less_seen.get(&updated) {
+            self.token_less[i].flags |= TOKEN_LESS_DEAD;
+            self.dec_token_less_pattern(&r);
+            let target = TokenLessId::from_index(existing as usize);
+            self.rekey_selection_place(
+                SelectionPlace::TokenLess(id),
+                SelectionPlace::TokenLess(target),
+            );
+            target
+        } else {
+            self.token_less[i] = updated;
+            self.token_less_seen.insert(updated, idx);
+            self.index_token_less_cause(new, idx);
+            id
+        }
+    }
+
+    /// Live `(TokenLessId, &TokenLessSelection)` rows indexed under `cause` in
+    /// recording order (O(1) via `token_less_by_cause`).
+    pub fn token_less_ids_for_cause(
+        &self,
+        cause: TokenLessCause,
+    ) -> impl Iterator<Item = (TokenLessId, &TokenLessSelection)> + '_ {
+        let indices: &[u32] = match self.token_less_by_cause.get(&cause) {
+            Some(CauseIndices::One(i)) => std::slice::from_ref(i),
+            Some(CauseIndices::Many(v)) => v.as_slice(),
+            None => &[],
+        };
+        indices.iter().filter_map(|&idx| {
+            let i = idx as usize;
+            let r = self.token_less.get(i)?;
+            (r.flags & TOKEN_LESS_DEAD == 0).then_some((TokenLessId::from_index(i), r))
+        })
     }
 
     /// True if a live token-less selection has already been recorded for

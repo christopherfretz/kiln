@@ -27301,3 +27301,402 @@ void (*bad_addr)() = &addr_fn<int>;
         "expected Written place for addr_fn<int>, got {addr_places:?}:\n{dump_err}"
     );
 }
+
+/// WP-4790 exact selection-place tests with decoy operands (`other`, `g`, `idx`):
+/// every `auto` variable/static member, condition declaration, structured binding,
+/// range-for/expansion loop variable, init-capture, simple/implicit capture,
+/// closure special member, template instantiation, and `decltype(e)::` NNS must
+/// link to its own exact `DeclInit` / `LambdaCapture` / `DecltypeScope` (or
+/// written type for explicitly typed controls) and NEVER to a decoy operand or
+/// a captured variable's earlier declaration type.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4790_exact_selection_places_with_decoy_operands() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, TokenLessRole};
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+    use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::{Arch, Target};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    enum ExpectedPlace {
+        Written(&'static str, u32, u32),
+        TokenLess { role: TokenLessRole, index: u32, line: u32, col: u32, in_spec: bool },
+    }
+
+    let check_case = |name: &str,
+                      src: &str,
+                      std: kiln_lex::Std,
+                      expected_places: &[ExpectedPlace],
+                      forbidden_locs: &[(u32, u32)]| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std,
+            clang_compat: 22,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(std));
+        pp.enter_main_file(file);
+        let (tu, _) = parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        assert!(
+            !diags.iter().any(|d| d.id == Some(DiagId::drv_verify_written_refs)),
+            "{name}: verifier fault: {diags:#?}"
+        );
+        assert_eq!(engine.error_count(), 0, "{name}: unexpected errors: {diags:#?}");
+        drop(engine);
+
+        let refs = &tu.ast.written_refs;
+        let dump = refs.dump(&tu.ast, &sm, None);
+        let mut actual: Vec<ExpectedPlace> = Vec::new();
+        for (kid, k) in refs.subst_keys() {
+            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                continue;
+            }
+            assert_eq!(
+                refs.subst_place_incomplete(kid),
+                None,
+                "{name}: key {kid:?} incomplete:\n{dump}"
+            );
+            let places = tu.ast.subst_attempt_places(kid);
+            assert!(!places.is_empty(), "{name}: key {kid:?} has no places:\n{dump}");
+            for &p in places {
+                let (ep, lc) = match p {
+                    SelectionPlace::Written(w) => {
+                        let r = refs.get(w);
+                        let (l, c) = line_col(&sm, r.range.lo);
+                        (ExpectedPlace::Written(r.role.spelling(), l, c), (l, c))
+                    }
+                    SelectionPlace::TokenLess(tl) => {
+                        let r = tu.ast.token_less(tl);
+                        let (l, c) = line_col(&sm, r.loc);
+                        (
+                            ExpectedPlace::TokenLess {
+                                role: r.role,
+                                index: r.index,
+                                line: l,
+                                col: c,
+                                in_spec: r.spec.is_some(),
+                            },
+                            (l, c),
+                        )
+                    }
+                    other => panic!("{name}: unexpected place {other:?}:\n{dump}"),
+                };
+                assert!(
+                    !forbidden_locs.contains(&lc),
+                    "{name}: key {kid:?} linked to forbidden decoy/wrong loc {lc:?}:\n{dump}"
+                );
+                if !actual.contains(&ep) {
+                    actual.push(ep);
+                }
+            }
+        }
+        let mut want = expected_places.to_vec();
+        actual.sort();
+        want.sort();
+        assert_eq!(actual, want, "{name}: exact place set mismatch:\n{dump}");
+    };
+
+    let prefix = "\
+struct M { M(); template<class T, class = typename T::nope> M(T&&); M(const M&); operator bool() const; };
+M& pick(M& r, int);
+M make(int);
+int other = 0;
+";
+
+    // 1. Local `auto` variable with `other` decoy (line 5: `c` at col 21, `other` at col 33).
+    check_case(
+        "auto_local.cpp",
+        &format!("{prefix}void f(M& r) {{ auto c = pick(r, other); }}\n"),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DeclInit,
+            index: 0,
+            line: 5,
+            col: 21,
+            in_spec: false,
+        }],
+        &[(5, 33), (5, 25), (5, 30)],
+    );
+
+    // 2. Condition `if (auto c = ...)` with `other` decoy (line 5: `c` at col 25, `other` at col 37).
+    check_case(
+        "auto_cond.cpp",
+        &format!("{prefix}void f(M& r) {{ if (auto c = pick(r, other)) {{}} }}\n"),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DeclInit,
+            index: 0,
+            line: 5,
+            col: 25,
+            in_spec: false,
+        }],
+        &[(5, 37), (5, 29), (5, 34)],
+    );
+
+    // 3. Structured binding `auto [p, q] = ...` with `other` decoy (line 4: `[` at col 21, `other` at col 39).
+    let sb_src = "\
+struct M { M(); template<class T, class = typename T::nope> M(T&&); M(const M&); int a; int b; };
+M& pick(M& r, int);
+int other = 0;
+void f(M& r) { auto [p, q] = pick(r, other); }
+";
+    check_case(
+        "auto_sb.cpp",
+        sb_src,
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DeclInit,
+            index: 0,
+            line: 4,
+            col: 21,
+            in_spec: false,
+        }],
+        &[(4, 39), (4, 30), (4, 35)],
+    );
+
+    // 4. Range-for `for (auto c : pick_arr(a, other))` (line 7: `c` at col 28, `other` at col 44;
+    //    plus `M data[2]` field completion at line 5 col 14).
+    let rf_src = format!(
+        "{prefix}struct Arr {{ M data[2]; M* begin(); M* end(); }};\n\
+         Arr& pick_arr(Arr& a, int);\n\
+         void f(Arr& a) {{ for (auto c : pick_arr(a, other)) {{}} }}\n"
+    );
+    check_case(
+        "auto_range_for.cpp",
+        &rf_src,
+        kiln_lex::Std::Cxx20,
+        &[
+            ExpectedPlace::Written("type", 5, 14),
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::DeclInit,
+                index: 0,
+                line: 7,
+                col: 28,
+                in_spec: false,
+            },
+        ],
+        &[(7, 44), (7, 32), (7, 41)],
+    );
+
+    // 5. Subscript initializer `auto c = g[idx];` (`c` at 7:17, decoys `g` 7:21 and `idx` 7:23).
+    let index_src = format!("{prefix}M g[2];\nint idx = 0;\nvoid f() {{ auto c = g[idx]; }}\n");
+    check_case(
+        "auto_subscript.cpp",
+        &index_src,
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DeclInit,
+            index: 0,
+            line: 7,
+            col: 17,
+            in_spec: false,
+        }],
+        &[(7, 21), (7, 23)],
+    );
+
+    // 6. Static data member `static inline auto m = pick(gr, other);` (`m` at 6:31, decoys `gr` 6:40, `other` 6:44).
+    let mem_src =
+        format!("{prefix}extern M& gr;\nstruct S {{ static inline auto m = pick(gr, other); }};\n");
+    check_case(
+        "auto_static_member.cpp",
+        &mem_src,
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DeclInit,
+            index: 0,
+            line: 6,
+            col: 31,
+            in_spec: false,
+        }],
+        &[(6, 44), (6, 40), (6, 35)],
+    );
+
+    // 7. Lambda init-capture `[c = pick(r, other)]` + closure copy (`c` at 5:28, decoy `other` at 5:40).
+    check_case(
+        "auto_init_capture.cpp",
+        &format!(
+            "{prefix}void f(M& r) {{ auto lam = [c = pick(r, other)] {{}}; auto lam2 = lam; }}\n"
+        ),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::LambdaCapture,
+            index: 0,
+            line: 5,
+            col: 28,
+            in_spec: false,
+        }],
+        &[(5, 40), (5, 32), (5, 37)],
+    );
+
+    // 8. Capture of `auto` variable: `auto c = make(other); auto lam = [c] {}; auto lam2 = lam;`
+    //    Capture copy + closure copy link to `[c]` at 5:46, never `other` (5:25) or `c` decl (5:17).
+    check_case(
+        "cap_auto.cpp",
+        &format!(
+            "{prefix}void f() {{ auto c = make(other); auto lam = [c] {{}}; auto lam2 = lam; }}\n"
+        ),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::LambdaCapture,
+            index: 0,
+            line: 5,
+            col: 46,
+            in_spec: false,
+        }],
+        &[(5, 25), (5, 17)],
+    );
+
+    // 9. Capture of explicitly-typed variable: `M c = make(other); auto lam = [c] {}; auto lam2 = lam;`
+    //    Capture copy + closure copy MUST link to `[c]` at 5:43, NEVER `M` at 5:12 or `other` at 5:22.
+    check_case(
+        "cap_explicit_type.cpp",
+        &format!(
+            "{prefix}void f() {{ M c = make(other); auto lam = [c] {{}}; auto lam2 = lam; }}\n"
+        ),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::LambdaCapture,
+            index: 0,
+            line: 5,
+            col: 43,
+            in_spec: false,
+        }],
+        &[(5, 12), (5, 22)],
+    );
+
+    // 10. Template instantiation of `auto` var + capture + closure copy with `other` decoy:
+    //     `c` decl-init at 5:39 (in=f<M>), `[c]` capture + closure copy at 5:71 (in=f<M>), never `other` (5:51).
+    let templ_src = format!(
+        "{prefix}template<class T> void f(T& r) {{ auto c = pick(r, other); auto lam = [c] {{}}; auto lam2 = lam; }}\n\
+         void use(M& m) {{ f(m); }}\n"
+    );
+    check_case(
+        "auto_template.cpp",
+        &templ_src,
+        kiln_lex::Std::Cxx20,
+        &[
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::DeclInit,
+                index: 0,
+                line: 5,
+                col: 39,
+                in_spec: true,
+            },
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::LambdaCapture,
+                index: 0,
+                line: 5,
+                col: 71,
+                in_spec: true,
+            },
+        ],
+        &[(5, 51), (5, 43), (5, 48)],
+    );
+
+    // 11. Control: explicitly typed `M c = pick(r, other);` links to `written:type` at `M` (5:16),
+    //     NOT `DeclInit` and NOT `other` (5:30).
+    check_case(
+        "explicit_type_control.cpp",
+        &format!("{prefix}void f(M& r) {{ M c = pick(r, other); }}\n"),
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::Written("type", 5, 16)],
+        &[(5, 18), (5, 30)],
+    );
+
+    // 12. Multiple implicit captures sharing `=`: distinct `LambdaCapture#0` and `LambdaCapture#1` at `=` (5:56).
+    check_case(
+        "implicit_multi_capture.cpp",
+        &format!(
+            "{prefix}void f(M& r1, M& r2) {{ M a = r1; M b = r2; auto lam = [=] {{ (void)a; (void)b; }}; auto lam2 = lam; }}\n"
+        ),
+        kiln_lex::Std::Cxx20,
+        &[
+            ExpectedPlace::Written("type", 5, 24),
+            ExpectedPlace::Written("type", 5, 34),
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::LambdaCapture,
+                index: 0,
+                line: 5,
+                col: 56,
+                in_spec: false,
+            },
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::LambdaCapture,
+                index: 1,
+                line: 5,
+                col: 56,
+                in_spec: false,
+            },
+        ],
+        &[(5, 30), (5, 40)],
+    );
+
+    // 13. Lazy closure special-member synthesis when init-capture had zero attempts (`[c = MoveOnly{}]`).
+    let lazy_src = "\
+struct MoveOnly {
+  MoveOnly() = default;
+  MoveOnly(MoveOnly&&) = default;
+  MoveOnly(const MoveOnly&) = delete;
+  template <class U, class = typename U::nope> MoveOnly(U&&);
+};
+void f() {
+  auto lam = [c = MoveOnly{}] { (void)c; };
+  auto lam2 = static_cast<decltype(lam)&&>(lam);
+  (void)lam2;
+}
+";
+    check_case(
+        "lazy_capture_special.cpp",
+        lazy_src,
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::LambdaCapture,
+            index: 0,
+            line: 8,
+            col: 15,
+            in_spec: false,
+        }],
+        &[(8, 19)],
+    );
+
+    // 14. `decltype(pick_box(other))::val` completes `Box<int*>` at `decltype` (5:18), never `other` (5:36).
+    let dt_src = "\
+template<class T> struct Box { static constexpr int val = 1; };
+template<class T> struct Box<T*> { static constexpr int val = 2; };
+Box<int*> pick_box(int);
+int other = 0;
+int f() { return decltype(pick_box(other))::val; }
+";
+    check_case(
+        "decltype_nns_decoy.cpp",
+        dt_src,
+        kiln_lex::Std::Cxx20,
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::DecltypeScope,
+            index: 0,
+            line: 5,
+            col: 18,
+            in_spec: false,
+        }],
+        &[(5, 36), (5, 27)],
+    );
+}

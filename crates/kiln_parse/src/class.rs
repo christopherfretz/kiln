@@ -1784,7 +1784,6 @@ impl Parser<'_, '_> {
             }
             return;
         }
-        let init_mark = self.s.written_place_mark();
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1794,9 +1793,7 @@ impl Parser<'_, '_> {
             Some(i) => {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
-                    let init_place =
-                        ds_place.or_else(|| self.s.written_operand_place_since(init_mark));
-                    self.s.with_selection_place(init_place, |s| s.act_on_init(v, i));
+                    self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
                 }
             }
             None => {

@@ -10500,3 +10500,149 @@ int use_cond(bool b, std::function<void()>* fp, std::optional<int>* op, std::any
         }
     }
 }
+
+/// WP-4790 PCH and BMI declaration-image round-trips for
+/// `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}` plus keys-off
+/// zero-row check.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4790_decl_init_lambda_capture_decltype_scope_pch_bmi_round_trip() {
+    let dir = scratch("wp4790-decl-init-cap-dt-carry");
+
+    let hdr = "\
+struct M { M(); template <class T, class = typename T::nope> M(T&&); M(const M&); };
+M& pick(M& r, int);
+int other = 0;
+template <class T> struct Box { static constexpr int val = 1; };
+template <class T> struct Box<T*> { static constexpr int val = 2; };
+Box<int*> pick_box(int);
+inline void h_nondep(M& r) {
+  auto c = pick(r, other);
+  auto lam = [c] {};
+  auto lam2 = lam;
+  (void)lam2;
+  (void)decltype(pick_box(other))::val;
+}
+template <class T> void h_templ(T& r) {
+  auto c = pick(r, other);
+  auto lam = [c] {};
+  auto lam2 = lam;
+  (void)lam2;
+}
+";
+    let main_cpp = "inline void run_all(M& m) { h_nondep(m); h_templ(m); }\n";
+    std::fs::write(dir.join("places.h"), hdr).unwrap();
+    std::fs::write(dir.join("places_main.cpp"), main_cpp).unwrap();
+    std::fs::write(
+        dir.join("places_mod.cppm"),
+        format!("export module places_mod;\nexport {{\n{hdr}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("places_imp.cpp"), format!("import places_mod;\n{main_cpp}")).unwrap();
+
+    let run20 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let text = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "places.h",
+        "places_main.cpp",
+    ]);
+    run20(&["-x", "c++-header", "places.h", "-o", "places.pch"]);
+    let pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "places.pch",
+        "places_main.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "PCH dump must match textual include");
+    for needle in [
+        "place=tokenless:decl-init@places.h:8:8",
+        "place=tokenless:lambda-capture#0@places.h:9:15",
+        "place=tokenless:decltype-scope@places.h:12:9",
+        "place=tokenless:decl-init@places.h:15:8 in=h_templ<M>",
+        "place=tokenless:lambda-capture#0@places.h:16:15 in=h_templ<M>",
+    ] {
+        assert!(pch.stdout.contains(needle), "PCH dump missing `{needle}`:\n{}", pch.stdout);
+    }
+
+    // Keys-off must emit zero decl-init / lambda-capture / decltype-scope rows.
+    let off = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "places.h",
+            "places_main.cpp",
+        ],
+    );
+    assert_eq!(off.code, 0, "{}", off.stderr);
+    for forbidden in ["decl-init", "lambda-capture", "decltype-scope"] {
+        assert!(
+            !off.stdout.contains(forbidden),
+            "keys-off unexpectedly emitted `{forbidden}`:\n{}",
+            off.stdout
+        );
+    }
+
+    // BMI declaration-image round-trip must match module replay.
+    run20(&["--precompile", "-x", "c++-module", "places_mod.cppm", "-o", "places_replay.pcm"]);
+    let replay = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=places_mod=places_replay.pcm",
+        "places_imp.cpp",
+    ]);
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "places_mod.cppm",
+        "-o",
+        "places_img.pcm",
+    ]);
+    let bmi = run20(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=places_mod=places_img.pcm",
+        "places_imp.cpp",
+    ]);
+    assert!(
+        bmi.stderr.contains("imported 'places_mod' from its declaration image"),
+        "{}",
+        bmi.stderr
+    );
+    let bmi_places: Vec<&str> =
+        bmi.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" place=")).collect();
+    let replay_places: Vec<&str> = replay
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+        .collect();
+    assert_eq!(
+        bmi_places, replay_places,
+        "BMI places must match module replay:\n---BMI---\n{}\n---REPLAY---\n{}",
+        bmi.stdout, replay.stdout
+    );
+    for needle in [
+        "place=tokenless:decl-init@places_mod.cppm:10:8",
+        "place=tokenless:lambda-capture#0@places_mod.cppm:11:15",
+        "place=tokenless:decltype-scope@places_mod.cppm:14:9",
+        "place=tokenless:decl-init@places_mod.cppm:17:8 in=h_templ<M>",
+        "place=tokenless:lambda-capture#0@places_mod.cppm:18:15 in=h_templ<M>",
+    ] {
+        assert!(bmi.stdout.contains(needle), "BMI dump missing `{needle}`:\n{}", bmi.stdout);
+    }
+}

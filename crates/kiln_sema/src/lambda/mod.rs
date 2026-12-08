@@ -53,9 +53,6 @@ pub struct LambdaCaptureSpec {
     /// are [`InitStyle::C`](kiln_ast::decl::InitStyle::C), `(e, ...)` is
     /// `Call`, `{...}` is `List` ([expr.prim.lambda.capture]/6).
     pub init: Option<(kiln_ast::decl::InitStyle, crate::init::Initializer)>,
-    /// Selection place for selection attempts raised while deducing or
-    /// initializing an init-capture (WP-4790).
-    pub init_place: Option<kiln_ast::written_refs::SelectionPlace>,
     /// The variable a simple capture names, already resolved (a lambda
     /// rebuilt by template instantiation); `None` looks the name up.
     pub var: Option<DeclId>,

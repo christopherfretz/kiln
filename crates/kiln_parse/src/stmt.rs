@@ -1055,9 +1055,7 @@ impl Parser<'_, '_> {
         typos: Option<usize>,
         ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) -> Option<Cond> {
-        let init_mark = self.s.written_place_mark();
         let init = self.parse_initializer(style, false);
-        let init_place = ds_place.or_else(|| self.s.written_operand_place_since(init_mark));
         let typos = match (typos, v) {
             (Some(m), Some(v)) if self.s.has_undeduced_type(v) => {
                 self.s.flush_delayed_typos(m);
@@ -1067,7 +1065,7 @@ impl Parser<'_, '_> {
         };
         let r = match (init, v) {
             (Ok(Some(init)), Some(v)) => {
-                self.s.with_selection_place(init_place, |s| s.act_on_init(v, init));
+                self.s.with_selection_place(ds_place, |s| s.act_on_init(v, init));
                 Some(self.s.act_on_condition_var(v, name_loc))
             }
             _ => None,
@@ -1545,9 +1543,7 @@ impl Parser<'_, '_> {
             // `ActOnCXXForRangeIdentifier`).
             let nloc = self.bump().span.lo;
             let colon = self.bump().span.lo;
-            let range_mark = self.s.written_place_mark();
             let range = self.parse_for_range_initializer();
-            let range_place = self.s.written_operand_place_since(range_mark);
             self.s.error(DiagId::parse_for_range_identifier, nloc);
             let mut ds = DeclSpec::new(nloc);
             ds.from_parser = true;
@@ -1559,16 +1555,7 @@ impl Parser<'_, '_> {
             let base = self.s.type_from_declspec_at(&ds, nloc);
             let v = self.s.act_on_declarator(&ds, base, &d);
             let v = v.filter(|&v| self.s.act_on_for_range_decl(&ds, v));
-            return self.finish_for_range(
-                open,
-                loc,
-                init,
-                v,
-                range,
-                Vec::new(),
-                colon,
-                range_place,
-            );
+            return self.finish_for_range(open, loc, init, v, range, Vec::new(), colon);
         }
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
@@ -1612,9 +1599,7 @@ impl Parser<'_, '_> {
         let decl_end = self.prev_end();
         let colon = self.bump().span.lo;
         let collect = self.s.begin_for_range_init(self.s.range_lifetime_extension);
-        let range_mark = self.s.written_place_mark();
         let range = self.parse_for_range_initializer();
-        let range_place = self.s.written_operand_place_since(range_mark);
         let temps = self.s.end_for_range_init(collect);
         d.init_style = Some(InitStyle::C);
         let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
@@ -1625,7 +1610,7 @@ impl Parser<'_, '_> {
         }
         self.ext_for_range_var(v, &d, (begin, specs_end, decl_end));
         let v = v.filter(|&v| self.s.act_on_for_range_decl(&ds, v));
-        self.finish_for_range(open, loc, init, v, range, temps, colon, ds_place.or(range_place))
+        self.finish_for_range(open, loc, init, v, range, temps, colon)
     }
 
     /// The for-range-initializer: an expression or a braced-init-list.
@@ -1649,7 +1634,6 @@ impl Parser<'_, '_> {
         range: Option<RangeInit>,
         temps: Vec<ExprId>,
         colon: Loc,
-        range_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) -> Option<StmtId> {
         let Some(range) = range else {
             if let Some(v) = v {
@@ -1661,11 +1645,7 @@ impl Parser<'_, '_> {
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         let rparen = self.prev_end();
-        let head = v.and_then(|v| {
-            self.s.with_selection_place(range_place, |s| {
-                s.act_on_for_range(init, v, range, temps, colon, loc)
-            })
-        });
+        let head = v.and_then(|v| self.s.act_on_for_range(init, v, range, temps, colon, loc));
         self.s.act_on_start_loop();
         let body = self.parse_sub_statement();
         self.s.act_on_end_loop();
@@ -1806,9 +1786,7 @@ impl Parser<'_, '_> {
         }
         let decl_end = self.prev_end();
         let colon = self.bump().span.lo;
-        let range_mark = self.s.written_place_mark();
         let range = self.parse_expansion_initializer();
-        let range_place = self.s.written_operand_place_since(range_mark);
         let Some(range) = range else {
             self.skip_until(&[Punct::RParen], false, true);
             self.parse_dead_loop_body();
@@ -1816,10 +1794,14 @@ impl Parser<'_, '_> {
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         d.init_style = Some(InitStyle::C);
-        let exp_place = ds_place.or(range_place);
-        let head = self.s.with_selection_place(exp_place, |s| {
+        let head = self.s.with_selection_place(ds_place, |s| {
             s.act_on_expansion_head(init, &ds, base, &d, range, colon, loc)
         });
+        if let Some(h) = &head
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(h.decl(), ds_place);
+        }
         self.ext_for_range_var(head.map(|h| h.decl()), &d, (begin, specs_end, decl_end));
         // [stmt.expand]/1: the body is a compound-statement; any other
         // statement is accepted as an extension (clang 23
@@ -1848,7 +1830,7 @@ impl Parser<'_, '_> {
             self.emit(w);
         }
         head.and_then(|h| {
-            self.s.with_selection_place(exp_place, |s| s.act_on_finish_expansion(h, body))
+            self.s.with_selection_place(ds_place, |s| s.act_on_finish_expansion(h, body))
         })
     }
 

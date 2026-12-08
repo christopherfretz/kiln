@@ -1930,6 +1930,25 @@ impl Sema<'_, '_> {
         self.recycle_attempt_vec(attempts);
     }
 
+    /// Runs `f` inside an attempt collector when `place` is `Some`, attaching
+    /// collected attempts directly to `place` so a nested selection claims its
+    /// own place even inside an enclosing construct's collector (R2).
+    pub(crate) fn with_collected_selection_place<R>(
+        &mut self,
+        place: Option<SelectionPlace>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let collecting = place.is_some() && self.push_attempt_collector();
+        let r = f(self);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.attach_selection_attempts(place.unwrap(), attempts);
+            }
+        }
+        r
+    }
+
     /// Links collected stamped attempts to every place in `places` through
     /// [`Self::sink_attempt`], or propagates if `places` is empty.
     pub(crate) fn attach_selection_attempts_to_places(
@@ -2561,8 +2580,135 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Runs `f` with the selection place of field `field`: its carried
+    /// `DeclType` / `LambdaCapture` place if one exists, or—for a lambda
+    /// capture field with no row yet—a collector that emits
+    /// `TokenLessRole::LambdaCapture` on demand only when attempts occur.
+    pub(crate) fn with_field_selection_place<R>(
+        &mut self,
+        field: DeclId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.ast.written_refs.subst_keys_on() {
+            return f(self);
+        }
+        if let Some(place) = self.decl_type_place(field) {
+            return self.with_selection_place(Some(place), f);
+        }
+        if let Some((closure, at, cap_idx)) = self.lambda_capture_field_loc_index(field)
+            && !self.has_local_attempt_sink()
+            && self.push_attempt_collector()
+        {
+            let r = f(self);
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                let enclosing_spec = self.lambda_enclosing_spec(closure);
+                if let Some(tl) = self.note_token_less_lambda_capture_in_special(
+                    kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(field)),
+                    at,
+                    cap_idx,
+                    enclosing_spec,
+                ) {
+                    self.attach_selection_attempts(SelectionPlace::TokenLess(tl), attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+            return r;
+        }
+        f(self)
+    }
+
+    /// If `field` is an implicit capture field of a lambda closure class,
+    /// returns `(closure, capture_loc, capture_index)` from the carried
+    /// `LambdaData`.
+    fn lambda_capture_field_loc_index(&self, field: DeclId) -> Option<(DeclId, Loc, u32)> {
+        let first_field = self.ast.first(field);
+        let closure = self.ast.decls.get(first_field).ctx()?;
+        let lam_id = self.ast.closure_lambda(closure)?;
+        let data = self.ast.exprs.lambdas.get(lam_id);
+        for (i, c) in data.captures.iter().enumerate() {
+            if c.field.is_some_and(|f| self.ast.first(f) == first_field) {
+                let at = if c.implicit { data.default_loc } else { c.loc };
+                return at.is_valid().then_some((closure, at, i as u32));
+            }
+        }
+        None
+    }
+
+    /// Enclosing template specialization owning `closure`, if any.
+    fn lambda_enclosing_spec(&self, closure: DeclId) -> Option<DeclId> {
+        let mut cur = self
+            .ast
+            .decls
+            .cold
+            .closure_owner
+            .get(closure)
+            .copied()
+            .or_else(|| self.ast.decls.get(closure).ctx());
+        for _ in 0..32 {
+            let d = cur?;
+            let first = self.ast.first(d);
+            if self.ast.spec_info(first).is_some() || self.ast.instantiated_from(first).is_some() {
+                return Some(first);
+            }
+            cur = self
+                .ast
+                .decls
+                .cold
+                .closure_owner
+                .get(d)
+                .copied()
+                .or_else(|| self.ast.decls.get(d).ctx());
+        }
+        None
+    }
+
+    /// Resolves a carried `LambdaCapture` or `DeclInit` token-less row caused
+    /// by `first_decl` in the current home (or for a closure capture field,
+    /// inside its closure's synthesized special member).
+    fn token_less_decl_place(&self, first_decl: DeclId) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
+        let home = self.selection_home();
+        for (tl_id, row) in
+            self.ast.written_refs.token_less_ids_for_cause(TokenLessCause::Decl(first_decl))
+        {
+            if !matches!(row.role, TokenLessRole::LambdaCapture | TokenLessRole::DeclInit) {
+                continue;
+            }
+            let ok = match home {
+                SelectionHome::Unit => row.spec.is_none(),
+                SelectionHome::Entity { entity, synth_class } => {
+                    if let Some(cls) = synth_class
+                        && row.role == TokenLessRole::LambdaCapture
+                        && self
+                            .ast
+                            .decls
+                            .get(first_decl)
+                            .ctx()
+                            .is_some_and(|p| self.ast.first(p) == self.ast.first(cls))
+                    {
+                        true
+                    } else if let Some(s) = row.spec {
+                        self.ast.first(s) == entity
+                    } else {
+                        synth_class.is_some()
+                            && row.holder.is_some_and(|h| self.ast.first(h) == entity)
+                    }
+                }
+                SelectionHome::Key(_) => true,
+                SelectionHome::Exempt(_) => false,
+            };
+            if ok {
+                return Some(SelectionPlace::TokenLess(tl_id));
+            }
+        }
+        None
+    }
+
     /// Resolves the carried `PatternNode::DeclType` entry for `decl` (walking
-    /// `instantiated_from` / pattern template) into the current home's place (R4, D1).
+    /// `instantiated_from` / pattern template) into the current home's place (R4, D1),
+    /// or a carried `LambdaCapture`/`DeclInit` token-less row for `decl`.
     pub(crate) fn decl_type_place(&self, decl: DeclId) -> Option<SelectionPlace> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
@@ -2578,6 +2724,9 @@ impl Sema<'_, '_> {
                 .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::DeclType(d)))
             {
                 return self.place_for_pattern_entry(entry);
+            }
+            if let Some(place) = self.token_less_decl_place(first) {
+                return Some(place);
             }
             if self.kind_of(d) == DeclKind::ParmVar
                 && let Some(fn_decl) = self.ast.decls.get(d).ctx()
@@ -2752,71 +2901,6 @@ impl Sema<'_, '_> {
             .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Expr(expr)))
             .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Oper(expr, 0)))?;
         self.place_for_pattern_entry(entry)
-    }
-
-    /// Resolves a selection place for an initializer expression `expr`,
-    /// peeling wrappers (casts, temporaries, parens, subscripts, calls,
-    /// member accesses) to find the nearest carried `ExprRow`, `Expr`,
-    /// `Oper`, or `ExprType` place in the current home.
-    pub(crate) fn expr_init_place(&self, mut expr: ExprId) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        for _ in 0..16 {
-            if let Some(p) = self.expr_row_place(expr).or_else(|| self.expr_type_place(expr)) {
-                return Some(p);
-            }
-            let n = self.ast.exprs.get(expr);
-            expr = match n.kind() {
-                ExprKind::ImplicitCastExpr
-                | ExprKind::CStyleCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::CXXReinterpretCastExpr
-                | ExprKind::CXXConstCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::ParenExpr
-                | ExprKind::CXXBindTemporaryExpr
-                | ExprKind::ExprWithCleanups
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::ConstantExpr
-                | ExprKind::MemberExpr
-                | ExprKind::UnaryOperator => self.ast.exprs.operand(expr),
-                ExprKind::ArraySubscriptExpr | ExprKind::BinaryOperator => {
-                    self.ast.exprs.operands(expr)[0]
-                }
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr => self.ast.exprs.callee(expr),
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-                    let args = self.ast.exprs.construct_args(expr);
-                    let mut it = self.ast.lists.iter::<ExprId>(args);
-                    it.next()?
-                }
-                _ => return None,
-            };
-        }
-        None
-    }
-
-    /// Resolves a selection place from an [`crate::init::Initializer`]'s
-    /// expression(s) when a declaration has no written type specifier
-    /// (for example `auto`, structured bindings, and lambda init-captures).
-    pub(crate) fn init_selection_place(
-        &self,
-        init: &crate::init::Initializer,
-    ) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        match init {
-            crate::init::Initializer::Expr(e) => self.expr_init_place(*e),
-            crate::init::Initializer::Paren(es, ..) => {
-                es.iter().find_map(|&e| self.expr_init_place(e))
-            }
-            crate::init::Initializer::List(l) => {
-                Self::list_exprs(l).into_iter().find_map(|e| self.expr_init_place(e))
-            }
-        }
     }
 
     /// Records that `PartialMatch` key `key` was tried/reused while selecting

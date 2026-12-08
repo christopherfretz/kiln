@@ -892,6 +892,15 @@ impl WrittenRefs {
                     )
                 {
                     true
+                } else if let Some(cls) = synth_class
+                    && row.role == super::TokenLessRole::LambdaCapture
+                    && matches!(
+                        row.cause,
+                        super::TokenLessCause::Decl(d)
+                            if parent_ctx(d).is_some_and(|p| first(p) == first(cls))
+                    )
+                {
+                    true
                 } else if let Some(s) = row.spec {
                     first(s) == first(entity)
                 } else if synth_class.is_some() {

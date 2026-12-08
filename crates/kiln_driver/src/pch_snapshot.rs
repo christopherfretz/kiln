@@ -350,7 +350,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 277 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
 /// Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`.
 /// Version 279 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key links in written references.
-pub(crate) const FORMAT_VERSION: u32 = 279;
+/// Version 280 (WP-4790) adds `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}`.
+pub(crate) const FORMAT_VERSION: u32 = 280;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -228,3 +228,57 @@ bool operator==(const S&, const S&); bool operator==(const R&, const R&);
 - **D8.** A defaulted comparison's attempts link per subobject to the `DefaultedCmpMember` rows of that index, from the analysis and the synthesized body alike; the body's hand-overs are drained by scope.
 - **D9.** A new-expression's initialization links to its type place, its allocation to its operator place; `ExprType` holds type entries only, operand rows use `ExprRow`.
 - **D10.** D3 and D4 stay, each with a strict test of a shape that reaches it.
+
+## A7. Declarations without a written type, lambda captures, and `decltype` scopes
+
+A declaration with no written type specifier (`auto` / `decltype(auto)` local, global,
+or static data member, condition declaration `if (auto c = ...)`, structured binding
+`auto [p, q] = ...`, range-for or expansion-statement loop variable, or a declarator
+with neither a written type nor a written declarator-id ref) has no written type
+entry of its own. Picking the last reference parsed inside its initializer or range
+expression (or peeling the initializer AST) is unsound: an unrelated decoy argument
+such as `other` in `auto c = pick(r, other);` or `g`/`idx` in `auto c = g[idx];`
+would receive the variable's own copy-constructor or completion attempts. Likewise,
+linking a lambda capture or closure special-member check to the captured variable's
+earlier `DeclType` entry attaches capture selections to the wrong construct.
+
+- **D11 (`DeclInit`).** `TokenLessRole::DeclInit` (tag 29, `decl-init`,
+  `cause = Decl(v)` or `None`) is emitted on demand when `-fkiln-written-ref-keys`
+  is enabled and an initialization, deduction, or completion attempt occurs on a
+  declaration lacking a written type place, located at the declarator-id (`[` for
+  structured bindings; `:` for failed range-for or expansion-statement range
+  protocol checks without a `RangeBegin` row). Successful range-for range
+  completions attach to `RangeBegin`. Declarations with a written type (`M c = ...`)
+  continue to link to their written type ref (`Written`/`Spec`/`SpecEntry`).
+- **D12 (`LambdaCapture`).** `TokenLessRole::LambdaCapture` (tag 30,
+  `lambda-capture`, indexed by 0-based capture ordinal `#i`, `cause = Decl(field)`)
+  is emitted on demand per capture at the capture's written location (the capture
+  identifier for explicit `[c]`, `[&c]`, `[c = expr]`, `[*this]`, or the
+  capture-default `=`/`&` for implicit captures) when `-fkiln-written-ref-keys` is
+  enabled and an attempt occurs during init-capture deduction/init, by-copy capture
+  completion or copy-init, or closure special-member analysis/synthesis
+  (`with_field_selection_place`, recovering capture location and ordinal from
+  carried `Ast::closure_lambda`). `place_matches_owner` accepts a `LambdaCapture`
+  row for any `Entity { entity, synth_class: Some(cls) }` owner when
+  `first(parent_ctx(cause)) == first(cls)`.
+- **D13 (`DecltypeScope`).** `TokenLessRole::DecltypeScope` (tag 31,
+  `decltype-scope`, `cause = None`) is emitted on demand at the `decltype` or
+  `template` keyword of a `decltype(e)::` / `template [: r :]<args>::` qualifier
+  when completing the deduced qualifier type raises attempts (never an operand ref
+  inside `e`).
+- **D14 (Other declarator, call, range-for, expansion, `delete`, and error paths).**
+  - Member declarators, deferred static members, explicit instantiations, friend
+    declarations, and member variable templates link declarator-level attempts to
+    their declarator-id `Written`/`SpecTarget` ref or declared type place (else
+    `DeclInit` at the declarator-id), never to an arbitrary earlier ref.
+  - `act_on_cxx_delete` collects and stashes attempts on the `CXXDeleteExpr` for
+    its `delete` operator row; `act_on_call_built` pushes the callee's own row
+    place around argument conversion and dependent calls; failed calls inside
+    `requires`-expressions fall back to their pattern `SpecEntry` place; failed
+    or ambiguous template-ids, NNS qualifiers, and address-of-overload (`&fn<T>`)
+    deductions collect and attach directly to their own `Written`/`ExprRow` ref
+    (using `with_collected_selection_place` so nested address-of-overload
+    deduction is never stolen by an enclosing `DeclInit` collector).
+  - All three new roles are omitted when keys are off or no attempts occur,
+    preserving keys-off dumps and zero keys-off overhead. PCH `FORMAT_VERSION`
+    moves to 280 and BMI `IMAGE_VERSION` moves to 188.

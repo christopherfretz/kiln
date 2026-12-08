@@ -40,7 +40,7 @@ pub struct RangeCollect(Option<Vec<ExprId>>);
 
 /// A range-based `for` whose head was analysed; the body completes it
 /// ([`Sema::act_on_finish_for_range`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RangeForHead {
     init: Option<StmtId>,
     range: DeclId,
@@ -62,6 +62,9 @@ pub struct RangeForHead {
     /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
     /// dependent range-for (§18.15.2, WP-4786).
     pattern_stmt: Option<StmtId>,
+    /// Selection attempts raised while completing the range type, attached to
+    /// `RangeBegin` (or `DeclInit` at `:`) once the statement is finished.
+    range_attempts: crate::written_keys::AttemptBuf,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -418,23 +421,14 @@ impl Sema<'_, '_> {
     fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
         let tl = self.token_less_rollback_mark();
         let expr_mark = self.ast.exprs.len();
-        let res = self.build_for_range_inner(parts);
+        let mut range_attempts = Vec::new();
+        let res = self.build_for_range_inner(parts, &mut range_attempts);
         if res.is_none() {
             self.rollback_token_less(tl);
-            let mut drained = Vec::new();
+            let mut drained = range_attempts;
             self.drain_expr_attempts_since(expr_mark, &mut drained);
             if !drained.is_empty() {
-                let range_place = self
-                    .ast
-                    .decls
-                    .var(parts.range)
-                    .and_then(|x| x.init)
-                    .and_then(|e| self.expr_init_place(e));
-                if let Some(p) = range_place {
-                    self.attach_selection_attempts(p, drained);
-                } else {
-                    self.propagate_selection_attempts(drained);
-                }
+                self.finish_decl_init_attempts(Some(parts.loop_var), parts.colon, drained);
             }
         }
         res
@@ -444,7 +438,11 @@ impl Sema<'_, '_> {
         clippy::too_many_lines,
         reason = "one step per statement of clang's BuildCXXForRangeStmt"
     )]
-    fn build_for_range_inner(&mut self, parts: &Parts) -> Option<RangeForHead> {
+    fn build_for_range_inner(
+        &mut self,
+        parts: &Parts,
+        range_attempts: &mut crate::written_keys::AttemptBuf,
+    ) -> Option<RangeForHead> {
         let range_var = parts.range;
         let loop_var = parts.loop_var;
         let colon = parts.colon;
@@ -467,6 +465,7 @@ impl Sema<'_, '_> {
             deref: None,
             oper_set: parts.oper_set,
             pattern_stmt: parts.pattern_stmt,
+            range_attempts: Vec::new(),
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -495,8 +494,13 @@ impl Sema<'_, '_> {
         let end_range = self.build_decl_ref(range_var, colon);
         let range_init = self.ast.decls.var(range_var).and_then(|x| x.init)?;
         let range_ty = self.ety(range_init);
-        let range_place = self.expr_init_place(range_init);
-        if !self.with_selection_place(range_place, |s| s.require_complete(range_ty, range_loc)) {
+        let collecting_rc = !self.has_local_attempt_sink() && self.push_attempt_collector();
+        let complete = self.require_complete(range_ty, range_loc);
+        if collecting_rc {
+            let attempts = self.pop_attempt_collector();
+            self.merge_attempts(range_attempts, attempts);
+        }
+        if !complete {
             let msg = self
                 .diag(DiagId::sema_for_range_incomplete_type, range_loc)
                 .arg(self.ty_arg(range_ty));
@@ -702,6 +706,7 @@ impl Sema<'_, '_> {
             let notes = if bad { self.begin_end_note(begin_expr, Bef::Begin) } else { Vec::new() };
             self.release(stash, notes);
         }
+        head.range_attempts = std::mem::take(range_attempts);
         Some(head)
     }
 
@@ -1185,6 +1190,7 @@ impl Sema<'_, '_> {
         if head.begin.is_none() {
             self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
+            let tl_mark = self.written_token_less_len();
             self.note_token_less_range_for(
                 stmt,
                 head.pattern_stmt,
@@ -1199,6 +1205,28 @@ impl Sema<'_, '_> {
                 head.deref,
                 head.oper_set,
             );
+            if !head.range_attempts.is_empty() {
+                use kiln_ast::written_refs::TokenLessRole;
+                let place = self
+                    .written_token_less_place_since(tl_mark, |r| r == TokenLessRole::RangeBegin)
+                    .or_else(|| {
+                        self.existing_token_less_place(head.colon, TokenLessRole::RangeBegin)
+                    })
+                    .or_else(|| {
+                        self.existing_token_less_place(head.loc, TokenLessRole::RangeBegin)
+                    });
+                if let Some(p) = place {
+                    self.attach_selection_attempts(p, head.range_attempts);
+                } else {
+                    self.finish_decl_init_attempts(
+                        Some(head.loop_var),
+                        head.colon,
+                        head.range_attempts,
+                    );
+                }
+            }
+        } else if !head.range_attempts.is_empty() {
+            self.propagate_selection_attempts(head.range_attempts);
         }
         stmt
     }

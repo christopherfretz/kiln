@@ -1148,7 +1148,6 @@ impl Substituter<'_, '_, '_> {
             // declaration (or each element's) extends its own, which a
             // second specialization would otherwise take over
             // ([`Substituter::unsharing_temporaries`], WP-3291).
-            let range_spec_mark = self.sema.written_spec_len();
             let src = if let Some(e) = data.range_init {
                 // [class.temporary]/9: a lifetime-extending context, as
                 // when parsed.
@@ -1164,18 +1163,10 @@ impl Substituter<'_, '_, '_> {
                 let _ = self.sema.end_for_range_init(collect);
                 ExpansionSource::List(l?)
             };
-            let exp_place = self
-                .sema
-                .written_spec_place_since(range_spec_mark)
-                .or_else(|| data.range_init.and_then(|e| self.sema.expr_init_place(e)))
-                .or_else(|| exprs.iter().find_map(|&e| self.sema.expr_init_place(e)));
             // Its uses are decided per expansion, as when parsed.
             self.sema.act_on_expansion_initializer_captures(mark);
             if expand {
-                let pushed = self.sema.push_selection_place(exp_place);
-                let res = self.expand_expansion(init, src, &data, depth, loc);
-                self.sema.pop_selection_place(pushed);
-                return res;
+                return self.expand_expansion(init, src, &data, depth, loc);
             }
             let (exprs, range_init) = match src {
                 ExpansionSource::Expr(e) => (ListId::EMPTY, Some(e)),
@@ -1313,15 +1304,22 @@ impl Substituter<'_, '_, '_> {
                 }
                 let constexpr =
                     self.sema.ast.decls.var(data.decl).is_some_and(|v| v.spec.is_constexpr());
-                if self.sema.expansion_iterable(e, colon) {
-                    let (p, el) =
-                        self.sema.expansion_iterating(e, constexpr, colon).ok_or(SubstFail)?;
-                    (ExpansionForm::Iterating, p, el)
+                let collecting =
+                    !self.sema.has_local_attempt_sink() && self.sema.push_attempt_collector();
+                let res = if self.sema.expansion_iterable(e, colon) {
+                    self.sema
+                        .expansion_iterating(e, constexpr, colon)
+                        .map(|(p, el)| (ExpansionForm::Iterating, p, el))
                 } else {
-                    let (p, el) =
-                        self.sema.expansion_destructuring(e, constexpr, colon).ok_or(SubstFail)?;
-                    (ExpansionForm::Destructuring, p, el)
+                    self.sema
+                        .expansion_destructuring(e, constexpr, colon)
+                        .map(|(p, el)| (ExpansionForm::Destructuring, p, el))
+                };
+                if collecting {
+                    let attempts = self.sema.pop_attempt_collector();
+                    self.sema.finish_decl_init_attempts(Some(data.decl), colon, attempts);
                 }
+                res.ok_or(SubstFail)?
             }
         };
         let mut out = Vec::with_capacity(elems.len());
