@@ -213,6 +213,10 @@ pub struct HeldAttrDiag {
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one decl-specifier-seq")]
 pub struct DeclSpec {
+    /// Set only by `kiln_parse` for a parsed decl-specifier-seq; `false` for
+    /// every sema-synthesized `DeclSpec` (`Sema::assign_local_index`,
+    /// spec/ast.md §4.2, WP-4833).
+    pub from_parser: bool,
     /// Storage class (or `typedef`) and where it was written.
     pub storage: Option<(StorageSpec, Loc)>,
     /// `constexpr` written at.

@@ -135,6 +135,14 @@ impl Substituter<'_, '_, '_> {
         self.ty_with_use(q, loc, TypeUse::Type)
     }
 
+    /// Substitutes a type appearing as a nested-name-specifier component
+    /// (`In::k`, `typename In::type`, `T::template X<args>::`). Its
+    /// written-reference row lives on the qualifier entry
+    /// (`note_written_spec_qualifiers`), not a standalone type node (WP-4825).
+    pub(super) fn nns_ty(&mut self, q: QualType, loc: Loc) -> SubstResult<QualType> {
+        self.ty_with_use(q, loc, TypeUse::Qualifier { rebuilt_prefix: None })
+    }
+
     /// Substitutes a `T::template X<args>::` qualifier component. When its
     /// embedded qualifier is the same as the component's outer prefix, both
     /// represent one written occurrence and use the same rebuilt qualifier.
@@ -344,7 +352,10 @@ impl Substituter<'_, '_, '_> {
     /// The type a type declaration found by lookup names.
     pub(crate) fn decl_type(&mut self, d: DeclId) -> QualType {
         match self.sema.kind_of(d) {
-            DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TemplateTypeParm => {
+            DeclKind::Typedef
+            | DeclKind::TypeAlias
+            | DeclKind::TemplateTypeParm
+            | DeclKind::UnresolvedUsingTypename => {
                 self.sema.ast.decls.get(d).ty().unwrap_or(QualType::ERROR)
             }
             // A `using typename B<T>::type;` member instantiated as a
@@ -769,7 +780,11 @@ impl Substituter<'_, '_, '_> {
                     Some(n) => Some(self.nns(n, loc)?),
                     None => None,
                 };
-                let named = self.ty(named, loc)?;
+                let named_use = match use_ {
+                    TypeUse::Type => TypeUse::Type,
+                    TypeUse::Qualifier { .. } => TypeUse::Qualifier { rebuilt_prefix: None },
+                };
+                let named = self.ty_with_use(named, loc, named_use)?;
                 Ok(self.sema.ast.types.elaborated(keyword, nns, named))
             }
             TypeView::TemplateSpecialization { name, args, underlying, alias } => {
@@ -853,6 +868,32 @@ impl Substituter<'_, '_, '_> {
                 self.ty(injected, loc)
             }
             TypeView::UnresolvedUsing(d) => {
+                // A pack-expanded `using typename` whose pack instantiates to
+                // empty produces no member in the specialization; diagnose
+                // `member using declaration '<name>' instantiates to an empty
+                // pack` (clang `err_using_decl_empty_pack`, WP-4920).
+                if self.sema.kind_of(d) == DeclKind::UnresolvedUsingTypename
+                    && self.using_decl_is_empty_pack(d, loc)
+                    && let Some(parent) = self.sema.ast.decls.get(d).ctx()
+                {
+                    let inst_parent = self.find_instantiated_decl(parent, loc)?;
+                    let def = self.sema.ast.definition(inst_parent).unwrap_or(inst_parent);
+                    if inst_parent != parent
+                        && self.instantiated_from_parent(inst_parent, parent)
+                        && self.find_member_of(inst_parent, d).is_none()
+                        && self.find_member_of(def, d).is_none()
+                    {
+                        let at = self.written(WrittenKey::Type(q.without_quals()), loc);
+                        let name = self.sema.decl_name_str(self.sema.ast.decls.get(d).name());
+                        let msg = self
+                            .sema
+                            .diag(DiagId::sema_using_decl_empty_pack, at)
+                            .arg(1u8)
+                            .arg(name);
+                        self.sema.emit(msg);
+                        return Err(SubstFail);
+                    }
+                }
                 // The instantiated using-declaration's named type.
                 let i = self.find_instantiated_decl(d, loc)?;
                 if i == d {
@@ -860,8 +901,11 @@ impl Substituter<'_, '_, '_> {
                 }
                 // What the name names in this specialization: the
                 // declaration the using-declaration's shadow stands for
-                // (spec/ast.md §18.9.4).
-                if self.sema.ast.written_refs.has_pattern_nodes() {
+                // (spec/ast.md §18.9.4). As a qualifier component (`In::k`),
+                // its row belongs to the qualifier entry written by
+                // `note_written_spec_qualifiers`, not a standalone type node
+                // (WP-4825).
+                if matches!(use_, TypeUse::Type) && self.sema.ast.written_refs.has_pattern_nodes() {
                     let s = self.sema.ast.using_shadows(i).next();
                     let e = s.map(|s| self.sema.ast.strip_shadow(s));
                     let at = self.written(WrittenKey::Type(q), loc);
@@ -1299,7 +1343,7 @@ impl Substituter<'_, '_, '_> {
                             && self.pack.found.is_none()
                             && self.sema.ast.written_refs.has_pattern_nodes()
                         {
-                            let at = self.written(WrittenKey::Type(q), loc);
+                            let at = self.written(WrittenKey::Type(q.without_quals()), loc);
                             if !as_nns || self.has_spec_type_node(q, at) {
                                 let pat_at = self.pattern_loc(q, at);
                                 if self.guessed(pat_at) {
@@ -1585,6 +1629,9 @@ impl Substituter<'_, '_, '_> {
         let no_kw = std::mem::take(&mut self.dtor_template_name);
         let Ok(ctx) = self.nns_context(n, loc) else { return Err(None) };
         let found = self.sema.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
+        if self.sema.diagnose_member_ambiguity(&found, name, loc) {
+            return Err(None);
+        }
         let Some(&d) = found.decls.first() else {
             let d = self
                 .sema

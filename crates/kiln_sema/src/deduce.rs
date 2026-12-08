@@ -221,7 +221,20 @@ impl Sema<'_, '_> {
         // Outside SFINAE a bound member function taking no arguments is
         // recovered as its call (WP-832).
         let e = self.recover_bound_member(e);
-        if self.is_err_expr(e) || self.check_builtin_fn_use(e) {
+        // Unparenthesized `decltype(std::move<int&>)` resolves the template-id
+        // directly in clang without running `CheckPlaceholderExpr` on the
+        // resulting `<builtin fn type>`; parenthesized `decltype((std::move<int&>))`
+        // and non-template `decltype(std::move)` are rejected.
+        let skip_unparen_std_tid =
+            self.ovl.template_id_refs.contains_key(&e) && self.is_non_addressable_std_fn_ref(e);
+        if self.is_err_expr(e)
+            || (!skip_unparen_std_tid
+                && if self.is_non_addressable_std_fn_ref(e) {
+                    self.diagnose_non_addressable_std_fn(self.ignore_parens(e))
+                } else {
+                    self.check_builtin_fn_use(e)
+                })
+        {
             return None;
         }
         self.check_unevaluated_side_effects(e);

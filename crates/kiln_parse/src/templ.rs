@@ -834,6 +834,7 @@ impl Parser<'_, '_> {
         }
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
+        self.ext_locus(Some(c), name_span.hi);
         self.ext_finish(&[c], begin);
     }
 
@@ -2687,6 +2688,7 @@ impl Parser<'_, '_> {
                 // A parameter's row, as a function parameter's (spec/ast.md
                 // §19.1).
                 if self.ext_on() {
+                    self.ext_locus(Some(pid), self.prev_end());
                     self.ext_declarator(Some(pid), &d, specs_end);
                     self.ext_finish_inner(Some(pid), start);
                 }

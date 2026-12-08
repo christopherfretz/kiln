@@ -865,3 +865,257 @@ fn wp4760_violations_catches_seeded_misorder_in_collapsed_region() {
         "expected violations() to catch seeded class-body misorder, got: {v:?}"
     );
 }
+
+fn parse_mut_tu(name: &str, src: &str) -> (SourceManager, Arc<Interner>, ParsedTu) {
+    let sm = SourceManager::new();
+    let main = sm.add_virtual(name, src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, decl_extents: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, main, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "{name} had parse/sema errors");
+    drop(engine);
+    (sm, interner, tu)
+}
+
+fn find_one(tu: &ParsedTu, interner: &Interner, kind: DeclKind, name: &str) -> DeclId {
+    let hits: Vec<DeclId> = of_kind(tu, kind)
+        .into_iter()
+        .filter(|&d| {
+            tu.ast.decls.get(d).name().as_ident().is_some_and(|s| interner.as_str(s) == name)
+        })
+        .collect();
+    assert_eq!(hits.len(), 1, "expected one {kind:?} `{name}`, got {hits:?}");
+    hits[0]
+}
+
+/// WP-3930: same-expansion macro declarations carry exact `DeclExtent::locus`
+/// values in expansion order (including reordered macro arguments and
+/// parameter default-argument lambdas), and `violations()` catches seeded
+/// misorders inside a single macro expansion.
+#[test]
+fn wp3930_same_expansion_macro_exact_locus_and_seeded_misorder() {
+    use std::cmp::Ordering;
+
+    let src = "\
+#define PAIR(a, b) int a; int b;
+PAIR(x, y)
+#define SWAP(a, b) b a
+SWAP(int second;, int first;)
+#define INIT_MAC(V) int V = [] { int k = 1; return k; }();
+INIT_MAC(v_mac)
+#define FN_DEFARG(NAME) void NAME(int p = [] { int k2 = 0; return k2; }());
+FN_DEFARG(fn_mac)
+";
+    let (sm, interner, mut tu) = parse_mut_tu("wp3930_macro.cpp", src);
+    assert_eq!(tu.ast.decl_order_violations(&sm), Vec::<String>::new());
+    let x = find_one(&tu, &interner, DeclKind::Var, "x");
+    let y = find_one(&tu, &interner, DeclKind::Var, "y");
+    let first = find_one(&tu, &interner, DeclKind::Var, "first");
+    let second = find_one(&tu, &interner, DeclKind::Var, "second");
+    let v_mac = find_one(&tu, &interner, DeclKind::Var, "v_mac");
+    let k = find_one(&tu, &interner, DeclKind::Var, "k");
+    let p = find_one(&tu, &interner, DeclKind::ParmVar, "p");
+    let k2 = find_one(&tu, &interner, DeclKind::Var, "k2");
+    let fn_mac = find_one(&tu, &interner, DeclKind::Function, "fn_mac");
+    for d in [x, y, first, second, v_mac, k, p, k2, fn_mac] {
+        assert!(tu.ast.decl_extent(d).expect("row").locus.is_valid(), "{d:?} missing locus");
+    }
+    let order = tu.ast.decl_order(&sm);
+    assert_eq!(order.locus_order(x, y), Some(Ordering::Less));
+    assert_eq!(order.locus_order(first, second), Some(Ordering::Less));
+    assert_eq!(order.locus_order(v_mac, k), Some(Ordering::Less));
+    assert_eq!(order.locus_order(p, k2), Some(Ordering::Less));
+    assert_eq!(order.locus_order(k2, fn_mac), Some(Ordering::Less));
+    assert_locus_order_laws(&order, &[x, y, first, second, v_mac, k, p, k2, fn_mac]);
+
+    // Seeded misorder 1: swap `x` and `y` loci inside `PAIR(x, y)`.
+    let lx = tu.ast.decl_extent(x).unwrap().locus;
+    let ly = tu.ast.decl_extent(y).unwrap().locus;
+    tu.ast.decl_extents.get_mut(x).unwrap().locus = ly;
+    tu.ast.decl_extents.get_mut(y).unwrap().locus = lx;
+    let v1 = tu.ast.decl_order_violations(&sm);
+    assert!(!v1.is_empty(), "expected violation after swapping same-expansion PAIR loci");
+    tu.ast.decl_extents.get_mut(x).unwrap().locus = lx;
+    tu.ast.decl_extents.get_mut(y).unwrap().locus = ly;
+
+    // Seeded misorder 2: place `p`'s locus after `k2`'s inside one macro expansion
+    // (previously missed because `p`'s heuristic interval overlapped its default arg).
+    let lp = tu.ast.decl_extent(p).unwrap().locus;
+    let lfn = tu.ast.decl_extent(fn_mac).unwrap().locus;
+    tu.ast.decl_extents.get_mut(p).unwrap().locus = lfn;
+    let v2 = tu.ast.decl_order_violations(&sm);
+    assert!(
+        v2.iter().any(|s| s.contains("Var") && s.contains("ParmVar")),
+        "expected violation for param locus after default-arg local, got: {v2:?}"
+    );
+    tu.ast.decl_extents.get_mut(p).unwrap().locus = lp;
+    assert!(tu.ast.decl_order_violations(&sm).is_empty());
+}
+
+/// WP-3930: range-for declarations (`for (int x : range)` and structured
+/// binding `for (auto [a, b] : range)`) and plain structured bindings carry
+/// exact `DeclExtent::locus` bounds, enabling exact Tier (ii) `locus_order`
+/// and seeded misorder detection in `violations()`.
+#[test]
+fn wp3930_range_for_and_structured_binding_exact_locus() {
+    use std::cmp::Ordering;
+
+    let src = "\
+struct Pair { int u; int v; };
+void free_fn() {
+  int arr[2] = {1, 2};
+  for (int x : [&]() -> int (&)[2] { int k = 0; (void)k; return arr; }()) {
+    int y = x;
+  }
+  Pair ps[1] = {{1, 2}};
+  for (auto [a, b] : [&]() -> Pair (&)[1] { int ks = 0; (void)ks; return ps; }()) {
+    int ys = a + b;
+  }
+  auto [sa, sb] = [] { int ki = 0; return Pair{ki, 1}; }();
+  int after_sb = sa + sb;
+}
+struct Box {
+  void member_fn() {
+    int arr[2] = {1, 2};
+    for (int mx : [&]() -> int (&)[2] { int mk = 0; (void)mk; return arr; }()) {
+      int my = mx;
+    }
+    Pair ps[1] = {{1, 2}};
+    for (auto [ma, mb] : [&]() -> Pair (&)[1] { int mks = 0; (void)mks; return ps; }()) {
+      int mys = ma + mb;
+    }
+  }
+};
+";
+    let (sm, interner, mut tu) = parse_mut_tu("wp3930_range_for.cpp", src);
+    assert_eq!(tu.ast.decl_order_violations(&sm), Vec::<String>::new());
+    let rk = find_one(&tu, &interner, DeclKind::Var, "k");
+    let rx = find_one(&tu, &interner, DeclKind::Var, "x");
+    let ry = find_one(&tu, &interner, DeclKind::Var, "y");
+    let ks = find_one(&tu, &interner, DeclKind::Var, "ks");
+    let ba = find_one(&tu, &interner, DeclKind::Binding, "a");
+    let bb = find_one(&tu, &interner, DeclKind::Binding, "b");
+    let ys = find_one(&tu, &interner, DeclKind::Var, "ys");
+    let sa = find_one(&tu, &interner, DeclKind::Binding, "sa");
+    let ki = find_one(&tu, &interner, DeclKind::Var, "ki");
+    let after_sb = find_one(&tu, &interner, DeclKind::Var, "after_sb");
+    let mk = find_one(&tu, &interner, DeclKind::Var, "mk");
+    let mx = find_one(&tu, &interner, DeclKind::Var, "mx");
+    let my = find_one(&tu, &interner, DeclKind::Var, "my");
+    let mks = find_one(&tu, &interner, DeclKind::Var, "mks");
+    let ma = find_one(&tu, &interner, DeclKind::Binding, "ma");
+    let mys = find_one(&tu, &interner, DeclKind::Var, "mys");
+
+    let order = tu.ast.decl_order(&sm);
+    assert_eq!(order.locus_order(rk, rx), Some(Ordering::Less));
+    assert_eq!(order.locus_order(rx, ry), Some(Ordering::Less));
+    assert_eq!(order.locus_order(ks, ba), Some(Ordering::Less));
+    assert_eq!(order.locus_order(bb, ys), Some(Ordering::Less));
+    assert_eq!(order.locus_order(sa, ki), Some(Ordering::Less));
+    assert_eq!(order.locus_order(ki, after_sb), Some(Ordering::Less));
+    // Tier (ii) inside exempt class body: exact locus proves both sides
+    // (previously `None` because range-for vars and bindings had `hi = None`).
+    assert!(!order.contains(mx) && !order.contains(ma));
+    assert_eq!(order.locus_order(mk, mx), Some(Ordering::Less));
+    assert_eq!(order.locus_order(mx, my), Some(Ordering::Less));
+    assert_eq!(order.locus_order(mks, ma), Some(Ordering::Less));
+    assert_eq!(order.locus_order(ma, mys), Some(Ordering::Less));
+    assert_locus_order_laws(
+        &order,
+        &[rk, rx, ry, ks, ba, bb, ys, sa, ki, after_sb, mk, mx, my, mks, ma, mys],
+    );
+
+    // Seeded misorder on range-for var `x` and binding `a` (moving locus to
+    // before the range-initializer local): caught by `violations()`.
+    let lx = tu.ast.decl_extent(rx).unwrap().locus;
+    tu.ast.decl_extents.get_mut(rx).unwrap().locus = tu.ast.decl_extent(rx).unwrap().name.lo;
+    assert!(
+        !tu.ast.decl_order_violations(&sm).is_empty(),
+        "expected range-for var locus before range-init local to violate"
+    );
+    tu.ast.decl_extents.get_mut(rx).unwrap().locus = lx;
+
+    let la = tu.ast.decl_extent(ba).unwrap().locus;
+    tu.ast.decl_extents.get_mut(ba).unwrap().locus = tu.ast.decl_extent(ba).unwrap().name.lo;
+    assert!(
+        !tu.ast.decl_order_violations(&sm).is_empty(),
+        "expected range-for binding locus before range-init local to violate"
+    );
+    tu.ast.decl_extents.get_mut(ba).unwrap().locus = la;
+    assert!(tu.ast.decl_order_violations(&sm).is_empty());
+}
+
+/// WP-3930: condition declarations (`if`, `while`, `switch`, `for`) and
+/// multi-declarator statements carry exact `DeclExtent::locus` bounds before
+/// their initializers, verified by both `violations()` and Tier (ii)
+/// `locus_order`.
+#[test]
+fn wp3930_condition_and_multi_declarator_exact_locus() {
+    use std::cmp::Ordering;
+
+    let src = "\
+int free_conds() {
+  if (int xi = [] { int ki = 1; return ki; }()) { int yi = xi; (void)yi; }
+  while (int xw = [] { int kw = 1; return kw; }()) { int yw = xw; (void)yw; break; }
+  switch (int xs = [] { int ks = 1; return ks; }()) { default: { int ys = xs; (void)ys; break; } }
+  for (int fi = [] { int kfi = 0; return kfi; }(); int fc = [] { int kfc = 1; return kfc; }(); ++fi) {
+    int yf = fi + fc; (void)yf; break;
+  }
+  int ma = [] { int kma = 1; return kma; }(), mb = [] { int kmb = 2; return kmb; }();
+  return ma + mb;
+}
+struct CondBox {
+  void m() {
+    if (int cxi = [] { int cki = 1; return cki; }()) { int cyi = cxi; (void)cyi; }
+    while (int cxw = [] { int ckw = 1; return ckw; }()) { int cyw = cxw; (void)cyw; break; }
+    switch (int cxs = [] { int cks = 1; return cks; }()) { default: { int cys = cxs; (void)cys; break; } }
+    for (int cfi = 0; int cfc = [] { int ckfc = 1; return ckfc; }(); ++cfi) { int cyf = cfc; (void)cyf; break; }
+  }
+};
+";
+    let (sm, interner, mut tu) = parse_mut_tu("wp3930_conds.cpp", src);
+    assert_eq!(tu.ast.decl_order_violations(&sm), Vec::<String>::new());
+
+    let f = |n: &str| find_one(&tu, &interner, DeclKind::Var, n);
+    let order = tu.ast.decl_order(&sm);
+    for (cond, init_local, body_local) in [
+        ("xi", "ki", "yi"),
+        ("xw", "kw", "yw"),
+        ("xs", "ks", "ys"),
+        ("fc", "kfc", "yf"),
+        ("cxi", "cki", "cyi"),
+        ("cxw", "ckw", "cyw"),
+        ("cxs", "cks", "cys"),
+        ("cfc", "ckfc", "cyf"),
+    ] {
+        let (c, il, bl) = (f(cond), f(init_local), f(body_local));
+        assert_eq!(order.locus_order(c, il), Some(Ordering::Less), "{cond} < {init_local}");
+        assert_eq!(order.locus_order(il, bl), Some(Ordering::Less), "{init_local} < {body_local}");
+        assert_eq!(order.locus_order(c, bl), Some(Ordering::Less), "{cond} < {body_local}");
+    }
+    let (ma, kma, mb, kmb) = (f("ma"), f("kma"), f("mb"), f("kmb"));
+    assert_eq!(order.locus_order(ma, kma), Some(Ordering::Less));
+    assert_eq!(order.locus_order(kma, mb), Some(Ordering::Less));
+    assert_eq!(order.locus_order(mb, kmb), Some(Ordering::Less));
+
+    // Seeded misorder on each condition form: placing the condition var's locus
+    // after its body local is caught by `violations()` (previously unchecked).
+    let seeded: Vec<_> = [("xi", "yi"), ("xw", "yw"), ("xs", "ys"), ("fc", "yf")]
+        .into_iter()
+        .map(|(cond, body_local)| (cond, f(cond), f(body_local)))
+        .collect();
+    for (cond, c, bl) in seeded {
+        let orig = tu.ast.decl_extent(c).unwrap().locus;
+        let bl_loc = tu.ast.decl_extent(bl).unwrap().locus;
+        tu.ast.decl_extents.get_mut(c).unwrap().locus = bl_loc;
+        assert!(
+            !tu.ast.decl_order_violations(&sm).is_empty(),
+            "expected seeded misorder on `{cond}` condition var to violate"
+        );
+        tu.ast.decl_extents.get_mut(c).unwrap().locus = orig;
+    }
+    assert!(tu.ast.decl_order_violations(&sm).is_empty());
+}

@@ -476,8 +476,10 @@ impl Sema<'_, '_> {
         // behind, only the default-initialized one.
         if !args.is_empty() {
             let tl = self.token_less_rollback_mark();
-            let (x, stash) = self.capturing(|s| {
-                s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
+            let (x, stash) = self.discarding_pending_uses(|s| {
+                s.capturing(|s| {
+                    s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
+                })
             });
             self.rollback_token_less(tl);
             if !self.is_err_expr(x) && !stash.has_error() {
