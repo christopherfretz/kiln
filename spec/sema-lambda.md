@@ -461,9 +461,14 @@ at `_ZNK1NUlvE_clEv` / `_ZNK1NW1mUlvE_clEv`; `docs/status/deviations.md`,
 `reopened-namespace-export-module-run.cpp`,
 `reopened-namespace-pch-run.cpp`, WP-4861). By contrast, two separately compiled
 partitions or implementation units of the same module that each independently
-reopen namespace `N` and form a namespace-scope closure still both start at
-`_ZNK1NW1mUlvE_clEv` (inherent to per-TU Itanium ABI lambda numbering, matching
-`clang++-19`; WP-4924). An alias template
+reopen namespace `N` and form a namespace-scope closure restart at the same
+number after whatever they import (`_ZNK1NW1mUlvE_clEv` when nothing imported
+adds a closure to `N`, or `_ZNK1NW1mUlvE0_clEv` in implementation units when the
+implicitly imported primary module interface already adds one), so their
+closures still collide with each other (inherent to per-TU Itanium ABI lambda
+numbering); `clang++-19` and `clang++-22` collide across those units too, and
+also collide with the interface whereas kiln avoids the interface collision by
+seeding from the imported BMI (WP-4924). An alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
