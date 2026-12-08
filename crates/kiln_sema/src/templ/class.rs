@@ -29,7 +29,7 @@ use crate::templ::written;
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
 /// inside any declaration, statement or expression.
-#[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent saved parse-state flags")]
 struct SavedState {
     scopes: crate::scope::ScopeStack,
     ctx: Option<DeclId>,
@@ -64,6 +64,13 @@ struct SavedState {
     /// The operand of a unary `&` being analysed ([`Sema::address_operand`]):
     /// a name in the instantiated declaration is not that operand (WP-1727).
     address_operand: bool,
+    outer_anchor: Option<OuterAnchor>,
+    outer_depth: Option<usize>,
+    take_outer_scopes: bool,
+    saved_fn_pushed: bool,
+    imm: crate::consteval::SavedImm,
+    access_ctx: Option<DeclId>,
+    lambda_base: usize,
 }
 
 impl Sema<'_, '_> {
@@ -86,8 +93,19 @@ impl Sema<'_, '_> {
     /// or a class), with the parse state of the point of instantiation
     /// set aside ([temp.point]: names are looked up from the template's
     /// definition, not from where the instantiation was required).
-    #[allow(clippy::too_many_lines, reason = "one save and one restore per piece of parse state")]
     pub(crate) fn in_inst_context<R>(&mut self, ctx: DeclId, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.enter_inst_context(ctx);
+        // Likewise the outer expression's deleted functions and template-id
+        // warnings waiting for their use: an instantiated body's
+        // full-expressions do not report them (WP-1170).
+        let r = self.setting_aside_uses_outside(&[], f);
+        self.exit_inst_context(saved);
+        r
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_lines, reason = "one save per piece of parse state")]
+    fn enter_inst_context(&mut self, ctx: DeclId) -> Box<SavedState> {
         let outer_anchor = self.inst_outer_anchor;
         if outer_anchor.is_none() {
             self.inst_outer_anchor = Some(OuterAnchor(self.parse_anchor()));
@@ -97,6 +115,13 @@ impl Sema<'_, '_> {
         if outer_depth.is_none() {
             self.range_for_outer_depth = Some(self.clang_scope_depth());
         }
+        let take_outer_scopes = self.inst_outer_scopes.is_none();
+        let saved_scopes = if take_outer_scopes {
+            self.inst_outer_scopes = Some(std::mem::take(&mut self.scopes));
+            crate::scope::ScopeStack::default()
+        } else {
+            std::mem::take(&mut self.scopes)
+        };
         let imm = self.take_immediate_state(true);
         let classes = std::mem::take(&mut self.classes);
         self.suspended_classes.push(classes);
@@ -111,38 +136,6 @@ impl Sema<'_, '_> {
             true
         } else {
             false
-        };
-        let saved = SavedState {
-            scopes: std::mem::take(&mut self.scopes),
-            ctx: Some(self.ctx),
-            func: None,
-            unevaluated: std::mem::take(&mut self.unevaluated),
-            decltype_calls: std::mem::take(&mut self.decltype_calls),
-            immediate: std::mem::take(&mut self.immediate),
-            pending_odr: std::mem::take(&mut self.pending_odr),
-            potential_caps: std::mem::take(&mut self.potential_caps),
-            defining: self.suspend_defining(),
-            enums: std::mem::take(&mut self.enums),
-            braced_args: std::mem::take(&mut self.braced_args),
-            prototype_params: std::mem::take(&mut self.prototype_params),
-            requires_param_scopes: std::mem::take(&mut self.requires_param_scopes),
-            deferring_call_ref: std::mem::take(&mut self.deferring_call_ref),
-            deferred_call_refs: std::mem::take(&mut self.deferred_call_refs),
-            cleanup: std::mem::take(&mut self.cleanup),
-            extend_collector: self.extend_collector.take(),
-            this_state: self.take_this_state(),
-            contract_ctx: std::mem::take(&mut self.contract_ctx),
-            initializing: self.initializing.take(),
-            heads: std::mem::take(&mut self.templ.heads),
-            cur: self.templ.cur.take(),
-            entering_context: std::mem::take(&mut self.templ.entering_context),
-            invented: std::mem::take(&mut self.templ.invented),
-            req_ctx: std::mem::take(&mut self.templ.req_ctx),
-            dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
-            friend_tag: self.friend_tag.take(),
-            friend_tag_binding: self.pending_friend_tag_binding.take(),
-            member_refs: std::mem::take(&mut self.member_refs),
-            address_operand: std::mem::take(&mut self.address_operand),
         };
         let mut tu = Scope::new(ScopeKind::TranslationUnit, Some(self.ast.tu));
         tu.using_dirs = tu_dirs;
@@ -171,25 +164,73 @@ impl Sema<'_, '_> {
             };
             self.scopes.push(s);
         }
+        let saved_ctx = self.ctx;
         self.ctx = ctx;
         let access_ctx = self.access_ctx.take();
         let lambda_base = std::mem::replace(&mut self.lambda_base, self.lambdas.len());
-        // Likewise the outer expression's deleted functions and template-id
-        // warnings waiting for their use: an instantiated body's
-        // full-expressions do not report them (WP-1170).
-        let r = self.setting_aside_uses_outside(&[], f);
-        self.lambda_base = lambda_base;
-        self.access_ctx = access_ctx;
-        self.scopes = saved.scopes;
+        Box::new(SavedState {
+            scopes: saved_scopes,
+            ctx: Some(saved_ctx),
+            func: None,
+            unevaluated: std::mem::take(&mut self.unevaluated),
+            decltype_calls: std::mem::take(&mut self.decltype_calls),
+            immediate: std::mem::take(&mut self.immediate),
+            pending_odr: std::mem::take(&mut self.pending_odr),
+            potential_caps: std::mem::take(&mut self.potential_caps),
+            defining: self.suspend_defining(),
+            enums: std::mem::take(&mut self.enums),
+            braced_args: std::mem::take(&mut self.braced_args),
+            prototype_params: std::mem::take(&mut self.prototype_params),
+            requires_param_scopes: std::mem::take(&mut self.requires_param_scopes),
+            deferring_call_ref: std::mem::take(&mut self.deferring_call_ref),
+            deferred_call_refs: std::mem::take(&mut self.deferred_call_refs),
+            cleanup: std::mem::take(&mut self.cleanup),
+            extend_collector: self.extend_collector.take(),
+            this_state: self.take_this_state(),
+            contract_ctx: std::mem::take(&mut self.contract_ctx),
+            initializing: self.initializing.take(),
+            heads: std::mem::take(&mut self.templ.heads),
+            cur: self.templ.cur.take(),
+            entering_context: std::mem::take(&mut self.templ.entering_context),
+            invented: std::mem::take(&mut self.templ.invented),
+            req_ctx: std::mem::take(&mut self.templ.req_ctx),
+            dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
+            friend_tag: self.friend_tag.take(),
+            friend_tag_binding: self.pending_friend_tag_binding.take(),
+            member_refs: std::mem::take(&mut self.member_refs),
+            address_operand: std::mem::take(&mut self.address_operand),
+            outer_anchor,
+            outer_depth,
+            take_outer_scopes,
+            saved_fn_pushed,
+            imm,
+            access_ctx,
+            lambda_base,
+        })
+    }
+
+    #[inline(never)]
+    fn exit_inst_context(&mut self, saved: Box<SavedState>) {
+        let saved = *saved;
+        self.lambda_base = saved.lambda_base;
+        self.access_ctx = saved.access_ctx;
+        self.scopes = if saved.take_outer_scopes {
+            self.inst_outer_scopes.take().unwrap_or_default()
+        } else {
+            saved.scopes
+        };
         self.ctx = saved.ctx.unwrap_or(self.ast.tu);
-        self.func =
-            if saved_fn_pushed { self.fn_saved.pop().and_then(|s| s.func) } else { saved.func };
+        self.func = if saved.saved_fn_pushed {
+            self.fn_saved.pop().and_then(|s| s.func)
+        } else {
+            saved.func
+        };
         self.unevaluated = saved.unevaluated;
         self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
-        self.restore_immediate_state(imm);
+        self.restore_immediate_state(saved.imm);
         self.resume_defining(saved.defining);
         self.enums = saved.enums;
         self.braced_args = saved.braced_args;
@@ -200,7 +241,7 @@ impl Sema<'_, '_> {
         self.classes = self.suspended_classes.pop().unwrap_or_default();
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;
-        self.range_for_outer_depth = outer_depth;
+        self.range_for_outer_depth = saved.outer_depth;
         (self.nsdmi_this, self.this_watch) = saved.this_state;
         self.contract_ctx = saved.contract_ctx;
         self.initializing = saved.initializing;
@@ -213,12 +254,11 @@ impl Sema<'_, '_> {
         self.friend_tag = saved.friend_tag;
         self.pending_friend_tag_binding = saved.friend_tag_binding;
         self.address_operand = saved.address_operand;
-        self.inst_outer_anchor = outer_anchor;
+        self.inst_outer_anchor = saved.outer_anchor;
         // The outer full-expression's pending names ([`Sema::flush_member_refs`])
         // are not the instantiation's to flush; any it left pending stay so.
         let inner = std::mem::replace(&mut self.member_refs, saved.member_refs);
         self.member_refs.extend(inner);
-        r
     }
 
     /// The specialization of class template `tmpl` for `written`
@@ -615,6 +655,7 @@ impl Sema<'_, '_> {
         // The alias cache is part of ordinary substitution. Re-running a cached
         // expansion just to try for a missing key can change later deduction
         // and the declarations left by substitution (WP-4658, WP-4698).
+        let shadow_cached_alias = shadow && self.inst.alias_cache.contains_key(&key);
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
@@ -625,7 +666,9 @@ impl Sema<'_, '_> {
             {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if !self.is_errored_written_substitution(deleg) {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -711,6 +754,7 @@ impl Sema<'_, '_> {
             found.unwrap_or(loc)
         };
         let checks = self.access_checks;
+        let errors_before = self.diags.error_count();
         let trapped = self.sfinae_errors();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
@@ -741,7 +785,13 @@ impl Sema<'_, '_> {
                 sub.with_written_scope(scope, |sub| sub.ty(u, at))
             })
         };
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays += 1;
+        }
         let r = substitute(self, &args);
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays -= 1;
+        }
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
@@ -755,11 +805,14 @@ impl Sema<'_, '_> {
                         // Replaying dependent arguments can substitute the same
                         // requires-expression and change its declarations or
                         // consult a different cache. Use the ordinary run's
-                        // canonical result for definition-time evidence.
+                        // canonical result for definition-time evidence, while
+                        // preserving non-type expression arguments with their
+                        // profiles (WP-4824).
                         // A dependent class-value conversion can carry facts
                         // outside the canonical argument profile. Keep the
                         // bound rows marked when that conversion was needed.
-                        (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
+                        (subst_args == unconverted_args)
+                            .then(|| self.ast.types.canonical_keeping_arg_exprs(u))
                     } else if subst_args == conv.canonical {
                         Some(u)
                     } else {
@@ -835,7 +888,11 @@ impl Sema<'_, '_> {
             return Err(());
         };
         if !sfinae_trapped {
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if self.diags.error_count() == errors_before {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            } else {
+                self.note_errored_written_substitution(deleg);
+            }
         }
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
@@ -843,7 +900,11 @@ impl Sema<'_, '_> {
         // `decltype`) is redone too, so every use fails
         // ([temp.deduct.general]/8). One that created a lambda produces a
         // fresh closure type at each use ([expr.prim.lambda.closure]/1).
-        if cacheable && !availability_checked && !self.key_scopes.replaying_alias_root {
+        if cacheable
+            && !availability_checked
+            && !self.key_scopes.replaying_alias_root
+            && !shadow_cached_alias
+        {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
@@ -870,6 +931,17 @@ impl Sema<'_, '_> {
     /// type-id's own sugar and expression nodes. The ordinary run supplies
     /// the written lookups and cache entries. A root-only closure keeps its
     /// nodes but does not advance numbering for the ordinary run.
+    ///
+    /// Note (WP-4792): every current call site (`templ/class.rs`,
+    /// `templ/args.rs`) is guarded by a recording `KeyScopeId` opened via
+    /// `key_scope_open_with_region`, which requires `written_refs.subst_keys_on()`
+    /// (`written_refs.is_on() && subst.on`), and every `set_on(false)` in
+    /// `kiln_sema` is balanced before returning. Because this function turns
+    /// `written_refs.on` off before invoking `substitute`, nested alias or
+    /// NTTP-type substitutions receive `None` from `key_scope_open_with_region`
+    /// and cannot re-enter this function recursively. Thus `was_on == false`
+    /// and `was_replaying == true` are currently unreachable; the save/restore
+    /// is kept defensively against future callers or re-entrant paths.
     pub(super) fn replay_alias_key_root(
         &mut self,
         substitute: impl FnOnce(&mut Self) -> SubstResult<QualType>,
@@ -880,11 +952,12 @@ impl Sema<'_, '_> {
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
-        self.key_scopes.replaying_alias_root = true;
+        let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
         let result = substitute(self);
-        self.key_scopes.replaying_alias_root = false;
-        self.ast.written_refs.set_on(true);
+        self.key_scopes.replaying_alias_root = was_replaying;
+        self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);

@@ -646,17 +646,28 @@ SFINAE contexts: substitution failure (S3T). No result cache in M3 (Q6).
   not a base, the error is clang's "'B::m' is not a member of class
   'D<T>'". `&B::m` is a pointer to member, never an implicit access
   (the `&` operand undoes it).
-- **`&C::m` is not an implicit access** ([expr.unary.op]/4,
-  [expr.prim.lambda.capture]/7). When a qualified id-expression is the
-  whole operand of `&` (the parser's `addr_operand_at`, clang's
-  `isAddressOfOperand`: no `(` around it and no postfix suffix after
-  it), sema names the member through `act_on_id_expression_in`.
-  Inside a lambda the member is then not rebuilt as `this->C::m`, so it
-  captures nothing and the operand forms the pointer to member. The
-  substituted `&C::m` of a template does the same. `&(C::m)`,
-  `&C::a[0]` and a plain `C::m` stay implicit accesses and need `this`
-  (tests `expr.prim.lambda/member-pointer-no-this-capture.cpp`,
-  `member-pointer-this-capture-errors.cpp`).
+- **`&C::m` is not an implicit access** ([expr.unary.op]/3-4,
+  [expr.prim.lambda.capture]/7, [expr.prim.this]/3; WP-4803). When a
+  qualified id-expression is the whole operand of `&` (the parser's
+  `addr_operand_at`, saved and restored across nested unary operators,
+  clang's `isAddressOfOperand`: no `(` around it and no postfix suffix
+  after it), sema names the member through `act_on_id_expression_in` /
+  `act_on_id_expression_dn_in` / `resolve_single_template_id_in`. In
+  every context — inside lambdas, non-static member functions, and static
+  member function declarations — the member is never rebuilt as
+  `this->C::m` and never calls `note_this_use`: it builds
+  `member_ref_without_object` directly (skipping `implicit_member_overload`,
+  `dependent_implicit_member`, and `dependent_implicit_set`), so lambdas
+  capture nothing and static member declarators' `this` watch is not
+  triggered. Template substitution of `&C::m` does the same (clearing
+  `address_operand` while substituting nested qualifiers and template
+  arguments). `&(C::m)`, `&m`, `&C::a[0]`, `&C::mf()`, non-`&` `C::m`,
+  and non-`&` member references nested inside template arguments of
+  `&C::template mt<...>` stay implicit accesses and need `this` (tests
+  `expr.prim.lambda/member-pointer-no-this-capture.cpp`,
+  `member-pointer-this-capture-errors.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer-errors.cpp`).
 - In a `const` member function, members through `this` are const unless
   `mutable` ([expr.ref]/6): `cannot assign to non-static data member within
   const member function 'f'` + `member function 'K::f' is declared const here`.
@@ -973,9 +984,12 @@ base is `sema_unsupported("virtual base classes")`.
 `lookup.rs` gains `lookup_in_class(c, name) -> MemberLookup { decls, naming:
 DeclId, paths, ambiguity }`: the declaration set of `c` itself (O(1) table hit)
 or, if empty, the merge of each direct base's result per
-[class.member.lookup]/5–7 (subobject sets; a static member, type or enumerator
-found in several subobjects of the same type is not ambiguous; a virtual base
-contributes one subobject; hiding by dominance). Ambiguity diagnostics: `member
+[class.member.lookup]/5–7 (subobject sets; a static member — including a
+member variable template (`DeclKind::VarTemplate`, `[temp.pre]`, WP-4809;
+`class.member.lookup/static-member-variable-template-diamond.cpp`) — type or
+enumerator found in several subobjects of the same type is not ambiguous; a
+virtual base contributes one subobject; hiding by dominance). Ambiguity
+diagnostics: `member
 'x' found in multiple base classes of different types` / `non-static member 'x'
 found in multiple base class subobjects of type 'B'` with clang's notes and
 path lines. Cost: O(classes in the hierarchy) on a miss; hits in `c` are O(1).

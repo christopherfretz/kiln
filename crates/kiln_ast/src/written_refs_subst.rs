@@ -10,7 +10,7 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use kiln_source::{FileId, Loc, SourceManager};
@@ -641,6 +641,20 @@ impl WrittenRefs {
         self.subst.index.get(&SubstIdentity::new(kind, template, args, extra)).copied()
     }
 
+    /// Removes the lookup-index entry for a committed key identity (for
+    /// integration tests checking that missing-key verification fires on
+    /// completed substitutions).
+    #[doc(hidden)]
+    pub fn drop_subst_key_index(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        self.subst.index.remove(&SubstIdentity::new(kind, template, args, extra)).is_some()
+    }
+
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {
@@ -1106,6 +1120,59 @@ impl WrittenRefs {
         self.subst.withheld_defaults = self.subst.withheld_defaults.saturating_add(1);
     }
 
+    /// Counts completed dependent runs withheld by the coverage policy across
+    /// all dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`).
+    pub fn subst_withheld_runs(&self) -> u32 {
+        self.subst.withheld_runs
+    }
+
+    /// Records one withheld dependent run (parse-local).
+    pub fn note_subst_withheld_run(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.withheld_runs = self.subst.withheld_runs.saturating_add(1);
+        }
+    }
+
+    /// Counts inert dependent keys that committed with no qualifying rows,
+    /// delegations, or misses (parse-local).
+    pub fn subst_inert_key_commits(&self) -> u32 {
+        self.subst.inert_key_commits
+    }
+
+    /// Records one inert dependent key commit (parse-local).
+    pub fn note_subst_inert_key_commit(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.inert_key_commits = self.subst.inert_key_commits.saturating_add(1);
+        }
+    }
+
+    /// Counts dependent runs that committed with `SUBST_NO_ACCOUNT` (parse-local).
+    pub fn subst_dependent_no_account_commits(&self) -> u32 {
+        self.subst.dependent_no_account_commits
+    }
+
+    /// Records one dependent run with no account committing (parse-local).
+    pub fn note_subst_dependent_no_account_commit(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.dependent_no_account_commits =
+                self.subst.dependent_no_account_commits.saturating_add(1);
+        }
+    }
+
+    /// Counts non-committing failed/aborted runs that skipped re-marking
+    /// ordinary `Twin` rows as unkeyed (parse-local).
+    pub fn subst_failed_run_no_remark(&self) -> u32 {
+        self.subst.failed_run_no_remark
+    }
+
+    /// Records one failed/aborted run that did not re-mark ordinary `Twin` rows
+    /// (parse-local).
+    pub fn note_subst_failed_run_no_remark(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.failed_run_no_remark = self.subst.failed_run_no_remark.saturating_add(1);
+        }
+    }
+
     /// Counts attempts withheld after hitting the attempt-key table limit.
     pub fn subst_attempt_limit_hits(&self) -> u32 {
         self.subst.attempt_limit_hits
@@ -1544,8 +1611,12 @@ impl WrittenRefs {
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
     /// counts, and unaccounted items by role and reason. Ordinary
     /// occurrence misses are counted separately from per-key misses.
+    #[allow(clippy::too_many_lines, reason = "emits per-key rows, breakdowns, and census counters")]
     pub fn dump_census(&self, ast: &crate::Ast) -> String {
         let mut out = String::new();
+        let names = crate::diag_names::DiagNames::of_ast(ast);
+        let mut leaves: BTreeMap<(&'static str, String), (usize, usize)> = BTreeMap::new();
+        let mut diverged_by_template: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
         for (id, k) in self.subst_keys() {
             let no_account = k.unaccounted().is_none();
             let unacc = k.unaccounted().unwrap_or(0);
@@ -1556,7 +1627,8 @@ impl WrittenRefs {
             let not_reached = self.subst_not_reached(id).len() - after_failure;
             let failed = u8::from(k.outcome == SubstOutcome::Failed);
             let rejected = u8::from(k.outcome == SubstOutcome::Rejected);
-            let diverged = u8::from(self.subst_diverged(id));
+            let is_diverged = self.subst_diverged(id);
+            let diverged = u8::from(is_diverged);
             let short_circuited: u64 = self
                 .subst_root(id)
                 .iter()
@@ -1570,8 +1642,15 @@ impl WrittenRefs {
             let mut unlinked_default = 0usize;
             let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
+            let mut committed_no_account_delegs = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
+                    if self
+                        .subst_delegation_key(d)
+                        .is_some_and(|target| self.subst_key(target).unaccounted().is_none())
+                    {
+                        committed_no_account_delegs += 1;
+                    }
                     match d.kind {
                         SubstKind::Alias => unlinked_alias += 1,
                         SubstKind::Satisfaction => unlinked_sat += 1,
@@ -1580,6 +1659,19 @@ impl WrittenRefs {
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
                     }
                 }
+            }
+            if no_account || usize::from(unacc) > committed_no_account_delegs {
+                let family = Self::census_template_family(ast, &names, k.template);
+                let entry = leaves.entry((k.kind.spelling(), family)).or_default();
+                if no_account {
+                    entry.1 += 1;
+                } else {
+                    entry.0 += 1;
+                }
+            }
+            if is_diverged {
+                let family = Self::census_template_family(ast, &names, k.template);
+                *diverged_by_template.entry((k.kind.spelling(), family)).or_default() += 1;
             }
             let mut silent_roles: HashMap<&'static str, usize> = HashMap::new();
             let mut ttp_roles: HashMap<&'static str, usize> = HashMap::new();
@@ -1638,8 +1730,71 @@ impl WrittenRefs {
             );
         }
         self.dump_unkeyed_census(&mut out);
-        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        self.dump_spec_miss_census(&mut out);
+        let mut misses_by_template: BTreeMap<(String, super::SpecMissFrame), usize> =
+            BTreeMap::new();
+        for miss in self.spec_misses() {
+            let family = Self::census_template_family(ast, &names, miss.spec);
+            *misses_by_template.entry((family, miss.frame)).or_default() += 1;
+        }
+        for ((tmpl, frame), count) in misses_by_template {
+            let _ = writeln!(
+                out,
+                "census-spec-miss count={count} frame={} template={tmpl}",
+                frame.spelling()
+            );
+        }
+        for ((kind, tmpl), (unacc, na)) in leaves {
+            let _ = writeln!(
+                out,
+                "census-leaf kind={kind} unaccounted={unacc} no_account={na} template={tmpl}"
+            );
+        }
+        for ((kind, tmpl), count) in diverged_by_template {
+            let _ = writeln!(out, "census-diverged kind={kind} count={count} template={tmpl}");
+        }
+        let _ = writeln!(out, "census-withheld-run {}", self.subst_withheld_runs());
+        let _ = writeln!(out, "census-inert-key-commits {}", self.subst_inert_key_commits());
+        let _ = writeln!(
+            out,
+            "census-dependent-no-account-commits {}",
+            self.subst_dependent_no_account_commits()
+        );
+        let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         out
+    }
+
+    fn dump_spec_miss_census(&self, out: &mut String) {
+        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        for frame in super::SpecMissFrame::ALL {
+            let n = self.spec_misses().iter().filter(|m| m.frame == frame).count();
+            if n != 0 {
+                let _ = writeln!(out, "census-spec-miss-frame {} {n}", frame.spelling());
+            }
+        }
+    }
+
+    fn census_template_family(
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        decl: DeclId,
+    ) -> String {
+        let mut d = Self::subst_written_decl(ast, decl);
+        if let Some((_, p)) = ast.partial_spec_info(d) {
+            d = Self::subst_written_decl(ast, p.template);
+        } else if let Some((_, info)) = ast.spec_info(d) {
+            d = Self::subst_written_decl(ast, info.template);
+        }
+        if ast.decls.get(d).kind() == DeclKind::TranslationUnit {
+            return "(tu)".to_owned();
+        }
+        let mut s = String::new();
+        names.write_decl_name(d, true, &mut s);
+        if s.contains(['\n', '\r']) {
+            s = s.replace(['\n', '\r'], " ");
+        }
+        let trimmed = s.trim();
+        if trimmed.is_empty() { "(anonymous)".to_owned() } else { trimmed.to_owned() }
     }
 
     fn dump_unkeyed_census(&self, out: &mut String) {
@@ -1950,6 +2105,43 @@ mod tests {
         assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
         t.truncate(mark);
         assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
+    }
+
+    /// §18.14.11 (WP-4666 / WP-4787): report-only census counters stay zero
+    /// when keys are off, increment when keys are on, and appear in
+    /// `dump_census`.
+    #[test]
+    fn wp4666_census_counters_are_counted_and_dumped() {
+        let mut off = table(false);
+        off.note_subst_withheld_run();
+        off.note_subst_inert_key_commit();
+        off.note_subst_dependent_no_account_commit();
+        off.note_subst_failed_run_no_remark();
+        assert_eq!(off.subst_withheld_runs(), 0);
+        assert_eq!(off.subst_inert_key_commits(), 0);
+        assert_eq!(off.subst_dependent_no_account_commits(), 0);
+        assert_eq!(off.subst_failed_run_no_remark(), 0);
+
+        let mut on = table(true);
+        on.note_subst_withheld_run();
+        on.note_subst_withheld_run();
+        on.note_subst_inert_key_commit();
+        on.note_subst_dependent_no_account_commit();
+        on.note_subst_failed_run_no_remark();
+        assert_eq!(on.subst_withheld_runs(), 2);
+        assert_eq!(on.subst_inert_key_commits(), 1);
+        assert_eq!(on.subst_dependent_no_account_commits(), 1);
+        assert_eq!(on.subst_failed_run_no_remark(), 1);
+
+        let ast = crate::Ast::new(
+            std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+            crate::types::TypeContext::default(),
+        );
+        let census = on.dump_census(&ast);
+        assert!(census.contains("census-withheld-run 2\n"), "{census}");
+        assert!(census.contains("census-inert-key-commits 1\n"), "{census}");
+        assert!(census.contains("census-dependent-no-account-commits 1\n"), "{census}");
+        assert!(census.contains("census-failed-run-no-remark 1\n"), "{census}");
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is

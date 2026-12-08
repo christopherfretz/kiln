@@ -928,8 +928,21 @@ impl Substituter<'_, '_, '_> {
                 .oper_lookups
                 .set_of_stmt(s)
                 .map(|id| self.remap_oper_set(id));
+            let pattern_stmt = d
+                .begin
+                .is_none()
+                .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
             let head = self.sema.instantiate_for_range(
-                init, range_name, range, temps, v, d.colon, loc, depth, oper_set,
+                init,
+                range_name,
+                range,
+                temps,
+                v,
+                d.colon,
+                loc,
+                depth,
+                oper_set,
+                pattern_stmt,
             );
             self.remap_binding_pack(lv);
             self.note_active_fn_local(v);

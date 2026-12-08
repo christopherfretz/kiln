@@ -608,8 +608,8 @@ mod tests {
     use kiln_ast::names::DeclName;
     use kiln_ast::types::{ExcSpec, FuncInfo, Nns, TagKeyword, TypeContext};
     use kiln_ast::written_refs::{
-        PatternNode, REF_DEPENDENT, RefLookup, RefQualifier, RefRole, SpecMiss, SpecRef,
-        WrittenRef, WrittenRefId,
+        PatternNode, REF_DEPENDENT, RefLookup, RefQualifier, RefRole, SpecMiss, SpecMissFrame,
+        SpecRef, WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId, QualType};
     use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
@@ -724,7 +724,11 @@ mod tests {
             );
 
             // 2. Adding a fail-closed spec-miss clears the verifier fault.
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec, at: at_x });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec,
+                at: at_x,
+                frame: SpecMissFrame::Instantiation,
+            });
             s.report_written_ref_faults();
             assert!(sink.take().is_empty());
         });
