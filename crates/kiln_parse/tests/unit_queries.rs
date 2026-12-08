@@ -1458,6 +1458,348 @@ fn associated_entities_lambda_locals_concrete_instantiations() {
     }
 }
 
+/// WP-4916 (`[basic.lookup.argdep]/3`, `[namespace.memdef]/3`): local classes,
+/// nested local classes, local enums, and lambdas declared inside a friend
+/// function defined in a primary class template are templated patterns and
+/// contribute only their guaranteed enclosing namespace (including across PCH
+/// snapshot round-trips).
+#[test]
+fn associated_entities_templated_friend_fn_locals_and_enums() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace p_ns {\n\
+           template<class T> struct FR2 {\n\
+             friend void fr_p(FR2) {\n\
+               struct L : base_ns::B {\n\
+                 struct Sub : base_ns::B {};\n\
+                 enum SubE { s0 };\n\
+                 void g_p7b_sub(Sub, SubE);\n\
+                 void m() {\n\
+                   auto lam = [] {\n\
+                     struct LamL : base_ns::B {};\n\
+                     void g_p7b_lam(LamL);\n\
+                   };\n\
+                   (void)lam;\n\
+                 }\n\
+               };\n\
+               enum E { e0 };\n\
+               enum class EC { ec0 };\n\
+               void g_p7b(L, E, EC);\n\
+               auto local_lam = [] {\n\
+                 struct LLam : base_ns::B {};\n\
+                 void g_p7b_local_lam(LLam);\n\
+               };\n\
+               (void)local_lam;\n\
+             }\n\
+           };\n\
+         }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (fn_name, idx) in [
+            ("g_p7b", 0),
+            ("g_p7b", 1),
+            ("g_p7b", 2),
+            ("g_p7b_sub", 0),
+            ("g_p7b_sub", 1),
+            ("g_p7b_lam", 0),
+            ("g_p7b_local_lam", 0),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.format_assoc(&s),
+                (strs(&["p_ns"]), vec![], vec![]),
+                "{tag}: {fn_name}[{idx}]"
+            );
+        }
+
+        for (fn_name, idx, expected_bringers) in [
+            ("g_p7b", 0, &["L"][..]),
+            ("g_p7b", 1, &["E"]),
+            ("g_p7b", 2, &["EC"]),
+            ("g_p7b_sub", 0, &["L", "Sub"]),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.assoc_bringers(&s),
+                vec![("p_ns".to_owned(), strs(expected_bringers))],
+                "{tag}: {fn_name}[{idx}] bringers"
+            );
+        }
+
+        for (fn_name, idx) in [("g_p7b", 0), ("g_p7b", 1), ("g_p7b_sub", 0)] {
+            let mut concrete = AssocSet::with_bringers();
+            add_type_associated_concrete(
+                &unit.ast,
+                unit.fn_param_type(fn_name, idx),
+                &mut concrete,
+                0,
+                &|| std_meta(&unit.ast),
+            );
+            assert!(
+                concrete.namespaces.is_empty()
+                    && concrete.classes.is_empty()
+                    && concrete.enums.is_empty(),
+                "{tag}: {fn_name}[{idx}] concrete-only must be empty"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`, `[namespace.memdef]/3`): local classes
+/// and enums inside friend functions defined in nested classes of class
+/// templates, class template partial specializations, member class templates,
+/// friend function templates, prior-declared friend definitions, constrained
+/// non-template friends, and inline-namespace chains are templated patterns
+/// and contribute only their guaranteed enclosing namespace(s).
+#[test]
+fn associated_entities_templated_friend_fn_nested_ps_ft_and_inline_ns() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace nested_ns {\n\
+           template<class T> struct Outer {\n\
+             struct Inner {\n\
+               friend void fr_inner(Inner) {\n\
+                 struct L : base_ns::B {}; enum E { a }; void g_inner(L, E);\n\
+               }\n\
+             };\n\
+           };\n\
+         }\n\
+         namespace ps_ns {\n\
+           template<class T> struct PS {};\n\
+           template<class T> struct PS<T*> {\n\
+             friend void fr_ps(PS) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_ps(L, E);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace host_ns {\n\
+           struct Host {\n\
+             template<class T> struct FR {\n\
+               friend void fr_host(FR) { struct L : base_ns::B {}; void g_host(L); }\n\
+             };\n\
+           };\n\
+         }\n\
+         namespace ft_ns {\n\
+           template<class T> struct FR3 {\n\
+             template<class U> friend void fr_t(FR3, U) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_fr_t(L, E);\n\
+             }\n\
+           };\n\
+           struct Plain {\n\
+             template<class U> friend void fr_pt(Plain, U) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_fr_pt(L, E);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace redecl_ns {\n\
+           void fr_prior();\n\
+           template<class T> struct FRPrior {\n\
+             friend void fr_prior() { struct L : base_ns::B {}; void g_prior(L); }\n\
+           };\n\
+           template<class T> struct FRReq {\n\
+             friend void fr_req(FRReq) requires (sizeof(T) > 0) {\n\
+               struct L : base_ns::B {}; void g_fr_req(L);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace legacy { inline namespace v1 { extern \"C++\" {\n\
+           template<class T> struct FRInl {\n\
+             friend void fr_inl(FRInl) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_inl(L, E);\n\
+             }\n\
+           };\n\
+         } } }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (fn_name, idx, expected_ns) in [
+            ("g_inner", 0, &["nested_ns"][..]),
+            ("g_inner", 1, &["nested_ns"]),
+            ("g_ps", 0, &["ps_ns"]),
+            ("g_ps", 1, &["ps_ns"]),
+            ("g_host", 0, &["host_ns"]),
+            ("g_fr_t", 0, &["ft_ns"]),
+            ("g_fr_t", 1, &["ft_ns"]),
+            ("g_fr_pt", 0, &["ft_ns"]),
+            ("g_fr_pt", 1, &["ft_ns"]),
+            ("g_prior", 0, &["redecl_ns"]),
+            ("g_fr_req", 0, &["redecl_ns"]),
+            ("g_inl", 0, &["legacy", "v1"]),
+            ("g_inl", 1, &["legacy", "v1"]),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.format_assoc(&s),
+                (strs(expected_ns), vec![], vec![]),
+                "{tag}: {fn_name}[{idx}]"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`): friends of non-template classes,
+/// namespace-scope definitions of befriended functions, friend-declared
+/// namespace classes, explicit class template specializations, and explicit
+/// member-class specializations retain their full concrete associated sets.
+#[test]
+fn associated_entities_friend_fn_locals_non_template_and_explicit_controls() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace ctrl_ns {\n\
+           struct Plain {\n\
+             friend void fr_plain(Plain) {\n\
+               struct L : base_ns::B {};\n\
+               enum E { e0 };\n\
+               enum class EC { ec0 };\n\
+               void g_plain(L, E, EC);\n\
+               auto lam = [] { struct LLam : base_ns::B {}; void g_plain_lam(LLam); };\n\
+               (void)lam;\n\
+             }\n\
+           };\n\
+           template<class T> struct FRFwd { friend void fr_ns_def(); };\n\
+           void fr_ns_def() { struct L : base_ns::B {}; void g_ns_def(L); }\n\
+           template<class T> struct FRTag { friend struct F; };\n\
+           struct F : base_ns::B {};\n\
+           void g_ftag(F);\n\
+           template<class T> struct FRSpec {\n\
+             friend void fr_es(FRSpec) { struct L : base_ns::B {}; void g_es_pat(L); }\n\
+           };\n\
+           template<> struct FRSpec<double> {\n\
+             friend void fr_es(FRSpec) { struct L : base_ns::B {}; void g_es_concrete(L); }\n\
+           };\n\
+           template<class T> struct OuterSpec { struct Inner; };\n\
+           template<> struct OuterSpec<double>::Inner {\n\
+             friend void fr_ems(Inner) { struct L : base_ns::B {}; void g_ems_concrete(L); }\n\
+           };\n\
+         }\n",
+    );
+
+    for (fn_name, cls) in [
+        ("g_plain", "L"),
+        ("g_plain_lam", "LLam"),
+        ("g_ns_def", "L"),
+        ("g_ftag", "F"),
+        ("g_es_concrete", "L"),
+        ("g_ems_concrete", "L"),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, 0));
+        assert_eq!(
+            u.format_assoc(&s),
+            (strs(&["base_ns", "ctrl_ns"]), strs(&["B", cls]), vec![]),
+            "{fn_name}"
+        );
+    }
+    let g_plain_e = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_plain", 1));
+    assert_eq!(u.format_assoc(&g_plain_e), (strs(&["ctrl_ns"]), vec![], strs(&["E"])));
+    let g_plain_ec = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_plain", 2));
+    assert_eq!(u.format_assoc(&g_plain_ec), (strs(&["ctrl_ns"]), vec![], strs(&["EC"])));
+    let g_es_pat = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_es_pat", 0));
+    assert_eq!(u.format_assoc(&g_es_pat), (strs(&["ctrl_ns"]), vec![], vec![]));
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`): instantiated concrete friend functions
+/// and friend function templates (from primary class templates, nested classes
+/// inside class templates, partial specializations, and non-template classes)
+/// retain their full concrete associated sets while the uninstantiated pattern
+/// declarations in the same unit remain guaranteed-only (including across PCH
+/// snapshot round-trips).
+#[test]
+fn associated_entities_friend_fn_locals_concrete_instantiations() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace inst_ns {\n\
+           template<class T, class E> void sink_p(T, E) {}\n\
+           template<class T> struct FR2 { friend void fr_p(FR2) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_p(L, E); sink_p(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_inner(T, E) {}\n\
+           template<class T> struct Outer { struct Inner { friend void fr_inner(Inner) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_inner(L, E); sink_inner(L{}, E{});\n\
+           } }; };\n\
+           template<class T, class E> void sink_ps(T, E) {}\n\
+           template<class T> struct PS {};\n\
+           template<class T> struct PS<T*> { friend void fr_ps(PS) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_ps(L, E); sink_ps(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_fr_t(T, E) {}\n\
+           template<class T> struct FR3 { template<class U> friend void fr_t(FR3, U) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_fr_t(L, E); sink_fr_t(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_fr_pt(T, E) {}\n\
+           struct PlainT { template<class U> friend void fr_pt(PlainT, U) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_fr_pt(L, E); sink_fr_pt(L{}, E{});\n\
+           } };\n\
+           void trigger() {\n\
+             FR2<int> x; fr_p(x); Outer<int>::Inner inner; fr_inner(inner);\n\
+             PS<int*> ps; fr_ps(ps); FR3<int> fr3; fr_t(fr3, 0); PlainT pt; fr_pt(pt, 0);\n\
+           }\n\
+         }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (pat_fn, sink_fn) in [
+            ("g_pat_p", "sink_p"),
+            ("g_pat_inner", "sink_inner"),
+            ("g_pat_ps", "sink_ps"),
+            ("g_pat_fr_t", "sink_fr_t"),
+            ("g_pat_fr_pt", "sink_fr_pt"),
+        ] {
+            for idx in 0..=1 {
+                let pat =
+                    associated_entities_with_bringers(&unit.ast, unit.fn_param_type(pat_fn, idx));
+                assert_eq!(
+                    unit.format_assoc(&pat),
+                    (strs(&["inst_ns"]), vec![], vec![]),
+                    "{tag}: pattern {pat_fn}[{idx}]"
+                );
+            }
+            let spec = unit
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    unit.ast.decls.get(d).kind() == DeclKind::Function
+                        && unit.name(d) == sink_fn
+                        && unit.ast.spec_info(d).is_some()
+                })
+                .unwrap_or_else(|| panic!("{tag}: missing specialization {sink_fn}"));
+            let fd = unit.ast.decls.function(spec).expect("function data");
+            let p_ty = |i| {
+                let p = unit.ast.lists.at::<DeclId>(fd.params, i).expect("param");
+                unit.ast.decls.get(p).ty().expect("param ty")
+            };
+            let inst_l = associated_entities_with_bringers(&unit.ast, p_ty(0));
+            assert_eq!(
+                unit.format_assoc(&inst_l),
+                (strs(&["base_ns", "inst_ns"]), strs(&["B", "L"]), vec![]),
+                "{tag}: instantiated {sink_fn}[0]"
+            );
+            let inst_e = associated_entities_with_bringers(&unit.ast, p_ty(1));
+            assert_eq!(
+                unit.format_assoc(&inst_e),
+                (strs(&["inst_ns"]), vec![], strs(&["E"])),
+                "{tag}: instantiated {sink_fn}[1]"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
 /// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an
 /// overload-set argument containing a function template whose parameter is a
 /// dependent template-id (`bar(foo)` must not find `legacy::bar` through

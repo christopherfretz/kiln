@@ -5,7 +5,7 @@
 //! needs; tooling clients call [`associated_entities`] on the `Ast` alone.
 
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind};
+use crate::decl::{DeclFlags, DeclKind, FriendKind};
 use crate::ids::{ArgListId, DeclId, NnsId, QualType};
 use crate::names::DeclName;
 use crate::templates::SpecKind;
@@ -386,12 +386,12 @@ impl Assoc<'_> {
     }
 
     /// True when `d` is a template pattern, a partial specialization, or a
-    /// declaration semantically enclosed in one (member class/enum of a class
-    /// template or partial specialization, local class/enum of a function
-    /// template, closure type or local class/enum inside a lambda in a
-    /// template context such as a variable-template initializer, function-
-    /// template default argument, template-parameter default argument, or
-    /// alias template).
+    /// declaration enclosed in one (member class/enum of a class template or
+    /// partial specialization, local class/enum of a function template or of a
+    /// friend function defined inside a templated class, closure type or local
+    /// class/enum inside a lambda in a template context such as a
+    /// variable-template initializer, function-template default argument,
+    /// template-parameter default argument, or alias template).
     fn is_templated_entity(&self, mut d: DeclId) -> bool {
         let ast = self.ast;
         for _ in 0..MAX_ASSOC_DEPTH {
@@ -435,7 +435,22 @@ impl Assoc<'_> {
                     continue;
                 }
             }
-            let Some(p) = ast.decls.get(d).ctx() else { break };
+            // A non-template friend function defined inside a class has the
+            // enclosing namespace as its semantic `ctx` while its lexical
+            // context is the befriending class ([namespace.memdef]/3,
+            // [temp.friend]/1). Walk its lexical context so local classes and
+            // enumerations inside a templated class's friend definition reach
+            // the enclosing templated class, while concrete instantiated friend
+            // definitions and friends of non-template classes walk through the
+            // concrete class to the namespace and stay concrete.
+            let next = if k == DeclKind::Function
+                && ast.decls.get(d).misc().friend() != FriendKind::None
+            {
+                ast.decls.lexical_ctx(d)
+            } else {
+                ast.decls.get(d).ctx()
+            };
+            let Some(p) = next else { break };
             d = p;
         }
         false
