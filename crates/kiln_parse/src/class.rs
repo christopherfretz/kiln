@@ -1437,6 +1437,8 @@ impl Parser<'_, '_> {
                 self.trace(|_| "defaulted".to_owned());
                 self.s.act_on_defaulted(f, kw.span.lo);
             }
+        } else if !is_delete {
+            self.s.act_on_defaulted_rejected_friend_spec(kw.span.lo);
         }
         match Self::punct_of(self.tok()) {
             Some(Punct::Comma) => {
@@ -3117,6 +3119,18 @@ impl Parser<'_, '_> {
             } else {
                 d.dropped = true;
             }
+        } else if self.s.has_pending_head() && d.qualifier.is_none() {
+            // `template<class T> [friend] R operator==<>(...)` with no prior
+            // operator template in scope: an operator cannot be a variable
+            // template, so a template head with template-args is a function
+            // template partial specialization ([temp.spec.partial.general]/1).
+            if self.parse_template_arg_list().is_none() {
+                d.invalid = true;
+                return;
+            }
+            d.direct_init = false;
+            self.s.error(DiagId::sema_function_partial_spec, loc);
+            d.dropped = true;
         } else if has_explicit {
             // `template<> R operator delete<Tag>(...)` / `template R operator
             // new<Tag>(...)` with no matching template in scope: consume the

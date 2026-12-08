@@ -4797,13 +4797,24 @@ impl Parser<'_, '_> {
         let t = match self.s.classify_name(name, d.qualifier) {
             NameClass::FunctionTemplate(t) | NameClass::VarTemplate(t) => t,
             // `friend void f<>(int);` with no function template `f`
-            // ([temp.friend]/1.3, [temp.names]/3.3).
+            // ([temp.friend]/1.3, [temp.names]/3.3), or an unqualified
+            // `template<class T> friend void f<>(...)` (function template
+            // partial specialization).
             NameClass::Value(_) | NameClass::Undeclared if d.friend => {
                 if self.parse_template_arg_list().is_none() {
                     d.invalid = true;
                     return;
                 }
-                self.s.act_on_friend_spec_without_template(DeclName::ident(name), d.qualifier, loc);
+                d.direct_init = false;
+                if self.s.has_pending_head() && d.qualifier.is_none() {
+                    self.s.error(DiagId::sema_function_partial_spec, loc);
+                } else {
+                    self.s.act_on_friend_spec_without_template(
+                        DeclName::ident(name),
+                        d.qualifier,
+                        loc,
+                    );
+                }
                 d.dropped = true;
                 return;
             }

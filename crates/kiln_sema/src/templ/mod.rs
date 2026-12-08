@@ -399,6 +399,12 @@ pub struct TemplState {
     /// The declarator handed to `act_on_declarator` next is followed by a
     /// function body (set by the parser; WP-106 diagnostics).
     pub(crate) fn_def_next: bool,
+    /// A rejected defaulted friend function template specialization
+    /// (`friend void g<>(B*) = default;`) waiting for `parse_defaulted_or_deleted`
+    /// to emit its defaulting diagnostic without mutating the specialization.
+    #[snap(skip)]
+    pub(crate) rejected_defaulted_friend_spec:
+        Option<(Option<kiln_ast::names::OverloadedOperator>, Loc)>,
     /// Partial ordering results of partial specializations, by index
     /// pair: whether the first is at least as specialized as the second
     /// ([temp.spec.partial.order], §4.4).

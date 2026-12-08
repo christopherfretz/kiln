@@ -4509,11 +4509,20 @@ impl Sema<'_, '_> {
         // function's are `act_on_function`'s (`drop_invalid_fn_quals`).
         false
     }
-    /// [temp.explicit]/1 (clang `ActOnExplicitInstantiation`): an
-    /// explicit instantiation cannot be `inline`, and that of a function
-    /// cannot be `constexpr` or `consteval`. Diagnosed; the instantiation
-    /// proceeds.
-    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, ty: QualType) {
+    /// [temp.explicit]/1, [dcl.stc]/1 (clang `ActOnExplicitInstantiation`):
+    /// an explicit instantiation cannot have a storage class, cannot be
+    /// `inline`, and that of a function cannot be `constexpr` or `consteval`.
+    /// Diagnosed; the instantiation proceeds.
+    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, d: &Declarator, ty: QualType) {
+        if let Some((storage, at)) = ds.storage
+            && storage != StorageSpec::Typedef
+        {
+            let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
+            let msg = self
+                .diag(DiagId::sema_explicit_inst_storage_class, d.name_loc())
+                .range(Span::new(at, at.with_offset(len)));
+            self.emit(msg);
+        }
         if let Some(l) = ds.inline {
             let msg = self
                 .diag(DiagId::sema_explicit_inst_inline, l)
@@ -4915,9 +4924,21 @@ impl Sema<'_, '_> {
             self.templ.cur = None;
             return None;
         }
-        if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head() {
-            self.check_explicit_inst_specifiers(ds, ty);
-        }
+        let ds_inst;
+        let ds = if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head()
+        {
+            self.check_explicit_inst_specifiers(ds, d, ty);
+            if ds.storage.is_some_and(|(s, _)| s != StorageSpec::Typedef) {
+                let mut c = ds.clone();
+                c.storage = None;
+                ds_inst = c;
+                &ds_inst
+            } else {
+                ds
+            }
+        } else {
+            ds
+        };
         // WP-810: a non-default `target_version` version is hidden, as
         // clang hides it without the `fmv` target feature (src/fmv.rs).
         if !ds.is_typedef() && self.ast.types.is_function(ty) {
