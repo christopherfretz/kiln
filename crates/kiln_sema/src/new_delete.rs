@@ -1982,6 +1982,14 @@ impl Sema<'_, '_> {
                 let info = FuncInfo::default();
                 let expected =
                     self.ast.types.function(QualType::VOID, &params, info, ExcSpec::None);
+                // Defensive against raw `lookup_local(tu, name)` duplicates
+                // from `global_op_lookup`: class lookup (`lookup_in_class_dn`)
+                // already deduplicates by `Ast::first` in `filter_lookup_with_scope`
+                // and `class_hit`, and `AstBuilder::template_decl` replaces prior
+                // global entries in place while skipping `FriendKind::Declared`.
+                // Distinct primary templates (`first`) always deduce specializations
+                // in distinct redeclaration groups, disjoint from non-template
+                // `found.fns`, so `selected` needs no second dedup pass here.
                 let mut seen_tmpls: Vec<DeclId> = Vec::new();
                 for &ft in &found.templates {
                     if self.ast.decls.get(ft).has(DeclFlags::INVALID) {
@@ -1994,7 +2002,6 @@ impl Sema<'_, '_> {
                     seen_tmpls.push(first);
                     if let Ok(f) = self.deduce_decl(ft, None, expected, loc)
                         && matches(self, f)
-                        && !selected.iter().any(|s| self.ast.first(s.1) == self.ast.first(f))
                     {
                         selected.push((ft, f));
                     }
