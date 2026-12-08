@@ -3156,15 +3156,17 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_subst_region(partial, &spans);
     }
 
-    /// The function template `operator op` that redeclaration lookup in
-    /// `qualifier` (else the current scope) finds, for the declarator-id
-    /// `operator op<args>` of an explicit specialization.
-    pub fn operator_function_template(
+    /// The function template named `name` (an operator-function-id or
+    /// literal-operator-id) that redeclaration lookup in `qualifier` (else the
+    /// current scope) finds, for an explicit specialization or instantiation
+    /// declarator-id `operator op<args>` / `operator""_u<args>` ([temp.expl.spec],
+    /// [temp.explicit], WP-4845).
+    pub fn decl_name_function_template(
         &self,
-        op: kiln_ast::names::OverloadedOperator,
+        name: DeclName,
         qualifier: Option<DeclId>,
     ) -> Option<DeclId> {
-        self.prev_candidates_dn(DeclName::operator(op), qualifier)
+        self.prev_candidates_dn(name, qualifier)
             .into_iter()
             .find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
     }

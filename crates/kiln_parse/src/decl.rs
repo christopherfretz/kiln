@@ -4445,8 +4445,8 @@ impl Parser<'_, '_> {
             // kept on the friend's row (spec/ast.md §23).
             if qual.is_some()
                 && self.at_kw(Kw::Template)
-                && self.ident_of(self.peek(1)).is_some()
-                && self.peek_is(2, Punct::Less)
+                && ((self.ident_of(self.peek(1)).is_some() && self.peek_is(2, Punct::Less))
+                    || self.kw_of(self.peek(1)) == Some(Kw::Operator))
             {
                 self.bump();
                 d.template_kw = true;
@@ -4547,15 +4547,6 @@ impl Parser<'_, '_> {
             if !d.invalid {
                 entered = self.s.act_on_enter_declarator_suffix_scope(d);
             }
-        } else if self.at_kw(Kw::Operator)
-            && d.ctx != DeclaratorContext::TypeName
-            && matches!(self.kw_of(self.peek(1)), Some(Kw::New | Kw::Delete))
-        {
-            // WP-061a's operator-function-ids for allocation functions.
-            let id_lo = self.loc();
-            self.parse_new_delete_operator_id(d);
-            d.id_span = Span::new(id_lo, self.prev_end());
-            self.parse_declarator_id_attrs(d);
         } else if (self.at(Punct::Tilde) || self.at_kw(Kw::Operator))
             && d.ctx != DeclaratorContext::TypeName
         {

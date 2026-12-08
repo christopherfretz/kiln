@@ -2952,34 +2952,7 @@ impl Parser<'_, '_> {
         self.bump();
         if let Some(op) = self.parse_operator_symbol() {
             d.special = Some((SpecialName::Operator(op), loc));
-            if self.at(Punct::Less) && d.friend && !self.s.has_pending_head() {
-                // `friend bool operator==<>(const X&, const X&);`
-                // ([temp.friend]/1.3).
-                let t = self.s.friend_spec_template(DeclName::operator(op), d.qualifier);
-                let Some((args, _, r)) = self.parse_template_arg_list() else {
-                    d.invalid = true;
-                    return;
-                };
-                if let Some(t) = t {
-                    d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-                } else {
-                    let n = DeclName::operator(op);
-                    self.s.act_on_friend_spec_without_template(n, d.qualifier, loc);
-                    d.dropped = true;
-                }
-                return;
-            }
-            if self.at(Punct::Less)
-                && (self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head())
-                && let Some(t) = self.s.operator_function_template(op, d.qualifier)
-            {
-                // `template<> R operator==<int>(...)` ([temp.expl.spec]).
-                let Some((args, _, r)) = self.parse_template_arg_list() else {
-                    d.invalid = true;
-                    return;
-                };
-                d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-            }
+            self.parse_operator_spec_args(d, DeclName::operator(op), loc);
             return;
         }
         if matches!(self.tok().kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
@@ -3020,6 +2993,7 @@ impl Parser<'_, '_> {
             match suffix {
                 Some(n) if !d.invalid => {
                     d.special = Some((SpecialName::LiteralOperator(n), loc));
+                    self.parse_operator_spec_args(d, DeclName::literal_operator(n), loc);
                 }
                 _ => d.invalid = true,
             }
@@ -3048,6 +3022,86 @@ impl Parser<'_, '_> {
         }
         d.special = Some((SpecialName::Conversion(ty), loc));
         d.conv_type_loc = conv_type_loc(&ds);
+    }
+
+    /// Optional `<template-argument-list>` after an operator-function-id or
+    /// literal-operator-id in a friend, explicit-specialization,
+    /// explicit-instantiation, or template-headed declarator
+    /// ([temp.expl.spec], [temp.explicit], [temp.friend]/1.3, WP-4845).
+    fn parse_operator_spec_args(&mut self, d: &mut Declarator, name: DeclName, loc: Loc) {
+        if !self.at(Punct::Less) {
+            return;
+        }
+        let op_span = Span::new(loc, self.prev_end());
+        if d.friend && !self.s.has_pending_head() {
+            // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
+            let t = self.s.friend_spec_template(name, d.qualifier);
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, l, r)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            d.direct_init = false;
+            let arg_hi = self.s.written_ref_len();
+            if let Some(t) = t {
+                if self.s.records_written_refs() {
+                    d.id_ref = self.s.note_written_decl_name(
+                        op_span,
+                        Some(t),
+                        RefRole::Elaborated,
+                        d.id_link,
+                        false,
+                    );
+                    d.id_recorded = true;
+                    if let Some(id) = d.id_ref {
+                        self.s.ast.written_refs.set_args(id, l, r);
+                    }
+                }
+                d.spec_langle = l;
+                d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
+                if let Some(sid) = d.spec_id.as_mut() {
+                    sid.arg_refs = (arg_lo, arg_hi);
+                } else {
+                    d.dropped = true;
+                }
+            } else {
+                self.s.act_on_friend_spec_without_template(name, d.qualifier, loc);
+                d.dropped = true;
+            }
+            return;
+        }
+        if (self.s.has_pending_head()
+            || self.s.has_explicit_spec_head()
+            || self.s.has_explicit_inst_head())
+            && let Some(t) = self.s.decl_name_function_template(name, d.qualifier)
+        {
+            // `template<> R operator new<int>(...)` / `template R operator new<long>(...);`
+            // ([temp.expl.spec], [temp.explicit]).
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, l, r)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            d.direct_init = false;
+            let arg_hi = self.s.written_ref_len();
+            if self.s.records_written_refs() {
+                d.id_ref = self.s.note_written_decl_name(
+                    op_span,
+                    Some(t),
+                    RefRole::SpecTarget,
+                    d.id_link,
+                    false,
+                );
+                d.id_recorded = true;
+            }
+            d.spec_langle = l;
+            d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
+            if let Some(sid) = d.spec_id.as_mut() {
+                sid.arg_refs = (arg_lo, arg_hi);
+            } else {
+                d.dropped = true;
+            }
+        }
     }
 
     /// conversion-declarator ([class.conv.fct]/1): ptr-operators only,

@@ -527,27 +527,21 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        if matched.is_none()
+        if (matched.is_none() || d.spec_id.is_some())
             && !in_class
             && self.at_explicit_head()
             && self.templ.explicit_inst.is_some()
         {
-            // [temp.explicit]/4: no non-template member matches, so the
-            // declarator names a member function template specialization.
+            // [temp.explicit]/4: no non-template member matches (or explicit
+            // template arguments were written), so the declarator names a
+            // member function template specialization.
             let templates = if let Shape::Conv(_) = shape {
                 self.conversion_templates_of(ctx)
             } else {
                 let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
                 self.function_templates_in(&found)
             };
-            self.act_on_explicit_special_template_inst(
-                ds,
-                &templates,
-                name,
-                ty,
-                d.qualifier_nns,
-                sloc,
-            );
+            self.act_on_explicit_special_template_inst(ds, d, &templates, name, ty, sloc);
             return None;
         }
         let is_spec_head =
@@ -615,7 +609,7 @@ impl Sema<'_, '_> {
                 return self
                     .act_on_explicit_special_template_spec(ds, d, &templates, name, ty, sloc);
             }
-        } else if matched.is_none()
+        } else if (matched.is_none() || d.spec_id.is_some())
             && !in_class
             && shape != Shape::Dtor
             && !member_only
