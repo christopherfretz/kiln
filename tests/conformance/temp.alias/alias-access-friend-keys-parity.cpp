@@ -1,8 +1,9 @@
 //@ std: c++23
 //@ verify
-// WP-4827: access-checked alias used outside and inside a friend class must
-// produce the same single private-access error with and without
-// -fkiln-written-ref-keys (both declaration orders).
+// [class.access], [class.friend]/2, [temp.alias] (WP-4827): an access-checked
+// alias template used outside and inside a friend class must produce the same
+// single private-access error with and without -fkiln-written-ref-keys (both
+// declaration orders).
 
 class Priv1 {
   using X = int; // expected-note {{implicitly declared private here}}

@@ -22375,13 +22375,13 @@ enum class [: ^^N :]::E : int { A };
     let _ = run("wp4812_splice_tag.cpp", splice, kiln_lex::Std::Cxx26, true);
 }
 
-/// WP-4827: canonical-root replay (`Sema::replay_alias_key_root`) under
-/// `-fkiln-written-ref-keys` must not leak delayed access checks (or delayed
-/// deprecations/typos) into the enclosing declaration. Both declaration orders
-/// (failed use before `friend struct F`, and `friend struct F` before failed
-/// use) must emit the exact same single private-access error keys-off,
-/// keys-on, and under `verify_written_refs`, across `-fclang-compat=19` and
-/// `22`.
+/// [class.access], [class.friend]/2, [temp.alias] (WP-4827): canonical-root
+/// replay (`Sema::replay_alias_key_root`) under `-fkiln-written-ref-keys` must
+/// not leak delayed access checks (or delayed deprecations/typos) into the
+/// enclosing declaration. Both declaration orders (failed use before
+/// `friend struct F`, and `friend struct F` before failed use) must emit the
+/// exact same single private-access error keys-off, keys-on, and under
+/// `verify_written_refs`, across `-fclang-compat=19` and `22`.
 #[test]
 fn wp4827_alias_root_replay_preserves_delayed_access_diagnostics() {
     use kiln_ast::written_refs::SubstKind;

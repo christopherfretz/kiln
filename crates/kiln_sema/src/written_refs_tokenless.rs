@@ -754,6 +754,7 @@ impl Sema<'_, '_> {
             let capture = self.open_capture(true);
             let failures = self.failures.get();
             let access_checks = self.access_checks;
+            // Defensive: unreachable today under access.rs's delay condition inside function-body instantiations.
             let delayed_access = self.delayed_access.len();
             let delayed_deprecations = self.delayed_deprecations.len();
             let delayed_typos = self.delayed_typos.len();
