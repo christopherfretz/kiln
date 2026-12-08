@@ -845,6 +845,32 @@ int legacy::detail::anchor() { return legacy::detail::s(42L); }
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
     },
+    NegativeRefusalCase {
+        label: "route-not-in-scope-qualified-member-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { struct S { static constexpr int k = 0; }; }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int use_it() { return legacy::detail::S::k; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+    },
+    NegativeRefusalCase {
+        label: "route-incomplete-using-if-exists-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+using legacy::detail::not_here __attribute__((using_if_exists));
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+    },
 ];
 
 /// WP-4800 soundness controls (`[namespace.memdef]/2`, `[namespace.def]/8`,
