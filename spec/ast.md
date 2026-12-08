@@ -12293,7 +12293,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The census
-  also totals ordinary occurrence misses separately from key accounts.
+  also totals ordinary occurrence misses separately from key accounts,
+  groups `spec-misses` by template with TU count and `frame` column
+  (currently `unknown`), lists report-only `unaccounted` / `no-account`
+  leaf families and per-template `diverged` keys, and emits report-only
+  parse-local counters for withheld dependent runs (`withheld-run`),
+  inert dependent key commits (`inert-key-commits`), dependent runs
+  committing with `SUBST_NO_ACCOUNT` (`dependent-no-account-commits`),
+  and non-committing failed runs that skipped re-marking ordinary `Twin`
+  rows (`failed-run-no-remark`) (WP-4666 / WP-4787).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
@@ -12303,12 +12311,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__unicode::operator==` link to four keys whose accounts include the
   skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
-  baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
-  `tests/written_refs_census/conformance-written-refs.txt` records
-  `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
-  `unaccounted by role: expr 1  nns 1  type 1` with `designator` at `0`,
-  `unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0`,
-  `not-reached by reason: empty-expansion 7`, `foreign: 0  expanded: 0`).
+  baselines in `tests/written_refs_census/` (including the opt-in
+  `--suite llvm-support` C++17 baseline `llvm-support-cxx17.txt`, which
+  skips cleanly when the LLVM-19 source/build tree is absent), and
+  `census --check` fails whenever any gated account cell, shadow-repeat
+  mismatch count, or `spec-misses` count rises above the committed
+  baseline in any suite, naming the regressing template (WP-4630 / WP-4787).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

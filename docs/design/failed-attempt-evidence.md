@@ -594,6 +594,55 @@ Expected residual misses on this unit: the 37 poisoned closes are failing names,
 become rows. What remains is §6. I expect under 10% of the 190, to be confirmed by the
 PR 5 census; I did not measure it.
 
+#### 5.4.1 Full `lib/Support` measurement (WP-4787)
+
+Measured post-implementation across all 151 translation units of LLVM `lib/Support`
+(`llvmorg-19.1.7`, commit `cd708029e0b2869e80abe31ddb175f7c35361f90`; exact TU list and
+flags in `tests/written_refs_census/llvm-support/tus.txt` and `README.md`; aarch64 Linux,
+libstdc++ 14, `-std=c++17`, default compat 19, `--release` build). Each TU was compiled
+sequentially across three interleaved trials with `wait4` per child process, taking the
+minimum wall/user CPU time and maximum observed peak RSS (`ru_maxrss`) per TU to suppress
+shared-host CPU noise while never under-reporting peak memory. Output was directed to
+`/dev/null`.
+
+| mode | total wall (s) | wall overhead | total user CPU (s) | user CPU overhead | sum of per-TU peak RSS (MiB) | RSS sum overhead | max per-TU peak RSS (MiB) | RSS max overhead |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| (i) plain `-fsyntax-only` | 45.12 | — | 41.86 | — | 6,774.2 | — | 71.3 (`VirtualFileSystem.cpp`) | — |
+| (ii) `+ -fkiln-written-ref-keys` | 55.97 | +24.05% | 52.61 | +25.67% | 7,797.8 | +15.11% | 133.9 (`UnicodeNameToCodepointGenerated.cpp`) | +87.83% |
+| (iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs` | 75.85 | +68.10% | 69.86 | +66.88% | 12,353.0 | +82.35% | 222.6 (`UnicodeNameToCodepointGenerated.cpp`) | +212.11% |
+| (iv) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census` | 56.27 | +24.72% | 52.61 | +25.68% | 7,829.9 | +15.58% | 134.0 (`UnicodeNameToCodepointGenerated.cpp`) | +87.89% |
+
+Five TUs with the largest wall-time overhead for (ii) `-fkiln-written-ref-keys` vs (i) plain:
+
+| TU | plain wall (ms) | keys wall (ms) | wall delta | plain peak RSS (MiB) | keys peak RSS (MiB) | RSS delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `llvm/lib/Support/RandomNumberGenerator.cpp` | 455.6 | 1,172.5 | +716.9 ms (+157.4%) | 64.4 | 75.5 | +11.1 MiB (+17.3%) |
+| `llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp` | 232.9 | 605.4 | +372.5 ms (+159.9%) | 48.5 | 133.9 | +85.4 MiB (+176.2%) |
+| `llvm/lib/Support/CodeGenCoverage.cpp` | 998.3 | 1,336.0 | +337.7 ms (+33.8%) | 70.6 | 84.0 | +13.4 MiB (+19.0%) |
+| `llvm/lib/Support/ARMAttributeParser.cpp` | 480.4 | 749.7 | +269.3 ms (+56.0%) | 67.3 | 78.7 | +11.4 MiB (+16.9%) |
+| `llvm/lib/Support/CachePruning.cpp` | 549.1 | 771.2 | +222.0 ms (+40.4%) | 54.5 | 63.1 | +8.5 MiB (+15.7%) |
+
+Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:
+
+| TU | plain wall (ms) | keys+dump wall (ms) | wall delta | plain peak RSS (MiB) | keys+dump peak RSS (MiB) | RSS delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `llvm/lib/Support/CodeGenCoverage.cpp` | 998.3 | 1,884.4 | +886.1 ms (+88.8%) | 70.6 | 141.0 | +70.4 MiB (+99.8%) |
+| `llvm/lib/Support/FileCollector.cpp` | 416.8 | 1,197.2 | +780.4 ms (+187.2%) | 57.5 | 112.8 | +55.3 MiB (+96.1%) |
+| `llvm/lib/Support/VirtualFileSystem.cpp` | 631.3 | 1,375.4 | +744.2 ms (+117.9%) | 71.3 | 150.4 | +79.1 MiB (+110.9%) |
+| `llvm/lib/Support/Signals.cpp` | 505.9 | 1,100.8 | +594.9 ms (+117.6%) | 71.0 | 136.2 | +65.3 MiB (+92.0%) |
+| `llvm/lib/Support/LockFileManager.cpp` | 519.7 | 1,086.4 | +566.7 ms (+109.0%) | 64.5 | 127.6 | +63.1 MiB (+97.9%) |
+
+Note: `UnicodeNameToCodepointGenerated.cpp` is the single largest peak-RSS outlier across
+all modes (+85.4 MiB / +176.2% with keys, +174.1 MiB / +358.9% with the full text dump),
+while the compact census dump (`-fkiln-dump-written-ref-census`) adds less than 0.7% wall
+time and 0.5% sum RSS on top of `-fkiln-written-ref-keys`. Census baseline across all 151
+TUs (`tests/written_refs_census/llvm-support-cxx17.txt`): 228 `spec-misses` across 4
+templates (`std::optional::optional<_Tp>` 190, `llvm::SmallVectorImpl::assign` 19,
+`llvm::function_ref::function_ref` 16, `std::function::function` 3), 170,883 committed keys
+(64,763 alias, 28,821 deduce, 33,782 default, 43,517 partial), 1,457 diverged deduction
+keys, 346,530 withheld dependent runs, 5,531 inert key commits, 0 dependent no-account
+commits, and 0 failed-run un-remarked twins.
+
 ## 6. Cases that stay a miss
 
 | case | why |

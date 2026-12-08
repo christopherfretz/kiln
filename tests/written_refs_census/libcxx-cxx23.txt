@@ -1,5 +1,9 @@
 files=1
 spec-misses=0
+withheld-run=5384
+inert-key-commits=76
+dependent-no-account-commits=0
+failed-run-no-remark=0
 kind=alias keys=543 complete=542 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0
   unaccounted by role:   operator 1
   unaccounted by reason: silent 1  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -30,3 +34,30 @@ kind=sat keys=782 complete=577 no-account=0 rows=475 unkeyed=0
   unaccounted by reason: silent 111  miss 166  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
+unaccounted leaves by template family:
+  kind=sat unaccounted=57 no-account=0 tus=1 template=std::convertible_to
+  kind=sat unaccounted=43 no-account=0 tus=1 template=std::constructible_from
+  kind=sat unaccounted=25 no-account=0 tus=1 template=std::__common_ref
+  kind=default unaccounted=12 no-account=0 tus=1 template=std::__compressed_pair_elem
+  kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__just_deref
+  kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__move_deref
+  kind=default unaccounted=10 no-account=0 tus=1 template=std::__libcpp_numeric_limits
+  kind=sat unaccounted=9 no-account=0 tus=1 template=std::destructible
+  kind=sat unaccounted=8 no-account=0 tus=1 template=std::ranges::__iter_move::__unqualified_iter_move
+  kind=sat unaccounted=7 no-account=0 tus=1 template=std::ranges::__swap::__unqualified_swappable_with
+  kind=partial unaccounted=5 no-account=0 tus=1 template=std::__libcpp_is_trivially_equality_comparable_impl
+  kind=sat unaccounted=5 no-account=0 tus=1 template=std::derived_from
+  kind=default unaccounted=4 no-account=0 tus=1 template=std::__has_iterator_category_convertible_to
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::__weakly_equality_comparable_with
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::contiguous_iterator
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__begin::__member_begin
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__begin::__unqualified_begin
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__member_end
+  kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__unqualified_end
+  kind=default unaccounted=2 no-account=0 tus=1 template=std::aligned_storage
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::__span_array_convertible
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::__span_compatible_sentinel_for
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::indirectly_readable_traits
+  kind=sat unaccounted=2 no-account=0 tus=1 template=std::sized_sentinel_for
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::__integer_sequence::__to_tuple_indices
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__iterator_traits_detail::__cpp17_iterator

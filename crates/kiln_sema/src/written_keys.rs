@@ -1131,6 +1131,11 @@ impl Sema<'_, '_> {
                         self.ast.written_refs.note_subst_not_completed(s.kind);
                         None
                     };
+                    if committed.is_none()
+                        && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..)))
+                    {
+                        self.ast.written_refs.note_subst_failed_run_no_remark();
+                    }
                     (committed, false)
                 }
                 (KeyMode::Record, CloseKind::Completed(outcome)) => {
@@ -3314,13 +3319,27 @@ impl Sema<'_, '_> {
             }
             if !withheld {
                 key = self.commit_recorded_key(s, outcome, &account, None);
+                if s.dependent_args && key.is_some() {
+                    if account.unaccounted == SUBST_NO_ACCOUNT {
+                        self.ast.written_refs.note_subst_dependent_no_account_commit();
+                    }
+                    if !s.rows.iter().any(is_qualifying_subst_row)
+                        && s.delegations.is_empty()
+                        && s.misses == 0
+                    {
+                        self.ast.written_refs.note_subst_inert_key_commit();
+                    }
+                }
             }
         }
         if key.is_none() {
             let refs = &mut self.ast.written_refs;
-            if withheld && s.kind == SubstKind::DefaultArg {
-                refs.note_subst_withheld_default();
-            } else if !withheld {
+            if withheld {
+                refs.note_subst_withheld_run();
+                if s.kind == SubstKind::DefaultArg {
+                    refs.note_subst_withheld_default();
+                }
+            } else {
                 refs.note_subst_not_completed(s.kind);
             }
             if ok {
@@ -3329,6 +3348,8 @@ impl Sema<'_, '_> {
                         refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                     }
                 }
+            } else if s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..))) {
+                refs.note_subst_failed_run_no_remark();
             }
         }
         (key, omit_parent_edge)
