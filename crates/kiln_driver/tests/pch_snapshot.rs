@@ -2652,4 +2652,72 @@ int main() { return from_header() + rec<long>(); }
         }
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4822 PCH control: an early-resolved `[over.over]` function
+    /// template-id inside a template declared in a PCH header preserves its
+    /// overload set across PCH snapshot restore and selects the matching
+    /// overload in the consumer.
+    #[test]
+    fn pch_snapshot_preserves_over_over_template_id() {
+        let d = scratch("wp4822-over-over-template-id");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(
+            d.join("h.h"),
+            "namespace A { template<class T> constexpr int f(T) { return 1; } }\n\
+             namespace B { template<class T, class U> constexpr int f(T, U) { return 2; } }\n\
+             using namespace A;\n\
+             using namespace B;\n\
+             template<class P, class... Args> constexpr int use(Args... args) {\n\
+                 P p = &f<int>;\n\
+                 return p(args...);\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "static_assert(use<int(*)(int, long)>(1, 2L) == 2);\n\
+             static_assert(use<int(*)(int)>(1) == 1);\n",
+        )
+        .unwrap();
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let use_pch = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "-fsyntax-only",
+                "consumer.cpp",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let use_err = String::from_utf8_lossy(&use_pch.stderr);
+        assert!(use_pch.status.success(), "PCH consumer failed:\n{use_err}");
+        assert!(
+            use_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{use_err}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -275,6 +275,11 @@ const COLD_CONV_WRITTEN: u32 = 4_194_304;
 /// definition time (`TemplateTables::dependent_using_owner`, WP-4773): an
 /// [`F::D`] of [`Dc::Ctx`], only on `CXXDependentScopeMemberExpr`.
 const COLD_USING_OWNER: u32 = 8_388_608;
+/// The overload set (`UnresolvedLookupExpr`) of an early-resolved function
+/// template-id (`OverloadState::template_id_refs`, WP-4822): an [`F::E`],
+/// only on a resolved `DeclRefExpr` or `MemberExpr` (never
+/// [`super::ovlmember::OVL_MEMBER`]).
+const COLD_TEMPLATE_ID_REF: u32 = 16_777_216;
 
 /// Expression kinds permitted to carry [`COLD_CONV_WRITTEN`].
 fn cold_conv_written_ok(k: ExprKind) -> bool {
@@ -874,6 +879,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_DTOR_WRITTEN, F::Qt),
         (COLD_CONV_WRITTEN, F::Qt),
         (COLD_USING_OWNER, F::D(Dc::Ctx)),
+        (COLD_TEMPLATE_ID_REF, F::E),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1741,6 +1747,9 @@ pub(super) fn validate_section(
             || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_CONV_WRITTEN != 0 && !cold_conv_written_ok(k))
             || (e.cold & COLD_USING_OWNER != 0 && k != ExprKind::CXXDependentScopeMemberExpr)
+            || (e.cold & COLD_TEMPLATE_ID_REF != 0
+                && (!matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+                    || e.kind == super::ovlmember::OVL_MEMBER))
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps
                 & !ExprDeps::TYPE_VALUE_INST
@@ -1790,6 +1799,7 @@ pub(super) fn validate_section(
             let tail = usize::from(e.cold & COLD_DTOR_WRITTEN != 0)
                 + usize::from(e.cold & COLD_CONV_WRITTEN != 0)
                 + usize::from(e.cold & COLD_USING_OWNER != 0)
+                + usize::from(e.cold & COLD_TEMPLATE_ID_REF != 0)
                 + if e.kind == super::ovlmember::OVL_MEMBER {
                     super::ovlmember::OVL_FIELDS.len()
                 } else {
@@ -1798,6 +1808,15 @@ pub(super) fn validate_section(
             let bits = toks.get(toks.len().saturating_sub(1 + tail)).map_or(0, |t| t.1[0]);
             if bits == 0 || bits & !0xF != 0 {
                 return bad("bad eval-rejected flags");
+            }
+        }
+        if e.cold & COLD_TEMPLATE_ID_REF != 0 {
+            let target = toks.last().map(|t| t.1[0] as usize);
+            if target.is_none_or(|t| {
+                b.exprs.get(t).and_then(|r| EXPR_KINDS.get(usize::from(r.kind)))
+                    != Some(&ExprKind::UnresolvedLookupExpr)
+            }) {
+                return bad("bad template-id overload set");
             }
         }
         if e.kind == super::ovlmember::OVL_MEMBER && !super::ovlmember::ovl_ok(&toks) {
@@ -2294,6 +2313,10 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_USING_OWNER;
             v.push(Fv::D(Some(o), Dc::Ctx));
         }
+        if let Some(&ule) = self.s.ovl.template_id_refs.get(&e) {
+            cold |= COLD_TEMPLATE_ID_REF;
+            v.push(Fv::E(Some(ule)));
+        }
         cold
     }
 
@@ -2362,6 +2385,10 @@ impl Writer<'_, '_, '_> {
                     || (t.size_of_pack_origin.contains(e) && k != ExprKind::IntegerLiteral)
                     || (t.dependent_using_owner.contains(e)
                         && k != ExprKind::CXXDependentScopeMemberExpr)
+                    || self.s.ovl.template_id_refs.get(&e).is_some_and(|&u| {
+                        ovl || !matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+                            || ast.exprs.get(u).kind() != ExprKind::UnresolvedLookupExpr
+                    })
                     || t.size_of_pack_partial.contains(e)
                     || t.pseudo_dtor_name.contains(e)
                     || t.pseudo_dtor_first.contains(e)
@@ -3833,6 +3860,11 @@ impl Sema<'_, '_> {
         {
             self.ast.note_dependent_using_owner(id, o);
         }
+        if e.cold & COLD_TEMPLATE_ID_REF != 0
+            && let Some(ule) = ExprId::from_raw(next())
+        {
+            let _ = self.ovl.template_id_refs.insert(id, ule);
+        }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
@@ -4533,5 +4565,97 @@ mod tests {
             let bytes = encode(&img);
             assert!(decode(&bytes).is_err(), "disallowed deps bit {bad_deps} must fail validation");
         }
+    }
+
+    /// WP-4822: `COLD_TEMPLATE_ID_REF` (bit 24) round-trips on a resolved
+    /// `DeclRefExpr` (including alongside `COLD_EVAL_REJECTED`) and rejects
+    /// disallowed expression kinds, non-`UnresolvedLookupExpr` targets, and
+    /// forward/self references.
+    #[test]
+    fn cold_template_id_ref_round_trip_and_validation() {
+        use super::{COLD_EVAL_REJECTED, COLD_TEMPLATE_ID_REF, EXPR_KINDS};
+        use kiln_ast::expr::ExprKind;
+
+        let mut img = sample();
+        let ty = img.bodies.exprs[0].ty;
+        let fn_rec = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, super::super::Payload::Function { .. }))
+            .expect("sample has a Function") as u32;
+        let name_ix = img.pnames.len() as u32;
+        img.pnames.push("f".to_owned());
+
+        let ule_kind = EXPR_KINDS
+            .iter()
+            .position(|&k| k == ExprKind::UnresolvedLookupExpr)
+            .expect("UnresolvedLookupExpr") as u8;
+        let dref_kind =
+            EXPR_KINDS.iter().position(|&k| k == ExprKind::DeclRefExpr).expect("DeclRefExpr") as u8;
+        let int_kind =
+            EXPR_KINDS.iter().position(|&k| k == ExprKind::IntegerLiteral).expect("IntegerLiteral")
+                as u8;
+
+        let ule_idx = img.bodies.exprs.len() as u32;
+        img.bodies.exprs.push(ExprRec {
+            kind: ule_kind,
+            bits: 0,
+            aux: 0,
+            cold: 0,
+            deps: 0,
+            ty,
+            loc: 0,
+            words: vec![name_ix, 1, fn_rec],
+        });
+        let dref_idx = img.bodies.exprs.len() as u32;
+        // Combine COLD_EVAL_REJECTED + COLD_TEMPLATE_ID_REF to verify both the
+        // cold field layout and the COLD_EVAL_REJECTED tail offset.
+        img.bodies.exprs.push(ExprRec {
+            kind: dref_kind,
+            bits: 0,
+            aux: 0,
+            cold: COLD_EVAL_REJECTED | COLD_TEMPLATE_ID_REF,
+            deps: 0,
+            ty,
+            loc: 0,
+            words: vec![fn_rec, 0, NONE, 0, 1, ule_idx],
+        });
+
+        let bytes = encode(&img);
+        assert_eq!(decode(&bytes).as_ref(), Ok(&img));
+
+        // Bad: COLD_EVAL_REJECTED flags invalid (0) while COLD_TEMPLATE_ID_REF is set.
+        let mut bad_eval = img.clone();
+        bad_eval.bodies.exprs[dref_idx as usize].words[4] = 0;
+        assert!(decode(&encode(&bad_eval)).is_err(), "bad eval-rejected bits must fail");
+
+        // Bad: target is not an UnresolvedLookupExpr (index 0 in sample is an IntegerLiteral).
+        let mut bad_target = img.clone();
+        bad_target.bodies.exprs[dref_idx as usize].words[5] = 0;
+        assert!(decode(&encode(&bad_target)).is_err(), "non-ULE target must fail");
+
+        // Bad: self reference (index == dref_idx).
+        let mut bad_self = img.clone();
+        bad_self.bodies.exprs[dref_idx as usize].words[5] = dref_idx;
+        assert!(decode(&encode(&bad_self)).is_err(), "self reference must fail");
+
+        // Bad: COLD_TEMPLATE_ID_REF on a disallowed expression kind (IntegerLiteral).
+        let mut bad_kind = img.clone();
+        bad_kind.bodies.exprs.push(ExprRec {
+            kind: int_kind,
+            bits: 0,
+            aux: 0,
+            cold: COLD_TEMPLATE_ID_REF,
+            deps: 0,
+            ty,
+            loc: 0,
+            words: vec![0, 0, ule_idx],
+        });
+        assert!(decode(&encode(&bad_kind)).is_err(), "disallowed kind must fail");
+
+        // Bad: COLD_TEMPLATE_ID_REF on OVL_MEMBER.
+        let mut bad_ovl = img.clone();
+        bad_ovl.bodies.exprs[dref_idx as usize].kind = super::super::ovlmember::OVL_MEMBER;
+        assert!(decode(&encode(&bad_ovl)).is_err(), "OVL_MEMBER must fail");
     }
 }
