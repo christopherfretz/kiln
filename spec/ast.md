@@ -6920,15 +6920,24 @@ declares nothing; its names are held by the context its qualifier
 enters).
 
 Mechanism: an entry is recorded with sema's current lexical context
-(`Sema::ctx`: the namespace, class or function whose body is being
-parsed). A declaration whose names are parsed before its `DeclId`
+(`Sema::written_holder_ctx`: `Sema::ctx`, unwinding any active
+out-of-line declarator qualifier scope in `Sema::declarator_records` —
+which redirects `Sema::ctx` for name lookup only and never lexically
+encloses the declarator — as well as any `RequiresExprBody`, WP-4880).
+A declaration whose names are parsed before its `DeclId`
 exists claims them: the parser takes `Ast::written_ref_mark()` (entry
 count, decl count) at the declaration's start and calls
 `claim_written_refs(mark, d)` once `d` exists (after the declarator,
 again after the initializer). A claim sets `enclosing = d` on entries
 after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
-keeps its own entries: the innermost claim wins. The declarators of
+keeps its own entries: the innermost claim wins. Under
+`ParseOptions::verify_written_refs` with declaration extents enabled,
+the end-of-unit verifier (`report_declarative_ref_faults`) checks that
+every written-reference entry's `enclosing` declaration lexically
+contains the entry (never an implicit template instantiation without
+source text of its own and never a declaration whose extent excludes
+the entry, WP-4880). The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
 entries. An explicit class instantiation's specialization claims its
 qualifier and name, including later occurrences that reuse the

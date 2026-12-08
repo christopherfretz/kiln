@@ -23324,3 +23324,248 @@ template<> template<> C<short>::template operator int() { return 1; }
         );
     }
 }
+
+const WP4880_FIRST_USE_SRC: &str = "\
+using size_t = decltype(sizeof(0));
+struct Tag {};
+template <class T> struct A {
+    struct Local {};
+    template <class U> int operator[](U) { return 1; }
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+    template <class U> int operator<(U) { return 1; }
+    template <class U> static void* operator new(size_t, U) noexcept { return nullptr; }
+    template <class U> static void operator delete(void*, U) noexcept {}
+    template <class U> static void* operator new[](size_t, U) noexcept { return nullptr; }
+    template <class U> static void operator delete[](void*, U) noexcept {}
+    template <class U> auto f(U) -> Tag { return {}; }
+    template <class U> operator U() { return U{}; }
+    operator Local() { return {}; }
+    static int v;
+    template <class U> static int vt;
+};
+template <class T> int A<T>::v = 0;
+template <class T> template <class U> int A<T>::vt = 0;
+namespace M {
+    namespace N {
+        template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+    }
+}
+struct T1 {}; struct T2 {}; struct T3 {}; struct T4 {};
+struct T5 {}; struct T6 {}; struct T7 {}; struct T8 {};
+struct T9 {}; struct T10 {}; struct T11 {}; struct T12 {};
+struct T13 {}; struct T14 {}; struct T15 {}; struct T16 {};
+struct T17 {}; struct T18 {}; struct T19 {}; struct T20 {};
+struct T21 {}; struct T22 {}; struct T23 {}; struct T24 {};
+struct T25 {}; struct T26 {}; struct T27 {}; struct T28 {};
+
+// First-use explicit instantiations (plain and Q::template) at TU scope:
+template int A<T1>::operator[]<Tag>(Tag);
+template int A<T2>::template operator()<int>(int);
+template int A<T3>::operator+<int>(int);
+template int A<T4>::template operator< <int>(int);
+template void* A<T5>::operator new<int>(size_t, int) noexcept;
+template void A<T6>::template operator delete<int>(void*, int) noexcept;
+template void* A<T7>::operator new[]<int>(size_t, int) noexcept;
+template void A<T8>::template operator delete[]<int>(void*, int) noexcept;
+extern template int A<T9>::operator[]<int>(int);
+extern template int A<T10>::template operator()<int>(int);
+template int M::N::operator\"\"_x<'a'>();
+template int M::N::template operator\"\"_x<'b'>();
+extern template int M::N::operator\"\"_x<'c'>();
+template A<T11>::operator Tag();
+template A<T12>::operator Local();
+template auto A<T13>::f<int>(int) -> Tag;
+
+// First-use explicit instantiations inside an enclosing namespace:
+namespace InstNs {
+    template <class T> struct B { template <class U> int operator[](U) { return 1; } };
+    template int B<T14>::operator[]<int>(int);
+}
+namespace M {
+    template int N::operator\"\"_x<'d'>();
+}
+
+// First-use explicit specializations (forward decls and definitions):
+template<> template<> int A<T15>::operator[]<int>(int);
+template<> template<> int A<T16>::operator[]<int>(int) { return 2; }
+template<> template<> int A<T17>::template operator[]<Tag>(Tag) { return 3; }
+template<> template<> int A<T18>::operator()<int>(int) { return 4; }
+template<> template<> int A<T19>::operator+<int>(int) { return 5; }
+template<> template<> int A<T20>::template operator< <int>(int) { return 6; }
+template<> template<> void* A<T21>::operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> template<> void A<T22>::operator delete[]<int>(void*, int) noexcept {}
+template<> int M::N::operator\"\"_x<'e'>();
+template<> int M::N::template operator\"\"_x<'f'>() { return 7; }
+template<> template<> A<T23>::operator Tag() { return {}; }
+template<> A<T24>::operator Local() { return {}; }
+template<> template<> auto A<T25>::f<int>(int) -> Tag { return {}; }
+template<> int A<T26>::v = sizeof(Tag);
+template<> template<> int A<T27>::vt<int> = sizeof(Tag);
+
+// First-use friend operator-function-id / literal-operator-id:
+struct Friends {
+    friend int A<T28>::operator[]<int>(int);
+    friend int A<T28>::template operator()<int>(int);
+    friend int M::N::operator\"\"_x<'a'>();
+    friend int M::N::template operator\"\"_x<'b'>();
+};
+template <class T> struct DepFriends;
+template <class T> bool operator==(const DepFriends<T>&, const DepFriends<T>&) { return true; }
+template <class T> struct DepFriends {
+    friend bool operator== <T>(const DepFriends&, const DepFriends&);
+};
+DepFriends<T1> df;
+";
+
+/// WP-4880 ([temp.explicit], [temp.expl.spec], [over.oper], [over.literal],
+/// [class.conv.fct], `spec/ast.md` §18.3): when an explicit instantiation,
+/// explicit specialization (forward declaration or definition), or friend
+/// declaration is the first use of a class template specialization (or enters
+/// an out-of-line declarator qualifier scope), every written-reference row
+/// parsed inside the declarator scope records the lexical enclosing context
+/// (and is claimed by the declared entity when one is created), never the
+/// qualifier class specialization whose extent does not contain the row.
+#[test]
+fn wp4880_first_use_declarator_scope_enclosing() {
+    let must_contain = [
+        // Explicit instantiations at TU scope:
+        ("spec-target  'operator[]' -> A<T1>::operator[]@", "in=(tu)"),
+        ("spec-target  'operator()' -> A<T2>::operator()@", "in=(tu)"),
+        ("spec-target  'operator+' -> A<T3>::operator+@", "in=(tu)"),
+        ("spec-target  'operator<' -> A<T4>::operator<@", "in=(tu)"),
+        ("spec-target  'operator new' -> A<T5>::operator new@", "in=(tu)"),
+        ("spec-target  'operator delete' -> A<T6>::operator delete@", "in=(tu)"),
+        ("spec-target  'operator new[]' -> A<T7>::operator new[]@", "in=(tu)"),
+        ("spec-target  'operator delete[]' -> A<T8>::operator delete[]@", "in=(tu)"),
+        ("spec-target  'operator[]' -> A<T9>::operator[]@", "in=(tu)"),
+        ("spec-target  'operator()' -> A<T10>::operator()@", "in=(tu)"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=(tu)"),
+        ("spec-target  'operator Tag' -> A<T11>::operator ", "in=(tu)"),
+        ("type  'Local' -> A<T12>::Local@", "in=(tu)"),
+        ("spec-target  'operator Local' -> A<T12>::operator Local@", "in=(tu)"),
+        // Explicit instantiation inside an enclosing namespace:
+        ("spec-target  'operator[]' -> InstNs::B<T14>::operator[]@", "in=InstNs@"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M@"),
+        // Explicit specializations (forward decl and definition):
+        ("spec-target  'operator[]' -> A<T15>::operator[]@", "in=A<T15>::operator[]<int>@"),
+        ("spec-target  'operator[]' -> A<T16>::operator[]@", "in=A<T16>::operator[]<int>@"),
+        ("spec-target  'operator[]' -> A<T17>::operator[]@", "in=A<T17>::operator[]<Tag>@"),
+        ("spec-target  'operator()' -> A<T18>::operator()@", "in=A<T18>::operator()<int>@"),
+        ("spec-target  'operator+' -> A<T19>::operator+@", "in=A<T19>::operator+<int>@"),
+        ("spec-target  'operator<' -> A<T20>::operator<@", "in=A<T20>::operator<<int>@"),
+        ("spec-target  'operator new' -> A<T21>::operator new@", "in=A<T21>::operator new<int>@"),
+        (
+            "spec-target  'operator delete[]' -> A<T22>::operator delete[]@",
+            "in=A<T22>::operator delete[]<int>@",
+        ),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M::N::operator\"\"_x<'e'>@"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M::N::operator\"\"_x<'f'>@"),
+        ("type  'Tag' -> Tag@", "in=A<T23>::operator Tag<Tag>@"),
+        ("type  'Local' -> A<T24>::Local@", "in=A<T24>::operator Local@"),
+        ("type  'Tag' -> Tag@", "in=A<T25>::f<int>@"),
+        ("type  'Tag' -> Tag@", "in=A<T26>::v@"),
+        ("type  'Tag' -> Tag@", "in=A<T27>::vt@"),
+        // Friends:
+        ("elaborated  'operator[]' -> A<T28>::operator[]@", "in=Friends::@"),
+        ("elaborated  'operator()' -> A<T28>::operator()@", "in=Friends::@"),
+        ("elaborated  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=Friends::@"),
+        ("elaborated  'operator==' -> operator==@", "in=DepFriends::@"),
+    ];
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(WP4880_FIRST_USE_SRC, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    !dump.lines().any(|l| l.contains("in=A@3:27")),
+                    "compat={clang_compat} keys={written_ref_keys}: row wrongly enclosed by class template A:\n{dump}"
+                );
+                for (row_needle, enc_needle) in must_contain {
+                    assert!(
+                        dump.lines().any(|l| l.contains(row_needle) && l.contains(enc_needle)),
+                        "compat={clang_compat} keys={written_ref_keys}: missing row matching `{row_needle}` and `{enc_needle}`\n{dump}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// WP-4880 (`spec/ast.md` §18.3): first-use and already-instantiated class
+/// template specializations produce identical `spec-target` enclosing holders
+/// for operator-function-id explicit instantiations and explicit
+/// specializations (both declaration and definition, with and without
+/// `Q::template`).
+#[test]
+fn wp4880_first_use_vs_warm_operator_enclosing_parity() {
+    let parity_first = "\
+template <class T> struct A { template <class U> int operator[](U) { return 1; } };
+template int A<long>::operator[]<int>(int);
+template<> template<> int A<short>::operator[]<int>(int);
+template<> template<> int A<char>::template operator[]<int>(int) { return 2; }
+";
+    let parity_warm = "\
+template <class T> struct A { template <class U> int operator[](U) { return 1; } };
+A<long> a1; A<short> a2; A<char> a3;
+template int A<long>::operator[]<int>(int);
+template<> template<> int A<short>::operator[]<int>(int);
+template<> template<> int A<char>::template operator[]<int>(int) { return 2; }
+";
+    let extract_spec_enclosing = |dump: &str| -> Vec<(String, String)> {
+        dump.lines()
+            .filter_map(|l| {
+                if !l.contains("  spec-target  ") {
+                    return None;
+                }
+                let q1 = l.find('\'')?;
+                let q2 = l[q1 + 1..].find('\'')? + q1 + 1;
+                let spelling = l[q1 + 1..q2].to_owned();
+                let in_pos = l.find("in=")?;
+                let enc = l[in_pos..].split_whitespace().next()?;
+                let enc_head = enc.split('@').next().unwrap_or(enc).to_owned();
+                Some((spelling, enc_head))
+            })
+            .collect()
+    };
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            let mut first_sigs = Vec::new();
+            with_ast_options(parity_first, &opts, 0, |ast, sm| {
+                first_sigs = extract_spec_enclosing(&ast.written_refs.dump(ast, sm, None));
+            });
+            with_ast_options(parity_warm, &opts, 0, |ast, sm| {
+                let warm_sigs = extract_spec_enclosing(&ast.written_refs.dump(ast, sm, None));
+                assert_eq!(
+                    first_sigs, warm_sigs,
+                    "compat={clang_compat} keys={written_ref_keys}: first-use enclosing diverged from already-instantiated"
+                );
+            });
+        }
+    }
+}

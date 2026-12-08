@@ -4852,12 +4852,7 @@ impl Sema<'_, '_> {
     /// out-of-line declarator qualifier scope (`S::f`), so the parameter stays
     /// pending until a real declaration claims it (spec/ast.md §18.3.2).
     fn proto_param_initial_owner(&self) -> Option<DeclId> {
-        let mut ctx = self.written_holder_ctx();
-        for dr in self.declarator_records.iter().rev() {
-            if ctx == dr.ctx {
-                ctx = dr.saved_ctx;
-            }
-        }
+        let ctx = self.written_holder_ctx();
         kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(self.kind_of(ctx))
             .then_some(ctx)
     }
@@ -5000,15 +4995,28 @@ impl Sema<'_, '_> {
     }
 
     /// The holder a name recorded now gets before any claim (spec/ast.md
-    /// §18.3): the lexical context, where a requires-expression's parameter
-    /// scope, which is not a declaration a reader names, gives its names to
-    /// the context around it.
+    /// §18.3): the lexical context, unwinding any active out-of-line
+    /// declarator qualifier scope (`S::f`, entered for lookup only and not
+    /// lexically enclosing the declarator) and any requires-expression
+    /// parameter scope (which is not a declaration a reader names).
     pub(crate) fn written_holder_ctx(&self) -> DeclId {
         let mut ctx = self.ctx;
-        while self.kind_of(ctx) == DeclKind::RequiresExprBody
-            && let Some(c) = self.ast.decls.get(ctx).ctx()
-        {
-            ctx = c;
+        let mut dr_len = self.declarator_records.len();
+        loop {
+            if self.kind_of(ctx) == DeclKind::RequiresExprBody
+                && let Some(c) = self.ast.decls.get(ctx).ctx()
+            {
+                ctx = c;
+                continue;
+            }
+            if let Some(pos) =
+                self.declarator_records[..dr_len].iter().rposition(|dr| dr.ctx == ctx)
+            {
+                ctx = self.declarator_records[pos].saved_ctx;
+                dr_len = pos;
+                continue;
+            }
+            break;
         }
         ctx
     }
