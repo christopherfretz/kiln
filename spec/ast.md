@@ -12766,7 +12766,7 @@ can query `Ast::token_less_for(cause)` directly:
 
 | role (dump spelling) | `cause` | why that node | `entity` / `how` / `index` |
 |---|---|---|---|
-| `RangeBegin` (`range-begin`), `RangeEnd` (`range-end`) | `Stmt(CXXForRangeStmt)` | the range-for statement owns its `__begin`/`__end` initialization (for an instantiated dependent range-for, `cause` is the root pattern `CXXForRangeStmt`) | member `v.begin()`/`v.end()` (`Member`, `adl=None` because `[stmt.ranged]/1.3.2` does not run ADL when member lookup succeeds), ADL `begin(v)`/`end(v)` (`Adl` + ADL set, `[stmt.ranged]/1.3.3`), built-in array (`None`, `Builtin`, `adl=None`), or dependent pattern row (`None`, `how=None`, `TOKEN_LESS_DEPENDENT`, complete empty route set) |
+| `RangeBegin` (`range-begin`), `RangeEnd` (`range-end`) | `Stmt(CXXForRangeStmt)` | the range-for statement owns its `__begin`/`__end` initialization (for an instantiated dependent range-for, `cause` is the root pattern `CXXForRangeStmt`) | plain member function `v.begin()`/`v.end()` (`Member`, `adl=None` because `[stmt.ranged]/1.3.2` does not run ADL when member lookup succeeds, complete empty routes), non-plain member call such as a callable data member with `operator()`, pointer-to-function data member, or surrogate conversion (`Member`, `adl=None`, fail-closed `routes=incomplete`), ADL `begin(v)`/`end(v)` (`Adl` + ADL set, `[stmt.ranged]/1.3.3`), built-in array (`None`, `Builtin`, `adl=None`), or dependent pattern row (`None`, `how=None`, `TOKEN_LESS_DEPENDENT`, complete empty route set) |
 | `RangeNe` (`range-ne`), `RangeInc` (`range-inc`), `RangeDeref` (`range-deref`) | `Stmt(CXXForRangeStmt)` | the range-for statement synthesizes `__begin != __end`, `++__begin`, `*__begin` (for an instantiated dependent range-for, `cause` is the root pattern `CXXForRangeStmt`) | selected operator (`Member` with ADL set per `[over.match.oper]/3.2`, `Adl`/`Both`/`Unqualified` with `udir`, ADL set, complete routes, `REWRITTEN`/`REVERSED`), built-in (`None`, `Builtin`, with ADL set for class/enum or `adl=None` for dependent-range array/pointer iterators), or dependent pattern row (`None`, `how=None`, `TOKEN_LESS_DEPENDENT`, complete definition-context ordinary routes) |
 | `TupleSize` (`tuple-size`) | `Decl(Var)` (`DecompositionDecl`) | the decomposition declaration triggers [dcl.struct.bind]/4 protocol lookup | `std::tuple_size<E>` specialization (`found` = `std::tuple_size` template, `Qualified`) |
 | `TupleElement` (`tuple-element`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` in tuple-like decomposition | `std::tuple_element<I, E>` specialization (`found` = `std::tuple_element` template, `Qualified`), `index = I` |
@@ -12830,7 +12830,14 @@ Following §18.9:
     definition-context ordinary routes with instantiation-time ADL
     routes). `TOKEN_LESS_DEPENDENT` rows do not enter the
     `token_less_pattern` dedup table, so instantiated `(builtin)` rows
-    are never suppressed.
+    are never suppressed. `Ast::stmt_oper_routes_complete(stmt)` holds
+    iff the root pattern statement has all five dependent pattern rows,
+    every specialization recorded on it has all five roles (`RangeBegin`,
+    `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`), and every row on
+    the statement has `ROUTES_COMPLETE` set (non-plain member `begin`/`end`
+    calls such as callable or function-pointer data members record
+    fail-closed `Member` rows with `routes=incomplete`, so completeness
+    returns `false`).
   - Other dependent constructs emit no pattern-level token-less row
     beyond what §18.9 already records for dependent written tokens.
     Coroutine function templates defer coroutine-traits, promise,
@@ -12916,21 +12923,26 @@ With recording off, nothing is allocated and the list is always empty.
 - `RangeForDefinitionLookup` (`range-for-definition-lookup`): Kiln binds
   a dependent range-for statement's synthesized `!=`, `++`, and `*` calls
   using definition-context unqualified lookup plus ADL (`[stmt.ranged]/1`,
-  `[over.match.oper]/3.2`, `[temp.dep.candidate]`), matching GCC 16.
+  `[over.match.oper]/3.2`, `[temp.dep.candidate]`).
   Clang 19 and 22 instead perform unqualified lookup in the active scope
   at the point of instantiation (`CurScope` — global scope `::` for
-  deferred end-of-TU instantiations, or the caller's enclosing namespace
+  deferred end-of-TU instantiations, or the caller's active scope
   for immediate `constexpr`/`auto`-return instantiations). Kiln records a
   `RangeForDefinitionLookup` divergence on the pattern range-for's
-  location with `entity = Some(winner_key)` if and only if an
-  instantiated dependent range-for resolves `!=` (including C++20
-  rewritten `==`), `++`, or `*` solely via definition-context ordinary
-  lookup (`how == RefLookup::Unqualified`) to a declaration that
-  unqualified lookup in Clang's instantiation scope cannot see. Global
-  operators declared before the template, immediate `constexpr`/`auto`
-  instantiations inside the defining namespace (without block-local
-  `using`), and member/ADL/both/built-in selections do not diverge and
-  never record an entry.
+  location (with `entity = Some(winner_key)` for a selected declaration,
+  or `None` for a built-in operator on an overloadable operand) if and
+  only if re-running overload resolution for `!=` (including C++20
+  rewritten `==`), `++`, or `*` using Clang's instantiation-scope
+  ordinary lookup (`CurScope`) plus member, ADL, and built-in candidates
+  yields a different outcome than Kiln's definition-context resolution (a
+  different canonical declaration, ambiguity, a deleted candidate, or no
+  viable candidate). This detects definition-context operators invisible
+  at the point of instantiation, global or caller-scope operators hidden
+  at the definition or declared after it that beat or collide with Kiln's
+  ADL, member, unqualified, or built-in winner, and immediate
+  `constexpr`/`auto` instantiations in caller scopes; whenever Clang's
+  instantiation-scope model resolves to the same canonical declaration
+  (or built-in) as Kiln, no divergence is recorded.
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++2c`, release build):
   - Off: zero allocations and one predictable branch at each recording

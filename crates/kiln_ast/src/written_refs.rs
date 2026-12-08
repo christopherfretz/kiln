@@ -5133,20 +5133,39 @@ impl WrittenRefs {
     }
 
     /// True when dependent range-for statement `stmt` (resolved through any
-    /// nested still-dependent rebuild) has dependent pattern rows recorded and
-    /// every token-less row caused by it has [`ROUTES_COMPLETE`] set.
+    /// nested still-dependent rebuild) has all five dependent pattern rows
+    /// (`RangeBegin`, `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`), every
+    /// specialization recorded on it has all five roles, and every token-less
+    /// row caused by it has [`ROUTES_COMPLETE`] set.
     pub fn stmt_oper_routes_complete(&self, stmt: StmtId) -> bool {
-        let root = self.stmt_pattern_origin(stmt).unwrap_or(stmt);
-        let mut saw_pattern = false;
-        for r in self.token_less_for(TokenLessCause::Stmt(root)) {
-            if r.is_dependent() {
-                saw_pattern = true;
+        const ALL_FIVE: u8 = 0b1_1111;
+        let role_bit = |role: TokenLessRole| -> u8 {
+            match role {
+                TokenLessRole::RangeBegin => 1 << 0,
+                TokenLessRole::RangeEnd => 1 << 1,
+                TokenLessRole::RangeNe => 1 << 2,
+                TokenLessRole::RangeInc => 1 << 3,
+                TokenLessRole::RangeDeref => 1 << 4,
+                _ => 0,
             }
+        };
+        let root = self.stmt_pattern_origin(stmt).unwrap_or(stmt);
+        let mut pat_mask = 0u8;
+        let mut spec_masks: Vec<(Option<DeclId>, u8)> = Vec::new();
+        for r in self.token_less_for(TokenLessCause::Stmt(root)) {
             if !self.token_less_routes_complete(r) {
                 return false;
             }
+            let bit = role_bit(r.role);
+            if r.is_dependent() {
+                pat_mask |= bit;
+            } else if let Some((_, mask)) = spec_masks.iter_mut().find(|(s, _)| *s == r.spec) {
+                *mask |= bit;
+            } else {
+                spec_masks.push((r.spec, bit));
+            }
         }
-        saw_pattern
+        pat_mask == ALL_FIVE && spec_masks.iter().all(|&(_, m)| m == ALL_FIVE)
     }
 
     /// Records a unit-level known deliberate divergence from Clang

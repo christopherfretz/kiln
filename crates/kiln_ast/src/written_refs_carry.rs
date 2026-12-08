@@ -3137,6 +3137,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "tests round-trip, 5-role completeness, and validation cases"
+    )]
     fn dependent_range_for_and_divergences_round_trip_and_validate() {
         use crate::ids::StmtId;
         use crate::written_refs::{
@@ -3151,22 +3155,30 @@ mod tests {
         let rs = ast.written_refs.intern_routes(&[], &[], ROUTES_COMPLETE);
         ast.written_refs.note_stmt_ord_routes(s1, d1, rs);
         ast.written_refs.note_stmt_pattern_origin(s2, s1);
-        let dep_row = TokenLessSelection {
-            cause: TokenLessCause::Stmt(s1),
-            loc: Loc::from_raw(5),
-            holder: Some(d1),
-            spec: None,
-            entity: None,
-            found: None,
-            udir: None,
-            adl: None,
-            routes: Some(rs),
-            index: 0,
-            role: TokenLessRole::RangeNe,
-            how: RefLookup::None,
-            flags: TOKEN_LESS_DEPENDENT,
-        };
-        assert!(ast.written_refs.push_token_less(dep_row));
+        for role in [
+            TokenLessRole::RangeBegin,
+            TokenLessRole::RangeEnd,
+            TokenLessRole::RangeNe,
+            TokenLessRole::RangeInc,
+            TokenLessRole::RangeDeref,
+        ] {
+            let dep_row = TokenLessSelection {
+                cause: TokenLessCause::Stmt(s1),
+                loc: Loc::from_raw(5),
+                holder: Some(d1),
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: None,
+                routes: Some(rs),
+                index: 0,
+                role,
+                how: RefLookup::None,
+                flags: TOKEN_LESS_DEPENDENT,
+            };
+            assert!(ast.written_refs.push_token_less(dep_row));
+        }
         // Dependent pattern rows must not populate `token_less_pattern` (so
         // instantiated built-in rows are never suppressed as duplicates).
         assert!(!ast.written_refs.has_token_less_key(
@@ -3199,6 +3211,27 @@ mod tests {
         assert_eq!(back.written_refs.stmt_pattern_origin(s2), Some(s1));
         assert!(back.stmt_oper_routes_complete(s1));
         assert!(back.stmt_oper_routes_complete(s2));
+        // A specialization that lacks any of the five roles must fail completeness.
+        let mut partial = make_check_ast();
+        let mut rd2 = Reader::new(&bytes);
+        partial.get_written_refs(&mut rd2, (true, false), 0).expect("round trip");
+        assert!(partial.written_refs.push_token_less(TokenLessSelection {
+            cause: TokenLessCause::Stmt(s1),
+            loc: Loc::from_raw(5),
+            holder: Some(d1),
+            spec: Some(d1),
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: Some(rs),
+            index: 0,
+            role: TokenLessRole::RangeNe,
+            how: RefLookup::Builtin,
+            flags: 0,
+        }));
+        assert!(!partial.stmt_oper_routes_complete(s1));
+        assert!(!partial.stmt_oper_routes_complete(s2));
         assert_eq!(back.known_divergences(), &[div]);
         assert!(!back.written_refs.has_token_less_key(
             None,

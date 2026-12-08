@@ -20363,3 +20363,440 @@ int run_neg() {
     assert_eq!(engine.error_count(), 0);
     assert!(tu.ast.known_divergences().is_empty());
 }
+
+/// WP-4786: dependent range-for completeness (`stmt_oper_routes_complete`)
+/// requires all five roles on the pattern and on every specialization; non-plain
+/// member `begin`/`end` calls (callable data members with `operator()`,
+/// pointer-to-function data members, surrogate conversion data members) record
+/// fail-closed `Member` rows with `routes=incomplete` (`adl=None`), while array
+/// and mixed array+class templates remain complete.
+#[test]
+#[allow(clippy::too_many_lines, reason = "range-for completeness and non-plain member matrix")]
+fn wp4786_range_for_completeness_and_non_plain_member_begin_end() {
+    use kiln_ast::written_refs::{RefLookup, TokenLessCause, TokenLessRole};
+
+    let helper = |src: &str| {
+        let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+        let stmts: Vec<kiln_ast::StmtId> = ast
+            .token_less_selections()
+            .filter(|r| r.is_dependent())
+            .filter_map(|r| match r.cause {
+                TokenLessCause::Stmt(s) => Some(s),
+                _ => None,
+            })
+            .fold(Vec::new(), |mut acc, s| {
+                if !acc.contains(&s) {
+                    acc.push(s);
+                }
+                acc
+            });
+        (ast, dump, stmts)
+    };
+
+    let common = r"
+struct It {
+  int *p;
+  bool operator!=(const It &o) const { return p != o.p; }
+  It &operator++() { ++p; return *this; }
+  int operator*() const { return *p; }
+};
+struct Vec {
+  int a[2] = {1, 2};
+  It begin() { return {a}; }
+  It end() { return {a + 2}; }
+};
+struct Fn {
+  int *a;
+  It operator()() const { return {a}; }
+};
+struct R1 {
+  int a[2] = {3, 4};
+  Fn begin{a};
+  Fn end{a + 2};
+};
+int g_arr[2] = {5, 6};
+It mk_b() { return {g_arr}; }
+It mk_e() { return {g_arr + 2}; }
+struct R2 {
+  It (*begin)() = mk_b;
+  It (*end)() = mk_e;
+};
+struct Surr {
+  using FP = It (*)();
+  FP fn;
+  operator FP() const { return fn; }
+};
+struct R3 {
+  Surr begin{mk_b};
+  Surr end{mk_e};
+};
+";
+
+    // 1. Callable data member R1 (`Fn::operator()`): fail-closed Member rows,
+    //    `stmt_oper_routes_complete == false`.
+    let src_r1 = format!(
+        "{common}\ntemplate<class T> int sum(T &t) {{ int s = 0; for (auto x : t) s += x; return s; }}\nint use() {{ R1 r; return sum(r); }}\n"
+    );
+    let (ast_r1, dump_r1, stmts_r1) = helper(&src_r1);
+    assert_eq!(stmts_r1.len(), 1);
+    assert!(
+        !ast_r1.stmt_oper_routes_complete(stmts_r1[0]),
+        "callable-member R1 must not be complete:\n{dump_r1}"
+    );
+    for role in [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd] {
+        let row = ast_r1
+            .token_less_for(TokenLessCause::Stmt(stmts_r1[0]))
+            .find(|r| !r.is_dependent() && r.role == role)
+            .unwrap_or_else(|| panic!("missing fail-closed {role:?} row for R1:\n{dump_r1}"));
+        assert_eq!(row.how, RefLookup::Member, "R1 {role:?} must be Member:\n{dump_r1}");
+        assert!(row.adl.is_none(), "R1 {role:?} member lookup must not set ADL:\n{dump_r1}");
+        assert!(
+            !ast_r1.token_less_routes_complete(row),
+            "R1 {role:?} must have routes=incomplete:\n{dump_r1}"
+        );
+    }
+
+    // 2. Pointer-to-function data member R2: `how=Member` (NOT Adl!), `adl=None`,
+    //    `routes=incomplete`, `stmt_oper_routes_complete == false`.
+    let src_r2 = format!(
+        "{common}\ntemplate<class T> int sum(T &t) {{ int s = 0; for (auto x : t) s += x; return s; }}\nint use() {{ R2 r; return sum(r); }}\n"
+    );
+    let (ast_r2, dump_r2, stmts_r2) = helper(&src_r2);
+    assert_eq!(stmts_r2.len(), 1);
+    assert!(
+        !ast_r2.stmt_oper_routes_complete(stmts_r2[0]),
+        "fn-ptr data member R2 must not be complete:\n{dump_r2}"
+    );
+    for role in [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd] {
+        let row = ast_r2
+            .token_less_for(TokenLessCause::Stmt(stmts_r2[0]))
+            .find(|r| !r.is_dependent() && r.role == role)
+            .unwrap_or_else(|| panic!("missing fail-closed {role:?} row for R2:\n{dump_r2}"));
+        assert_eq!(row.how, RefLookup::Member, "R2 {role:?} must be Member:\n{dump_r2}");
+        assert!(row.adl.is_none(), "R2 {role:?} must have adl=None:\n{dump_r2}");
+        assert!(
+            !ast_r2.token_less_routes_complete(row),
+            "R2 {role:?} must have routes=incomplete:\n{dump_r2}"
+        );
+    }
+
+    // 3. Surrogate conversion data member R3: fail-closed Member rows, incomplete.
+    let src_r3 = format!(
+        "{common}\ntemplate<class T> int sum(T &t) {{ int s = 0; for (auto x : t) s += x; return s; }}\nint use() {{ R3 r; return sum(r); }}\n"
+    );
+    let (ast_r3, dump_r3, stmts_r3) = helper(&src_r3);
+    assert_eq!(stmts_r3.len(), 1);
+    assert!(
+        !ast_r3.stmt_oper_routes_complete(stmts_r3[0]),
+        "surrogate data member R3 must not be complete:\n{dump_r3}"
+    );
+
+    // 4. Array range-for (`int[N]`): complete!
+    let src_arr = r"
+template<class T> int sum(T &t) { int s = 0; for (auto x : t) s += x; return s; }
+int use() { int a[3] = {1, 2, 3}; return sum(a); }
+";
+    let (ast_arr, dump_arr, stmts_arr) = helper(src_arr);
+    assert_eq!(stmts_arr.len(), 1);
+    assert!(
+        ast_arr.stmt_oper_routes_complete(stmts_arr[0]),
+        "array range-for must remain complete:\n{dump_arr}"
+    );
+
+    // 5. Mixed template instantiated with BOTH array `int[2]` AND normal class `Vec`: complete!
+    let src_arr_vec = format!(
+        "{common}\ntemplate<class T> int sum(T &t) {{ int s = 0; for (auto x : t) s += x; return s; }}\nint use() {{ int a[2] = {{1, 2}}; Vec v; return sum(a) + sum(v); }}\n"
+    );
+    let (ast_av, dump_av, stmts_av) = helper(&src_arr_vec);
+    assert_eq!(stmts_av.len(), 1);
+    assert!(
+        ast_av.stmt_oper_routes_complete(stmts_av[0]),
+        "mixed array + class template must be complete:\n{dump_av}"
+    );
+
+    // 6. Mixed template instantiated with BOTH normal class `Vec` AND `R1`: incomplete!
+    let src_vec_r1 = format!(
+        "{common}\ntemplate<class T> int sum(T &t) {{ int s = 0; for (auto x : t) s += x; return s; }}\nint use() {{ Vec v; R1 r; return sum(v) + sum(r); }}\n"
+    );
+    let (ast_vr, dump_vr, stmts_vr) = helper(&src_vec_r1);
+    assert_eq!(stmts_vr.len(), 1);
+    assert!(
+        !ast_vr.stmt_oper_routes_complete(stmts_vr[0]),
+        "mixed Vec + R1 template must be incomplete:\n{dump_vr}"
+    );
+
+    // 7. Fold-expanded pack containing BOTH `Vec` AND `R1` under one spec: incomplete!
+    let src_fold_r1 = format!(
+        "{common}\ntemplate<class... Rs> int sum_pack(Rs &...rs) {{ int s = 0; ([&] {{ for (auto x : rs) s += x; }}(), ...); return s; }}\nint use() {{ Vec v; R1 r; return sum_pack(v, r); }}\n"
+    );
+    let (fold_ast, fold_dump, fold_stmts) = helper(&src_fold_r1);
+    assert_eq!(fold_stmts.len(), 1);
+    assert!(
+        !fold_ast.stmt_oper_routes_complete(fold_stmts[0]),
+        "fold pack with Vec + R1 must be incomplete:\n{fold_dump}"
+    );
+}
+
+/// WP-4786: full Clang 19/22 instantiation-scope (`CurScope`) + member/ADL/built-in
+/// model for `KnownDivergenceKind::RangeForDefinitionLookup`.
+///
+/// Covers all four non-trivial divergence shapes where Kiln's winner is `Adl`,
+/// `Member`, `Unqualified` (still visible at POI), or `Builtin`, plus ambiguity,
+/// C++20 rewritten `==`, immediate caller-scope / block-`using` instantiations,
+/// and negative controls where Clang picks the same canonical declaration.
+#[test]
+#[allow(clippy::too_many_lines, reason = "full positive and negative Clang divergence matrix")]
+fn wp4786_range_for_clang_divergence_full_model() {
+    use kiln_ast::written_refs::KnownDivergenceKind;
+
+    // Shape 1: `div_hidden_global` — `def_ns` hides `::operator*(it_ns::It)` with
+    // unrelated `operator*(Other)`; Kiln picks ADL template `it_ns::operator*`,
+    // Clang 19/22 pick `::operator*`.
+    let shape1 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  template <class T> int operator*(T) { return 10; }
+}
+int operator*(it_ns::It) { return 20; }
+namespace def_ns {
+  struct Other {};
+  int operator*(Other) { return 99; }
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+int f() { return def_ns::sum(it_ns::R{}); }
+";
+    let (a1, d1) = parse_tl(shape1, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a1.known_divergences().len(), 1, "shape1 expected 1 divergence:\n{d1}");
+    assert_eq!(a1.known_divergences()[0].kind, KnownDivergenceKind::RangeForDefinitionLookup);
+    assert!(d1.contains("range-for-definition-lookup -> it_ns::operator*"), "shape1:\n{d1}");
+
+    // Shape 2: `div_adl_better_at_poi` — ADL template `it_ns::operator*` vs better
+    // non-template `::operator*(it_ns::It)` declared after the template definition.
+    let shape2 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  template <class T> int operator*(T) { return 10; }
+}
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(it_ns::It) { return 20; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a2, d2) = parse_tl(shape2, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a2.known_divergences().len(), 1, "shape2 expected 1 divergence:\n{d2}");
+    assert!(d2.contains("range-for-definition-lookup -> it_ns::operator*"), "shape2:\n{d2}");
+
+    // Shape 3: `div_member_vs_later_global` — member `It::operator*() const` vs
+    // better non-member `::operator*(It&)` declared at POI.
+    let shape3 = r"
+namespace it_ns {
+  struct It {
+    int n;
+    int operator*() const { return 10; }
+  };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(it_ns::It &) { return 20; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a3, d3) = parse_tl(shape3, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a3.known_divergences().len(), 1, "shape3 expected 1 divergence:\n{d3}");
+    assert!(d3.contains("range-for-definition-lookup -> it_ns::It::operator*"), "shape3:\n{d3}");
+
+    // Shape 4: `div_unq_and_better_later` — `::operator*(const It&)` visible at def
+    // vs better `::operator*(It&)` declared later before POI.
+    let shape4 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+int operator*(const it_ns::It &) { return 10; }
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(it_ns::It &) { return 20; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a4, d4) = parse_tl(shape4, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a4.known_divergences().len(), 1, "shape4 expected 1 divergence:\n{d4}");
+    assert!(d4.contains("range-for-definition-lookup -> operator*"), "shape4:\n{d4}");
+
+    // Shape 5: ambiguity at POI (Kiln picks ADL `it_ns::operator*`, Clang is ambiguous).
+    let shape5 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 10; }
+}
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(it_ns::It) { return 20; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a5, d5) = parse_tl(shape5, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a5.known_divergences().len(), 1, "shape5 expected 1 divergence:\n{d5}");
+    assert!(d5.contains("range-for-definition-lookup -> it_ns::operator*"), "shape5:\n{d5}");
+
+    // Shape 6: C++20 rewritten `operator==` template beaten by later non-template `::operator==`.
+    let shape6 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 10; }
+  template <class T> bool operator==(T a, T b) { return a.n == b.n; }
+}
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+bool operator==(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a6, d6) = parse_tl(shape6, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a6.known_divergences().len(), 1, "shape6 expected 1 divergence:\n{d6}");
+    assert!(d6.contains("range-for-definition-lookup -> it_ns::operator=="), "shape6:\n{d6}");
+
+    // Shape 7: built-in `!=` on `it_ns::E` beaten by later `::operator==(it_ns::E, it_ns::E)` at POI.
+    let shape7 = r"
+namespace it_ns {
+  enum E { E0 = 0, E1 = 1 };
+  struct R { E begin() const { return E0; } E end() const { return E1; } };
+  E &operator++(E &e) { e = E1; return e; }
+  int operator*(E) { return 10; }
+}
+template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+bool operator==(it_ns::E, it_ns::E) { return true; }
+int f() { return sum(it_ns::R{}); }
+";
+    let (a7, d7) = parse_tl(shape7, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a7.known_divergences().len(), 1, "shape7 expected 1 divergence:\n{d7}");
+    assert_eq!(a7.known_divergences()[0].entity, None, "builtin divergence entity must be None");
+    assert!(d7.contains("range-for-definition-lookup -> (none)"), "shape7:\n{d7}");
+
+    // Shape 8: immediate `constexpr` call inside `caller_ns` / block-local `using`.
+    let shape8 = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { constexpr It begin() const { return {0}; } constexpr It end() const { return {1}; } };
+  constexpr bool operator!=(It a, It b) { return a.n != b.n; }
+  constexpr void operator++(It &a) { ++a.n; }
+  template <class T> constexpr int operator*(T) { return 10; }
+}
+namespace op_ns {
+  constexpr int operator*(it_ns::It) { return 20; }
+}
+namespace def_ns {
+  template <class C> constexpr int sum1(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+  template <class C> constexpr int sum2(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+namespace caller_ns {
+  constexpr int operator*(it_ns::It) { return 20; }
+  constexpr int v1 = def_ns::sum1(it_ns::R{});
+}
+int f() {
+  using op_ns::operator*;
+  constexpr int v2 = def_ns::sum2(it_ns::R{});
+  return caller_ns::v1 + v2;
+}
+";
+    let (a8, d8) = parse_tl(shape8, kiln_lex::Std::Cxx20, false);
+    assert_eq!(a8.known_divergences().len(), 2, "shape8 expected 2 divergences:\n{d8}");
+
+    // Negative controls: Clang picks the EXACT SAME canonical winner as Kiln -> ZERO divergences!
+    let neg_all = r"
+// N1: worse candidate declared later at POI
+namespace n1 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  int operator*(It &) { return 10; }
+}
+template <class C> int sum_n1(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(const n1::It &) { return 20; }
+
+// N2: unrelated overload declared later at POI
+namespace n2 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+struct Unrel {};
+int operator*(n2::It) { return 10; }
+template <class C> int sum_n2(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(Unrel) { return 20; }
+
+// N3: redeclaration of the SAME operator after template def
+namespace n3 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+int operator*(n3::It);
+template <class C> int sum_n3(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(n3::It) { return 10; }
+
+// N4: member wins over worse later global
+namespace n4 {
+  struct It { int n; int operator*() { return 10; } };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+}
+template <class C> int sum_n4(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+int operator*(const n4::It &) { return 20; }
+
+// N5: deferred call from caller_ns with caller_ns::operator* (Clang instantiates at ::)
+namespace n5 {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  bool operator!=(It a, It b) { return a.n != b.n; }
+  void operator++(It &a) { ++a.n; }
+  template <class T> int operator*(T) { return 10; }
+}
+namespace def_n5 {
+  template <class C> int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+}
+namespace caller_n5 {
+  int operator*(n5::It) { return 20; }
+  int call() { return def_n5::sum(n5::R{}); }
+}
+
+// N6: immediate constexpr inside def_ns where def_ns hides ::operator*
+namespace n6 {
+  struct It { int n; };
+  struct R { constexpr It begin() const { return {0}; } constexpr It end() const { return {1}; } };
+  constexpr bool operator!=(It a, It b) { return a.n != b.n; }
+  constexpr void operator++(It &a) { ++a.n; }
+  template <class T> constexpr int operator*(T) { return 10; }
+}
+constexpr int operator*(n6::It) { return 20; }
+namespace def_n6 {
+  struct Other {};
+  constexpr int operator*(Other) { return 99; }
+  template <class C> constexpr int sum(const C &c) { int s = 0; for (auto x : c) s += x; return s; }
+  constexpr int v = sum(n6::R{});
+}
+
+int run_neg() {
+  return sum_n1(n1::R{}) + sum_n2(n2::R{}) + sum_n3(n3::R{}) + sum_n4(n4::R{})
+      + caller_n5::call() + def_n6::v;
+}
+";
+    let (aneg, dneg) = parse_tl(neg_all, kiln_lex::Std::Cxx20, false);
+    assert!(
+        aneg.known_divergences().is_empty(),
+        "negative controls must record ZERO divergences, got {:?}:\n{dneg}",
+        aneg.known_divergences()
+    );
+    assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
+}
