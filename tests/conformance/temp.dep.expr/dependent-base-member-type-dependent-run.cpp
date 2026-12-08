@@ -21,6 +21,7 @@ struct OpArg {
 
 constexpr bool check(int) { return false; }
 constexpr bool check_op(int) { return false; }
+constexpr bool checkmp(bool) { return false; }
 
 struct Base {
   static constexpr assoc::Arg arg{};
@@ -83,8 +84,15 @@ template <class T> struct Small : Base, T {
         && check(this->Small::mf())
         && check(Base::mf())
         && check(this->smf())
+        && checkmp(&Small::field)
+        && checkmp(&Small<T>::field)
+        && checkmp(&Small::mf)
+        && checkmp(&Small<T>::mf)
         && [] { return check(Small::arg); }();
   }
+
+  constexpr bool p() const { return checkmp(&Small::field); }
+  constexpr bool q() const { return checkmp(&Small::mf); }
 
   static constexpr bool take_obj(const Small &x) { return check(x.field); }
   static constexpr bool out_of_line();
@@ -158,6 +166,8 @@ template <class T> struct UnqualAndBaseQual : Base, T {
   static_assert(!check_op(Base::oparg + 1));
   static_assert(!check_op(oparg + 1));
   static_assert(!::check(UnqualAndBaseQual::arg));
+  static_assert(!checkmp(&Base::field));
+  static_assert(!checkmp(&Base::mf));
 };
 
 template <class T> struct OuterInnerNoDep : T {
@@ -196,12 +206,15 @@ constexpr bool check_op(OpTag) { return true; }
 } // namespace assoc
 
 constexpr bool check(Base::Nested) { return true; }
+constexpr bool checkmp(assoc::Arg Base::*) { return true; }
+constexpr bool checkmp(assoc::Arg (Base::*)() const) { return true; }
 
 struct Empty {};
 
 int main() {
   Small<Empty> s{};
-  if (!s.member_forms() || !Small<Empty>::take_obj(s) || !Small<Empty>::out_of_line())
+  if (!s.member_forms() || !s.p() || !s.q() || !Small<Empty>::take_obj(s)
+      || !Small<Empty>::out_of_line())
     return 1;
 
   IndirectBase<Empty> ib{};

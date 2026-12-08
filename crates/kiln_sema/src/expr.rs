@@ -3798,14 +3798,11 @@ impl Sema<'_, '_> {
             e
         };
         let t0 = self.ety(e);
-        let qualified_member_addr =
-            op == UnaryOp::AddrOf && self.member_refs.get(&e).is_some_and(|r| r.qualified);
         if self.is_dependent_overloadable(t0)
-            || (!qualified_member_addr
-                && self.expr_is_type_dependent(e)
-                && !self.ast.types.is_dependent(t0))
+            || (self.expr_is_type_dependent(e) && !self.ast.types.is_dependent(t0))
         {
-            // `&C::m` of a member of dependent type: formed at
+            // `&C::m` of a member of dependent type (or an inherited member
+            // through a class with a dependent base, WP-4785): formed at
             // instantiation, where the qualified name is rebuilt.
             if op == UnaryOp::AddrOf && self.member_refs.get(&e).is_some_and(|r| r.qualified) {
                 self.member_refs.remove(&e);

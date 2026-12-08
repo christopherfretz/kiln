@@ -889,7 +889,9 @@ a dependent base (directly or transitively), standard lookup per
 (WP-4384). In both Clang 19 and Clang 22, however, referencing such an
 inherited member through a qualified name traversing the class with the
 dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`, `Small::ov(1)`,
-`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), or
+`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), forming a
+qualified pointer-to-member to an inherited member through that class
+(`&Small::field`, `&Small<T>::field`, `&Small::mf`, `&Small<T>::mf`), or
 accessing an inherited non-static data member through `this`, implicit `this`,
 or an object of the current instantiation (`this->field`, `field`, `x.field`),
 produces a type-dependent expression (`ExprDeps::TYPE_VALUE_INST`). Enclosing
@@ -898,8 +900,8 @@ overload resolution and ADL to instantiation (and
 `Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
 References to direct members of the class itself, direct non-dependent
 `using`-declarations, unqualified static/type lookups (`arg`, `smf()`),
-qualifiers naming only the non-dependent base (`Base::arg`), qualified member
-pointers (`&C::m`), and classes with no dependent base are not marked
+qualifiers naming only the non-dependent base (`Base::arg`, `&Base::field`,
+`&Base::mf`), and classes with no dependent base are not marked
 type-dependent by this rule and remain bound at definition time.
 `Sema::nns_traverses_dependent_base_inherited` (`templ/actions.rs`) checks
 qualified names, and `Sema::member_of_object` (`class/member_expr.rs`) preserves

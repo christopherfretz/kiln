@@ -14538,10 +14538,17 @@ while excluding value-dependent-only arguments such as a non-type template
 parameter `N` of non-dependent type), or
 the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
 function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
-argument, whose overload resolution and ADL run at instantiation). Controls
-without a dependent base or naming direct members, direct non-dependent
-`using`-declarations, or non-dependent-base qualifiers (`Base::m`) stay bound
-at definition time and return `false`. `DESIGNATED` marks a semantic sublist
+argument, whose overload resolution and ADL run at instantiation). Controls without a dependent base or naming direct members, direct
+non-dependent `using`-declarations, or non-dependent-base qualifiers
+(`Base::m`) stay bound at definition time and return `false`. Per
+`[temp.dep.type]/5` and `[temp.dep.expr]/3`, `Small::arg` is a member of the
+current instantiation whose type is not dependent (so GCC binds the call at
+definition), whereas Clang 19 and Clang 22 treat inherited members named
+through a current instantiation with a dependent base (including qualified
+member pointers `&Small::field` and `&Small::mf`) as type-dependent and defer
+the call to instantiation; because kiln's default mode is `-fclang-compat=22`
+(with no separate standard-only mode) and Clang 19 and Clang 22 agree, kiln
+follows Clang's type-dependence in every compatibility mode. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

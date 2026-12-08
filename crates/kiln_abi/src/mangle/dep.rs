@@ -133,18 +133,23 @@ fn is_non_signature_owner(ast: &Ast, d: DeclId) -> bool {
     }
 }
 
-/// Whether to preserve the Itanium call spelling evidence carried by
-/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] in `context`.
+/// Whether to preserve the Itanium call spelling evidence for `call` in
+/// `context`, covering both [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] and every
+/// unqualified call deferred to instantiation
+/// ([`Ast::call_lookup_deferred_to_instantiation`]).
 ///
 /// - [`CallSpellingContext::NonSignature`] returns `false` because the
 ///   occurrence contributes no ABI signature bytes.
 /// - [`CallSpellingContext::Owner`] returns `false` for recorded non-signature
 ///   declarations (such as class- or namespace-scope `static_assert`,
-///   non-template variable initializers, enumerators, and fields), and runs
-///   the mangler's exact decision for declarations that may contribute to a
-///   mangled signature.
-/// - [`CallSpellingContext::Unknown`] conservatively returns `true` for a
-///   flagged call whose callee after transparent wrappers is a `DeclRefExpr`.
+///   non-template variable initializers, enumerators, and fields). For
+///   declarations that may contribute to a mangled signature, it returns `true`
+///   for every call deferred to instantiation (matching Clang's unresolved
+///   mangling `cl1ffp_E` vs `clL_Z1fS1_Efp_E`), and otherwise runs the
+///   mangler's exact decision for [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+/// - [`CallSpellingContext::Unknown`] returns `true` for every deferred call,
+///   and conservatively returns `true` for a flagged call whose callee after
+///   transparent wrappers is a `DeclRefExpr`.
 ///
 /// A non-call expression returns `false`.
 #[must_use]

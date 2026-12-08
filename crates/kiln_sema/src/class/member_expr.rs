@@ -348,11 +348,13 @@ impl Sema<'_, '_> {
             ExprKind::CXXDependentScopeMemberExpr => {
                 (self.ast.templates.expr_nns.get(e).copied(), None)
             }
-            // `this->C::m` of the current instantiation whose type is
-            // dependent: `act_on_unary` keeps the operand for
-            // instantiation, which must see `C::m`, not the implicit
-            // member access (WP-669).
-            ExprKind::MemberExpr if self.ast.types.is_dependent(self.ety(e)) => {
+            // `this->C::m` of the current instantiation whose expression is
+            // type-dependent (either dependent member type, bound member on
+            // dependent `this`, or an inherited member accessed through a class
+            // with a dependent base, WP-4785): `&C::m` is always the qualified
+            // name itself ([expr.unary.op]/3), not an implicit member access
+            // (WP-669).
+            ExprKind::MemberExpr if self.expr_is_type_dependent(e) => {
                 let x = self.ast.exprs.decl_ref_extra(e);
                 (x.and_then(|x| x.qualifier), x.and_then(|x| x.found_decl))
             }
@@ -360,6 +362,10 @@ impl Sema<'_, '_> {
         };
         self.member_refs.remove(&e);
         let x = self.member_ref_without_object(r.decl, self.eloc(e), shadow, nns);
+        if let Some(&b) = self.ast.templates.expr_begin.get(e) {
+            let _ = self.ast.templates.expr_begin.insert(x, b);
+        }
+        self.retarget_written_ref(e, x);
         if let Some(b) = r.begin
             && let Some(m) = self.member_refs.get_mut(&x)
         {

@@ -1926,6 +1926,7 @@ struct OpArg {
 
 constexpr bool check(int) { return false; }
 constexpr bool check_op(int) { return false; }
+constexpr bool checkmp(bool) { return false; }
 
 struct Base {
   static constexpr assoc::Arg arg{};
@@ -1982,6 +1983,10 @@ template <class T> struct Small : Base, T {
   constexpr bool m_qual_mf() const { return check(Small::mf()); }
   constexpr bool m_base_mf() const { return check(Base::mf()); }
   constexpr bool m_this_smf() const { return check(this->smf()); }
+  constexpr bool m_mp_field() const { return checkmp(&Small::field); }
+  constexpr bool m_mp_tmpl_field() const { return checkmp(&Small<T>::field); }
+  constexpr bool m_mp_mf() const { return checkmp(&Small::mf); }
+  constexpr bool m_mp_tmpl_mf() const { return checkmp(&Small<T>::mf); }
   static constexpr bool m_obj_field(const Small &x) { return check(x.field); }
   static constexpr bool m_out_of_line();
 };
@@ -2027,6 +2032,8 @@ template <class T> struct Controls : Base, T {
   static_assert(!check_op(Base::oparg + 1));
   static_assert(!check_op(oparg + 1));
   static_assert(!::check(Controls::arg));
+  static_assert(!checkmp(&Base::field));
+  static_assert(!checkmp(&Base::mf));
 };
 
 template <class T> struct NoDepBase : Base {
@@ -2044,6 +2051,8 @@ template <class T> struct NoDepBase : Base {
   static_assert(!check_op(~NoDepBase::oparg));
   static_assert(!check(arg));
   static_assert(!check(smf()));
+  constexpr bool c_nodep_mp_field() const { return !checkmp(&NoDepBase::field); }
+  constexpr bool c_nodep_mp_mf() const { return !checkmp(&NoDepBase::mf); }
 };
 
 namespace assoc {
@@ -2058,6 +2067,8 @@ constexpr bool check_op(OpTag) { return true; }
 } // namespace assoc
 
 constexpr bool check(Base::Nested) { return true; }
+constexpr bool checkmp(assoc::Arg Base::*) { return true; }
+constexpr bool checkmp(assoc::Arg (Base::*)() const) { return true; }
 
 struct Empty {};
 Small<Empty> s_inst{};
@@ -2074,8 +2085,11 @@ bool force_members() {
       && s_inst.m_this_base_field() && s_inst.m_qual_field() && s_inst.m_base_field()
       && s_inst.m_decltype_field() && s_inst.m_this_mf() && s_inst.m_unqual_mf()
       && s_inst.m_qual_mf() && s_inst.m_base_mf() && s_inst.m_this_smf()
+      && s_inst.m_mp_field() && s_inst.m_mp_tmpl_field() && s_inst.m_mp_mf()
+      && s_inst.m_mp_tmpl_mf()
       && Small<Empty>::m_obj_field(s_inst) && Small<Empty>::m_out_of_line()
-      && dm_inst.c_this_direct() && dm_inst.c_unqual_direct();
+      && dm_inst.c_this_direct() && dm_inst.c_unqual_direct()
+      && nd_inst.c_nodep_mp_field() && nd_inst.c_nodep_mp_mf();
 }
 ";
     let input = dir.join("test.cpp");
@@ -2153,6 +2167,10 @@ bool force_members() {
                 "m_qual_mf",
                 "m_base_mf",
                 "m_this_smf",
+                "m_mp_field",
+                "m_mp_tmpl_field",
+                "m_mp_mf",
+                "m_mp_tmpl_mf",
                 "m_obj_field",
                 "m_out_of_line",
             ] {
@@ -2168,11 +2186,28 @@ bool force_members() {
                     call_spelling_is_adl_open(ast, call),
                     "compat={compat} Small::{fn_name} must be ADL-open"
                 );
+                assert!(
+                    call_spelling_uses_dependent_lookup(ast, call, Some(f), compat),
+                    "compat={compat} Small::{fn_name} must use dependent lookup spelling (Owner)"
+                );
+                assert!(
+                    call_spelling_uses_dependent_lookup(ast, call, None, compat),
+                    "compat={compat} Small::{fn_name} must use dependent lookup spelling (Unknown)"
+                );
+                assert!(
+                    !call_spelling_uses_dependent_lookup_in(
+                        ast,
+                        call,
+                        CallSpellingContext::NonSignature,
+                        compat,
+                    ),
+                    "compat={compat} Small::{fn_name} NonSignature must return false"
+                );
             }
 
             // Every control `static_assert` and member function must NOT be deferred.
             for (rec_name, expected_sas) in
-                [("DirectMember", 2), ("DirectUsing", 2), ("Controls", 7), ("NoDepBase", 14)]
+                [("DirectMember", 2), ("DirectUsing", 2), ("Controls", 9), ("NoDepBase", 14)]
             {
                 let pat = record_decl(ast, rec_name, false);
                 let sas = static_asserts_in(ast, pat);
@@ -2194,6 +2229,21 @@ bool force_members() {
                 assert!(
                     !ast.call_lookup_deferred_to_instantiation(call),
                     "compat={compat} control DirectMember::{fn_name} must NOT be deferred"
+                );
+            }
+            let nd_pat = record_decl(ast, "NoDepBase", false);
+            for fn_name in ["c_nodep_mp_field", "c_nodep_mp_mf"] {
+                let f = find_fn_in(ast, nd_pat, fn_name, false);
+                let body = ast.decls.function(f).unwrap().body.unwrap();
+                let ret = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).next().unwrap();
+                let call = outermost_call(ast, ast.stmts.return_value(ret).unwrap());
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat} control NoDepBase::{fn_name} must NOT be deferred"
+                );
+                assert!(
+                    !call_spelling_uses_dependent_lookup(ast, call, Some(f), compat),
+                    "compat={compat} control NoDepBase::{fn_name} must NOT use dependent lookup spelling"
                 );
             }
         })
@@ -2386,5 +2436,73 @@ static_assert(s.via_field());
         })
         .unwrap();
         assert_eq!(report.errors, 0, "compat={compat} pch front_end: {:?}", report.first_error);
+    }
+}
+
+/// WP-4785: `call_spelling_uses_dependent_lookup` / `_in` returns `true` for
+/// every call deferred to instantiation (`call_lookup_deferred_to_instantiation`),
+/// including ordinary deferred template calls such as `f(t)` (matching Clang's
+/// unresolved `cl1ffp_E` vs `clL_Z1fS1_Efp_E` mangling), in signature-capable
+/// `Owner` and `Unknown` contexts, and `false` in `NonSignature`.
+#[test]
+fn wp4785_ordinary_deferred_call_spelling_uses_dependent_lookup() {
+    let dir = scratch::scratch("wp4785-ordinary-deferred-spelling");
+    let src = r"
+struct Z {};
+int f(Z) { return 0; }
+template <class T> int g1(T t) { return f(t); }
+template <class T> int g2(T t) { return ::f(t); }
+int use() { return g1(Z{}) + g2(Z{}); }
+";
+    let input = dir.join("test.cpp");
+    std::fs::write(&input, src).unwrap();
+
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++20".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+            let ast = unit.ast;
+            let g1 = find_fn_in(ast, ast.tu, "g1", false);
+            let call1 = find_first_call_in_body(ast, g1);
+            assert!(
+                ast.call_lookup_deferred_to_instantiation(call1),
+                "compat={compat} g1 deferred"
+            );
+            assert!(
+                call_spelling_uses_dependent_lookup(ast, call1, Some(g1), compat),
+                "compat={compat} g1 Owner must return true"
+            );
+            assert!(
+                call_spelling_uses_dependent_lookup(ast, call1, None, compat),
+                "compat={compat} g1 Unknown must return true"
+            );
+            assert!(
+                !call_spelling_uses_dependent_lookup_in(
+                    ast,
+                    call1,
+                    CallSpellingContext::NonSignature,
+                    compat,
+                ),
+                "compat={compat} g1 NonSignature must return false"
+            );
+
+            // Control: qualified `::f(t)` is not deferred to ADL.
+            let g2 = find_fn_in(ast, ast.tu, "g2", false);
+            let call2 = find_first_call_in_body(ast, g2);
+            assert!(
+                !ast.call_lookup_deferred_to_instantiation(call2),
+                "compat={compat} qualified ::f(t) must not be deferred"
+            );
+            assert!(
+                !call_spelling_uses_dependent_lookup(ast, call2, Some(g2), compat),
+                "compat={compat} qualified ::f(t) Owner must return false"
+            );
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat}: {:?}", report.first_error);
     }
 }
