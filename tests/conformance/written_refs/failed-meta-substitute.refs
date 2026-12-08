@@ -756,9 +756,9 @@ kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_o
 17:22-17:32  expr  'substitute' -> std::meta::substitute<std::initializer_list<info>>@kiln_meta.h:174:16 found=std::meta::substitute@kiln_meta.h:174:16 q=17:16 in=try_substitute@15:16 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::substitute@kiln_meta.h:174:16)
 17:33-17:37  expr  'tmpl' -> tmpl@15:47 in=try_substitute@15:16
 17:40-17:43  expr  'arg' -> arg@15:69 in=try_substitute@15:16
-19:12-19:15  nns  'std' -> std@kiln_meta.h:23:11 in=try_substitute@15:16 routes=ord(::->std@kiln_meta.h:537:11)
-19:17-19:21  nns  'meta' -> std::meta@kiln_meta.h:153:16 q=19:12 in=try_substitute@15:16 routes=qual(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
-19:23-19:32  type  'exception' -> std::meta::exception@kiln_meta.h:202:7 q=19:17 in=try_substitute@15:16 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::exception@kiln_meta.h:202:7)
+19:12-19:15  nns  'std' -> std@kiln_meta.h:23:11 in=(anonymous)@19:34 routes=ord(::->std@kiln_meta.h:537:11)
+19:17-19:21  nns  'meta' -> std::meta@kiln_meta.h:153:16 q=19:12 in=(anonymous)@19:34 routes=qual(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
+19:23-19:32  type  'exception' -> std::meta::exception@kiln_meta.h:202:7 q=19:17 in=(anonymous)@19:34 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::exception@kiln_meta.h:202:7)
 24:16-24:30  expr  'try_substitute' -> try_substitute@15:16 in=static_assert@24:1 adl-ns=std::meta@kiln_meta.h:153:16 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16 routes=ord(::->try_substitute@15:16)
 24:46-24:51  type  'Empty' -> Empty@11:8 in=static_assert@24:1
 25:16-25:30  expr  'try_substitute' -> try_substitute@15:16 in=static_assert@25:1 adl-ns=std::meta@kiln_meta.h:153:16 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16 routes=ord(::->try_substitute@15:16)
