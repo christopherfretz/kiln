@@ -52,7 +52,7 @@ impl DeclEnd {
     }
 }
 
-/// The extents of one declaration as written (spec/ast.md §19.2; 44
+/// The extents of one declaration as written (spec/ast.md §19.2; 48
 /// bytes). Every [`Span`] is `[start of its first token, end of its last
 /// token)` in kiln token locations: an end inside a macro expansion is a
 /// macro location, mapped by the source manager as for diagnostics.
@@ -89,13 +89,22 @@ pub struct DeclExtent {
     /// declarator group is `[full.lo, specs_end)`. Invalid when the
     /// declaration has none.
     pub specs_end: Loc,
+    /// The declaration's point of declaration ([basic.scope.pdecl],
+    /// spec/ast.md §4.6, §19.2; WP-3930): the token location where sema
+    /// creates the declaration (end of declarator before initializer,
+    /// trailing requires-clause or body; end of name for tags, namespaces
+    /// and concepts; end of for-range-initializer for range-for and
+    /// expansion-statement declarations; start of `extern`/`export`; end
+    /// of declaration for aliases, using-directives, enumerators, template
+    /// parameters, `static_assert` and consteval blocks). Invalid when
+    /// unrecorded.
+    pub locus: Loc,
     /// What the last token is.
     pub end: DeclEnd,
     /// True when the declaration was parsed inside a declaration-order exempt
     /// region (class body including delayed complete-class contexts, named
     /// enumeration's enum-base, or function's trailing requires-clause;
-    /// spec/ast.md §4.6, WP-4760). Fits in trailing padding (struct stays 44
-    /// bytes).
+    /// spec/ast.md §4.6, WP-4760).
     pub order_exempt: bool,
 }
 
@@ -1468,8 +1477,8 @@ mod tests {
     }
 
     #[test]
-    fn row_is_44_bytes() {
-        assert_eq!(size_of::<DeclExtent>(), 44);
+    fn row_is_48_bytes() {
+        assert_eq!(size_of::<DeclExtent>(), 48);
         assert_eq!(size_of::<ModuleDeclExtent>(), 64);
     }
 

@@ -1486,6 +1486,449 @@ fn sema_adl_keeps_clang_compat_for_dependent_fn_template_overload_arg() {
     );
 }
 
+/// WP-4851 ([namespace.def]/7, [basic.lookup.argdep]/3): a dependent
+/// template-id inside an inline namespace (single, nested, C++20 compact
+/// `outer::inline a::inline b`, reopened, or global) associates every
+/// enclosing namespace up the inline chain with the class template as bringer,
+/// stops at the first non-inline enclosing namespace, and matches the
+/// namespaces and bringers of a concrete specialization.
+#[test]
+fn associated_entities_dependent_inline_namespace_chains() {
+    let u = parse(
+        "namespace legacy {\n\
+           inline namespace v1 { template<class T> struct Box {}; }\n\
+           template<class T> bool operator==(const v1::Box<T>&, int);\n\
+           bool eq_concrete(const v1::Box<int>&, int);\n\
+         }\n\
+         namespace outer {\n\
+           inline namespace a {\n\
+             inline namespace b { template<class T> struct NBox {}; }\n\
+           }\n\
+           template<class T> bool eq_ab(const a::b::NBox<T>&, int);\n\
+           bool eq_ab_conc(const a::b::NBox<int>&, int);\n\
+         }\n\
+         namespace outer2::inline a2::inline b2 { template<class T> struct NBox2 {}; }\n\
+         namespace r_out { inline namespace r_v1 {} }\n\
+         namespace r_out { inline namespace r_v1 { template<class T> struct RBox {}; } }\n\
+         inline namespace g_v1 { template<class T> struct GBox {}; }\n\
+         namespace non_inl {\n\
+           namespace inner { inline namespace v1 { template<class T> struct SBox {}; } }\n\
+         }\n\
+         namespace u_ns { using legacy::v1::Box; }\n\
+         template<class T>\n\
+         void f_inline_chains(\n\
+           const outer2::a2::b2::NBox2<T>&,\n\
+           const r_out::r_v1::RBox<T>&,\n\
+           const g_v1::GBox<T>&,\n\
+           const non_inl::inner::v1::SBox<T>&,\n\
+           const u_ns::Box<T>&\n\
+         );\n",
+    );
+
+    let check_ns = |ty: QualType, ns: &[&str], bringer: &str| {
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(u.format_assoc(&s), (strs(ns), vec![], vec![]));
+        let exp: Vec<_> = ns.iter().map(|&n| (n.to_owned(), strs(&[bringer]))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp);
+        s
+    };
+
+    let s_dep = check_ns(u.fn_param_type("operator==", 0), &["legacy", "v1"], "Box");
+    let s_conc = associated_entities_with_bringers(&u.ast, u.fn_param_type("eq_concrete", 0));
+    assert_eq!(s_dep.namespaces, s_conc.namespaces);
+    assert_eq!(u.assoc_bringers(&s_dep), u.assoc_bringers(&s_conc));
+
+    let s_ab = check_ns(u.fn_param_type("eq_ab", 0), &["a", "b", "outer"], "NBox");
+    let s_ab_conc = associated_entities_with_bringers(&u.ast, u.fn_param_type("eq_ab_conc", 0));
+    assert_eq!(s_ab.namespaces, s_ab_conc.namespaces);
+    assert_eq!(u.assoc_bringers(&s_ab), u.assoc_bringers(&s_ab_conc));
+
+    check_ns(u.fn_param_type("f_inline_chains", 0), &["a2", "b2", "outer2"], "NBox2");
+    check_ns(u.fn_param_type("f_inline_chains", 1), &["r_out", "r_v1"], "RBox");
+    check_ns(u.fn_param_type("f_inline_chains", 2), &["::", "g_v1"], "GBox");
+    check_ns(u.fn_param_type("f_inline_chains", 3), &["inner", "v1"], "SBox");
+    check_ns(u.fn_param_type("f_inline_chains", 4), &["legacy", "v1"], "Box");
+}
+
+/// WP-4851 ([namespace.def]/7, [basic.lookup.argdep]/3): inline namespaces
+/// wrapped inside `extern "C++"` or module `export { ... }` blocks walk upward
+/// past the transparent wrapper to associate their enclosing namespace chain.
+#[test]
+fn associated_entities_inline_namespace_linkage_and_export_wrappers() {
+    let u = parse(
+        "namespace ext_out {\n\
+           extern \"C++\" {\n\
+             inline namespace ev1 {\n\
+               extern \"C++\" {\n\
+                 inline namespace ev2 { template<class T> struct EBox {}; }\n\
+               }\n\
+             }\n\
+           }\n\
+         }\n\
+         template<class T> void f_ext(const ext_out::ev1::ev2::EBox<T>&);\n\
+         void f_ext_conc(const ext_out::ev1::ev2::EBox<int>&);\n",
+    );
+    let s_ext = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_ext", 0));
+    let s_ext_conc = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_ext_conc", 0));
+    assert_eq!(u.format_assoc(&s_ext), (strs(&["ev1", "ev2", "ext_out"]), vec![], vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s_ext),
+        vec![
+            ("ev1".to_owned(), strs(&["EBox"])),
+            ("ev2".to_owned(), strs(&["EBox"])),
+            ("ext_out".to_owned(), strs(&["EBox"])),
+        ]
+    );
+    assert_eq!(s_ext.namespaces, s_ext_conc.namespaces);
+    assert_eq!(u.assoc_bringers(&s_ext), u.assoc_bringers(&s_ext_conc));
+
+    let um = parse(
+        "export module wp4851_mod;\n\
+         namespace mod_out {\n\
+           export {\n\
+             inline namespace mv1 { template<class T> struct MBox {}; }\n\
+           }\n\
+         }\n\
+         template<class T> void f_mod(const mod_out::mv1::MBox<T>&);\n\
+         void f_mod_conc(const mod_out::mv1::MBox<int>&);\n",
+    );
+    let s_mod = associated_entities_with_bringers(&um.ast, um.fn_param_type("f_mod", 0));
+    let s_mod_conc = associated_entities_with_bringers(&um.ast, um.fn_param_type("f_mod_conc", 0));
+    assert_eq!(um.format_assoc(&s_mod), (strs(&["mod_out", "mv1"]), vec![], vec![]));
+    assert_eq!(
+        um.assoc_bringers(&s_mod),
+        vec![("mod_out".to_owned(), strs(&["MBox"])), ("mv1".to_owned(), strs(&["MBox"]))]
+    );
+    assert_eq!(s_mod.namespaces, s_mod_conc.namespaces);
+    assert_eq!(um.assoc_bringers(&s_mod), um.assoc_bringers(&s_mod_conc));
+}
+
+/// WP-4851 ([basic.lookup.argdep]/3.2, [namespace.def]/7): nested dependent
+/// template-id arguments (plain, inline, nested inline, compound wrappers,
+/// defaulted concrete args) contribute all guaranteed entities and match their
+/// concrete specializations, while pack expansions, `TTP<Box<T>>`, `T`, and
+/// `typename T::Inner` contribute nothing.
+#[test]
+fn associated_entities_dependent_template_args_and_controls() {
+    let u = parse(
+        "namespace legacy { inline namespace v1 { template<class T> struct Box {}; } }\n\
+         namespace outer {\n\
+           inline namespace a {\n\
+             inline namespace b { template<class T> struct NBox {}; }\n\
+           }\n\
+         }\n\
+         namespace def_ns { struct DefTag {}; }\n\
+         namespace plain_ns {\n\
+           template<class T> struct PBox {};\n\
+           template<class T, class U = def_ns::DefTag> struct DBox {};\n\
+         }\n\
+         namespace other {\n\
+           template<class X> struct W {};\n\
+           template<class... Xs> struct WPack {};\n\
+         }\n\
+         template<class T, template<class> class TTP, class... Ts>\n\
+         void f_args(\n\
+           const other::W<plain_ns::PBox<T>>&,\n\
+           const other::W<legacy::v1::Box<T>>&,\n\
+           const other::W<outer::a::b::NBox<T>>&,\n\
+           const other::W<other::W<legacy::v1::Box<T>>>&,\n\
+           const other::W<void(*)(legacy::v1::Box<T>)>&,\n\
+           const other::W<plain_ns::DBox<T>>&,\n\
+           const other::WPack<plain_ns::PBox<Ts>...>&,\n\
+           const TTP<plain_ns::PBox<T>>&,\n\
+           T, typename T::Inner,\n\
+           const other::W<plain_ns::PBox<int>>&,\n\
+           const other::W<legacy::v1::Box<int>>&,\n\
+           const other::W<plain_ns::DBox<int>>&\n\
+         );\n",
+    );
+
+    let check = |idx: usize, ns: &[&str], cls: &[&str], bringers: &[(&str, &[&str])]| {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_args", idx));
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "param {idx} assoc");
+        let exp: Vec<_> = bringers.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "param {idx} bringers");
+        s
+    };
+
+    let s_pbox =
+        check(0, &["other", "plain_ns"], &[], &[("other", &["W"]), ("plain_ns", &["PBox"])]);
+    let b_v1 = &[("legacy", &["Box"][..]), ("other", &["W"][..]), ("v1", &["Box"][..])];
+    let s_v1 = check(1, &["legacy", "other", "v1"], &[], b_v1);
+    check(
+        2,
+        &["a", "b", "other", "outer"],
+        &[],
+        &[("a", &["NBox"]), ("b", &["NBox"]), ("other", &["W"]), ("outer", &["NBox"])],
+    );
+    check(3, &["legacy", "other", "v1"], &[], b_v1);
+    check(4, &["legacy", "other", "v1"], &[], b_v1);
+    let s_def = check(
+        5,
+        &["def_ns", "other", "plain_ns"],
+        &["DefTag"],
+        &[("def_ns", &["DefTag"]), ("other", &["W"]), ("plain_ns", &["DBox"])],
+    );
+    check(6, &["other"], &[], &[("other", &["WPack"])]);
+    for idx in [7, 8, 9] {
+        check(idx, &[], &[], &[]);
+    }
+
+    for (dep, conc_idx) in [(&s_pbox, 10), (&s_v1, 11), (&s_def, 12)] {
+        let s_conc = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_args", conc_idx));
+        assert_eq!(dep.namespaces, s_conc.namespaces);
+        assert_eq!(u.assoc_bringers(dep), u.assoc_bringers(&s_conc));
+    }
+}
+
+/// WP-4851 ([basic.lookup.argdep]/3.3, C++23 /3.2; [namespace.def]/7):
+/// expanded and variadic alias templates in dependent arguments contribute only
+/// the aliased type's guaranteed entities (never `alias_ns`, dropped args, or
+/// pack expansions).
+#[test]
+fn associated_entities_dependent_alias_template_args() {
+    let u = parse(
+        "namespace legacy {\n\
+           inline namespace v1 {\n\
+             template<class T> struct Box {};\n\
+             template<class... Xs> struct Tuple {};\n\
+           }\n\
+         }\n\
+         namespace extra_ns { struct Tag {}; }\n\
+         namespace plain_ns { template<class T> struct PBox {}; }\n\
+         namespace other {\n\
+           template<class X> struct W {};\n\
+           template<class... Xs> struct WPack {};\n\
+         }\n\
+         namespace alias_ns {\n\
+           template<class X> using BoxAlias = plain_ns::PBox<X>;\n\
+           template<class X> using InlBoxAlias = legacy::v1::Box<X>;\n\
+           template<class X> using DepAlias = typename X::Inner;\n\
+           template<class X> using IdAlias = X;\n\
+           template<class... Xs> using TupleAlias = legacy::v1::Tuple<Xs...>;\n\
+           template<class... Xs> using TagTupleAlias = legacy::v1::Tuple<extra_ns::Tag, Xs...>;\n\
+           template<class A, class... Xs> using DropHeadAlias = legacy::v1::Tuple<int, Xs...>;\n\
+           template<class... Xs> using PackWrapAlias = other::WPack<legacy::v1::Box<Xs>...>;\n\
+           template<class A, class... Xs> using IdHeadAlias = A;\n\
+           template<class A, class... Xs> using DepHeadAlias = typename A::Inner;\n\
+         }\n\
+         template<class T, class... Ts>\n\
+         void f_aliases(\n\
+           const other::W<alias_ns::BoxAlias<T>>&,\n\
+           const other::W<alias_ns::InlBoxAlias<T>>&,\n\
+           const alias_ns::TupleAlias<Ts...>&,\n\
+           const other::W<alias_ns::TupleAlias<Ts..., plain_ns::PBox<T>>>&,\n\
+           const alias_ns::TagTupleAlias<Ts...>&,\n\
+           const alias_ns::DropHeadAlias<plain_ns::PBox<T>, Ts...>&,\n\
+           const alias_ns::PackWrapAlias<Ts...>&,\n\
+           const other::W<alias_ns::DepAlias<T>>&,\n\
+           const other::W<alias_ns::IdAlias<T>>&,\n\
+           const alias_ns::IdHeadAlias<T, Ts...>&,\n\
+           const alias_ns::DepHeadAlias<T, Ts...>&\n\
+         );\n",
+    );
+
+    let check = |idx: usize, ns: &[&str], cls: &[&str], bringers: &[(&str, &[&str])]| {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_aliases", idx));
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "alias param {idx} assoc");
+        let exp: Vec<_> = bringers.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "alias param {idx} bringers");
+    };
+
+    check(0, &["other", "plain_ns"], &[], &[("other", &["W"]), ("plain_ns", &["PBox"])]);
+    check(
+        1,
+        &["legacy", "other", "v1"],
+        &[],
+        &[("legacy", &["Box"]), ("other", &["W"]), ("v1", &["Box"])],
+    );
+    check(2, &["legacy", "v1"], &[], &[("legacy", &["Tuple"]), ("v1", &["Tuple"])]);
+    check(
+        3,
+        &["legacy", "other", "plain_ns", "v1"],
+        &[],
+        &[("legacy", &["Tuple"]), ("other", &["W"]), ("plain_ns", &["PBox"]), ("v1", &["Tuple"])],
+    );
+    check(
+        4,
+        &["extra_ns", "legacy", "v1"],
+        &["Tag"],
+        &[("extra_ns", &["Tag"]), ("legacy", &["Tuple"]), ("v1", &["Tuple"])],
+    );
+    check(5, &["legacy", "v1"], &[], &[("legacy", &["Tuple"]), ("v1", &["Tuple"])]);
+    check(6, &["other"], &[], &[("other", &["WPack"])]);
+    check(7, &["other"], &[], &[("other", &["W"])]);
+    check(8, &["other"], &[], &[("other", &["W"])]);
+    check(9, &[], &[], &[]);
+    check(10, &[], &[], &[]);
+}
+
+/// WP-4851 (C++26 [basic.lookup.argdep]/3.3, C++23 /3.2; [temp.arg.template]/1):
+/// type template template arguments associate both class templates and alias
+/// templates (plain, inline-namespace, member, using-declared, and guaranteed
+/// dependent member type templates) while excluding conflicting member
+/// specializations and unexpanded template template pack expansions, with
+/// dependent/concrete agreement.
+#[test]
+fn associated_entities_dependent_template_template_args() {
+    let u = parse(
+        "namespace legacy { inline namespace v1 { template<class T> struct Box {}; } }\n\
+         namespace plain_ns {\n\
+           template<class T> struct PBox {};\n\
+           template<class T> struct POuter {\n\
+             template<class U> struct PInner {}; template<class U> using PAlias = U;\n\
+           };\n\
+         }\n\
+         namespace spec_ns {\n\
+           template<class T> struct Special { template<class U> struct Nested {}; };\n\
+           template<> struct Special<int> { template<class U> static constexpr int Nested = 0; };\n\
+           template<class T> struct BothType { template<class U> struct Nested {}; };\n\
+           template<> struct BothType<int> { template<class U> using Nested = U; };\n\
+         }\n\
+         namespace host_ns {\n\
+           struct Host { template<class T> struct HBox {}; template<class T> using HAlias = T; };\n\
+         }\n\
+         namespace alias_ns { template<class X> using BoxAlias = plain_ns::PBox<X>; }\n\
+         namespace alias_inl { inline namespace av1 { template<class X> using InlAlias = X; } }\n\
+         namespace u_ns { using legacy::v1::Box; using alias_ns::BoxAlias; }\n\
+         namespace other {\n\
+           template<template<class> class TT, class T = int> struct WT {};\n\
+           template<template<class> class... TTs> struct WTPack {};\n\
+         }\n\
+         template<class T, class... Ts, template<class> class... TTs>\n\
+         void f_tt(\n\
+           const other::WT<plain_ns::PBox, T>&, const other::WT<legacy::v1::Box, T>&,\n\
+           const other::WT<host_ns::Host::HBox, T>&, const other::WT<u_ns::Box, T>&,\n\
+           const other::WT<plain_ns::POuter<T>::template PInner, T>&,\n\
+           const other::WT<plain_ns::POuter<T>::template PAlias, T>&,\n\
+           const other::WT<spec_ns::Special<T>::template Nested, T>&,\n\
+           const other::WT<spec_ns::BothType<T>::template Nested, T>&,\n\
+           const other::WT<alias_ns::BoxAlias, T>&, const other::WT<alias_inl::av1::InlAlias, T>&,\n\
+           const other::WT<host_ns::Host::HAlias, T>&, const other::WT<u_ns::BoxAlias, T>&,\n\
+           const other::WTPack<TTs...>&, const other::WTPack<plain_ns::POuter<Ts>::template PInner...>&,\n\
+           const other::WTPack<legacy::v1::Box, TTs...>&,\n\
+           const other::WT<legacy::v1::Box, int>&, const other::WT<alias_ns::BoxAlias, int>&,\n\
+           const other::WT<alias_inl::av1::InlAlias, int>&, const other::WT<host_ns::Host::HAlias, int>&\n\
+         );\n",
+    );
+
+    let check = |idx: usize, ns: &[&str], cls: &[&str], bringers: &[(&str, &[&str])]| {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_tt", idx));
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "tt param {idx} assoc");
+        let exp: Vec<_> = bringers.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "tt param {idx} bringers");
+        s
+    };
+
+    check(0, &["other", "plain_ns"], &[], &[("other", &["WT"]), ("plain_ns", &["PBox"])]);
+    let b_v1 = &[("legacy", &["Box"][..]), ("other", &["WT"][..]), ("v1", &["Box"][..])];
+    let s_tt_v1 = check(1, &["legacy", "other", "v1"], &[], b_v1);
+    check(
+        2,
+        &["host_ns", "other"],
+        &["Host"],
+        &[("host_ns", &["HBox", "Host"]), ("other", &["WT"])],
+    );
+    check(3, &["legacy", "other", "v1"], &[], b_v1);
+    check(4, &["other", "plain_ns"], &[], &[("other", &["WT"]), ("plain_ns", &["PInner"])]);
+    check(5, &["other", "plain_ns"], &[], &[("other", &["WT"]), ("plain_ns", &["PAlias"])]);
+    check(6, &["other"], &[], &[("other", &["WT"])]);
+    check(7, &["other", "spec_ns"], &[], &[("other", &["WT"]), ("spec_ns", &["Nested"])]);
+    let s_alias =
+        check(8, &["alias_ns", "other"], &[], &[("alias_ns", &["BoxAlias"]), ("other", &["WT"])]);
+    let s_alias_inl = check(
+        9,
+        &["alias_inl", "av1", "other"],
+        &[],
+        &[("alias_inl", &["InlAlias"]), ("av1", &["InlAlias"]), ("other", &["WT"])],
+    );
+    let s_alias_mem = check(
+        10,
+        &["host_ns", "other"],
+        &["Host"],
+        &[("host_ns", &["HAlias", "Host"]), ("other", &["WT"])],
+    );
+    check(11, &["alias_ns", "other"], &[], &[("alias_ns", &["BoxAlias"]), ("other", &["WT"])]);
+    check(12, &["other"], &[], &[("other", &["WTPack"])]);
+    check(13, &["other"], &[], &[("other", &["WTPack"])]);
+    check(
+        14,
+        &["legacy", "other", "v1"],
+        &[],
+        &[("legacy", &["Box"]), ("other", &["WTPack"]), ("v1", &["Box"])],
+    );
+
+    for (dep, conc_idx) in [(&s_tt_v1, 15), (&s_alias, 16), (&s_alias_inl, 17), (&s_alias_mem, 18)]
+    {
+        let s_conc = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_tt", conc_idx));
+        assert_eq!(dep.namespaces, s_conc.namespaces, "concrete agreement ns idx {conc_idx}");
+        assert_eq!(
+            u.assoc_bringers(dep),
+            u.assoc_bringers(&s_conc),
+            "concrete agreement bringers idx {conc_idx}"
+        );
+    }
+}
+
+/// WP-4851 (C++26 [basic.lookup.argdep]/3.3 Note 3, P2841R7): variable
+/// template template arguments and concept template arguments do not
+/// contribute to the set of associated entities in either dependent queries or
+/// concrete specializations.
+#[test]
+fn associated_entities_p2841_var_and_concept_template_args() {
+    let u = parse(
+        "namespace plain_ns {\n\
+           template<class T> struct POuter {\n\
+             template<class U> static constexpr int PVar = 0;\n\
+           };\n\
+         }\n\
+         namespace host_ns {\n\
+           struct Host { template<class T> static constexpr int HVar = 0; };\n\
+         }\n\
+         namespace var_ns { template<class X> constexpr int V = 1; }\n\
+         namespace con_ns { template<class X> concept C = true; }\n\
+         namespace other {\n\
+           template<template<class> auto V, class T = int> struct WVar {};\n\
+           template<template<class> concept C, class T = int> struct WCon {};\n\
+         }\n\
+         template<class T>\n\
+         void f_p2841(\n\
+           const other::WVar<var_ns::V, T>&,\n\
+           const other::WVar<host_ns::Host::HVar, T>&,\n\
+           const other::WVar<plain_ns::POuter<T>::template PVar, T>&,\n\
+           const other::WCon<con_ns::C, T>&,\n\
+           const other::WVar<var_ns::V, int>&,\n\
+           const other::WCon<con_ns::C, int>&\n\
+         );\n",
+    );
+
+    let check = |idx: usize, bringer: &str| {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_p2841", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["other"]), vec![], vec![]), "p2841 param {idx}");
+        assert_eq!(
+            u.assoc_bringers(&s),
+            vec![("other".to_owned(), strs(&[bringer]))],
+            "p2841 bringers {idx}"
+        );
+        s
+    };
+
+    let s_var = check(0, "WVar");
+    check(1, "WVar");
+    check(2, "WVar");
+    let s_con = check(3, "WCon");
+    for (dep, conc_idx) in [(&s_var, 4), (&s_con, 5)] {
+        let s_conc =
+            associated_entities_with_bringers(&u.ast, u.fn_param_type("f_p2841", conc_idx));
+        assert_eq!(dep.namespaces, s_conc.namespaces, "concrete agreement ns idx {conc_idx}");
+        assert_eq!(
+            u.assoc_bringers(dep),
+            u.assoc_bringers(&s_conc),
+            "concrete agreement bringers idx {conc_idx}"
+        );
+    }
+}
+
 fn opts(value: Visibility, inlines_hidden: bool) -> VisibilityOptions {
     VisibilityOptions { value, ty: value, inlines_hidden, ..VisibilityOptions::default() }
 }
