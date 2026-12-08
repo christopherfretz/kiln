@@ -3941,9 +3941,42 @@ variables, functions, their parameters and locals, classes and
 enumerations (their own declarations; their members are inside their
 bodies), templates and their parameters, concepts, structured bindings,
 the declarations of lambdas' bodies. `Ast::decl_order(sm)` (a
-`DeclOrder`, in `kiln_ast::decl_order`, built from the §19 table in one
-walk) answers `contains(d)`: `d` has a row, this unit owns it, and it is
-none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off form.
+`DeclOrder`, in `kiln_ast::decl_order`, O(1) to construct) answers
+`contains(d)` (`d`'s first §19 row exists, this unit owns `d`, and `d`
+is none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off
+form) and `locus_order(a, b) -> Option<Ordering>` (WP-4760).
+
+**The query (`DeclOrder::locus_order`, WP-4760).** Clients comparing the
+declaration order of two declarations call only `locus_order(a, b)`,
+never raw `DeclId` order or raw source positions:
+
+- `Some(o)` certifies that the true locus order ([basic.scope.pdecl]) of
+  `a` and `b` is `o`.
+- `locus_order` is antisymmetric: `locus_order(a, b) ==
+  locus_order(b, a).map(Ordering::reverse)`.
+- `locus_order(a, b) == Some(Ordering::Equal)` holds **exactly** when
+  `a == b`.
+- `None` is always allowed when `DeclOrder` cannot prove the order;
+  clients fail closed on `None`. `DeclOrder` never answers `Some(Less)`
+  or `Some(Greater)` without proof.
+
+`locus_order` certifies two tiers:
+
+1. **Ordered class (Tier (i)).** Both declarations satisfy `contains(a)
+   && contains(b)`: `Some(a.cmp(&b))` (O(1), including declarations
+   written inside one macro expansion such as `#define M using namespace
+   al; struct A {};` then `M`, or a default-argument lambda
+   `int f(int x = [] { using namespace N; return 0; }());`).
+2. **Separated locus bounds (Tier (ii)).** Otherwise, for two
+   unit-owned non-specialization declarations with valid, non-inverted
+   locus bounds (`DeclOrder::locus` in `tu_position`), strict separation
+   `a.hi < b.lo` certifies `Some(Ordering::Less)` and `b.hi < a.lo`
+   certifies `Some(Ordering::Greater)`. Tier (ii) keeps plain-source
+   exempt declarations (inside class bodies, enum-bases, and trailing
+   requires-clauses) ordered against declarations outside their macro
+   expansion, while declarations collapsed into one macro expansion
+   (where `tu_position` cannot separate an exempt declaration from its
+   enclosing or neighboring declaration) return `None`.
 
 **The guarantee.** For two declarations `a` and `b` of the ordered
 class, `a < b` exactly when `a`'s locus ([basic.scope.pdecl]) precedes
@@ -3975,13 +4008,13 @@ locus:
 - a for-range-declaration's variables (and an expansion statement's)
   after the for-range-initializer ([stmt.ranged]/1, [stmt.expand]).
 
-Macro expansions change nothing (the tokens reach the parser in order:
-`#define M using namespace al; struct A {};` then `M` gives `al` < the
-directive < `A`). Comparing two `DeclId`s is O(1); the client needs no
-position.
-
 **Exemptions** (each confirmed by the investigation, WP-3900;
-`DeclOrder::contains` is false for each):
+`DeclOrder::contains` is false for each). The parser marks
+`DeclExtent::order_exempt` directly on every §19 row created inside an
+exempt region (carried in PCH snapshots, §19.2; WP-4760), rather than
+re-deriving region containment from source positions, so every exempt
+region holds identically regardless of how macro expansions, nested
+macros, macro arguments, or token pasting project its endpoints:
 
 - *Class bodies.* Member function bodies, default arguments, default
   member initializers and exception specifications are parsed when the
@@ -3990,34 +4023,30 @@ position.
   their declarations (locals, using-directives, lambdas' locals, a class
   an elaborated-type-specifier in a late-parsed default argument
   declares at namespace scope) follow members written after them. Every
-  declaration written in a class body is exempt: `DeclOrder` checks both
-  enclosing non-lambda class ancestors in `DeclArena::lexical_ctx`
-  (stopping at lambda closures and counting a class only when the
-  declaration's anchor lies within that class's body extent in token
-  expansion order; WP-4756) and exempt-region intervals `[body.lo,
-  body.hi)` in token expansion order (so macro-spelled class bodies,
-  lambdas inside class bodies, and namespace-scoped declarations written
-  inside class bodies are exempt even when both braces come from one
-  macro expansion, while base-clause lambdas, out-of-line member
-  definitions and initializers, and explicit-instantiation declarator
-  parameters remain ordered).
+  declaration parsed inside a class body's `{ ... }` or its delayed
+  complete-class replay phases has `order_exempt = true` (including
+  nested classes, lambdas inside class bodies, and classes opened in a
+  file and closed by a macro; base-clauses, out-of-line member
+  definitions and initializers, explicit-instantiation declarator
+  parameters, and declarations following the closing `}` inside the same
+  macro remain ordered).
 - *Trailing requires-clauses.* A function's trailing requires-clause is
   parsed before sema makes the function, since it takes part in
   matching redeclarations ([basic.scope.scope]/4), so the declarations
   in it (a requires-expression's parameters, lambdas' declarations, a
   class an elaborated-type-specifier there declares) precede the
   function and its template although its locus is before them: `void
-  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. The
-  declarations written from the start of the clause's expression to the
-  function's body (or the end of its declaration) in token expansion
-  order are exempt; the function itself is not.
+  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. Every
+  declaration parsed inside a function declarator's trailing
+  requires-clause has `order_exempt = true`; the function itself does
+  not.
 - *Enum-bases.* A named enumeration's enum-base is parsed before sema
   makes the enumeration, since its fixed underlying type takes part in
   matching redeclarations, so the declarations in it precede the
   enumeration although its locus is before them (`enum E :
-  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). The declarations written
-  between the enumeration's name and its body in token expansion order
-  are exempt; the enumeration is not.
+  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). Every declaration parsed
+  inside a named enumeration's enum-base has `order_exempt = true`; the
+  enumeration and its enumerators do not.
 - *Specializations.* An explicit specialization or explicit
   instantiation of a class, function or variable template, or of a
   member of a class template specialization, is keyed by the
@@ -4044,11 +4073,13 @@ classifies names), and a PCH snapshot restores its prefix's
 declarations before the main file's, in their own order.
 
 **The verifier.** `DeclOrder::violations` (`Ast::decl_order_violations(sm)`)
-walks the §19 rows in `DeclId` order, skipping the declarations
-`contains` rejects (it checks labels as below). From each row it bounds
-where the declaration's locus can be, in translation-unit order
-(`decl_order::tu_position`: the `#include` chain down to the file
-location, the expansion point for a macro token):
+walks the §19 rows in `DeclId` order using the exact same membership
+predicate as `contains` (checking each declaration's first row when
+`contains` holds). From each row it bounds where the declaration's locus
+can be, in token expansion order (`tu_position` refined by the
+root-to-leaf macro expansion path, so misorders both across files /
+separate macro invocations and inside a single collapsed macro expansion
+are caught; WP-4760):
 
 - exactly, for the kinds whose locus is a token: a class, enumeration,
   namespace or concept at the end of its name; a template parameter,
@@ -4059,7 +4090,6 @@ location, the expansion point for a macro token):
   initializer (a variable), of its trailing requires-clause or body (a
   function), or the end of its row (any other declarator, a
   using-declaration);
-- a label at or before its definition's name;
 - a structured binding, and a variable whose row ends with neither a
   `;` nor a `}` (`DeclEnd::Other`: a for-range-declaration's, a
   condition's), at or after its name only: the row does not bound a
@@ -4067,14 +4097,11 @@ location, the expansion point for a macro token):
 
 It reports each declaration whose latest possible locus is before the
 earliest possible locus of a declaration with a smaller `DeclId`. Its
-limits: the tokens of one macro expansion compare equal (their
-locations follow the order the expansion allocated them in, not the
-order the parser reads them: a macro argument's tokens are not where
-its parameter is); a declarator made early or late within its bounds
+limits: a declarator made early or late within its bounds
 (a parameter made after its default argument, a variable after its
 initializer's first token) is not caught; structured bindings,
 for-range and condition variables are checked only against the
-declarations after them; labels only against those before them.
+declarations after them.
 `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s environment turns the table on
 and reports each violation as the error `kiln internal check failed
 (KILN_DECL_ORDER_VERIFY): ...` (`drv_verify_decl_order`), so
@@ -14002,8 +14029,9 @@ kiln token locations (§19.6). An absent part is `Span::INVALID` /
 | `body` | `Span` (8) | a function body with its ctor-initializer and a function-try-block's handlers; the braces of a class, enumeration, namespace, linkage specification, `export` block or consteval block; `= default`, `= delete` (with its reason) or `= 0` |
 | `specs_end` | `Loc` (4) | the end of the decl-specifier-seq (§19.5); invalid when there is none (a constructor, a namespace) |
 | `end` | `DeclEnd` (1) | the last token: `Semi` (`;`, `semi()` gives its span), `Brace` (the `}` that ends the body, `full.hi == body.hi`) or `Other` (§19.3) |
+| `order_exempt` | `bool` (1) | true when parsed inside a declaration-order exempt region: class body (including delayed complete-class replay), named enumeration's enum-base, or function's trailing requires-clause (§4.6, WP-4760) |
 
-Three padding bytes remain. 44 bytes for the row plus 4 bytes of index
+Two padding bytes remain. 44 bytes for the row plus 4 bytes of index
 per declaration up to the last one with a row, and 8 more per later row
 of a declaration written more than once under one `DeclId` (§19.1).
 
