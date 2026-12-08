@@ -9061,8 +9061,18 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `spec-miss` for a missing `PatternNode::Type` nor hijacks an unrelated
   standalone `type 'In'` occurrence—and its unqualified qualifier row
   carries the enclosing class specialization's `UsingShadow` in `found`
-  (recovered by local lookup in the enclosing class chain so direct,
-  PCH, and BMI replays agree; WP-4825).
+  (WP-4825, WP-4837). The shadow is recovered by tri-state local lookup
+  (`Found` / `BlockedByLocalDecl` / `NotDeclared`) along enclosing class
+  specializations from innermost outward starting at the row's
+  specialization owner `spec`, falling back through active instantiation
+  frames (`f.entity` then `f.template`, innermost first) only when `spec`
+  is absent (such as `note_written_spec_still_dependent_nns`) or its
+  enclosing chain declares no local member of that name; encountering any
+  class that declares the name locally stops the search immediately—
+  returning the matching `UsingShadow`, or `None` without consulting
+  outer frames when the local declaration is a non-shadow or targets
+  another entity—so direct, PCH, and BMI replays agree without transient
+  side maps.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch

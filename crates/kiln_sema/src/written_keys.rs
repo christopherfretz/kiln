@@ -8907,4 +8907,139 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
     }
+
+    /// WP-4837 (`[basic.lookup.unqual]`, `[namespace.udecl]`, `spec/ast.md` §18.9.4):
+    /// `Sema::nns_using_shadow_for` must be tri-state (`Found` / `BlockedByLocalDecl` /
+    /// `NotDeclared`) so encountering a class that locally declares the name as a
+    /// non-shadow (or as a shadow targeting a different entity) stops immediately
+    /// instead of falling through to outer instantiation frames.
+    ///
+    /// No valid C++ source reaches the `BlockedByLocalDecl` outer-frame fallthrough
+    /// today because an unqualified `REF_DEPENDENT`, non-member `RefRole::Nns` entry
+    /// is only produced from `TypeView::UnresolvedUsing` when the innermost declaring
+    /// class itself declares a dependent `using typename`; this unit test pins all
+    /// three outcomes directly on `Sema`.
+    #[test]
+    fn wp4837_nns_using_shadow_for_stops_at_local_non_shadow_decl() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let in_name = DeclName::ident(s.ast.symbols().intern("In"));
+            let base_name = DeclName::ident(s.ast.symbols().intern("Base"));
+            let other_name = DeclName::ident(s.ast.symbols().intern("Other"));
+            let outer_name = DeclName::ident(s.ast.symbols().intern("Outer"));
+            let inner_name = DeclName::ident(s.ast.symbols().intern("Inner"));
+            let shadow_other_name = DeclName::ident(s.ast.symbols().intern("ShadowOther"));
+            let empty_name = DeclName::ident(s.ast.symbols().intern("Empty"));
+
+            let base = s.builder().record(
+                DeclHead::new(tu, base_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let base_in = s.builder().record(
+                DeclHead::new(base, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other = s.builder().record(
+                DeclHead::new(tu, other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other_in = s.builder().record(
+                DeclHead::new(other, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Outer class specialization holding `UsingShadow Outer::In -> Base::In`.
+            let outer = s.builder().record(
+                DeclHead::new(tu, outer_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let outer_shadow = s.builder().using_shadow(
+                DeclHead::new(outer, in_name, Loc::INVALID),
+                base_in,
+                None,
+            );
+
+            // Inner class declaring its own local non-shadow `struct In {};`.
+            let inner = s.builder().record(
+                DeclHead::new(tu, inner_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _inner_in = s.builder().record(
+                DeclHead::new(inner, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Class declaring a local `UsingShadow` targeting a *different* `Other::In`.
+            let shadow_other = s.builder().record(
+                DeclHead::new(tu, shadow_other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _wrong_shadow = s.builder().using_shadow(
+                DeclHead::new(shadow_other, in_name, Loc::INVALID),
+                other_in,
+                None,
+            );
+
+            // Class with no local `In` declaration at all (`NotDeclared`).
+            let empty = s.builder().record(
+                DeclHead::new(tu, empty_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            let q = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                qualifier: RefQualifier::NONE,
+                enclosing: None,
+                role: RefRole::Nns,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            };
+
+            // Push `Outer` as an active outer instantiation frame.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer, outer, Loc::INVALID));
+
+            // 1. Direct match on `spec = Some(outer)` -> `Found(outer_shadow)`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(outer)), Some(outer_shadow));
+
+            // 2. `spec = Some(inner)` hits local non-shadow `Inner::In` -> `BlockedByLocalDecl`,
+            //    must stop immediately and NOT fall through to outer `Outer` frame.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(inner)), None);
+
+            // 3. `spec = Some(shadow_other)` hits local shadow targeting `Other::In` ->
+            //    `BlockedByLocalDecl`, must stop immediately and NOT fall through to `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(shadow_other)), None);
+
+            // 4. `spec = Some(empty)` finds `NotDeclared`, so fallback reaches outer `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(empty)), Some(outer_shadow));
+
+            // 5. `spec = None` fallback with `inner` pushed on top of `outer` -> inner frame
+            //    hits `BlockedByLocalDecl` and stops before reaching `outer`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, inner, inner, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), None);
+            s.pop_inst_frame();
+
+            // 6. `spec = None` fallback with `empty` pushed on top of `outer` -> `NotDeclared`
+            //    on `empty` continues to outer `outer` frame and returns `Some(outer_shadow)`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, empty, empty, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), Some(outer_shadow));
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+        });
+    }
 }

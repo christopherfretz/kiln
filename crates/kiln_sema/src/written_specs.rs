@@ -2860,17 +2860,36 @@ impl Sema<'_, '_> {
 
     /// Recovers the `UsingShadow` through which an unqualified dependent
     /// qualifier component (`using typename T::In;` followed by `In::k`,
-    /// WP-4825) resolved to `entity`. Walks enclosing class specializations
-    /// from innermost outward, stopping at the first class declaring
-    /// `entity`'s name locally, so direct, PCH, and BMI replays all agree
-    /// without transient side maps.
-    fn nns_using_shadow_for(
+    /// WP-4825, WP-4837) resolved to `entity`.
+    ///
+    /// Walks enclosing class specializations from innermost outward starting
+    /// at `spec` (if present), and—only if no enclosing class on that chain
+    /// declares `entity`'s name locally—falls back through active instantiation
+    /// frames (`inst.stack.frames`, innermost first, checking `f.entity` then
+    /// `f.template`) for callers where `spec` is `None` (such as
+    /// `note_written_spec_still_dependent_nns`).
+    ///
+    /// Lookup is tri-state (`Found` / `BlockedByLocalDecl` / `NotDeclared`):
+    /// encountering any class that declares `entity`'s name locally stops the
+    /// search immediately—returning `Some(shadow)` if a local `UsingShadow`
+    /// targets `entity`, or `None` without continuing to outer instantiation
+    /// frames if the local declaration is a non-shadow or shadows a different
+    /// target (`[basic.lookup.unqual]`, `[namespace.udecl]`). Direct, PCH, and
+    /// BMI replays therefore agree without transient side maps.
+    pub(crate) fn nns_using_shadow_for(
         &self,
         q: &kiln_ast::written_refs::WrittenRef,
         entity: DeclId,
         prefix_cls: Option<DeclId>,
         spec: Option<DeclId>,
     ) -> Option<DeclId> {
+        #[derive(Clone, Copy)]
+        enum ChainLookup {
+            Found(DeclId),
+            BlockedByLocalDecl,
+            NotDeclared,
+        }
+
         if prefix_cls.is_some()
             || q.qualifier.link() != QualLink::None
             || q.flags & REF_MEMBER != 0
@@ -2883,32 +2902,41 @@ impl Sema<'_, '_> {
             return None;
         }
         let target = self.ast.first(entity);
-        let lookup_chain = |start: DeclId| {
+        let lookup_chain = |start: DeclId| -> ChainLookup {
             let mut cur = Some(start);
             for _ in 0..16 {
-                let d = cur?;
+                let Some(d) = cur else { break };
                 if kiln_ast::assoc::is_class_kind(self.kind_of(d)) {
                     let cls = self.ast.definition(d).unwrap_or(d);
                     let local = self.ast.lookup_local(cls, name);
                     if !local.is_empty() {
-                        return local.iter().find(|&s| {
+                        return match local.iter().find(|&s| {
                             self.kind_of(s) == DeclKind::UsingShadow
                                 && self.ast.first(self.ast.strip_shadow(s)) == target
-                        });
+                        }) {
+                            Some(shadow) => ChainLookup::Found(shadow),
+                            None => ChainLookup::BlockedByLocalDecl,
+                        };
                     }
                 }
                 cur = self.ast.decls.get(d).ctx();
             }
-            None
+            ChainLookup::NotDeclared
         };
-        if let Some(s) = spec
-            && let Some(shadow) = lookup_chain(s)
-        {
-            return Some(shadow);
+        if let Some(s) = spec {
+            match lookup_chain(s) {
+                ChainLookup::Found(shadow) => return Some(shadow),
+                ChainLookup::BlockedByLocalDecl => return None,
+                ChainLookup::NotDeclared => {}
+            }
         }
         for f in self.inst.stack.frames.iter().rev() {
-            if let Some(shadow) = lookup_chain(f.entity).or_else(|| lookup_chain(f.template)) {
-                return Some(shadow);
+            for start in [f.entity, f.template] {
+                match lookup_chain(start) {
+                    ChainLookup::Found(shadow) => return Some(shadow),
+                    ChainLookup::BlockedByLocalDecl => return None,
+                    ChainLookup::NotDeclared => {}
+                }
             }
         }
         None
