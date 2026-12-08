@@ -499,10 +499,14 @@ remeasured over three hosted land runs.
 | `lints` | x86_64 | 2.2 | 3.0 | 10 |
 | `unit <group>` (WP-4772: 6 groups, projected) | arm `parse` / `driver-2` | ~17–20 (proj.) | ~21–23 (proj.) | 60 (prov.) |
 | `self-check K/2` | arm 2/2 | 3.0 | 3.8 | 10 |
-| `kiln-22 K/6` | arm 1/6 | 8.3 | 11.0 (x86_64 1/6) | 25 |
+| `kiln-22 K/6` | x86_64 1/6 | ~20 | 25+ (cancelled at 25) | 40 |
 | `kiln-19 K/6` | arm 6/6 | 7.2 | 10.1 (x86_64 6/6) | 25 |
 | `check`, `check-x86_64` (`ci.yml`) | | 0.1 | 0.1 | 5 |
 | `guard` (arm only, WP-1901) | arm | 2.7 | 3.0 | 25 |
+
+`kiln-22 K/6` grew past its 25-minute timeout on hosted land runs in
+December 2026 (x86_64 1/6 and 5/6 cancelled at 25 minutes), so it is
+raised to 40 minutes until it is remeasured.
 
 `guard` had no hosted run when it landed and took `kiln-22`'s 25-minute
 timeout; recent hosted runs measure 1.9–3.0 min (median 2.7, maximum 3.0),

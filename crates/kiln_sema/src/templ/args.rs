@@ -1520,7 +1520,7 @@ impl Sema<'_, '_> {
                 {
                     let dependent_args = self.default_arg_prior_is_dependent(d.args);
                     let root = if dependent_args {
-                        Some(self.ast.types.canonical(t))
+                        Some(self.ast.types.canonical_keeping_arg_exprs(t))
                     } else if prior_list == d.args {
                         Some(t)
                     } else {

@@ -2306,7 +2306,24 @@ impl Sema<'_, '_> {
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
     ) -> ExprId {
-        self.act_on_id_expression_dn_impl(name, loc, qualifier, None)
+        self.act_on_id_expression_dn_impl(name, loc, qualifier, None, None)
+    }
+
+    /// [`Sema::act_on_id_expression_dn`] for an id-expression that is the
+    /// whole operand of unary `&` when `address_operand` (`&C::operator+`,
+    /// `&C::operator int`, and dependent qualified-id substitution).
+    pub fn act_on_id_expression_dn_in(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        qualifier: Option<crate::using::Qualifier>,
+        address_operand: bool,
+    ) -> ExprId {
+        let addr = address_operand && qualifier.is_some();
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let e = self.act_on_id_expression_dn_impl(name, loc, qualifier, None, None);
+        self.address_operand = saved;
+        e
     }
 
     /// Re-resolves an unqualified dependent using-declarator reference
@@ -2320,7 +2337,59 @@ impl Sema<'_, '_> {
         loc: Loc,
         owner: DeclId,
     ) -> ExprId {
-        self.act_on_id_expression_dn_impl(name, loc, None, Some(owner))
+        self.act_on_id_expression_dn_impl(name, loc, None, Some(owner), None)
+    }
+
+    /// Builds an id-expression from an already-instantiated definition-time
+    /// found set (`TemplateTables::dependent_member_found`;
+    /// `[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`,
+    /// WP-4869) instead of re-looking up the name in the complete class.
+    pub(crate) fn act_on_id_expression_dn_with_found(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        qualifier: Option<crate::using::Qualifier>,
+        using_owner: Option<DeclId>,
+        found: Found,
+        address_operand: bool,
+    ) -> ExprId {
+        let addr = address_operand && qualifier.is_some();
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let e = self.act_on_id_expression_dn_impl(name, loc, qualifier, using_owner, Some(found));
+        self.address_operand = saved;
+        e
+    }
+
+    /// Extracts the parallel definition-time found declarations (`found.found`,
+    /// falling back to `found.decls` per slot) and records them on
+    /// `CXXDependentScopeMemberExpr` `e` (spec/ast.md §8.10; WP-4869).
+    pub(crate) fn note_dep_member_found_from(&mut self, e: ExprId, found: &Found) {
+        if found.decls.is_empty() {
+            return;
+        }
+        let decls: Vec<DeclId> = found
+            .decls
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| found.found.get(i).copied().unwrap_or(d))
+            .collect();
+        self.ast.note_dependent_member_found(e, &decls);
+    }
+
+    /// True when class `rec` is currently being defined (inside its class body
+    /// before `}`, i.e. a non-complete-class context of `rec`).
+    pub(crate) fn is_being_defined(&self, rec: DeclId) -> bool {
+        let first = self.ast.first(rec);
+        self.defining.iter().any(|&d| self.ast.first(d) == first)
+    }
+
+    /// True when every declaration in `found` is declared directly in `rec`.
+    pub(crate) fn found_all_direct_in(&self, rec: DeclId, found: &[DeclId]) -> bool {
+        let first = self.ast.first(rec);
+        !found.is_empty()
+            && found
+                .iter()
+                .all(|&f| self.ast.semantic_parent(f).is_some_and(|p| self.ast.first(p) == first))
     }
 
     /// The enclosing class (`CXXRecord`) that declared an
@@ -2342,7 +2411,9 @@ impl Sema<'_, '_> {
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
         using_owner: Option<DeclId>,
+        pre_found: Option<Found>,
     ) -> ExprId {
+        let has_pre_found = pre_found.is_some();
         let classified = std::mem::take(&mut self.classified_call_ref);
         let written = qualifier;
         let nns = qualifier.map(|q| q.nns);
@@ -2352,37 +2423,48 @@ impl Sema<'_, '_> {
         // (`operator T()`) is type-dependent ([temp.dep.expr]/3): in a
         // member function it is an implicit `this->operator T`, looked up
         // at instantiation (clang `ActOnDependentIdExpression`).
-        if qualifier.is_none()
+        if !has_pre_found
+            && qualifier.is_none()
             && using_owner.is_none()
             && self.is_dependent_conversion_name(name)
             && self.current_this().is_some()
         {
             return self.builder().dependent_member(None, true, name, false, None, None, loc);
         }
-        if using_owner.is_none() {
+        if !has_pre_found && using_owner.is_none() {
             self.declare_global_new_delete_for(name, qualifier);
         }
-        match qualifier.or(using_owner) {
-            Some(q) => self.declare_implicit_named(q, name),
-            None => self.declare_implicit_named_in_scope(name),
-        }
-        let (found, walk_prov) = match (qualifier, using_owner) {
-            (Some(q), _) => self.lookup_qualified_expr_name(q, name),
-            (None, Some(o)) => (self.lookup_qualified_dn(o, name, LookupKind::Ordinary), None),
-            (None, None) if self.records_written_refs() && self.inst.stack.is_empty() => {
-                let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
-                (f, Some(p))
+        if !has_pre_found {
+            match qualifier.or(using_owner) {
+                Some(q) => self.declare_implicit_named(q, name),
+                None => self.declare_implicit_named_in_scope(name),
             }
-            (None, None) => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
+        }
+        let (found, walk_prov) = match pre_found {
+            Some(f) => (f, None),
+            None => match (qualifier, using_owner) {
+                (Some(q), _) => self.lookup_qualified_expr_name(q, name),
+                (None, Some(o)) => (self.lookup_qualified_dn(o, name, LookupKind::Ordinary), None),
+                (None, None) if self.records_written_refs() && self.inst.stack.is_empty() => {
+                    let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
+                    (f, Some(p))
+                }
+                (None, None) => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
+            },
         };
-        let found = self.conversion_template_fallback(found, qualifier.or(using_owner), name, loc);
+        let found = if has_pre_found {
+            found
+        } else {
+            self.conversion_template_fallback(found, qualifier.or(using_owner), name, loc)
+        };
         if self.diagnose_member_ambiguity(&found, name, loc) {
             return self.recover_err(&[], loc);
         }
         // A builtin whose visible declarations are all invalid
         // redeclarations of it (spec/sema.md §5.4): clang's lookup finds
         // its implicit declaration too.
-        if using_owner.is_none()
+        if !has_pre_found
+            && using_owner.is_none()
             && qualifier.is_none_or(|q| q == self.ast.tu)
             && !found.decls.is_empty()
             && found.decls.iter().all(|&d| {
@@ -2426,7 +2508,8 @@ impl Sema<'_, '_> {
         let Some(&d) = found.decls.first() else {
             // A builtin is declared in the global namespace on first use,
             // so `::__builtin_memmove` names it too (clang).
-            if using_owner.is_none()
+            if !has_pre_found
+                && using_owner.is_none()
                 && qualifier.is_none_or(|q| q == self.ast.tu)
                 && let Some(sym) = name.as_ident()
                 && let Some(b) = self.lookup_builtin(sym, loc)
@@ -2435,7 +2518,8 @@ impl Sema<'_, '_> {
                 self.set_qualified_begin(e, begin, loc);
                 return e;
             }
-            if qualifier.is_none()
+            if !has_pre_found
+                && qualifier.is_none()
                 && using_owner.is_none()
                 && self.deferring_call_ref
                 && Self::undeclared_use_id(name) == DiagId::sema_undeclared_use
@@ -2453,7 +2537,8 @@ impl Sema<'_, '_> {
             // at instantiation (libc++ test support's
             // `return (UnwrapAdaptor::c);`), as is `E::x` with `E` an
             // opaque member enumeration of a class template.
-            if let (Some(ctx), Some(nns), Some(b)) = (qualifier, nns, begin)
+            if !has_pre_found
+                && let (Some(ctx), Some(nns), Some(b)) = (qualifier, nns, begin)
                 && matches!(self.kind_of(ctx), DeclKind::CXXRecord | DeclKind::Enum)
                 && let Some(n) =
                     self.unknown_specialization_nns(crate::using::Qualifier { ctx, nns, loc: b })
@@ -2463,7 +2548,8 @@ impl Sema<'_, '_> {
             // A declaration that is reachable but not visible: clang's
             // missing-import error, then the name is used as found
             // ([module.reach], spec/modules.md §5).
-            if using_owner.is_none()
+            if !has_pre_found
+                && using_owner.is_none()
                 && let Some(f) = self.module_hidden_lookup(name, qualifier, LookupKind::Ordinary)
             {
                 self.module_diagnose_hidden(&f, name, loc);
@@ -2511,6 +2597,7 @@ impl Sema<'_, '_> {
             {
                 self.ast.note_dependent_using_owner(e, owner);
             }
+            self.note_dep_member_found_from(e, &found);
             self.set_overload_begin(e, begin, loc);
             return e;
         }
@@ -2616,14 +2703,14 @@ impl Sema<'_, '_> {
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());
         }
-        // `&N::f` naming an overload set stays the qualified name, not
-        // `this->N::f`: an address-of operand forms no implicit member
-        // access ([expr.unary.op]/3), so the set is resolved against the
-        // target type ([over.over]) even when `N` turns out unrelated to
-        // the instantiated class (WP-715).
-        let addr_set = self.address_operand && valid.len() > 1;
+        // `&N::f` stays the qualified name, not `this->N::f`: an address-of
+        // operand forms no implicit member access ([expr.unary.op]/3), so a
+        // single member forms a pointer to member without touching `this` and
+        // an overload set is resolved against the target type ([over.over])
+        // even when `N` turns out unrelated to the instantiated class (WP-715).
+        let addr_qualified = self.address_operand && nns.is_some();
         if fns
-            && !addr_set
+            && !addr_qualified
             && found.naming.is_some()
             && valid.iter().any(|&x| self.member_via_dependent_base(x))
             && let Some((this_ty, _)) = self.this_class()
@@ -2678,6 +2765,7 @@ impl Sema<'_, '_> {
             {
                 self.ast.note_dependent_using_owner(e, owner);
             }
+            self.ast.note_dependent_member_found(e, &[d]);
             self.set_overload_begin(e, begin, loc);
             return e;
         }
@@ -2700,7 +2788,8 @@ impl Sema<'_, '_> {
             self.check_member_access(via, naming, object, loc);
         }
         if self.is_class_member_ref(d) {
-            if self.member_via_dependent_base(d)
+            if !(self.address_operand && nns.is_some())
+                && self.member_via_dependent_base(d)
                 && let Some((this_ty, _)) = self.this_class()
             {
                 let e = self.dependent_implicit_member(this_ty, name, nns, loc);
@@ -2826,6 +2915,13 @@ impl Sema<'_, '_> {
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,
     ) -> Option<ExprId> {
+        // `&C::f` naming a qualified overload set forms a pointer to member
+        // ([expr.unary.op]/3), never an implicit `this->C::f` (which would
+        // capture `this` in a lambda or trigger a static member function
+        // declaration's `this` watch, [expr.prim.this]/3).
+        if self.address_operand && nns.is_some() {
+            return None;
+        }
         let instance = |s: &Self, d: DeclId| {
             let d = if s.kind_of(d) == DeclKind::FunctionTemplate {
                 s.pattern_of(d).unwrap_or(d)
@@ -2877,16 +2973,20 @@ impl Sema<'_, '_> {
             // (`try_dependent_member_q`). Overloads that differ only in a
             // dependent `enable_if_t<…, int> = 0` cannot be told apart
             // before then (libc++ `__shared_ptr_emplace`).
+            // [temp.dep.type]: an unqualified name found in a non-dependent
+            // base class binds to that base at definition time and must not
+            // re-lookup into dependent bases at instantiation (WP-4802).
             let b = conv::decay_dependent(self, this);
-            return Some(self.builder().dependent_member(
-                Some(b),
-                true,
-                name,
-                false,
-                nns,
-                None,
-                loc,
-            ));
+            let e = self.builder().dependent_member(Some(b), true, name, false, nns, None, loc);
+            if nns.is_none()
+                && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            if self.is_being_defined(class) && self.found_all_direct_in(class, &via) {
+                self.ast.note_dependent_member_found(e, &via);
+            }
+            return Some(e);
         }
         let set = crate::overload::OvlMember {
             name,
@@ -7232,12 +7332,28 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
+        self.act_on_member_in(base, qual, None, None, name, loc, op_loc, arrow)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_member_in(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        pre_found: Option<Found>,
+        name: DeclName,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
         if self.is_err_expr(base) {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self
+                .act_on_member_in(call, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         }
         // [expr.ref]/7.3.2: a bound member function base (`g.s.x` for a
         // member function `s`) is recovered by calling it, as clang's
@@ -7247,9 +7363,25 @@ impl Sema<'_, '_> {
             if self.is_err_expr(call) {
                 return self.recover_err(&[call], loc);
             }
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self
+                .act_on_member_in(call, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         }
-        if let Some(e) = self.try_dependent_member_q(base, qual, name, None, false, loc, arrow) {
+        if let Some(e) = self.try_dependent_member_q_in(
+            base,
+            qual,
+            name,
+            None,
+            false,
+            loc,
+            arrow,
+            pre_found.is_none(),
+        ) {
+            if let Some(owner) = bound_base {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            if let Some(ref pf) = pre_found {
+                self.note_dep_member_found_from(e, pf);
+            }
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
             }
@@ -7261,6 +7393,8 @@ impl Sema<'_, '_> {
         };
         // clang `LookupMemberExpr`: `v.xy` / `p->xy` on an ext vector.
         if qual.is_none()
+            && bound_base.is_none()
+            && pre_found.is_none()
             && let Some(id) = name.as_ident()
             && let Some(vt) = self.ext_vector_base(base, arrow)
         {
@@ -7270,7 +7404,7 @@ impl Sema<'_, '_> {
             Ok(x) => x,
             Err(e) => return e,
         };
-        self.member_access(base, b, obj_ty, def, arrow, name, qual, loc)
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, bound_base, pre_found, loc)
     }
 
     /// [over.ref]/1: `x->m` on a class `x` is `(x.operator->())->m`;

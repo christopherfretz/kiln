@@ -532,14 +532,11 @@ pub enum FriendKind {
 /// - bit `8` (`name_independent`, 1 bit, WP-041): P2169 `_` placeholder
 ///   declaration (`[basic.scope.scope]/5`). Carried by PCH snapshots; BMI
 ///   images refuse declarations with this bit set (fall back to replay).
-/// - bits `9..=11` (`linkage_cache`, 3 bits, WP-041): cached linkage slot
-///   (`0` = uncomputed; currently no writer, always `0` — sema computes
-///   linkage without this cache). Carried verbatim by PCH snapshots; not
-///   carried by BMI images (always `0`).
-/// - bits `12..=13` (`visibility_cache`, 2 bits, WP-041): cached visibility
-///   slot (currently no writer, always `0` — visibility is computed without
-///   this cache). Carried verbatim by PCH snapshots; not carried by BMI images
-///   (always `0`).
+/// - bits `9..=13` (5 bits, unused / always `0`): freed by WP-4798 after
+///   removing the unused `linkage_cache` (`9..=11`) and `visibility_cache`
+///   (`12..=13`) slots (`DeclArena::set_linkage_cache` had no caller;
+///   `Ast::formal_linkage` and `VisibilityQuery`'s memoized cache handle
+///   linkage and visibility directly).
 /// - bits `14` (`first`, WP-655) and `15` (`definition`, WP-655): arena-owned
 ///   query caches — set, the declaration is its entity's first declaration
 ///   ([`crate::Ast::first`] returns it) or its definition
@@ -645,14 +642,6 @@ impl DeclMisc {
     #[must_use]
     pub const fn with_name_independent(self, v: bool) -> Self {
         self.with_field(8, 1, v as u16)
-    }
-    /// The linkage cache: 0 = not computed, else sema's linkage code + 1.
-    pub const fn linkage_cache(self) -> u8 {
-        self.field(9, 3) as u8
-    }
-    /// The visibility cache (2 bits, sema-defined).
-    pub const fn visibility_cache(self) -> u8 {
-        self.field(12, 2) as u8
     }
     /// The declaration is known to be its entity's first declaration.
     pub const fn is_first(self) -> bool {
@@ -1282,7 +1271,7 @@ impl VarEval {
     }
 }
 
-/// Hot payload of variable kinds (24 bytes, spec/ast.md §4.2).
+/// Hot payload of variable kinds (28 bytes, spec/ast.md §4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub struct VarData {
     /// Redeclaration link.
@@ -1295,6 +1284,19 @@ pub struct VarData {
     pub eval: VarEval,
     /// Template link.
     pub templ: TemplLink,
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects in locus order
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833), or
+    /// [`VarData::NO_LOCAL_INDEX`] when not a block-scope local object.
+    /// Instantiated locals carry their pattern variable's index.
+    pub local_index: u32,
+}
+
+impl VarData {
+    /// Sentinel value of [`VarData::local_index`] for variables that are not
+    /// block-scope local objects (globals, static data members, block-scope
+    /// `extern` declarations, and compiler-synthesized implicit variables).
+    pub const NO_LOCAL_INDEX: u32 = u32::MAX;
 }
 
 /// struct / class / union ([class.pre]).
@@ -2029,11 +2031,17 @@ pub struct ColdDeclData {
     /// to form (`DeclArena::subst_failed`, spec/ast.md §4.1 "Silent
     /// failures"; WP-3281). Every key is `INVALID`.
     pub subst_failed: ColdMap<DeclId, SubstFailedKind>,
-    /// The declared type as written (sugar and placeholder included) of a
-    /// variable whose type was deduced from a placeholder or a function
-    /// whose return type was deduced from a placeholder, recorded only
-    /// when the deduced part contains at least one written expression
-    /// (`DeclArena::written_decl_type`, spec/types.md §8.4; WP-3640).
+    /// The declared type as written before deduction or `[except.handle]/2`
+    /// decay (`DeclArena::written_decl_type`, spec/types.md §8.4):
+    /// - for a variable whose type was deduced from a placeholder or a
+    ///   function whose return type was deduced from a placeholder, recorded
+    ///   only when the deduced part contains at least one written expression
+    ///   (sugar and placeholder included; WP-3640);
+    /// - for a dependent exception-declaration (`VarSpec::is_exception_var`)
+    ///   whose written type is an array or function type before
+    ///   `[except.handle]/2` decay to pointer (WP-4805), so template
+    ///   substitution re-checks the undecayed type (`[dcl.array]/1`,
+    ///   `[except.handle]/2`) and records its written-ref occurrences.
     pub written_decl_type: ColdMap<DeclId, QualType>,
     /// The nested-name-specifier written on a declaration's declarator-id,
     /// tag head, `using enum`, or qualified friend (`Ast::decl_qualifier`,
@@ -2241,6 +2249,7 @@ impl Default for DeclArena {
                 spec: VarSpec::new(),
                 eval: VarEval::default(),
                 templ: TemplLink::NONE,
+                local_index: VarData::NO_LOCAL_INDEX,
             }],
             records: vec![RecordData {
                 redecl: DUMMY_REDECL,
@@ -3128,23 +3137,6 @@ impl DeclArena {
         self.nodes[d.index() as usize].ty = Some(ty);
     }
 
-    /// Stores the linkage/visibility caches of `misc` (cache semantics:
-    /// idempotent; a different value for a computed cache is a bug).
-    ///
-    /// # Panics
-    /// If a cache was already computed with a different value.
-    pub fn set_linkage_cache(&mut self, d: DeclId, linkage: u8, visibility: u8) {
-        assert!(linkage != 0 && linkage < 8 && visibility < 4, "linkage cache out of range");
-        let n = &mut self.nodes[d.index() as usize];
-        let old = n.misc.linkage_cache();
-        assert!(
-            old == 0 || (old == linkage && n.misc.visibility_cache() == visibility),
-            "linkage cache changed"
-        );
-        n.misc =
-            n.misc.with_field(9, 3, u16::from(linkage)).with_field(12, 2, u16::from(visibility));
-    }
-
     /// Sets the access of member `d` ([class.access]), right after the
     /// builder created it: sema knows the current access-specifier, the
     /// typed constructors take only a [`crate::builder::DeclHead`] (WP-066b).
@@ -3305,6 +3297,19 @@ impl DeclArena {
             self.bump_decl_gen();
         }
         r
+    }
+
+    /// Records the block-scope local object index (`Ast::local_index`,
+    /// spec/ast.md §4.2; WP-4833) on variable `v`.
+    pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+        self.var_mut(v).local_index = index;
+    }
+
+    /// The block-scope local object index of declaration `d`
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        let idx = self.var(d)?.local_index;
+        (idx != VarData::NO_LOCAL_INDEX).then_some(idx)
     }
 
     /// Sets late variable bits ([`VarSpec::LATE`]: NRVO).
@@ -7917,9 +7922,10 @@ mod snap_range_tests {
 mod tests {
     use super::{Access, DeclMisc, FriendKind};
 
-    /// Pins the exact 16-bit layout of [`DeclMisc`] (`spec/ast.md` §4.1, WP-4791):
-    /// size, per-field masks, round-trip values, pairwise disjointness, full
-    /// occupancy of all 16 bits, and cache-clearing behavior.
+    /// Pins the exact 16-bit layout of [`DeclMisc`] (`spec/ast.md` §4.1,
+    /// WP-4791, WP-4798): size, per-field masks, round-trip values, pairwise
+    /// disjointness, exhaustive accounting of all 16 bits (including free
+    /// bits 9..=13), and cache-clearing behavior.
     #[test]
     fn decl_misc_bit_layout_is_disjoint_and_exhaustive() {
         assert_eq!(size_of::<DeclMisc>(), 2);
@@ -7969,13 +7975,9 @@ mod tests {
         assert!(DeclMisc(name_independent_mask).name_independent());
         assert!(!DeclMisc::new().name_independent());
 
-        let linkage_cache_mask = DeclMisc::new().with_field(9, 3, 0b111).bits();
-        assert_eq!(linkage_cache_mask, 0b111 << 9);
-        assert_eq!(DeclMisc(linkage_cache_mask).linkage_cache(), 7);
-
-        let visibility_cache_mask = DeclMisc::new().with_field(12, 2, 0b11).bits();
-        assert_eq!(visibility_cache_mask, 0b11 << 12);
-        assert_eq!(DeclMisc(visibility_cache_mask).visibility_cache(), 3);
+        // Bits 9..=13 are free/reserved (WP-4798 removed the unused linkage/visibility caches).
+        let free_mask: u16 = 0b1_1111 << 9;
+        assert_eq!(free_mask, 0x3E00);
 
         let first_mask = DeclMisc::new().with_field(14, 1, 1).bits();
         assert_eq!(first_mask, 1 << 14);
@@ -7987,15 +7989,14 @@ mod tests {
         assert!(DeclMisc(definition_mask).is_definition());
         assert!(!DeclMisc::new().is_definition());
 
-        let fields: [(&str, u16); 10] = [
+        let fields: [(&str, u16); 9] = [
             ("access", access_mask),
             ("friend", friend_mask),
             ("local_extern", local_extern_mask),
             ("expl_inst_directive", expl_inst_directive_mask),
             ("expl_inst_dump_kind", expl_inst_dump_kind_mask),
             ("name_independent", name_independent_mask),
-            ("linkage_cache", linkage_cache_mask),
-            ("visibility_cache", visibility_cache_mask),
+            ("free_9_13", free_mask),
             ("first", first_mask),
             ("definition", definition_mask),
         ];
