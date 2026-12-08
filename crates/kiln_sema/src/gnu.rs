@@ -29,6 +29,7 @@ use crate::lookup::LookupKind;
 #[derive(Debug)]
 pub struct StmtExprScope {
     odr: Vec<ExprId>,
+    tid_uses: Vec<(ExprId, DeclId, Loc)>,
     imm: crate::consteval::SavedImm,
     cleanup: crate::class::CleanupState,
 }
@@ -69,6 +70,7 @@ impl Sema<'_, '_> {
     pub fn act_on_start_stmt_expr(&mut self) -> StmtExprScope {
         StmtExprScope {
             odr: std::mem::take(&mut self.pending_odr),
+            tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             imm: self.take_immediate_state(false),
             cleanup: std::mem::take(&mut self.cleanup),
         }
@@ -120,6 +122,8 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let inner = std::mem::replace(&mut self.pending_odr, scope.odr);
         self.pending_odr.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, scope.tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.restore_immediate_state(scope.imm);
         // clang's `PopExpressionEvaluationContext`: `Cleanup.mergeFrom(
         // ParentCleanup)` (the statements' own full-expressions have

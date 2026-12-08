@@ -45,7 +45,9 @@ struct SavedState {
     prototype_params: Vec<crate::decl::PrototypeFrame>,
     requires_param_scopes: usize,
     deferring_call_ref: bool,
+    deferring_template_id_use: bool,
     deferred_call_refs: Vec<(kiln_ast::ExprId, DeclId)>,
+    pending_tid_uses: Vec<(kiln_ast::ExprId, DeclId, Loc)>,
     cleanup: crate::class::CleanupState,
     extend_collector: Option<Vec<kiln_ast::ExprId>>,
     /// `nsdmi_this` and `this_watch` ([`Sema::take_this_state`]).
@@ -183,7 +185,9 @@ impl Sema<'_, '_> {
             prototype_params: std::mem::take(&mut self.prototype_params),
             requires_param_scopes: std::mem::take(&mut self.requires_param_scopes),
             deferring_call_ref: std::mem::take(&mut self.deferring_call_ref),
+            deferring_template_id_use: std::mem::take(&mut self.deferring_template_id_use),
             deferred_call_refs: std::mem::take(&mut self.deferred_call_refs),
+            pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             cleanup: std::mem::take(&mut self.cleanup),
             extend_collector: self.extend_collector.take(),
             this_state: self.take_this_state(),
@@ -237,7 +241,10 @@ impl Sema<'_, '_> {
         self.prototype_params = saved.prototype_params;
         self.requires_param_scopes = saved.requires_param_scopes;
         self.deferring_call_ref = saved.deferring_call_ref;
+        self.deferring_template_id_use = saved.deferring_template_id_use;
         self.deferred_call_refs = saved.deferred_call_refs;
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.classes = self.suspended_classes.pop().unwrap_or_default();
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;

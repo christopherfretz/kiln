@@ -8960,3 +8960,95 @@ static_assert(use_base<int(*)(int)>(1) == 1);
         imp.stderr
     );
 }
+
+const WP4832_MOD: &str = "\
+export module m;
+export namespace A {
+    template<class T> constexpr int f(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T> int rt_f(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T> int g(T x) { return x + 10; }
+}
+export namespace B {
+    template<class T, class U> constexpr int f(T, U) { return 2; }
+    template<class T, class U> int rt_f(T, U) { return 2; }
+    template<class T, class U> int g(T x, U y) { return x + int(y) + 20; }
+}
+using namespace A;
+using namespace B;
+export template<class P> constexpr P use_f() { P p = &f<int>; return p; }
+export template<class P> P use_rt_f() { P p = &rt_f<int>; return p; }
+export template<class P> P use_g() { P p = &g<int>; return p; }
+export struct S {
+    template<class T> static constexpr int sf(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T, class U> static constexpr int sf(T, U) { return 2; }
+    template<class T> constexpr int mf(T) const { static_assert(sizeof(T) == 0); return 1; }
+    template<class T, class U> constexpr int mf(T, U) const { return 2; }
+};
+export template<class P> constexpr P use_sf() { P p = &S::sf<int>; return p; }
+export template<class P> constexpr P use_mf() { P p = &S::mf<int>; return p; }
+";
+
+const WP4832_IMP: &str = "\
+import m;
+static_assert(use_f<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_sf<int(*)(int, long)>()(1, 2L) == 2);
+constexpr S s{};
+static_assert((s.*use_mf<int(S::*)(int, long) const>())(1, 2L) == 2);
+int main() {
+    if (use_f<int(*)(int, long)>()(1, 2L) != 2) return 1;
+    if (use_rt_f<int(*)(int, long)>()(1, 2L) != 2) return 2;
+    if (use_g<int(*)(int)>()(1) != 11) return 3;
+    if (use_g<int(*)(int, long)>()(1, 2L) != 23) return 4;
+    return 0;
+}
+";
+
+/// WP-4832: retargeting an early-resolved `&f<int>` imported from a BMI
+/// declaration image (or capsule replay) must not instantiate the early
+/// specialization's definition, while non-retargeted `&g<int>` / `&f<int>` is
+/// still instantiated and linked/run cleanly.
+#[test]
+fn exported_template_retargeted_template_id_not_instantiated_bmi_image() {
+    let d = scratch("wp4832-over-over-retarget-bmi");
+    std::fs::write(d.join("m.cppm"), WP4832_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4832_IMP).unwrap();
+    std::fs::write(
+        d.join("neg.cpp"),
+        "import m;\nint main() { return use_f<int(*)(int)>()(1); }\n",
+    )
+    .unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(pre.stderr.contains("with a declaration image"), "expected image:\n{}", pre.stderr);
+    ok(&d, &["-c", "m.pcm", "-o", "m.o"]);
+
+    for (flag, tag) in [("-fkiln-bmi-image", "img"), ("-fno-kiln-bmi-image", "replay")] {
+        let obj = format!("imp_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let imp = kiln(&d, &["-v", "-c", flag, "-fmodule-file=m=m.pcm", "imp.cpp", "-o", &obj]);
+        assert_eq!(imp.code, 0, "{tag} importer failed:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'm' from its declaration image"),
+                "expected declaration image import:\n{}",
+                imp.stderr
+            );
+        }
+        ok(&d, &["m.o", &obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{exe} exited with {:?}", run.status);
+    }
+
+    // Negative control: non-retargeted `&f<int>` MUST still instantiate A::f<int>.
+    let neg = kiln(&d, &["-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "neg.cpp"]);
+    assert_ne!(neg.code, 0, "expected non-retargeted use_f<int(*)(int)> to fail");
+    assert!(
+        neg.stderr.contains("static assertion failed"),
+        "expected static_assert from A::f<int>:\n{}",
+        neg.stderr
+    );
+}

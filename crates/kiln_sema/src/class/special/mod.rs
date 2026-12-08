@@ -197,6 +197,15 @@ pub(crate) struct SpecialState {
     /// them ([`Sema::template_id_no_match`]); the entry follows the
     /// enclosing parentheses and `&` as [`PendingDeleted`] does.
     pub pending_tid_warnings: Vec<(ExprId, DeclId, Vec<kiln_diag::Diag>)>,
+    /// Function template-ids resolved early whose odr-use
+    /// ([`Sema::mark_function_referenced`]) waits for the enclosing
+    /// expression to finish (or be evaluated) unless retargeted to
+    /// another overload ([`Sema::retarget_template_id`]) or rejected
+    /// with no match ([`Sema::template_id_no_match`]). Follows
+    /// enclosing parentheses and `&` as [`Self::pending_tid_warnings`]
+    /// does; transient (empty outside an expression being analysed).
+    #[snap(skip)]
+    pub pending_tid_uses: Vec<(ExprId, DeclId, Loc)>,
     /// Specializations whose held-back warnings an initialization that
     /// found no match handed back ([`Sema::drop_template_id_warnings`]),
     /// with that use's location: from clang 22 on their context notes
@@ -235,9 +244,11 @@ pub(crate) struct SpecialState {
 
 impl SpecialState {
     /// Whether a use named by the expression being analysed waits for
-    /// its context (a deleted function, a template-id's warnings).
+    /// its context (a deleted function, a template-id's warnings or odr-use).
     pub(crate) fn has_pending(&self) -> bool {
-        !self.pending_deleted.is_empty() || !self.pending_tid_warnings.is_empty()
+        !self.pending_deleted.is_empty()
+            || !self.pending_tid_warnings.is_empty()
+            || !self.pending_tid_uses.is_empty()
     }
 }
 

@@ -722,7 +722,9 @@ impl Sema<'_, '_> {
         };
         let fresh = !self.inst.queued.contains(&d)
             && !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::USED);
+        let saved_defer = std::mem::replace(&mut self.deferring_template_id_use, true);
         let r = self.finish_overload_ref(d, f, naming, loc, nns, e, false);
+        self.deferring_template_id_use = saved_defer;
         if fresh && self.inst.queued.contains(&d) {
             let _ = self.ovl.template_id_queued.insert(r, d);
         }
@@ -857,11 +859,14 @@ impl Sema<'_, '_> {
     pub(crate) fn holding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let deleted = std::mem::take(&mut self.special.pending_deleted);
         let warnings = std::mem::take(&mut self.special.pending_tid_warnings);
+        let uses = std::mem::take(&mut self.special.pending_tid_uses);
         let r = f(self);
         let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
         self.special.pending_deleted.extend(inner);
         let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
         self.special.pending_tid_warnings.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, uses);
+        self.special.pending_tid_uses.extend(inner);
         r
     }
 
@@ -1142,6 +1147,8 @@ impl Sema<'_, '_> {
             return None;
         }
         self.drop_template_id_warnings(e);
+        self.drop_template_id_use(e);
+        self.forget_immediate_ref(self.addr_operand(e));
         let loc = self.begin_loc(ule);
         let name = self.decl_name_str(self.ast.unresolved_name(ule));
         let cands = self.ule_candidates(ule);
@@ -1183,11 +1190,13 @@ impl Sema<'_, '_> {
         // ([expr.unary.op]/4), not the member function it names.
         let r = if early == ule || early == e { r } else { self.rebuild_over(e, early, r) };
         self.drop_template_id_warnings(e);
+        self.drop_template_id_use(e);
+        self.forget_immediate_ref(early);
         // The specialization resolved early is not used: its definition
         // is not instantiated ([temp.inst]/5), unless something else
         // queued it (`wrap<&C::f>(void*)` beside `wrap<&C::f, T0>(void*,
         // T0)`, its body ill-formed for a one-parameter `f`).
-        if let Some(d) = self.ovl.template_id_queued.remove(&self.addr_operand(e))
+        if let Some(d) = self.ovl.template_id_queued.remove(&early)
             && self.referenced_decl_of_callee(r) != Some(d)
         {
             let _ = self.inst.queued.remove(&d);

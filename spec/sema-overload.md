@@ -1886,7 +1886,15 @@ Where the code differs from (or details) the design above:
     `template<int N> void wrap(void*)` the explicit arguments alone
     complete. Only when the target selects nothing is it
     `template_id_no_match`'s "address of overloaded function does not
-    match required type".
+    match required type". To match clang's `[temp.inst]/5` behaviour
+    (never instantiating the early specialization's definition when
+    retargeted or rejected, including for `constexpr` functions and
+    shared non-dependent template expressions across single TU, PCH
+    snapshot, and BMI import; WP-4832), the early specialization's
+    odr-use (`mark_function_referenced`) is deferred in
+    `special.pending_tid_uses` until the enclosing expression is called,
+    evaluated, or completed, and dropped by `retarget_template_id` /
+    `template_id_no_match`.
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is

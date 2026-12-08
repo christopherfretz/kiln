@@ -2643,9 +2643,12 @@ impl Sema<'_, '_> {
         // named in a lambda, is resolved at the end of the call's
         // full-expression ([basic.def.odr]/5), not here.
         let outer_odr = std::mem::take(&mut self.pending_odr);
+        let outer_tid = std::mem::take(&mut self.special.pending_tid_uses);
         let r = self.default_template_arg_in(tmpl, depth, p, def, loc, checking, prior);
         let inner = std::mem::replace(&mut self.pending_odr, outer_odr);
         self.pending_odr.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, outer_tid);
+        self.special.pending_tid_uses.extend(inner);
         self.pop_cleanups();
         r
     }

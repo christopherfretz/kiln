@@ -789,11 +789,17 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .partition(|w| within.contains(&w.0));
         self.special.pending_tid_warnings = mine;
+        let (mine, uses): (Vec<_>, Vec<_>) = std::mem::take(&mut self.special.pending_tid_uses)
+            .into_iter()
+            .partition(|u| within.contains(&u.0));
+        self.special.pending_tid_uses = mine;
         let r = f(self);
         let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
         self.special.pending_deleted.extend(inner);
         let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
         self.special.pending_tid_warnings.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, uses);
+        self.special.pending_tid_uses.extend(inner);
         r
     }
 
@@ -3269,7 +3275,11 @@ impl Sema<'_, '_> {
             match n.kind() {
                 DeclKind::Function | DeclKind::CXXMethod => {
                     let at = self.eloc(e);
-                    self.mark_function_referenced(d, at);
+                    if self.deferring_template_id_use {
+                        self.defer_template_id_use(e, d, at);
+                    } else {
+                        self.mark_function_referenced(d, at);
+                    }
                     self.note_immediate_ref(e, d);
                 }
                 DeclKind::Var | DeclKind::ParmVar => {

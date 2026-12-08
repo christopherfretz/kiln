@@ -123,6 +123,9 @@ impl Sema<'_, '_> {
     pub fn end_of_tu_instantiations(&mut self) {
         self.with_tu_diagnostic_frame(|s| {
             s.inst.at_end_of_tu = true;
+            for (_, d, loc) in std::mem::take(&mut s.special.pending_tid_uses) {
+                s.mark_function_referenced(d, loc);
+            }
             // clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
             // members, then the pending instantiations, until neither adds
             // more (class/virtual/used.rs).

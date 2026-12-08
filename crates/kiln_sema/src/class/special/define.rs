@@ -243,6 +243,8 @@ pub(crate) struct Saved {
     nsdmi_this: Vec<(DeclId, QualType)>,
     contract_ctx: Vec<crate::contracts::ContractCtx>,
     deferring: bool,
+    deferring_tid_use: bool,
+    pending_tid_uses: Vec<(ExprId, DeclId, Loc)>,
     /// An alias template's use context does not reach into the member
     /// being defined: its own subobject accesses are checked from it.
     access_ctx: Option<DeclId>,
@@ -337,6 +339,8 @@ impl Sema<'_, '_> {
             nsdmi_this: std::mem::take(&mut self.nsdmi_this),
             contract_ctx: std::mem::take(&mut self.contract_ctx),
             deferring: std::mem::take(&mut self.deferring_call_ref),
+            deferring_tid_use: std::mem::take(&mut self.deferring_template_id_use),
+            pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
         };
@@ -365,6 +369,9 @@ impl Sema<'_, '_> {
         self.nsdmi_this = saved.nsdmi_this;
         self.contract_ctx = saved.contract_ctx;
         self.deferring_call_ref = saved.deferring;
+        self.deferring_template_id_use = saved.deferring_tid_use;
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
     }

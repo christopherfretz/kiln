@@ -229,6 +229,7 @@ impl Sema<'_, '_> {
     fn coro_isolated<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let cleanup = std::mem::take(&mut self.cleanup);
         let odr = std::mem::take(&mut self.pending_odr);
+        let tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let ext = self.extend_collector.take();
         let unev = std::mem::replace(&mut self.unevaluated, 0);
         // The operand's immediate invocations wait for its own
@@ -240,6 +241,8 @@ impl Sema<'_, '_> {
         self.cleanup = cleanup;
         let mine = std::mem::replace(&mut self.pending_odr, odr);
         self.pending_odr.extend(mine);
+        let mine = std::mem::replace(&mut self.special.pending_tid_uses, tid_uses);
+        self.special.pending_tid_uses.extend(mine);
         self.extend_collector = ext;
         self.unevaluated = unev;
         r

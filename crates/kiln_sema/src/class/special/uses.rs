@@ -129,6 +129,46 @@ impl Sema<'_, '_> {
         self.special.pending_tid_warnings.push((e, d, ds));
     }
 
+    /// Defers marking the early-resolved function template-id `e`'s
+    /// specialization `d` referenced until the enclosing expression
+    /// finishes (or is evaluated), so retargeting to another overload
+    /// ([`Sema::retarget_template_id`]) never instantiates `d`'s
+    /// definition ([temp.inst]/5, WP-4832).
+    pub(crate) fn defer_template_id_use(&mut self, e: ExprId, d: DeclId, loc: Loc) {
+        self.special.pending_tid_uses.push((e, d, loc));
+    }
+
+    /// Removes and returns the deferred odr-use entry for template-id `e`
+    /// (looking through enclosing parentheses and unary `&`).
+    fn take_pending_template_id_use(&mut self, e: ExprId) -> Option<(DeclId, Loc)> {
+        if self.special.pending_tid_uses.is_empty() {
+            return None;
+        }
+        let mut x = e;
+        for _ in 0..64 {
+            if let Some(i) = self.special.pending_tid_uses.iter().rposition(|u| u.0 == x) {
+                let (_, d, loc) = self.special.pending_tid_uses.remove(i);
+                return Some((d, loc));
+            }
+            let n = *self.ast.exprs.get(x);
+            x = match n.kind() {
+                ExprKind::ParenExpr => self.ast.exprs.operand(x),
+                ExprKind::UnaryOperator if self.ast.exprs.unary_op(x) == UnaryOp::AddrOf => {
+                    self.ast.exprs.operand(x)
+                }
+                _ => break,
+            };
+        }
+        None
+    }
+
+    /// The template-id `e` (possibly in parentheses and under `&`) was
+    /// retargeted to another specialization or failed to match the target:
+    /// its early specialization is not odr-used.
+    pub(crate) fn drop_template_id_use(&mut self, e: ExprId) {
+        let _ = self.take_pending_template_id_use(e);
+    }
+
     /// The template-id `e` (possibly in parentheses and under `&`) is
     /// not used after all: its specialization keeps the held-back
     /// warnings of its signature's substitution for its first use (those
@@ -177,6 +217,9 @@ impl Sema<'_, '_> {
         if let Some(w) = self.special.pending_tid_warnings.iter_mut().find(|w| w.0 == inner) {
             w.0 = outer;
         }
+        if let Some(u) = self.special.pending_tid_uses.iter_mut().rev().find(|u| u.0 == inner) {
+            u.0 = outer;
+        }
         let Some(i) =
             self.special.pending_deleted.iter().position(|p| p.template_id && p.expr == inner)
         else {
@@ -196,6 +239,9 @@ impl Sema<'_, '_> {
         if let Some(i) = self.special.pending_tid_warnings.iter().position(|w| w.0 == callee) {
             let (_, _, ds) = self.special.pending_tid_warnings.remove(i);
             self.emit_held_warnings(ds);
+        }
+        if !dependent && let Some((d, loc)) = self.take_pending_template_id_use(callee) {
+            self.mark_function_referenced(d, loc);
         }
         let Some(i) = self.special.pending_deleted.iter().position(|p| p.expr == callee) else {
             return;
@@ -246,6 +292,10 @@ impl Sema<'_, '_> {
         let pending = std::mem::take(&mut self.special.pending_deleted);
         for p in pending {
             self.diagnose_deleted_use(p.decl, p.loc);
+        }
+        let uses = std::mem::take(&mut self.special.pending_tid_uses);
+        for (_, d, loc) in uses {
+            self.mark_function_referenced(d, loc);
         }
     }
 

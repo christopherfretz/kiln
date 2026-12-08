@@ -2832,7 +2832,11 @@ impl Sema<'_, '_> {
                 let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(declared));
                 let e = self.build_member_expr(b, m, ty, arrow, loc, extra);
                 if self.unevaluated == 0 && kind == DeclKind::CXXMethod {
-                    self.mark_function_referenced(m, loc);
+                    if self.deferring_template_id_use && !self.in_template() {
+                        self.defer_template_id_use(e, m, loc);
+                    } else {
+                        self.mark_function_referenced(m, loc);
+                    }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
                 } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
@@ -3772,6 +3776,9 @@ impl Sema<'_, '_> {
                 let _ = self.ast.templates.expr_begin.insert(x, b);
             }
             self.keep_template_id_end(e, x);
+            if let Some(&ule) = self.ovl.template_id_refs.get(&e) {
+                let _ = self.ovl.template_id_refs.insert(x, ule);
+            }
             x
         };
         // A conversion function is a member function too: `&S::operator
@@ -3786,7 +3793,11 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
                 self.exc_spec_needed(d, at);
             } else if self.unevaluated == 0 {
-                self.mark_function_referenced(d, at);
+                if !self.in_template() && self.ovl.template_id_refs.contains_key(&operand) {
+                    self.defer_template_id_use(e, d, at);
+                } else {
+                    self.mark_function_referenced(d, at);
+                }
             } else {
                 self.exc_spec_needed(d, at);
             }
