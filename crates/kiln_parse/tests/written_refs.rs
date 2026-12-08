@@ -23077,3 +23077,97 @@ EmptyOk<> empty_ok;
         });
     }
 }
+
+/// WP-4885 (`[temp.dep.type]/1-2`, `[temp.res.general]`, `[namespace.udecl]/1`,
+/// `[temp.variadic]/5`): out-of-line member definitions writing
+/// `typename Box<T>::In` / `typename PBox<Ts...>::In` for an
+/// `UnresolvedUsingTypename` member (including static data members and nested
+/// qualifiers `Box<T>::In::Sub` / `Box<T>::In::template Rebind<U>`) relink
+/// their written references cleanly and verify with zero spec misses.
+#[test]
+fn wp4885_out_of_line_using_typename_written_refs_and_keys() {
+    let src = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    struct Sub { int x = 3; };
+    template <class U> struct Rebind { using type = U; };
+    int v = 1;
+  };
+};
+struct Shared {
+  struct Sub { int x = 5; };
+  int v = 42;
+};
+struct A1 { using In = Shared; };
+struct A2 { using In = Shared; };
+template <class T> struct Box : T {
+  using typename T::In;
+  In g(In);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+  template <class U> typename In::template Rebind<U> rb(U);
+};
+template <class T> typename Box<T>::In Box<T>::g(typename Box<T>::In a) { return a; }
+template <class T> typename Box<T>::In Box<T>::s{};
+template <class T> typename Box<T>::In::Sub Box<T>::sub(typename Box<T>::In::Sub a) { return a; }
+template <class T> template <class U>
+typename Box<T>::In::template Rebind<U> Box<T>::rb(U) { return {}; }
+template <class... Ts> struct PBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+};
+template <class... Ts>
+typename PBox<Ts...>::In PBox<Ts...>::g(typename PBox<Ts...>::In a) { return a; }
+template <class... Ts> typename PBox<Ts...>::In PBox<Ts...>::s{};
+template <class... Ts>
+typename PBox<Ts...>::In::Sub PBox<Ts...>::sub(typename PBox<Ts...>::In::Sub a) { return a; }
+int use() {
+  Box<Base> b;
+  auto x = b.g(Box<Base>::s);
+  auto z = b.sub(Base::In::Sub{});
+  auto w = b.rb(42);
+  PBox<Base> pb1;
+  PBox<A1, A2> pb2;
+  auto px = pb1.g(PBox<Base>::s);
+  auto py = pb2.g(PBox<A1, A2>::s);
+  auto pz = pb2.sub({});
+  (void)w;
+  return x.v + z.x + px.v + py.v + pz.x;
+}
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                dump.contains("-> Base::In") && dump.contains("-> Base::In::Sub"),
+                "compat={clang_compat}: expected Base::In and Base::In::Sub specialization rows\n{dump}"
+            );
+            assert!(
+                dump.contains("-> Base::In::Rebind"),
+                "compat={clang_compat}: expected Base::In::Rebind specialization row\n{dump}"
+            );
+            assert!(
+                dump.contains("-> Shared") && dump.contains("-> Shared::Sub"),
+                "compat={clang_compat}: expected Shared and Shared::Sub specialization rows\n{dump}"
+            );
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat={clang_compat}: unexpected spec_misses: {:?}\n{dump}",
+                refs.spec_misses()
+            );
+        });
+    }
+}

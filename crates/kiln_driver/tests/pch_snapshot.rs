@@ -1550,6 +1550,160 @@ int use() {
 
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4885 (`[temp.dep.type]/1-2`, `[temp.res.general]`, `[namespace.udecl]/1`,
+    /// `[temp.variadic]/5`): out-of-line member definitions whose return type,
+    /// parameter type, static data member type, or nested qualifier writes
+    /// `typename Box<T>::In` / `typename PBox<Ts...>::In` for an
+    /// `UnresolvedUsingTypename` member survive a PCH snapshot round-trip and
+    /// preserve written-refs equivalence with direct inclusion.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end PCH snapshot round-trip, written-refs equality, and empty-pack error"
+    )]
+    fn out_of_line_using_typename_pch_snapshot() {
+        const HDR: &str = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    struct Sub { int d = 13; };
+    template <class U> struct Rebind { using type = U; int m = 42; };
+    int v = 7;
+  };
+};
+struct Shared {
+  struct Sub { int d = 13; };
+  int v = 42;
+};
+struct A1 { using In = Shared; };
+struct A2 { using In = Shared; };
+template <class T> struct Box : T {
+  using typename T::In;
+  In g(In);
+  const In& ref(const In&);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+  template <class U> typename In::template Rebind<U> rb(U);
+};
+template <class T> typename Box<T>::In Box<T>::g(typename Box<T>::In a) { return a; }
+template <class T>
+const typename Box<T>::In& Box<T>::ref(const typename Box<T>::In& a) { return a; }
+template <class T> typename Box<T>::In Box<T>::s{};
+template <class T>
+typename Box<T>::In::Sub Box<T>::sub(typename Box<T>::In::Sub a) { return a; }
+template <class T>
+template <class U>
+typename Box<T>::In::template Rebind<U> Box<T>::rb(U) { return {}; }
+template <class... Ts> struct PBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+};
+template <class... Ts>
+typename PBox<Ts...>::In PBox<Ts...>::g(typename PBox<Ts...>::In a) { return a; }
+template <class... Ts> typename PBox<Ts...>::In PBox<Ts...>::s{};
+template <class... Ts>
+typename PBox<Ts...>::In::Sub PBox<Ts...>::sub(typename PBox<Ts...>::In::Sub a) { return a; }
+template <class... Ts> struct EmptyBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+};
+template <class... Ts>
+typename EmptyBox<Ts...>::In EmptyBox<Ts...>::g(In a) { return a; }
+";
+        const MAIN: &str = "\
+int use() {
+  Box<Base> b;
+  auto x = b.g(Box<Base>::s);
+  auto& r = b.ref(x);
+  auto sub = b.sub({});
+  auto rb = b.rb(1);
+  PBox<Base> p1;
+  PBox<A1, A2> p2;
+  auto px = p1.g(PBox<Base>::s);
+  auto py = p2.g(PBox<A1, A2>::s);
+  auto psub = p2.sub({});
+  return r.v + sub.d + rb.m + px.v + py.v + psub.d;
+}
+";
+        const EMPTY_ERR: &str = "EmptyBox<> bad;\n";
+
+        let d = scratch("wp4885-out-of-line-using-typename-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+        std::fs::write(d.join("err.cpp"), EMPTY_ERR).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH written-refs differs from direct");
+
+        let err_run = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "err.cpp",
+            ],
+        );
+        assert_eq!(err_run.code, 1, "expected empty-pack error:\n{}", err_run.stderr);
+        assert_eq!(note(&err_run), USED, "{}", err_run.stderr);
+        assert!(
+            err_run
+                .stderr
+                .contains("error: member using declaration 'In' instantiates to an empty pack"),
+            "unexpected error:\n{}",
+            err_run.stderr
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// WP-1394: the consumer's behaviour on a restore.

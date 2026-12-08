@@ -253,20 +253,22 @@ impl Sema<'_, '_> {
     /// Substitution of the rebuilt dependent type must use the same token
     /// as the written type, even if another declaration used the rebuilt
     /// type before this out-of-line definition.
-    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) -> bool {
         use std::collections::hash_map::Entry;
 
         let rebuilt = rebuilt.without_quals();
         if rebuilt == original.without_quals() {
-            return;
+            return false;
         }
-        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
+        let Some((at, id)) = self.ci_type_occurrence(original) else { return false };
         self.note_written_loc(WrittenKey::Type(rebuilt), at);
-        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else {
+            return true;
+        };
         let refs = &mut self.ast.written_refs;
         if scope.leading_return {
             refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
-            return;
+            return true;
         }
         match scope.relinked_types.entry(rebuilt) {
             Entry::Vacant(link) => {
@@ -283,6 +285,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        true
     }
 
     /// A dependent qualifier has a written location but no type pattern

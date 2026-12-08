@@ -2257,6 +2257,9 @@ impl Parser<'_, '_> {
         self.s.mark_type_referenced(d);
         self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
         let kind = self.s.ast.decls.get(d).kind();
+        if kind == DeclKind::UnresolvedUsingTypename {
+            self.s.note_unresolved_using_loc(d, name_loc);
+        }
         let named = if kiln_sema::lookup::is_tag_kind(kind) { self.s.tag_type(d) } else { t };
         // The qualifier as written is sugar: `'S::P':'int *'`.
         Some(self.s.ast.types.elaborated(kw, Some(q.nns), named))
