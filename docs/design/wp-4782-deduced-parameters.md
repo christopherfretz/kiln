@@ -56,9 +56,11 @@ types.
 
 Applies when the callee declaration is a function template specialization:
 `ast.spec_info(decl)` is `Some` for the `DeclRefExpr`/`MemberExpr` callee of a `CallExpr`,
-`CXXMemberCallExpr`, `CXXOperatorCallExpr`, and for `ast.exprs.constructor(e)` of a
-`CXXConstructExpr` / `CXXTemporaryObjectExpr` (constructor templates have no entry point today,
-shape C1). Let `ent = primary_template_entity(spec.template)`, `A = canonical_args(spec.args)`,
+`CXXMemberCallExpr`, `CXXOperatorCallExpr`, for `ast.exprs.constructor(e)` of a
+`CXXConstructExpr` / `CXXTemporaryObjectExpr` (shape C1), and for `operator_new` /
+`operator_delete` of a `CXXNewExpr` (with `placement` args) or `CXXDeleteExpr` (unresolved
+dependent `new`/`delete` falls back to global/concrete-class candidates with the empty deduced
+set). Let `ent = primary_template_entity(spec.template)`, `A = canonical_args(spec.args)`,
 parameters `p_0..p_n` of `ent`. If `A` does not have one entry per parameter, every parameter
 is relying.
 
@@ -96,12 +98,12 @@ is relying.
   costs precision.
 - **R4 verdict** per non-pack, non-explicit parameter that the existing gate selects
   (`removed_tmpl` touches it, or `ctx.moved` and `entity_has_tmpl_default_at`):
+  - `not V` with `ctx.moved`: always `refuse(ent)` (whether O holds or fails): at the new
+    place the argument may gain an overload (turning a deduced parameter into a defaulted one,
+    shape M2) or lose an overload (turning a defaulted parameter into a deduced one), silently
+    naming another specialization even when the default is reachable.
   - O and V: deduced, no check.
-  - not O: relying, `require_param_reachable`.
-  - O and not V: with `ctx.moved`, `refuse(ent)`: at the new place the argument may be an
-    overload set, the parameter then takes a default it did not use before, and the call
-    names another specialization even when a default is reachable (shape M2). Without
-    `ctx.moved`: relying.
+  - Otherwise (`not O`, or `not V` without `ctx.moved`): relying, `require_param_reachable`.
 - **R5 candidates other than the winner.** When `ast.exprs.member_overload(callee)` is present
   on a resolved call, the winner is classified by R; the other candidates get the empty
   deduced set. Rules S never run on a resolved call (its arguments are converted). In
@@ -122,12 +124,17 @@ Answers "can the view turn this name into an overload set" without looking at th
 - **Census.** `View::fn_name_census()`, a `OnceCell<HashMap<DeclName, Two-state>>` beside
   `ns_name_presence` (`ns_lookup.rs:1292`, same `One(entity)` / `Many` shape). One pass over
   `ast.decls.ids()`: each declaration whose kind `is_function()` or is `FunctionTemplate`, with
-  a non-empty name, is counted under `primary_fn_entity(d)`. All scopes count: namespaces,
-  classes, block-scope declarations, friends, instantiated members. Using-shadows are not
-  counted (their targets already are).
+  a non-empty name, is counted under its redeclaration chain only (`ast.first(d)` — never
+  collapsing instantiations); any function with `ast.instantiated_from(d).is_some()` (or
+  `ast.instantiated_from(ast.first(d)).is_some()`, such as non-template hidden friends
+  instantiated from a class-template pattern) marks its name `Many`. All scopes count:
+  namespaces, classes, block-scope declarations, friends, instantiated members. Using-shadows
+  are not counted (their targets already are).
 - **Stable.** A function-name use is stable iff it is a `DeclRefExpr` (not a `MemberExpr`) to
-  `d` with kind `Function` or `CXXMethod`, `ast.spec_info(d)` is `None`, the expression carries
-  no explicit template arguments, and `census[name(d)] == One(primary_fn_entity(d))`.
+  `d` with kind `Function` or `CXXMethod`, `ast.spec_info(d)` is `None`,
+  `ast.described_template(d)` is `None`, `ast.instantiated_from(d)` and
+  `ast.instantiated_from(ast.first(d))` are `None`, the expression carries no explicit
+  template arguments, and `census[name(d)] == One(ast.first(d))`.
   For an `UnresolvedLookupExpr` (rules S only): every `ast.unresolved_decls` entry, through
   `unwrap_using_shadow`, maps to that one entity, under the same conditions.
 - **Why it is sound for adds and moves.** Ordinary lookup of a name that is not a call's

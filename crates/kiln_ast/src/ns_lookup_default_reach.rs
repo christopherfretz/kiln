@@ -21,7 +21,7 @@ use crate::ids::{
     AnnId, ArgListId, AttrId, DeclId, ExprId, ListId, NnsId, QualType, RawId, StmtId,
     TemplateNameId, TypeId,
 };
-use crate::names::DeclName;
+use crate::names::{DeclName, OverloadedOperator};
 use crate::roles::{Role, Words, attr_roles};
 use crate::stmt::StmtKind;
 use crate::templates::{PatternMemInitArgs, PatternMemInitId, Requirement, SpecKind};
@@ -838,23 +838,33 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             if !should_check {
                 continue;
             }
-            // R2 = O(j)
-            let o_ok = args_match && proof_o(ast, ent, depth, j, canon_args);
-            if o_ok {
-                // R3 = V(call), computed lazily at most once per call.
+            // R4: when the use moves, an unstable function-name use in the
+            // arguments can either gain an overload (turning a deduced call
+            // into a defaulted one) or lose one (turning a defaulted call into
+            // a deduced one), so `!V && ctx.moved` always refuses regardless of
+            // whether O holds.
+            if ctx.moved {
                 let v = *v_ok.get_or_insert_with(|| self.proof_v(call_args));
-                if v {
-                    // R4: O and V -> deduced, no check.
-                } else if ctx.moved {
-                    // R4: O and not V with ctx.moved -> refuse(ent).
+                if !v {
                     self.refuse(ent);
-                } else {
-                    // R4: O and not V without ctx.moved -> relying.
+                    return;
+                }
+                let o_ok = args_match && proof_o(ast, ent, depth, j, canon_args);
+                if !o_ok {
                     self.require_param_reachable(ent, j, true, ctx, use_loc);
                 }
             } else {
-                // R4: not O -> relying.
-                self.require_param_reachable(ent, j, true, ctx, use_loc);
+                // R2 = O(j)
+                let o_ok = args_match && proof_o(ast, ent, depth, j, canon_args);
+                if o_ok {
+                    // R3 = V(call), computed lazily at most once per call.
+                    let v = *v_ok.get_or_insert_with(|| self.proof_v(call_args));
+                    if !v {
+                        self.require_param_reachable(ent, j, true, ctx, use_loc);
+                    }
+                } else {
+                    self.require_param_reachable(ent, j, true, ctx, use_loc);
+                }
             }
             if self.failed {
                 return;
@@ -862,9 +872,10 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         }
     }
 
-    /// Rule N: true iff function-name use `e` names a single non-template
-    /// function across the entire unit (so no counterfactual view can turn it
-    /// into an overload set). `allow_unresolved` is true only for rules S.
+    /// Rule N: true iff function-name use `e` names a single non-template,
+    /// non-instantiated function across the entire unit (so no counterfactual
+    /// view can turn it into or out of an overload set). `allow_unresolved` is
+    /// true only for rules S.
     fn is_stable_fn_name_use(&self, e: ExprId, allow_unresolved: bool) -> bool {
         let ast = self.ast;
         match ast.exprs.get(e).kind() {
@@ -875,10 +886,13 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                     return false;
                 }
                 let d = ast.exprs.decl(e);
+                let first = ast.first(d);
                 let node = ast.decls.get(d);
                 if !matches!(node.kind(), DeclKind::Function | DeclKind::CXXMethod)
                     || ast.spec_info(d).is_some()
                     || ast.described_template(d).is_some()
+                    || ast.instantiated_from(d).is_some()
+                    || ast.instantiated_from(first).is_some()
                 {
                     return false;
                 }
@@ -886,8 +900,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 if name.is_empty() {
                     return false;
                 }
-                let ent = primary_fn_entity(ast, d);
-                self.view.fn_name_census().get(&name).copied() == Some(NsNamePresence::One(ent))
+                self.view.fn_name_census().get(&name).copied() == Some(NsNamePresence::One(first))
             }
             ExprKind::UnresolvedLookupExpr if allow_unresolved => {
                 if ast.templates.expr_targs.get(e).is_some() {
@@ -901,10 +914,13 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 let mut single_ent: Option<DeclId> = None;
                 for cand in cands {
                     let c = unwrap_using_shadow(ast, cand);
+                    let first = ast.first(c);
                     let node = ast.decls.get(c);
                     if !matches!(node.kind(), DeclKind::Function | DeclKind::CXXMethod)
                         || ast.spec_info(c).is_some()
                         || ast.described_template(c).is_some()
+                        || ast.instantiated_from(c).is_some()
+                        || ast.instantiated_from(first).is_some()
                     {
                         return false;
                     }
@@ -912,16 +928,15 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                     if name.is_empty() {
                         return false;
                     }
-                    let ent = primary_fn_entity(ast, c);
-                    if census.get(&name).copied() != Some(NsNamePresence::One(ent)) {
+                    if census.get(&name).copied() != Some(NsNamePresence::One(first)) {
                         return false;
                     }
                     if let Some(prev) = single_ent
-                        && prev != ent
+                        && prev != first
                     {
                         return false;
                     }
-                    single_ent = Some(ent);
+                    single_ent = Some(first);
                 }
                 single_ent.is_some()
             }
@@ -1479,6 +1494,12 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                 self.check_construct_expr(e, ctx, eff_loc);
             }
+            ExprKind::CXXNewExpr => {
+                self.check_new_expr(e, ctx, eff_loc);
+            }
+            ExprKind::CXXDeleteExpr => {
+                self.check_delete_expr(e, ctx, eff_loc);
+            }
             ExprKind::DeclRefExpr | ExprKind::MemberExpr if check_tmpl => {
                 if !self.handled_callees.contains(&e) {
                     self.check_standalone_template_ref(e, ctx, eff_loc);
@@ -1935,6 +1956,145 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         }
         let args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.construct_args(e)).collect();
         self.check_resolved_template_call(ent, spec.args, None, &args, ctx, eff_loc);
+    }
+
+    fn check_new_expr(&mut self, e: ExprId, ctx: UseCtx, eff_loc: Loc) {
+        let ast = self.ast;
+        let nx = ast.exprs.new_extra(e);
+        let place_args: Vec<ExprId> =
+            nx.placement.map_or_else(Vec::new, |l| ast.lists.iter::<ExprId>(l).collect());
+        if nx.operator_new.is_some() || nx.operator_delete.is_some() {
+            for decl in [nx.operator_new, nx.operator_delete].into_iter().flatten() {
+                if let Some((_, spec)) = ast.spec_info(decl) {
+                    self.visit_moved_implicit_inst(decl, ctx);
+                    if self.failed || (!ctx.moved && self.removed_tmpl.is_empty()) {
+                        return;
+                    }
+                    let ent = primary_template_entity(ast, spec.template);
+                    if ast.decls.get(ent).kind() == DeclKind::FunctionTemplate {
+                        self.check_resolved_template_call(
+                            ent,
+                            spec.args,
+                            None,
+                            &place_args,
+                            ctx,
+                            eff_loc,
+                        );
+                        if self.failed {
+                            return;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if !ctx.moved && self.removed_tmpl.is_empty() && self.removed_fn.is_empty() {
+            return;
+        }
+        let n = ast.exprs.get(e);
+        let global = n.has(ExprFlags::GLOBAL);
+        let array = n.has(ExprFlags::ARRAY_FORM);
+        let alloc_ty = nx.allocated_ty;
+        let has_pack =
+            place_args.iter().any(|&a| ast.exprs.get(a).kind() == ExprKind::PackExpansionExpr);
+        let new_op = if array { OverloadedOperator::ArrayNew } else { OverloadedOperator::New };
+        let del_op =
+            if array { OverloadedOperator::ArrayDelete } else { OverloadedOperator::Delete };
+        self.check_unresolved_alloc_candidates(
+            new_op,
+            global,
+            alloc_ty,
+            1 + place_args.len(),
+            has_pack,
+            ctx,
+            eff_loc,
+        );
+        if !self.failed && !place_args.is_empty() {
+            self.check_unresolved_alloc_candidates(
+                del_op,
+                global,
+                alloc_ty,
+                1 + place_args.len(),
+                has_pack,
+                ctx,
+                eff_loc,
+            );
+        }
+    }
+
+    fn check_delete_expr(&mut self, e: ExprId, ctx: UseCtx, eff_loc: Loc) {
+        let ast = self.ast;
+        if let Some(op_del) = ast.exprs.operator_delete(e) {
+            if let Some((_, spec)) = ast.spec_info(op_del) {
+                self.visit_moved_implicit_inst(op_del, ctx);
+                if self.failed || (!ctx.moved && self.removed_tmpl.is_empty()) {
+                    return;
+                }
+                let ent = primary_template_entity(ast, spec.template);
+                if ast.decls.get(ent).kind() == DeclKind::FunctionTemplate {
+                    self.check_resolved_template_call(ent, spec.args, None, &[], ctx, eff_loc);
+                }
+            }
+            return;
+        }
+        if !ctx.moved && self.removed_tmpl.is_empty() && self.removed_fn.is_empty() {
+            return;
+        }
+        let n = ast.exprs.get(e);
+        let global = n.has(ExprFlags::GLOBAL);
+        let array = n.has(ExprFlags::ARRAY_FORM);
+        let del_op =
+            if array { OverloadedOperator::ArrayDelete } else { OverloadedOperator::Delete };
+        let operand_ty = ast.exprs.get(ast.exprs.delete_operand(e)).ty();
+        self.check_unresolved_alloc_candidates(del_op, global, operand_ty, 1, false, ctx, eff_loc);
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "operator kind, lookup scope, arg count, and context"
+    )]
+    fn check_unresolved_alloc_candidates(
+        &mut self,
+        op: OverloadedOperator,
+        global: bool,
+        target_ty: QualType,
+        n_args: usize,
+        has_pack: bool,
+        ctx: UseCtx,
+        eff_loc: Loc,
+    ) {
+        let ast = self.ast;
+        let name = DeclName::operator(op);
+        let mut cands: Vec<DeclId> = ast.lookup_local(ast.tu, name).iter().collect();
+        if !global && let Some(cls) = resolve_concrete_class_of_type(ast, target_ty) {
+            collect_class_members_named(ast, cls, name, &mut cands);
+        }
+        for cand in cands {
+            let ck = ast.decls.get(cand).kind();
+            if (ctx.moved || !self.removed_fn.is_empty())
+                && matches!(
+                    ck,
+                    DeclKind::Function | DeclKind::FunctionTemplate | DeclKind::CXXMethod
+                )
+            {
+                let ent = primary_fn_entity(ast, cand);
+                if ctx.moved || self.removed_fn.contains_key(&ent) {
+                    self.check_dependent_fn_call_defaults(ent, n_args, has_pack, ctx, eff_loc);
+                    if self.failed {
+                        return;
+                    }
+                }
+            }
+            if (ctx.moved || !self.removed_tmpl.is_empty()) && ck == DeclKind::FunctionTemplate {
+                let ent = primary_template_entity(ast, cand);
+                if ctx.moved || self.removed_tmpl.contains_key(&ent) {
+                    self.check_template_id_args(ent, None, None, ctx, eff_loc);
+                    if self.failed {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments, reason = "call node, unwrapped callee, args, and context")]
@@ -2999,7 +3159,7 @@ fn fn_decl_of_any(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
 }
 
-pub(super) fn primary_fn_entity(ast: &Ast, mut d: DeclId) -> DeclId {
+fn primary_fn_entity(ast: &Ast, mut d: DeclId) -> DeclId {
     for _ in 0..8 {
         if let Some(t) = ast.described_template(d) {
             d = t;

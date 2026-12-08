@@ -1454,20 +1454,28 @@ pub enum MacroState { Undefined, Defined(u32) }
     `j < min(n_explicit, first_pack_index)` (`[temp.arg.explicit]/3-4`);
     pack parameters have no default. Deduced template parameters are certified
     by three scope-free rules (`docs/design/wp-4782-deduced-parameters.md`):
-    (R) for resolved function-template, constructor-template, and CTAD calls,
+    (R) for resolved function-template, constructor-template, allocation/
+    deallocation-function (`CXXNewExpr`/`CXXDeleteExpr`), and CTAD calls,
     a non-pack, non-explicit parameter counts as deduced iff both proof O
     (the recorded canonical `SpecInfo::args` entry differs from the unique
     written simple concrete non-closure default type or earlier sibling
     type parameter) and proof V (a bounded 256-node scan of argument subtrees,
     exempting each nested call's unwrapped callee, finds no function-name use
-    unstable under rule N) hold; when O holds and V fails on a moved use, the
-    view refuses even if a default is reachable, and non-winning candidates of
-    an overloaded resolved member call get the empty deduced set;
-    (N) a lazy unit-wide function-name census (`View::fn_name_census`) marks a
-    `DeclRefExpr` (and, in rules S, an `UnresolvedLookupExpr`) stable iff it
-    carries no explicit template arguments and names the unique non-template
-    `Function`/`CXXMethod` entity of that name across all scopes of the unit
-    (templates and specializations are never stable);
+    unstable under rule N) hold; when V fails on a moved use, the view
+    always refuses regardless of O (an unstable function name may gain an
+    overload or lose one and silently select another specialization even when
+    the default is reachable), unresolved dependent `new`/`delete` checks
+    global and concrete-class candidates with the empty deduced set, and
+    non-winning candidates of an overloaded resolved member call get the
+    empty deduced set;
+    (N) a lazy unit-wide function-name census (`View::fn_name_census`) counts
+    each function under its redeclaration chain (`ast.first`, never collapsing
+    instantiations, with any `instantiated_from` function forcing `Many`) and
+    marks a `DeclRefExpr` (and, in rules S, an `UnresolvedLookupExpr`) stable
+    iff it carries no explicit template arguments and names the unique
+    non-template, non-instantiated `Function`/`CXXMethod` entity of that name
+    across all scopes of the unit (templates, specializations, and
+    instantiated friends/members are never stable);
     (S) for unresolved dependent calls only (unconverted arguments), a
     set-valued syntactic classifier peels parentheses/`&`, recurses per
     element through non-empty non-designated braced lists for

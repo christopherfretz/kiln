@@ -1290,9 +1290,10 @@ pub(crate) struct View<'a, 'c> {
     /// under each name, built lazily on first declaring elaborated-type-specifier
     /// check under `Friends::Detached` (WP-4086).
     ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
-    /// Distinct function entities (`primary_fn_entity`) declared under each
+    /// Distinct function redeclaration chains (`ast.first`) declared under each
     /// non-empty name across all scopes of the unit, built lazily on first
-    /// deduced-parameter view proof (WP-4782, rule N).
+    /// deduced-parameter view proof (WP-4782, rule N). Any instantiated
+    /// function marks its name `Many`.
     fn_name_census: OnceCell<HashMap<DeclName, NsNamePresence>>,
     /// Added declarations (direct and carried by added classes) whose entity
     /// carries at least one written or inherited default argument, indexed
@@ -4965,8 +4966,11 @@ impl<'a, 'c> View<'a, 'c> {
         })
     }
 
-    /// Lazy census of distinct function entities (`primary_fn_entity`) across
-    /// all scopes of the unit, by non-empty `DeclName` (WP-4782, rule N).
+    /// Lazy census of distinct function redeclaration chains (`ast.first`)
+    /// across all scopes of the unit, by non-empty `DeclName` (WP-4782, rule N).
+    /// Instantiated functions (such as non-template hidden friends instantiated
+    /// from a class-template pattern) are never collapsed into their pattern
+    /// and always mark their name `Many`.
     fn fn_name_census(&self) -> &HashMap<DeclName, NsNamePresence> {
         let ast = self.ast;
         self.fn_name_census.get_or_init(|| {
@@ -4982,16 +4986,20 @@ impl<'a, 'c> View<'a, 'c> {
                 if name.is_empty() {
                     continue;
                 }
-                let ent = default_reach::primary_fn_entity(ast, d);
+                let first = ast.first(d);
+                if ast.instantiated_from(d).is_some() || ast.instantiated_from(first).is_some() {
+                    map.insert(name, NsNamePresence::Many);
+                    continue;
+                }
                 map.entry(name)
                     .and_modify(|slot| {
                         if let NsNamePresence::One(prev) = *slot
-                            && prev != ent
+                            && prev != first
                         {
                             *slot = NsNamePresence::Many;
                         }
                     })
-                    .or_insert(NsNamePresence::One(ent));
+                    .or_insert(NsNamePresence::One(first));
             }
             map
         })

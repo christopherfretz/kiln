@@ -2658,6 +2658,72 @@ const ATTACK_TABLE_REFUSE: &[RefuseCase] = &[
         add_to_ns: Some("N"),
         also_unplaced: true,
     },
+    // Instantiated non-template hidden friends (`h(X<int>)`, `h(X<long>)`) from one
+    // class-template pattern must not collapse in `fn_name_census`: moving `r = f(h)`
+    // after `void h(X<long>);` turns `h` into an overload set (placed & unplaced).
+    RefuseCase {
+        label: "attack_instantiated_hidden_friend_overload_moved",
+        source: "namespace N {\n\
+                     template<class U> struct X { friend void h(X) {} };\n\
+                     inline X<int> xi;\n\
+                     inline X<long> xl;\n\
+                     void h(X<int>);\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     int r = f(h);\n\
+                     void h(X<long>);\n\
+                     /*P*/\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     template<class U> struct X { friend void h(X) {} };\n\
+                     inline X<int> xi;\n\
+                     inline X<long> xl;\n\
+                     void h(X<int>);\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void h(X<long>);\n\
+                     int r = f(h);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "r",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // Placement `operator new` template whose defaulted `T = long` is needed because
+    // placement argument `h` is an overload set: moving `p = new (h) int` ahead of
+    // the default-supplying redeclaration refuses (placed & unplaced).
+    RefuseCase {
+        label: "attack_placement_operator_new_template_default_moved",
+        source: "using size_t = decltype(sizeof(0));\n\
+                     void h(long) {}\n\
+                     void h(int) {}\n\
+                     template<class T> void* operator new(size_t n, void (*)(T));\n\
+                     namespace N { /*P*/ }\n\
+                     template<class T = long> void* operator new(size_t n, void (*)(T));\n\
+                     template<class T> void* operator new(size_t n, void (*)(T)) { return ::operator new(n); }\n\
+                     namespace N {\n\
+                     int* p = new (h) int;\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "using size_t = decltype(sizeof(0));\n\
+                     void h(long) {}\n\
+                     void h(int) {}\n\
+                     template<class T> void* operator new(size_t n, void (*)(T));\n\
+                     namespace N { int* p = new (h) int; }\n\
+                     template<class T = long> void* operator new(size_t n, void (*)(T));\n\
+                     template<class T> void* operator new(size_t n, void (*)(T)) { return ::operator new(n); }\n\
+                     namespace N { void g(); }\n\
+                     void N::g() {}\n",
+        target_name: "p",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
 ];
 
 const ATTACK_TABLE_OVER_REFUSAL: &[OverRefusalCase] = &[
@@ -3085,6 +3151,32 @@ const ATTACK_TABLE_CONTROLS: &[ControlCase] = &[
         target_nth: 0,
         add_to_ns: None,
     },
+    // Allocation-function control: moving a declaration using plain `new int(40)` and a
+    // deduced placement `operator new` (`T = int != long` via unique `only(int)`) certifies.
+    ControlCase {
+        label: "attack_new_plain_and_deduced_placement_ok",
+        source: "using size_t = decltype(sizeof(0));\n\
+                     void only(int) {}\n\
+                     template<class T = long> void* operator new(size_t n, void (*)(T)) { return ::operator new(n); }\n\
+                     namespace N { /*P*/ }\n\
+                     namespace N {\n\
+                     int run() { int* a = new int(40); int* b = new (only) int(2); int s = *a + *b; delete a; delete b; return s; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited_template: "using size_t = decltype(sizeof(0));\n\
+                     void only(int) {}\n\
+                     template<class T = long> void* operator new(size_t n, void (*)(T)) { return ::operator new(n); }\n\
+                     namespace N {\n\
+                     int run() { int* a = new int(40); int* b = new (only) int(2); int s = *a + *b; delete a; delete b; return s; }\n\
+                     }\n\
+                     namespace N { void g(); }\n\
+                     /*G*/\n\
+                     int main() { return N::run() == 42 ? 0 : 1; }\n",
+        target_name: "run",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+    },
 ];
 
 #[test]
@@ -3413,4 +3505,75 @@ void N::g() {}
             "rules_s1 array length deduces N and elements deduce T"
         );
     });
+}
+
+/// Mirror of M2 (R4): when `r = f(h)` originally took its default `T = int`
+/// because `h` was an overload set `{h(long), h(int)}`, moving `r` ahead of
+/// `h(int)` makes `h` a single function so `T` is now deduced as `long`
+/// (silently flipping runtime value `sizeof(int)` -> `sizeof(long)`). Under
+/// R4, `!V && ctx.moved` refuses regardless of whether O held (placed &
+/// unplaced).
+#[test]
+fn wp4782_moved_use_loses_overload_silent_behavior_change_refuses() {
+    let scratch = Scratch::new();
+    let src = "\
+namespace N {
+template<class T = int> int f(void (*)(T)) { return sizeof(T); }
+void h(long) {}
+/*P*/
+void h(int) {}
+int r = f(h);
+void g();
+}
+void N::g() {}
+";
+    let orig_runnable = format!("{src}int main() {{ return N::r == sizeof(int) ? 0 : 1; }}\n");
+    let edited_flipped = "\
+namespace N {
+template<class T = int> int f(void (*)(T)) { return sizeof(T); }
+void h(long) {}
+int r = f(h);
+void h(int) {}
+void g();
+}
+void N::g() {}
+int main() { return (N::r == sizeof(long) && sizeof(long) != sizeof(int)) ? 0 : 1; }
+";
+    let file = scratch.write("wp4782-m2-mirror.cpp", src);
+    for compat in [19, 22] {
+        clang_compile_and_run(&scratch, "m2-mirror-orig", &orig_runnable, compat);
+        clang_compile_and_run(&scratch, "m2-mirror-flipped", edited_flipped, compat);
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let n_decl = ns(ast, &["N"]);
+            let n_ns = NsRef::Real(n_decl);
+            let r_decl = nth_lex_member(ast, n_decl, "r", 0);
+            let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+            let remove = [(n_ns, r_decl)];
+            let add = [(n_ns, r_decl)];
+            let cf = NsCounterfactual { remove: &remove, add: &add, ..NsCounterfactual::NONE };
+
+            let p = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P*/").unwrap()).unwrap());
+            let places = [(r_decl, p)];
+            let s_placed =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            assert_all_forms_refuse(
+                &s_placed,
+                def_id,
+                n_ns,
+                &format!("m2_mirror placed c{compat}"),
+            );
+
+            let s_unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert_all_forms_refuse(
+                &s_unplaced,
+                def_id,
+                n_ns,
+                &format!("m2_mirror unplaced c{compat}"),
+            );
+        });
+    }
 }
