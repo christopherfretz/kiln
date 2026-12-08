@@ -70,6 +70,7 @@ fn cli_parsing() {
             require_debuggers: false,
             require_sanitizer_runtime: false,
             debug_sweep: false,
+            written_ref_keys_sweep: false,
             bmi_kind: None,
             bmi_image: false,
             pch_diff: None,
@@ -1268,6 +1269,59 @@ fn debug_sweep_mode_selection() {
     );
     assert!(skip("//@ expect: ast\n").is_some());
     assert!(skip("//@ expect: pp\n").is_some());
+}
+
+/// `--written-ref-keys-sweep` (WP-4804).
+#[test]
+fn written_ref_keys_sweep_mode_selection() {
+    let o =
+        parse_args(strings(&["--written-ref-keys-sweep", "tests/conformance"])).unwrap().unwrap();
+    assert!(o.written_ref_keys_sweep);
+    assert!(parse_args(strings(&["--written-ref-keys-sweep=1"])).is_err());
+    let skip = |src: &str| {
+        runner::written_ref_keys_sweep_skip(
+            &directives::parse(src, directives::Lang::Cxx).unwrap(),
+            src,
+            22,
+        )
+    };
+    for kind in ["compile-ok", "run", "ir", "layout", "vtables", "ast", "cfg"] {
+        assert_eq!(skip(&format!("//@ expect: {kind}\n")), None, "{kind}");
+    }
+    assert!(skip("//@ expect: compile-fail\n").is_some());
+    assert!(skip("//@ expect: pp\n").is_some());
+    assert_eq!(skip("//@ verify\n// expected-no-diagnostics\n"), None);
+    assert_eq!(skip("//@ verify\n// expected-warning {{unused}}\n"), None);
+    assert!(skip("//@ verify\n// expected-error {{bad}}\n").is_some());
+    assert!(skip("//@ verify\n// expected-error@+1 {{bad}}\n").is_some());
+    assert!(skip("//@ verify\n// expected-fatal {{boom}}\n").is_some());
+    assert_eq!(skip("//@ expect: compile-ok\n//@ as-header-unit\n"), None);
+    assert!(skip("//@ expect: compile-fail\n//@ as-header-unit\n").is_some());
+    assert!(skip("//@ xfail(kiln): known gap\n").is_some());
+    assert!(skip("//@ requires: clang<22\n").is_some());
+    assert_eq!(skip("//@ requires: clang>=22\n"), None);
+    let plain_src = "//@ expect: compile-ok\nint x;\n";
+    let plain_spec = directives::parse(plain_src, directives::Lang::Cxx).unwrap();
+    assert_eq!(
+        runner::keys_sweep_compile_timeout(Duration::from_secs(60), &plain_spec, plain_src),
+        Duration::from_secs(60),
+    );
+    let std_src = "//@ expect: compile-ok\nimport std;\n";
+    let std_spec = directives::parse(std_src, directives::Lang::Cxx).unwrap();
+    assert_eq!(
+        runner::keys_sweep_compile_timeout(Duration::from_secs(60), &std_spec, std_src),
+        Duration::from_secs(300),
+    );
+    assert_eq!(
+        runner::keys_sweep_compile_timeout(Duration::from_secs(420), &std_spec, std_src),
+        Duration::from_secs(420),
+    );
+    let hu_src = "//@ expect: compile-ok\n//@ header-unit: \"Inputs/hu.h\"\n";
+    let hu_spec = directives::parse(hu_src, directives::Lang::Cxx).unwrap();
+    assert_eq!(
+        runner::keys_sweep_compile_timeout(Duration::from_secs(60), &hu_spec, hu_src),
+        Duration::from_secs(300),
+    );
 }
 
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary
