@@ -4858,7 +4858,12 @@ instantiation unless stated.
     decl-specifiers and first declarator (`begin_delayed_deprecation`);
     they are dropped when the declared entity is deprecated or in a
     deprecated context, discarded with a dropped access delay point
-    (specialization class-head arguments), and otherwise join the
+    (specialization class-head arguments), discarded for an alias
+    template (both namespace-scope and member alias templates, matching
+    clang's uncompleted `ParsingDeclRAIIObject`, while still running
+    delayed `[class.access]` checks via
+    `end_delayed_access_drop_deprecation_to` and
+    `drop_delayed_deprecation_to`; WP-4892), and otherwise join the
     enclosing point. Delay applies only outside instantiation.
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's

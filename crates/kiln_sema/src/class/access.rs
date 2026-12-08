@@ -1701,6 +1701,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Closes the delay points opened above `level`, running their access
+    /// checks as [`Sema::end_delayed_access_to`] does while discarding
+    /// their delayed deprecation and availability diagnostics (matching
+    /// clang's uncompleted `ParsingDeclRAIIObject` on an alias template
+    /// while preserving `[class.access]` checks).
+    pub fn end_delayed_access_drop_deprecation_to(&mut self, level: usize, decl: Option<DeclId>) {
+        while self.delayed_access_depth.len() > level {
+            let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { return };
+            self.pop_delayed_deprecations(1, true);
+            self.run_delayed_access(start, exempt, decl);
+        }
+    }
+
     /// Closes the delay points opened above `level` without running
     /// their checks: `drop` discards them (the template arguments of a
     /// partial or explicit specialization's class-head; [temp.spec.general]/6,

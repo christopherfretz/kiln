@@ -582,6 +582,15 @@ impl Parser<'_, '_> {
             Some(Kw::Concept) => return self.parse_concept_definition(head),
             Some(Kw::Using) => {
                 self.parse_using();
+                // Clang's `ParsingDeclRAIIObject` on a template declaration
+                // (or member declaration) is never completed for an alias
+                // template, so delayed deprecation/availability warnings are
+                // discarded while `[class.access]` checks still run.
+                if let Some(level) = self.template_delay_level.take() {
+                    self.s.end_delayed_access_drop_deprecation_to(level, None);
+                } else if let Some(level) = self.member_depr.take() {
+                    self.s.drop_delayed_deprecation_to(level);
+                }
                 return;
             }
             Some(Kw::StaticAssert) => {
