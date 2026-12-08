@@ -21,7 +21,7 @@ value by copy (which may itself be `None`). Nothing else writes the field (BMI/P
 **Do not reuse `DeclFlags::IMPLICIT`. Revert it on `__u`.** Reasons:
 - `IMPLICIT` has 322 uses in 112 files (pgo.rs, coverage/records.rs:197, debuginfo/func.rs:109/320/332,
   odr_def, mangle, unused-var, dumps). Proving the new flag on `__u` safe means auditing all of
-  them; r3 is the first one found, not the last one possible.
+  them; the `__u` case is the first one found, not the last one possible.
 - `IMPLICIT` is already not the index predicate: the block-scope anonymous-union object is
   `IMPLICIT` and is indexed (the PR's own `assert_local_index_invariants` special-cases it).
 - With the revert, `kiln_codegen` is byte-identical to main, so the PGO blast radius is zero and
@@ -144,7 +144,7 @@ T6 carry: the PR's `local_index_carry.rs` (PCH, BMI) unchanged.
 T7 PGO, `tests/codegen/`, args `-fprofile-instr-generate -Xclang -disable-llvm-passes`, one
    file per form, expectations pinned from main's output (clang has no expansion statements
    to serve as oracle; say so in the test):
-   - destructuring [stmt.expand]/5.3, the r3 repro verbatim:
+   - destructuring [stmt.expand]/5.3, the `__u` repro verbatim:
      `struct P { int x; long y; }; P a{1,2}, b{3,4};`
      `int g(bool c) { int s = 0; template for (auto e : c ? a : b) { s += e; } return s; }`
      The `?:` must own a counter: `__profc__Z1gb` has entry + `?:` (2 expected), and the
