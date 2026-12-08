@@ -4401,7 +4401,7 @@ impl Parser<'_, '_> {
     }
 
     /// True when the current `template` keyword introduces a declarator
-    /// template-id (`ident <...>` or `operator op <...>`).
+    /// template-id (`ident <...>`, `operator op <...>`, or `operator ""_x <...>`).
     fn template_kw_before_decl_template_id(&self) -> bool {
         if self.ident_of(self.peek(1)).is_some() {
             return self.peek_is(2, Punct::Less);
@@ -4410,6 +4410,17 @@ impl Parser<'_, '_> {
             return false;
         }
         let op_tok = self.peek(2);
+        if matches!(op_tok.kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+            let mut after = 2;
+            while matches!(self.peek(after).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_))
+            {
+                after += 1;
+            }
+            if self.ident_of(self.peek(after)).is_some() {
+                after += 1;
+            }
+            return self.peek_is(after, Punct::Less);
+        }
         let after = match self.kw_of(op_tok) {
             Some(Kw::New | Kw::Delete) => {
                 if self.peek_is(3, Punct::LSquare) && self.peek_is(4, Punct::RSquare) {

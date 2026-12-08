@@ -1,0 +1,175 @@
+// [over.literal], [temp.expl.spec], [temp.explicit], [temp.names]/5:
+// explicit specializations, explicit instantiations, friend declarations, and
+// negative diagnostic cases for literal operator templates.
+//@ verify
+//@ args: -std=c++20 -Wno-deprecated-literal-operator
+
+namespace N {
+template <char...>
+int operator""_x();
+template <char...>
+int operator"" _y();
+} // namespace N
+
+template <>
+int N::operator""_x<'1'>() {
+  return 1;
+}
+template <>
+int N::template operator""_x<'2'>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 2;
+}
+template <>
+int N::operator"" _y<'1'>() {
+  return 11;
+}
+template <>
+int N::template operator"" _y<'2'>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 12;
+}
+
+template <char...>
+int operator""_g();
+template <>
+int operator""_g<'3'>() {
+  return 3;
+}
+template <>
+int ::operator""_g<'4'>() { // expected-warning {{extra qualification on member 'operator""_g'}}
+  return 4;
+}
+template <>
+int ::template operator""_g<'5'>() { // expected-warning {{extra qualification on member 'operator""_g'}}
+  return 5;
+}
+
+inline namespace Inl {
+template <char...>
+int operator""_inl();
+}
+template <>
+int operator""_inl<'1'>() {
+  return 6;
+}
+
+// C++20 class-type NTTP string literal operator templates.
+struct Str {
+  char data[4];
+  constexpr Str(const char (&s)[3]) : data{s[0], s[1], s[2], 0} {}
+};
+template <Str S>
+int operator""_s();
+template <>
+int operator""_s<Str{"ab"}>() {
+  return 42;
+}
+
+namespace M {
+template <Str S>
+int operator""_ms();
+} // namespace M
+template <>
+int M::operator""_ms<Str{"cd"}>() {
+  return 43;
+}
+template <>
+int M::template operator""_ms<Str{"ef"}>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 44;
+}
+
+// Overloaded literal operator templates in the same namespace.
+namespace Ov {
+template <char...>
+int operator""_ov();
+template <Str S>
+int operator""_ov();
+} // namespace Ov
+template <>
+int Ov::operator""_ov<'1'>() {
+  return 10;
+}
+template <>
+int Ov::template operator""_ov<'2'>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 20;
+}
+template <>
+int Ov::operator""_ov<Str{"ab"}>() {
+  return 30;
+}
+template <>
+int Ov::template operator""_ov<Str{"cd"}>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 40;
+}
+
+// Explicit instantiations (definitions and extern declarations): no warnings.
+namespace E {
+template <char...>
+int operator""_e() {
+  return 7;
+}
+} // namespace E
+template int E::operator""_e<'1'>();
+extern template int E::operator""_e<'2'>();
+template int E::template operator""_e<'3'>();
+extern template int E::template operator""_e<'4'>();
+
+template <char...>
+int operator""_ge() {
+  return 8;
+}
+template int operator""_ge<'1'>();
+template int ::operator""_ge<'2'>();
+template int ::template operator""_ge<'3'>();
+
+// Friend declarations naming literal operator template specializations.
+namespace F {
+template <char...>
+int operator""_f();
+struct S {
+  friend int F::operator""_f<'1'>();
+  friend int F::template operator""_f<'2'>();
+};
+} // namespace F
+
+// Negative cases and DR482 extra-qualification ordering.
+namespace N {
+template <>
+int N::template operator""_x<'9'>() { // expected-warning {{extra qualification on member 'operator""_x'}}
+  return 9;
+}
+template <>
+int N::operator""_x<'8'>() { // expected-warning {{extra qualification on member 'operator""_x'}}
+  return 8;
+}
+int N::operator""_x<'7'>() { // expected-warning {{extra qualification on member 'operator""_x'}}
+                             // expected-error@-1 {{template specialization requires 'template<>'}}
+  return 7;
+}
+} // namespace N
+
+int operator""_nt(unsigned long long);
+template <>
+int operator""_nt<'1'>() { // expected-error {{no function template matches function template specialization 'operator""_nt'}}
+  return 1;
+}
+template <>
+int operator""_undef<'1'>() { // expected-error {{no function template matches function template specialization 'operator""_undef'}}
+  return 1;
+}
+int operator""_nt2<'1'>() { // expected-error {{template specialization requires 'template<>'}}
+                            // expected-error@-1 {{no function template matches function template specialization 'operator""_nt2'}}
+  return 1;
+}
+
+namespace M2 {
+template <char...>
+int operator""_m();
+} // namespace M2
+int M2::operator""_m<'1'>() { // expected-error {{template specialization requires 'template<>'}}
+  return 1;
+}
+
+template <class T>
+int operator""_p<'1'>() { // expected-error {{function template partial specialization is not allowed}}
+  return 1;
+}

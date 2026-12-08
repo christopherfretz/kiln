@@ -3169,6 +3169,23 @@ impl Sema<'_, '_> {
             .find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
     }
 
+    /// The literal operator function template `operator""suffix` that
+    /// redeclaration lookup in `qualifier` (else the current scope, including
+    /// inline namespaces per [temp.expl.spec]/3) finds, for a specialization
+    /// or explicit instantiation declarator-id `operator""suffix<args>`.
+    pub fn literal_operator_function_template(
+        &self,
+        suffix: Symbol,
+        qualifier: Option<DeclId>,
+    ) -> Option<DeclId> {
+        let name = DeclName::literal_operator(suffix);
+        let found = match qualifier {
+            None => self.current_scope_with_inline_dn(name),
+            Some(_) => self.prev_candidates_dn(name, qualifier),
+        };
+        found.into_iter().find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
+    }
+
     /// True between `template<>` and the declaration it introduces.
     pub fn has_explicit_spec_head(&self) -> bool {
         // Qualifier lookup can replay a member specialization. The

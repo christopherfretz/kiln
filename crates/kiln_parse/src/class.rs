@@ -2720,20 +2720,31 @@ impl Parser<'_, '_> {
     // -- special declarator-ids ----------------------------------------------------------
 
     /// Scans the nested-name-specifier starting here, of identifiers and
-    /// simple template-ids (`::A::B<int>::`): the index of the token after
-    /// it and its last name (`B`), so that `C<T>::C(` and `C<T>::~C(` are
-    /// recognised as constructor and destructor declarators
-    /// ([class.qual]/2).
+    /// simple template-ids (`::A::B<int>::`, including optional `template`
+    /// after `::`): the index of the token after it and its last name (`B`),
+    /// so that `C<T>::C(`, `C<T>::~C(`, and `A<T>::template B<U>::B(` are
+    /// recognised as constructor, destructor, and conversion-function
+    /// declarators ([class.qual]/2, [temp.names]/5).
     fn scan_qualifier(&self) -> (usize, Option<Symbol>) {
         let mut i = self.pos();
+        let mut after_cc = false;
         if Self::punct_of(self.tok_at(i)) == Some(Punct::ColonColon) {
             i += 1;
+            after_cc = true;
         }
         let mut last = None;
-        while let Some(n) = self.ident_of(self.tok_at(i)) {
-            match Self::punct_of(self.tok_at(i + 1)) {
-                Some(Punct::ColonColon) => i += 2,
-                Some(Punct::Less) => match self.skip_template_args(i + 1) {
+        loop {
+            let j = if after_cc && self.kw_of(self.tok_at(i)) == Some(Kw::Template) {
+                i + 1
+            } else {
+                i
+            };
+            let Some(n) = self.ident_of(self.tok_at(j)) else {
+                break;
+            };
+            match Self::punct_of(self.tok_at(j + 1)) {
+                Some(Punct::ColonColon) => i = j + 2,
+                Some(Punct::Less) => match self.skip_template_args(j + 1) {
                     Some((close, false))
                         if Self::punct_of(self.tok_at(close + 1)) == Some(Punct::ColonColon) =>
                     {
@@ -2744,6 +2755,7 @@ impl Parser<'_, '_> {
                 _ => break,
             }
             last = Some(n);
+            after_cc = true;
         }
         (i, last)
     }
@@ -3020,6 +3032,9 @@ impl Parser<'_, '_> {
             match suffix {
                 Some(n) if !d.invalid => {
                     d.special = Some((SpecialName::LiteralOperator(n), loc));
+                    if self.at(Punct::Less) && d.ctx != DeclaratorContext::TypeName {
+                        self.parse_literal_operator_template_id(d, n, loc);
+                    }
                 }
                 _ => d.invalid = true,
             }
@@ -3048,6 +3063,61 @@ impl Parser<'_, '_> {
         }
         d.special = Some((SpecialName::Conversion(ty), loc));
         d.conv_type_loc = conv_type_loc(&ds);
+    }
+
+    /// Template arguments following a `literal-operator-id` in a declarator
+    /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
+    /// [temp.friend]/1.3, [over.literal]).
+    fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
+        if d.friend && !self.s.has_pending_head() {
+            let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            let arg_hi = self.s.written_ref_len();
+            if let Some(tmpl) = tmpl {
+                d.spec_langle = langle;
+                d.spec_id = self.s.act_on_specialization_declarator_id(tmpl, &args, loc, rangle);
+                if let Some(sid) = d.spec_id.as_mut() {
+                    sid.arg_refs = (arg_lo, arg_hi);
+                } else {
+                    d.dropped = true;
+                }
+            } else {
+                let dn = DeclName::literal_operator(suffix);
+                self.s.act_on_friend_spec_without_template(dn, d.qualifier, loc);
+                d.dropped = true;
+            }
+            return;
+        }
+        let has_head = self.s.has_pending_head()
+            || self.s.has_explicit_spec_head()
+            || self.s.has_explicit_inst_head();
+        let arg_lo = self.s.written_ref_len();
+        let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+            d.invalid = true;
+            return;
+        };
+        let arg_hi = self.s.written_ref_len();
+        if let Some(tmpl) = self.s.literal_operator_function_template(suffix, d.qualifier) {
+            if !has_head {
+                d.missing_spec_header = true;
+            }
+            d.spec_langle = langle;
+            d.spec_id = self.s.act_on_specialization_declarator_id(tmpl, &args, loc, rangle);
+            if let Some(sid) = d.spec_id.as_mut() {
+                sid.arg_refs = (arg_lo, arg_hi);
+            } else {
+                d.dropped = true;
+            }
+        } else if self.s.has_pending_head() {
+            self.s.error(DiagId::sema_function_partial_spec, loc);
+            d.dropped = true;
+        } else if !has_head {
+            d.missing_spec_header = true;
+        }
     }
 
     /// conversion-declarator ([class.conv.fct]/1): ptr-operators only,

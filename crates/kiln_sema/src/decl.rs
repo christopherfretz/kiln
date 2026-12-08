@@ -4952,6 +4952,7 @@ impl Sema<'_, '_> {
             invalid |= d.function_params().is_some_and(|ps| ps.iter().any(|p| p.invalid));
             return self.act_on_special_member_declarator(ds, ty, d, invalid);
         }
+        let mut failed_spec = false;
         if head.is_none() && !ds.is_typedef() && self.is_function_spec_declarator(d, ty) {
             // The function type attributes (`template void f<1>()
             // __arm_streaming;`, `template<> __attribute__((preserve_most))
@@ -4961,11 +4962,12 @@ impl Sema<'_, '_> {
             let mut fn_attrs: Vec<AttrId> = ds.attrs.iter().chain(&d.attrs).copied().collect();
             fn_attrs.retain(|&a| self.ast.attrs.get(a).kind.is_fn_type_attr());
             let ty = self.apply_cc_attrs(ty, &mut fn_attrs, true);
-            match self.act_on_function_spec_declarator(ds, ty, d, invalid) {
-                Ok(r) => return r,
-                // No template to specialize: a plain, invalid function.
-                Err(()) => invalid = true,
+            if let Ok(r) = self.act_on_function_spec_declarator(ds, ty, d, invalid) {
+                return r;
             }
+            // No template to specialize: a plain, invalid function.
+            invalid = true;
+            failed_spec = true;
         }
         if let Some((ext, template_loc)) =
             self.templ.explicit_inst.filter(|_| self.at_explicit_head())
@@ -5124,7 +5126,7 @@ impl Sema<'_, '_> {
         let decl = if ds.is_typedef() {
             self.act_on_typedef(ds, ty, d, name, false)
         } else if self.ast.types.is_function(ty) {
-            self.act_on_function(ds, ty, d, name, false)
+            self.act_on_function(ds, ty, d, name, false, failed_spec)
         } else if d.ctx == DeclaratorContext::Member
             && !matches!(ds.storage, Some((StorageSpec::Static, _)))
         {
@@ -6342,6 +6344,7 @@ impl Sema<'_, '_> {
         d: &Declarator,
         name: Symbol,
         friend: bool,
+        failed_spec: bool,
     ) -> DeclId {
         let (ctx, lexical) = self.decl_contexts(d);
         let ctx = if friend && d.qualifier.is_none() {
@@ -7684,7 +7687,7 @@ impl Sema<'_, '_> {
         if d.missing_typename {
             self.missing_typename_fns.insert(f);
         }
-        if invalid_redecl {
+        if invalid_redecl || failed_spec {
             self.invalidate(f);
         } else if templated_friend || deferred_method_friend {
             // Its row keeps the qualifier for the instantiation

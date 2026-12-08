@@ -1221,6 +1221,15 @@ the first lex in a skipped group and at a split `>>`).
     declaration specifiers"). The decl-specifier check
     (`at_special_declarator`) and the declarator-id
     (`names_constructor`) use the same rule (`ctor_params_follow`).
+    `scan_qualifier` skips optional `template` keywords after `::` inside
+    the nested-name-specifier (advancing only when `::` follows the
+    component), so qualified constructor, destructor, and conversion-function
+    declarators such as `A<T>::template Inner<U>::Inner()`,
+    `A<T>::template Inner<U>::~Inner()`, and
+    `A<T>::template Inner<U>::operator int()` are recognized as special
+    declarators rather than type names while invalid constructor-name-as-type
+    uses (`A<int>::template Inner<int>::Inner x;`) still fall through to type
+    parsing (WP-4904).
     For `C::C(` the names after `(` are looked up with the scope of the
     qualifier's class entered, as the parameter-declaration-clause will
     be ([basic.scope.class]/1, [basic.lookup.unqual]/3; clang enters the
@@ -2290,11 +2299,18 @@ for `^^`, §5 for splices).
   declarator's nested-name-specifier is consumed and recorded on
   `Declarator` (`template_kw` and `template_kw_span`) whenever
   `template_kw_before_decl_template_id` sees a template-id declarator name:
-  either `ident <...>` or `operator op <...>` for any overloadable operator
+  either `ident <...>`, `operator op <...>` for any overloadable operator
   token (`operator()`, `operator[]`, `operator new`, `operator new[]`,
   `operator delete`, `operator delete[]`, `operator co_await`, `operator->*`,
-  and single-token operators; WP-4859). Sema diagnoses declarative uses of
-  `template` under `-Wtemplate-in-declaration-name` (spec/sema.md).
+  and single-token operators; WP-4859), or a `literal-operator-id`
+  `operator ""_x <...>` / `operator "" _x <...>` (WP-4904). In
+  `parse_special_declarator_id`, a `<` following a `literal-operator-id` in
+  a declarator (not `DeclaratorContext::TypeName`) is parsed by
+  `parse_literal_operator_template_id` for explicit specializations, explicit
+  instantiations, friend specializations, partial-specialization errors, and
+  missing-`template<>` recovery (`Declarator::missing_spec_header`, WP-4904).
+  Sema diagnoses declarative uses of `template` under
+  `-Wtemplate-in-declaration-name` (spec/sema.md).
 
 ## 6. Statements and attributes
 

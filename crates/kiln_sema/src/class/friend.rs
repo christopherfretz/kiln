@@ -1399,7 +1399,7 @@ impl Sema<'_, '_> {
         } else {
             d
         };
-        let f = self.act_on_function(ds, ty, d, name, true);
+        let f = self.act_on_function(ds, ty, d, name, true, false);
         if concrete_qualified_def && !self.ast.decls.get(f).has(kiln_ast::decl::DeclFlags::INVALID)
         {
             self.report_qualified_friend_def(d);

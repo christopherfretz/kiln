@@ -1713,6 +1713,9 @@ Redeclaration and linkage rules:
   `check_member_spec_scope` still emits it before the deferred scope error.
   Tests:
   `tests/conformance/temp.names/template-in-declaration-name*.cpp`,
+  `tests/conformance/temp.names/template-in-nns-cdtor.cpp`,
+  `tests/conformance/over.literal/literal-operator-template-spec.cpp`,
+  `tests/conformance/temp.expl.spec/qualified-cdtor-and-literal-op-run.cpp`,
   `tests/conformance/dcl.meaning/qualified-template-not-enclosing.cpp`,
   `qualified-template-enclosing-run.cpp`,
   `tests/conformance/module.interface/export-qualified-tag-errors.cpp`.

@@ -1017,6 +1017,10 @@ pub struct Declarator {
     ///
     /// [`Sema::act_on_specialization_declarator_id`]: crate::Sema::act_on_specialization_declarator_id
     pub spec_id: Option<crate::templ::spec::SpecDeclaratorId>,
+    /// A specialization template-id declarator written without a preceding
+    /// `template<>` header (e.g., `int operator""_x<'1'>()`): diagnosed by
+    /// Sema after qualified-declaration checks (`sema_template_spec_needs_header`).
+    pub missing_spec_header: bool,
     /// A structured binding declaration's `[ identifier-list ]`
     /// ([dcl.struct.bind], [dcl.pre]/6): the declarator has no name then
     /// (a ref-qualifier is its only chunk).
@@ -1246,6 +1250,7 @@ impl Declarator {
             attr_mark: (u32::MAX, 0),
             dropped: false,
             spec_id: None,
+            missing_spec_header: false,
             decomp: None,
             friend: false,
             typedef: false,
