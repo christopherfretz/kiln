@@ -685,6 +685,15 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
         Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
+    // Written-reference keys sweep (WP-4804): compiles every valid conformance
+    // unit with `-fsyntax-only -fkiln-written-ref-keys` and
+    // `KILN_VERIFY_WRITTEN_REFS=1` so any keys-on ICE or duplicate
+    // substitution-key header anywhere in `tests/conformance` fails CI.
+    let keys_sweep = match &kiln {
+        Some(kiln) if !args.oracle_only => ci_written_ref_keys_sweep(kiln, args.shard),
+        Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
+        None => test::CorpusOutcome::Skipped("--step".to_owned()),
+    };
 
     let shard = args.shard.map_or_else(String::new, |s| format!(", shard {s}"));
     let self_check_name = format!("{corpus_compiler} self-check{shard}");
@@ -696,6 +705,7 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
     let pch_snapshot_name =
         format!("kiln --pch-diff snapshot --pch-diff-require-restore --pch-diff-extra-dir{shard}");
     let extents_name = format!("kiln extents{shard}");
+    let keys_sweep_name = format!("kiln --written-ref-keys-sweep{shard}");
     let runs = [
         (self_check_name.as_str(), self_check),
         (kiln_name.as_str(), kiln_mode),
@@ -705,6 +715,7 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
         (pch_replay_name.as_str(), pch_replay),
         (pch_snapshot_name.as_str(), pch_snapshot),
         (extents_name.as_str(), extents),
+        (keys_sweep_name.as_str(), keys_sweep),
     ];
     for (name, run) in &runs {
         eprintln!("xtask ci: corpus ({name}): {}", run.line());
@@ -834,6 +845,34 @@ fn ci_pch_diff(
         pch_extra_dir: require,
         shard,
         paths: PCH_DIFF_SLICE.iter().map(|d| root.join(d)).collect(),
+        ..test::Options::default()
+    };
+    let start = std::time::Instant::now();
+    let run = test::execute(&opts);
+    if let Err(e) = &run {
+        eprintln!("xtask test: error: {e}");
+    }
+    test::CorpusOutcome::of(&run, start.elapsed())
+}
+
+/// `cargo xtask test --compiler <kiln> --written-ref-keys-sweep tests/conformance`
+/// (WP-4804): runs keys-on syntax + verifier checks across the full conformance
+/// corpus so any keys-on ICE or duplicate substitution-key header fails CI.
+fn ci_written_ref_keys_sweep(
+    kiln: &std::path::Path,
+    shard: Option<test::Shard>,
+) -> test::CorpusOutcome {
+    let shard_flag = shard.map_or_else(String::new, |s| format!(" --shard {s}"));
+    eprintln!(
+        "xtask ci: cargo xtask test --compiler {} --written-ref-keys-sweep tests/conformance{shard_flag}",
+        kiln.display()
+    );
+    let root = test::repo_root();
+    let opts = test::Options {
+        compiler: Some(kiln.to_path_buf()),
+        written_ref_keys_sweep: true,
+        shard,
+        paths: vec![root.join("tests/conformance")],
         ..test::Options::default()
     };
     let start = std::time::Instant::now();

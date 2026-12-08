@@ -909,6 +909,39 @@ type-dependence across derived-to-base adjustment for inherited fields when
 the object's class has dependent bases. Test:
 `temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
 
+Although an unqualified inherited non-static member (`field`, `f()`, `ov(1)`,
+`tmpl(x)`, `tmpl<int>(x)`) in a class template with a dependent base is
+type-dependent per WP-4785, ordinary lookup still binds it to the
+non-dependent base class at template definition time (`[temp.dep.type]`,
+`[temp.res.general]`, `[class.member.lookup]`; WP-4802). At instantiation,
+substitution does not re-look up the name across the newly-concrete dependent
+bases (which would otherwise spuriously report ambiguity when `T` also declares
+the name or let `T` dominate a virtual base):
+- Single unqualified inherited `MemberExpr`s (`field`, single non-static
+  member functions) are rebuilt directly against `find_instantiated_decl(m)`
+  on the substituted implicit `this` (`Subst::rebuild_implicit_bound_member`
+  in `templ/subst/exprs.rs`), keeping `nns = None` so virtual dispatch still
+  calls any final overrider in `T` while derived-to-base conversion still
+  diagnoses non-virtual diamond ambiguity.
+- Unqualified overloaded member functions and member function templates found
+  in a non-dependent base record that base class in
+  `TemplateTables::dependent_using_owner` (`COLD_USING_OWNER`, spec/ast.md
+  §8.9) on the `CXXDependentScopeMemberExpr` built by
+  `Sema::implicit_member_overload` / `Sema::implicit_member_template_id`; at
+  instantiation, `Sema::act_on_template_member_bound` / `Sema::member_access_in`
+  looks the name up in that bound base while keeping `nns = None` and
+  `naming = def`. Across multi-level substitutions (e.g., generic lambdas or
+  nested generic lambdas inside a class template or member function template),
+  subsequent substitutions recover the same bound base class from the implicit
+  `OvlMember` (`ovl.found`) or `MemberExpr` (`Sema::single_inherited_base_owner`)
+  so the definition-time binding is preserved at every nesting depth.
+- Explicit `this->field`, `(*this).field`, `x.field`, and `Small::field`
+  remain dependent member lookups across the instantiated class (and continue
+  to diagnose ambiguity or apply virtual-base dominance from `T`).
+Tests: `temp.dep.type/unqualified-nondependent-base-member-run.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-neg.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-module-image-run.cpp`.
+
 #### Calls through `this` of the current instantiation
 
 A member *call* through the current instantiation (`this->fn(42)`, an
@@ -11991,16 +12024,22 @@ declarator scopes.**
 - *`&L::m` in a local class of a template*: an implicit member reference
   written `L::m` keeps its qualifier (`DeclRefExtra::qualifier`), and a
   dependent `&L::m` drops its pending `member_refs` entry, so that
-  instantiation rebuilds a pointer to member, not `&this->m`. Where
-  `this` may be used and `C` is the current instantiation, `C::m` of a
-  dependent type is first built as `this->C::m`; its `&` operand is
-  rebuilt as the qualified `DeclRefExpr` (`undo_dependent_implicit_member`,
-  WP-669; `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
-  The same holds where `N::m` names one member of a class `N` that
-  `*this` may derive from only through a dependent base: the
-  `this->N::m` built for it records the member
-  (`note_qualified_dependent_member`), so `&N::m` is a pointer to member
-  even when `N` is unrelated at instantiation (WP-686;
+  instantiation rebuilds a pointer to member, not `&this->m`.
+  Since WP-4803 (`spec/sema-class.md` §2.5), an unparenthesized qualified
+  `&C::m` or `&N::m` (`Sema::address_operand`) never builds `this->C::m`
+  or `this->N::m`: `implicit_member_ref` returns
+  `member_ref_without_object_targs` (the qualified `DeclRefExpr`) directly
+  when `address_operand && qualified`, and `act_on_id_expression_dn_impl`
+  skips `dependent_implicit_member` and `dependent_implicit_set` when
+  `address_operand && nns.is_some()` (`undo_dependent_implicit_member`
+  remains only as a fallback). Thus, where `this` may be used and `C` is
+  the current instantiation, `&C::m` of a dependent type directly forms
+  the qualified `DeclRefExpr` pointer to member (WP-669;
+  `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
+  The same holds where `&N::m` names one member of a class `N` that
+  `*this` may derive from only through a dependent base: `&N::m` directly
+  forms the qualified `DeclRefExpr` pointer to member even when `N` is
+  unrelated at instantiation (WP-686;
   `expr.unary.op/p3-qualified-member-unrelated-class-dependent-base-run.cpp`).
   An overload set `&N::f` there (`Sema::address_operand`) stays the
   qualified set, resolved at instantiation against the target type
