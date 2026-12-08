@@ -12707,8 +12707,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   rows (`failed-run-no-remark`) (WP-4666 / WP-4787). Verifier-only shadow
   re-substitutions (`KILN_VERIFY_WRITTEN_REFS=1`) of cached dependent
   alias expansions and repeated dependent keys do not commit new keys or
-  increment parse-local census counters, so plain `census` and
-  `census --verify` produce byte-identical census output (WP-4815).
+  increment parse-local census counters or `-fkiln-memory-report`
+  `written_refs.subst.*` counters (`withheld_defaults`, `not_completed`,
+  `attempt_limit`), so plain `census` and `census --verify` produce
+  byte-identical census output and mode-independent memory-report counts
+  (WP-4815, WP-4829).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
