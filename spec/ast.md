@@ -12352,10 +12352,15 @@ canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
 A concrete alias root likewise keeps types and expressions written in
-the alias's type-id. A definition-time alias root takes the canonical
-type of the ordinary result. Producing that root does not re-substitute
-dependent arguments such as a requires-expression. The ordinary alias
-specialization retains the argument sugar of its compatibility mode.
+the alias's type-id. A definition-time alias or non-type parameter type
+root canonicalizes use-site type sugar on the ordinary result while
+preserving non-type template argument expressions (`ArgView::Expr` with
+their profile, `TypeContext::canonical_keeping_arg_exprs`, WP-4824), so
+its canonical type still matches the ordinary result's canonical type
+without collapsing expression arguments to bare `ArgView::Profile`
+nodes. Producing that root does not re-substitute dependent arguments
+such as a requires-expression. The ordinary alias specialization retains
+the argument sugar of its compatibility mode.
 Canonical-root replay (`Sema::replay_alias_key_root`) and any other
 non-recording substitution with `written_refs` off run as resolution trials
 with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires

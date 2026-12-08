@@ -795,11 +795,14 @@ impl Sema<'_, '_> {
                         // Replaying dependent arguments can substitute the same
                         // requires-expression and change its declarations or
                         // consult a different cache. Use the ordinary run's
-                        // canonical result for definition-time evidence.
+                        // canonical result for definition-time evidence, while
+                        // preserving non-type expression arguments with their
+                        // profiles (WP-4824).
                         // A dependent class-value conversion can carry facts
                         // outside the canonical argument profile. Keep the
                         // bound rows marked when that conversion was needed.
-                        (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
+                        (subst_args == unconverted_args)
+                            .then(|| self.ast.types.canonical_keeping_arg_exprs(u))
                     } else if subst_args == conv.canonical {
                         Some(u)
                     } else {
