@@ -890,6 +890,11 @@ using legacy::detail::not_here __attribute__((using_if_exists));
         oracle: None,
         std_args: STD_CXX20,
     },
+    // Both C++26 reflection rows refuse because their reflection operand
+    // (`^^legacy::detail::sub` / `^^legacy::detail::anchor`) leaves the
+    // `detail` `RefRole::Nns` row unconsumed; plain `[: ^^legacy::detail :]::x`
+    // records only a `legacy` `RefRole::Nns` row (with `detail` as the terminal
+    // reflection operand) and certifies when `x` stays in `legacy::detail`.
     NegativeRefusalCase {
         label: "unconsumed-nns-reflection-splice-scope-old-root-refuses",
         source: "\

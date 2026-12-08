@@ -4313,13 +4313,17 @@ template<class T> struct Box { operator T() const; };
 
     /// WP-4811: fail-closed unit control for the unconsumed-NNS fallback in
     /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
-    /// reflection operands (`^^legacy::detail::...`) and splice scopes
-    /// (`[: ^^legacy::detail :]::...`) leave the namespace `RefRole::Nns` row
-    /// unconsumed and are covered in `ns_requal_in_place::wp4800`; this unit
-    /// test directly injects an unconsumed non-moved `RefRole::Nns` row
-    /// targeting `legacy::detail` onto a certifying C++20 TU and verifies that
-    /// in-place admission flips from `Ok` to `Err(RequalReason::QualifierUnstable)`
-    /// at both `-fclang-compat=19` and `22`.
+    /// reflection operands (`^^legacy::detail::anchor` and the reflection
+    /// operand `^^legacy::detail::sub` inside `[: ^^legacy::detail::sub :]::x`)
+    /// leave the `detail` `RefRole::Nns` row unconsumed and are covered in
+    /// `ns_requal_in_place::wp4800` (plain `[: ^^legacy::detail :]::x` records
+    /// only a `legacy` `RefRole::Nns` row with `detail` as the terminal
+    /// reflection operand and certifies when `x` stays in `legacy::detail`);
+    /// this unit test directly injects an unconsumed non-moved `RefRole::Nns`
+    /// row targeting `legacy::detail` onto a certifying C++20 TU and verifies
+    /// that in-place admission flips from `Ok` to
+    /// `Err(RequalReason::QualifierUnstable)` at both `-fclang-compat=19` and
+    /// `22`.
     #[test]
     fn wp4811_unconsumed_namespace_nns_row_refuses_moved_using() {
         use std::sync::Arc;
