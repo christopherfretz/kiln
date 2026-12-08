@@ -1754,6 +1754,18 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
+    /// Completed dependent runs withheld by the coverage policy across all
+    /// dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`; parse-local).
+    withheld_runs: u32,
+    /// Dependent runs that committed with no qualifying rows, delegations, or
+    /// misses (parse-local census counter, WP-4666 / WP-4787).
+    inert_key_commits: u32,
+    /// Dependent runs that committed with `SUBST_NO_ACCOUNT` (parse-local
+    /// census counter, WP-4666 / WP-4787).
+    dependent_no_account_commits: u32,
+    /// Non-committing failed/aborted runs that skipped re-marking at least one
+    /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
+    failed_run_no_remark: u32,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -4585,6 +4597,21 @@ impl WrittenRefs {
         if let Some(i) = self.spec_watch.iter().rposition(|w| w.set == x) {
             self.spec_watch.remove(i);
         }
+    }
+
+    /// Preserves any entry already recorded for `x` in `spec_last` or
+    /// `subst.last` on the watch stack until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), so nested resolutions
+    /// (call arguments or lazy instantiations before `act_on_call`) cannot
+    /// overwrite them.
+    pub fn preserve_spec_last(&mut self, x: ExprId) -> bool {
+        let spec = self.spec_last.filter(|&(e, _)| e == x).map(|(_, id)| id);
+        let key = self.subst.last.filter(|&(e, _, _)| e == x).map(|(_, s, i)| (s, i));
+        if spec.is_none() && key.is_none() {
+            return false;
+        }
+        self.spec_watch.push(SpecWatch { set: x, spec, key });
+        true
     }
 
     /// The innermost watch of the overload set `x`.

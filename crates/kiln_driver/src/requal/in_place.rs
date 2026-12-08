@@ -4,14 +4,16 @@ use std::collections::{HashMap, HashSet};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, LinkageLang, NamespaceData};
 use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::{NnsId, QualType, TemplateNameId};
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::templates::SpecKind;
+use kiln_ast::types::{Nns, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, QualLink, QualStep, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER,
-    REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, RouteState, SEARCH_ADL, WrittenRef,
-    WrittenRefId,
+    REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefLookup, RefRole, Route, RouteState, SEARCH_ADL,
+    WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
@@ -1111,6 +1113,10 @@ struct RetainedUseChecker<'a, 'b, 'c> {
     pattern_names: Option<HashMap<WrittenRefId, DeclName>>,
     declared_type_ns_names: Option<DeclaredTypeNsNames>,
     scope_side_memo: HashMap<DeclId, ScopeSide>,
+    moved_ool_memo: HashMap<DeclId, Option<(DeclId, DeclId)>>,
+    non_moved_qual_ns: HashSet<DeclId>,
+    non_moved_udir_targets: HashSet<DeclId>,
+    retained_ool_decls: Option<Vec<(DeclId, Loc)>>,
 }
 
 impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
@@ -1130,6 +1136,10 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             pattern_names: None,
             declared_type_ns_names: None,
             scope_side_memo: HashMap::new(),
+            moved_ool_memo: HashMap::new(),
+            non_moved_qual_ns: HashSet::new(),
+            non_moved_udir_targets: HashSet::new(),
+            retained_ool_decls: None,
         };
         let split_adl_names = checker.collect_split_adl_names();
         checker.split_adl_has_ops =
@@ -1139,13 +1149,46 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     }
 
     fn check_all(&mut self) -> Result<(), RequalReason> {
+        self.check_all_written_refs()?;
+        self.check_all_specs()?;
+        self.check_all_token_less()?;
+        self.check_using_decls()?;
+        Ok(())
+    }
+
+    fn check_all_written_refs(&mut self) -> Result<(), RequalReason> {
         let ast = self.session.ast;
         let refs = &ast.written_refs;
+        let mut nns_candidates: Vec<(WrittenRefId, DeclId)> = Vec::new();
+        let mut nns_consumed: HashSet<WrittenRefId> = HashSet::new();
         for (id, row) in refs.iter() {
             if row.flags & REF_BUILTIN != 0 {
                 continue;
             }
-            match self.scope_side(row.enclosing) {
+            let side = self.scope_side(row.enclosing);
+            let row_moves_with_opening =
+                side == ScopeSide::Selected && !self.row_qual_starts_outside_moved_scope(id);
+            if let QualLink::Entry(q) = row.qualifier.link() {
+                nns_consumed.insert(q);
+                if !row_moves_with_opening
+                    && (is_dependent_or_uncertain(row)
+                        || row.entity.is_none()
+                        || refs.route_state(id) != RouteState::Complete)
+                {
+                    self.record_qual_chain_ns(id);
+                }
+            }
+            if row_moves_with_opening {
+                if let Some(scope_ns) = row.enclosing.and_then(|e| self.moved_scope_ns(e)) {
+                    self.check_row_broken_moved_inline(id, row, scope_ns)?;
+                }
+            } else {
+                self.check_row_uses_moved_using(id, row)?;
+                if let Some(ns) = self.non_moved_nns_target(row) {
+                    nns_candidates.push((id, ns));
+                }
+            }
+            match side {
                 ScopeSide::Retained => self.check_row_in_retained(id, row)?,
                 ScopeSide::Selected => self.check_row_in_selected(id, row)?,
                 ScopeSide::Both => {
@@ -1157,6 +1200,9 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                         self.check_dependent_tu_wide(id, row)?;
                     }
                 }
+            }
+            if row.role == RefRole::UsingDecl {
+                self.check_using_written_ref(row)?;
             }
             if let Some(adl) = refs.adl_set(id).filter(|s| adl_non_empty(s)) {
                 let routes = if refs.route_state(id) == RouteState::Complete {
@@ -1175,7 +1221,28 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 }
             }
         }
+        for (nns_id, primary_ns) in nns_candidates {
+            if !nns_consumed.contains(&nns_id) {
+                self.non_moved_qual_ns.insert(primary_ns);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_all_specs(&mut self) -> Result<(), RequalReason> {
+        let refs = &self.session.ast.written_refs;
         for (_, spec) in refs.specs() {
+            let entry_row = refs.get(spec.entry);
+            let entry_side = self.scope_side(entry_row.enclosing);
+            let spec_moves_with_opening = entry_side == ScopeSide::Selected
+                && !self.row_qual_starts_outside_moved_scope(spec.entry);
+            if spec_moves_with_opening {
+                if let Some(scope_ns) = entry_row.enclosing.and_then(|e| self.moved_scope_ns(e)) {
+                    self.check_spec_broken_moved_inline(spec, scope_ns)?;
+                }
+            } else {
+                self.check_spec_uses_moved_using(spec)?;
+            }
             if let Some(adl) = refs.spec_adl_set(spec).filter(|s| adl_non_empty(s)) {
                 let routes = if refs.spec_route_state(spec) == RouteState::Complete {
                     Some(refs.spec_routes(spec))
@@ -1184,8 +1251,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 };
                 self.check_adl_use(adl, spec.entity, routes)?;
             }
-            let entry_row = refs.get(spec.entry);
-            if matches!(self.scope_side(entry_row.enclosing), ScopeSide::Selected | ScopeSide::Both)
+            if matches!(entry_side, ScopeSide::Selected | ScopeSide::Both)
                 && !matches!(spec.how, RefLookup::Adl | RefLookup::Member | RefLookup::Injected)
                 && entry_row.flags & REF_MEMBER == 0
                 && self.uses_enclosing_old_root_lookup(spec.entry)
@@ -1195,12 +1261,36 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 return Err(RequalReason::DependentName);
             }
         }
+        Ok(())
+    }
+
+    fn check_all_token_less(&mut self) -> Result<(), RequalReason> {
+        let refs = &self.session.ast.written_refs;
         for sel in refs.token_less_selections() {
+            let side = self.scope_side(sel.holder);
+            if side == ScopeSide::Selected {
+                if let Some(scope_ns) = sel.holder.and_then(|e| self.moved_scope_ns(e))
+                    && (sel
+                        .found
+                        .is_some_and(|f| self.moved_using_shadow_breaks_inline(f, scope_ns))
+                        || sel.udir.is_some_and(|u| self.moved_udir_breaks_inline(u, scope_ns))
+                        || refs
+                            .token_less_routes(sel)
+                            .iter()
+                            .any(|r| self.route_breaks_moved_inline(r, scope_ns)))
+                {
+                    return Err(RequalReason::QualifierUnstable);
+                }
+            } else if sel.found.is_some_and(|f| self.is_moved_using_shadow(f))
+                || sel.udir.is_some_and(|u| self.decl_in_moved_opening(u))
+                || refs.token_less_routes(sel).iter().any(|r| self.route_uses_moved_using(r))
+            {
+                return Err(RequalReason::QualifierUnstable);
+            }
             if let Some(adl) = refs.token_less_adl_set(sel).filter(|s| adl_non_empty(s)) {
                 let routes = refs.token_less_routes(sel);
                 self.check_adl_use(adl, sel.entity, Some(routes))?;
             }
-            let side = self.scope_side(sel.holder);
             if matches!(side, ScopeSide::Retained | ScopeSide::Both)
                 && sel.entity.is_some_and(|e| self.entity_moved_away(e))
             {
@@ -1571,7 +1661,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         &self,
         adl: &AdlSet,
         entity: Option<DeclId>,
-        routes: Option<&[kiln_ast::written_refs::Route]>,
+        routes: Option<&[Route]>,
     ) -> Result<(), RequalReason> {
         let ast = self.session.ast;
         let mut touches_old_root = false;
@@ -2271,6 +2361,1006 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     fn is_alloc_operator_spelling(&self, row: &WrittenRef) -> bool {
         self.session.sm.span_text(row.range).is_some_and(|t| matches!(t, "new" | "delete"))
     }
+
+    /// Checks every `using`-declaration, `using enum`, and `using`-directive
+    /// across the translation unit (`[namespace.udecl]`, `[namespace.udir]`,
+    /// `[over.match]`, `[enum.udecl]`, `[basic.lookup.qual]`). A split in-place
+    /// rename must refuse when any `using` names an overload set split across
+    /// moved and retained openings, names a target/qualifier that moved away
+    /// while the `using` itself is not carried intact into the new namespace,
+    /// or sits at namespace scope inside a moved opening where a later retained
+    /// opening, later retained out-of-line declaration, non-moved
+    /// `using namespace`, or old-path qualified use can observe it.
+    fn check_using_decls(&mut self) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        for u in ast.decls.ids() {
+            let decl = ast.decls.get(u);
+            if decl.has(DeclFlags::INVALID) || decl.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            if decl.kind() == DeclKind::UsingDirective
+                && !self.decl_in_moved_opening(u)
+                && let Some(t) = ast.using_target(u)
+            {
+                let t = ast.resolve_alias(ast.strip_shadow(t));
+                if ast.decls.get(t).kind() == DeclKind::Namespace {
+                    self.non_moved_udir_targets.insert(ast.primary_context(t));
+                }
+            }
+        }
+        for u in ast.decls.ids() {
+            let decl = ast.decls.get(u);
+            if decl.has(DeclFlags::INVALID) || decl.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            match decl.kind() {
+                DeclKind::Using => self.check_one_using_decl(u)?,
+                DeclKind::UsingEnum => self.check_one_using_enum(u)?,
+                DeclKind::UsingDirective => self.check_one_using_directive(u)?,
+                DeclKind::UnresolvedUsingValue
+                | DeclKind::UnresolvedUsingTypename
+                | DeclKind::UnresolvedUsingIfExists
+                | DeclKind::UsingPack => self.check_one_unresolved_using(u)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn check_one_using_decl(&mut self, u: DeclId) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let in_moved = self.decl_in_moved_opening(u);
+        let mut info = NnsInfo::default();
+        if let Some(q) = ast.using_qualifier(u).or_else(|| ast.decl_qualifier(u)) {
+            self.inspect_nns(q, &mut info, 0);
+        }
+
+        let mut any_shadow = false;
+        let mut any_moved = false;
+        let mut any_retained = false;
+        for s in ast.using_shadows(u) {
+            any_shadow = true;
+            let (sm, sr) = self.shadow_effective_sides(s);
+            any_moved |= sm;
+            any_retained |= sr;
+        }
+
+        if in_moved {
+            if info.has_splice
+                || info.explicit_old_root
+                || info.touches_retained_entity
+                || any_retained
+            {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            return self.check_moved_ns_scope_using_leak(u);
+        }
+
+        if any_moved
+            || info.has_splice
+            || info.touches_moved_entity
+            || info.touches_moved_only_ns
+            || (!any_shadow && info.touches_moved_or_split_ns)
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_one_using_enum(&mut self, u: DeclId) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let in_moved = self.decl_in_moved_opening(u);
+        let mut info = NnsInfo::default();
+        if let Some(q) = ast.decl_qualifier(u).or_else(|| ast.using_qualifier(u)) {
+            self.inspect_nns(q, &mut info, 0);
+        }
+
+        let mut any_moved = false;
+        let mut any_retained = false;
+        if let Some(target) = ast.using_target(u) {
+            let (tm, tr) = self.using_target_sides(target);
+            any_moved |= tm;
+            any_retained |= tr;
+        }
+        for s in ast.using_shadows(u) {
+            let (sm, sr) = self.shadow_effective_sides(s);
+            any_moved |= sm;
+            any_retained |= sr;
+        }
+
+        if in_moved {
+            if info.has_splice
+                || info.explicit_old_root
+                || info.touches_retained_entity
+                || any_retained
+            {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            return self.check_moved_ns_scope_using_leak(u);
+        }
+
+        if any_moved
+            || info.has_splice
+            || info.touches_moved_entity
+            || info.touches_moved_only_ns
+            || (ast.using_target(u).is_none() && info.touches_moved_or_split_ns)
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_one_unresolved_using(&mut self, u: DeclId) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let in_moved = self.decl_in_moved_opening(u);
+        let mut info = NnsInfo::default();
+        if let Some(q) = ast.using_qualifier(u).or_else(|| ast.decl_qualifier(u)) {
+            self.inspect_nns(q, &mut info, 0);
+        }
+
+        if in_moved {
+            if info.has_splice || info.explicit_old_root || info.touches_retained_entity {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            return self.check_moved_ns_scope_using_leak(u);
+        }
+
+        if info.has_splice
+            || info.touches_moved_entity
+            || info.touches_moved_only_ns
+            || (info.has_unresolved_member && info.touches_old_root)
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_one_using_directive(&mut self, u: DeclId) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let in_moved = self.decl_in_moved_opening(u);
+        let mut info = NnsInfo::default();
+        if let Some(q) = ast.decl_qualifier(u).or_else(|| ast.using_qualifier(u)) {
+            self.inspect_nns(q, &mut info, 0);
+        }
+        let target = ast.using_target(u).and_then(|t| {
+            let t = ast.resolve_alias(ast.strip_shadow(t));
+            (ast.decls.get(t).kind() == DeclKind::Namespace).then(|| ast.primary_context(t))
+        });
+
+        if in_moved {
+            if info.has_splice
+                || info.explicit_old_root
+                || info.touches_retained_entity
+                || target.is_some_and(|t| self.ns_sides(t).1)
+            {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            return self.check_moved_ns_scope_using_leak(u);
+        }
+
+        if info.has_splice
+            || info.touches_moved_entity
+            || info.touches_moved_only_ns
+            || target.is_some_and(|t| {
+                let (m, r) = self.ns_sides(t);
+                m && !r
+            })
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_moved_ns_scope_using_leak(&mut self, u: DeclId) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let sm = self.session.sm;
+        let Some(raw_ctx) = ast.decls.get(u).ctx() else {
+            return Ok(());
+        };
+        let opening = skip_any_linkage_or_export(ast, raw_ctx);
+        if ast.decls.get(opening).kind() != DeclKind::Namespace {
+            return Ok(());
+        }
+        let u_loc = ast.decls.get(u).loc();
+        let chain = self.moved_using_visibility_namespaces(opening);
+        let mut need_ool = false;
+
+        for &target_ns in &chain {
+            if self.non_moved_qual_ns.contains(&target_ns)
+                || self.non_moved_udir_targets.contains(&target_ns)
+            {
+                return Err(RequalReason::QualifierUnstable);
+            }
+            for op in ast.redecls_of(target_ns) {
+                let d = ast.decls.get(op);
+                if d.has(DeclFlags::IMPLICIT) || d.has(DeclFlags::INVALID) {
+                    continue;
+                }
+                if under_opening_any_linkage(ast, op, self.selected) {
+                    continue;
+                }
+                if !u_loc.is_valid() || !d.loc().is_valid() || !is_before_in_tu(sm, d.loc(), u_loc)
+                {
+                    return Err(RequalReason::QualifierUnstable);
+                }
+                need_ool = true;
+            }
+        }
+
+        if need_ool {
+            let ool = self.collect_retained_ool_decls();
+            for &(sem_ns, d_loc) in ool {
+                if chain.iter().any(|&t| ns_is_same_or_nested_under(ast, sem_ns, t))
+                    && (!u_loc.is_valid()
+                        || !d_loc.is_valid()
+                        || !is_before_in_tu(sm, d_loc, u_loc))
+                {
+                    return Err(RequalReason::QualifierUnstable);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn moved_using_visibility_namespaces(&self, opening: DeclId) -> Vec<DeclId> {
+        let ast = self.session.ast;
+        let mut chain = Vec::new();
+        let mut cur = ast.primary_context(opening);
+        for _ in 0..32 {
+            chain.push(cur);
+            if !ast.decls.namespace(cur).is_some_and(NamespaceData::is_inline) {
+                break;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx() else {
+                break;
+            };
+            let parent = skip_any_linkage_or_export(ast, parent);
+            if ast.decls.get(parent).kind() != DeclKind::Namespace {
+                break;
+            }
+            cur = ast.primary_context(parent);
+        }
+        chain
+    }
+
+    fn collect_retained_ool_decls(&mut self) -> &[(DeclId, Loc)] {
+        let ast = self.session.ast;
+        if self.retained_ool_decls.is_none() {
+            let mut out = Vec::new();
+            for d in ast.decls.ids() {
+                let decl = ast.decls.get(d);
+                if decl.has(DeclFlags::INVALID)
+                    || decl.has(DeclFlags::IMPLICIT)
+                    || matches!(
+                        decl.kind(),
+                        DeclKind::Namespace
+                            | DeclKind::LinkageSpec
+                            | DeclKind::Export
+                            | DeclKind::TranslationUnit
+                            | DeclKind::Using
+                            | DeclKind::UsingEnum
+                            | DeclKind::UsingDirective
+                            | DeclKind::UsingShadow
+                    )
+                {
+                    continue;
+                }
+                if self.compute_scope_side(d) == ScopeSide::Selected {
+                    continue;
+                }
+                // Out-of-line declaration whose lexical context is outside the
+                // namespace (or in a different opening) while its semantic
+                // parent namespace is under `old_root`, and the entity is not
+                // moving exclusively with `selected`.
+                let Some(sem_ns) = enclosing_semantic_namespace(ast, d) else {
+                    continue;
+                };
+                if !self.ns_under_old_root(sem_ns) {
+                    continue;
+                }
+                if enclosing_lexical_namespace(ast, d).map(|l| ast.primary_context(l))
+                    != Some(ast.primary_context(sem_ns))
+                {
+                    out.push((ast.primary_context(sem_ns), decl.loc()));
+                }
+            }
+            self.retained_ool_decls = Some(out);
+        }
+        self.retained_ool_decls.as_deref().unwrap_or(&[])
+    }
+
+    fn is_moved_using_shadow(&self, mut d: DeclId) -> bool {
+        let ast = self.session.ast;
+        for _ in 0..64 {
+            if ast.decls.get(d).kind() != DeclKind::UsingShadow {
+                break;
+            }
+            if self.decl_in_moved_opening(d) {
+                return true;
+            }
+            let Some(next) = ast.shadow_named(d) else {
+                break;
+            };
+            d = next;
+        }
+        false
+    }
+
+    fn route_uses_moved_using(&self, route: &Route) -> bool {
+        let ast = self.session.ast;
+        if self.is_moved_using_shadow(route.found) {
+            return true;
+        }
+        ast.written_refs.qual_steps(route).iter().any(|&step| {
+            matches!(step, QualStep::Udir(u) if !ast.decls.get(u).has(DeclFlags::IMPLICIT) && self.decl_in_moved_opening(u))
+        })
+    }
+
+    fn check_row_uses_moved_using(
+        &self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+    ) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if row.found.is_some_and(|f| self.is_moved_using_shadow(f))
+            || refs.using_directive(id).is_some_and(|u| self.decl_in_moved_opening(u))
+            || ast.udir_path(id).iter().any(|&u| self.decl_in_moved_opening(u))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        if refs.route_state(id) == RouteState::Complete
+            && refs.routes(id).iter().any(|r| self.route_uses_moved_using(r))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_spec_uses_moved_using(
+        &self,
+        spec: &kiln_ast::written_refs::SpecRef,
+    ) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if spec.found.is_some_and(|f| self.is_moved_using_shadow(f))
+            || spec.udir.is_some_and(|u| self.decl_in_moved_opening(u))
+            || ast.spec_udir_path(spec).iter().any(|&u| self.decl_in_moved_opening(u))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        if refs.spec_route_state(spec) == RouteState::Complete
+            && refs.spec_routes(spec).iter().any(|r| self.route_uses_moved_using(r))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn non_moved_nns_target(&mut self, row: &WrittenRef) -> Option<DeclId> {
+        if row.role != RefRole::Nns {
+            return None;
+        }
+        let ast = self.session.ast;
+        let entity = row.entity?;
+        let ns = ast.resolve_alias(ast.strip_shadow(entity));
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return None;
+        }
+        if self.is_moved_only_decl_qualifier(row) {
+            return None;
+        }
+        Some(ast.primary_context(ns))
+    }
+
+    fn record_qual_chain_ns(&mut self, mut id: WrittenRefId) {
+        let refs = &self.session.ast.written_refs;
+        let mut chain = Vec::new();
+        while let QualLink::Entry(q) = refs.get(id).qualifier.link() {
+            if q.index() >= id.index() {
+                break;
+            }
+            chain.push(q);
+            id = q;
+        }
+        for q in chain {
+            let qrow = *self.session.ast.written_refs.get(q);
+            if let Some(ns) = self.non_moved_nns_target(&qrow) {
+                self.non_moved_qual_ns.insert(ns);
+            }
+        }
+    }
+
+    fn is_moved_only_decl_qualifier(&mut self, row: &WrittenRef) -> bool {
+        let ast = self.session.ast;
+        let Some(enc) = row.enclosing else {
+            return false;
+        };
+        let decl = ast.decls.get(enc);
+        if self.moved_ool_semantic_owner(enc).is_none() {
+            return false;
+        }
+        decl.loc().is_valid()
+            && row.range.lo.is_valid()
+            && is_before_in_tu(self.session.sm, row.range.lo, decl.loc())
+    }
+
+    /// If `d` is lexically inside a moved opening under `old_root`, returns the
+    /// primary context of that enclosing namespace.
+    fn moved_opening_ns(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.session.ast;
+        let d = skip_any_linkage_or_export(ast, d);
+        let ns = if ast.decls.get(d).kind() == DeclKind::Namespace {
+            Some(d)
+        } else {
+            enclosing_lexical_namespace(ast, d)
+        }?;
+        (self.ns_under_old_root(ns) && under_opening_any_linkage(ast, ns, self.selected))
+            .then(|| ast.primary_context(ns))
+    }
+
+    /// If `d` sits inside an out-of-line definition at translation-unit scope
+    /// whose semantic namespace-owned entity under `old_root` moves exclusively
+    /// with `selected` (`moved && !retained`, `[namespace.memdef]/2`, WP-4800),
+    /// returns `Some((ns_member, sem_ns))`.
+    fn moved_ool_semantic_owner(&mut self, d: DeclId) -> Option<(DeclId, DeclId)> {
+        if let Some(&cached) = self.moved_ool_memo.get(&d) {
+            return cached;
+        }
+        let result = self.compute_moved_ool_semantic_owner(d);
+        self.moved_ool_memo.insert(d, result);
+        result
+    }
+
+    fn compute_moved_ool_semantic_owner(&self, start: DeclId) -> Option<(DeclId, DeclId)> {
+        let ast = self.session.ast;
+        let mut lex = Some(start);
+        while let Some(c) = lex {
+            let c = skip_any_linkage_or_export(ast, c);
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => return None,
+                DeclKind::TranslationUnit => break,
+                _ => lex = ast.decls.lexical_ctx(c),
+            }
+        }
+        if self.decl_sides(start).1 {
+            return None;
+        }
+        let mut sem = Some(start);
+        while let Some(c) = sem {
+            let c = skip_any_linkage_or_export(ast, c);
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return None;
+            }
+            let parent = skip_any_linkage_or_export(ast, ast.decls.get(c).ctx()?);
+            if ast.decls.get(parent).kind() == DeclKind::Namespace {
+                if !self.ns_under_old_root(parent) {
+                    return None;
+                }
+                if matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::NamespaceAlias
+                        | DeclKind::Using
+                        | DeclKind::UsingEnum
+                        | DeclKind::UsingDirective
+                        | DeclKind::UnresolvedUsingValue
+                        | DeclKind::UnresolvedUsingTypename
+                        | DeclKind::UnresolvedUsingIfExists
+                        | DeclKind::UsingPack
+                ) {
+                    return None;
+                }
+                let (moved, retained) = self.decl_sides(c);
+                if !moved || retained {
+                    return None;
+                }
+                return Some((c, ast.primary_context(parent)));
+            }
+            sem = Some(parent);
+        }
+        None
+    }
+
+    /// Returns the primary namespace context of `d` when `d` is lexically inside
+    /// a moved opening or sits inside an out-of-line definition of a moved-only
+    /// entity semantically owned under `old_root` (`[namespace.memdef]/2`,
+    /// WP-4800).
+    fn moved_scope_ns(&mut self, d: DeclId) -> Option<DeclId> {
+        self.moved_opening_ns(d).or_else(|| self.moved_ool_semantic_owner(d).map(|(_, ns)| ns))
+    }
+
+    fn row_qual_starts_outside_moved_scope(&self, id: WrittenRefId) -> bool {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        let mut cur = id;
+        let mut is_qualified = false;
+        while let QualLink::Entry(q) = refs.get(cur).qualifier.link() {
+            if q.index() >= cur.index() {
+                return true;
+            }
+            cur = q;
+            is_qualified = true;
+        }
+        if !is_qualified && refs.get(id).role != RefRole::Nns {
+            return refs.get(id).qualifier.link() != QualLink::None;
+        }
+        match refs.get(cur).qualifier.link() {
+            QualLink::Global | QualLink::Entry(_) => true,
+            QualLink::Specifier => false,
+            QualLink::None => {
+                let Some(e) = refs.get(cur).entity else {
+                    return true;
+                };
+                let stripped = ast.strip_shadow(e);
+                match ast.decls.get(stripped).kind() {
+                    DeclKind::Namespace => {
+                        let primary = ast.primary_context(stripped);
+                        primary == self.old_root
+                            || !self.ns_under_old_root(primary)
+                            || !self.ns_sides(primary).0
+                    }
+                    DeclKind::NamespaceAlias => true,
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /// True if inline namespace `ns` under `old_root` preserves its `inline`
+    /// status in `new_root`: its earliest selected opening in TU order must
+    /// itself carry the `inline` keyword (`[namespace.def]/8`).
+    fn moved_inline_ns_preserves_inline(&self, ns: DeclId) -> bool {
+        let ast = self.session.ast;
+        let sm = self.session.sm;
+        let primary = ast.primary_context(ns);
+        let mut earliest: Option<(DeclId, Loc)> = None;
+        for op in ast.redecls_of(primary) {
+            let d = ast.decls.get(op);
+            if d.has(DeclFlags::IMPLICIT) || d.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if !under_opening_any_linkage(ast, op, self.selected) {
+                continue;
+            }
+            let loc = d.loc();
+            if !loc.is_valid() {
+                return false;
+            }
+            if earliest.is_none_or(|(_, best)| is_before_in_tu(sm, loc, best)) {
+                earliest = Some((op, loc));
+            }
+        }
+        earliest
+            .is_some_and(|(op, _)| ast.namespace_def(op).is_some_and(|nd| nd.inline_kw.is_some()))
+    }
+
+    fn moved_using_chain_breaks_inline(&self, using_decl: DeclId, scope_ns: DeclId) -> bool {
+        let ast = self.session.ast;
+        let Some(u_ns) = self.moved_opening_ns(using_decl) else {
+            return false;
+        };
+        let mut cur = u_ns;
+        for _ in 0..32 {
+            if cur == scope_ns {
+                return false;
+            }
+            if !ast.decls.namespace(cur).is_some_and(NamespaceData::is_inline) {
+                return false;
+            }
+            if self.ns_under_old_root(cur) && !self.moved_inline_ns_preserves_inline(cur) {
+                return true;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx() else {
+                break;
+            };
+            let parent = skip_any_linkage_or_export(ast, parent);
+            if ast.decls.get(parent).kind() != DeclKind::Namespace {
+                break;
+            }
+            cur = ast.primary_context(parent);
+        }
+        false
+    }
+
+    fn moved_using_shadow_breaks_inline(&self, mut d: DeclId, scope_ns: DeclId) -> bool {
+        let ast = self.session.ast;
+        for _ in 0..64 {
+            if ast.decls.get(d).kind() != DeclKind::UsingShadow {
+                break;
+            }
+            if self.moved_using_chain_breaks_inline(d, scope_ns) {
+                return true;
+            }
+            let Some(next) = ast.shadow_named(d) else {
+                break;
+            };
+            d = next;
+        }
+        false
+    }
+
+    fn moved_udir_breaks_inline(&self, u: DeclId, scope_ns: DeclId) -> bool {
+        !self.session.ast.decls.get(u).has(DeclFlags::IMPLICIT)
+            && self.moved_using_chain_breaks_inline(u, scope_ns)
+    }
+
+    fn route_breaks_moved_inline(&self, route: &Route, scope_ns: DeclId) -> bool {
+        let ast = self.session.ast;
+        if self.moved_using_shadow_breaks_inline(route.found, scope_ns) {
+            return true;
+        }
+        ast.written_refs.qual_steps(route).iter().any(|&step| match step {
+            QualStep::Inline(inl) => {
+                self.ns_under_old_root(inl) && !self.moved_inline_ns_preserves_inline(inl)
+            }
+            QualStep::Udir(u) => self.moved_udir_breaks_inline(u, scope_ns),
+            QualStep::AnonRecord(_) => false,
+        })
+    }
+
+    fn check_row_broken_moved_inline(
+        &self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+        scope_ns: DeclId,
+    ) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if row.found.is_some_and(|f| self.moved_using_shadow_breaks_inline(f, scope_ns))
+            || refs.using_directive(id).is_some_and(|u| self.moved_udir_breaks_inline(u, scope_ns))
+            || ast.udir_path(id).iter().any(|&u| self.moved_udir_breaks_inline(u, scope_ns))
+            || (refs.route_state(id) == RouteState::Complete
+                && refs.routes(id).iter().any(|r| self.route_breaks_moved_inline(r, scope_ns)))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_spec_broken_moved_inline(
+        &self,
+        spec: &kiln_ast::written_refs::SpecRef,
+        scope_ns: DeclId,
+    ) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if spec.found.is_some_and(|f| self.moved_using_shadow_breaks_inline(f, scope_ns))
+            || spec.udir.is_some_and(|u| self.moved_udir_breaks_inline(u, scope_ns))
+            || ast.spec_udir_path(spec).iter().any(|&u| self.moved_udir_breaks_inline(u, scope_ns))
+            || (refs.spec_route_state(spec) == RouteState::Complete
+                && refs
+                    .spec_routes(spec)
+                    .iter()
+                    .any(|r| self.route_breaks_moved_inline(r, scope_ns)))
+        {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn check_using_written_ref(&self, row: &WrittenRef) -> Result<(), RequalReason> {
+        let ast = self.session.ast;
+        let Some(entity) = row.entity else {
+            return Ok(());
+        };
+        let in_moved = row.enclosing.is_some_and(|d| self.decl_in_moved_opening(d));
+        let stripped = strip_all_shadows(ast, entity);
+        let (m, r) = self.using_target_sides(stripped);
+        let moved_away = m && !(r && ast.all_redecls_c_language_linkage(stripped));
+        if in_moved {
+            if r {
+                return Err(RequalReason::QualifierUnstable);
+            }
+        } else if moved_away {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        Ok(())
+    }
+
+    fn decl_in_moved_opening(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        let d = skip_any_linkage_or_export(ast, d);
+        let ns = if ast.decls.get(d).kind() == DeclKind::Namespace {
+            Some(d)
+        } else {
+            enclosing_lexical_namespace(ast, d)
+        };
+        ns.is_some_and(|lex| {
+            self.ns_under_old_root(lex) && under_opening_any_linkage(ast, lex, self.selected)
+        })
+    }
+
+    fn using_target_sides(&self, d: DeclId) -> (bool, bool) {
+        let ast = self.session.ast;
+        let d = strip_all_shadows(ast, d);
+        let mut in_implicit_spec = false;
+        let mut moved = false;
+        let mut retained = false;
+
+        let mut ctx = ast.decls.get(d).ctx();
+        while let Some(c) = ctx {
+            let c = skip_any_linkage_or_export(ast, c);
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace | DeclKind::TranslationUnit => break,
+                DeclKind::CXXRecord | DeclKind::Enum => {
+                    if ast.spec_info(c).is_some_and(|(_, s)| {
+                        matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                    }) {
+                        in_implicit_spec = true;
+                    }
+                    let (cm, cr) = self.decl_sides(c);
+                    moved |= cm;
+                    retained |= cr;
+                }
+                _ => {}
+            }
+            ctx = ast.decls.get(c).ctx();
+        }
+
+        if let Some(pat) = ast.instantiated_from(d) {
+            let (pm, pr) = self.decl_sides(pat);
+            moved |= pm;
+            retained |= pr;
+            if !in_implicit_spec {
+                let (dm, dr) = self.decl_sides(d);
+                moved |= dm;
+                retained |= dr;
+            }
+        } else if !in_implicit_spec {
+            let (dm, dr) = self.decl_sides(d);
+            moved |= dm;
+            retained |= dr;
+        }
+        (moved, retained)
+    }
+
+    fn shadow_effective_sides(&self, shadow: DeclId) -> (bool, bool) {
+        let ast = self.session.ast;
+        let target = strip_all_shadows(ast, shadow);
+        let (tm, tr) = self.using_target_sides(target);
+        let mut moved = tm && !(tr && ast.all_redecls_c_language_linkage(target));
+        let mut retained = tr;
+
+        let mut cur = ast.shadow_named(shadow);
+        for _ in 0..64 {
+            let Some(inter) = cur else { break };
+            if let Some(lex) = enclosing_lexical_namespace(ast, inter)
+                && self.ns_under_old_root(lex)
+            {
+                if under_opening_any_linkage(ast, lex, self.selected) {
+                    moved = true;
+                } else {
+                    retained = true;
+                }
+            }
+            let mut ctx = ast.decls.get(inter).ctx();
+            while let Some(c) = ctx {
+                let c = skip_any_linkage_or_export(ast, c);
+                match ast.decls.get(c).kind() {
+                    DeclKind::Namespace | DeclKind::TranslationUnit => break,
+                    DeclKind::CXXRecord | DeclKind::Enum => {
+                        let (cm, cr) = self.decl_sides(c);
+                        moved |= cm;
+                        retained |= cr;
+                    }
+                    _ => {}
+                }
+                ctx = ast.decls.get(c).ctx();
+            }
+            cur = ast.shadow_named(inter);
+        }
+        (moved, retained)
+    }
+
+    fn inspect_nns(&self, nns: NnsId, info: &mut NnsInfo, depth: u8) {
+        if depth >= 32 {
+            return;
+        }
+        let ast = self.session.ast;
+        match ast.types.nns_view(nns) {
+            Nns::Global => {}
+            Nns::Namespace { prefix, ns } => {
+                if let Some(p) = prefix {
+                    self.inspect_nns(p, info, depth + 1);
+                }
+                if self.ns_under_old_root(ns) {
+                    info.touches_old_root = true;
+                    let (m, r) = self.ns_sides(ns);
+                    if ast.primary_context(ns) == self.old_root || r {
+                        info.explicit_old_root = true;
+                    }
+                    if m {
+                        info.touches_moved_or_split_ns = true;
+                    }
+                    if m && !r {
+                        info.touches_moved_only_ns = true;
+                    }
+                }
+            }
+            Nns::NamespaceAlias { prefix, alias, ns } => {
+                if let Some(p) = prefix {
+                    self.inspect_nns(p, info, depth + 1);
+                }
+                let (am, ar) = self.decl_sides(alias);
+                if am {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if ar {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+                if self.ns_under_old_root(ns) {
+                    info.touches_old_root = true;
+                    let (m, r) = self.ns_sides(ns);
+                    if !am || ar || r {
+                        info.explicit_old_root = true;
+                    }
+                    if m {
+                        info.touches_moved_or_split_ns = true;
+                    }
+                    if m && !r {
+                        info.touches_moved_only_ns = true;
+                    }
+                }
+            }
+            Nns::Type { prefix, ty, .. } => {
+                if let Some(p) = prefix {
+                    self.inspect_nns(p, info, depth + 1);
+                }
+                self.inspect_nns_type(ty, info, depth + 1);
+            }
+            Nns::Identifier { prefix, .. } => {
+                if let Some(p) = prefix {
+                    self.inspect_nns(p, info, depth + 1);
+                }
+                info.has_unresolved_member = true;
+            }
+            Nns::Splice(_) => {
+                info.has_splice = true;
+            }
+        }
+    }
+
+    fn inspect_nns_type(&self, ty: QualType, info: &mut NnsInfo, depth: u8) {
+        if depth >= 32 {
+            return;
+        }
+        let ast = self.session.ast;
+        match ast.types.view(ty.ty()) {
+            TypeView::Record(d)
+            | TypeView::Enum(d)
+            | TypeView::InjectedClassName { pattern: d, .. } => {
+                let (m, r) = self.using_target_sides(d);
+                if m {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if r {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+            }
+            TypeView::Typedef { decl, underlying } => {
+                let (m, r) = self.using_target_sides(decl);
+                if m {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if r {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+                self.inspect_nns_type(underlying, info, depth + 1);
+            }
+            TypeView::Using { shadow, underlying } => {
+                let (m, r) = self.shadow_effective_sides(shadow);
+                if m {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if r {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+                self.inspect_nns_type(underlying, info, depth + 1);
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                if let Some(q) = nns {
+                    self.inspect_nns(q, info, depth + 1);
+                }
+                self.inspect_nns_type(named, info, depth + 1);
+            }
+            TypeView::TemplateSpecialization { name, underlying, .. } => {
+                self.inspect_template_name(name, info, depth + 1);
+                if let Some(u) = underlying {
+                    self.inspect_nns_type(u, info, depth + 1);
+                }
+            }
+            TypeView::DependentName { nns, .. }
+            | TypeView::DependentTemplateSpecialization { nns, .. } => {
+                self.inspect_nns(nns, info, depth + 1);
+                info.has_unresolved_member = true;
+            }
+            TypeView::SubstTemplateTypeParm { replacement, .. } => {
+                self.inspect_nns_type(replacement, info, depth + 1);
+            }
+            TypeView::Paren(inner)
+            | TypeView::PackExpansion { pattern: inner, .. }
+            | TypeView::Attributed { modified: inner, .. }
+            | TypeView::Decayed { adjusted: inner, .. }
+            | TypeView::Decltype { underlying: inner, .. }
+            | TypeView::TypeOf { underlying: Some(inner), .. }
+            | TypeView::UnaryTransform { result: Some(inner), .. }
+            | TypeView::PackIndexing { selected: Some(inner), .. } => {
+                self.inspect_nns_type(inner, info, depth + 1);
+            }
+            TypeView::UnresolvedUsing(d) => {
+                info.has_unresolved_member = true;
+                if let Some(q) = ast.using_qualifier(d).or_else(|| ast.decl_qualifier(d)) {
+                    self.inspect_nns(q, info, depth + 1);
+                }
+            }
+            TypeView::Splice { designated, .. } => {
+                info.has_splice = true;
+                if let Some(u) = designated {
+                    self.inspect_nns_type(u, info, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn inspect_template_name(&self, name: TemplateNameId, info: &mut NnsInfo, depth: u8) {
+        if depth >= 32 {
+            return;
+        }
+        let ast = self.session.ast;
+        match ast.types.template_name_view(name) {
+            TemplateName::Template(d) => {
+                let (m, r) = self.using_target_sides(d);
+                if m {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if r {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+            }
+            TemplateName::Qualified { nns, underlying, .. } => {
+                self.inspect_nns(nns, info, depth + 1);
+                self.inspect_template_name(underlying, info, depth + 1);
+            }
+            TemplateName::Using { shadow, underlying } => {
+                let (m, r) = self.shadow_effective_sides(shadow);
+                if m {
+                    info.touches_moved_entity = true;
+                    info.touches_old_root = true;
+                }
+                if r {
+                    info.touches_retained_entity = true;
+                    info.touches_old_root = true;
+                }
+                self.inspect_template_name(underlying, info, depth + 1);
+            }
+            TemplateName::SubstTemplateTemplateParm { replacement, .. } => {
+                self.inspect_template_name(replacement, info, depth + 1);
+            }
+            TemplateName::DependentIdentifier { nns, .. }
+            | TemplateName::DependentOperator { nns, .. } => {
+                self.inspect_nns(nns, info, depth + 1);
+                info.has_unresolved_member = true;
+            }
+            TemplateName::Splice { .. } | TemplateName::SpliceProfile(_) => {
+                info.has_splice = true;
+            }
+            TemplateName::Overloaded(_)
+            | TemplateName::TemplateTemplateParm { .. }
+            | TemplateName::CanonTemplateTemplateParm { .. }
+            | TemplateName::SubstTemplateTemplateParmPack { .. } => {}
+        }
+    }
 }
 
 fn parse_written_name_text(
@@ -2825,6 +3915,33 @@ fn under_opening_any_linkage(ast: &Ast, mut at: DeclId, selected: &HashSet<DeclI
     }
 }
 
+#[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent qualifier properties accumulated in one pass"
+)]
+struct NnsInfo {
+    explicit_old_root: bool,
+    touches_moved_only_ns: bool,
+    touches_moved_or_split_ns: bool,
+    touches_moved_entity: bool,
+    touches_retained_entity: bool,
+    touches_old_root: bool,
+    has_unresolved_member: bool,
+    has_splice: bool,
+}
+
+fn strip_all_shadows(ast: &Ast, mut d: DeclId) -> DeclId {
+    for _ in 0..64 {
+        let next = ast.strip_shadow(d);
+        if next == d {
+            break;
+        }
+        d = next;
+    }
+    d
+}
+
 fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let mut cur = ast.decls.lexical_ctx(d);
     while let Some(c) = cur {
@@ -2836,6 +3953,39 @@ fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
         }
     }
     None
+}
+
+fn enclosing_semantic_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = ast.decls.get(d).ctx();
+    while let Some(c) = cur {
+        let c = skip_any_linkage_or_export(ast, c);
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => return Some(c),
+            DeclKind::TranslationUnit => return None,
+            _ => cur = ast.decls.get(c).ctx(),
+        }
+    }
+    None
+}
+
+fn ns_is_same_or_nested_under(ast: &Ast, ns: DeclId, ancestor: DeclId) -> bool {
+    let ancestor = ast.primary_context(ancestor);
+    let mut cur = Some(ast.primary_context(ns));
+    for _ in 0..32 {
+        let Some(c) = cur else {
+            break;
+        };
+        let c = skip_any_linkage_or_export(ast, c);
+        if ast.decls.get(c).kind() != DeclKind::Namespace {
+            break;
+        }
+        let primary = ast.primary_context(c);
+        if primary == ancestor {
+            return true;
+        }
+        cur = ast.decls.get(primary).ctx();
+    }
+    false
 }
 
 #[cfg(test)]
@@ -2930,6 +4080,71 @@ namespace legacy_b::detail { int b1() { return 4; } }
                 );
             }
             assert_eq!(session.retained_use_scans.get(), 3);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+
+    #[test]
+    fn using_decl_check_memoizes_per_selection() {
+        let source = "\
+namespace legacy::detail { int f(int) { return 1; } }
+namespace legacy::detail { int f(long); int anchor(); }
+int legacy::detail::f(long) { return 0; }
+int legacy::detail::anchor() { return 0; }
+using legacy::detail::f;
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp4781-memo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("memo.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            record_lookups: true,
+            ..Default::default()
+        };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let acme = ast.symbols().intern("acme");
+            let off = source.rfind("legacy::detail::anchor").unwrap()
+                + "legacy::detail::anchor".rfind("::").unwrap()
+                + 2;
+            let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap());
+            let anchor = ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| (r.role == RefRole::Redecl && r.range.lo == loc).then_some(id))
+                .unwrap();
+            let detail_openings: Vec<DeclId> = ast
+                .namespace_defs()
+                .filter(|n| {
+                    ast.decls
+                        .get(n.decl)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == "detail")
+                })
+                .map(|n| n.decl)
+                .collect();
+            for _ in 0..20 {
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, anchor, &[detail_openings[1]], acme),
+                    Err(RequalReason::QualifierUnstable)
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 1);
         })
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -3094,5 +4309,128 @@ template<class T> struct Box { operator T() const; };
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
         assert!(report.value.is_some());
+    }
+
+    /// WP-4811: fail-closed unit control for the unconsumed-NNS fallback in
+    /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
+    /// reflection operands (`^^legacy::detail::anchor` and the reflection
+    /// operand `^^legacy::detail::sub` inside `[: ^^legacy::detail::sub :]::x`)
+    /// leave the `detail` `RefRole::Nns` row unconsumed and are covered in
+    /// `ns_requal_in_place::wp4800` (plain `[: ^^legacy::detail :]::x` records
+    /// only a `legacy` `RefRole::Nns` row with `detail` as the terminal
+    /// reflection operand and certifies when `x` stays in `legacy::detail`);
+    /// this unit test directly injects an unconsumed non-moved `RefRole::Nns`
+    /// row targeting `legacy::detail` onto a certifying C++20 TU and verifies
+    /// that in-place admission flips from `Ok` to
+    /// `Err(RequalReason::QualifierUnstable)` at both `-fclang-compat=19` and
+    /// `22`.
+    #[test]
+    fn wp4811_unconsumed_namespace_nns_row_refuses_moved_using() {
+        use std::sync::Arc;
+
+        use kiln_ast::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+        use kiln_pp::{PpOptions, Preprocessor};
+        use kiln_sema::target::{Arch, Target};
+        use kiln_source::symbol::Interner;
+        use kiln_source::{SourceManager, Span};
+
+        let source = "\
+namespace other_ns { int helper(long) { return 0; } }
+int helper(int) { return 1; }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return helper(42L); }
+";
+        let forms = [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ];
+        for compat in [19u32, 22u32] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("unconsumed_nns.cpp", source.to_owned()).unwrap();
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                clang_compat: compat,
+                written_refs: true,
+                decl_extents: true,
+                ..ParseOptions::default()
+            };
+            let mut ppo = PpOptions::new(opts.std);
+            ppo.pp_record = true;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+            pp.enter_main_file(file);
+            let (mut tu, pp) = parse_preprocessed(
+                pp,
+                Arc::clone(&interner),
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert!(sink.take().is_empty(), "compat {compat}: unexpected diagnostics");
+
+            let acme = tu.ast.symbols().intern("acme");
+            let detail_sym = tu.ast.symbols().intern("detail");
+            let openings: Vec<DeclId> = tu
+                .ast
+                .namespace_defs()
+                .filter(|n| tu.ast.decls.get(n.decl).name().as_ident() == Some(detail_sym))
+                .map(|n| n.decl)
+                .collect();
+            let (chosen, detail_primary) = (openings[1], tu.ast.primary_context(openings[0]));
+            let off = source.rfind("legacy::detail::anchor").unwrap() + "legacy::detail::".len();
+            let anchor_loc = sm.loc(file, u32::try_from(off).unwrap());
+            let anchor = tu
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Redecl && r.range.lo == anchor_loc).then_some(id)
+                })
+                .unwrap();
+            let pp_rec = pp.record().unwrap();
+
+            let check = |ast: &Ast, expect_ok: bool| {
+                let s = RequalSession::new(ast, &sm, pp_rec, &NsCounterfactual::NONE);
+                let exp = if expect_ok {
+                    Ok(vec![acme, detail_sym])
+                } else {
+                    Err(RequalReason::QualifierUnstable)
+                };
+                assert_eq!(respell_out_of_line_in_place(&s, anchor, &[chosen], acme), exp);
+                for form in forms {
+                    let res =
+                        respell_namespace_declarator_in_place(&s, anchor, &[chosen], acme, form);
+                    assert_eq!(res.is_ok(), expect_ok, "compat {compat} {form:?}: {res:?}");
+                    if !expect_ok {
+                        assert_eq!(res, Err(RequalReason::QualifierUnstable));
+                    }
+                }
+            };
+            // Control: before injecting an unconsumed namespace NNS row, the TU certifies.
+            check(&tu.ast, true);
+
+            // Inject an unconsumed non-moved `RefRole::Nns` row naming `legacy::detail`.
+            let end_loc = sm.loc(file, u32::try_from(source.len().saturating_sub(1)).unwrap());
+            let row = WrittenRef {
+                range: Span::new(end_loc, end_loc),
+                entity: Some(detail_primary),
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Nns,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            tu.ast.written_refs.push(row).expect("push unconsumed NNS row");
+            check(&tu.ast, false);
+        }
     }
 }

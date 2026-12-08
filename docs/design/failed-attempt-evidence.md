@@ -594,6 +594,74 @@ Expected residual misses on this unit: the 37 poisoned closes are failing names,
 become rows. What remains is §6. I expect under 10% of the 190, to be confirmed by the
 PR 5 census; I did not measure it.
 
+#### 5.4.1 Full `lib/Support` measurement (WP-4787)
+
+Measured post-implementation across all 151 translation units of LLVM `lib/Support`
+(`llvmorg-19.1.7`, commit `cd708029e0b2869e80abe31ddb175f7c35361f90`; exact TU list and
+flags in `tests/written_refs_census/llvm-support/tus.txt` and `README.md`; aarch64 Linux,
+libstdc++ 14, `-std=c++17`, `-fclang-compat=19`, `--release` build) via the committed
+reproducible driver subcommand:
+
+```bash
+KILN_LLVM19_SRC=<llvm-src> KILN_LLVM19_BUILD=<llvm-build> \
+  cargo xtask written-refs llvm-support-cost --profile release --trials 3
+```
+
+Each TU is compiled sequentially across three interleaved trials wrapped in GNU
+`/usr/bin/time -f "%U %M"` (stdout redirected to `/dev/null`), taking the minimum wall and
+user CPU time and maximum observed peak RSS (`ru_maxrss`) per TU to suppress shared-host
+CPU noise while never under-reporting peak memory.
+
+| mode | total wall (s) | wall overhead | total user CPU (s) | user CPU overhead | sum of per-TU peak RSS (MiB) | RSS sum overhead | max per-TU peak RSS (MiB) | RSS max overhead |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| (i) plain `-fsyntax-only` | 35.69 | — | 32.79 | — | 6,790.0 | — | 73.4 (`VirtualFileSystem.cpp`) | — |
+| (ii) `+ -fkiln-written-ref-keys` | 43.06 | +20.63% | 39.92 | +21.74% | 7,764.5 | +14.35% | 134.0 (`UnicodeNameToCodepointGenerated.cpp`) | +82.49% |
+| (iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census` | 42.78 | +19.86% | 39.55 | +20.62% | 7,835.9 | +15.40% | 134.0 (`UnicodeNameToCodepointGenerated.cpp`) | +82.49% |
+| (extra) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs` | 58.64 | +64.28% | 53.87 | +64.29% | 12,458.0 | +83.48% | 222.7 (`UnicodeNameToCodepointGenerated.cpp`) | +203.22% |
+
+Five TUs with the largest wall-time overhead for (ii) `-fkiln-written-ref-keys` vs (i) plain:
+
+| TU | plain wall (ms) | keys wall (ms) | wall delta | plain peak RSS (MiB) | keys peak RSS (MiB) | RSS delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `llvm/lib/Support/BalancedPartitioning.cpp` | 658.2 | 852.1 | +193.8 ms (+29.4%) | 71.3 | 84.4 | +13.1 MiB (+18.4%) |
+| `llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp` | 160.1 | 322.3 | +162.2 ms (+101.3%) | 48.6 | 134.0 | +85.4 MiB (+175.6%) |
+| `llvm/lib/Support/ARMAttributeParser.cpp` | 601.2 | 758.4 | +157.2 ms (+26.1%) | 68.1 | 78.3 | +10.2 MiB (+15.0%) |
+| `llvm/lib/Support/CSKYAttributeParser.cpp` | 296.7 | 452.4 | +155.7 ms (+52.5%) | 49.3 | 56.7 | +7.4 MiB (+15.1%) |
+| `llvm/lib/Support/BinaryStreamRef.cpp` | 448.5 | 591.7 | +143.2 ms (+31.9%) | 49.7 | 56.6 | +6.9 MiB (+13.9%) |
+
+Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-ref-census` vs (i) plain:
+
+| TU | plain wall (ms) | keys+census wall (ms) | wall delta | plain peak RSS (MiB) | keys+census peak RSS (MiB) | RSS delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `llvm/lib/Support/ARMAttributeParser.cpp` | 601.2 | 791.3 | +190.1 ms (+31.6%) | 68.1 | 80.3 | +12.2 MiB (+17.9%) |
+| `llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp` | 160.1 | 319.2 | +159.1 ms (+99.4%) | 48.6 | 134.0 | +85.4 MiB (+175.6%) |
+| `llvm/lib/Support/APFixedPoint.cpp` | 412.8 | 571.9 | +159.1 ms (+38.5%) | 52.6 | 60.7 | +8.1 MiB (+15.3%) |
+| `llvm/lib/Support/BalancedPartitioning.cpp` | 658.2 | 815.6 | +157.3 ms (+23.9%) | 71.3 | 85.7 | +14.4 MiB (+20.2%) |
+| `llvm/lib/Support/TimeProfiler.cpp` | 422.9 | 551.8 | +128.9 ms (+30.5%) | 69.3 | 82.8 | +13.5 MiB (+19.5%) |
+
+Five TUs with the largest wall-time overhead for (extra) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:
+
+| TU | plain wall (ms) | keys+dump wall (ms) | wall delta | plain peak RSS (MiB) | keys+dump peak RSS (MiB) | RSS delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `llvm/lib/Support/BalancedPartitioning.cpp` | 658.2 | 1,103.0 | +444.8 ms (+67.6%) | 71.3 | 153.1 | +81.8 MiB (+114.8%) |
+| `llvm/lib/Support/AMDGPUMetadata.cpp` | 691.4 | 1,116.5 | +425.1 ms (+61.5%) | 55.6 | 113.4 | +57.8 MiB (+103.9%) |
+| `llvm/lib/Support/ARMAttributeParser.cpp` | 601.2 | 1,013.2 | +412.0 ms (+68.5%) | 68.1 | 135.0 | +67.0 MiB (+98.4%) |
+| `llvm/lib/Support/CommandLine.cpp` | 559.4 | 957.3 | +397.9 ms (+71.1%) | 67.5 | 138.0 | +70.6 MiB (+104.6%) |
+| `llvm/lib/Support/APFloat.cpp` | 533.4 | 872.5 | +339.1 ms (+63.6%) | 52.9 | 102.0 | +49.1 MiB (+92.7%) |
+
+Note: `UnicodeNameToCodepointGenerated.cpp` is the single largest peak-RSS outlier across
+all modes (`134.0 MiB` / `+82.49%` max RSS for both `(ii) -fkiln-written-ref-keys` and
+`(iii) -fkiln-written-ref-keys -fkiln-dump-written-ref-census`, and `222.7 MiB` / `+203.22%`
+with the extra full text dump), while the compact census dump (`(iii) -fkiln-dump-written-ref-census`)
+adds negligible wall time (within 0.6% run-to-run variance) and `~0.9%` sum RSS on top of
+`(ii) -fkiln-written-ref-keys`. Census baseline across all 151
+TUs (`tests/written_refs_census/llvm-support-cxx17.txt`, `-fclang-compat=19`): 54
+`spec-misses` (all `frame=discarded-no-key`: `llvm::SmallVectorImpl::append` 19,
+`llvm::SmallVectorImpl::assign` 19, `llvm::function_ref::function_ref` 16), 197,082
+committed keys (75,668 alias, 41,512 deduce, 34,655 default, 45,247 partial), 1,914
+diverged deduction keys, 170,388 withheld dependent runs, 5,531 inert key commits, 0
+dependent no-account commits, and 0 failed-run un-remarked twins.
+
 ## 6. Cases that stay a miss
 
 | case | why |
