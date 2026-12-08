@@ -20025,7 +20025,18 @@ void toString(int x) {
             .collect();
         assert_eq!(shift_places.len(), 3, "expected 3 `<<` places in toString:\n{dump}");
 
-        // First two `OS << x` share the SAME committed failed Deduction key!
+        // Exact line:col check for every `<<` place in `toString`.
+        let shift_locs: Vec<(u32, u32)> = shift_places
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::Written(id) => line_col(sm, refs.get(id).range.lo),
+                other => panic!("expected Written place, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(shift_locs, vec![(24, 8), (25, 8), (26, 8)], "unexpected `<<` coords:\n{dump}");
+
+        // First two `OS << x` share the SAME committed failed Deduction key;
+        // every Deduction key links to its exact places and nothing else.
         let k0 = ast.subst_attempts_at(shift_places[0]);
         let k1 = ast.subst_attempts_at(shift_places[1]);
         let k2 = ast.subst_attempts_at(shift_places[2]);
@@ -20035,9 +20046,16 @@ void toString(int x) {
         assert_ne!(k2[0], k0[0]);
         assert_eq!(refs.subst_key(k0[0]).kind, SubstKind::Deduction);
         assert_eq!(refs.subst_key(k0[0]).outcome, SubstOutcome::Failed);
-        let places = ast.subst_attempt_places(k0[0]);
-        assert!(places.contains(&shift_places[0]), "reverse lookup missing place 0:\n{dump}");
-        assert!(places.contains(&shift_places[1]), "reverse lookup missing place 1:\n{dump}");
+        assert_eq!(
+            ast.subst_attempt_places(k0[0]),
+            &[shift_places[0], shift_places[1]],
+            "first rvalue operator<< Deduction key must link to exact two `OS << x` places:\n{dump}"
+        );
+        assert_eq!(
+            ast.subst_attempt_places(k2[0]),
+            &[shift_places[2]],
+            "string-literal rvalue operator<< Deduction key must link to exact `OS << \"hi\"` place:\n{dump}"
+        );
         assert!(
             dump.matches(" place=written:operator@").count() >= 3,
             "dump must emit deterministic place= lines for all 3 `<<` sites:\n{dump}"
@@ -20169,35 +20187,89 @@ void exercise(const user::Item &it) {
     with_ast_options(json_src, &on_opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
         let dump = refs.dump(ast, sm, None);
-        // Every Deduction key (all 5 converting ctors across int, double, bool, Item) must be linked.
-        let ded_keys: Vec<_> =
-            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
-        assert!(ded_keys.len() >= 10, "expected >=10 ctor Deduction keys:\n{dump}");
-        for &(kid, _) in &ded_keys {
+        // Helper: find exact TokenLess(ConvertingCtor) place at (line, col).
+        let tl_ctor_at = |target: (u32, u32)| -> SelectionPlace {
+            ast.token_less_entries()
+                .find_map(|(id, r)| {
+                    (r.role == TokenLessRole::ConvertingCtor && line_col(sm, r.loc) == target)
+                        .then_some(SelectionPlace::TokenLess(id))
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing TokenLess(ConvertingCtor) at {target:?}:\n{dump}")
+                })
+        };
+        let written_type_at = |target: (u32, u32)| -> SelectionPlace {
+            SelectionPlace::Written(entry_at(refs, sm, target))
+        };
+
+        // Exact selection places in `json_src`:
+        // line 32: `Value toJson(const Item &x) { return Value(x.k); }` -> functional cast at 32:38
+        // line 37: `    Value copy_i = 42;`       -> TokenLess(ConvertingCtor) at 37:20
+        // line 38: `    Value copy_item = it;`    -> TokenLess(ConvertingCtor) at 38:23
+        // line 39: `    Value direct_d(3.5);`     -> Written(Type) `Value` at 39:5
+        // line 40: `    Value list_b{true};`      -> Written(Type) `Value` at 40:5
+        // line 41: `    Value copy_list = {it};`  -> TokenLess(ConvertingCtor) at 41:23
+        // line 42: `    take(42);`                -> TokenLess(ConvertingCtor) at 42:10
+        // line 43: `    take(it);`                -> TokenLess(ConvertingCtor) at 43:10
+        let p_tojson_cast = written_type_at((32, 38));
+        let p_copy_i = tl_ctor_at((37, 20));
+        let p_copy_item = tl_ctor_at((38, 23));
+        let p_direct_d = written_type_at((39, 5));
+        let p_list_b = written_type_at((40, 5));
+        let p_copy_list = tl_ctor_at((41, 23));
+        let p_take_42 = tl_ctor_at((42, 10));
+        let p_take_it = tl_ctor_at((43, 10));
+
+        // Forbidden places: `void take(Value)` param type (35:11), `take` callee (42:5, 43:5),
+        // and copy-init variable type specifiers (37:5, 38:5, 41:5).
+        for forbidden_coord in [(35, 11), (37, 5), (38, 5), (41, 5), (42, 5), (43, 5)] {
+            let fp = SelectionPlace::Written(entry_at(refs, sm, forbidden_coord));
             assert!(
-                !ast.subst_attempt_places(kid).is_empty(),
-                "every JSON Value ctor Deduction key must have >=1 linked place:\n{dump}"
+                ast.subst_attempts_at(fp).is_empty(),
+                "place at {forbidden_coord:?} must NOT receive converting-ctor attempts:\n{dump}"
             );
         }
-        // Argument copy-init `take(42)` and `take(it)` produce TokenLess(ConvertingCtor) places with linked attempts.
-        let tl_ctor_with_attempts = ast
-            .token_less_entries()
-            .filter(|&(id, r)| {
-                r.role == TokenLessRole::ConvertingCtor
-                    && !ast.subst_attempts_at(SelectionPlace::TokenLess(id)).is_empty()
-            })
-            .count();
-        assert!(
-            tl_ctor_with_attempts >= 2,
-            "expected >=2 TokenLess(ConvertingCtor) places with linked ctor attempts:\n{dump}"
-        );
-        // Repeating `42` in `Value copy_i = 42;` and `take(42);` links the same failed Deduction key to multiple places!
-        let multi_place_ded =
-            ded_keys.iter().any(|&(kid, _)| ast.subst_attempt_places(kid).len() >= 2);
-        assert!(
-            multi_place_ded,
-            "repeated converting-ctor Deduction keys must link to multiple places:\n{dump}"
-        );
+
+        // Every Deduction key in `json_src` must link ONLY to its exact expected places:
+        // - 4 failed ctors for `int` (`42` / `x.k`): [p_tojson_cast, p_copy_i, p_take_42]
+        // - 4 failed ctors for `double` (`3.5`): [p_direct_d]
+        // - 4 failed ctors for `bool` (`true`): [p_list_b]
+        // - 4 failed ctors for `user::Item` (`it`): [p_copy_item, p_copy_list, p_take_it]
+        let expected_int = [p_tojson_cast, p_copy_i, p_take_42];
+        let expected_item = [p_copy_item, p_copy_list, p_take_it];
+        let mut int_keys = 0usize;
+        let mut double_keys = 0usize;
+        let mut bool_keys = 0usize;
+        let mut item_keys = 0usize;
+        for (kid, k) in refs.subst_keys() {
+            if k.kind != SubstKind::Deduction {
+                continue;
+            }
+            let mut places = ast.subst_attempt_places(kid).to_vec();
+            places.sort_unstable();
+            let mut exp_int = expected_int.to_vec();
+            exp_int.sort_unstable();
+            let mut exp_item = expected_item.to_vec();
+            exp_item.sort_unstable();
+            if places == exp_int {
+                int_keys += 1;
+            } else if places == vec![p_direct_d] {
+                double_keys += 1;
+            } else if places == vec![p_list_b] {
+                bool_keys += 1;
+            } else if places == exp_item {
+                item_keys += 1;
+            } else {
+                panic!(
+                    "Deduction key {} linked to unexpected places {places:?}:\n{dump}",
+                    kid.index()
+                );
+            }
+        }
+        assert_eq!(int_keys, 4, "expected 4 failed int ctor Deduction keys:\n{dump}");
+        assert_eq!(double_keys, 4, "expected 4 failed double ctor Deduction keys:\n{dump}");
+        assert_eq!(bool_keys, 4, "expected 4 failed bool ctor Deduction keys:\n{dump}");
+        assert_eq!(item_keys, 4, "expected 4 failed Item ctor Deduction keys:\n{dump}");
     });
 
     // 4. `iterator_range`-style constructor template + PartialMatch (fresh, cached reuse,
@@ -20256,38 +20328,268 @@ void use_ranges(Vec &v, int *p, int *q, const NotARange &nr, const BoxArg<int> &
     with_ast_options(range_and_partial_src, &cxx20_opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
         let dump = refs.dump(ast, sm, None);
-        // Check PartialMatch for `RangeIter<const int>` is linked to BOTH `sizeof` places!
-        let partial_keys: Vec<_> =
-            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::PartialMatch).collect();
-        assert!(partial_keys.len() >= 2, "expected >=2 PartialMatch keys:\n{dump}");
-        let reused_partial =
-            partial_keys.iter().any(|&(kid, _)| ast.subst_attempt_places(kid).len() >= 2);
+        // Exact selection places in `range_and_partial_src`:
+        // line 34: `    IterRange<int *> r1(v);`
+        // line 35: `    IterRange<int *> r2(p, q);`
+        // line 36: `    IterRange<int *> r3(nr);`
+        // line 37: `    IterRange<int *> r4(static_cast<const BoxArg<int> &&>(ba));`
+        // line 39: `    constexpr unsigned sz1 = sizeof(RangeIter<const int>);`
+        // line 40: `    constexpr unsigned sz2 = sizeof(RangeIter<const int>);`
+        // line 41: `    constexpr unsigned sz3 = sizeof(RangeIterAlias<const double>);`
+        let p_r1 = SelectionPlace::Written(entry_at(refs, sm, (34, 5)));
+        let p_r2 = SelectionPlace::Written(entry_at(refs, sm, (35, 5)));
+        let p_r3 = SelectionPlace::Written(entry_at(refs, sm, (36, 5)));
+        let p_r4 = SelectionPlace::Written(entry_at(refs, sm, (37, 5)));
+        let p_sz1 = SelectionPlace::Written(entry_at(refs, sm, (39, 37)));
+        let p_sz2 = SelectionPlace::Written(entry_at(refs, sm, (40, 37)));
+        let p_sz3 = SelectionPlace::Written(entry_at(refs, sm, (41, 37)));
+        let sat_places: Vec<SelectionPlace> = refs
+            .subst_keys()
+            .filter(|&(_, k)| k.kind == SubstKind::Satisfaction)
+            .map(|(id, _)| SelectionPlace::Subst(id))
+            .collect();
+        assert_eq!(sat_places.len(), 2, "expected 2 Satisfaction keys:\n{dump}");
+
+        // Every PartialMatch key must link ONLY to its exact completing/selecting place(s):
+        // - `EnableIf<true, void>` is selected in `IsRangeLike<Vec>` and reused at `r1(v)` (34:5).
+        // - `RangeIter<const int>` is selected at `sz1` (39:37) and reused at `sz2` (40:37).
+        // - `RangeIter<const double>` is selected via alias at `sz3` (41:37).
+        let mut saw_enable_if_partial = false;
+        let mut saw_range_int_partial = false;
+        let mut saw_range_double_partial = false;
+        for (kid, k) in refs.subst_keys() {
+            if k.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            let mut places = ast.subst_attempt_places(kid).to_vec();
+            places.sort_unstable();
+            let mut exp_enable_if = vec![sat_places[0], p_r1];
+            exp_enable_if.sort_unstable();
+            if places == exp_enable_if {
+                saw_enable_if_partial = true;
+            } else if places == vec![p_sz1, p_sz2] {
+                saw_range_int_partial = true;
+            } else if places == vec![p_sz3] {
+                saw_range_double_partial = true;
+            } else {
+                panic!("unexpected PartialMatch {} places {places:?}:\n{dump}", kid.index());
+            }
+        }
         assert!(
-            reused_partial,
-            "cached PartialMatch reuse must link to every reuse place:\n{dump}"
+            saw_enable_if_partial,
+            "EnableIf<true, void> PartialMatch must link to exact [IsRangeLike<Vec>, r1]:\n{dump}"
         );
-        // Check `IterRange` rejected/failed Deduction keys (both 2-arg rejected and SFINAE failed).
+        assert!(
+            saw_range_int_partial,
+            "RangeIter<const int> PartialMatch must link to exact [sz1, sz2]:\n{dump}"
+        );
+        assert!(
+            saw_range_double_partial,
+            "RangeIter<const double> PartialMatch must link to exact [sz3]:\n{dump}"
+        );
+
+        // Every Deduction key must link ONLY to exact expected places among r1..r4 and Satisfaction keys.
+        let allowed_ded_places = [p_r1, p_r2, p_r3, p_r4, sat_places[0], sat_places[1]];
         let mut saw_failed = false;
         let mut saw_rejected = false;
         let mut saw_subst_place = false;
         for (kid, k) in refs.subst_keys() {
-            if k.kind == SubstKind::Deduction {
-                if k.outcome == SubstOutcome::Failed {
-                    saw_failed = true;
-                }
-                if k.outcome == SubstOutcome::Rejected {
-                    saw_rejected = true;
-                }
-                let places = ast.subst_attempt_places(kid);
-                assert!(!places.is_empty(), "every Deduction key must be linked:\n{dump}");
-                if places.iter().any(|p| matches!(p, SelectionPlace::Subst(_))) {
+            if k.kind != SubstKind::Deduction {
+                continue;
+            }
+            if k.outcome == SubstOutcome::Failed {
+                saw_failed = true;
+            }
+            if k.outcome == SubstOutcome::Rejected {
+                saw_rejected = true;
+            }
+            let places = ast.subst_attempt_places(kid);
+            assert!(!places.is_empty(), "every Deduction key must be linked:\n{dump}");
+            for &p in places {
+                assert!(
+                    allowed_ded_places.contains(&p),
+                    "Deduction key {} linked to unexpected place {p:?}:\n{dump}",
+                    kid.index()
+                );
+                if matches!(p, SelectionPlace::Subst(_)) {
                     saw_subst_place = true;
                 }
             }
         }
+        // Verify exact per-site links for r1..r4:
+        // - r1(v): links `EnableIf<true, void>` PartialMatch
+        // - r2(p, q): 2-arg call filters 1-arg ctor templates by arity before deduction -> 0 attempts
+        // - r3(nr): links SFINAE-failed `IterRange(Container&&)` Deduction key
+        // - r4(const BoxArg<int>&&): links both SFINAE-failed and const-rejected Deduction keys
+        assert_eq!(ast.subst_attempts_at(p_r1).len(), 1, "r1 must link PartialMatch:\n{dump}");
+        assert!(ast.subst_attempts_at(p_r2).is_empty(), "r2 arity-filtered -> 0 attempts:\n{dump}");
+        assert_eq!(
+            ast.subst_attempts_at(p_r3).len(),
+            1,
+            "r3 must link 1 Failed Deduction:\n{dump}"
+        );
+        assert_eq!(
+            ast.subst_attempts_at(p_r4).len(),
+            2,
+            "r4 must link 1 Failed + 1 Rejected Deduction:\n{dump}"
+        );
         assert!(saw_failed, "expected at least one Failed Deduction key:\n{dump}");
         assert!(saw_rejected, "expected at least one Rejected Deduction key:\n{dump}");
         assert!(saw_subst_place, "expected concept Satisfaction Subst place link:\n{dump}");
+    });
+}
+
+/// spec/ast.md §18.14.12 (WP-4790): converting-constructor attempts in return,
+/// aggregate-member, NSDMI, default-argument, variable copy-init, and call-
+/// argument copy-init link strictly to their own `TokenLess(ConvertingCtor)`
+/// rows (never to unrelated earlier `Value *` mentions or parameter/return/
+/// field type mentions).
+#[test]
+fn wp4790_copy_init_converting_ctor_precision() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, TokenLessRole};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+
+    let copy_init_src = r"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <bool B, class T = void> using EnableIfT = typename EnableIf<B, T>::type;
+template <class A, class B> struct IsSame { static constexpr bool value = false; };
+template <class A> struct IsSame<A, A> { static constexpr bool value = true; };
+
+struct Value {
+    Value() = default;
+    template <class T, class = EnableIfT<IsSame<T, bool>::value>, bool = false>
+    Value(T) {}
+    template <class T, class = EnableIfT<IsSame<T, int>::value>>
+    Value(T) {}
+};
+
+void unrelated_fn() { Value *elsewhere = nullptr; (void)elsewhere; }
+
+struct Agg { Value v; int x; };
+void use_agg() { Agg a{42, 1}; (void)a; }
+
+Value ret_val() { Value *u = nullptr; (void)u; return 42; }
+
+void take_val(Value);
+void call_val() { Value *o = nullptr; (void)o; take_val(42); }
+
+struct HasNsdmi { Value v = 42; };
+void with_default(Value v = 42);
+void var_copy() { Value copy_i = 42; (void)copy_i; }
+";
+    with_ast_options(copy_init_src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let tl_ctor_at = |target: (u32, u32)| -> SelectionPlace {
+            ast.token_less_entries()
+                .find_map(|(id, r)| {
+                    (r.role == TokenLessRole::ConvertingCtor && line_col(sm, r.loc) == target)
+                        .then_some(SelectionPlace::TokenLess(id))
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing TokenLess(ConvertingCtor) at {target:?}:\n{dump}")
+                })
+        };
+
+        // Exact `TokenLess(ConvertingCtor)` places for all 6 copy-init sites:
+        let mut expected = vec![
+            tl_ctor_at((19, 24)),
+            tl_ctor_at((21, 55)),
+            tl_ctor_at((24, 57)),
+            tl_ctor_at((26, 29)),
+            tl_ctor_at((27, 29)),
+            tl_ctor_at((28, 34)),
+        ];
+        expected.sort_unstable();
+
+        // Forbidden decoy places: `Value *elsewhere`, `Value *u`, `Value` return type,
+        // `void take_val(Value)` param type, `Value *o`, `take_val` callee,
+        // `HasNsdmi::v` type, `with_default` param type, `Value copy_i` type.
+        for forbidden_coord in [
+            (16, 23),
+            (18, 14),
+            (21, 1),
+            (21, 19),
+            (23, 15),
+            (24, 19),
+            (24, 48),
+            (26, 19),
+            (27, 19),
+            (28, 19),
+        ] {
+            let fp = SelectionPlace::Written(entry_at(refs, sm, forbidden_coord));
+            assert!(
+                ast.subst_attempts_at(fp).is_empty(),
+                "decoy/non-conversion place at {forbidden_coord:?} must have ZERO attempts:\n{dump}"
+            );
+        }
+
+        let ded_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded_keys.len(), 1, "expected 1 failed Deduction key:\n{dump}");
+        let mut actual = ast.subst_attempt_places(ded_keys[0].0).to_vec();
+        actual.sort_unstable();
+        assert_eq!(
+            actual, expected,
+            "failed converting-ctor Deduction key must link strictly to the 6 TokenLess rows:\n{dump}"
+        );
+    });
+}
+
+/// WP-4790: `PartialMatch` keys link strictly to completing/selecting sites
+/// (never to incomplete pointer mentions before or after completion).
+#[test]
+fn wp4790_partial_match_incomplete_mention_precision() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+
+    let partial_src = r"
+template <class T> struct S { static constexpr int v = 0; };
+template <class T> struct S<T *> { static constexpr int v = 1; };
+
+S<int *> *first_mention;
+void use() { int a = S<int *>::v; (void)a; }
+S<int *> *later_mention;
+";
+    with_ast_options(partial_src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let p_first = SelectionPlace::Written(entry_at(refs, sm, (5, 1)));
+        let p_use = SelectionPlace::Written(entry_at(refs, sm, (6, 22)));
+        let p_later = SelectionPlace::Written(entry_at(refs, sm, (7, 1)));
+
+        assert!(
+            ast.subst_attempts_at(p_first).is_empty(),
+            "incomplete pointer mention `first_mention` must NOT link PartialMatch:\n{dump}"
+        );
+        assert!(
+            ast.subst_attempts_at(p_later).is_empty(),
+            "incomplete pointer mention `later_mention` must NOT link PartialMatch:\n{dump}"
+        );
+
+        let partial_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::PartialMatch).collect();
+        assert_eq!(partial_keys.len(), 1, "expected 1 PartialMatch key for S<int *>:\n{dump}");
+        assert_eq!(
+            ast.subst_attempt_places(partial_keys[0].0),
+            &[p_use],
+            "PartialMatch key for S<int *> must link ONLY to completing `S<int *>::v`:\n{dump}"
+        );
     });
 }
 

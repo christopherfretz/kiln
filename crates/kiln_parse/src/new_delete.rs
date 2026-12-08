@@ -58,11 +58,14 @@ impl Parser<'_, '_> {
     fn parse_new_expr(&mut self, global: bool, start: Loc) -> PExpr {
         let kw = self.bump().span;
         let mut placement = None;
+        let mut ty_place = None;
         let tid = if self.at(Punct::LParen) {
             let open = self.loc();
             if self.paren_is_type_id(self.pos() + 1) {
                 self.bump();
+                let ty_mark = self.s.written_place_mark();
                 let tid = self.parse_paren_new_type_id(open)?;
+                ty_place = self.s.written_type_place_since(ty_mark);
                 Some(tid)
             } else {
                 self.bump();
@@ -81,9 +84,17 @@ impl Parser<'_, '_> {
             Some(t) => t,
             None if placement.is_some() && self.at(Punct::LParen) => {
                 let open = self.bump().span.lo;
-                self.parse_paren_new_type_id(open)?
+                let ty_mark = self.s.written_place_mark();
+                let t = self.parse_paren_new_type_id(open)?;
+                ty_place = self.s.written_type_place_since(ty_mark);
+                t
             }
-            None => self.parse_new_type_id()?,
+            None => {
+                let ty_mark = self.s.written_place_mark();
+                let t = self.parse_new_type_id()?;
+                ty_place = self.s.written_type_place_since(ty_mark);
+                t
+            }
         };
         let mut end = self.tok_at(self.pos().saturating_sub(1)).span.lo;
         let init = if self.at(Punct::LParen) {
@@ -107,7 +118,10 @@ impl Parser<'_, '_> {
         } else {
             NewInit::None
         };
-        let e = self.s.act_on_cxx_new(global, start, placement, tid, init, end);
+        let e = self.s.with_selection_place(ty_place, |s| {
+            s.act_on_cxx_new(global, start, placement, tid, init, end)
+        });
+        self.s.note_expr_type_place(e, ty_place);
         // spec/ast.md §18.13.6: the `new` keyword names the allocation
         // function, `::` its lead.
         self.s.note_written_new_delete(e, kw, global.then_some(start));

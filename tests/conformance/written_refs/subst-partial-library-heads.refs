@@ -131,7 +131,11 @@ keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[1]=long
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[2]=false
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[3]=Void<typename CallResult::type>
 keys  key=partial:IteratorTraits@19:8<Iterator, void> rows=5 unaccounted=0
-keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:template@38:16
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@39:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@40:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@41:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@42:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@43:25
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[0]=Iterator
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[1]=Void<typename Iterator::iterator_category, typename Iterator::value_type, typename Iterator::difference_type, typename Iterator::pointer, typename Iterator::reference>
 keys  key=partial:Rebind@9:8<Allocator, int, void> rows=2 unaccounted=0

@@ -38,7 +38,7 @@
 31:57-31:66  nns  'swappable' -> swappable@21:41 in=run@31:5
 31:74-31:75  expr  'v' -> swappable<a::Y>::v@25:20 q=31:57 in=run@31:5
 keys  key=partial:swappable@24:27<a::X, void> rows=3 unaccounted=0
-keys  key=partial:swappable@24:27<a::X, void> place=written:nns@28:24
+keys  key=partial:swappable@24:27<a::X, void> place=spec:expr@28:38 in=user<a::X>@27:27
 keys  key=partial:swappable@24:27<a::X, void> place=written:nns@31:20
 keys  key=partial:swappable@24:27<a::X, void> root[0]=a::X
 keys  key=partial:swappable@24:27<a::X, void> root[1]=void_t<decltype(swap(ref<a::X>(), ref<a::X>()))>

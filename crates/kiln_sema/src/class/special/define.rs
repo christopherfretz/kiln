@@ -1160,7 +1160,15 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let sel = self.select_special(class, k, rq, Quals::NONE);
+        let field_place = if self.current_selection_place().is_none()
+            && let InitEntity::Field(f) = entity
+        {
+            self.decl_type_place(f)
+        } else {
+            None
+        };
+        let sel =
+            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE));
         let args: &[ExprId] = match &arg {
             Some(a) => std::slice::from_ref(a),
             None => &[],

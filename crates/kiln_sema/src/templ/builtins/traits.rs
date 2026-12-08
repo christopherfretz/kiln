@@ -184,19 +184,10 @@ impl Sema<'_, '_> {
             {
                 self.propagate_selection_attempts(attempts);
             } else {
-                let mut place = None;
-                for &(arg_ty, arg_loc) in args {
-                    if let Some(rec) = self.ast.types.as_record(self.non_reference(arg_ty))
-                        && let Some(p) =
-                            self.find_direct_ctor_place(rec, arg_loc, crate::class::InitEntity::Var)
-                    {
-                        place = Some(p);
-                        break;
-                    }
-                }
+                let mut place = self.current_selection_place();
                 if place.is_none() {
                     for &(_, arg_loc) in args {
-                        if let Some(id) = self.written_ref_at_loc(arg_loc, |_, _| true) {
+                        if let Some(id) = self.recent_written_ref_at_loc(arg_loc, |_, _| true) {
                             place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
                             break;
                         }

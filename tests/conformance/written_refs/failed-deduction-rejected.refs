@@ -32,7 +32,5 @@ keys  key=partial:remove_ref@11:26<Item &> rows=0 unaccounted=0
 keys  key=partial:remove_ref@11:26<Item &> place=subst:deduce:forward_val(typename remove_ref<type-parameter-0-0>::type &&) -> type-parameter-0-0 && template<type-parameter-0-0><Item &>#deduce/e1
 keys  key=partial:remove_ref@11:26<Item &> place=written:expr@24:29
 keys  key=partial:remove_ref@11:26<Item &> place=written:expr@25:34
-keys  key=partial:remove_ref@11:26<Item &> place=written:nns@15:44
-keys  key=partial:remove_ref@11:26<Item &> place=written:nns@18:44
 keys  key=partial:remove_ref@11:26<Item &> root[0]=Item &
 token-less  25:63  builtin-conversion -> (builtin) in=static_assert@25:1 how=builtin

@@ -2088,8 +2088,14 @@ impl Sema<'_, '_> {
                 CaptureKind::VlaBound => bounds.next(),
                 _ if c.init => c.var.and_then(|v| self.ast.decls.var(v).and_then(|x| x.init)),
                 _ => c.var.and_then(|v| {
+                    let cap_place = self
+                        .recent_written_ref_at_loc(c.loc, |_, _| true)
+                        .map(kiln_ast::written_refs::SelectionPlace::Written)
+                        .or_else(|| self.decl_type_place(v));
                     let r = self.build_decl_ref_extra(v, at, None);
-                    self.init_subobject_from(ty, r, InitEntity::Field(field), at).ok()
+                    self.with_selection_place(cap_place, |s| {
+                        s.init_subobject_from(ty, r, InitEntity::Field(field), at).ok()
+                    })
                 }),
             };
             inits.push(init.unwrap_or_else(|| self.act_on_error_expr(&[], at)));

@@ -672,8 +672,15 @@ impl Sema<'_, '_> {
             m
         };
         let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
+        let field_place = if self.current_selection_place().is_none() {
+            self.decl_type_place(field)
+        } else {
+            None
+        };
         self.ctor_entity = Some((InitEntity::Field(field), ConstructionKind::Complete));
-        let e = self.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info));
+        let e = self.with_selection_place(field_place, |s| {
+            s.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info))
+        });
         self.ctor_entity = None;
         self.check_bit_field_init(field, e, info.loc);
         // [class.base.init]/8, clang's `-Wdangling-field` (spec/sema-class.md §5.6).

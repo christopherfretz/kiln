@@ -500,18 +500,10 @@ pub(crate) struct KeyScopes {
     /// `WrittenRefId` or `SpecRefId` (WP-4790).
     pub(crate) expr_attempts: FxHashMap<ExprId, Vec<SubstKeyId>>,
     /// Attempt keys collected at a source location before the parser pushes
-    /// the corresponding `WrittenRef` (for example explicit specialization /
-    /// explicit instantiation / friend matching; WP-4790).
+    /// the corresponding `WrittenRef` (for example NNS template-ids, variable
+    /// template specializations, explicit specialization / explicit
+    /// instantiation / friend matching; WP-4790).
     pub(crate) loc_attempts: FxHashMap<Loc, Vec<SubstKeyId>>,
-    /// Class/variable template specializations formed at a source location
-    /// before the parser pushes the corresponding `WrittenRef` (`Template` /
-    /// `Nns` / `Type` / `Expr`, whose `entity` is often the template decl
-    /// rather than the specialization decl; WP-4790).
-    pub(crate) loc_specs: FxHashMap<Loc, Vec<DeclId>>,
-    /// Selection places that named a class or variable template specialization,
-    /// so `PartialMatch` keys produced on later completion or reused from cache
-    /// link to every naming place (WP-4790).
-    pub(crate) spec_named_places: FxHashMap<DeclId, Vec<SelectionPlace>>,
     /// Committed/reused `PartialMatch` keys tried for a class or variable
     /// template specialization, for cached-reuse linking (WP-4790).
     pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
@@ -519,14 +511,33 @@ pub(crate) struct KeyScopes {
     /// callers that attach collected attempt keys to the resulting token-less
     /// selection row (WP-4790).
     pub(crate) last_token_less: Option<kiln_ast::written_refs::TokenLessId>,
-    /// Incremental index of all `WrittenRefs` entries keyed by `range.lo`
-    /// (first entry per location), populated lazily when keys are on so
-    /// template-id / direct-init sites resolve their `WrittenRefId` in O(1)
-    /// amortized time (WP-4790).
-    any_loc_indexed: usize,
-    any_loc_truncation_gen: u64,
-    any_entry_by_loc: FxHashMap<Loc, WrittenRefId>,
-    any_entry_by_loc_extra: FxHashMap<Loc, Vec<WrittenRefId>>,
+    /// Most recently pushed `ConvertingCtor` or `ConversionFunction`
+    /// `TokenLessId`, isolated from trailing `BuiltinConversion` rows (WP-4790).
+    pub(crate) last_udc_token_less: Option<kiln_ast::written_refs::TokenLessId>,
+    /// Stack of active selection places pushed by direct-initialization, cast,
+    /// `new`, `sizeof`/`alignof`, mem-initializer, and completion sites (WP-4790).
+    active_selection_places: Vec<SelectionPlace>,
+    /// Exact written type `SelectionPlace` for declarations whose type place is
+    /// needed after parsing (class-typed fields for delayed NSDMIs / implicit
+    /// special members, template local variables, and incomplete-spec decls;
+    /// empty when `-fkiln-written-ref-keys` is off; WP-4790).
+    decl_type_places: FxHashMap<DeclId, SelectionPlace>,
+    /// Exact written base `SelectionPlace` for `(first(owner), first(base))`
+    /// pairs, used when implicit special members select subobject operations
+    /// (empty when `-fkiln-written-ref-keys` is off; WP-4790).
+    base_type_places: FxHashMap<(DeclId, DeclId), SelectionPlace>,
+    /// Exact written base `SelectionPlace` for dependent base specifiers of
+    /// template patterns, keyed by `(first(pattern_class), base_spec_loc)`
+    /// (empty when `-fkiln-written-ref-keys` is off; WP-4790).
+    base_loc_places: FxHashMap<(DeclId, Loc), SelectionPlace>,
+    /// Exact written type `SelectionPlace` for dependent template-pattern
+    /// expressions (`CXXUnresolvedConstructExpr`, dependent casts/`sizeof`/
+    /// `new`) whose type may be a bare template parameter without its own
+    /// `SpecRef` on instantiation (WP-4790).
+    expr_type_places: FxHashMap<ExprId, SelectionPlace>,
+    /// `PartialMatch` keys from completing a dependent NNS during instantiation
+    /// of `spec` before the member/type `SpecRef` is pushed (WP-4790).
+    pending_spec_attempts: FxHashMap<DeclId, Vec<SubstKeyId>>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
     /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
@@ -1387,9 +1398,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Attaches `attempts` to the `WrittenRefId` at `loc` if already recorded,
-    /// otherwise stashes them until `push_written_ref_row` records `loc`
-    /// (WP-4790).
+    /// Attaches `attempts` to the exact `WrittenRefId` at `loc` if just
+    /// recorded, otherwise stashes them until `push_written_ref_row` records
+    /// `loc` (WP-4790).
     pub(crate) fn attach_or_stash_loc_attempts(&mut self, loc: Loc, attempts: Vec<SubstKeyId>) {
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
@@ -1399,7 +1410,7 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
             return;
         }
-        if let Some(id) = self.written_ref_at_loc(loc, |_, _| true) {
+        if let Some(id) = self.recent_written_ref_at_loc(loc, |_, _| true) {
             self.attach_selection_attempts(SelectionPlace::Written(id), attempts);
             return;
         }
@@ -1481,34 +1492,323 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records that `place` names class/variable template specialization `spec`,
-    /// linking any already-known `PartialMatch` keys for `spec` onto `place`
-    /// (WP-4790).
-    pub(crate) fn note_written_spec_place(&mut self, spec: DeclId, place: SelectionPlace) {
+    /// Current number of recorded `WrittenRef` entries (0 when keys are off;
+    /// WP-4790).
+    #[inline]
+    pub fn written_place_mark(&self) -> usize {
+        if self.ast.written_refs.subst_keys_on() { self.ast.written_refs.len() } else { 0 }
+    }
+
+    /// Current number of recorded `SpecRef` entries (0 when keys are off;
+    /// WP-4790).
+    #[inline]
+    pub(crate) fn written_spec_len(&self) -> usize {
+        if self.ast.written_refs.subst_keys_on() { self.ast.written_refs.spec_len_raw() } else { 0 }
+    }
+
+    /// Returns the outermost type/template/base/mem-init `WrittenRef` recorded
+    /// since `mark` (for example the type-id of a declaration, cast, `new`,
+    /// `sizeof`, or mem-initializer; WP-4790).
+    pub fn written_type_place_since(&self, mark: usize) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::RefRole;
         if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let len = self.ast.written_refs.len();
+        if mark >= len {
+            return None;
+        }
+        for i in (mark..len).rev() {
+            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
+            if matches!(
+                r.role,
+                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
+            ) {
+                return Some(SelectionPlace::Written(id));
+            }
+        }
+        None
+    }
+
+    /// Returns the last `WrittenRef` recorded since `mark` (for example an
+    /// expression operand of `sizeof(e)`; WP-4790).
+    pub fn written_operand_place_since(&self, mark: usize) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let len = self.ast.written_refs.len();
+        if mark >= len {
+            return None;
+        }
+        for i in (mark..len).rev() {
+            if let Some((id, _)) = self.ast.written_refs.entry_id_at(i) {
+                return Some(SelectionPlace::Written(id));
+            }
+        }
+        None
+    }
+
+    /// Returns the outermost type/template/base/mem-init `SpecRef` recorded
+    /// since `mark` during template substitution (WP-4790).
+    pub(crate) fn written_spec_type_place_since(&self, mark: usize) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::RefRole;
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let len = self.ast.written_refs.spec_len_raw();
+        if mark >= len {
+            return None;
+        }
+        for i in (mark..len).rev() {
+            let Some((sid, sr)) = self.ast.written_refs.spec_id_at(i) else { continue };
+            let r = self.ast.written_refs.get(sr.entry);
+            if matches!(
+                r.role,
+                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
+            ) {
+                return Some(SelectionPlace::Spec(sid));
+            }
+        }
+        None
+    }
+
+    /// Returns the first `MemInit` (or outermost type/template/base)
+    /// `WrittenRef` recorded since `mark` for a constructor mem-initializer
+    /// (WP-4790).
+    pub fn written_mem_init_place_since(&self, mark: usize) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::RefRole;
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let len = self.ast.written_refs.len();
+        if mark >= len {
+            return None;
+        }
+        for i in mark..len {
+            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
+            if r.role == RefRole::MemInit {
+                return Some(SelectionPlace::Written(id));
+            }
+        }
+        self.written_type_place_since(mark)
+    }
+
+    /// Pushes `place` as the active selection place; returns true if pushed so
+    /// the caller can pair with [`Self::pop_selection_place`] (WP-4790).
+    #[inline]
+    pub fn push_selection_place(&mut self, place: Option<SelectionPlace>) -> bool {
+        if let Some(p) = place
+            && self.ast.written_refs.subst_keys_on()
+        {
+            self.key_scopes.active_selection_places.push(p);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Pops the active selection place pushed by [`Self::push_selection_place`]
+    /// (WP-4790).
+    #[inline]
+    pub fn pop_selection_place(&mut self, pushed: bool) {
+        if pushed {
+            self.key_scopes.active_selection_places.pop();
+        }
+    }
+
+    /// Runs `f` with `place` pushed as the active selection place for direct
+    /// construction, cast, `new`, `sizeof`/`alignof`, mem-initializer, and
+    /// completion sites (zero-cost when keys are off or `place` is `None`;
+    /// WP-4790).
+    #[inline]
+    pub fn with_selection_place<R>(
+        &mut self,
+        place: Option<SelectionPlace>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if let Some(p) = place
+            && self.ast.written_refs.subst_keys_on()
+        {
+            self.key_scopes.active_selection_places.push(p);
+            let out = f(self);
+            self.key_scopes.active_selection_places.pop();
+            out
+        } else {
+            f(self)
+        }
+    }
+
+    /// Returns the innermost live active selection place, if any (WP-4790).
+    #[inline]
+    pub(crate) fn current_selection_place(&self) -> Option<SelectionPlace> {
+        self.key_scopes
+            .active_selection_places
+            .last()
+            .copied()
+            .filter(|&p| self.ast.written_refs.is_selection_place_live(p))
+    }
+
+    /// Records the exact written type `SelectionPlace` for declaration `decl`
+    /// (used for delayed NSDMIs, implicit special members, template patterns,
+    /// and function definition return/parameter completion; WP-4790).
+    #[inline]
+    pub fn note_decl_type_place(&mut self, decl: DeclId, place: Option<SelectionPlace>) {
+        if let Some(p) = place
+            && self.ast.written_refs.subst_keys_on()
+        {
+            self.key_scopes.decl_type_places.insert(decl, p);
+        }
+    }
+
+    /// Records the exact written base `SelectionPlace` for `(owner, base)`
+    /// (used when implicit special members select subobject operations;
+    /// WP-4790).
+    #[inline]
+    pub fn note_base_type_place(
+        &mut self,
+        owner: DeclId,
+        base: DeclId,
+        place: Option<SelectionPlace>,
+    ) {
+        if let Some(p) = place
+            && self.ast.written_refs.subst_keys_on()
+        {
+            self.key_scopes
+                .base_type_places
+                .insert((self.ast.first(owner), self.ast.first(base)), p);
+        }
+    }
+
+    /// Returns the recorded live type `SelectionPlace` for `decl` (walking
+    /// `instantiated_from` for instantiated declarations whose pattern had a
+    /// non-dependent type; WP-4790).
+    pub(crate) fn decl_type_place(&self, decl: DeclId) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let mut cur = Some(decl);
+        for _ in 0..8 {
+            let Some(d) = cur else { break };
+            if let Some(&p) = self
+                .key_scopes
+                .decl_type_places
+                .get(&d)
+                .or_else(|| self.key_scopes.decl_type_places.get(&self.ast.first(d)))
+                && self.ast.written_refs.is_selection_place_live(p)
+            {
+                return Some(p);
+            }
+            cur = self
+                .ast
+                .instantiated_from(d)
+                .or_else(|| {
+                    self.ast.spec_info(d).and_then(|(_, s)| {
+                        self.ast.template_info(s.from).and_then(|t| t.pattern).or(Some(s.from))
+                    })
+                })
+                .filter(|&src| src != d);
+        }
+        None
+    }
+
+    /// Returns the recorded live base `SelectionPlace` for `(owner, base)`
+    /// (walking `instantiated_from` for instantiated class patterns; WP-4790).
+    pub(crate) fn base_type_place(&self, owner: DeclId, base: DeclId) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let owner_first = self.ast.first(owner);
+        let base_first = self.ast.first(base);
+        if let Some(&p) = self.key_scopes.base_type_places.get(&(owner_first, base_first))
+            && self.ast.written_refs.is_selection_place_live(p)
+        {
+            return Some(p);
+        }
+        if let Some(pat_owner) = self.ast.instantiated_from(owner_first)
+            && let Some(&p) =
+                self.key_scopes.base_type_places.get(&(self.ast.first(pat_owner), base_first))
+            && self.ast.written_refs.is_selection_place_live(p)
+        {
+            return Some(p);
+        }
+        None
+    }
+
+    /// Records the exact written base `SelectionPlace` for a dependent base
+    /// specifier of pattern class `owner` at `loc` (WP-4790).
+    #[inline]
+    pub fn note_base_loc_place(&mut self, owner: DeclId, loc: Loc, place: Option<SelectionPlace>) {
+        if let Some(p) = place
+            && loc.is_valid()
+            && self.ast.written_refs.subst_keys_on()
+        {
+            self.key_scopes.base_loc_places.insert((self.ast.first(owner), loc), p);
+        }
+    }
+
+    /// Returns the recorded live base `SelectionPlace` for dependent base
+    /// specifier `(owner, loc)`, if any (WP-4790).
+    #[inline]
+    pub(crate) fn base_loc_place(&self, owner: DeclId, loc: Loc) -> Option<SelectionPlace> {
+        if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        self.key_scopes
+            .base_loc_places
+            .get(&(self.ast.first(owner), loc))
+            .copied()
+            .filter(|&p| self.ast.written_refs.is_selection_place_live(p))
+    }
+
+    /// Records the exact written type `SelectionPlace` for a dependent
+    /// template-pattern expression (`CXXUnresolvedConstructExpr`, dependent
+    /// cast, `sizeof`, or `new`; WP-4790).
+    #[inline]
+    pub fn note_expr_type_place(&mut self, expr: ExprId, place: Option<SelectionPlace>) {
+        if let Some(p) = place
+            && self.ast.written_refs.subst_keys_on()
+            && (self.in_template() || self.expr_is_type_dependent(expr))
+        {
+            self.key_scopes.expr_type_places.insert(expr, p);
+            let mut cur = expr;
+            while self.ast.exprs.get(cur).kind() == ExprKind::CXXBindTemporaryExpr {
+                cur = self.ast.exprs.operand(cur);
+                self.key_scopes.expr_type_places.insert(cur, p);
+            }
+        }
+    }
+
+    /// Returns the recorded live type `SelectionPlace` for pattern expression
+    /// `expr`, if any (WP-4790).
+    #[inline]
+    pub(crate) fn expr_type_place(&self, expr: ExprId) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        self.key_scopes
+            .expr_type_places
+            .get(&expr)
+            .copied()
+            .filter(|&p| self.ast.written_refs.is_selection_place_live(p))
+    }
+
+    /// Drains any pending dependent-NNS `PartialMatch` keys stashed for
+    /// specialization `spec` onto the freshly pushed `SpecRef` `id` (WP-4790).
+    #[inline]
+    pub(crate) fn drain_pending_spec_attempts(&mut self, spec: DeclId, id: SpecRefId) {
+        if self.key_scopes.pending_spec_attempts.is_empty() {
             return;
         }
         let spec = self.ast.first(spec);
-        if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
-            || self.ast.spec_info(spec).is_none()
-        {
-            return;
-        }
-        let places = self.key_scopes.spec_named_places.entry(spec).or_default();
-        if !places.contains(&place) {
-            places.push(place);
-        }
-        self.ensure_spec_partial_keys_cached(spec);
-        if let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec)
-            && !keys.is_empty()
-        {
-            let keys_copy = keys.clone();
-            self.attach_selection_attempts(place, keys_copy);
+        if let Some(keys) = self.key_scopes.pending_spec_attempts.remove(&spec) {
+            self.attach_selection_attempts(SelectionPlace::Spec(id), keys);
         }
     }
 
     /// Records that `PartialMatch` key `key` was tried/reused while selecting
-    /// a partial specialization for `spec` (WP-4790).
+    /// a partial specialization for `spec` (WP-4790). Does NOT retroactively
+    /// attach to earlier incomplete mentions; completion/selection callers
+    /// attach via [`Self::attach_spec_partial_keys`].
     pub(crate) fn record_spec_partial_attempt(&mut self, spec: DeclId, key: SubstKeyId) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -1522,43 +1822,20 @@ impl Sema<'_, '_> {
         if !entry.contains(&key) {
             entry.push(key);
         }
-        let mut linked_any = false;
-        if let Some(places) = self.key_scopes.spec_named_places.get(&spec) {
-            let live: Vec<SelectionPlace> = places
-                .iter()
-                .copied()
-                .filter(|&p| self.ast.written_refs.is_selection_place_live(p))
-                .collect();
-            for p in live {
-                self.ast.written_refs.link_selection_attempt(p, key);
-                linked_any = true;
-            }
-        }
-        if !self.key_scopes.scopes.is_empty() {
-            if let Some(scope) = self.key_scopes.scopes.last_mut()
-                && !scope.attempt_keys.contains(&key)
-            {
-                scope.attempt_keys.push(key);
-            }
-        } else if !linked_any {
+        if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty() {
             self.note_selection_attempt_key(key);
         }
     }
 
-    /// Returns whether every recorded `PartialMatch` key for `spec` already has
-    /// at least one linked selection place (WP-4790).
-    pub(crate) fn spec_partial_keys_linked(&self, spec: DeclId) -> bool {
-        let spec = self.ast.first(spec);
-        let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec) else {
-            return true;
-        };
-        keys.iter().all(|&k| !self.ast.written_refs.subst_attempt_places(k).is_empty())
-    }
-
-    /// Links cached `PartialMatch` keys of reused specialization `spec` at
-    /// `loc` (for example `S<T>` instantiated inside a template body or inside
-    /// an active `KeyScope`; WP-4790).
-    pub(crate) fn note_reused_spec_partial_keys(&mut self, spec: DeclId, loc: Loc) {
+    /// Links `PartialMatch` keys for completed/selected class or variable
+    /// template specialization `spec` to the current selection place (or exact
+    /// location `loc` when `allow_stash_loc` is set; WP-4790).
+    pub(crate) fn attach_spec_partial_keys(
+        &mut self,
+        spec: DeclId,
+        loc: Loc,
+        allow_stash_loc: bool,
+    ) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -1568,288 +1845,160 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let tmpl = self.ast.spec_info(spec).map(|(_, info)| self.ast.first(info.template));
-        let mut tmpl_pat = tmpl;
-        for _ in 0..8 {
-            let Some(cur) = tmpl_pat else { break };
-            let Some(src) = self.ast.instantiated_from(cur) else { break };
-            let src = self.ast.first(src);
-            if src == cur {
-                break;
-            }
-            tmpl_pat = Some(src);
-        }
         self.ensure_spec_partial_keys_cached(spec);
-        let place = if loc.is_valid() {
-            self.written_ref_matching_at_loc(loc, |ast, r| {
-                matches!(
-                    r.role,
-                    kiln_ast::written_refs::RefRole::Template
-                        | kiln_ast::written_refs::RefRole::Type
-                        | kiln_ast::written_refs::RefRole::Base
-                        | kiln_ast::written_refs::RefRole::Nns
-                        | kiln_ast::written_refs::RefRole::Expr
-                        | kiln_ast::written_refs::RefRole::Member
-                ) && (r.entity.is_some_and(|e| {
-                    let ef = ast.first(e);
-                    ef == spec
-                        || tmpl == Some(ef)
-                        || tmpl_pat == Some(ef)
-                        || ast.decls.get(ef).ty().is_some_and(|t| {
-                            ast.types.as_record(t).is_some_and(|d| ast.first(d) == spec)
-                        })
-                }) || (r.entity.is_none() && r.flags & REF_DEPENDENT != 0))
-            })
-            .map(SelectionPlace::Written)
-        } else {
-            None
+        let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() else {
+            return;
         };
-        if let Some(p) = place {
-            let places = self.key_scopes.spec_named_places.entry(spec).or_default();
-            if !places.contains(&p) {
-                places.push(p);
-            }
-        } else if loc.is_valid() {
-            let pending = self.key_scopes.loc_specs.entry(loc).or_default();
-            if !pending.contains(&spec) {
-                pending.push(spec);
-            }
+        if keys.is_empty() {
+            return;
         }
-        if let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() {
-            if let Some(p) = place {
-                self.ast.written_refs.link_selection_attempts(p, &keys);
-            }
-            if !self.key_scopes.scopes.is_empty() {
-                if let Some(scope) = self.key_scopes.scopes.last_mut() {
-                    for &k in &keys {
-                        if !scope.attempt_keys.contains(&k) {
-                            scope.attempt_keys.push(k);
-                        }
+        if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty() {
+            self.propagate_selection_attempts(keys);
+            return;
+        }
+        if let Some(place) = self.current_selection_place() {
+            self.attach_selection_attempts(place, keys);
+            return;
+        }
+        if let Some(active_spec) = self.written_spec_key() {
+            let active_spec = self.ast.first(active_spec);
+            if loc.is_valid() {
+                let specs_len = self.ast.written_refs.spec_len_raw();
+                let scan_lo = specs_len.saturating_sub(32);
+                for offset in (scan_lo..specs_len).rev() {
+                    let Some((sid, sr)) = self.ast.written_refs.spec_id_at(offset) else {
+                        continue;
+                    };
+                    if self.ast.first(sr.spec) == active_spec
+                        && self.ast.written_refs.get(sr.entry).range.lo == loc
+                    {
+                        self.attach_selection_attempts(SelectionPlace::Spec(sid), keys);
+                        return;
                     }
                 }
-            } else if place.is_none() {
+            }
+            if allow_stash_loc {
+                let dst = self.key_scopes.pending_spec_attempts.entry(active_spec).or_default();
                 for &k in &keys {
-                    self.note_selection_attempt_key(k);
+                    if !dst.contains(&k) {
+                        dst.push(k);
+                    }
                 }
+                self.recycle_attempt_vec(keys);
+                return;
             }
         }
+        if allow_stash_loc && loc.is_valid() {
+            self.attach_or_stash_loc_attempts(loc, keys);
+            return;
+        }
+        if let Some(id) = self.recent_written_ref_at_loc(loc, |_, _| true) {
+            self.attach_selection_attempts(SelectionPlace::Written(id), keys);
+            return;
+        }
+        self.propagate_selection_attempts(keys);
     }
 
-    /// Looks up a `WrittenRefId` whose `range.lo == loc` in O(1) amortized
-    /// time using an incremental index synced with `ast.written_refs` (WP-4790).
-    pub(crate) fn written_ref_at_loc(
-        &mut self,
+    /// Strict exact-location lookup (`r.range.lo == loc`) in the recent tail
+    /// of `ast.written_refs.specs` (WP-4790).
+    pub(crate) fn recent_spec_ref_at_loc(&self, loc: Loc) -> Option<SpecRefId> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let len = self.ast.written_refs.spec_len_raw();
+        let scan_lo = len.saturating_sub(32);
+        for i in (scan_lo..len).rev() {
+            let Some((sid, sr)) = self.ast.written_refs.spec_id_at(i) else { continue };
+            if self.ast.written_refs.get(sr.entry).range.lo == loc {
+                return Some(sid);
+            }
+        }
+        None
+    }
+
+    /// Strict exact-location lookup (`r.range.lo == loc`) without a full-TU
+    /// index: checks the recent tail of `ast.written_refs` and the already-
+    /// populated dependent-entry index (WP-4790).
+    pub(crate) fn recent_written_ref_at_loc(
+        &self,
         loc: Loc,
         prefer: impl Fn(&kiln_ast::Ast, &kiln_ast::written_refs::WrittenRef) -> bool,
     ) -> Option<WrittenRefId> {
         if !loc.is_valid() {
             return None;
         }
-        let trunc_gen = self.ast.written_refs.entries_truncation_gen();
-        if self.key_scopes.any_loc_truncation_gen != trunc_gen
-            || self.key_scopes.any_loc_indexed > self.ast.written_refs.len()
-        {
-            self.key_scopes.any_entry_by_loc.clear();
-            self.key_scopes.any_entry_by_loc_extra.clear();
-            self.key_scopes.any_loc_indexed = 0;
-            self.key_scopes.any_loc_truncation_gen = trunc_gen;
-        }
         let len = self.ast.written_refs.len();
-        if self.key_scopes.any_loc_indexed < len {
-            for (id, r) in self.ast.written_refs.iter_from(self.key_scopes.any_loc_indexed) {
-                let lo = r.range.lo;
-                if !lo.is_valid() {
-                    continue;
-                }
-                match self.key_scopes.any_entry_by_loc.entry(lo) {
-                    std::collections::hash_map::Entry::Vacant(v) => {
-                        v.insert(id);
-                    }
-                    std::collections::hash_map::Entry::Occupied(_) => {
-                        self.key_scopes.any_entry_by_loc_extra.entry(lo).or_default().push(id);
-                    }
-                }
-            }
-            self.key_scopes.any_loc_indexed = len;
-        }
-        let first = *self.key_scopes.any_entry_by_loc.get(&loc)?;
-        if prefer(&self.ast, self.ast.written_refs.get(first)) {
-            return Some(first);
-        }
-        if let Some(extra) = self.key_scopes.any_entry_by_loc_extra.get(&loc) {
-            for &id in extra.iter().rev() {
-                if prefer(&self.ast, self.ast.written_refs.get(id)) {
-                    return Some(id);
-                }
-            }
-            return extra.last().copied();
-        }
-        Some(first)
-    }
-
-    /// Like [`Self::written_ref_at_loc`], but returns `None` unless an entry
-    /// at `loc` satisfies `pred` (WP-4790).
-    pub(crate) fn written_ref_matching_at_loc(
-        &mut self,
-        loc: Loc,
-        pred: impl Fn(&kiln_ast::Ast, &kiln_ast::written_refs::WrittenRef) -> bool,
-    ) -> Option<WrittenRefId> {
-        // Ensure the incremental location index is up to date.
-        let _ = self.written_ref_at_loc(loc, |_, _| true)?;
-        let first = *self.key_scopes.any_entry_by_loc.get(&loc)?;
-        if pred(&self.ast, self.ast.written_refs.get(first)) {
-            return Some(first);
-        }
-        if let Some(extra) = self.key_scopes.any_entry_by_loc_extra.get(&loc) {
-            for &id in extra.iter().rev() {
-                if pred(&self.ast, self.ast.written_refs.get(id)) {
-                    return Some(id);
-                }
-            }
-        }
-        None
-    }
-
-    /// Finds the selection place for a direct/default constructor call on
-    /// `class` at `site_loc` initializing `entity` (WP-4790).
-    pub(crate) fn find_direct_ctor_place(
-        &mut self,
-        class: DeclId,
-        site_loc: Loc,
-        entity: crate::class::InitEntity,
-    ) -> Option<SelectionPlace> {
-        use kiln_ast::written_refs::RefRole;
-        let class_first = self.ast.first(class);
-        let class_tmpl = self.ast.spec_info(class_first).map(|(_, i)| self.ast.first(i.template));
-        // Inside an instantiation, prefer a matching `SpecRef` for the active
-        // specialization if the constructed type came from a dependent type.
-        if let Some(active_spec) = self.written_spec_key() {
-            let active_spec = self.ast.first(active_spec);
-            let specs_len = self.ast.written_refs.spec_len_raw();
-            let scan_lo = specs_len.saturating_sub(64);
-            for offset in (scan_lo..specs_len).rev() {
-                let Some((sid, sr)) = self.ast.written_refs.spec_id_at(offset) else {
-                    continue;
-                };
-                if self.ast.first(sr.spec) != active_spec {
-                    continue;
-                }
-                let r = self.ast.written_refs.get(sr.entry);
-                let entity_matches = sr.entity.is_some_and(|e| {
-                    let ef = self.ast.first(e);
-                    ef == class_first
-                        || class_tmpl == Some(ef)
-                        || self.ast.decls.get(ef).ty().is_some_and(|t| {
-                            self.ast
-                                .types
-                                .as_record(t)
-                                .is_some_and(|d| self.ast.first(d) == class_first)
-                        })
-                });
-                if r.range.lo == site_loc
-                    || (entity_matches
-                        && matches!(
-                            r.role,
-                            RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
-                        ))
-                {
-                    return Some(SelectionPlace::Spec(sid));
-                }
-            }
-        }
-        // Exact match at `site_loc` (covers `T(x)`, `static_cast<T>(x)`,
-        // `: Base(x)`, `: member(x)`, `new T(x)`, CTAD `T(x)`).
-        if let Some(id) = self.written_ref_at_loc(site_loc, |_, r| {
-            matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit)
-        }) {
-            return Some(SelectionPlace::Written(id));
-        }
-        // Variable/member/base declaration `T v(args)` or `iterator_range<It> r(vec)`:
-        // scan backwards over the recent entries for a `Type`/`Template`/`Base`/`MemInit`
-        // naming `class` (or typedef to `class`, or template of `class`, or enclosed by `field`).
-        let target_decl = match entity {
-            crate::class::InitEntity::Field(d) => Some(d),
-            _ => None,
-        };
-        let len = self.ast.written_refs.len();
-        let scan_lo = len.saturating_sub(128);
+        let scan_lo = len.saturating_sub(64);
         let mut fallback = None;
         for i in (scan_lo..len).rev() {
             let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
-            if !matches!(
-                r.role,
-                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
-            ) {
+            if r.range.lo != loc {
                 continue;
             }
-            let names_class = r.entity.is_some_and(|e| {
-                let ef = self.ast.first(e);
-                ef == class_first
-                    || class_tmpl == Some(ef)
-                    || self.ast.decls.get(ef).ty().is_some_and(|t| {
-                        self.ast
-                            .types
-                            .as_record(t)
-                            .is_some_and(|d| self.ast.first(d) == class_first)
-                    })
-            });
-            if names_class {
-                return Some(SelectionPlace::Written(id));
+            if prefer(&self.ast, r) {
+                return Some(id);
             }
-            if fallback.is_none() && target_decl.is_some() && r.enclosing == target_decl {
-                fallback = Some(SelectionPlace::Written(id));
+            if fallback.is_none() {
+                fallback = Some(id);
             }
         }
         if fallback.is_some() {
             return fallback;
         }
-        self.find_named_class_place(class_first)
-    }
-
-    /// Returns the most recent live selection place recorded for class
-    /// specialization `class_first` (O(1) lookup via `spec_named_places`),
-    /// falling back to a reverse scan over recent `WrittenRef`s for a
-    /// non-template class (WP-4790).
-    pub(crate) fn find_named_class_place(&self, class: DeclId) -> Option<SelectionPlace> {
-        let class_first = self.ast.first(class);
-        if let Some(places) = self.key_scopes.spec_named_places.get(&class_first) {
-            for &p in places.iter().rev() {
-                if self.ast.written_refs.is_selection_place_live(p) {
-                    return Some(p);
+        if let Some(&first) = self.key_scopes.dep_entry_by_loc.get(&loc) {
+            let r = self.ast.written_refs.get(first);
+            if r.range.lo == loc && prefer(&self.ast, r) {
+                return Some(first);
+            }
+            if let Some(extra) = self.key_scopes.dep_entry_by_loc_extra.get(&loc) {
+                for &id in extra.iter().rev() {
+                    let er = self.ast.written_refs.get(id);
+                    if er.range.lo == loc && prefer(&self.ast, er) {
+                        return Some(id);
+                    }
+                }
+                if let Some(&id) = extra.last()
+                    && self.ast.written_refs.get(id).range.lo == loc
+                {
+                    return Some(id);
                 }
             }
-        }
-        let len = self.ast.written_refs.len();
-        let scan_lo = len.saturating_sub(512);
-        for i in (scan_lo..len).rev() {
-            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
-            if r.entity.is_some_and(|e| self.ast.first(e) == class_first) {
-                return Some(SelectionPlace::Written(id));
+            if r.range.lo == loc {
+                return Some(first);
             }
         }
         None
     }
 
-    /// Attaches constructor/special-member `attempts` for `class` at `loc`
-    /// to the active `KeyScope`, enclosing collector, or constructor place
-    /// (WP-4790).
-    pub(crate) fn attach_class_ctor_attempts(
+    /// Attaches direct-construction / special-member `attempts` to the enclosing
+    /// `KeyScope`, active attempt collector, active selection place, or exact
+    /// `WrittenRef` at `site_loc` (never scans backwards across earlier
+    /// declarations; WP-4790).
+    pub(crate) fn attach_direct_selection_attempts(
         &mut self,
-        class: DeclId,
-        loc: Loc,
-        entity: crate::class::InitEntity,
+        site_loc: Loc,
         attempts: Vec<SubstKeyId>,
     ) {
+        use kiln_ast::written_refs::RefRole;
         if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
             return;
         }
         if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty() {
             self.propagate_selection_attempts(attempts);
-        } else if let Some(place) = self.find_direct_ctor_place(class, loc, entity) {
-            self.attach_selection_attempts(place, attempts);
-        } else {
-            self.propagate_selection_attempts(attempts);
+            return;
         }
+        if let Some(place) = self.current_selection_place() {
+            self.attach_selection_attempts(place, attempts);
+            return;
+        }
+        if let Some(id) = self.recent_written_ref_at_loc(site_loc, |_, r| {
+            matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit)
+        }) {
+            self.attach_selection_attempts(SelectionPlace::Written(id), attempts);
+            return;
+        }
+        self.propagate_selection_attempts(attempts);
     }
 
     /// Closes a function template `Deduction` key scope (§18.14.12).

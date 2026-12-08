@@ -167,12 +167,7 @@ impl Sema<'_, '_> {
         }
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_class_ctor_attempts(
-                c,
-                Loc::INVALID,
-                crate::class::InitEntity::Var,
-                attempts,
-            );
+            self.attach_direct_selection_attempts(Loc::INVALID, attempts);
         }
         r
     }
@@ -619,7 +614,12 @@ impl Sema<'_, '_> {
             } else {
                 quals
             };
-            let sel = self.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV);
+            let sub_place = field
+                .and_then(|f| self.decl_type_place(f))
+                .or_else(|| self.base_type_place(w.class, rec));
+            let sel = self.with_selection_place(sub_place, |s| {
+                s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
+            });
             if self.delete_for_call(w, sub, sel, false) == DeleteReason::Yes {
                 return DeleteReason::Yes;
             }

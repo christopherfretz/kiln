@@ -1117,7 +1117,9 @@ impl Parser<'_, '_> {
             let record_clauses = ctor && self.s.ast.clause_extents.is_on();
             let mut clause_items = Vec::new();
             loop {
+                let mi_mark = self.s.written_place_mark();
                 let (info, ok) = self.parse_mem_initializer();
+                let mi_place = self.s.written_mem_init_place_since(mi_mark);
                 // clang's sema rejects every mem-initializer of a
                 // non-constructor (reported once, below).
                 let valid = ok && ctor;
@@ -1139,7 +1141,8 @@ impl Parser<'_, '_> {
                             });
                             pushed_item = true;
                         }
-                        self.s.act_on_mem_initializer(f, &info);
+                        self.s
+                            .with_selection_place(mi_place, |s| s.act_on_mem_initializer(f, &info));
                     }
                 }
                 if let Some(comma) = self.eat(Punct::Comma) {
@@ -1770,12 +1773,13 @@ impl Parser<'_, '_> {
         decl: Option<DeclId>,
         init: bool,
         is_static: bool,
+        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) {
         let is_fn = d.is_function_declarator();
         let var = decl.filter(|&v| self.s.ast.decls.get(v).kind() == DeclKind::Var);
         if !init {
             if is_static && let Some(v) = var {
-                self.s.act_on_uninit(v);
+                self.s.with_selection_place(ds_place, |s| s.act_on_uninit(v));
             }
             return;
         }
@@ -1788,12 +1792,12 @@ impl Parser<'_, '_> {
             Some(i) => {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
-                    self.s.act_on_init(v, i);
+                    self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
                 }
             }
             None => {
                 if let Some(v) = var {
-                    self.s.act_on_uninit(v);
+                    self.s.with_selection_place(ds_place, |s| s.act_on_uninit(v));
                 }
                 self.skip_until(&[Punct::Comma], true, false);
             }
@@ -2033,7 +2037,9 @@ impl Parser<'_, '_> {
         }
         let begin = self.ext_begin();
         let specs_pos = self.pos();
+        let ds_mark = self.s.written_place_mark();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
+        let ds_place = self.s.written_type_place_since(ds_mark);
         let specs_end = self.ext_specs_end(specs_pos);
         // C23 6.7.2.1p1: a member takes a specifier-qualifier-list, no
         // storage class (clang `ParseStructDeclaration`).
@@ -2127,7 +2133,14 @@ impl Parser<'_, '_> {
             }
             if first && is_fn && self.at_function_definition() {
                 d.defaulted = self.at_eq_default();
-                self.parse_member_function_definition(&ds, base, &d, parts, (begin, specs_end));
+                self.parse_member_function_definition(
+                    &ds,
+                    base,
+                    &d,
+                    parts,
+                    (begin, specs_end),
+                    ds_place,
+                );
                 return;
             }
             if first {
@@ -2140,8 +2153,23 @@ impl Parser<'_, '_> {
             let (nsdmi, init) = self.classify_member_init(&mut d, has_width, is_fn, data_member);
             // A pure-specifier `= 0` is the body (spec/ast.md §19.2).
             let pure = d.pure.map(|_| Span::new(eq, self.prev_end()));
-            let (decl, target) =
-                if width_failed { (None, None) } else { self.act_on_member(&ds, base, &d) };
+            let (decl, target) = if width_failed {
+                (None, None)
+            } else {
+                let pushed = self.s.push_selection_place(ds_place);
+                let res = self.act_on_member(&ds, base, &d);
+                self.s.pop_selection_place(pushed);
+                res
+            };
+            if let Some(fd) = decl
+                && ds_place.is_some()
+                && matches!(
+                    self.s.ast.decls.get(fd).kind(),
+                    DeclKind::Field | DeclKind::Function | DeclKind::Var
+                )
+            {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
             self.record_declarator_end(target, &d);
             self.check_friend_without_contracts(is_fn, &ds, &parts, target, &d);
             if is_fn && ds.friend.is_some() {
@@ -2153,7 +2181,7 @@ impl Parser<'_, '_> {
             if nsdmi {
                 self.save_member_nsdmi(d.is_array_of_unknown_bound(), decl);
             } else {
-                self.parse_member_init_in_place(&d, decl, init, is_static);
+                self.parse_member_init_in_place(&d, decl, init, is_static, ds_place);
                 self.s.claim_written_refs(self.member_ref_mark, decl);
             }
             if self.ext_on() {
@@ -2255,6 +2283,7 @@ impl Parser<'_, '_> {
         d: &Declarator,
         parts: LateFnParts,
         (begin, specs_end): (Loc, Loc),
+        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) {
         // A friend definition: sema checks where it may be defined
         // ([class.friend]/6).
@@ -2263,6 +2292,16 @@ impl Parser<'_, '_> {
             self.s.act_function_def_next(true);
         }
         let (decl, target) = self.act_on_member(ds, base, d);
+        if ds_place.is_some() {
+            if let Some(fd) = target {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
+            if let Some(fd) = decl
+                && decl != target
+            {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
+        }
         if friend {
             self.s.act_function_def_next(false);
             self.check_friend_without_contracts(true, ds, &parts, target, d);
@@ -3166,9 +3205,18 @@ impl Parser<'_, '_> {
         self.bump();
         loop {
             let amark = self.s.ast.clause_extents.attr_mark();
+            let bmark = self.s.written_place_mark();
             let mut pushed = false;
             match self.parse_base_specifier() {
                 Some(mut b) => {
+                    let bplace = self.s.written_type_place_since(bmark);
+                    if let Some(owner) = self.current_class_record() {
+                        if let Some(base_rec) = self.s.ast.types.as_record(b.ty) {
+                            self.s.note_base_type_place(owner, base_rec, bplace);
+                        } else if self.s.is_dependent_type(b.ty) || b.pack_expansion {
+                            self.s.note_base_loc_place(owner, b.loc, bplace);
+                        }
+                    }
                     let last = self.prev_lo();
                     let amark_end = self.s.ast.clause_extents.attr_mark();
                     // The `...` of a pack expansion is the last token.

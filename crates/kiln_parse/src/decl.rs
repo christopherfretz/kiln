@@ -5354,6 +5354,12 @@ impl Parser<'_, '_> {
             }
             p.range = (start, self.prev_end());
             self.s.claim_written_refs(wmark, p.decl);
+            if let (Some(decl), Some(m)) = (p.decl, wmark)
+                && self.s.ast.types.as_record(p.ty).is_some()
+            {
+                let place = self.s.written_type_place_since(m.entries as usize);
+                self.s.note_decl_type_place(decl, place);
+            }
             self.claim_promoted_wrefs_since(promoted_mark, p.decl);
             // A parameter's range ends before its `,` or `)` (spec/ast.md
             // §19.3); a default argument is part of it.
@@ -6003,6 +6009,7 @@ impl Parser<'_, '_> {
         &mut self,
         d: &Declarator,
         v: Option<DeclId>,
+        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) -> Result<(), ()> {
         // The initializer of a qualified declarator-id is in the scope of
         // its qualifier ([basic.scope.class]/1).
@@ -6041,7 +6048,7 @@ impl Parser<'_, '_> {
             }
             (t, _) => t,
         };
-        let r = self.finish_declarator_initializer(d, v, init);
+        let r = self.finish_declarator_initializer(d, v, init, ds_place);
         if let Some(m) = typos {
             self.s.end_delayed_typos(m);
         }
@@ -6055,14 +6062,15 @@ impl Parser<'_, '_> {
         d: &Declarator,
         v: Option<DeclId>,
         init: Result<Option<Initializer>, ()>,
+        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) -> Result<(), ()> {
         match init {
             Ok(init) => {
-                match (v, init) {
-                    (Some(v), Some(i)) => self.s.act_on_init(v, i),
-                    (Some(v), None) => self.s.act_on_uninit(v),
+                self.s.with_selection_place(ds_place, |s| match (v, init) {
+                    (Some(v), Some(i)) => s.act_on_init(v, i),
+                    (Some(v), None) => s.act_on_uninit(v),
                     _ => {}
-                }
+                });
                 Ok(())
             }
             // A malformed braced-init-list without `=` was skipped
@@ -6227,7 +6235,9 @@ impl Parser<'_, '_> {
         // Each declarator claims the written names of the declaration
         // (spec/ast.md §18.3).
         let wmark = self.s.written_ref_mark();
+        let ds_mark = self.s.written_place_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.written_type_place_since(ds_mark);
         let specs_end = self.ext_specs_end(start);
         let mut tmpl_group = self.template_group(tmpl_kind);
         let mut decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
@@ -6315,7 +6325,12 @@ impl Parser<'_, '_> {
                     self.explicit_inst_with_definition(tmpl_kind, &d, true);
                     let n = decls.len();
                     self.parse_function_definition_after_declarator(
-                        &ds, base, &mut d, &mut decls, level, contracts,
+                        &ds,
+                        (base, ds_place),
+                        &mut d,
+                        &mut decls,
+                        level,
+                        contracts,
                     );
                     self.note_declarator_ref(decls.last().copied(), &d);
                     self.s.claim_written_refs(wmark, decls.last().copied());
@@ -6357,7 +6372,24 @@ impl Parser<'_, '_> {
             if !self.at(Punct::Semi) {
                 self.explicit_inst_with_definition(tmpl_kind, &d, false);
             }
-            let v = self.s.act_on_declarator(&ds, base, &d);
+            let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
+            if let Some(vd) = v
+                && ds_place.is_some()
+                && (self.s.ast.decls.get(vd).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                    || matches!(
+                        self.s.ast.decls.get(vd).kind(),
+                        kiln_ast::decl::DeclKind::Function
+                    )
+                    || self
+                        .s
+                        .ast
+                        .decls
+                        .get(vd)
+                        .ty()
+                        .is_some_and(|t| self.s.ast.types.as_record(t).is_some()))
+            {
+                self.s.note_decl_type_place(vd, ds_place);
+            }
             self.note_declarator_ref(v, &d);
             self.s.claim_written_refs(wmark, v);
             let inst_named =
@@ -6397,7 +6429,7 @@ impl Parser<'_, '_> {
             {
                 first_decomp = Some((b.lbracket, v));
             }
-            let init = self.parse_declarator_initializer(&d, v);
+            let init = self.parse_declarator_initializer(&d, v, ds_place);
             self.s.claim_written_refs(wmark, v);
             self.ext_declarator(v, &d, specs_end);
             if let Some(v) = v {
@@ -6671,7 +6703,7 @@ impl Parser<'_, '_> {
     fn parse_function_definition_after_declarator(
         &mut self,
         ds: &DeclSpec,
-        base: QualType,
+        (base, ds_place): (QualType, Option<kiln_ast::written_refs::SelectionPlace>),
         d: &mut Declarator,
         decls: &mut Vec<DeclId>,
         level: usize,
@@ -6688,6 +6720,11 @@ impl Parser<'_, '_> {
         // An invalid declarator sema did not make a function (an unknown
         // return type, say): the error is reported; the body is skipped.
         let f = f.filter(|&f| self.s.ast.decls.function(f).is_some());
+        if let Some(fd) = f
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(fd, ds_place);
+        }
         decls.extend(f);
         if self.at(Punct::Equal) {
             // A defaulted or deleted definition ends at its declarator

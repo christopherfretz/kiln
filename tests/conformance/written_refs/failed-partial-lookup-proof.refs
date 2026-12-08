@@ -28,8 +28,6 @@ failed-partial-lookup.cpp:24:29-24:41  concept  'SelectsAgain' -> SelectsAgain@f
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> rows=3 unaccounted=0
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> place=subst:sat:Selects@failed-partial-lookup.cpp:21:27<X>
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> place=subst:sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X>
-keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> place=written:nns@failed-partial-lookup.cpp:21:37
-keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> place=written:nns@failed-partial-lookup.cpp:22:42
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[0]=X
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[1]=void_t<typename X::other, typename X::type>
 keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[2]=void_t<typename X::later>

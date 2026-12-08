@@ -279,15 +279,7 @@ impl Sema<'_, '_> {
                 let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
                 let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
                 if !attempts.is_empty() {
-                    if !self.key_scopes.scopes.is_empty() {
-                        self.propagate_selection_attempts(attempts);
-                    } else if let Some(place) =
-                        self.find_direct_ctor_place(class, loc, InitEntity::Var)
-                    {
-                        self.attach_selection_attempts(place, attempts);
-                    } else {
-                        self.propagate_selection_attempts(attempts);
-                    }
+                    self.attach_direct_selection_attempts(loc, attempts);
                 }
                 let call = CtorCall::new(&[]);
                 let sites = DiagSites { access: loc, deleted: loc, deleted_as: DeletedAs::Call };

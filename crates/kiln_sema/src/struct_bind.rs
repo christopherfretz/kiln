@@ -535,22 +535,33 @@ impl Sema<'_, '_> {
         } else if self.ast.types.as_complex(dty).is_some() {
             self.decompose_simple(v, dty, 2, &bindings, true)
         } else {
-            match self.tuple_like(loc, dty) {
-                TupleLike::Error => false,
-                TupleLike::Yes(n, ts_class) => {
-                    self.decompose_tuple(v, vty, dty, n, ts_class, &bindings)
+            let collecting = self.push_attempt_collector();
+            let tl = self.tuple_like(loc, dty);
+            let ts_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            match tl {
+                TupleLike::Error => {
+                    self.attach_direct_selection_attempts(loc, ts_attempts);
+                    false
                 }
-                TupleLike::No => match self.ast.types.as_record(dty) {
-                    Some(r) if !self.is_union(r) => self.decompose_members(v, dty, r, &bindings),
-                    r => {
-                        let msg = self
-                            .diag(DiagId::sema_decomp_decl_unbindable_type, loc)
-                            .arg(u8::from(r.is_none()))
-                            .arg(self.ty_arg(dty));
-                        self.emit(msg);
-                        false
+                TupleLike::Yes(n, ts_class) => {
+                    self.decompose_tuple(v, vty, dty, (n, ts_class), &bindings, ts_attempts)
+                }
+                TupleLike::No => {
+                    self.attach_direct_selection_attempts(loc, ts_attempts);
+                    match self.ast.types.as_record(dty) {
+                        Some(r) if !self.is_union(r) => {
+                            self.decompose_members(v, dty, r, &bindings)
+                        }
+                        r => {
+                            let msg = self
+                                .diag(DiagId::sema_decomp_decl_unbindable_type, loc)
+                                .arg(u8::from(r.is_none()))
+                                .arg(self.ty_arg(dty));
+                            self.emit(msg);
+                            false
+                        }
                     }
-                },
+                }
             }
         };
         if !ok {
@@ -890,17 +901,38 @@ impl Sema<'_, '_> {
         v: DeclId,
         vty: QualType,
         dty: QualType,
-        n: u64,
-        ts_class: DeclId,
+        (n, ts_class): (u64, DeclId),
         bindings: &[DeclId],
+        ts_attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
     ) -> bool {
-        let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else { return false };
+        let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else {
+            self.propagate_selection_attempts(ts_attempts);
+            return false;
+        };
         if bindings.len() as u64 != n {
+            self.propagate_selection_attempts(ts_attempts);
             self.wrong_number_of_bindings(v, dty, bindings.len(), n);
             return false;
         }
         if self.records_written_refs() {
+            let saved_tl = self.key_scopes.last_token_less.take();
             self.note_token_less_tuple_size(v, ts_class);
+            let tl = self.key_scopes.last_token_less.take();
+            if self.key_scopes.last_token_less.is_none() {
+                self.key_scopes.last_token_less = saved_tl;
+            }
+            if !ts_attempts.is_empty() {
+                if let Some(tl_id) = tl {
+                    self.attach_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
+                        ts_attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(ts_attempts);
+                }
+            }
+        } else if !ts_attempts.is_empty() {
+            self.propagate_selection_attempts(ts_attempts);
         }
         if bindings.is_empty() {
             return true;
@@ -1024,9 +1056,32 @@ impl Sema<'_, '_> {
         if self.is_err_expr(call) && !recoverable {
             return None;
         }
-        let (t, te_class) = self.tuple_element_type(loc, i as u64, dty)?;
+        let collecting = self.push_attempt_collector();
+        let te_res = self.tuple_element_type(loc, i as u64, dty);
+        let te_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let Some((t, te_class)) = te_res else {
+            self.propagate_selection_attempts(te_attempts);
+            return None;
+        };
         if self.records_written_refs() {
+            let saved_tl = self.key_scopes.last_token_less.take();
             self.note_token_less_tuple_element(v, i as u32, te_class);
+            let tl = self.key_scopes.last_token_less.take();
+            if self.key_scopes.last_token_less.is_none() {
+                self.key_scopes.last_token_less = saved_tl;
+            }
+            if !te_attempts.is_empty() {
+                if let Some(tl_id) = tl {
+                    self.attach_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
+                        te_attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(te_attempts);
+                }
+            }
+        } else if !te_attempts.is_empty() {
+            self.propagate_selection_attempts(te_attempts);
         }
         if self.is_err_expr(call) {
             return Some(false);

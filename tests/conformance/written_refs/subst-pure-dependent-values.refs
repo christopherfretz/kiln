@@ -440,7 +440,6 @@ keys  key=partial:legacy::enable_if@77:26<true, void> root[0]=true
 keys  key=partial:legacy::enable_if@77:26<true, void> root[1]=void
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> rows=1 unaccounted=0
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> place=subst:default:legacy::BitWidth@83:20<legacy::Flags>#1
-keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> place=written:nns@82:39
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[0]=legacy::Flags
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[1]=legacy::enable_if_t<(sizeof (Flags::last) >= 0)>
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> rows=1 unaccounted=1
@@ -450,29 +449,19 @@ keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[1]=
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> unaccounted-misses=1
 keys  key=partial:traits::is_const@30:26<void *const> rows=0 unaccounted=0
 keys  key=partial:traits::is_const@30:26<void *const> place=subst:default:traits::match_cv@45:8<void *const, void *>#2
-keys  key=partial:traits::is_const@30:26<void *const> place=written:nns@44:35
 keys  key=partial:traits::is_const@30:26<void *const> root[0]=void *const
 keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> rows=0 unaccounted=0
 keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
-keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> place=subst:partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false>
-keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> place=written:template@57:17
-keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> place=written:template@61:35
 keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> root[0]=unsigned char
 keys  key=partial:traits::list@50:38<pack<unsigned char, unsigned short, unsigned int>...> root[1]=unsigned short, unsigned int
 keys  key=partial:traits::list@50:38<pack<unsigned int>...> rows=0 unaccounted=0
 keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
-keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=subst:partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true>
-keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=written:base@50:54
-keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=written:template@55:17
-keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=written:template@57:51
+keys  key=partial:traits::list@50:38<pack<unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2
 keys  key=partial:traits::list@50:38<pack<unsigned int>...> root[0]=unsigned int
 keys  key=partial:traits::list@50:38<pack<unsigned int>...> root[1]=<empty>
 keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> rows=0 unaccounted=0
 keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2
-keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=subst:partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false>
-keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=written:base@50:54
-keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=written:template@57:17
-keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=written:template@57:51
+keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> place=subst:default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2
 keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root[0]=unsigned short
 keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root[1]=unsigned int
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> rows=0 unaccounted=0

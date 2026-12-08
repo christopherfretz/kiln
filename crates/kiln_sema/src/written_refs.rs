@@ -281,7 +281,28 @@ impl Sema<'_, '_> {
             resolved_dep_node,
             range.lo,
         );
+        self.note_template_name_place(id, e, peeled_expr);
         Some(id)
+    }
+
+    fn note_template_name_place(
+        &mut self,
+        id: WrittenRefId,
+        e: Option<ExprId>,
+        peeled_expr: Option<ExprId>,
+    ) {
+        if self.in_template()
+            && self.ast.written_refs.subst_keys_on()
+            && let Some(ex) = e
+        {
+            let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+            self.note_expr_type_place(ex, place);
+            if let Some(px) = peeled_expr
+                && px != ex
+            {
+                self.note_expr_type_place(px, place);
+            }
+        }
     }
 
     /// Registers the pattern node a dependent name is rebuilt from, for its
@@ -5230,29 +5251,6 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
         self.note_specifier_member_routes(id, qualifier, None);
-        if let Some(d) = entity {
-            self.note_written_spec_place(d, kiln_ast::written_refs::SelectionPlace::Written(id));
-        }
-        if !self.key_scopes.loc_specs.is_empty() {
-            if let Some(specs) = self.key_scopes.loc_specs.remove(&written_lo) {
-                for spec in specs {
-                    self.note_written_spec_place(
-                        spec,
-                        kiln_ast::written_refs::SelectionPlace::Written(id),
-                    );
-                }
-            }
-            if range.lo != written_lo
-                && let Some(specs) = self.key_scopes.loc_specs.remove(&range.lo)
-            {
-                for spec in specs {
-                    self.note_written_spec_place(
-                        spec,
-                        kiln_ast::written_refs::SelectionPlace::Written(id),
-                    );
-                }
-            }
-        }
         if !self.key_scopes.loc_attempts.is_empty() {
             if let Some(attempts) = self.key_scopes.loc_attempts.remove(&written_lo) {
                 self.attach_selection_attempts(

@@ -90,29 +90,23 @@ keys  key=partial:evidence::Constraints@61:8<evidence::X, void> rows=0 unaccount
 keys  key=partial:evidence::Constraints@61:8<evidence::X, void> fail=constraint
 keys  key=partial:evidence::Constraints@61:8<evidence::X, void> delegation=sat:evidence::Constraints@61:8@61:8<evidence::X>
 keys  key=partial:evidence::Constraints@61:8<evidence::X, void> place=subst:sat:evidence::ViaConstraint@62:27<evidence::X>
-keys  key=partial:evidence::Constraints@61:8<evidence::X, void> place=written:nns@62:43
 keys  key=partial:evidence::Constraints@61:8<evidence::X, void> root[0]=evidence::X
 keys  key=partial:evidence::Constraints@61:8<evidence::X, void> root[1]=void
 keys  key=partial:evidence::Names@29:26<evidence::X, void> rows=2 unaccounted=0 failed
 keys  key=partial:evidence::Names@29:26<evidence::X, void> fail=sema_typename_nested_not_found at=29:69
 keys  key=partial:evidence::Names@29:26<evidence::X, void> place=subst:sat:evidence::ViaNames@32:27<evidence::X>
-keys  key=partial:evidence::Names@29:26<evidence::X, void> place=written:nns@32:38
 keys  key=partial:evidence::Names@29:26<evidence::X, void> root[0]=evidence::X
 keys  key=partial:evidence::Names@29:26<evidence::X, void> root[1]=failed
 keys  key=partial:evidence::Pointers@42:26<int, void> rows=2 unaccounted=0 failed
 keys  key=partial:evidence::Pointers@42:26<int, void> fail=sema_assign_incompatible_pointer
 keys  key=partial:evidence::Pointers@42:26<int, void> place=subst:sat:evidence::ViaCachedMismatch@49:27<int>
 keys  key=partial:evidence::Pointers@42:26<int, void> place=subst:sat:evidence::ViaMismatch@48:27<int>
-keys  key=partial:evidence::Pointers@42:26<int, void> place=written:nns@48:41
-keys  key=partial:evidence::Pointers@42:26<int, void> place=written:nns@49:47
 keys  key=partial:evidence::Pointers@42:26<int, void> root[0]=int
 keys  key=partial:evidence::Pointers@42:26<int, void> root[1]=failed
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> rows=1 unaccounted=0 failed
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> fail=sema_undeclared_var_use at=52:67
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=subst:sat:evidence::ViaCachedValue@57:27<evidence::X>
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=subst:sat:evidence::ViaValue@56:27<evidence::X>
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=written:expr@56:38
-keys  key=partial:evidence::matched_value@52:34<evidence::X, void> place=written:expr@57:44
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> root[0]=evidence::X
 keys  key=partial:evidence::matched_value@52:34<evidence::X, void> root[1]=failed
 keys  key=sat:evidence::Constraints@61:8@61:8<evidence::X> rows=1 unaccounted=0 unsatisfied

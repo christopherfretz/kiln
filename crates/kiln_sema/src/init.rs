@@ -382,9 +382,11 @@ impl Sema<'_, '_> {
         {
             return Some(e);
         }
+        let copy_list_collecting = (style == InitStyle::CopyList) && self.push_attempt_collector();
         if let Some(e) =
             self.init_list_ctor_init(ty, l, style, at, temp_end, ctor_at, param_note.as_ref())
         {
+            self.finish_copy_list_attempts(copy_list_collecting, Some(at), None);
             return Some(e);
         }
         // clang 20+ (CWG2137, the single-element copy above gone): in phase
@@ -401,7 +403,9 @@ impl Sema<'_, '_> {
             } else {
                 ConvCtx::Initialization
             };
-            return Some(self.init_from_expr(ty, *x, ctx, at));
+            let res = self.init_from_expr(ty, *x, ctx, at);
+            self.finish_copy_list_attempts(copy_list_collecting, Some(at), None);
+            return Some(res);
         }
         let mut args = Vec::with_capacity(l.items.len());
         for item in &l.items {
@@ -417,6 +421,7 @@ impl Sema<'_, '_> {
             for &a in &args {
                 let _ = self.take_braced_arg(a);
             }
+            self.finish_copy_list_attempts(copy_list_collecting, None, None);
             return None;
         }
         let mut site = ConstructSite::at(at);
@@ -432,28 +437,44 @@ impl Sema<'_, '_> {
         if let Some(n) = param_note {
             site.sites.deleted_as = DeletedAs::Param(n);
         }
-        let collecting = (style == InitStyle::CopyList) && self.push_attempt_collector();
         let res = self.construct_class(ty, &args, style, site);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        let mut tl_id = None;
-        if self.records_written_refs()
+        let tl_id = if self.records_written_refs()
             && style == InitStyle::CopyList
             && let Some(c) = res
             && !self.is_err_expr(c)
         {
-            tl_id = self.note_token_less_converting_ctor(c, c);
-        }
-        if !attempts.is_empty() {
-            if let Some(id) = tl_id {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(id),
-                    attempts,
-                );
-            } else {
-                self.propagate_selection_attempts(attempts);
-            }
-        }
+            self.note_token_less_converting_ctor(c, c)
+        } else {
+            None
+        };
+        self.finish_copy_list_attempts(copy_list_collecting, None, tl_id);
         res
+    }
+
+    fn finish_copy_list_attempts(
+        &mut self,
+        collecting: bool,
+        direct_at: Option<Loc>,
+        tl_id: Option<kiln_ast::written_refs::TokenLessId>,
+    ) {
+        if !collecting {
+            return;
+        }
+        let attempts = self.pop_attempt_collector();
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some(id) = tl_id {
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+                attempts,
+            );
+        } else if let Some(at) = direct_at {
+            self.attach_direct_selection_attempts(at, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
     }
 
     /// "initialization of non-aggregate type 'T' with a designated
@@ -787,8 +808,7 @@ impl Sema<'_, '_> {
             self.ovl.lists.pop();
             if collecting {
                 let attempts = self.pop_attempt_collector();
-                let entity = self.ctor_entity.map_or(crate::class::InitEntity::Var, |(x, _)| x);
-                self.attach_class_ctor_attempts(class, at, entity, attempts);
+                self.attach_direct_selection_attempts(at, attempts);
             }
             return None;
         }
@@ -797,8 +817,7 @@ impl Sema<'_, '_> {
         self.ovl.lists.pop();
         if collecting {
             let attempts = self.pop_attempt_collector();
-            let entity = self.ctor_entity.map_or(crate::class::InitEntity::Var, |(x, _)| x);
-            self.attach_class_ctor_attempts(class, at, entity, attempts);
+            self.attach_direct_selection_attempts(at, attempts);
         }
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
@@ -2743,10 +2762,8 @@ impl Sema<'_, '_> {
                                     let bad = self.try_implicit_conversion(&a, ty, opts).is_bad();
                                     if collecting {
                                         let attempts = self.pop_attempt_collector();
-                                        self.attach_class_ctor_attempts(
-                                            r,
-                                            at,
-                                            crate::class::InitEntity::Var,
+                                        self.attach_direct_selection_attempts(
+                                            self.begin_loc(e),
                                             attempts,
                                         );
                                     }

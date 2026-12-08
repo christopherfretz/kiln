@@ -2821,9 +2821,7 @@ impl Sema<'_, '_> {
                 row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
-            if let Some(d) = row.entity {
-                self.note_written_spec_place(d, kiln_ast::written_refs::SelectionPlace::Spec(id));
-            }
+            self.drain_pending_spec_attempts(row.spec, id);
             if let Some(kind) = keys.template_kind
                 && row.unkeyed == 0
                 && (entity.is_some() || builtin)

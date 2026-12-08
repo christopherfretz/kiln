@@ -156,7 +156,6 @@ keys  key=partial:Detector@46:52<n::S, void, Member> root[2]=Member
 keys  key=partial:Enable@32:26<true, void> rows=0 unaccounted=0
 keys  key=partial:Enable@32:26<true, void> place=subst:alias:EnableIf@33:40<true, void>
 keys  key=partial:Enable@32:26<true, void> place=subst:default:Choose@37:8<n::S>#1
-keys  key=partial:Enable@32:26<true, void> place=written:nns@36:39
 keys  key=partial:Enable@32:26<true, void> root[0]=true
 keys  key=partial:Enable@32:26<true, void> root[1]=void
 keys  key=partial:FormatProvider@51:26<n::S, void> rows=1 unaccounted=0

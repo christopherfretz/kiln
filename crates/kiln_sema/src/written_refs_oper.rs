@@ -218,6 +218,17 @@ impl Sema<'_, '_> {
             _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, at, close, operands),
             _ => self.note_written_oper_builtin(x, tok, at, close, operands),
         }
+        if self.in_template()
+            && self.ast.written_refs.subst_keys_on()
+            && before < self.ast.written_refs.len()
+            && let Some((id, _)) = self.ast.written_refs.entry_id_at(before)
+        {
+            let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+            self.note_expr_type_place(e, place);
+            if x != e {
+                self.note_expr_type_place(x, place);
+            }
+        }
         self.finish_written_oper_attempts(before, attempts, x);
     }
 

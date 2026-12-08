@@ -175,25 +175,21 @@ keys  key=default:WQualConv@87:74<Missing>#1 not-reached=after-failure at=87:38
 keys  key=partial:PDtor@75:26<AmbBases, void> rows=1 unaccounted=0 failed
 keys  key=partial:PDtor@75:26<AmbBases, void> fail=sema_ambiguous_member_types at=75:61
 keys  key=partial:PDtor@75:26<AmbBases, void> place=subst:sat:CPDtor@97:27<AmbBases>
-keys  key=partial:PDtor@75:26<AmbBases, void> place=written:nns@97:36
 keys  key=partial:PDtor@75:26<AmbBases, void> root[0]=AmbBases
 keys  key=partial:PDtor@75:26<AmbBases, void> root[1]=failed
 keys  key=partial:PDtor@75:26<Missing, void> rows=1 unaccounted=0 failed
 keys  key=partial:PDtor@75:26<Missing, void> fail=sema_dtor_name_undeclared at=75:61
 keys  key=partial:PDtor@75:26<Missing, void> place=subst:sat:CPDtor@97:27<Missing>
-keys  key=partial:PDtor@75:26<Missing, void> place=written:nns@97:36
 keys  key=partial:PDtor@75:26<Missing, void> root[0]=Missing
 keys  key=partial:PDtor@75:26<Missing, void> root[1]=failed
 keys  key=partial:PDtor@75:26<SameBases, void> rows=1 unaccounted=0 failed
 keys  key=partial:PDtor@75:26<SameBases, void> fail=sema_dtor_type_mismatch at=75:61
 keys  key=partial:PDtor@75:26<SameBases, void> place=subst:sat:CPDtor@97:27<SameBases>
-keys  key=partial:PDtor@75:26<SameBases, void> place=written:nns@97:36
 keys  key=partial:PDtor@75:26<SameBases, void> root[0]=SameBases
 keys  key=partial:PDtor@75:26<SameBases, void> root[1]=failed
 keys  key=partial:PDtor@75:26<WrongType, void> rows=1 unaccounted=0 failed
 keys  key=partial:PDtor@75:26<WrongType, void> fail=sema_dtor_type_mismatch at=75:61
 keys  key=partial:PDtor@75:26<WrongType, void> place=subst:sat:CPDtor@97:27<WrongType>
-keys  key=partial:PDtor@75:26<WrongType, void> place=written:nns@97:36
 keys  key=partial:PDtor@75:26<WrongType, void> root[0]=WrongType
 keys  key=partial:PDtor@75:26<WrongType, void> root[1]=failed
 keys  key=sat:CADtor@95:27<AmbBases> rows=0 unaccounted=0 unsatisfied

@@ -86,8 +86,6 @@ keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=0
 keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
 keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0
 keys  key=partial:EnableIf@14:8<true, bool> place=subst:nttp-type:PairGate@46:8<int, int>#2
-keys  key=partial:EnableIf@14:8<true, bool> place=written:nns@31:18
-keys  key=partial:EnableIf@14:8<true, bool> place=written:nns@45:14
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@67:11
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@68:11
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@69:11

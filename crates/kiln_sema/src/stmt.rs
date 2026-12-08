@@ -2046,8 +2046,15 @@ impl Sema<'_, '_> {
                     // [dcl.init.general]/16), as in clang.
 
                     candidate = self.copy_elision_candidate(e, ret);
-                    let e = self.return_operand(e, ret, fdecl, loc);
-                    let c = self.convert_for_init(e, ret, ConvCtx::Return);
+                    let ret_place = self.decl_type_place(fdecl).or_else(|| {
+                        self.recent_written_ref_at_loc(self.expr_loc(e), |_, _| true)
+                            .map(kiln_ast::written_refs::SelectionPlace::Written)
+                    });
+                    let e = self
+                        .with_selection_place(ret_place, |s| s.return_operand(e, ret, fdecl, loc));
+                    let c = self.with_selection_place(ret_place, |s| {
+                        s.convert_for_init(e, ret, ConvCtx::Return)
+                    });
                     if !self.is_err_expr(c) {
                         self.check_return_lifetime(c, ret);
                     }

@@ -73,7 +73,7 @@ impl Sema<'_, '_> {
                 self.note_anon_request(s);
             }
             self.note_reused_partial_selection(s);
-            self.note_reused_spec_partial_keys(s, loc);
+            self.attach_spec_partial_keys(s, loc, true);
             let explicit_spec = self
                 .ast
                 .spec_info(s)
@@ -219,7 +219,7 @@ impl Sema<'_, '_> {
                 self.record_spec_partial_attempt(spec, k);
             }
             self.recycle_attempt_vec(partial_attempts);
-            self.note_reused_spec_partial_keys(spec, poi);
+            self.attach_spec_partial_keys(spec, poi, true);
         }
         let (print, defaulted) = self.suppress_default_args(tmpl, args, written, poi);
         let i = self.ast.spec_info(spec).map(|(i, _)| i);

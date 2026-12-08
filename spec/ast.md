@@ -12857,14 +12857,60 @@ ADL-only, constructor-template (copy-, direct-, and list-initialization),
 special-member, type-trait, and partial-specialization match attempts:
 
 - **Place identity (`SelectionPlace`):** one of `Written(WrittenRefId)` (a
-  written call, operator, conversion, type, or template-id reference),
-  `Spec(SpecRefId)` (a per-specialization row of a dependent call, operator,
-  type, or template-id), `TokenLess(TokenLessId)` (a compiler-initiated
-  selection row such as a converting constructor, conversion function,
-  range-for hook, structured-binding hook, allocator, coroutine hook, or
-  defaulted comparison member, §18.15), or `Subst(SubstKeyId)` (an enclosing
+  written call, operator, conversion, type, mem-initializer, or template-id
+  reference), `Spec(SpecRefId)` (a per-specialization row of a dependent call,
+  operator, type, mem-initializer, or template-id), `TokenLess(TokenLessId)` (a
+  compiler-initiated selection row such as a converting constructor, conversion
+  function, range-for hook, structured-binding hook, allocator, coroutine hook,
+  or defaulted comparison member, §18.15), or `Subst(SubstKeyId)` (an enclosing
   substitution key whose own substitution tried the candidate, such as a
-  concept satisfaction, alias, default argument, NTTP type, or outer deduction).
+  concept satisfaction, alias, default argument, NTTP type, partial match, or
+  outer deduction).
+- **Per-construct place rule:** every attempt links to the exact real
+  `SelectionPlace` of the selection site — never to an unrelated earlier
+  declaration or heuristic scan:
+  - *Ordinary, ADL, member, qualified, and overloaded-operator calls:*
+    `Written(WrittenRefId)` in non-dependent code, or `Spec(SpecRefId)` for a
+    dependent call or operator resolved during template instantiation.
+  - *Implicit conversions and copy-initialization via converting constructor or
+    conversion function* (variable copy-init `T x = e;`, copy-list-init
+    `T x = {e};`, return `return e;`, aggregate member copy-init `Agg{e, ...}`,
+    NSDMI copy-init `T m = e;`, default-argument copy-init `void f(T x = e);`,
+    call-argument copy-init `f(e)`, user-defined casts, and CWG2327
+    conversion-function initialization): `TokenLess(TokenLessId)` of the
+    `ConvertingCtor` or `ConversionFunction` row recorded at that conversion
+    site.
+  - *Other compiler-initiated selections* (range-for hooks, structured-binding
+    hooks, `new`/`delete` allocators, coroutine hooks, and defaulted comparison
+    members): `TokenLess(TokenLessId)` of that hook's row (§18.15).
+  - *Direct-initialization, direct-list-initialization, default/value
+    initialization, explicit/functional casts, `new T(...)`, mem-initializers,
+    and implicit special-member subobject operations:* the exact
+    `Written(WrittenRefId)` (or `Spec(SpecRefId)` inside an instantiation) of
+    the constructed type specifier, cast target type, allocated type,
+    mem-initializer target, field type, or base specifier at that site.
+  - *Class and variable template partial-specialization selection
+    (`PartialMatch`):* the exact completing or selecting site where partial
+    specialization matching or cached reuse of the completed specialization
+    occurred (`Written(WrittenRefId)` or `Spec(SpecRefId)` at a completing NNS
+    `S<T>::m`, `sizeof(S<T>)`, member access `p->m`, base specifier,
+    object/field/parameter/return completion, explicit instantiation, or
+    variable template specialization `V<T>`). Incomplete class mentions such as
+    `S<int *> *p;` that do not complete the specialization are not linked.
+  - *Nested attempts inside another keyed substitution:* `Subst(outer_key)` of
+    the innermost active `KeyScope` (`Satisfaction`, `Alias`, `DefaultArg`,
+    `NttpType`, `PartialMatch`, or outer `Deduction`). For downstream
+    comparison, "the selection at `Subst(outer_key)`" means the committed
+    result of `outer_key` itself (its `SubstOutcome`, its failure point when
+    `Failed`, its root/result for `Alias`/`DefaultArg`/`Satisfaction`, and —
+    when `outer_key` is itself a `Deduction` or `PartialMatch` key —
+    recursively the selections at all of `outer_key`'s own linked places).
+- **All-places comparison rule:** when a `Deduction` or `PartialMatch` key has
+  multiple linked places in `subst_attempt_places(key)` (from repeated calls,
+  repeated conversions, or cached specialization reuse across sites), a
+  downstream consumer accepting a difference in that attempt key (such as an
+  added, dropped, or differently-failing candidate) **must** verify that the
+  selection compares equal at **all** linked places — never at only one place.
 - **Bidirectional O(1) lookup and storage:** links are stored inside
   `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace` and `SubstKeyId`
   using inline-one `SmallIds` payloads), keeping `WrittenRef` (28 bytes),
@@ -12897,8 +12943,8 @@ special-member, type-trait, and partial-specialization match attempts:
   self-links (`SelectionPlace::Subst(k) -> k`), and completeness (every
   committed `Deduction` and `PartialMatch` key has at least one linked
   selection place when `subst_keys_complete()`).
-- **Carriage:** PCH snapshots (`FORMAT_VERSION = 272`, `subst_place_attempts`)
-  and native module declaration images (`IMAGE_VERSION = 180`,
+- **Carriage:** PCH snapshots (`FORMAT_VERSION = 276`, `subst_place_attempts`)
+  and native module declaration images (`IMAGE_VERSION = 183`,
   `place_attempts`) carry, remap, and validate all live links.
 
 ### 18.15 Token-less selections (WP-3706)

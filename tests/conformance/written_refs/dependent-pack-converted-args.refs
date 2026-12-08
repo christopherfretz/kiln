@@ -57,10 +57,9 @@ keys  key=partial:Tag@38:29<V<3, pack<1, 2>...>> root[0]=V<n::k, 1, 2>
 keys  key=partial:Tag@38:29<V<3, pack<1, 2>...>> root[1]=-
 keys  key=partial:W@21:27<int, pack<3>...> rows=0 unaccounted=0
 keys  key=partial:W@21:27<int, pack<3>...> place=spec:expr@32:44 in=use_g<W<int, 3>>@32:24
-keys  key=partial:W@21:27<int, pack<3>...> place=written:nns@33:41
-keys  key=partial:W@21:27<int, pack<3>...> place=written:nns@33:57
-keys  key=partial:W@21:27<int, pack<3>...> place=written:template@28:26
-keys  key=partial:W@21:27<int, pack<3>...> place=written:template@29:26
+keys  key=partial:W@21:27<int, pack<3>...> place=spec:expr@33:53 in=use_w<int>@33:24
+keys  key=partial:W@21:27<int, pack<3>...> place=spec:expr@33:66 in=use_w<int>@33:24
+keys  key=partial:W@21:27<int, pack<3>...> place=written:expr@43:38
 keys  key=partial:W@21:27<int, pack<3>...> place=written:template@43:44
 keys  key=partial:W@21:27<int, pack<3>...> root[0]=int
 keys  key=partial:W@21:27<int, pack<3>...> root[1]=3

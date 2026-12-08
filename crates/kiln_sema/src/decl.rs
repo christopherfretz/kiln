@@ -11564,13 +11564,16 @@ impl Sema<'_, '_> {
         // is complete ([dcl.fct.def.general]/2), checked before the
         // parameters. `auto f() -> struct S {}` names `S` without defining
         // it, so its body meets an incomplete type.
+        let ret_place = self.decl_type_place(f);
         if !self.ast.decls.get(f).has(DeclFlags::INVALID)
             && !self.ast.types.is_dependent(ret)
             && !self.ast.types.is_void(ret)
             && !self.ast.types.is_reference(ret)
             && !self.is_error_type(ret)
             && !self.is_undeduced_auto(ret)
-            && !self.require_complete(ret, self.ast.decls.get(f).loc())
+            && !self.with_selection_place(ret_place, |s| {
+                s.require_complete(ret, s.ast.decls.get(f).loc())
+            })
         {
             let loc = self.ast.decls.get(f).loc();
             let msg = self.diag(DiagId::sema_func_def_incomplete_result, loc).arg(self.ty_arg(ret));
@@ -11614,11 +11617,15 @@ impl Sema<'_, '_> {
             }
             // clang `CheckParmsForFunctionDef`: a parameter whose class
             // template specialization fails to instantiate is invalid.
-            if self.invalid_by_failed_spec(p, pty, self.ast.decls.get(p).loc()) {
+            let param_place = self.decl_type_place(p);
+            if self.with_selection_place(param_place, |s| {
+                s.invalid_by_failed_spec(p, pty, s.ast.decls.get(p).loc())
+            }) {
                 continue;
             }
-            if !self.require_complete(pty, self.ast.decls.get(p).loc())
-                && !self.ast.types.is_reference(pty)
+            if !self.with_selection_place(param_place, |s| {
+                s.require_complete(pty, s.ast.decls.get(p).loc())
+            }) && !self.ast.types.is_reference(pty)
                 && !self.is_error_type(pty)
             {
                 let msg = self

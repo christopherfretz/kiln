@@ -370,12 +370,6 @@ impl Sema<'_, '_> {
         });
         if let Some(tl_id) = id {
             self.key_scopes.last_token_less = Some(tl_id);
-            if let Some(d) = entity {
-                self.note_written_spec_place(
-                    d,
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                );
-            }
         }
         id
     }
@@ -1599,7 +1593,7 @@ impl Sema<'_, '_> {
         } else {
             self.ast.spec_info(f).map(|(_, i)| self.ast.first(i.template)).filter(|&t| t != entity)
         };
-        self.push_token_less_row(
+        let id = self.push_token_less_row(
             TokenLessCause::Expr(cast),
             loc,
             TokenLessRole::ConversionFunction,
@@ -1611,7 +1605,11 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        )
+        );
+        if id.is_some() {
+            self.key_scopes.last_udc_token_less = id;
+        }
+        id
     }
 
     /// Records an implicit converting constructor call (`cause` is either the
@@ -1628,7 +1626,7 @@ impl Sema<'_, '_> {
         let ctor = self.ast.exprs.constructor(ctor_expr);
         let loc = self.ast.exprs.get(cause_expr).loc();
         let (entity, found) = self.written_fn_found(ctor);
-        self.push_token_less_row(
+        let id = self.push_token_less_row(
             TokenLessCause::Expr(cause_expr),
             loc,
             TokenLessRole::ConvertingCtor,
@@ -1640,7 +1638,11 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        )
+        );
+        if id.is_some() {
+            self.key_scopes.last_udc_token_less = id;
+        }
+        id
     }
 
     /// Records a built-in implicit standard conversion `cast` at `loc`.

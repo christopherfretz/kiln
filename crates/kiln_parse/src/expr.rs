@@ -994,7 +994,9 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_c_style_cast`] after the `(` at `open`.
     fn parse_c_style_cast_rest(&mut self, open: Loc) -> PExpr {
+        let ty_mark = self.s.written_place_mark();
         let ty = self.parse_type_id_checked();
+        let ty_place = self.s.written_type_place_since(ty_mark);
         let Some(ty) = ty else {
             self.skip_until(&[Punct::RParen], false, true);
             return None;
@@ -1004,14 +1006,19 @@ impl Parser<'_, '_> {
             // GNU/C99 compound literal `( type-id ) braced-init-list`, a
             // postfix-expression (clang's `ParseCompoundLiteralExpression`).
             let l = self.parse_init_list().ok()?;
-            let e = self.s.act_on_compound_literal(ty, &l, open);
+            let e =
+                self.s.with_selection_place(ty_place, |s| s.act_on_compound_literal(ty, &l, open));
             return self.parse_postfix_suffix(e);
         }
         if self.at(Punct::LParen) {
             self.cast_paren_list = Some(self.loc());
         }
         let e = self.parse_cast_expr()?;
-        Some(self.s.act_on_cast(CastStyle::CStyle, ty, e, open, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| {
+            s.act_on_cast(CastStyle::CStyle, ty, e, open, rparen)
+        });
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `sizeof...(name)` ([expr.sizeof]/5): Sema looks the pack up. The
@@ -1061,8 +1068,16 @@ impl Parser<'_, '_> {
         if kind == TraitKind::SizeOf && self.at(Punct::Ellipsis) {
             return self.parse_sizeof_pack(loc);
         }
+        let op_mark = self.s.written_place_mark();
         match self.parse_trait_operand(true)? {
-            TraitOperand::Type(ty, rparen) => Some(self.s.act_on_trait_type(kind, ty, loc, rparen)),
+            TraitOperand::Type(ty, rparen) => {
+                let place = self.s.written_type_place_since(op_mark);
+                let r = self
+                    .s
+                    .with_selection_place(place, |s| s.act_on_trait_type(kind, ty, loc, rparen));
+                self.s.note_expr_type_place(r, place);
+                Some(r)
+            }
             TraitOperand::Expr(e) => {
                 // [expr.alignof]/1 takes a type-id; `alignof e` is a GNU
                 // extension (clang `ext_alignof_expr`, at the keyword,
@@ -1073,7 +1088,9 @@ impl Parser<'_, '_> {
                         self.s.diag(DiagId::sema_alignof_expression, loc).arg(format!("'{sp}'"));
                     self.emit(d);
                 }
-                Some(self.s.act_on_trait_expr(kind, e?, loc))
+                let e = e?;
+                let place = self.s.written_operand_place_since(op_mark);
+                Some(self.s.with_selection_place(place, |s| s.act_on_trait_expr(kind, e, loc)))
             }
         }
     }
@@ -1189,6 +1206,7 @@ impl Parser<'_, '_> {
                 self.s.build_array_type_trait(t, ty, dim, loc, rparen)
             }
             _ => {
+                let mark = self.s.written_place_mark();
                 let mut args = Vec::new();
                 loop {
                     let at = self.loc();
@@ -1204,8 +1222,12 @@ impl Parser<'_, '_> {
                         break;
                     }
                 }
+                let place = self.s.written_type_place_since(mark);
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                self.s.act_type_trait(t, &args, loc, rparen)
+                let r =
+                    self.s.with_selection_place(place, |s| s.act_type_trait(t, &args, loc, rparen));
+                self.s.note_expr_type_place(r, place);
+                r
             }
         }
     }
@@ -3388,7 +3410,9 @@ impl Parser<'_, '_> {
         let loc = self.bump().span.lo;
         self.expect(Punct::Less)?;
         self.named_cast_type_id = true;
+        let ty_mark = self.s.written_place_mark();
         let ty = self.parse_type_id()?;
+        let ty_place = self.s.written_type_place_since(ty_mark);
         self.expect(Punct::Greater)?;
         let open = self.expect(Punct::LParen)?;
         let Some(e) = self.parse_expression() else {
@@ -3396,17 +3420,23 @@ impl Parser<'_, '_> {
             return None;
         };
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        Some(self.s.act_on_cast(style, ty, e, loc, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| s.act_on_cast(style, ty, e, loc, rparen));
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `T(e)` ([expr.type.conv]) with one operand.
     fn parse_functional_cast(&mut self) -> PExpr {
         let loc = self.name_begin();
+        let ty_mark = self.s.written_place_mark();
         let ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
+        let ty_place = self.s.written_type_place_since(ty_mark);
         let ty: QualType = self.s.type_from_declspec(&ds);
         if self.at(Punct::LBrace) {
             let l = self.parse_init_list().ok()?;
-            return Some(self.s.act_on_list_cast(ty, &l, loc));
+            let r = self.s.with_selection_place(ty_place, |s| s.act_on_list_cast(ty, &l, loc));
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
         let Some(open) = self.eat(Punct::LParen) else {
             let d = self.s.diag(DiagId::parse_expected_lparen_after_type, self.loc());
@@ -3415,7 +3445,11 @@ impl Parser<'_, '_> {
         };
         if self.at(Punct::RParen) {
             let rparen = self.bump().span.lo;
-            return Some(self.s.act_on_value_init_cast(ty, loc, open, rparen));
+            let r = self.s.with_selection_place(ty_place, |s| {
+                s.act_on_value_init_cast(ty, loc, open, rparen)
+            });
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
         // An expression-list of initializer-clauses ([expr.type.conv]/1):
         // a braced-init-list is a placeholder argument that the
@@ -3426,10 +3460,18 @@ impl Parser<'_, '_> {
             && self.s.ast.exprs.get(e).kind() != ExprKind::PackExpansionExpr
             && !self.s.is_braced_arg(e)
         {
-            let r = self.s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen);
-            return Some(self.s.keep_unresolved_construct_open(r, open));
+            let r = self.s.with_selection_place(ty_place, |s| {
+                s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen)
+            });
+            let r = self.s.keep_unresolved_construct_open(r, open);
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
-        Some(self.s.act_on_paren_list_cast(ty, &args, loc, open, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| {
+            s.act_on_paren_list_cast(ty, &args, loc, open, rparen)
+        });
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     // -- literals ------------------------------------------------------------------------------

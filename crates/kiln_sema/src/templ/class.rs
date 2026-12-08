@@ -260,7 +260,6 @@ impl Sema<'_, '_> {
             if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
-            self.note_reused_spec_partial_keys(s, loc);
             return Ok(s);
         }
         let tag = self
@@ -284,7 +283,6 @@ impl Sema<'_, '_> {
         // in), only the written ones otherwise.
         let n = if self.subst_template_id { u32::MAX } else { written.len() as u32 };
         self.ast.templates.set_written_args(spec, n);
-        self.note_reused_spec_partial_keys(spec, loc);
         Ok(spec)
     }
 
@@ -639,9 +637,6 @@ impl Sema<'_, '_> {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
             self.note_completed_alias_substitution(deleg, dependent_args);
-            if let Some(spec) = self.ast.types.as_record(u) {
-                self.note_reused_spec_partial_keys(spec, loc);
-            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -866,9 +861,6 @@ impl Sema<'_, '_> {
             } else {
                 self.written_memos.rhs.remove(&key);
             }
-        }
-        if let Some(spec) = self.ast.types.as_record(u) {
-            self.note_reused_spec_partial_keys(spec, loc);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
     }
@@ -1181,6 +1173,9 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, true);
         }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.attach_spec_partial_keys(r, loc, false);
+        }
         self.is_complete(q)
     }
 
@@ -1221,12 +1216,19 @@ impl Sema<'_, '_> {
     /// definition, a construction), so a class found complete is noted
     /// as required ([`Sema::note_complete_required`]).
     pub(crate) fn instantiation_fails(&mut self, q: QualType, loc: Loc) -> bool {
+        let mut failed = false;
         if let Some(r) = self.undefined_spec_at(q, loc)
             && !self.instantiate_class(r, loc, true)
             && self.ast.decls.get(r).has(DeclFlags::INVALID)
             && self.ast.definition(r).is_some()
         {
             self.inst.undefined_diagnosed.set(None);
+            failed = true;
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.attach_spec_partial_keys(r, loc, false);
+        }
+        if failed {
             return true;
         }
         self.note_complete_required(q);
@@ -1238,6 +1240,9 @@ impl Sema<'_, '_> {
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.attach_spec_partial_keys(r, loc, false);
         }
         self.is_complete(q)
     }
@@ -1266,6 +1271,7 @@ impl Sema<'_, '_> {
         } else if self.eval_replay.is_some() {
             self.sess_reach_class_decl(d, loc);
         }
+        self.attach_spec_partial_keys(d, loc, false);
     }
 
     /// The point of instantiation of a class or enumeration completed as
@@ -1291,9 +1297,11 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec(q) {
             let poi = self.nns_poi(loc);
             if self.instantiate_class(r, poi, true) {
+                self.attach_spec_partial_keys(r, loc, true);
                 self.note_complete_required(q);
                 return true;
             }
+            self.attach_spec_partial_keys(r, loc, true);
             // A declared, never defined explicit specialization
             // ([temp.expl.spec]/1) is reported here as incomplete.
             if self
@@ -1333,6 +1341,9 @@ impl Sema<'_, '_> {
             self.emit(d);
             return false;
         }
+        if let Some(r) = self.ast.types.as_record(q) {
+            self.attach_spec_partial_keys(r, loc, true);
+        }
         self.note_complete_required(q);
         true
     }
@@ -1349,10 +1360,11 @@ impl Sema<'_, '_> {
     pub fn require_complete_nns_ctx(&mut self, ctx: DeclId, loc: Loc) -> bool {
         if !self.nns_ctx_incomplete(ctx) {
             self.nns_start = None;
-            if self.kind_of(ctx) == DeclKind::CXXRecord
-                && let Some(q) = self.ast.decls.get(ctx).ty()
-            {
-                self.note_complete_required(q);
+            if self.kind_of(ctx) == DeclKind::CXXRecord {
+                self.attach_spec_partial_keys(ctx, loc, false);
+                if let Some(q) = self.ast.decls.get(ctx).ty() {
+                    self.note_complete_required(q);
+                }
             }
             return true;
         }
@@ -1668,9 +1680,6 @@ impl Sema<'_, '_> {
         self.inst.selecting.push(spec);
         let matched = self.match_partial_specs(tmpl, spec, poi);
         self.inst.selecting.pop();
-        if !self.spec_partial_keys_linked(spec) {
-            self.note_reused_spec_partial_keys(spec, poi);
-        }
         matched
     }
 
@@ -1808,6 +1817,9 @@ impl Sema<'_, '_> {
             if self.eval_replay.is_some() {
                 self.sess_reach_class_decl(spec, poi);
             }
+            if !implicit {
+                self.attach_spec_partial_keys(spec, poi, true);
+            }
             return true;
         }
         if self.defining.contains(&spec) || self.inst.selecting.contains(&spec) || self.inst.fatal {
@@ -1819,8 +1831,14 @@ impl Sema<'_, '_> {
         let Some((tmpl, mut args)) = self.spec_args(spec) else { return false };
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
         let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
+            if !implicit {
+                self.attach_spec_partial_keys(spec, poi, true);
+            }
             return false;
         };
+        if !implicit {
+            self.attach_spec_partial_keys(spec, poi, true);
+        }
         let pattern = match matched {
             Some(m) => {
                 args = self.partial_levels(tmpl, m.partial, m.args);
@@ -3329,6 +3347,13 @@ impl Substituter<'_, '_, '_> {
                     differs = true;
                 }
                 for (k, (ty, es)) in elems.into_iter().enumerate() {
+                    if let Some(base_rec) = self.sema.ast.types.as_record(ty) {
+                        let bplace = self
+                            .sema
+                            .base_loc_place(def, b.loc)
+                            .or_else(|| self.sema.base_type_place(def, base_rec));
+                        self.sema.note_base_type_place(spec, base_rec, bplace);
+                    }
                     if let Some(pat) = &pat_bases
                         && let Some(&item) = pat.items.get(bi)
                     {
@@ -3371,10 +3396,19 @@ impl Substituter<'_, '_, '_> {
             let scope = written::WrittenScope::expansion(b.loc);
             let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
                 && !self.sema.ast.types.is_dependent(b.ty);
+            let spec_mark = self.sema.written_spec_len();
             let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {
                 s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
             });
             if let Ok(ty) = base_res {
+                if let Some(base_rec) = self.sema.ast.types.as_record(ty) {
+                    let bplace = self
+                        .sema
+                        .written_spec_type_place_since(spec_mark)
+                        .or_else(|| self.sema.base_loc_place(def, b.loc))
+                        .or_else(|| self.sema.base_type_place(def, base_rec));
+                    self.sema.note_base_type_place(spec, base_rec, bplace);
+                }
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {

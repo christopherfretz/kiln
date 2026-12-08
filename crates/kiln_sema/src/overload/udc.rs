@@ -67,7 +67,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let collecting = self.push_attempt_collector();
-        let saved_tl = self.key_scopes.last_token_less.take();
+        let saved_tl = self.key_scopes.last_udc_token_less.take();
         let a = self.arg_info(e);
         let out = match self.try_implicit_conversion(&a, to, opts) {
             // An aggregate's [over.ics.list]/8 conversion is a list
@@ -82,9 +82,9 @@ impl Sema<'_, '_> {
             Ics::Ambiguous { .. } => Some(Err(self.ambiguous_conversion(&a, to, opts))),
             _ => None,
         };
-        let tl = self.key_scopes.last_token_less.take();
-        if self.key_scopes.last_token_less.is_none() {
-            self.key_scopes.last_token_less = saved_tl;
+        let tl = self.key_scopes.last_udc_token_less.take();
+        if self.key_scopes.last_udc_token_less.is_none() {
+            self.key_scopes.last_udc_token_less = tl.or(saved_tl);
         }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
@@ -93,22 +93,8 @@ impl Sema<'_, '_> {
                     kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
                     attempts,
                 );
-            } else if !self.key_scopes.attempt_collectors.is_empty()
-                || !self.key_scopes.scopes.is_empty()
-            {
-                self.propagate_selection_attempts(attempts);
-            } else if let Some(r) = self.ast.types.as_record(self.non_reference(to)) {
-                self.attach_class_ctor_attempts(r, at, crate::class::InitEntity::Var, attempts);
-            } else if let Some(id) = self
-                .written_ref_at_loc(at, |_, _| true)
-                .or_else(|| self.written_ref_at_loc(self.begin_loc(e), |_, _| true))
-            {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(id),
-                    attempts,
-                );
             } else {
-                self.propagate_selection_attempts(attempts);
+                self.attach_direct_selection_attempts(at, attempts);
             }
         }
         out

@@ -283,7 +283,10 @@ impl Sema<'_, '_> {
                 continue;
             }
             let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
-            if !self.visit_exc_subobject(bc, k, rhs, Quals::NONE, at, visit) {
+            let bplace = self.base_type_place(class, bc);
+            if !self.with_selection_place(bplace, |s| {
+                s.visit_exc_subobject(bc, k, rhs, Quals::NONE, at, visit)
+            }) {
                 return false;
             }
         }
@@ -326,7 +329,10 @@ impl Sema<'_, '_> {
                 _ => quals,
             };
             let lhs = if k.is_assign() { quals } else { Quals::NONE };
-            if !self.visit_exc_subobject(rec, k, rhs, lhs, at, visit) {
+            let fplace = self.decl_type_place(fld);
+            if !self.with_selection_place(fplace, |s| {
+                s.visit_exc_subobject(rec, k, rhs, lhs, at, visit)
+            }) {
                 return false;
             }
         }

@@ -201,10 +201,15 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn var_decl(&mut self, d: DeclId, ctx: DeclaratorContext) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(d).loc();
         let t = self.decl_ty(d);
+        let spec_mark = self.sema.written_spec_len();
         let outer = self.ctad_typename.replace(t.without_quals());
         let ty = self.named_decl_ty(d, t, loc);
         self.ctad_typename = outer;
         let ty = self.sema.apply_pattern_mode(d, ty?);
+        let var_place = self
+            .sema
+            .written_spec_type_place_since(spec_mark)
+            .or_else(|| self.sema.decl_type_place(d));
         self.var_function_type(ty, loc, ctx)?;
         let ds = self.pattern_declspec(d, ty);
         let mut dr = self.pattern_declarator(d, ctx)?;
@@ -216,7 +221,14 @@ impl Substituter<'_, '_, '_> {
         {
             dr.init_style = Some(x.spec.init_style());
         }
-        let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else { return Err(SubstFail) };
+        let Some(v) =
+            self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr))
+        else {
+            return Err(SubstFail);
+        };
+        if var_place.is_some() {
+            self.sema.note_decl_type_place(v, var_place);
+        }
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
@@ -457,11 +469,12 @@ impl Substituter<'_, '_, '_> {
         if let Some(&l) = self.sema.templ.ctad_var_type_locs.get(&d) {
             let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
         }
+        let var_place = self.sema.decl_type_place(v).or_else(|| self.sema.decl_type_place(d));
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
             }
-            self.sema.act_on_uninit(v);
+            self.sema.with_selection_place(var_place, |s| s.act_on_uninit(v));
             return Ok(());
         };
         let style = data.spec.init_style();
@@ -483,10 +496,10 @@ impl Substituter<'_, '_, '_> {
         if let Ok(i) = i {
             // The initialization's conversions are the initializer's too.
             let claimant = self.sema.enter_written_tl_claimant(v);
-            match i {
-                Some(i) => self.sema.act_on_init(v, i),
-                None => self.sema.act_on_uninit(v),
-            }
+            self.sema.with_selection_place(var_place, |s| match i {
+                Some(i) => s.act_on_init(v, i),
+                None => s.act_on_uninit(v),
+            });
             self.sema.written_tl_claimant = claimant;
             Ok(())
         } else if let Some((d, ty)) = recovered
@@ -2161,7 +2174,12 @@ impl Substituter<'_, '_, '_> {
         // clang `VisitFieldDecl`: a field whose type fails to substitute
         // is still declared, invalid, so lookup finds it and its uses are
         // silent; the specialization is invalid ([temp.inst]/3, §4.3).
+        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(d, t, loc);
+        let field_place = self
+            .sema
+            .written_spec_type_place_since(spec_mark)
+            .or_else(|| self.sema.decl_type_place(d));
         // clang `VisitFieldDecl`: a field whose type substitutes to a
         // function type is declared invalid ([dcl.meaning.general]/5).
         let to_function = ty.is_ok_and(|t| self.sema.ast.types.is_function(t));
@@ -2178,7 +2196,10 @@ impl Substituter<'_, '_, '_> {
         let ds = self.pattern_declspec(d, ty);
         let mut dr = self.pattern_declarator(d, DeclaratorContext::Member)?;
         if failed {
-            let f = self.sema.act_on_declarator(&ds, ty, &dr).ok_or(SubstFail)?;
+            let f = self
+                .sema
+                .with_selection_place(field_place, |s| s.act_on_declarator(&ds, ty, &dr))
+                .ok_or(SubstFail)?;
             self.sema.invalidate(f);
             return Ok(f);
         }
@@ -2195,7 +2216,13 @@ impl Substituter<'_, '_, '_> {
         if let Some(x) = fd.filter(|x| x.init.is_some()) {
             dr.init_style = Some(x.init_style());
         }
-        let f = self.sema.act_on_declarator(&ds, ty, &dr).ok_or(SubstFail)?;
+        let f = self
+            .sema
+            .with_selection_place(field_place, |s| s.act_on_declarator(&ds, ty, &dr))
+            .ok_or(SubstFail)?;
+        if field_place.is_some() {
+            self.sema.note_decl_type_place(f, field_place);
+        }
         // Its attributes (`[[no_unique_address]]`, `alignas`, ...) as for
         // the class (clang `InstantiateAttrs`).
         self.class_attrs(f, d);
