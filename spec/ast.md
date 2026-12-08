@@ -16941,13 +16941,21 @@ inline namespaces and their enclosing namespace chains per /3 and
 `export` blocks), classes and enumerations (first declarations) in discovery
 order: a class, the class it is a member of, its direct and indirect bases, a
 specialization's own template arguments (not a base's or the enclosing
-class's); an enumeration and its class (/3.3); through pointers, references,
-arrays (constant, incomplete, variable, and dependent-sized), `_Atomic`,
-address-space qualifiers, function types and member pointers; a class
-template passed as a template template argument (its namespace, and its class
-if a member; alias templates are not class templates and do not associate per
-/3.2); `std::meta::info` associates `std::meta` and `std::meta::operators`
-(/3.1, P2996R13).
+class's); an enumeration and its class (/3.4, C++23 /3.3); through pointers,
+references, arrays (constant, incomplete, variable, and dependent-sized),
+`_Atomic`, address-space qualifiers, function types and member pointers;
+a type template passed as a type template template argument — per C++26
+`[basic.lookup.argdep]/3.3` (C++23 /3.2; P2841R7), "the templates used as
+type template template arguments; and the classes of which any member
+templates used as type template template arguments are members"
+(`[temp.arg.template]/1`: both class templates and alias templates — their
+innermost enclosing namespace and inline-namespace chain, and their enclosing
+class if a member), whereas "[Note 3: Constant template arguments, variable
+template template arguments, and concept template arguments do not contribute
+to the set of associated entities. — end note]" (known Clang divergence:
+clang 19 and 22 restrict template template argument ADL to class templates
+only and ignore alias templates); `std::meta::info` associates `std::meta`
+and `std::meta::operators` (/3.1, P2996R13).
 
 For dependent types (WP-4808, WP-4851), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
@@ -16955,38 +16963,36 @@ contributions guaranteed across every specialization:
 
 - A dependent specialization of a known class template (`const ErrorOr<T>&`,
   `const v1::Box<T>&`, including through alias templates that expand to it
-  and injected class names; [basic.lookup.argdep]/3.2) adds the class
-  template's innermost enclosing namespace (walking up inline-namespace
-  chains past `extern "C++"`/`export` wrappers with the class template as
-  bringer), its direct concrete non-templated enclosing class if any
-  (skipping class template patterns, class template partial specializations,
-  and member classes nested inside them), and guaranteed contributions from
-  its template arguments: non-pack concrete or dependent template-id type
-  arguments, class-template template template arguments, and guaranteed
-  dependent member class template arguments (`Outer<T>::template Nested`,
-  checked against visible conflicting specializations); alias templates
-  passed as template template arguments and unexpanded type or template
-  template pack expansions contribute nothing.
-- An unexpanded alias template specialization (`underlying: None`) walks its
-  pattern's aliased type for entities guaranteed across every specialization
-  (never adding the alias template's own namespace or its un-substituted
-  arguments).
+  and injected class names; `[basic.lookup.argdep]/3.3`, C++23 /3.2) adds
+  the class template's innermost enclosing namespace (walking up
+  inline-namespace chains past `extern "C++"`/`export` wrappers with the
+  class template as bringer), its direct concrete non-templated enclosing
+  class if any (skipping class template patterns, class template partial
+  specializations, and member classes nested inside them), and guaranteed
+  contributions from its template arguments: non-pack concrete or dependent
+  template-id type arguments, type template template arguments (class
+  templates and alias templates), and guaranteed dependent member type
+  template arguments (`Outer<T>::template Nested`, checked against visible
+  conflicting specializations); variable template template arguments, concept
+  template arguments, and unexpanded type or template template pack
+  expansions contribute nothing.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the
   nested member and its enclosing class/template as bringers, without
-  expanding `Outer`'s template arguments; [basic.lookup.argdep]/3.2–/3.3)
-  only when the primary path declares the leaf as a nested class or
-  enumeration (not a `typedef` or alias) and no partial specialization,
-  explicit specialization, explicit member-class specialization, or member
-  class template specialization visible in the unit redefines (or leaves
-  undefined/base-inherited) any segment along the path; similarly,
-  `typename Outer<T>::template Nested<U>` for a member class template adds
-  `Nested`'s namespace (bringer `Nested`) and `Nested`'s own template
-  arguments.
+  expanding `Outer`'s template arguments; `[basic.lookup.argdep]/3.3–/3.4`,
+  C++23 /3.2–/3.3) only when the primary path declares the leaf as a nested
+  class or enumeration (not a `typedef` or alias) and no partial
+  specialization, explicit specialization, explicit member-class
+  specialization, or member class template specialization visible in the unit
+  redefines (or leaves undefined/base-inherited) any segment along the path;
+  similarly, `typename Outer<T>::template Nested<U>` for a member class
+  template adds `Nested`'s namespace (bringer `Nested`) and `Nested`'s own
+  template arguments.
 - Bare template parameters (`T`), dependent names on unknown types
   (`typename T::Inner`), template template parameter specializations
-  (`TT<T>`), and pack expansions contribute nothing.
+  (`TT<T>`), unexpanded alias templates, and pack expansions contribute
+  nothing.
 
 The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
 `add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
