@@ -4422,7 +4422,6 @@ impl Parser<'_, '_> {
             let saved = self.s.set_entering_context(true);
             let qual = self.parse_nested_name_nns();
             self.s.set_entering_context(saved);
-            let id_lo = self.loc();
             d.id_qual = if self.pos() == q_pos { Loc::INVALID } else { q_lo };
             d.qual_last = self.nns_last_loc;
             if matches!(qual, Ok(Some(_))) {
@@ -4451,6 +4450,10 @@ impl Parser<'_, '_> {
                 self.bump();
                 d.template_kw = true;
             }
+            // Start the unqualified-id name span after any `Q::template`
+            // keyword ([temp.names]/5, spec/ast.md §19.2) so `extent.name.lo`
+            // aligns with the declarative written-reference row at the name.
+            let id_lo = self.loc();
             if self.at(Punct::Tilde) || self.at_kw(Kw::Operator) {
                 d.qualifier = qual;
                 entered = self.s.act_on_enter_declarator_suffix_scope(d);

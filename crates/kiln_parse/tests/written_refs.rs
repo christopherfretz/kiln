@@ -23072,3 +23072,255 @@ Y<'a'> y;
         }
     }
 }
+
+const WP4857_COMMON: &str = "\
+using size_t = decltype(sizeof(0));
+struct Tag {};
+template <class T> struct A {
+    template <class U> int f(U) { return 1; }
+    template <class U, class V> int f(U, V) { return 2; }
+    template <class U> static int v;
+    template <class U> struct Inner {
+        template <class W> int g(W) { return 3; }
+    };
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+    template <class U> int operator<(U) { return 1; }
+    template <class U> bool operator==(U) { return true; }
+    template <class U> static void* operator new(size_t, U) noexcept { return nullptr; }
+    template <class U> operator U() { return U{}; }
+};
+template <class T> template <class U> int A<T>::v = 1;
+namespace N {
+    template <class T> int nf(T) { return 1; }
+    template <class T> int nv = 1;
+    template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+    template <class T> int operator+(Tag, T) { return 1; }
+}
+";
+
+const WP4857_WITH_KW_BODY: &str = "\
+template int A<long>::template f<long>(long);
+template int A<long>::template f<>(int);
+template int A<long>::template f<long, int>(long, int);
+template int A<long>::template v<int>;
+template int A<long>::template Inner<int>::template g<char>(char);
+template int A<long>::template operator()<long>(long);
+template int A<long>::template operator+<int>(int);
+template int A<long>::template operator< <int>(int);
+template bool A<long>::template operator== <>(int);
+template void* A<long>::template operator new<int>(size_t, int) noexcept;
+template int N::template nf<long>(long);
+template int N::template nv<int>;
+template int N::template operator\"\"_x<'a'>();
+template int N::template operator+<int>(Tag, int);
+extern template int A<double>::template f<double>(double);
+extern template int A<double>::template operator()<double>(double);
+extern template int A<double>::template v<double>;
+extern template int N::template operator\"\"_x<'e'>();
+template<> template<> int A<short>::template f<short>(short) { return 2; }
+template<> template<> int A<short>::template f<>(int) { return 3; }
+template<> template<> int A<short>::template v<short> = 2;
+template<> template<> int A<short>::template operator()<short>(short) { return 2; }
+template<> template<> int A<short>::template operator+<int>(int) { return 2; }
+template<> template<> int A<short>::template operator< <int>(int) { return 2; }
+template<> template<> bool A<short>::template operator== <>(int) { return false; }
+template<> template<> void* A<short>::template operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> int N::template nf<short>(short) { return 2; }
+template<> int N::template nv<short> = 2;
+template<> int N::template operator\"\"_x<'b'>() { return 2; }
+template<> int N::template operator+<short>(Tag, short) { return 2; }
+template <class T> int N::template nv<T*> = 3;
+struct Friends {
+    friend int A<long>::template f<long>(long);
+    friend int A<long>::template operator()<long>(long);
+    friend int N::template operator\"\"_x<'a'>();
+};
+";
+
+const WP4857_WITHOUT_KW_BODY: &str = "\
+template int A<long>::f<long>(long);
+template int A<long>::f<>(int);
+template int A<long>::f<long, int>(long, int);
+template int A<long>::v<int>;
+template int A<long>::Inner<int>::g<char>(char);
+template int A<long>::operator()<long>(long);
+template int A<long>::operator+<int>(int);
+template int A<long>::operator< <int>(int);
+template bool A<long>::operator== <>(int);
+template void* A<long>::operator new<int>(size_t, int) noexcept;
+template int N::nf<long>(long);
+template int N::nv<int>;
+template int N::operator\"\"_x<'a'>();
+template int N::operator+<int>(Tag, int);
+extern template int A<double>::f<double>(double);
+extern template int A<double>::operator()<double>(double);
+extern template int A<double>::v<double>;
+extern template int N::operator\"\"_x<'e'>();
+template<> template<> int A<short>::f<short>(short) { return 2; }
+template<> template<> int A<short>::f<>(int) { return 3; }
+template<> template<> int A<short>::v<short> = 2;
+template<> template<> int A<short>::operator()<short>(short) { return 2; }
+template<> template<> int A<short>::operator+<int>(int) { return 2; }
+template<> template<> int A<short>::operator< <int>(int) { return 2; }
+template<> template<> bool A<short>::operator== <>(int) { return false; }
+template<> template<> void* A<short>::operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> int N::nf<short>(short) { return 2; }
+template<> int N::nv<short> = 2;
+template<> int N::operator\"\"_x<'b'>() { return 2; }
+template<> int N::operator+<short>(Tag, short) { return 2; }
+template <class T> int N::nv<T*> = 3;
+struct Friends {
+    friend int A<long>::f<long>(long);
+    friend int A<long>::operator()<long>(long);
+    friend int N::operator\"\"_x<'a'>();
+};
+";
+
+fn wp4857_declarative_sigs(dump: &str) -> Vec<(String, String, String, bool)> {
+    dump.lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let _loc = it.next()?;
+            let role = it.next()?;
+            if role != "spec-target" && role != "elaborated" {
+                return None;
+            }
+            let q1 = line.find('\'')?;
+            let q2 = line[q1 + 1..].find('\'')? + q1 + 1;
+            let spelling = line[q1 + 1..q2].to_owned();
+            let arrow = line[q2 + 1..].find("-> ")? + q2 + 4;
+            let target_end = line[arrow..].find('@').map_or(line.len(), |i| arrow + i);
+            let target = line[arrow..target_end].to_owned();
+            let has_args = line.contains("args=");
+            Some((role.to_owned(), spelling, target, has_args))
+        })
+        .collect()
+}
+
+/// WP-4857 ([temp.names]/5, [temp.explicit], [temp.expl.spec], [over.oper],
+/// [over.literal]): explicit instantiations, explicit specializations, partial
+/// specializations, and friend declarations with `Q::template` before an
+/// identifier, operator-function-id, or literal-operator-id record `DeclExtent::name`
+/// starting at the unqualified-id (excluding `template`) and exactly one
+/// declarative written-reference row at that name, matching the non-`template`
+/// forms cleanly under `verify_written_refs: true`.
+#[test]
+fn wp4857_template_kw_declarator_written_refs() {
+    let with_kw = format!("{WP4857_COMMON}{WP4857_WITH_KW_BODY}");
+    let without_kw = format!("{WP4857_COMMON}{WP4857_WITHOUT_KW_BODY}");
+    let expected = [
+        "spec-target  'f' -> A<long>::f@",
+        "spec-target  'v' -> A<long>::v@",
+        "spec-target  'g' -> A<long>::Inner<int>::g@",
+        "spec-target  'operator()' -> A<long>::operator()@",
+        "spec-target  'operator+' -> A<long>::operator+@",
+        "spec-target  'operator<' -> A<long>::operator<@",
+        "spec-target  'operator==' -> A<long>::operator==@",
+        "spec-target  'operator new' -> A<long>::operator new@",
+        "spec-target  'operator\"\"_x' -> N::operator\"\"_x@",
+        "spec-target  'nf' -> N::nf@",
+        "spec-target  'nv' -> N::nv@",
+        "spec-target  'f' -> A<short>::f@",
+        "spec-target  'operator()' -> A<short>::operator()@",
+    ];
+    let friend_expected = [
+        "elaborated  'f' -> A<long>::f@",
+        "elaborated  'operator()' -> A<long>::operator()@",
+        "elaborated  'operator\"\"_x' -> N::operator\"\"_x@",
+    ];
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            let mut kw_sigs = Vec::new();
+            with_ast_options(&with_kw, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let ext_dump = ast.decl_extents.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    !ext_dump.lines().any(|l| l.contains("'template ")),
+                    "compat={clang_compat} keys={written_ref_keys}: extent name included `template` keyword\n{ext_dump}"
+                );
+                for needle in expected {
+                    assert!(
+                        dump.lines().any(|l| l.contains(needle)),
+                        "compat={clang_compat} keys={written_ref_keys}: missing `{needle}`\n{dump}"
+                    );
+                }
+                for needle in friend_expected {
+                    assert!(
+                        dump.lines().any(|l| l.contains(needle) && l.contains("args=")),
+                        "compat={clang_compat} keys={written_ref_keys}: friend row missing args= for `{needle}`\n{dump}"
+                    );
+                }
+                kw_sigs = wp4857_declarative_sigs(&dump);
+            });
+            with_ast_options(&without_kw, &opts, 0, |ast, sm| {
+                let plain_sigs = wp4857_declarative_sigs(&ast.written_refs.dump(ast, sm, None));
+                assert_eq!(
+                    kw_sigs, plain_sigs,
+                    "compat={clang_compat} keys={written_ref_keys}: Q::template declarative rows diverged from non-template form"
+                );
+            });
+        }
+    }
+}
+
+/// WP-4857 ([temp.names]/1, [temp.names]/5): conversion-function-ids are not
+/// template-ids; clang 19 and 22 reject `Q::template operator int()`, and kiln
+/// must diagnose without failing internal written-reference verification.
+#[test]
+fn wp4857_template_kw_conversion_id_rejected() {
+    let conv_src = "\
+template <class T> struct C {
+    template <class U> operator U() { return U{}; }
+};
+template C<long>::template operator int();
+template<> template<> C<short>::template operator int() { return 1; }
+";
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("conv.cpp", conv_src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let _tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let diags = sink.diagnostics();
+    assert!(engine.error_count() > 0, "expected diagnostics on Q::template conversion-function-id");
+    for d in &diags {
+        assert!(
+            !d.message.contains("kiln internal check failed"),
+            "unexpected verifier fault on invalid Q::template conversion-function-id: {}",
+            d.message
+        );
+    }
+}
