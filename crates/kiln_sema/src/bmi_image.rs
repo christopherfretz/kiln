@@ -180,7 +180,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `TemplateTables::dependent_using_owner`.
 /// Version 181 (WP-4788) carries the `SpecMissFrame` discriminant byte on each
 /// `spec_misses` record in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 181;
+/// Version 182 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins,
+/// `TOKEN_LESS_DEPENDENT` rows, and unit-level `known_divergences` in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 182;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

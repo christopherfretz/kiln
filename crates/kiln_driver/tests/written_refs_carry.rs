@@ -578,11 +578,18 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             && !still_missing.contains(line)
         {
             let (owner, frame) = rest.split_once(" frame=").unwrap_or((rest, ""));
-            // Turning keys on can turn an unkeyed repeat miss
-            // (`discarded-no-key`) into a repeat of a newly committed key
-            // (`committed-repeat`) at the same `(spec, at)`.
-            if frame == "discarded-no-key" {
-                let promoted = format!("spec-miss  {at} spec={owner} frame=committed-repeat");
+            // Turning keys on may promote a `SpecMiss`'s frame class in
+            // exactly two directions (spec/ast.md §18.9.4, §18.14.8, WP-4794):
+            // - `keyless-frame` -> `instantiation`
+            // - `discarded-no-key` -> `committed-repeat`
+            // Keys never demote a class or perform any other class change.
+            let promoted_frame = match frame {
+                "keyless-frame" => Some("instantiation"),
+                "discarded-no-key" => Some("committed-repeat"),
+                _ => None,
+            };
+            if let Some(new_frame) = promoted_frame {
+                let promoted = format!("spec-miss  {at} spec={owner} frame={new_frame}");
                 if still_missing.contains(promoted.as_str()) {
                     plain_off.push_str(&promoted);
                     plain_off.push('\n');
@@ -816,6 +823,47 @@ fn keys_can_cover_only_a_matching_miss() {
     ] {
         assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
     }
+}
+
+/// WP-4794 (spec/ast.md §18.9.4, §18.14.8): turning keys on may promote a
+/// `SpecMiss::frame` class in exactly two directions (`keyless-frame ->
+/// instantiation` and `discarded-no-key -> committed-repeat`) and must reject
+/// every demotion and every other cross-class change.
+#[test]
+fn keys_dump_allows_only_the_two_spec_miss_frame_promotions() {
+    const CLASSES: [&str; 5] =
+        ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+    let ordinary = "9:67-9:68  type  'X' -> (dependent) q=9:64 in=(lambda)::operator()@9:34\n";
+    let covering_row = "9:67-9:68  type  'X' -> S::X@8:19 key=partial:k@9:23<S>\n";
+    for off_frame in CLASSES {
+        let off = format!("spec-miss  9:67 spec=k@9:23 frame={off_frame}\n{ordinary}");
+        for on_frame in CLASSES {
+            let on = format!("spec-miss  9:67 spec=k@9:23 frame={on_frame}\n{ordinary}");
+            let allowed = off_frame == on_frame
+                || matches!(
+                    (off_frame, on_frame),
+                    ("keyless-frame", "instantiation") | ("discarded-no-key", "committed-repeat")
+                );
+            assert_eq!(
+                compare_keys_dump(&off, &on).is_ok(),
+                allowed,
+                "transition {off_frame} -> {on_frame}: expected allowed={allowed}"
+            );
+            // Even when a matching keyed row exists in `on`, a disallowed
+            // class change on a surviving `spec-miss` line must still fail.
+            if !allowed {
+                let on_with_key = format!("{on}{covering_row}");
+                assert!(
+                    compare_keys_dump(&off, &on_with_key).is_err(),
+                    "disallowed transition {off_frame} -> {on_frame} must fail even with keyed row"
+                );
+            }
+        }
+    }
+    // Same `(at)` with a different `spec` owner must not satisfy promotion.
+    let wrong_owner_off = format!("spec-miss  9:67 spec=k@9:23 frame=keyless-frame\n{ordinary}");
+    let wrong_owner_on = format!("spec-miss  9:67 spec=other@9:23 frame=instantiation\n{ordinary}");
+    assert!(compare_keys_dump(&wrong_owner_off, &wrong_owner_on).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\
@@ -8094,5 +8142,138 @@ fn wp4669_inheriting_ctor_using_base_carries_through_bmi() {
                 "missing `{needle}` through BMI (keys={keys}):\n{bmi_out}"
             );
         }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers both PCH 275 and BMI 182 round-trips")]
+fn wp4786_dependent_range_for_and_divergences_round_trip_through_pch_and_bmi() {
+    const HDR_BODY: &str = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 3; }
+}
+namespace op_ns {
+  bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+}
+namespace def_ns {
+  using namespace op_ns;
+  template <class C> int sum_uninst(const C &c) {
+    int s = 0;
+    for (auto x : c) s += x;
+    return s;
+  }
+  template <class Outer> auto make_lam(Outer) {
+    return [](const auto &c) {
+      int s = 0;
+      for (auto x : c) s += x;
+      return s;
+    };
+  }
+  inline int eager() { return sum_uninst(it_ns::R{}); }
+}
+";
+    const CONSUMER_BODY: &str = r"
+int use_it() {
+  it_ns::R r{};
+  int arr[2] = {1, 2};
+  auto lam = def_ns::make_lam(0);
+  return def_ns::sum_uninst(r) + def_ns::sum_uninst(arr) + lam(r);
+}
+";
+
+    // 1. PCH round-trip (FORMAT_VERSION 275).
+    {
+        let dir = scratch("wp4786-pch");
+        std::fs::write(dir.join("h.h"), format!("#pragma once\n{HDR_BODY}")).unwrap();
+        std::fs::write(dir.join("u.cpp"), format!("#include \"h.h\"\n{CONSUMER_BODY}")).unwrap();
+        let pch = kiln(
+            &dir,
+            &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+        );
+        assert_eq!(pch.code, 0, "pch build:\n{}", pch.stderr);
+        let via_pch = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.h.pch",
+                "-fkiln-dump-written-refs",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch use:\n{}", via_pch.stderr);
+        let direct =
+            kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"]);
+        assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+        assert_eq!(via_pch.stdout, direct.stdout, "PCH dump must match direct parse");
+        assert!(
+            !via_pch.stdout.contains("routes=incomplete"),
+            "PCH incomplete:\n{}",
+            via_pch.stdout
+        );
+        assert!(
+            via_pch.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_pch.stdout.contains("udir=op_ns@")
+                && via_pch.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "PCH missing expected rows/divergence:\n{}",
+            via_pch.stdout
+        );
+    }
+
+    // 2. BMI round-trip (IMAGE_VERSION 182).
+    {
+        let dir = scratch("wp4786-bmi");
+        std::fs::write(
+            dir.join("wp4786_mod.cppm"),
+            format!("export module wp4786_mod;\nexport {{\n{HDR_BODY}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("imp.cpp"), format!("import wp4786_mod;\n{CONSUMER_BODY}"))
+            .unwrap();
+        let built = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4786_mod.cppm",
+                "-o",
+                "wp4786_mod.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+        let via_bmi = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4786_mod=wp4786_mod.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi import:\n{}", via_bmi.stderr);
+        assert!(
+            !via_bmi.stdout.contains("routes=incomplete"),
+            "BMI incomplete:\n{}",
+            via_bmi.stdout
+        );
+        assert!(
+            via_bmi.stdout.contains("range-ne -> (dependent)")
+                && via_bmi.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_bmi.stdout.contains("udir=op_ns@")
+                && via_bmi.stdout.contains("spec=def_ns::sum_uninst<int[2]>")
+                && via_bmi.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "BMI missing expected rows/divergence:\n{}",
+            via_bmi.stdout
+        );
     }
 }

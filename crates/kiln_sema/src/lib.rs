@@ -1359,6 +1359,12 @@ pub struct Sema<'a, 'sm> {
     /// range-based `for` from `getCurScope()`); set by the outermost
     /// `in_inst_context`.
     pub(crate) range_for_outer_depth: Option<usize>,
+    /// The active parse scope stack moved aside by the outermost
+    /// `in_inst_context` (restored when it returns). Zero-cost: used only when
+    /// written references are enabled to test whether Clang's instantiation-
+    /// scope lookup can see a dependent range-for's definition-context operator
+    /// (`KnownDivergenceKind::RangeForDefinitionLookup`, WP-4786).
+    pub(crate) inst_outer_scopes: Option<scope::ScopeStack>,
     /// The variadic argument whose copy ([conv.lval]/3.2) is being
     /// initialized ([`Sema::check_variadic_args`]): copying it again while
     /// that runs is the copy selecting a variadic constructor that takes
@@ -1928,6 +1934,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spec_failures: Vec::new(),
             spec_exempt: kiln_source::fx::FxHashSet::default(),
             range_for_outer_depth: None,
+            inst_outer_scopes: None,
             vararg_copying: None,
             cond_typo_at: Loc::INVALID,
             pending_cond_typo: Loc::INVALID,

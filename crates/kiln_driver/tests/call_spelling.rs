@@ -372,7 +372,11 @@ fn check_namespace_and_dep_host(
     let dep_int_call = only_call(ast, ast.decls.static_assert(dep_sas[0]).unwrap().cond);
     assert!(!call_spelling_uses_dependent_lookup(ast, dep_int_call, Some(dep_sas[0]), compat));
     assert_eq!(call_spelling_uses_dependent_lookup(ast, dep_int_call, None, compat), !qualified);
-    assert!(!call_spelling_is_adl_open(ast, dep_int_call));
+    // WP-4785: `DepHost::n` is inherited through a class with a dependent base,
+    // so it is type-dependent as in clang 19/22 and `dep(DepHost::n)` defers
+    // lookup (including ADL) to instantiation unless qualified.
+    assert_eq!(call_spelling_is_adl_open(ast, dep_int_call), !qualified);
+    assert_eq!(ast.call_lookup_deferred_to_instantiation(dep_int_call), !qualified);
 
     let dep_arg_call = only_call(ast, ast.decls.static_assert(dep_sas[1]).unwrap().cond);
     assert!(!call_spelling_uses_dependent_lookup(ast, dep_arg_call, Some(dep_sas[1]), compat));
@@ -1891,5 +1895,614 @@ int use_mod(wp4734_carry::S s) { return s.g<int>(5) + s.g_dep(3, 5); }\n";
         })
         .unwrap();
         assert_eq!(report.errors, 0, "compat={compat} pch front_end: {:?}", report.first_error);
+    }
+}
+
+/// WP-4785: inherited members of the current instantiation in a class with a
+/// dependent base are type-dependent (matching clang 19 and 22), so enclosing
+/// unqualified calls defer lookup and ADL to instantiation and report
+/// `call_lookup_deferred_to_instantiation == true` (both directly and after
+/// BMI declaration-image and PCH snapshot round-trips), while controls stay
+/// bound at definition time.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks deferred variants, non-deferred controls, and BMI/PCH round-trips at compat 19 and 22"
+)]
+fn wp4785_dependent_base_member_call_lookup_deferred_and_carry() {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    let dir = scratch::scratch("wp4785-call-deferred");
+    let src = r"
+namespace assoc {
+struct Arg {
+  constexpr operator int() const { return 4; }
+};
+struct OpArg {
+  constexpr operator int() const { return 3; }
+};
+} // namespace assoc
+
+constexpr bool check(int) { return false; }
+constexpr bool check_op(int) { return false; }
+constexpr bool checkmp(bool) { return false; }
+
+struct Base {
+  static constexpr assoc::Arg arg{};
+  static constexpr assoc::OpArg oparg{};
+  assoc::Arg field{};
+  struct Nested {
+    constexpr operator int() const { return 4; }
+  };
+  struct Sub {
+    static constexpr assoc::Arg sub_arg{};
+    struct Sub2 {
+      static constexpr assoc::Arg deep{};
+    };
+  };
+  static constexpr assoc::Arg smf() { return {}; }
+  static constexpr assoc::Arg ov(int) { return {}; }
+  static constexpr assoc::Arg ov(double) { return {}; }
+  template <class> static constexpr assoc::Arg vt{};
+  template <class> static constexpr assoc::Arg tsmf() { return {}; }
+  constexpr assoc::Arg mf() const { return {}; }
+};
+
+struct Mid : Base {};
+template <class T> struct WrapBase : Base, T {};
+
+template <class T> struct Small : Base, T {
+  static_assert(check(Small::arg));
+  static_assert(check(Small<T>::arg));
+  static_assert(check(Small::smf()));
+  static_assert(check(Small::ov(1)));
+  static_assert(check(Small::template vt<int>));
+  static_assert(check(Small::template tsmf<int>()));
+  static_assert(check(Small::Sub::sub_arg));
+  static_assert(check(Small::Sub::Sub2::deep));
+  static_assert(check(typename Small::Nested{}));
+  static_assert(check(*(&Small::arg)));
+  static_assert(check(true ? Small::arg : Base::arg));
+  static_assert(check_op(Small::oparg + 1));
+  static_assert(check_op(Small::oparg == 1));
+  static_assert(check_op(~Small::oparg));
+
+  constexpr bool m_this_arg() const { return check(this->arg); }
+  constexpr bool m_deref_arg() const { return check((*this).arg); }
+  constexpr bool m_this_field() const { return check(this->field); }
+  constexpr bool m_deref_field() const { return check((*this).field); }
+  constexpr bool m_unqual_field() const { return check(field); }
+  constexpr bool m_this_qual_field() const { return check(this->Small::field); }
+  constexpr bool m_this_base_field() const { return check(this->Base::field); }
+  constexpr bool m_qual_field() const { return check(Small::field); }
+  constexpr bool m_base_field() const { return check(Base::field); }
+  constexpr bool m_decltype_field() const { return check(decltype(Small::field){}); }
+  constexpr bool m_this_mf() const { return check(this->mf()); }
+  constexpr bool m_unqual_mf() const { return check(mf()); }
+  constexpr bool m_qual_mf() const { return check(Small::mf()); }
+  constexpr bool m_base_mf() const { return check(Base::mf()); }
+  constexpr bool m_this_smf() const { return check(this->smf()); }
+  constexpr bool m_mp_field() const { return checkmp(&Small::field); }
+  constexpr bool m_mp_tmpl_field() const { return checkmp(&Small<T>::field); }
+  constexpr bool m_mp_mf() const { return checkmp(&Small::mf); }
+  constexpr bool m_mp_tmpl_mf() const { return checkmp(&Small<T>::mf); }
+  static constexpr bool m_obj_field(const Small &x) { return check(x.field); }
+  static constexpr bool m_out_of_line();
+};
+
+template <class T> constexpr bool Small<T>::m_out_of_line() {
+  return check(Small::arg);
+}
+
+template <class T> struct IndirectBase : Mid, T {
+  static_assert(check(IndirectBase::arg));
+};
+
+template <class T> struct TransitiveDep : WrapBase<T> {
+  static_assert(check(TransitiveDep::arg));
+};
+
+template <class T> struct VirtualDep : Base, virtual T {
+  static_assert(check(VirtualDep::arg));
+};
+
+template <class T> struct DirectMember : Base, T {
+  static constexpr assoc::Arg arg{};
+  static constexpr assoc::Arg smf() { return {}; }
+  assoc::Arg direct_field{};
+  static_assert(!check(DirectMember::arg));
+  static_assert(!check(DirectMember::smf()));
+  constexpr bool c_this_direct() const { return !check(this->direct_field); }
+  constexpr bool c_unqual_direct() const { return !check(direct_field); }
+};
+
+template <class T> struct DirectUsing : Base, T {
+  using Base::arg;
+  using Base::smf;
+  static_assert(!check(DirectUsing::arg));
+  static_assert(!check(DirectUsing::smf()));
+};
+
+template <class T> struct Controls : Base, T {
+  static_assert(!check(arg));
+  static_assert(!check(smf()));
+  static_assert(!check(Base::arg));
+  static_assert(!check(Base::smf()));
+  static_assert(!check_op(Base::oparg + 1));
+  static_assert(!check_op(oparg + 1));
+  static_assert(!::check(Controls::arg));
+  static_assert(!checkmp(&Base::field));
+  static_assert(!checkmp(&Base::mf));
+};
+
+template <class T> struct NoDepBase : Base {
+  static_assert(!check(NoDepBase::arg));
+  static_assert(!check(NoDepBase<T>::arg));
+  static_assert(!check(NoDepBase::smf()));
+  static_assert(!check(NoDepBase::ov(1)));
+  static_assert(!check(NoDepBase::template vt<int>));
+  static_assert(!check(NoDepBase::template tsmf<int>()));
+  static_assert(!check(NoDepBase::Sub::sub_arg));
+  static_assert(!check(NoDepBase::Sub::Sub2::deep));
+  static_assert(!check(*(&NoDepBase::arg)));
+  static_assert(!check_op(NoDepBase::oparg + 1));
+  static_assert(!check_op(NoDepBase::oparg == 1));
+  static_assert(!check_op(~NoDepBase::oparg));
+  static_assert(!check(arg));
+  static_assert(!check(smf()));
+  constexpr bool c_nodep_mp_field() const { return !checkmp(&NoDepBase::field); }
+  constexpr bool c_nodep_mp_mf() const { return !checkmp(&NoDepBase::mf); }
+};
+
+namespace assoc {
+constexpr bool check(Arg) { return true; }
+struct OpTag {
+  constexpr operator int() const { return 0; }
+};
+constexpr OpTag operator+(OpArg, int) { return {}; }
+constexpr OpTag operator==(OpArg, int) { return {}; }
+constexpr OpTag operator~(OpArg) { return {}; }
+constexpr bool check_op(OpTag) { return true; }
+} // namespace assoc
+
+constexpr bool check(Base::Nested) { return true; }
+constexpr bool checkmp(assoc::Arg Base::*) { return true; }
+constexpr bool checkmp(assoc::Arg (Base::*)() const) { return true; }
+
+struct Empty {};
+Small<Empty> s_inst{};
+IndirectBase<Empty> ib_inst{};
+TransitiveDep<Empty> td_inst{};
+VirtualDep<Empty> vd_inst{};
+DirectMember<Empty> dm_inst{};
+DirectUsing<Empty> du_inst{};
+Controls<Empty> ct_inst{};
+NoDepBase<Empty> nd_inst{};
+bool force_members() {
+  return s_inst.m_this_arg() && s_inst.m_deref_arg() && s_inst.m_this_field()
+      && s_inst.m_deref_field() && s_inst.m_unqual_field() && s_inst.m_this_qual_field()
+      && s_inst.m_this_base_field() && s_inst.m_qual_field() && s_inst.m_base_field()
+      && s_inst.m_decltype_field() && s_inst.m_this_mf() && s_inst.m_unqual_mf()
+      && s_inst.m_qual_mf() && s_inst.m_base_mf() && s_inst.m_this_smf()
+      && s_inst.m_mp_field() && s_inst.m_mp_tmpl_field() && s_inst.m_mp_mf()
+      && s_inst.m_mp_tmpl_mf()
+      && Small<Empty>::m_obj_field(s_inst) && Small<Empty>::m_out_of_line()
+      && dm_inst.c_this_direct() && dm_inst.c_unqual_direct()
+      && nd_inst.c_nodep_mp_field() && nd_inst.c_nodep_mp_mf();
+}
+";
+    let input = dir.join("test.cpp");
+    std::fs::write(&input, src).unwrap();
+
+    // Find the outermost `CallExpr` in an expression tree (`check(...)` / `check_op(...)`).
+    let outermost_call = |ast: &Ast, root: ExprId| -> ExprId {
+        let mut queue = std::collections::VecDeque::from([root]);
+        while let Some(e) = queue.pop_front() {
+            if ast.exprs.get(e).kind() == ExprKind::CallExpr {
+                return e;
+            }
+            for child in ast.exprs.children(e, &ast.lists) {
+                queue.push_back(child);
+            }
+        }
+        panic!("no CallExpr found under {root:?}");
+    };
+
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++20".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+            let ast = unit.ast;
+
+            // Every pattern `static_assert` in Small / IndirectBase / TransitiveDep / VirtualDep
+            // must report `call_lookup_deferred_to_instantiation == true` and `adl_open == true`.
+            for (rec_name, expected_sas) in
+                [("Small", 14), ("IndirectBase", 1), ("TransitiveDep", 1), ("VirtualDep", 1)]
+            {
+                let pat = record_decl(ast, rec_name, false);
+                let sas = static_asserts_in(ast, pat);
+                assert_eq!(sas.len(), expected_sas, "compat={compat} {rec_name}");
+                for (idx, sa) in sas.into_iter().enumerate() {
+                    let call = outermost_call(ast, ast.decls.static_assert(sa).unwrap().cond);
+                    assert!(
+                        ast.call_lookup_deferred_to_instantiation(call),
+                        "compat={compat} {rec_name} static_assert[{idx}] must be deferred"
+                    );
+                    assert!(
+                        call_spelling_is_adl_open(ast, call),
+                        "compat={compat} {rec_name} static_assert[{idx}] must be ADL-open"
+                    );
+                }
+                // Instantiated specialization calls are bound (no longer deferred).
+                let inst = record_decl(ast, rec_name, true);
+                for sa in static_asserts_in(ast, inst) {
+                    let call = outermost_call(ast, ast.decls.static_assert(sa).unwrap().cond);
+                    assert!(
+                        !ast.call_lookup_deferred_to_instantiation(call),
+                        "compat={compat} instantiated {rec_name} call must not be deferred"
+                    );
+                }
+            }
+
+            // Every member-function deferred form in `Small` pattern must be deferred.
+            let small_pat = record_decl(ast, "Small", false);
+            for fn_name in [
+                "m_this_arg",
+                "m_deref_arg",
+                "m_this_field",
+                "m_deref_field",
+                "m_unqual_field",
+                "m_this_qual_field",
+                "m_this_base_field",
+                "m_qual_field",
+                "m_base_field",
+                "m_decltype_field",
+                "m_this_mf",
+                "m_unqual_mf",
+                "m_qual_mf",
+                "m_base_mf",
+                "m_this_smf",
+                "m_mp_field",
+                "m_mp_tmpl_field",
+                "m_mp_mf",
+                "m_mp_tmpl_mf",
+                "m_obj_field",
+                "m_out_of_line",
+            ] {
+                let f = find_fn_in(ast, small_pat, fn_name, false);
+                let body = ast.decls.function(f).unwrap().body.unwrap();
+                let ret = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).next().unwrap();
+                let call = outermost_call(ast, ast.stmts.return_value(ret).unwrap());
+                assert!(
+                    ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat} Small::{fn_name} must be deferred"
+                );
+                assert!(
+                    call_spelling_is_adl_open(ast, call),
+                    "compat={compat} Small::{fn_name} must be ADL-open"
+                );
+                assert!(
+                    call_spelling_uses_dependent_lookup(ast, call, Some(f), compat),
+                    "compat={compat} Small::{fn_name} must use dependent lookup spelling (Owner)"
+                );
+                assert!(
+                    call_spelling_uses_dependent_lookup(ast, call, None, compat),
+                    "compat={compat} Small::{fn_name} must use dependent lookup spelling (Unknown)"
+                );
+                assert!(
+                    !call_spelling_uses_dependent_lookup_in(
+                        ast,
+                        call,
+                        CallSpellingContext::NonSignature,
+                        compat,
+                    ),
+                    "compat={compat} Small::{fn_name} NonSignature must return false"
+                );
+            }
+
+            // Every control `static_assert` and member function must NOT be deferred.
+            for (rec_name, expected_sas) in
+                [("DirectMember", 2), ("DirectUsing", 2), ("Controls", 9), ("NoDepBase", 14)]
+            {
+                let pat = record_decl(ast, rec_name, false);
+                let sas = static_asserts_in(ast, pat);
+                assert_eq!(sas.len(), expected_sas, "compat={compat} {rec_name}");
+                for (idx, sa) in sas.into_iter().enumerate() {
+                    let call = outermost_call(ast, ast.decls.static_assert(sa).unwrap().cond);
+                    assert!(
+                        !ast.call_lookup_deferred_to_instantiation(call),
+                        "compat={compat} control {rec_name} static_assert[{idx}] must NOT be deferred"
+                    );
+                }
+            }
+            let dm_pat = record_decl(ast, "DirectMember", false);
+            for fn_name in ["c_this_direct", "c_unqual_direct"] {
+                let f = find_fn_in(ast, dm_pat, fn_name, false);
+                let body = ast.decls.function(f).unwrap().body.unwrap();
+                let ret = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).next().unwrap();
+                let call = outermost_call(ast, ast.stmts.return_value(ret).unwrap());
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat} control DirectMember::{fn_name} must NOT be deferred"
+                );
+            }
+            let nd_pat = record_decl(ast, "NoDepBase", false);
+            for fn_name in ["c_nodep_mp_field", "c_nodep_mp_mf"] {
+                let f = find_fn_in(ast, nd_pat, fn_name, false);
+                let body = ast.decls.function(f).unwrap().body.unwrap();
+                let ret = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).next().unwrap();
+                let call = outermost_call(ast, ast.stmts.return_value(ret).unwrap());
+                assert!(
+                    !ast.call_lookup_deferred_to_instantiation(call),
+                    "compat={compat} control NoDepBase::{fn_name} must NOT be deferred"
+                );
+                assert!(
+                    !call_spelling_uses_dependent_lookup(ast, call, Some(f), compat),
+                    "compat={compat} control NoDepBase::{fn_name} must NOT use dependent lookup spelling"
+                );
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat}: {:?}", report.first_error);
+    }
+
+    // Round-trip `Small` across both BMI declaration image and PCH snapshot at
+    // compat 19 and 22, declaring `assoc::check(Arg)` only in the consumer TU.
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let run_cli = |wd: &Path, args: &[&str]| -> (i32, String) {
+        let out = Command::new(&kilnpp)
+            .args(args)
+            .current_dir(wd)
+            .env("KILN_SNAP_TIMING", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        (out.status.code().unwrap_or(-1), stderr)
+    };
+
+    let carry_decls = r"
+namespace assoc {
+struct Arg {
+  constexpr operator int() const { return 4; }
+};
+} // namespace assoc
+constexpr bool check(int) { return false; }
+struct Base {
+  static constexpr assoc::Arg arg{};
+  assoc::Arg field{};
+};
+template <class T> struct Small : Base, T {
+  static_assert(check(Small::arg));
+  constexpr bool via_field() const { return check(this->field); }
+};
+";
+    let carry_use = r"
+namespace assoc {
+constexpr bool check(Arg) { return true; }
+} // namespace assoc
+struct Empty {};
+Small<Empty> s{};
+static_assert(s.via_field());
+";
+
+    let verify_carry = |ast: &Ast, tag: &str| {
+        let pat = record_decl(ast, "Small", false);
+        let sa = static_asserts_in(ast, pat)[0];
+        let sa_call = outermost_call(ast, ast.decls.static_assert(sa).unwrap().cond);
+        assert!(
+            ast.call_lookup_deferred_to_instantiation(sa_call),
+            "{tag}: Small::arg static_assert call must stay deferred"
+        );
+        assert!(call_spelling_is_adl_open(ast, sa_call), "{tag}");
+
+        let f_pat = find_fn_in(ast, pat, "via_field", false);
+        let body = ast.decls.function(f_pat).unwrap().body.unwrap();
+        let ret = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).next().unwrap();
+        let f_call = outermost_call(ast, ast.stmts.return_value(ret).unwrap());
+        assert!(
+            ast.call_lookup_deferred_to_instantiation(f_call),
+            "{tag}: via_field call must stay deferred"
+        );
+        assert!(call_spelling_is_adl_open(ast, f_call), "{tag}");
+
+        let inst = record_decl(ast, "Small", true);
+        let inst_sa = static_asserts_in(ast, inst)[0];
+        let inst_call = outermost_call(ast, ast.decls.static_assert(inst_sa).unwrap().cond);
+        assert!(
+            !ast.call_lookup_deferred_to_instantiation(inst_call),
+            "{tag}: instantiated Small<Empty> call must not be deferred"
+        );
+    };
+
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+
+        // 1. BMI declaration image round-trip.
+        let bmi_dir = scratch::scratch(&format!("wp4785-bmi-c{compat}"));
+        let mod_src = format!("export module m_wp4785;\nexport {{\n{carry_decls}\n}}\n");
+        let use_mod_src = format!("import m_wp4785;\n{carry_use}");
+        std::fs::write(bmi_dir.join("m.cppm"), &mod_src).unwrap();
+        std::fs::write(bmi_dir.join("use.cpp"), &use_mod_src).unwrap();
+        let pcm = bmi_dir.join("m_wp4785.pcm");
+        let pcm_s = pcm.to_str().unwrap();
+
+        let (code, err) = run_cli(
+            &bmi_dir,
+            &[
+                "-v",
+                "-std=c++20",
+                &compat_flag,
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                "-o",
+                pcm_s,
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} bmi precompile:\n{err}");
+        assert!(
+            err.contains("with a declaration image of "),
+            "compat={compat} expected declaration image:\n{err}"
+        );
+
+        let mfile = format!("-fmodule-file=m_wp4785={pcm_s}");
+        let (code, err) = run_cli(
+            &bmi_dir,
+            &[
+                "-v",
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                &mfile,
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} bmi import:\n{err}");
+        assert!(
+            err.contains("imported 'm_wp4785' from its declaration image"),
+            "compat={compat} expected declaration image import:\n{err}"
+        );
+
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(bmi_dir.clone());
+        let args = vec![
+            "-std=c++20".to_owned(),
+            compat_flag.clone(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            mfile,
+            "use.cpp".to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |unit| {
+            verify_carry(unit.ast, &format!("bmi c{compat}"));
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat} bmi front_end: {:?}", report.first_error);
+
+        // 2. PCH snapshot round-trip.
+        let pch_dir = scratch::scratch(&format!("wp4785-pch-c{compat}"));
+        std::fs::write(pch_dir.join("h.hpp"), carry_decls).unwrap();
+        std::fs::write(pch_dir.join("use.cpp"), carry_use).unwrap();
+
+        let (code, err) = run_cli(
+            &pch_dir,
+            &["-std=c++20", &compat_flag, "-x", "c++-header", "h.hpp", "-o", "h.pch"],
+        );
+        assert_eq!(code, 0, "compat={compat} pch build:\n{err}");
+
+        let (code, err) = run_cli(
+            &pch_dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot=check",
+                "-include-pch",
+                "h.pch",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "compat={compat} pch check:\n{err}");
+        assert!(
+            err.contains("snapshot-timing: restore"),
+            "compat={compat} expected PCH snapshot restore:\n{err}"
+        );
+
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(pch_dir.clone());
+        let args = vec![
+            "-std=c++20".to_owned(),
+            compat_flag,
+            "-fsyntax-only".to_owned(),
+            "-include".to_owned(),
+            "h.hpp".to_owned(),
+            "use.cpp".to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |unit| {
+            verify_carry(unit.ast, &format!("pch-direct c{compat}"));
+            let ast_bytes = kiln_snap::to_bytes(unit.ast);
+            let restored: Ast = kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+            verify_carry(&restored, &format!("pch-snap c{compat}"));
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat} pch front_end: {:?}", report.first_error);
+    }
+}
+
+/// WP-4785: `call_spelling_uses_dependent_lookup` / `_in` returns `true` for
+/// every call deferred to instantiation (`call_lookup_deferred_to_instantiation`),
+/// including ordinary deferred template calls such as `f(t)` (matching Clang's
+/// unresolved `cl1ffp_E` vs `clL_Z1fS1_Efp_E` mangling), in signature-capable
+/// `Owner` and `Unknown` contexts, and `false` in `NonSignature`.
+#[test]
+fn wp4785_ordinary_deferred_call_spelling_uses_dependent_lookup() {
+    let dir = scratch::scratch("wp4785-ordinary-deferred-spelling");
+    let src = r"
+struct Z {};
+int f(Z) { return 0; }
+template <class T> int g1(T t) { return f(t); }
+template <class T> int g2(T t) { return ::f(t); }
+int use() { return g1(Z{}) + g2(Z{}); }
+";
+    let input = dir.join("test.cpp");
+    std::fs::write(&input, src).unwrap();
+
+    for compat in [19, 22] {
+        let args = vec![
+            "-std=c++20".to_owned(),
+            format!("-fclang-compat={compat}"),
+            "-fsyntax-only".to_owned(),
+            input.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+            let ast = unit.ast;
+            let g1 = find_fn_in(ast, ast.tu, "g1", false);
+            let call1 = find_first_call_in_body(ast, g1);
+            assert!(
+                ast.call_lookup_deferred_to_instantiation(call1),
+                "compat={compat} g1 deferred"
+            );
+            assert!(
+                call_spelling_uses_dependent_lookup(ast, call1, Some(g1), compat),
+                "compat={compat} g1 Owner must return true"
+            );
+            assert!(
+                call_spelling_uses_dependent_lookup(ast, call1, None, compat),
+                "compat={compat} g1 Unknown must return true"
+            );
+            assert!(
+                !call_spelling_uses_dependent_lookup_in(
+                    ast,
+                    call1,
+                    CallSpellingContext::NonSignature,
+                    compat,
+                ),
+                "compat={compat} g1 NonSignature must return false"
+            );
+
+            // Control: qualified `::f(t)` is not deferred to ADL.
+            let g2 = find_fn_in(ast, ast.tu, "g2", false);
+            let call2 = find_first_call_in_body(ast, g2);
+            assert!(
+                !ast.call_lookup_deferred_to_instantiation(call2),
+                "compat={compat} qualified ::f(t) must not be deferred"
+            );
+            assert!(
+                !call_spelling_uses_dependent_lookup(ast, call2, Some(g2), compat),
+                "compat={compat} qualified ::f(t) Owner must return false"
+            );
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "compat={compat}: {:?}", report.first_error);
     }
 }

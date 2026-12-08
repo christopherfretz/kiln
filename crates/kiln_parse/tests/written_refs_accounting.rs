@@ -3019,7 +3019,7 @@ fn verify_routes_and_bringers_with(
         check_row(
             &format!("token_less[{i}]({:?})", r.role),
             r.entity,
-            false,
+            r.is_dependent(),
             r.how,
             false,
             false,

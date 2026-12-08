@@ -344,7 +344,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 273 (WP-4788) adds `SpecMiss::frame` (`SpecMissFrame`).
 /// Version 274 (WP-4760) adds `DeclExtent::order_exempt` for parser-recorded
 /// declaration-order exemptions.
-pub(crate) const FORMAT_VERSION: u32 = 274;
+/// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
+/// and unit-level `known_divergences` in written references.
+pub(crate) const FORMAT_VERSION: u32 = 275;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
