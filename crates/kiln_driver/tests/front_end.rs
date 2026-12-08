@@ -3284,7 +3284,7 @@ fn prototype_param_owners_bmi_round_trip() {
 }
 
 /// WP-3930: `DeclExtent::locus` survives PCH snapshot restore
-/// (`FORMAT_VERSION` 273): `-fkiln-pch-snapshot=check` proves the restored
+/// (`FORMAT_VERSION` 275): `-fkiln-pch-snapshot=check` proves the restored
 /// snapshot (including `DeclExtent::locus`) matches a fresh parse, and
 /// `-fkiln-pch-snapshot=load` with `KILN_DECL_ORDER_VERIFY=1` verifies exact
 /// loci across the restored prefix and consumer TU.
@@ -3355,7 +3355,7 @@ fn decl_extent_locus_pch_round_trip() {
 }
 
 /// WP-3930: `DeclExtent::locus` survives C++20 module declaration image import
-/// (`IMAGE_VERSION` 180) for exported declarations and carried inner body
+/// (`IMAGE_VERSION` 182) for exported declarations and carried inner body
 /// declarations (range-for, condition, and structured binding rows).
 #[test]
 fn decl_extent_locus_bmi_round_trip() {

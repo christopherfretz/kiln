@@ -6467,3 +6467,43 @@ fn wp4770_friend_default_arg_redecl_refused_in_friend_view() {
         Ok(FriendAnswer::Introduces { .. })
     ));
 }
+
+/// `[dcl.fct.default]/4` (WP-4775): `FriendView::binding` `arm_qf` accepts a
+/// qualified friend `friend void N::f(int);` on the identity view, and
+/// refuses `-F:candidate` when `D::S { friend void f(int = 0) {} };` is added
+/// or moved into `N`.
+#[test]
+fn wp4775_arm_qf_friend_default_arg_refused() {
+    let u = parse(
+        "namespace N { void f(int); }\n\
+         namespace D { struct S { friend void f(int = 0) {} }; }\n\
+         namespace Z { struct X { friend void N::f(int); }; }\n",
+    );
+    let x_rec = u.decl("Z", "X");
+    let x_friend = u
+        .friends()
+        .into_iter()
+        .find(|&f| u.ast.decls.get(f).ctx() == Some(x_rec))
+        .expect("X's qualified friend");
+    let s_decl = u.decl("D", "S");
+    let n_ns = NsRef::Real(u.ns("N"));
+    let d_ns = NsRef::Real(u.ns("D"));
+
+    // Identity view: X's qualified friend binds N::f(int).
+    let fv_id = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+    assert!(matches!(fv_id.binding(x_friend, None), Ok(FriendAnswer::Bound { .. })));
+
+    // Add-only D::S into N -> refuses -F:candidate.
+    let cf_add = NsCounterfactual { add: &[(n_ns, s_decl)], ..Default::default() };
+    let fv_add = FriendView::new(&u.ast, &cf_add).unwrap();
+    assert_eq!(fv_add.binding(x_friend, None).unwrap_err().why, "-F:candidate");
+
+    // Move D::S from D into N -> refuses -F:candidate.
+    let cf_move = NsCounterfactual {
+        add: &[(n_ns, s_decl)],
+        remove: &[(d_ns, s_decl)],
+        ..Default::default()
+    };
+    let fv_move = FriendView::new(&u.ast, &cf_move).unwrap();
+    assert_eq!(fv_move.binding(x_friend, None).unwrap_err().why, "-F:candidate");
+}

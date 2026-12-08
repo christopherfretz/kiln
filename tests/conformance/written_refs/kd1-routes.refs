@@ -1,4 +1,4 @@
-spec-miss  wp3959-kd1.h:17:67 spec=ext::begin@wp3959-kd1.h:17:35
+spec-miss  wp3959-kd1.h:17:67 spec=ext::begin@wp3959-kd1.h:17:35 frame=discarded-no-key
 wp3959-kd1.h:7:3-7:4  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::a@wp3959-kd1.h:7:5
 wp3959-kd1.h:8:13-8:14  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::begin@wp3959-kd1.h:8:16
 wp3959-kd1.h:9:19-9:20  type  'T' -> T@wp3959-kd1.h:6:17 in=ext::A::begin@wp3959-kd1.h:9:22
