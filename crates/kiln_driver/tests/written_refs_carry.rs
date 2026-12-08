@@ -8427,3 +8427,114 @@ int run_consumer() {
         assert_expected_rows("BMI", &via_bmi.stdout);
     }
 }
+
+/// WP-4810 (`spec/ast.md` §18.11.1): a shared non-dependent function
+/// template-id inside a template (`P p = &f<int>;`) resolved against a
+/// dependent target type emits per-specialization `SpecRef` rows for both
+/// retargeted and matched instantiations on direct parse, whereas after a PCH
+/// import (where `KeyScopes::template_id_pattern_entries` is transient) the
+/// retarget fails closed with `spec-miss` (`frame=instantiation`) rather than
+/// mutating the shared pattern entry or silently dropping the mismatch.
+#[test]
+fn wp4810_shared_non_dependent_template_id_retarget_pch_fails_closed() {
+    const HDR_BODY: &str = "\
+#pragma once
+namespace A { template<class T> int f(T) { return 1; } }
+namespace B { template<class T, class U> int f(T, U) { return 2; } }
+using namespace A;
+using namespace B;
+template<class P> int use() { P p = &f<int>; return p ? 1 : 0; }
+";
+    const CONSUMER_BODY: &str = "\
+#include \"h.h\"
+int b = use<int(*)(int, long)>();
+int a = use<int(*)(int)>();
+";
+
+    let kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    let dir = scratch("wp4810-pch-shared-retarget");
+    std::fs::write(dir.join("h.h"), HDR_BODY).unwrap();
+    std::fs::write(dir.join("u.cpp"), CONSUMER_BODY).unwrap();
+
+    // Direct parse: both instantiations emit their own `SpecRef` rows with no `spec-miss`.
+    let direct = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+    assert!(
+        !direct.stdout.contains("spec-miss"),
+        "direct parse must not record spec-miss:\n{}",
+        direct.stdout
+    );
+    assert!(
+        direct.stdout.contains("expr  'f' -> B::f<int, long>@")
+            && direct.stdout.contains("spec=use<int (*)(int, long)>@"),
+        "direct parse missing retargeted B::f SpecRef:\n{}",
+        direct.stdout
+    );
+    assert!(
+        direct.stdout.contains("expr  'f' -> A::f<int>@")
+            && direct.stdout.contains("spec=use<int (*)(int)>@"),
+        "direct parse missing matched A::f SpecRef:\n{}",
+        direct.stdout
+    );
+
+    // PCH import: `template_id_pattern_entries` is transient, so retargeting
+    // fails closed with `spec-miss` (`frame=instantiation`) and leaves the
+    // shared pattern entry unmutated without emitting `f` SpecRefs.
+    let pch = kiln_verified(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(pch.code, 0, "pch build:\n{}", pch.stderr);
+    let via_pch = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "-fkiln-written-ref-keys",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "pch use:\n{}", via_pch.stderr);
+    assert!(
+        via_pch.stdout.contains("spec-miss")
+            && via_pch.stdout.contains("spec=use<int (*)(int, long)>@")
+            && via_pch.stdout.contains("frame=instantiation"),
+        "PCH import must record fail-closed spec-miss for retargeted shared template-id:\n{}",
+        via_pch.stdout
+    );
+    assert!(
+        via_pch.stdout.contains("expr  'f' -> A::f<int>@")
+            && !via_pch.stdout.lines().any(|l| l.contains("expr  'f'") && l.contains("spec=")),
+        "PCH import should keep the shared pattern row unmutated and emit no f SpecRefs:\n{}",
+        via_pch.stdout
+    );
+}

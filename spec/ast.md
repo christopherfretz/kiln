@@ -9825,12 +9825,20 @@ tool that reports on a call) finds the entry of its name by location.
   `UnresolvedLookupExpr` and dependent-qualifier
   `DependentScopeDeclRefExpr` template-ids; a shared non-dependent
   template-id inside a template resolved against a dependent target type
-  (`P p = &f<int>;`) leaves its shared pattern entry intact and pushes
+  (`P p = &f<int>;`) leaves its shared pattern entry intact and, when the
+  template pattern was parsed in the same translation unit, pushes
   per-specialization `SpecRef` / `SubstRef` rows (with definition-time
   per-candidate `udir` and `routes` provenance) for both retargeted and
-  matched instantiations; and any unmapped retarget inside an
-  instantiation fails closed with a `SpecMiss` (and poisons any active
-  substitution key scope).
+  matched instantiations via `KeyScopes::template_id_pattern_entries`.
+  Because `KeyScopes::template_id_pattern_entries` is transient (not
+  carried across PCH or BMI imports), after a PCH or BMI import a
+  retargeted shared non-dependent template-id fails closed with a
+  `SpecMiss` (`frame=instantiation`, and poisons any active substitution
+  key scope) rather than emitting per-specialization `SpecRef` rows (and
+  a sibling instantiation that matches the early specialization emits no
+  per-specialization row for it); any other unmapped retarget inside an
+  instantiation likewise fails closed with a `SpecMiss` and poisons any
+  active substitution key scope.
 - **Where the location is**, for each way of writing the name:
 
 | written | expression | `loc()` | the entry |
