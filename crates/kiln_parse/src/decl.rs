@@ -1736,6 +1736,7 @@ impl Parser<'_, '_> {
             self.reject_type_name_specifiers(&mut ds, false);
         }
         ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
+        ds.after = self.loc();
         ds
     }
 
@@ -3095,6 +3096,7 @@ impl Parser<'_, '_> {
             d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
         }
         self.parse_declarator(d);
+        d.after = self.loc();
         self.check_tag_defined_in_result(ds, d);
         d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
     }
@@ -3179,8 +3181,15 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
-        let fixed =
-            if keyword == TagKeyword::Enum && base_allowed { self.parse_enum_base() } else { None };
+        let fixed = if keyword == TagKeyword::Enum && base_allowed {
+            if name.is_some() {
+                self.with_decl_order_exempt(Self::parse_enum_base)
+            } else {
+                self.parse_enum_base()
+            }
+        } else {
+            None
+        };
         let is_class = keyword != TagKeyword::Enum;
         if is_class
             && !qual_failed
@@ -5283,6 +5292,7 @@ impl Parser<'_, '_> {
                 pd.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             }
             self.misplaced_param_pack_ellipsis(&ds, &mut pd, site);
+            pd.after = self.loc();
             let mut p = self.param_declarator(&ds, &pd, fn_decl);
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).

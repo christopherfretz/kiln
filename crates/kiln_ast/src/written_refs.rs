@@ -634,8 +634,13 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
-    /// Class member lookup through a type-valued qualifier
-    /// ([class.member.lookup]).
+    /// Class member lookup ([class.member.lookup]): through a type-valued
+    /// qualifier, a replayed enclosing-class qualified member lookup, or an
+    /// unqualified lookup through an enclosing class's dependent
+    /// `using`-declaration replayed onto a member `Alias` or `DefaultArg` key
+    /// (where `class` is the enclosing specialization owning the instantiated
+    /// `UsingShadow`, even when the lookup began inside a nested class;
+    /// WP-4537, WP-4657, WP-4659, WP-4767).
     Member {
         /// The class searched, by its first declaration.
         class: DeclId,
@@ -1503,8 +1508,10 @@ pub struct WrittenRefs {
     /// The per-specialization rows a recording site could not place
     /// (spec/ast.md §18.9.4 "Misses"), each kept once, in recording order.
     spec_misses: Vec<SpecMiss>,
-    /// The index of [`Self::spec_misses`].
-    spec_miss_seen: HashSet<SpecMiss>,
+    /// The index of [`Self::spec_misses`], mapping `(spec, at)` to its slot so
+    /// duplicate misses at the same `(spec, at)` merge to the strongest
+    /// [`SpecMissFrame`] (never downgrading `Instantiation`; WP-4788).
+    spec_miss_seen: HashMap<(DeclId, Loc), usize>,
     /// Owners in [`Self::spec_misses`], indexed for cached substitutions.
     spec_miss_owners: HashSet<DeclId>,
     /// The leading `::` and `~` tokens of the entries that have one, by
@@ -1592,6 +1599,10 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
+    /// verify-only; never carried in snapshots or module images.
+    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1840,8 +1851,70 @@ pub const SPEC_BUILTIN: u8 = 32;
 pub enum PendingSpec {
     /// Record a row for this specialization.
     Row(DeclId, Option<SpecUnkeyedKind>),
-    /// Record a miss with this key if no substitution row covers it.
-    Miss(DeclId),
+    /// Record a miss with this key and frame class if no substitution row covers it.
+    Miss(DeclId, SpecMissFrame),
+}
+
+/// The substitution frame class that produced a [`SpecMiss`]
+/// (spec/ast.md §18.9.4 "Misses", WP-4788).
+///
+/// Ordered from strongest to weakest severity (`Instantiation < Unknown <
+/// KeylessFrame < CommittedRepeat < DiscardedNoKey`): when two misses share
+/// `(spec, at)`, [`WrittenRefs::note_spec_miss`] merges them and keeps the
+/// minimum (strongest) frame class so a weaker path can never overwrite or
+/// hide an `Instantiation` (or fail-closed `Unknown`) gap.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum SpecMissFrame {
+    /// A real instantiation of a specialization (or a live non-repeat keyed
+    /// substitution that lost a pattern node).
+    Instantiation = 0,
+    /// Only where the recording site truly cannot determine its frame class
+    /// (fail-closed).
+    Unknown = 1,
+    /// A live frame that records no substitution key at all (e.g., implicit
+    /// deduction guide synthesis or a keyless non-instantiation frame).
+    KeylessFrame = 2,
+    /// A repeat of an already-committed substitution key (WP-4665).
+    CommittedRepeat = 3,
+    /// A discarded or failed substitution attempt that had no covering key.
+    DiscardedNoKey = 4,
+}
+
+impl SpecMissFrame {
+    /// All frame classes in canonical severity order.
+    pub const ALL: [Self; 5] = [
+        Self::Instantiation,
+        Self::Unknown,
+        Self::KeylessFrame,
+        Self::CommittedRepeat,
+        Self::DiscardedNoKey,
+    ];
+
+    /// Machine-readable dump and census spelling.
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Instantiation => "instantiation",
+            Self::Unknown => "unknown",
+            Self::KeylessFrame => "keyless-frame",
+            Self::CommittedRepeat => "committed-repeat",
+            Self::DiscardedNoKey => "discarded-no-key",
+        }
+    }
+
+    /// Decodes a wire discriminant from a module image.
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Instantiation),
+            1 => Some(Self::Unknown),
+            2 => Some(Self::KeylessFrame),
+            3 => Some(Self::CommittedRepeat),
+            4 => Some(Self::DiscardedNoKey),
+            _ => None,
+        }
+    }
 }
 
 /// A gap in substitution lookup evidence
@@ -1850,6 +1923,9 @@ pub enum PendingSpec {
 /// Rejected partial matches and function deductions use the written owner.
 /// An entry with no rows remains inconclusive when a miss applies to its
 /// owner or occurrence.
+///
+/// Layout: 12 bytes (`DeclId` 4B + `Loc` 4B + `SpecMissFrame` 1B + 3B
+/// alignment padding; `DeclId` and `Loc` use all 32 bits each).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
     /// The row's specialization key (§18.9.2), or the nearest written
@@ -1859,6 +1935,8 @@ pub struct SpecMiss {
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
     pub at: Loc,
+    /// The substitution frame class that produced this miss (WP-4788).
+    pub frame: SpecMissFrame,
 }
 
 /// What one dependent name of a template pattern resolved to in one
@@ -3302,6 +3380,28 @@ impl WrittenRefs {
         &self.failed_unqual_member_calls
     }
 
+    /// Records that entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call (spec/ast.md
+    /// §18.16.1, WP-4789).
+    #[inline]
+    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call.
+    #[inline]
+    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as successful unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.unqual_member_calls
+    }
+
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -3922,11 +4022,11 @@ impl WrittenRefs {
         self.on && !self.no_nodes
     }
 
-    /// True when some dependent entry has a pattern node: the
-    /// substituter's one branch (§18.9.4).
+    /// True when recording is on and some dependent entry has a pattern node:
+    /// the substituter's one branch (§18.9.4).
     #[inline]
     pub fn has_pattern_nodes(&self) -> bool {
-        !self.spec_nodes.is_empty()
+        self.on && !self.spec_nodes.is_empty()
     }
 
     /// Every pattern node and its entry, in no particular order.
@@ -3988,12 +4088,27 @@ impl WrittenRefs {
     }
 
     /// Notes that a site could not place a specialization row of `m.spec`
-    /// (§18.9.4 "Misses"). Kept once, with no record when
-    /// written references are off or pattern nodes are suspended.
+    /// (§18.9.4 "Misses"). Kept once per `(spec, at)`, merging duplicates by
+    /// retaining the strongest [`SpecMissFrame`] (`m.frame < existing.frame`),
+    /// with no record when written references are off or pattern nodes are
+    /// suspended.
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
-        if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
-            self.spec_misses.push(m);
-            self.spec_miss_owners.insert(m.spec);
+        if !self.on || self.no_nodes {
+            return;
+        }
+        match self.spec_miss_seen.entry((m.spec, m.at)) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let idx = self.spec_misses.len();
+                e.insert(idx);
+                self.spec_misses.push(m);
+                self.spec_miss_owners.insert(m.spec);
+            }
+            std::collections::hash_map::Entry::Occupied(e) => {
+                let slot = &mut self.spec_misses[*e.get()];
+                if m.frame < slot.frame {
+                    slot.frame = m.frame;
+                }
+            }
         }
     }
 
@@ -5085,6 +5200,7 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
+        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
@@ -5368,7 +5484,7 @@ impl WrittenRefs {
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
         // A miss in the list and in its index.
-        let miss = (size_of::<SpecMiss>() as u64) * 3;
+        let miss = size_of::<SpecMiss>() as u64 + (size_of::<((DeclId, Loc), usize)>() as u64) * 2;
         let miss_owner = (size_of::<DeclId>() as u64) * 2;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let (index_live, index_reserved) = self.spec_occurrences.as_ref().map_or((0, 0), |index| {
@@ -5657,6 +5773,8 @@ impl WrittenRefs {
                 } else {
                     Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
                 }
+                l.push_str(" frame=");
+                l.push_str(m.frame.spelling());
                 l.push('\n');
                 l
             })
@@ -6879,8 +6997,26 @@ mod tests {
     }
 
     #[test]
+    fn has_pattern_nodes_respects_on_flag() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+        t.note_pattern_node(PatternNode::Expr(ExprId::new(5)), w);
+        assert!(t.has_pattern_nodes());
+        t.set_on(false);
+        assert!(!t.has_pattern_nodes());
+        t.set_on(true);
+        assert!(t.has_pattern_nodes());
+    }
+
+    #[test]
     fn spec_misses_are_kept_once_and_not_when_off_or_suspended() {
-        let m = SpecMiss { spec: DeclId::new(5), at: Loc::from_raw(40) };
+        assert_eq!(size_of::<SpecMiss>(), 12);
+        let m = SpecMiss {
+            spec: DeclId::new(5),
+            at: Loc::from_raw(40),
+            frame: SpecMissFrame::DiscardedNoKey,
+        };
         let mut t = WrittenRefs::default();
         t.note_spec_miss(m);
         assert!(t.spec_misses().is_empty());
@@ -6891,9 +7027,29 @@ mod tests {
         t.set_pattern_nodes(was);
         t.note_spec_miss(m);
         t.note_spec_miss(m);
-        let n = SpecMiss { spec: DeclId::new(6), at: Loc::from_raw(40) };
+        let n = SpecMiss {
+            spec: DeclId::new(6),
+            at: Loc::from_raw(40),
+            frame: SpecMissFrame::KeylessFrame,
+        };
         t.note_spec_miss(n);
         assert_eq!(t.spec_misses(), &[m, n]);
+        // Stronger frame merges in place; weaker frame never downgrades.
+        t.note_spec_miss(SpecMiss {
+            spec: m.spec,
+            at: m.at,
+            frame: SpecMissFrame::CommittedRepeat,
+        });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::CommittedRepeat);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Unknown });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::Unknown);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::KeylessFrame });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::Unknown);
+        let strong = SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Instantiation };
+        t.note_spec_miss(strong);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::DiscardedNoKey });
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Unknown });
+        assert_eq!(t.spec_misses(), &[strong, n]);
         assert!(t.spec_mem().0 > 0);
     }
 

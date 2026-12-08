@@ -2600,6 +2600,14 @@ impl SemEquiv<'_> {
                     )
                 );
                 seq_check!(acc, self.same_opt_expr(ob, nb, depth + 1));
+                match (
+                    self.old_ast.templates.dependent_using_owner.get(oe).copied(),
+                    self.new_ast.templates.dependent_using_owner.get(ne).copied(),
+                ) {
+                    (Some(oa), Some(na)) => seq_check!(acc, self.same_entity(oa, na, depth + 1)),
+                    (None, None) => {}
+                    _ => return SigCheck::SignatureChanged,
+                }
                 acc
             }
             EK::CXXThisExpr => {

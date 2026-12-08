@@ -2300,12 +2300,48 @@ impl Sema<'_, '_> {
     /// [`Sema::act_on_id_expression`] for any unqualified-id: an
     /// identifier, an operator-function-id or a conversion-function-id
     /// ([expr.prim.id.unqual]/1; WP-121).
-    #[allow(clippy::too_many_lines)]
     pub fn act_on_id_expression_dn(
         &mut self,
         name: DeclName,
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
+    ) -> ExprId {
+        self.act_on_id_expression_dn_impl(name, loc, qualifier, None)
+    }
+
+    /// Re-resolves an unqualified dependent using-declarator reference
+    /// ([temp.dep.general]/4, WP-4773) in the instantiated enclosing class
+    /// `owner` that declared the `UnresolvedUsingValue`, keeping the result
+    /// unqualified (`nns = None`) so nested classes' newly-concrete dependent
+    /// bases cannot shadow `owner`'s `using`-declaration.
+    pub(crate) fn act_on_id_expression_in_using_owner(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        owner: DeclId,
+    ) -> ExprId {
+        self.act_on_id_expression_dn_impl(name, loc, None, Some(owner))
+    }
+
+    /// The enclosing class (`CXXRecord`) that declared an
+    /// `UnresolvedUsingValue` in `found.decls` (WP-4773).
+    pub(crate) fn unresolved_using_owner(&self, found: &Found) -> Option<DeclId> {
+        found.decls.iter().find_map(|&x| {
+            let x = self.ast.strip_shadow(x);
+            (self.kind_of(x) == DeclKind::UnresolvedUsingValue)
+                .then(|| self.ast.decls.get(x).ctx())
+                .flatten()
+                .filter(|&c| self.kind_of(c) == DeclKind::CXXRecord)
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn act_on_id_expression_dn_impl(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        qualifier: Option<crate::using::Qualifier>,
+        using_owner: Option<DeclId>,
     ) -> ExprId {
         let classified = std::mem::take(&mut self.classified_call_ref);
         let written = qualifier;
@@ -2317,32 +2353,37 @@ impl Sema<'_, '_> {
         // member function it is an implicit `this->operator T`, looked up
         // at instantiation (clang `ActOnDependentIdExpression`).
         if qualifier.is_none()
+            && using_owner.is_none()
             && self.is_dependent_conversion_name(name)
             && self.current_this().is_some()
         {
             return self.builder().dependent_member(None, true, name, false, None, None, loc);
         }
-        self.declare_global_new_delete_for(name, qualifier);
-        match qualifier {
+        if using_owner.is_none() {
+            self.declare_global_new_delete_for(name, qualifier);
+        }
+        match qualifier.or(using_owner) {
             Some(q) => self.declare_implicit_named(q, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let (found, walk_prov) = match qualifier {
-            Some(q) => self.lookup_qualified_expr_name(q, name),
-            None if self.records_written_refs() && self.inst.stack.is_empty() => {
+        let (found, walk_prov) = match (qualifier, using_owner) {
+            (Some(q), _) => self.lookup_qualified_expr_name(q, name),
+            (None, Some(o)) => (self.lookup_qualified_dn(o, name, LookupKind::Ordinary), None),
+            (None, None) if self.records_written_refs() && self.inst.stack.is_empty() => {
                 let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
                 (f, Some(p))
             }
-            None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
+            (None, None) => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
-        let found = self.conversion_template_fallback(found, qualifier, name, loc);
+        let found = self.conversion_template_fallback(found, qualifier.or(using_owner), name, loc);
         if self.diagnose_member_ambiguity(&found, name, loc) {
             return self.recover_err(&[], loc);
         }
         // A builtin whose visible declarations are all invalid
         // redeclarations of it (spec/sema.md §5.4): clang's lookup finds
         // its implicit declaration too.
-        if qualifier.is_none_or(|q| q == self.ast.tu)
+        if using_owner.is_none()
+            && qualifier.is_none_or(|q| q == self.ast.tu)
             && !found.decls.is_empty()
             && found.decls.iter().all(|&d| {
                 self.kind_of(d) == DeclKind::Function
@@ -2385,7 +2426,8 @@ impl Sema<'_, '_> {
         let Some(&d) = found.decls.first() else {
             // A builtin is declared in the global namespace on first use,
             // so `::__builtin_memmove` names it too (clang).
-            if qualifier.is_none_or(|q| q == self.ast.tu)
+            if using_owner.is_none()
+                && qualifier.is_none_or(|q| q == self.ast.tu)
                 && let Some(sym) = name.as_ident()
                 && let Some(b) = self.lookup_builtin(sym, loc)
             {
@@ -2394,6 +2436,7 @@ impl Sema<'_, '_> {
                 return e;
             }
             if qualifier.is_none()
+                && using_owner.is_none()
                 && self.deferring_call_ref
                 && Self::undeclared_use_id(name) == DiagId::sema_undeclared_use
             {
@@ -2420,7 +2463,9 @@ impl Sema<'_, '_> {
             // A declaration that is reachable but not visible: clang's
             // missing-import error, then the name is used as found
             // ([module.reach], spec/modules.md §5).
-            if let Some(f) = self.module_hidden_lookup(name, qualifier, LookupKind::Ordinary) {
+            if using_owner.is_none()
+                && let Some(f) = self.module_hidden_lookup(name, qualifier, LookupKind::Ordinary)
+            {
                 self.module_diagnose_hidden(&f, name, loc);
                 self.modules_see_hidden(true);
                 let e = self.act_on_id_expression_dn(name, loc, written);
@@ -2461,6 +2506,11 @@ impl Sema<'_, '_> {
             // overloads (`using T::f; int f(char);`): one overload set,
             // resolved at instantiation, like a lone one (below).
             let e = self.builder().dependent_member(None, true, name, false, nns, None, loc);
+            if qualifier.is_none()
+                && let Some(owner) = self.unresolved_using_owner(&found)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
             self.set_overload_begin(e, begin, loc);
             return e;
         }
@@ -2622,6 +2672,12 @@ impl Sema<'_, '_> {
             // UnresolvedUsingValueDecl). It begins at the written name
             // or its qualifier (spec/ast.md §21).
             let e = self.builder().dependent_member(None, true, name, false, nns, None, loc);
+            if qualifier.is_none()
+                && let Some(owner) =
+                    self.ast.decls.get(d).ctx().filter(|&c| self.kind_of(c) == DeclKind::CXXRecord)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
             self.set_overload_begin(e, begin, loc);
             return e;
         }

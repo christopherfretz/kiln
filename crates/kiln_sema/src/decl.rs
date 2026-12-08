@@ -3156,6 +3156,7 @@ impl Sema<'_, '_> {
 
     /// A parameter-declaration ([dcl.fct]/3): its type, adjusted
     /// ([dcl.fct]/5: arrays and functions become pointers).
+    #[allow(clippy::too_many_lines, reason = "parameter declaration checks and ParamInfo assembly")]
     pub fn act_on_param_declarator(&mut self, ds: &DeclSpec, d: &Declarator) -> ParamInfo {
         // [dcl.stc]/2: no storage class but `register`, which C++17
         // removed and clang accepts as an extension (an error by default,
@@ -3286,6 +3287,7 @@ impl Sema<'_, '_> {
                 Some(l) if nttp => l,
                 _ => ds.type_loc.unwrap_or(ds.loc),
             },
+            type_after: d.after,
             ref_loc: if d.ellipsis.is_none() { Self::outer_ref_loc(d) } else { Loc::INVALID },
             chunk_loc: if d.ellipsis.is_none() { Self::inner_chunk_loc(d) } else { Loc::INVALID },
             decl: None,
@@ -5957,6 +5959,7 @@ impl Sema<'_, '_> {
             && self.is_instantiation_dependent_type(underlying)
         {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
+            self.note_decl_type_span(td, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(td, ds, d.name_loc());
         } else if ds.loc.is_valid() && ds.loc != d.name_loc() && self.in_unnamed_class() {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
@@ -7935,6 +7938,7 @@ impl Sema<'_, '_> {
                 default_loc: Loc::INVALID,
                 range: (loc, loc),
                 type_loc: loc,
+                type_after: Loc::INVALID,
                 ref_loc: Loc::INVALID,
                 chunk_loc: Loc::INVALID,
                 decl: None,
@@ -8051,6 +8055,9 @@ impl Sema<'_, '_> {
             self.ast.decls.set_param_static_array(pd, p.array_static);
             if p.range.0.is_valid() && p.range.0 != p.loc {
                 let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+                if self.is_instantiation_dependent_type(p.ty) {
+                    self.note_decl_type_span(pd, p.range.0, p.range.0, p.range.0, p.type_after);
+                }
                 if p.type_loc.is_valid()
                     && p.type_loc != p.loc
                     && self.is_instantiation_dependent_type(p.ty)
@@ -8532,6 +8539,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.decls.cold.begin_loc.insert(f, ds.loc);
         }
         if self.is_instantiation_dependent_type(ty) {
+            self.note_decl_type_span(f, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(f, ds, d.name_loc());
             self.note_ref_loc(f, d, ty);
         }
@@ -9569,6 +9577,7 @@ impl Sema<'_, '_> {
         // As for a typedef (§5.8): `static int (*s)(typename T::type);`.
         if ds.loc.is_valid() && ds.loc != d.name_loc() && self.is_instantiation_dependent_type(ty) {
             let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            self.note_decl_type_span(v, ds.loc, ds.after, d.loc, d.after);
             self.note_type_spec_loc(v, ds, d.name_loc());
         } else if ds.loc.is_valid()
             && ds.loc != d.name_loc()

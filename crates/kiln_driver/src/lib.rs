@@ -53,6 +53,8 @@ pub use designator::{
     with_designator_session,
 };
 mod requal;
+#[doc(hidden)]
+pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
     AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, LanguageLinkage,
     LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit, MemberDeclaratorForm,

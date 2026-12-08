@@ -1,5 +1,6 @@
-files=369
-spec-misses=7
+files=371
+spec-misses=5
+spec-misses by frame:  instantiation 1  keyless-frame 2  committed-repeat 1  discarded-no-key 1
 kind=alias keys=102 complete=102 no-account=0 rows=109 unkeyed=8 failed=26 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -10,9 +11,9 @@ kind=deduce keys=39 complete=38 no-account=0 rows=45 unkeyed=0 failed=38 rejecte
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=162 complete=147 no-account=0 rows=162 unkeyed=15 failed=12 rejected=0 diverged=3
-  unaccounted by role:   template 1  type 1
-  unaccounted by reason: silent 2  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
+kind=default keys=163 complete=149 no-account=0 rows=166 unkeyed=17 failed=12 rejected=0 diverged=3
+  unaccounted by role:   type 1
+  unaccounted by reason: silent 1  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 3
   foreign: 0  expanded: 0
 kind=nttp-type keys=48 complete=47 no-account=0 rows=77 unkeyed=1 failed=4 rejected=0 diverged=1
@@ -20,7 +21,7 @@ kind=nttp-type keys=48 complete=47 no-account=0 rows=77 unkeyed=1 failed=4 rejec
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=362 complete=324 no-account=0 rows=451 unkeyed=0 failed=96 rejected=0 diverged=0
+kind=partial keys=367 complete=329 no-account=0 rows=456 unkeyed=0 failed=96 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 1  template 2  type 13
   unaccounted by reason: silent 35  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 23
