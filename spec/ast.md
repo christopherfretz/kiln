@@ -162,7 +162,7 @@ struct DeclNode {        // 28 bytes
                          //     HAS_LEXICAL_CTX DEPENDENT_CTX INJECTED
     misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) expl_inst_directive(1)
                          //      expl_inst_dump_kind(2) name_independent(1, P2169 `_`)
-                         //      linkage_cache(3) visibility_cache(2) first(1) definition(1)
+                         //      free(5) first(1) definition(1)
     name: DeclName,      // u32
     ctx: Option<DeclId>, // semantic DeclContext; None only for the TU
     next: Option<DeclId>,// next sibling in the *lexical* context's member list
@@ -182,10 +182,12 @@ struct DeclNode {        // 28 bytes
   a non-redeclarable declaration is its own definition. A template decl
   is first when its pattern is first and describes it; a concept always
   is; `Ast::set_definition(d)` sets `d`'s definition bit.
-- **`DeclMisc(u16)` bit layout** (all 16 bits occupied; WP-2477 removed
-  module ownership from bits `5..=7` — ownership lives in
-  `Ast::modules.owner(d)`, `spec/modules.md` — and WP-4738 assigned bits
-  `5..=7` to explicit instantiation directives; WP-4791):
+- **`DeclMisc(u16)` bit layout** (11 of 16 bits occupied; bits `9..=13` are
+  free/zero after WP-4798 removed the unused `linkage_cache` and
+  `visibility_cache` slots; WP-2477 removed module ownership from bits
+  `5..=7` — ownership lives in `Ast::modules.owner(d)`, `spec/modules.md` —
+  and WP-4738 assigned bits `5..=7` to explicit instantiation directives;
+  WP-4791, WP-4798):
 
   | bits | field | meaning | WP | PCH (`Snap`) | modules (BMI image) |
   |---|---|---|---|---|---|
@@ -195,8 +197,7 @@ struct DeclNode {        // 28 bytes
   | `5` | `expl_inst_directive` | per-directive explicit instantiation redeclaration kept in `members(opening)` for lexical/written namespace ownership, hidden from `-fdump-ast`, and never treated as a variable definition | WP-4738 | carried verbatim | not stored directly; reconstructed when explicit instantiation sections replay sema actions on import (`check_carried_explicit_spec` / `varspec` refuse unsupported forms and fall back to replay) |
   | `6..=7` | `expl_inst_dump_kind` | per-redeclaration `-fdump-ast` kind override for no-effect class explicit instantiations following an explicit specialization (`[temp.explicit]/8`: `0=None` follow `SpecInfo::kind`, `1=Some(true)` declaration, `2=Some(false)` definition) | WP-4738 | carried verbatim | not carried (`check_carried_explicit_spec` refuses `Some(_)`, falling back to replay) |
   | `8` | `name_independent` | P2169 `_` name-independent placeholder declaration (`[basic.scope.scope]/5`) | WP-041 | carried verbatim | refused if set (falls back to replay) |
-  | `9..=11` | `linkage_cache` | cached linkage slot (`0` = uncomputed; currently no writer, always `0` — sema computes linkage without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
-  | `12..=13` | `visibility_cache` | cached visibility slot (2 bits; currently no writer, always `0` — visibility is computed without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
+  | `9..=13` | *(free)* | unused (always `0`; previously reserved for `linkage_cache` `9..=11` and `visibility_cache` `12..=13`, removed after profiling showed `Ast::formal_linkage` and `VisibilityQuery`'s per-unit memo are negligible) | WP-4798 | carried verbatim (always `0`) | not carried (always `0`) |
   | `14` | `first` (`is_first`) | arena-owned query cache: `Ast::first(d) == d` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` on import) |
   | `15` | `definition` (`is_definition`) | arena-owned query cache: `Ast::definition(d) == Some(d)` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` / `Ast::set_definition` on import) |
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
@@ -1841,8 +1842,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     O(n), not O(n^2). The scaling tests count work units
     (`ns_lookup::view_steps`: each own set read, each add read there,
     each declaration the conflict test puts or compares, each written
-    name and type node the stability check reads) rather than wall
-    time. The elaborated-class checks read each lexical
+    name and type node the stability check reads, and requalification's
+    written-span index construction, stabbing queries over its implicit
+    max-`hi` segment tree, and linear template-head owner sweep, WP-4784)
+    rather than relying on wall time alone. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
@@ -3321,6 +3324,36 @@ split ADL / overloaded-operator lookups across the translation unit
   `operator` accepts `NonAdl` only when the trailing text parses as a valid
   `conversion-type-id` with declared type names and no comments or macro
   placeholders, failing closed to `Unknown` otherwise (WP-4780).
+- **TU-wide `using`-declarations, `using enum` declarations, and
+  `using`-directives** (`[namespace.udecl]`, `[namespace.udir]`, `[over.match]`,
+  `[enum.udecl]`, `[basic.lookup.qual]`; WP-4781) at translation-unit,
+  namespace, block, or class scope — including namespace-alias, typedef-alias,
+  chained, macro-spelled, inheriting-constructor, and unresolved/dependent forms
+  — refuse with `QualifierUnstable` whenever their target set is split across
+  moved and retained openings, when any target, intermediate shadow, or
+  qualifier component moves away while the declaration itself is not carried
+  intact into the renamed namespace, when any non-moved row, specialization row,
+  or token-less selection resolves through a `UsingShadow` or `UsingDirective`
+  in a moved opening (except unqualified or relative-qualified lookups inside
+  the out-of-line definition of a moved-only entity semantically owned under
+  the renamed root, `[namespace.memdef]/2`, WP-4800, provided every inline
+  namespace crossed by the lookup preserves its `inline` keyword on its
+  earliest selected opening, `[namespace.def]/8`), or when a namespace-scope
+  `using`-declaration,
+  `using enum`, or `using`-directive inside a moved opening can be observed by
+  a later retained opening, a later retained out-of-line declaration, a
+  non-moved `using namespace` directive, or a dependent/uncertain/incomplete
+  old-path qualified use targeting that namespace (or any enclosing namespace
+  reached through `inline namespace` parents). Declarations whose entire target
+  set stays in retained openings (including a `using`-declaration placed before
+  a later moved overload, `[namespace.udecl]/11`), unrelated namespaces,
+  class/block-local declarations carried intact into the new namespace without
+  an explicit old-root qualifier, and namespace-scope moved-opening `using`
+  declarations whose only observers are same-side selected scopes (including
+  out-of-line bodies of moved-only entities) with no later retained
+  opening/out-of-line declaration, no non-moved `using namespace`, and no
+  dependent/uncertain/incomplete old-path qualified use of their namespace
+  continue to certify.
 - The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference

@@ -146,6 +146,13 @@ pub(crate) fn step(n: usize) {
     STEPS.with(|s| s.set(s.get().saturating_add(n as u64)));
 }
 
+/// Records `n` work units toward [`view_steps`] from sibling crates (such as
+/// requalification span indexing and interval queries).
+#[doc(hidden)]
+pub fn record_view_steps(n: usize) {
+    step(n);
+}
+
 /// The work units the counterfactual lookups on this thread have done
 /// since the last call, which resets the count: each namespace whose own
 /// set is read, each `add` read there, each declaration put in or
@@ -6822,6 +6829,7 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     for body in self.class_bodies(c) {
                         for m in ast.members(body) {
+                            step(1);
                             let md = ast.decls.get(m);
                             if md.has(DeclFlags::IMPLICIT) {
                                 continue;
@@ -7579,6 +7587,7 @@ impl<'a, 'c> View<'a, 'c> {
         if !self.cf.add.is_empty() {
             let mut uds: HashSet<(NsRef, DeclId)> = HashSet::new();
             for &(raw_t, d) in self.cf.add {
+                step(1);
                 let t = self.norm(raw_t);
                 let kind = ast.decls.get(d).kind();
                 let using = match kind {
@@ -7626,6 +7635,7 @@ impl<'a, 'c> View<'a, 'c> {
                 } else {
                     'friends: for (&(holder, name), list) in &friends.by_name {
                         for &fr in list {
+                            step(1);
                             if fr.side == Side::Specialization
                                 || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
                                     && !self.harmless_friend_redecl(holder, name, fr))

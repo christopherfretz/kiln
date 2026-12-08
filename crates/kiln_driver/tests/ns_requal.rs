@@ -3847,3 +3847,5 @@ mod wp4776;
 mod wp4777;
 #[path = "ns_requal/wp4782.rs"]
 mod wp4782;
+#[path = "ns_requal/wp4784.rs"]
+mod wp4784;
