@@ -70,6 +70,7 @@ fn cli_parsing() {
             require_debuggers: false,
             require_sanitizer_runtime: false,
             debug_sweep: false,
+            written_ref_keys_sweep: false,
             bmi_kind: None,
             bmi_image: false,
             pch_diff: None,
@@ -1268,6 +1269,30 @@ fn debug_sweep_mode_selection() {
     );
     assert!(skip("//@ expect: ast\n").is_some());
     assert!(skip("//@ expect: pp\n").is_some());
+}
+
+/// `--written-ref-keys-sweep` (WP-4804).
+#[test]
+fn written_ref_keys_sweep_mode_selection() {
+    let o =
+        parse_args(strings(&["--written-ref-keys-sweep", "tests/conformance"])).unwrap().unwrap();
+    assert!(o.written_ref_keys_sweep);
+    assert!(parse_args(strings(&["--written-ref-keys-sweep=1"])).is_err());
+    let skip = |src: &str| {
+        runner::written_ref_keys_sweep_skip(
+            &directives::parse(src, directives::Lang::Cxx).unwrap(),
+            22,
+        )
+    };
+    for kind in ["compile-ok", "run", "ir", "layout", "vtables", "ast", "cfg"] {
+        assert_eq!(skip(&format!("//@ expect: {kind}\n")), None, "{kind}");
+    }
+    assert!(skip("//@ expect: compile-fail\n").is_some());
+    assert!(skip("//@ expect: pp\n").is_some());
+    assert!(skip("//@ verify\n").is_some());
+    assert!(skip("//@ xfail(kiln): known gap\n").is_some());
+    assert!(skip("//@ requires: clang<22\n").is_some());
+    assert_eq!(skip("//@ requires: clang>=22\n"), None);
 }
 
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary

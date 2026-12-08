@@ -21920,3 +21920,120 @@ int run_neg() {
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
 }
+
+/// WP-4804: substitution-key headers must distinguish class-type, pointer,
+/// member-pointer, float, large-array NTTP values (`[temp.type]/2`) and
+/// `CXXNewExpr` CTAD return types without header collisions.
+#[test]
+fn wp4804_subst_key_headers_distinguish_nttp_values_and_new_expr() {
+    let src = r"
+struct idx {
+  const int* p;
+  constexpr bool operator==(const idx&) const = default;
+};
+template <class T> inline constexpr int tag_v = 0;
+template <idx Id> struct Box { using type = int; };
+template <idx Id> using splice = typename Box<Id>::type;
+
+// 1. Class-type NTTP with pointer to variable-template specializations.
+using S1 = splice<idx{&tag_v<int>}>;
+using S2 = splice<idx{&tag_v<double>}>;
+
+// 2. Deduced `auto` NTTP with distinct pointer types to the same object / nullptr.
+int g_obj = 0;
+template <auto P> struct PtrBox { using type = decltype(P); };
+template <auto P> using ptr_alias = typename PtrBox<P>::type;
+using P1 = ptr_alias<&g_obj>;
+using P2 = ptr_alias<(const int*)&g_obj>;
+using P3 = ptr_alias<(const void*)&g_obj>;
+using P4 = ptr_alias<(int*)nullptr>;
+using P5 = ptr_alias<(char*)nullptr>;
+
+// 3. Base subobject vs. complete object void* inside a class-type NTTP.
+struct Base { int a; };
+struct Derived : Base { int b; };
+Derived g_der{1, 2};
+struct VoidPtr { const void* p; };
+template <VoidPtr V> struct VBox { using type = int; };
+template <VoidPtr V> using v_alias = typename VBox<V>::type;
+using V1 = v_alias<VoidPtr{&g_der}>;
+using V2 = v_alias<VoidPtr{static_cast<const Base*>(&g_der)}>;
+
+// 4. Diamond member-pointer conversion paths inside a class-type NTTP.
+struct MA { int x; };
+struct MB : MA {};
+struct MC : MA {};
+struct MD : MB, MC {};
+struct MemPtr { int MD::* p; };
+template <MemPtr M> struct MBox { using type = int; };
+template <MemPtr M> using m_alias = typename MBox<M>::type;
+using M1 = m_alias<MemPtr{static_cast<int MD::*>(static_cast<int MB::*>(&MA::x))}>;
+using M2 = m_alias<MemPtr{static_cast<int MD::*>(static_cast<int MC::*>(&MA::x))}>;
+
+// 5. Large array (>32 elements) inside a class-type NTTP differing past index 32.
+struct LongStr {
+  char buf[40];
+  constexpr LongStr(char last) : buf{} { buf[39] = last; }
+};
+template <LongStr L> struct LBox { using type = int; };
+template <LongStr L> using l_alias = typename LBox<L>::type;
+using L1 = l_alias<LongStr{'a'}>;
+using L2 = l_alias<LongStr{'b'}>;
+
+// 6. Signed zero (+0.0 vs -0.0) inside a class-type NTTP.
+struct Flt { double d; };
+template <Flt F> struct FBox { using type = int; };
+template <Flt F> using f_alias = typename FBox<F>::type;
+using F1 = f_alias<Flt{+0.0}>;
+using F2 = f_alias<Flt{-0.0}>;
+
+// 7. Dependent CTAD `new` return types in overloaded function templates.
+template <class T> struct NA { T v; NA(T x) : v(x) {} };
+template <class T> struct NK { T v; NK(T x) : v(x) {} };
+template <class T> auto f_new(T t) -> decltype(new NA(t)) { return new NA(t); }
+template <class T> auto f_new(T t) -> decltype(new NK(t)) { return new NK(t); }
+NA<int>* (*fn1)(int) = &f_new<int>;
+NK<int>* (*fn2)(int) = &f_new<int>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        assert!(
+            tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+            "compat={compat}: unexpected duplicate substitution-key headers"
+        );
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(dump.contains("idx{&tag_v<int>}"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("idx{&tag_v<double>}"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(int *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(const int *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(const void *)&g_obj"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(int *)nullptr"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("(char *)nullptr"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_der.(Base)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("new NA("), "compat={compat}:\n{dump}");
+        assert!(dump.contains("new NK("), "compat={compat}:\n{dump}");
+    }
+}

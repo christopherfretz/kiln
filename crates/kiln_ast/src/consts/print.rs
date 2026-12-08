@@ -76,6 +76,11 @@ pub struct PrintOptions {
     /// for tool-facing outputs (entity keys, written-reference dumps,
     /// declaration-extent dumps).
     pub exact_floats: bool,
+    /// Preserve every template-argument-equivalence distinction (`[temp.type]/2`)
+    /// in printed constant values for substitution-key headers: trailing base
+    /// subobject steps on pointers (`&d.(Base)` vs `&d`) and member-pointer
+    /// conversion paths (`&A::x[base:B::D]`). Default `false`.
+    pub exact_keys: bool,
 }
 
 impl PrintOptions {
@@ -89,6 +94,7 @@ impl PrintOptions {
         gcc: false,
         gcc_float: false,
         exact_floats: false,
+        exact_keys: false,
     };
 
     /// The defaults in `style`.
@@ -520,9 +526,20 @@ impl Printer<'_> {
                 let sel = self.store.union_path(unions);
                 self.pointer(ty, base, (offset, past), designated, sel, out);
             }
-            Scalar::MemberPtr { member, .. } => {
+            Scalar::MemberPtr { member, derived, path, .. } => {
                 out.push('&');
                 self.env.decl_name(member, out);
+                if self.opts.exact_keys && !path.is_empty() {
+                    out.push('[');
+                    out.push_str(if derived { "derived:" } else { "base:" });
+                    for (i, &cls) in path.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str("::");
+                        }
+                        self.env.decl_name(cls, out);
+                    }
+                    out.push(']');
+                }
             }
             Scalar::Reflection { id, .. } => self.env.reflection(id, out),
         }
@@ -709,18 +726,25 @@ impl Printer<'_> {
                 // clang's `CastToBase`: every field after a base step
                 // names the last base.
                 let mut base: Option<&str> = None;
+                let mut trailing_base: Option<&str> = None;
                 let last = w.steps.len().wrapping_sub(1);
                 for (i, (step, name)) in w.steps.iter().zip(&w.names).enumerate() {
                     match *step {
                         Step::Index(k) if w.past && i == last => {
+                            trailing_base = None;
                             let _ = write!(out, "[{}]", k + 1);
                         }
                         Step::Index(k) => {
+                            trailing_base = None;
                             let _ = write!(out, "[{k}]");
                         }
-                        Step::Base { .. } => base = Some(name),
+                        Step::Base { .. } => {
+                            base = Some(name);
+                            trailing_base = Some(name);
+                        }
                         Step::Field { .. } if name.is_empty() => {}
                         Step::Field { .. } => {
+                            trailing_base = None;
                             out.push('.');
                             if let Some(b) = base {
                                 out.push_str(b);
@@ -730,6 +754,11 @@ impl Printer<'_> {
                         }
                         Step::Opaque => {}
                     }
+                }
+                if self.opts.exact_keys
+                    && let Some(b) = trailing_base
+                {
+                    let _ = write!(out, ".({b})");
                 }
                 if w.past && !matches!(w.steps.last(), Some(Step::Index(_))) {
                     out.push_str(" + 1");

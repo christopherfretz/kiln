@@ -88,6 +88,9 @@ pub struct Config {
     /// `--debug-sweep`: the debug-info sweep (`spec/harness.md` "Debug-info
     /// sweep"); `None` outside it.
     pub debug_sweep: Option<DebugSweep>,
+    /// `--written-ref-keys-sweep`: compile every valid conformance test with
+    /// `-fsyntax-only -fkiln-written-ref-keys` and `KILN_VERIFY_WRITTEN_REFS=1`.
+    pub written_ref_keys_sweep: bool,
     /// `--bmi-kind`: the module-file variant (`spec/harness.md`
     /// "Module-file kinds"); `None` outside it.
     pub bmi_kind: Option<u8>,
@@ -520,6 +523,9 @@ impl Test<'_> {
         if self.cfg.debug_sweep.is_some() {
             return debug_sweep_skip(spec);
         }
+        if self.cfg.written_ref_keys_sweep {
+            return written_ref_keys_sweep_skip(spec, self.cfg.llvm_major);
+        }
         if self.cfg.bmi_kind.is_some() && spec.modules.is_empty() && spec.header_units.is_empty() {
             return Some("no `module:` or `header-unit:` lines (`--bmi-kind`)".to_owned());
         }
@@ -534,7 +540,7 @@ impl Test<'_> {
     /// test (a `run` test builds them with its program); `Some` is the
     /// verdict when that fails.
     fn prebuild_modules(&mut self, spec: &TestSpec) -> Option<(Status, Option<String>, String)> {
-        if spec.expect == Expect::Run {
+        if spec.expect == Expect::Run && !self.cfg.written_ref_keys_sweep {
             return None;
         }
         let p = self.build_modules(&self.cfg.compiler.clone(), spec, false).err()?;
@@ -610,8 +616,14 @@ impl Test<'_> {
         c.args(self.args_for(program, spec));
         // Match the consumer's extent option. The producer still records
         // written references only when the test asks for them.
-        if self.is_kiln(program) && spec.written_refs.is_some() && self.cfg.pch_diff.is_none() {
+        if self.is_kiln(program)
+            && (spec.written_refs.is_some() || self.cfg.written_ref_keys_sweep)
+            && self.cfg.pch_diff.is_none()
+        {
             c.arg("-fkiln-decl-extents");
+        }
+        if self.is_kiln(program) && self.cfg.written_ref_keys_sweep {
+            c.arg("-fkiln-written-ref-keys");
         }
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
@@ -646,6 +658,7 @@ impl Test<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "top-level test evaluation and mode dispatch")]
     fn evaluate(&mut self) -> (Status, Option<String>, String) {
         let (source, spec) = match self.read_spec() {
             Ok(r) => r,
@@ -698,8 +711,12 @@ impl Test<'_> {
                     format!("not supported by this compiler (`{name}` needs kiln or clang)");
                 return (Status::Skip, Some(reason), String::new());
             }
-            // The PCH differential compares kiln's own two IRs (WP-1395).
-            if self.cfg.oracle.is_none() && self.cfg.pch_diff.is_none() {
+            // The PCH differential compares kiln's own two IRs (WP-1395), and
+            // `--written-ref-keys-sweep` checks syntax+keys without an oracle.
+            if self.cfg.oracle.is_none()
+                && self.cfg.pch_diff.is_none()
+                && !self.cfg.written_ref_keys_sweep
+            {
                 let reason = format!("no oracle (`{name}` is checked against the oracle's dump)");
                 return (Status::Skip, Some(reason), String::new());
             }
@@ -715,6 +732,9 @@ impl Test<'_> {
         }
         if let Some(sweep) = &self.cfg.debug_sweep {
             return self.debug_sweep(&spec, sweep.dwarfdump.as_deref());
+        }
+        if self.cfg.written_ref_keys_sweep {
+            return self.written_ref_keys_sweep(&spec);
         }
         if let Some(mode) = self.cfg.pch_diff {
             return self.pch_diff(&spec, &source, mode);
@@ -1774,6 +1794,90 @@ impl Test<'_> {
             return fail(format!("expected {what} under {}", dir.display()));
         }
         Ok(())
+    }
+
+    /// `--written-ref-keys-sweep`: compiles valid code with `-fsyntax-only`,
+    /// `-fkiln-written-ref-keys`, `-fkiln-decl-extents`, and
+    /// `KILN_VERIFY_WRITTEN_REFS=1` so any keys-on ICE, panic, or internal
+    /// verifier failure (such as duplicate substitution-key headers) fails.
+    fn written_ref_keys_sweep(&mut self, spec: &TestSpec) -> (Status, Option<String>, String) {
+        match self.written_ref_keys_sweep_check(spec) {
+            Ok(()) => (Status::Pass, None, String::new()),
+            Err(Problem::Fail(d)) => (Status::Fail, None, d),
+            Err(Problem::Broken(d)) => (Status::Error, None, d),
+            Err(Problem::Killed { mib, details }) => {
+                (Status::Killed, Some(format!("memory limit {mib} MiB")), details)
+            }
+        }
+    }
+
+    fn written_ref_keys_sweep_check(&mut self, spec: &TestSpec) -> Result<(), Problem> {
+        let swept = keys_sweep_spec(spec);
+        let compiler = self.cfg.compiler.clone();
+        let mut cmd = self.command(
+            &compiler,
+            &swept,
+            &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-decl-extents"],
+            None,
+        );
+        cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
+        let o = self.exec("the compiler", &cmd, self.cfg.compile_timeout)?;
+        let stderr = o.stderr_str();
+        let crashed = o.code().is_none()
+            || stderr.contains("panicked at")
+            || stderr.contains("internal compiler error: ")
+            || stderr.contains("PLEASE submit a bug report");
+        if crashed {
+            let what = if o.timed_out() { "hung" } else { "crashed" };
+            return Err(Problem::Fail(format!(
+                "compiler {what} with -fkiln-written-ref-keys ({})\n{}",
+                o.describe_end(),
+                indent(&stderr)
+            )));
+        }
+        if o.success() {
+            return Ok(());
+        }
+        // Any duplicate substitution-key header is always a keys-on failure.
+        if stderr.contains("distinct substitution keys share the header") {
+            return Err(Problem::Fail(format!(
+                "compiler failed with -fkiln-written-ref-keys ({})\n{}",
+                o.describe_end(),
+                indent(&stderr)
+            )));
+        }
+        // If `KILN_VERIFY_WRITTEN_REFS=1` failed for a pre-existing keys-off
+        // written-ref verifier fault (not caused by `-fkiln-written-ref-keys`),
+        // confirm keys-off reproduces that fault and keys-on still compiles
+        // cleanly without the unrelated verifier fault.
+        if stderr.contains("kiln internal check failed (written-reference ranges):") {
+            let mut off_cmd =
+                self.command(&compiler, &swept, &["-fsyntax-only", "-fkiln-decl-extents"], None);
+            off_cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
+            let off_o = self.exec("the compiler", &off_cmd, self.cfg.compile_timeout)?;
+            if !off_o.success() && off_o.stderr_str() == stderr {
+                let on_cmd = self.command(
+                    &compiler,
+                    &swept,
+                    &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-decl-extents"],
+                    None,
+                );
+                let on_o = self.exec("the compiler", &on_cmd, self.cfg.compile_timeout)?;
+                let on_err = on_o.stderr_str();
+                let on_crashed = on_o.code().is_none()
+                    || on_err.contains("panicked at")
+                    || on_err.contains("internal compiler error: ")
+                    || on_err.contains("PLEASE submit a bug report");
+                if !on_crashed && on_o.success() {
+                    return Ok(());
+                }
+            }
+        }
+        Err(Problem::Fail(format!(
+            "compiler failed with -fkiln-written-ref-keys ({})\n{}",
+            o.describe_end(),
+            indent(&stderr)
+        )))
     }
 
     /// The debug-info sweep of one test (`--debug-sweep`): the compiler
@@ -3148,6 +3252,94 @@ const META_HEADER_HELPERS: &[&str] = &["__kiln_data_members", "__kiln_info_array
 /// Functions `tests/support/kiln_meta.h` declares in `std::meta` that the
 /// standard does not (kiln extensions without the `__kiln_` prefix).
 const META_HEADER_EXTENSIONS: &[&str] = &["name_of"];
+
+/// Why `--written-ref-keys-sweep` leaves a test out: only valid-compile tests
+/// that are not marked `verify` or `xfail` for kiln (and match the active
+/// clang compatibility version) are swept.
+pub(super) fn written_ref_keys_sweep_skip(spec: &TestSpec, clang_major: u32) -> Option<String> {
+    if spec.verify {
+        return Some("diagnostic verification test (`verify`, `--written-ref-keys-sweep`)".into());
+    }
+    if let Some(r) = spec.xfail_reason(CompilerKind::Kiln) {
+        return Some(format!("xfail for kiln (`{r}`, `--written-ref-keys-sweep`)"));
+    }
+    if spec.as_header_unit {
+        return Some("header-unit test (`--written-ref-keys-sweep`)".to_owned());
+    }
+    if let Some(min) = spec.requires_clang
+        && [clang_major, 0, 0] < min
+    {
+        return Some(format!(
+            "requires clang>={}.{}.{}; active compat is {clang_major}",
+            min[0], min[1], min[2]
+        ));
+    }
+    if let Some(max) = spec.requires_clang_below
+        && [clang_major, 0, 0] >= max
+    {
+        return Some(format!(
+            "requires clang<{}.{}.{}; active compat is {clang_major}",
+            max[0], max[1], max[2]
+        ));
+    }
+    let swept = matches!(
+        spec.expect,
+        Expect::CompileOk
+            | Expect::Run
+            | Expect::Ir
+            | Expect::Layout
+            | Expect::Vtables
+            | Expect::Debugger
+            | Expect::Ast
+            | Expect::Cfg
+    );
+    (!swept).then(|| {
+        format!("not swept (`expect: {}`, `--written-ref-keys-sweep`)", spec.expect.as_str())
+    })
+}
+
+const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
+    &["-Xclang", "-disable-llvm-passes"],
+    &["-emit-llvm"],
+    &["-S"],
+    &["-c"],
+    &["-fkiln-dump-written-refs"],
+    &["-fkiln-dump-written-ref-census"],
+    &["-fkiln-dump-decl-extents"],
+    &["-fkiln-dump-fn-names"],
+    &["-fkiln-dump-expr-extents"],
+    &["-fkiln-dump-stmt-extents"],
+    &["-fkiln-written-ref-keys"],
+    &["-fkiln-decl-extents"],
+];
+
+fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
+    let mut out = spec.clone();
+    out.written_refs = None;
+    out.decl_extents = None;
+    out.fn_names = None;
+    out.inst_report = None;
+    out.oven.clear();
+    let mut args = Vec::with_capacity(spec.args.len());
+    let mut i = 0;
+    'next: while i < spec.args.len() {
+        for drop in KEYS_SWEEP_DROPPED {
+            if spec.args[i..].starts_with(&drop.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>())
+            {
+                i += drop.len();
+                continue 'next;
+            }
+        }
+        if spec.args[i].starts_with("-fkiln-instantiation-report") {
+            i += 1;
+            continue;
+        }
+        args.push(spec.args[i].clone());
+        i += 1;
+    }
+    out.args = args;
+    out
+}
 
 /// Why the debug-info sweep (`--debug-sweep`) leaves a test out: only the
 /// kinds that compile valid code to an object (compile-ok, run, ir,
