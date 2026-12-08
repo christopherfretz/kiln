@@ -2001,9 +2001,11 @@ impl Sema<'_, '_> {
             {
                 let from = self.begin_loc(e);
                 let from = if from.is_valid() { from } else { at };
+                let shown =
+                    if self.overload_set_of(e).is_some() { QualType::OVERLOAD } else { ety };
                 let d = self
                     .diag(DiagId::sema_cce_conversion_not_allowed, from)
-                    .arg(self.ty_arg(ety))
+                    .arg(self.ty_arg(shown))
                     .arg(self.ty_arg(pty));
                 let d = self.note_nttp_param(d, Some(self.ast.decls.get(p).loc()));
                 self.emit(d);

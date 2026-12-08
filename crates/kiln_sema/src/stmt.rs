@@ -1213,7 +1213,7 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(cond);
             self.recover_err(&[], at)
         } else {
-            cond
+            self.resolve_single_overload_candidate(cond)
         };
         let ty0 = self.ast.exprs.get(cond).ty();
         let t = &self.ast.types;

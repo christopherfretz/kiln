@@ -7996,6 +7996,52 @@ impl Sema<'_, '_> {
         };
         // clang reports a C-style cast at its type, just after the `(`.
         let at = if style == CastStyle::CStyle { loc.with_offset(1) } else { loc };
+        // A deferred function template-id ([temp.deduct.funcaddr]/2,
+        // WP-4841): `reinterpret_cast` and `const_cast` are not [over.over]
+        // targets; `static_cast` to `void` or to a non-function type with an
+        // implicit conversion resolves by explicit arguments alone; C-style
+        // and functional casts try a function target first and fall back to
+        // single-specialization resolution for their `reinterpret_cast` path.
+        if self.overload_operand(e).is_some_and(|(u, _)| self.ast.templates.expr_targs.contains(u))
+        {
+            match style {
+                CastStyle::Reinterpret | CastStyle::Const => {
+                    if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        return Some(r);
+                    }
+                }
+                CastStyle::CStyle | CastStyle::Functional => {
+                    if self.ast.types.is_function(self.address_target(ty).0)
+                        && let Some(r) =
+                            self.resolve_address_of_overloaded(e, ty, false, AddrCtx::Convert, at)
+                    {
+                        return Some(r);
+                    }
+                    if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        return Some(r);
+                    }
+                }
+                CastStyle::Static => {
+                    if self.ast.types.is_void(ty) {
+                        if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                            return Some(r);
+                        }
+                    } else if !self.ast.types.is_function(self.address_target(ty).0)
+                        && !self
+                            .try_implicit_conversion(
+                                &self.arg_info(e),
+                                ty,
+                                crate::overload::IcsOptions::NONE,
+                            )
+                            .is_bad()
+                        && let Some(r) = self.resolve_single_template_id_at_use(e)
+                    {
+                        return Some(r);
+                    }
+                }
+                CastStyle::Dynamic => {}
+            }
+        }
         self.resolve_address_of_overloaded(e, ty, true, ctx, at)
     }
 

@@ -591,6 +591,7 @@ impl Substituter<'_, '_, '_> {
                 s.sema.diagnose_bound_member(x);
                 return None;
             }
+            let x = s.sema.resolve_single_overload_candidate(x);
             (!s.sema.check_overload_use(x)).then_some(x)
         };
         match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, checked) {

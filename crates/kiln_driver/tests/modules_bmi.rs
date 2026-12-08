@@ -9183,3 +9183,128 @@ fn exported_template_retargeted_template_id_transitive_bmi_image() {
         assert!(neg.stderr.contains(needle), "expected {needle:?} in {src}:\n{}", neg.stderr);
     }
 }
+
+const WP4841_MOD: &str = "\
+export module m4841;
+export consteval int ce_auto(int x) { return x; }
+export namespace A {
+  template<class T> constexpr auto h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> auto rt_h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> constexpr auto ok_h(T) { return 1; }
+  template<class T> constexpr auto esc_h(T x) { return ce_auto(x); }
+}
+export namespace B {
+  template<class T, class U> constexpr auto h(T, U) { return 2; }
+  template<class T, class U> auto rt_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto ok_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto esc_h(T, U) { return 2; }
+}
+export template<class P> constexpr P use_h() {
+  using namespace A; using namespace B;
+  P p = &h<int>;
+  return p;
+}
+export template<class P> P use_rt_h() {
+  using namespace A; using namespace B;
+  P p = &rt_h<int>;
+  return p;
+}
+export template<class P> constexpr P use_ok_h() {
+  using namespace A; using namespace B;
+  P p = &ok_h<int>;
+  return p;
+}
+export template<class P> constexpr P use_esc_h() {
+  using namespace A; using namespace B;
+  P p = &esc_h<int>;
+  return p;
+}
+";
+
+const WP4841_IMP: &str = "\
+import m4841;
+using namespace A; using namespace B;
+constexpr int (*hp)(int, long) = &h<int>;
+static_assert(hp(1, 2L) == 2);
+static_assert(use_h<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_esc_h<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_ok_h<int(*)(int)>()(1) == 1);
+static_assert(use_ok_h<int(*)(int, long)>()(1, 2L) == 2);
+auto ok_p = &ok_h<int>;
+int main() {
+  if (hp(1, 2L) != 2) return 1;
+  if (use_rt_h<int(*)(int, long)>()(1, 2L) != 2) return 2;
+  if (ok_p(1) != 1) return 3;
+  if (use_esc_h<int(*)(int, long)>()(1, 2L) != 2) return 4;
+  return 0;
+}
+";
+
+/// WP-4841: deferred placeholder-return template-ids round-trip across BMI
+/// declaration image and replay without instantiating the unselected candidate,
+/// while no-target uses still deduce and diagnose body failures / escalation.
+#[test]
+fn exported_template_deduced_return_template_id_retarget_bmi_image() {
+    let d = scratch("wp4841-deduced-return-retarget-bmi");
+    std::fs::write(d.join("m4841.cppm"), WP4841_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4841_IMP).unwrap();
+    std::fs::write(
+        d.join("neg_auto.cpp"),
+        "import m4841;\nusing namespace A; using namespace B;\nauto p = &h<int>;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("neg_imm.cpp"),
+        "import m4841;\nusing namespace A; using namespace B;\nauto p = &esc_h<int>;\n",
+    )
+    .unwrap();
+
+    let pre = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m4841.cppm",
+            "-o",
+            "m4841.pcm",
+        ],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+    ok(&d, &["-c", "m4841.pcm", "-o", "m4841.o"]);
+
+    for (flag, tag) in [("-fkiln-bmi-image", "img"), ("-fno-kiln-bmi-image", "replay")] {
+        let obj = format!("imp_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let imp =
+            kiln(&d, &["-v", "-c", flag, "-fmodule-file=m4841=m4841.pcm", "imp.cpp", "-o", &obj]);
+        assert_eq!(imp.code, 0, "{tag} importer failed:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'm4841' from its declaration image"),
+                "expected declaration image import:\n{}",
+                imp.stderr
+            );
+        }
+        ok(&d, &["m4841.o", &obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{exe} exited with {:?}", run.status);
+    }
+
+    for (src, needle) in [
+        ("neg_auto.cpp", "static assertion failed"),
+        ("neg_imm.cpp", "cannot take address of immediate function"),
+    ] {
+        let neg =
+            kiln(&d, &["-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m4841=m4841.pcm", src]);
+        assert_ne!(neg.code, 0, "expected {src} to fail");
+        assert!(neg.stderr.contains(needle), "expected {needle:?} in {src}:\n{}", neg.stderr);
+    }
+}

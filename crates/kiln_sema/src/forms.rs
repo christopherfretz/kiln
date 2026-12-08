@@ -921,11 +921,7 @@ impl Sema<'_, '_> {
             // instantiation ([temp.dep.expr]/3).
             return self.dependent_auto(ty);
         }
-        let deduced = if self.ast.exprs.get(e).ty() == QualType::OVERLOAD {
-            None
-        } else {
-            self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr).ok()
-        };
+        let deduced = self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr).ok();
         if let Some(t) = deduced {
             return t;
         }

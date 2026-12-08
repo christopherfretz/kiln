@@ -349,9 +349,14 @@ impl Sema<'_, '_> {
     /// unless the unevaluated operand `e` is potentially-throwing
     /// ([except.spec]/6; see [`Sema::can_throw`]). `rparen` is the `)`.
     pub fn act_on_noexcept_expr(&mut self, e: ExprId, loc: Loc, rparen: Loc) -> ExprId {
+        let e = self.resolve_single_overload_candidate(e);
         // [expr.ref]/7.3.2: a bound member function (or builtin function)
         // operand can only be called (clang's `CheckPlaceholderExpr`).
-        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_builtin_fn_use(e) {
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || self.check_builtin_fn_use(e)
+            || self.check_overload_use(e)
+        {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);
