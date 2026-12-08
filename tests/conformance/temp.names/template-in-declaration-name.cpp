@@ -74,10 +74,135 @@ int N::template g<int>(int) { // expected-warning {{'template' cannot be used af
 struct S {
   template <class T>
   void operator+(T);
+  template <class T>
+  void operator()(T);
+  template <class T>
+  void operator[](T);
+  template <class T>
+  static void* operator new(decltype(sizeof(0)), T);
+  template <class T>
+  static void* operator new[](decltype(sizeof(0)), T);
+  template <class T>
+  static void operator delete(void*, T) noexcept;
+  template <class T>
+  static void operator delete[](void*, T) noexcept;
+  template <class T>
+  int operator->*(T);
+  template <class T>
+  int operator co_await();
 };
 
+int op_alloc_buf;
 template <>
 void S::template operator+<int>(int) {} // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+void S::template operator()<int>(int) {} // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+void S::template operator[]<int>(int) {} // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+void* S::template operator new<int>(decltype(sizeof(0)), int) { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return &op_alloc_buf;
+}
+template <>
+void* S::template operator new[]<int>(decltype(sizeof(0)), int) { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return &op_alloc_buf;
+}
+template <>
+void S::template operator delete<int>(void*, int) noexcept {} // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+void S::template operator delete[]<int>(void*, int) noexcept {} // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+int S::template operator->*<int>(int) { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 0;
+}
+template <>
+int S::template operator co_await<int>() { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 0;
+}
+
+// Parenthesized declarators with `template` after the nested-name-specifier.
+template <class T>
+struct ParenHost {
+  template <class U>
+  int f(U);
+  template <class U>
+  int* fp(U);
+  template <class U>
+  static int v;
+};
+template <class T>
+template <class U>
+int ParenHost<T>::v = 0;
+
+template <>
+template <>
+int (ParenHost<int>::template f<int>)(int) { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return 1;
+}
+template <>
+template <>
+int* (ParenHost<int>::template fp<double>)(double) { // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+  return nullptr;
+}
+template <>
+template <>
+int (ParenHost<int>::template v<int>) = 2; // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+
+// DR482 extra-qualification takes precedence over -Wtemplate-in-declaration-name
+// (only -Wextra-qualification is emitted, matching clang).
+namespace DR482 {
+template <class T>
+void g(T);
+template <>
+void DR482::template g<int>(int) {} // expected-warning {{extra qualification on member 'g'}}
+
+template <class T>
+int v = 0;
+template <>
+int DR482::template v<int> = 1; // expected-warning {{extra qualification on member 'v'}}
+
+template <class T>
+struct X;
+template <>
+struct DR482::template X<int> {}; // expected-warning {{extra qualification on member 'X'}}
+template <>
+struct DR482::X<double> {}; // expected-warning {{extra qualification on member 'X'}}
+
+template <class T, class U>
+struct P;
+template <class T>
+struct DR482::template P<T, int> {}; // expected-warning {{extra qualification on member 'P'}}
+template <class T>
+struct DR482::P<T, double> {}; // expected-warning {{extra qualification on member 'P'}}
+
+inline namespace In {
+template <class T>
+struct IX;
+} // namespace In
+template <>
+struct In::template IX<int> {}; // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+struct DR482::template IX<double> {}; // expected-warning {{'template' cannot be used after a declarative nested name specifier}}
+template <>
+struct DR482::IX<char> {};
+inline namespace In {
+template <>
+struct DR482::template IX<short> {}; // expected-warning {{extra qualification on member 'IX'}}
+template <>
+struct DR482::IX<long> {}; // expected-warning {{extra qualification on member 'IX'}}
+} // namespace In
+} // namespace DR482
+
+template <class T>
+void global_g(T);
+template <>
+void ::template global_g<int>(int) {} // expected-warning {{extra qualification on member 'global_g'}}
+template <class T>
+struct GlobalX;
+template <>
+struct ::template GlobalX<int> {}; // expected-warning {{extra qualification on member 'GlobalX'}}
+template <>
+struct ::GlobalX<double> {}; // expected-warning {{extra qualification on member 'GlobalX'}}
 
 // Pragma suppression.
 #pragma clang diagnostic push

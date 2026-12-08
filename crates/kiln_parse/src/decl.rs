@@ -3288,16 +3288,6 @@ impl Parser<'_, '_> {
             self.s.act_explicit_inst_class_definition(self.loc());
         }
         self.tag_template_kw = None;
-        // [temp.names]/5: `template` inside a declarative class-head-name or
-        // enum-head-name nested-name-specifier (`struct A<T>::template B<U>::C {}`).
-        if matches!(use_, TagUse::Definition | TagUse::Declaration)
-            && !self.s.has_explicit_inst_head()
-            && ds.friend.is_none()
-            && !qual_failed
-            && let (Some(q), Some((_, nloc))) = (qual, name)
-        {
-            self.s.diagnose_template_in_declaration_name(Some(q.nns), None, nloc);
-        }
         // [expr.prim.id.qual]/3: the nested-name-specifier of a
         // class-head-name or enum-head-name is declarative and cannot
         // contain a splice-scope-specifier; the definition declares
@@ -3714,21 +3704,12 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
-        if matches!(use_, TagUse::Definition | TagUse::Declaration)
-            && !explicit_instantiation
-            && ds.friend.is_none()
-        {
-            self.s.diagnose_template_in_declaration_name(
-                qual.map(|q| q.nns),
-                tag_template_kw.map(Some),
-                name_loc,
-            );
-        }
         let r = self.s.act_on_class_template_id_tag(
             keyword,
             tmpl,
             &args,
             qual,
+            tag_template_kw,
             use_,
             name_loc,
             (l_angle, r_angle),

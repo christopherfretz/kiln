@@ -1688,10 +1688,31 @@ Redeclaration and linkage rules:
   exempt (checked as a member specialization, below), and a class
   template (partial) specialization, a template-id, is checked by
   `check_spec_scope`. In a namespace a tag's qualifier
-  naming that namespace is `-Wextra-qualification`. Directly in an
+  naming that namespace is `-Wextra-qualification`; for a class template
+  explicit or partial specialization (`act_on_class_template_id_tag`), clang
+  passes the template's own `DeclContext` to `diagnoseQualifiedDeclaration`,
+  so an inline-namespace member specialized via its enclosing namespace only
+  gets `-Wextra-qualification` inside that inline namespace. Directly in an
   export, `export struct ::X {}` is "cannot name the global scope" (clang
   checks `TranslationUnitDecl` before `ExportDecl`) and the redeclaration
-  is still checked for its linkage (spec/modules.md). Tests:
+  is still checked for its linkage (spec/modules.md).
+  **`-Wtemplate-in-declaration-name` ([temp.names]/5, WP-4859)**: a
+  default-on `ExtWarn` (`sema_template_in_declaration_name`: `'template'
+  cannot be used after a declarative nested name specifier`) emitted by
+  `diagnose_template_in_declaration_name` for each `template` keyword inside
+  or immediately after a declarative nested-name-specifier on member or
+  namespace declarators (`diagnose_qualified_declaration`) and class-head or
+  enum-head names (`diagnose_qualified_tag`, including class template
+  explicit/partial specializations and member class specializations). Friends,
+  explicit instantiations, and non-declarative type references are exempt.
+  Matching clang's `diagnoseQualifiedDeclaration`, the warning is emitted
+  only after DR482 extra-qualification (`-Wextra-qualification` /
+  `sema_member_extra_qualification`), class-scope member qualification
+  errors, and non-enclosing scope error returns; a template-id
+  specialization whose scope check is deferred to `check_spec_scope` or
+  `check_member_spec_scope` still emits it before the deferred scope error.
+  Tests:
+  `tests/conformance/temp.names/template-in-declaration-name*.cpp`,
   `tests/conformance/dcl.meaning/qualified-template-not-enclosing.cpp`,
   `qualified-template-enclosing-run.cpp`,
   `tests/conformance/module.interface/export-qualified-tag-errors.cpp`.
@@ -3059,6 +3080,17 @@ instantiation unless stated.
   and (CWG2889, clang 20+) does not need a non-virtual destructor to be
   accessible. Type-aware forms (P2719, WP-1088; §5.9) are checked by
   `check_type_aware_signature`. Undeduced return types are not checked.
+  `-Wnew-returns-null` ([basic.stc.dynamic.allocation]/3, WP-4859): a
+  default-on `Warning` (`sema_new_returns_null`, `warn_new_returns_null` in
+  `stmt.rs` / `forms.rs`) emitted on a `return` statement inside a
+  potentially-throwing `operator new` or `operator new[]` whose converted
+  return expression constant-folds to a null pointer (including comma
+  expressions whose RHS folds to null). Suppressed for non-throwing
+  allocation functions (`noexcept`, `noexcept(true)`, `throw()`,
+  `__attribute__((nothrow))`) and for value/type-dependent return
+  expressions or dependent exception specifications in uninstantiated
+  templates; marked per-instantiation so class-template member allocation
+  functions warn at definition and again on each instantiation.
   Tests: basic.stc.dynamic/, expr.delete/destroying-delete-*.cpp.
 - **The main function** ([basic.start.main], `main_decl.rs`): the
   parameter forms `()`, `(int, char**)`, `(int, char**, char**)` (with

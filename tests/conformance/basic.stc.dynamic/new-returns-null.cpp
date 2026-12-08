@@ -155,11 +155,26 @@ void* operator new(size_t, DepRet<T>) {
               // expected-warning@-1 {{'operator new<void *>' should not return a null pointer unless it is declared 'throw()' or 'noexcept'}}
 }
 
+// Class-template member operator new / operator new[] warn at definition and
+// again on each instantiation.
+template <class T>
+struct AllocBox {
+  void* operator new(size_t) {
+    return nullptr; // expected-warning 3 {{'operator new' should not return a null pointer unless it is declared 'throw()' or 'noexcept'}}
+  }
+  static void* operator new[](size_t) {
+    return nullptr; // expected-warning 2 {{'operator new[]' should not return a null pointer unless it is declared 'throw()' or 'noexcept'}}
+  }
+};
+
 void instantiate() {
   operator new(1, DepNoexcept<true>{});
   operator new(1, DepNoexcept<false>{}); // expected-note {{in instantiation of function template specialization 'operator new<false>' requested here}}
   operator new(1, DepRet<decltype(nullptr)>{}); // expected-note {{in instantiation of function template specialization 'operator new<std::nullptr_t>' requested here}}
   operator new(1, DepRet<void*>{}); // expected-note {{in instantiation of function template specialization 'operator new<void *>' requested here}}
+  (void)AllocBox<int>::operator new(1); // expected-note {{in instantiation of member function 'AllocBox<int>::operator new' requested here}}
+  (void)AllocBox<double>::operator new(1); // expected-note {{in instantiation of member function 'AllocBox<double>::operator new' requested here}}
+  (void)AllocBox<int>::operator new[](1); // expected-note {{in instantiation of member function 'AllocBox<int>::operator new[]' requested here}}
 }
 
 // Pragma control.
