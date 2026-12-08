@@ -1841,19 +1841,22 @@ impl Test<'_> {
         source: &str,
     ) -> Result<(), Problem> {
         let swept = keys_sweep_spec(spec);
+        let expects_error =
+            spec.expect == Expect::CompileFail || (spec.verify && verify_expects_error(source));
         let compiler = self.cfg.compiler.clone();
         self.build_modules(&compiler, &swept, false)?;
         self.build_pch(&compiler, &swept)?;
-        let mut cmd = self.command(
-            &compiler,
-            &swept,
-            &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-decl-extents"],
-            None,
-        );
+        let mode: &[&str] = if expects_error {
+            &["-fsyntax-only", "-ferror-limit=0", "-fkiln-written-ref-keys", "-fkiln-decl-extents"]
+        } else {
+            &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-decl-extents"]
+        };
+        let mut cmd = self.command(&compiler, &swept, mode, None);
         cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
         let o = self.exec("the compiler", &cmd, self.keys_sweep_timeout(&swept, source))?;
         let stderr = o.stderr_str();
         let crashed = o.code().is_none()
+            || o.code() == Some(70)
             || stderr.contains("panicked at")
             || stderr.contains("internal compiler error: ")
             || stderr.contains("PLEASE submit a bug report");
@@ -1865,7 +1868,14 @@ impl Test<'_> {
                 indent(&stderr)
             )));
         }
-        if o.success() {
+        if stderr.contains("kiln internal check failed") {
+            return Err(Problem::Fail(format!(
+                "written-reference internal check failed with -fkiln-written-ref-keys ({})\n{}",
+                o.describe_end(),
+                indent(&stderr)
+            )));
+        }
+        if expects_error || o.success() {
             return Ok(());
         }
         Err(Problem::Fail(format!(
@@ -3297,20 +3307,15 @@ fn verify_expects_error(source: &str) -> bool {
 }
 
 /// Why `--written-ref-keys-sweep` leaves a test out: only well-formed tests
-/// (including well-formed `verify` and `as-header-unit` tests) that are not
-/// marked `xfail` for kiln and match the active clang compatibility version
-/// are swept.
+/// Whether `--written-ref-keys-sweep` skips `spec`. Every non-preprocessor
+/// conformance test (well-formed, `compile-fail`, `verify`, and
+/// `as-header-unit`) that is not marked `xfail` for kiln and matches the
+/// active clang compatibility version is swept.
 pub(super) fn written_ref_keys_sweep_skip(
     spec: &TestSpec,
-    source: &str,
+    _source: &str,
     clang_major: u32,
 ) -> Option<String> {
-    if spec.verify && verify_expects_error(source) {
-        return Some(
-            "error-expecting diagnostic verification test (`verify`, `--written-ref-keys-sweep`)"
-                .into(),
-        );
-    }
     if let Some(r) = spec.xfail_reason(CompilerKind::Kiln) {
         return Some(format!("xfail for kiln (`{r}`, `--written-ref-keys-sweep`)"));
     }
@@ -3333,6 +3338,7 @@ pub(super) fn written_ref_keys_sweep_skip(
     let swept = matches!(
         spec.expect,
         Expect::CompileOk
+            | Expect::CompileFail
             | Expect::Run
             | Expect::Ir
             | Expect::Layout

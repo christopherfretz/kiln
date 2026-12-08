@@ -4,7 +4,7 @@
 //!   `decomp_bindings` position, and `-fkiln-dump-written-refs` prints
 //!   `__a[local=0.0]` in the `__usable_key` default-arg key);
 //! - PCH snapshots (`FORMAT_VERSION` 276);
-//! - BMI module declaration images (`IMAGE_VERSION` 183).
+//! - BMI module declaration images (`IMAGE_VERSION` 184).
 #![forbid(unsafe_code)]
 
 mod scratch;

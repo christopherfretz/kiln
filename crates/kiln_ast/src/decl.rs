@@ -2031,11 +2031,17 @@ pub struct ColdDeclData {
     /// to form (`DeclArena::subst_failed`, spec/ast.md §4.1 "Silent
     /// failures"; WP-3281). Every key is `INVALID`.
     pub subst_failed: ColdMap<DeclId, SubstFailedKind>,
-    /// The declared type as written (sugar and placeholder included) of a
-    /// variable whose type was deduced from a placeholder or a function
-    /// whose return type was deduced from a placeholder, recorded only
-    /// when the deduced part contains at least one written expression
-    /// (`DeclArena::written_decl_type`, spec/types.md §8.4; WP-3640).
+    /// The declared type as written before deduction or `[except.handle]/2`
+    /// decay (`DeclArena::written_decl_type`, spec/types.md §8.4):
+    /// - for a variable whose type was deduced from a placeholder or a
+    ///   function whose return type was deduced from a placeholder, recorded
+    ///   only when the deduced part contains at least one written expression
+    ///   (sugar and placeholder included; WP-3640);
+    /// - for a dependent exception-declaration (`VarSpec::is_exception_var`)
+    ///   whose written type is an array or function type before
+    ///   `[except.handle]/2` decay to pointer (WP-4805), so template
+    ///   substitution re-checks the undecayed type (`[dcl.array]/1`,
+    ///   `[except.handle]/2`) and records its written-ref occurrences.
     pub written_decl_type: ColdMap<DeclId, QualType>,
     /// The nested-name-specifier written on a declaration's declarator-id,
     /// tag head, `using enum`, or qualified friend (`Ast::decl_qualifier`,
