@@ -354,18 +354,18 @@ impl Sema<'_, '_> {
             // prints (WP-4835).
             msg = msg.allow_duplicate();
         }
-        // File-scope alias templates stay in the caller's declaration context
-        // (clang's `CheckTemplateIdType` enters a new `ContextRAII` only for
-        // non-file-context member alias templates), so only pure file-scope
-        // alias-template frames inherit an active non-function delay point.
+        // Translation-unit and namespace-scope alias templates stay in the
+        // caller's declaration context (clang's `CheckTemplateIdType` enters a
+        // new `ContextRAII` whenever `!Alias->getDeclContext()->isFileContext()`,
+        // where `isFileContext` is `TranslationUnit | Namespace` only — not
+        // `LinkageSpec`, `Export`, or class contexts), so only pure
+        // translation-unit/namespace alias-template frames inherit an active
+        // non-function delay point.
         let only_file_alias_frames = self.inst.stack.frames.iter().all(|f| {
             f.kind == crate::templ::stack::FrameKind::AliasTemplate
                 && matches!(
                     self.kind_of(self.ast.decls.get(f.template).ctx().unwrap_or(self.ast.tu)),
-                    DeclKind::TranslationUnit
-                        | DeclKind::Namespace
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
+                    DeclKind::TranslationUnit | DeclKind::Namespace
                 )
         });
         if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))

@@ -4864,9 +4864,13 @@ instantiation unless stated.
     deprecated context, discarded with a dropped access delay point
     (specialization class-head arguments), and otherwise join the
     enclosing point. Delay applies outside instantiation and inside pure
-    file-scope alias-template frames at a non-function declaration delay
-    point (member `using` alias-declarations and member alias templates
-    are not delayed, matching clang; WP-4835). Warnings emitted inside an
+    translation-unit / namespace-scope alias-template frames at a
+    non-function declaration delay point (`DeclKind::TranslationUnit |
+    DeclKind::Namespace`, matching clang `DeclContext::isFileContext`;
+    member `using` alias-declarations, member alias templates, and alias
+    templates directly inside `LinkageSpec` (`extern "C++" { ... }`) or
+    `Export` (`export ...` / `export { ... }`) blocks are not delayed,
+    matching clang; WP-4835). Warnings emitted inside an
     alias-template frame are marked `allow_duplicate` so repeated uses at
     the alias's `using` location each warn (while `availability_checked`
     keeps the alias uncached), and availability warnings are skipped
