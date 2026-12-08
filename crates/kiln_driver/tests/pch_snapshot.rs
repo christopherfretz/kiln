@@ -1225,6 +1225,192 @@ void force(Expected<int> *e, detail::Box *b, int *ip) {
         assert_eq!(old_run.stdout, direct.stdout);
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4799 (`[basic.scope.pdecl]`, `[class.mem.general]`, `[cpp.include]`;
+    /// spec/ast.md §19, spec/pch.md): `DeclExtent::order_exempt` survives a PCH
+    /// snapshot round-trip for both collapsed-macro and plain class-body
+    /// declarations (`DeclOrder::contains` is false on the exempt region and
+    /// `DeclOrder::locus_order` returns `None` within a collapsed macro or the
+    /// true source order across separated bounds and into the consumer file).
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "end-to-end PCH restore + in-process DeclOrder check")]
+    fn decl_extent_order_exempt_round_trip() {
+        use std::cmp::Ordering;
+        use std::sync::Arc;
+
+        use kiln_ast::decl::DeclKind;
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Interner, Std};
+        use kiln_parse::{ConstexprLimits, ParseOptions};
+        use kiln_pp::{PpOptions, Preprocessor};
+        use kiln_sema::target::Target;
+        use kiln_source::SourceManager;
+
+        const HDR: &str = "\
+namespace legacy::detail {}
+#define M(decl) \\
+  namespace legacy::detail::inner { decl } \\
+  struct Collapsed { void run() { using namespace legacy::detail; } };
+M(int macro_fn();)
+void earlier();
+struct Plain { void pm() { using namespace legacy::detail; } };
+void later();
+";
+        const MAIN: &str = "void after_pch();\n";
+
+        let d = scratch("order-exempt-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-decl-extents",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-decl-extents",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let restored_cli = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-decl-extents",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-decl-extents",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored_cli), USED, "{}", restored_cli.stderr);
+        assert_eq!(
+            restored_cli.stdout, direct.stdout,
+            "restored PCH decl-extents dump differs from direct"
+        );
+
+        // Decode the real PCH snapshot section, restore SourceManager /
+        // Interner / DiagEngine / Preprocessor / Sema, continue into `t.cpp`,
+        // and verify `order_exempt`, `contains`, and `locus_order` directly.
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let lay = kiln_driver::pch_fuzz::layout(&pch).expect("pch layout");
+        let section = &pch[lay.snapshot().expect("snapshot section")];
+        let roots_start =
+            kiln_driver::pch_fuzz::lookup_log_range(section).expect("lookup log range").end;
+        let mut reader = kiln_snap::Reader::new(&section[roots_start..]);
+        let sm: SourceManager = reader.get().expect("SourceManager");
+        let interner: Arc<Interner> = reader.get().expect("Interner");
+        let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        engine.snap_restore(&mut reader).expect("DiagEngine");
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+        pp.snap_restore(&mut reader).expect("Preprocessor");
+        let popts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..ParseOptions::default() };
+        let target = Target::from_triple(kiln_driver::toolchain::Target::host().triple)
+            .expect("host target");
+        let mut sema = kiln_parse::new_sema(
+            Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &popts,
+            ConstexprLimits::default(),
+        );
+        sema.snap_restore(&mut reader).expect("Sema");
+        let _ = pp.snap_restore_record(&mut reader).expect("PpRecord");
+        let main_id =
+            sm.add_virtual(&d.join("t.cpp").to_string_lossy(), MAIN.to_owned()).expect("main file");
+        pp.enter_next_main_file(main_id).expect("enter main file");
+        let (tu, _pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0);
+
+        let ast = &tu.ast;
+        assert!(ast.decl_extents.is_on(), "restored AST must have decl_extents on");
+        assert_eq!(ast.decl_order_violations(&sm), Vec::<String>::new());
+
+        let find = |kind: DeclKind, name: &str| {
+            let hits: Vec<_> = ast
+                .decl_extents
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|&id| {
+                    let d = ast.decls.get(id);
+                    d.kind() == kind
+                        && d.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+                })
+                .collect();
+            assert_eq!(hits.len(), 1, "expected one {kind:?} named {name}, got {hits:?}");
+            hits[0]
+        };
+
+        let macro_fn = find(DeclKind::Function, "macro_fn");
+        let collapsed = find(DeclKind::CXXRecord, "Collapsed");
+        let run = find(DeclKind::CXXMethod, "run");
+        let earlier = find(DeclKind::Function, "earlier");
+        let plain = find(DeclKind::CXXRecord, "Plain");
+        let pm = find(DeclKind::CXXMethod, "pm");
+        let later = find(DeclKind::Function, "later");
+        let after_pch = find(DeclKind::Function, "after_pch");
+        let udirs: Vec<_> = ast
+            .decl_extents
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|&id| ast.decls.get(id).kind() == DeclKind::UsingDirective)
+            .collect();
+        assert_eq!(udirs.len(), 2, "expected collapsed + plain using-directives");
+        let (macro_udir, plain_udir) = (udirs[0], udirs[1]);
+
+        // Restored `DeclExtent::order_exempt` flag matches every exempt / ordered decl.
+        for d in [run, macro_udir, pm, plain_udir] {
+            let ext = ast.decl_extents.get(d).expect("extent row");
+            assert!(ext.order_exempt, "restored class-body decl {d:?} must keep order_exempt=true");
+        }
+        for d in [macro_fn, collapsed, earlier, plain, later, after_pch] {
+            let ext = ast.decl_extents.get(d).expect("extent row");
+            assert!(!ext.order_exempt, "non-exempt decl {d:?} must keep order_exempt=false");
+        }
+
+        // `DeclOrder::contains` and `DeclOrder::locus_order` on the restored AST.
+        let order = ast.decl_order(&sm);
+        for d in [macro_fn, collapsed, earlier, plain, later, after_pch] {
+            assert!(order.contains(d), "ordered decl {d:?} must be in DeclOrder");
+        }
+        for d in [run, macro_udir, pm, plain_udir] {
+            assert!(!order.contains(d), "exempt decl {d:?} must not be in DeclOrder");
+        }
+        assert_eq!(order.locus_order(macro_fn, collapsed), Some(Ordering::Less));
+        assert_eq!(order.locus_order(macro_udir, collapsed), None);
+        assert_eq!(order.locus_order(macro_udir, macro_fn), None);
+        assert_eq!(order.locus_order(macro_udir, run), None);
+        assert_eq!(order.locus_order(macro_udir, after_pch), Some(Ordering::Less));
+        assert_eq!(order.locus_order(plain_udir, earlier), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(earlier, plain_udir), Some(Ordering::Less));
+        assert_eq!(order.locus_order(plain_udir, later), Some(Ordering::Less));
+        assert_eq!(order.locus_order(later, plain_udir), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(plain_udir, after_pch), Some(Ordering::Less));
+        assert_eq!(order.locus_order(after_pch, plain_udir), Some(Ordering::Greater));
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// WP-1394: the consumer's behaviour on a restore.

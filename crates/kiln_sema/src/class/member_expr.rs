@@ -270,6 +270,19 @@ impl Sema<'_, '_> {
         shadow: Option<DeclId>,
         nns: Option<kiln_ast::NnsId>,
     ) -> ExprId {
+        self.implicit_member_ref_targs(d, loc, shadow, nns, None)
+    }
+
+    /// [`Self::implicit_member_ref`] keeping explicit template arguments
+    /// `targs` written on a resolved member function template-id (`&C::mt<A>`).
+    pub(crate) fn implicit_member_ref_targs(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        shadow: Option<DeclId>,
+        nns: Option<kiln_ast::NnsId>,
+        targs: Option<kiln_ast::ids::ArgListId>,
+    ) -> ExprId {
         // As `member_ref_without_object`: an invalid field (`Ts m;`,
         // [temp.variadic]/12) names nothing, silently.
         if self.ast.decls.get(d).has(DeclFlags::INVALID)
@@ -278,12 +291,14 @@ impl Sema<'_, '_> {
             return self.recover_err(&[], loc);
         }
         let qualified = nns.is_some();
-        // `&C::m` in a lambda: the operand is the name, not `this->C::m`,
-        // whose `this` the lambda would capture (clang's
-        // `BuildPossibleImplicitMemberExpr` with `isAddressOfOperand`).
+        // `&C::m` names the member without an object ([expr.unary.op]/3):
+        // never rewrite it to `this->C::m` (clang's
+        // `BuildPossibleImplicitMemberExpr` with `isAddressOfOperand`),
+        // which would capture `this` in a lambda or trigger a static member
+        // function declaration's `this` watch ([expr.prim.this]/3).
         let addr_operand = std::mem::take(&mut self.address_operand);
-        if addr_operand && qualified && !self.lambdas.is_empty() {
-            return self.member_ref_without_object(d, loc, shadow, nns);
+        if addr_operand && qualified {
+            return self.member_ref_without_object_targs(d, loc, shadow, nns, targs);
         }
         if let Some(class) = self.implicit_object_class(d)
             && let Some((this_ty, _)) = self.this_class()
@@ -314,7 +329,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        self.member_ref_without_object(d, loc, shadow, nns)
+        self.member_ref_without_object_targs(d, loc, shadow, nns, targs)
     }
 
     /// `N::m` built as the implicit `this->N::m` through a dependent base
@@ -384,6 +399,17 @@ impl Sema<'_, '_> {
         shadow: Option<DeclId>,
         nns: Option<kiln_ast::NnsId>,
     ) -> ExprId {
+        self.member_ref_without_object_targs(d, loc, shadow, nns, None)
+    }
+
+    fn member_ref_without_object_targs(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        shadow: Option<DeclId>,
+        nns: Option<kiln_ast::NnsId>,
+        targs: Option<kiln_ast::ids::ArgListId>,
+    ) -> ExprId {
         // clang `BuildDeclarationNameExpr`: an invalid declaration (a
         // field whose type failed) names nothing, silently.
         if self.ast.decls.get(d).has(DeclFlags::INVALID)
@@ -405,6 +431,9 @@ impl Sema<'_, '_> {
                 return self.recover_err(&[], loc);
             }
         }
+        self.diagnose_deprecated(d, loc);
+        self.check_sve_use(d, loc);
+        let _ = self.check_long_double_use(d, loc);
         let declared = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
         let ty = self.non_reference(declared);
         self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
@@ -412,13 +441,11 @@ impl Sema<'_, '_> {
             self.diagnose_deleted_use(d, loc);
         }
         let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+        let targs = targs.map(|l| self.resolved_written_arg_list_id(l));
         // The qualifier is kept so that a substitution rebuilds `&C::m`
         // (a local class of a function template) as qualified.
-        let extra = (shadow.is_some() || nns.is_some()).then_some(DeclRefExtra {
-            qualifier: nns,
-            template_args: None,
-            found_decl: shadow,
-        });
+        let extra = (shadow.is_some() || nns.is_some() || targs.is_some())
+            .then_some(DeclRefExtra { qualifier: nns, template_args: targs, found_decl: shadow });
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, ExprFlags::NONE);
         if nns.is_some_and(|q| {
             self.nns_traverses_dependent_base_inherited(q, self.ast.decls.get(d).name())
