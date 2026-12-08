@@ -330,7 +330,12 @@ impl Sema<'_, '_> {
                 let mut fns: Vec<OperCandidate> = Vec::new();
                 let mut dep_provs: Vec<(DeclName, crate::lookup::WalkProvenance)> = Vec::new();
                 let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
-                for name in [Some(op), rewritten_of(op)].into_iter().flatten() {
+                // Rewritten operator names (`operator==` for `!=`,
+                // `operator<=>` for `<`, `>`, `<=`, `>=`;
+                // [over.match.oper]/3.4) exist only from C++20 onward.
+                let rewritten =
+                    (self.std >= kiln_lex::Std::Cxx20).then(|| rewritten_of(op)).flatten();
+                for name in [Some(op), rewritten].into_iter().flatten() {
                     let dn = DeclName::operator(name);
                     let found = if track_prov {
                         let (f, p) = self.lookup_operator_name_provenance(dn);

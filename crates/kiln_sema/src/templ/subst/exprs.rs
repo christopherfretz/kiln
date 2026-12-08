@@ -3018,9 +3018,32 @@ impl Substituter<'_, '_, '_> {
         Ok(self.sema.act_on_member_destructor_late(base, name, loc, op, arrow))
     }
 
+    /// Resolves the enclosing class `owner` of an unqualified
+    /// `UnresolvedUsingValue` reference ([temp.dep.general]/4, WP-4773) to its
+    /// specialization in this instantiation.
+    fn resolve_using_owner(&mut self, owner: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let first_owner = self.sema.ast.first(owner);
+        if let Some(&(_, i)) =
+            self.pairs.iter().rev().find(|p| self.sema.ast.first(p.0) == first_owner)
+        {
+            return Ok(i);
+        }
+        let mut at = Some(self.sema.ctx);
+        while let Some(x) = at {
+            if self.sema.kind_of(x) == DeclKind::CXXRecord
+                && self.instantiated_from_parent(x, first_owner)
+            {
+                return Ok(x);
+            }
+            at = self.sema.ast.decls.get(x).ctx();
+        }
+        self.find_instantiated_decl(owner, loc)
+    }
+
     fn implicit_dependent_member(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let callee = std::mem::take(&mut self.as_callee);
         let name = self.sema.ast.dependent_member_name(e);
+        let using_owner = self.sema.ast.templates.dependent_using_owner.get(e).copied();
         // Formed by `Sema::act_on_id_expression_dn` (a dependent
         // conversion-function-id or a name a dependent using-declarator
         // introduces), and with template arguments by
@@ -3030,8 +3053,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied()
             && self.sema.ast.templates.expr_nns.get(e).is_none()
         {
+            let owner = using_owner.map(|o| self.resolve_using_owner(o, loc)).transpose()?;
             let (name, conv_written) = self.expr_member_name(e, name, loc)?;
-            let r = self.implicit_member_template_id(name, l, loc, callee)?;
+            let r = self.implicit_member_template_id(name, l, loc, callee, owner)?;
             if let Some(w) = conv_written {
                 self.sema.note_conv_written_type(r, w);
             }
@@ -3112,14 +3136,19 @@ impl Substituter<'_, '_, '_> {
         // `operator T()` in a member function ([temp.dep.expr]/3): an
         // implicit `this->operator U`, whose conversion templates are
         // found by deduction rather than by name ([temp.mem]/6).
-        let r = if qual.is_none()
-            && matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
-            && self.sema.current_this().is_some()
-        {
-            let this = self.this_expr(true, loc);
-            self.sema.act_on_member_q(this, None, name, loc, loc, true)
-        } else {
-            self.sema.act_on_id_expression_dn(name, loc, qual)
+        let r = match (qual, using_owner) {
+            (None, None)
+                if matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
+                    && self.sema.current_this().is_some() =>
+            {
+                let this = self.this_expr(true, loc);
+                self.sema.act_on_member_q(this, None, name, loc, loc, true)
+            }
+            (None, Some(owner)) => {
+                let inst_owner = self.resolve_using_owner(owner, loc)?;
+                self.sema.act_on_id_expression_in_using_owner(name, loc, inst_owner)
+            }
+            _ => self.sema.act_on_id_expression_dn(name, loc, qual),
         };
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -3142,8 +3171,21 @@ impl Substituter<'_, '_, '_> {
         l: ArgListId,
         loc: Loc,
         callee: bool,
+        owner: Option<DeclId>,
     ) -> SubstResult<ExprId> {
-        let found = self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary);
+        let found = match owner {
+            Some(o) => self.sema.lookup_qualified_dn(o, name, crate::lookup::LookupKind::Ordinary),
+            None => self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary),
+        };
+        if let Some(o) = owner
+            && self.sema.finds_member_dependent_using(&found)
+        {
+            let l = self.args(l, loc)?;
+            let r =
+                self.sema.builder().dependent_member(None, true, name, false, None, Some(l), loc);
+            self.sema.ast.note_dependent_using_owner(r, o);
+            return Ok(r);
+        }
         // The class's own member template is always found (it made `f<`
         // a template-id when the pattern was parsed).
         let t = found.decls.iter().find_map(|&x| self.sema.template_of(x)).ok_or(SubstFail)?;
@@ -3152,7 +3194,7 @@ impl Substituter<'_, '_, '_> {
         let tn = self.sema.template_name_for(t);
         match self.sema.act_template_id(tn, &args, loc, loc) {
             Ok(crate::templ::actions::TemplateIdRef::Overload(x)) => {
-                let x = self.sema.widen_function_template_id_dn(x, name, None);
+                let x = self.sema.widen_function_template_id_dn(x, name, owner);
                 if callee {
                     self.sema.act_on_template_id_call_name(x);
                     Ok(x)
@@ -4871,7 +4913,12 @@ impl Substituter<'_, '_, '_> {
     ) -> T {
         use crate::templ::written::{WrittenScope, WrittenSide};
         let limit = self.sema.ast.exprs.end_loc(e).unwrap_or(Loc::INVALID);
-        let scope = WrittenScope { anchor, side: WrittenSide::After, bound: from, limit };
+        let scope = WrittenScope {
+            anchor,
+            side: WrittenSide::Expansion { include_end: true, or_nearest: !limit.is_valid() },
+            bound: from,
+            limit,
+        };
         self.with_written_expr_scope(scope, f)
     }
 
