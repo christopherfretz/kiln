@@ -9355,9 +9355,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   node by design), `at` its name; `dependent_tag_name` for a dependent
   elaborated-type-specifier, whether it names a class of its kind or
   not (its `PatternNode::Type`; the parser notes the friend form's node,
-  `note_written_type_node`); `note_written_spec_friend` for a
-  dependent friend specialization named by an identifier (an
-  operator-function-id such as `operator+ <>` has no entry to miss), `at`
+  `note_written_type_node`); `note_written_spec_friend` for a dependent
+  friend specialization named by an identifier, operator-function-id, or
+  literal-operator-id (each has an `Elaborated` pattern entry from
+  `parse_specialization_declarator_id` or `parse_operator_spec_args`), `at`
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier

@@ -3134,38 +3134,11 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// The operator of an operator-function-id ([over.oper.general]/1),
-    /// after `operator`; consumes it.
-    fn parse_operator_symbol(&mut self) -> Option<OverloadedOperator> {
+    /// Single-token punctuators valid as an operator-function-id symbol
+    /// ([over.oper.general]/1), excluding two-token `()` and `[]`.
+    const fn single_token_operator(p: Punct) -> Option<OverloadedOperator> {
         use OverloadedOperator as O;
-        if let Some(k @ (Kw::New | Kw::Delete)) = self.kw() {
-            self.bump();
-            let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
-            if array {
-                self.bump();
-                self.bump();
-            }
-            return Some(match (k, array) {
-                (Kw::New, false) => O::New,
-                (Kw::New, true) => O::ArrayNew,
-                (_, false) => O::Delete,
-                (_, true) => O::ArrayDelete,
-            });
-        }
-        if self.at_kw(Kw::CoAwait) {
-            self.bump();
-            return Some(O::Coawait);
-        }
-        let p = Self::punct_of(self.tok())?;
-        let op = match p {
-            Punct::LParen if self.peek_is(1, Punct::RParen) => {
-                self.bump();
-                O::Call
-            }
-            Punct::LSquare if self.peek_is(1, Punct::RSquare) => {
-                self.bump();
-                O::Subscript
-            }
+        Some(match p {
             Punct::Plus => O::Plus,
             Punct::Minus => O::Minus,
             Punct::Star => O::Star,
@@ -3204,6 +3177,98 @@ impl Parser<'_, '_> {
             Punct::ArrowStar => O::ArrowStar,
             Punct::Arrow => O::Arrow,
             _ => return None,
+        })
+    }
+
+    /// Token index immediately after an operator-function-id or
+    /// literal-operator-id starting at `operator` token `pos`; `None` for
+    /// conversion-function-ids and other token sequences.
+    fn operator_id_end(&self, pos: usize) -> Option<usize> {
+        if self.kw_of(self.tok_at(pos)) != Some(Kw::Operator) {
+            return None;
+        }
+        let mut i = pos + 1;
+        if matches!(self.kw_of(self.tok_at(i)), Some(Kw::New | Kw::Delete)) {
+            i += 1;
+            if Self::punct_of(self.tok_at(i)) == Some(Punct::LSquare)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RSquare)
+            {
+                i += 2;
+            }
+            return Some(i);
+        }
+        if self.kw_of(self.tok_at(i)) == Some(Kw::CoAwait) {
+            return Some(i + 1);
+        }
+        if let Some(p) = Self::punct_of(self.tok_at(i)) {
+            return match p {
+                Punct::LParen if Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RParen) => {
+                    Some(i + 2)
+                }
+                Punct::LSquare if Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RSquare) => {
+                    Some(i + 2)
+                }
+                _ => Self::single_token_operator(p).map(|_| i + 1),
+            };
+        }
+        if matches!(self.tok_at(i).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+            let mut has_ud = false;
+            while matches!(self.tok_at(i).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+                let t = self.tok_at(i);
+                let sp = self.spelling_of(&t);
+                if kiln_lex::literal::decode_string(&sp, self.lit_opts).ud_suffix.is_some() {
+                    has_ud = true;
+                }
+                i += 1;
+            }
+            if has_ud {
+                return Some(i);
+            }
+            return self.ident_of(self.tok_at(i)).map(|_| i + 1);
+        }
+        None
+    }
+
+    /// True if `pos` begins an operator-function-id or literal-operator-id
+    /// immediately followed by `<` (a template-id, [temp.names]/5).
+    pub(crate) fn operator_template_id_at(&self, pos: usize) -> bool {
+        self.operator_id_end(pos)
+            .is_some_and(|end| Self::punct_of(self.tok_at(end)) == Some(Punct::Less))
+    }
+
+    /// The operator of an operator-function-id ([over.oper.general]/1),
+    /// after `operator`; consumes it.
+    fn parse_operator_symbol(&mut self) -> Option<OverloadedOperator> {
+        use OverloadedOperator as O;
+        if let Some(k @ (Kw::New | Kw::Delete)) = self.kw() {
+            self.bump();
+            let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
+            if array {
+                self.bump();
+                self.bump();
+            }
+            return Some(match (k, array) {
+                (Kw::New, false) => O::New,
+                (Kw::New, true) => O::ArrayNew,
+                (_, false) => O::Delete,
+                (_, true) => O::ArrayDelete,
+            });
+        }
+        if self.at_kw(Kw::CoAwait) {
+            self.bump();
+            return Some(O::Coawait);
+        }
+        let p = Self::punct_of(self.tok())?;
+        let op = match p {
+            Punct::LParen if self.peek_is(1, Punct::RParen) => {
+                self.bump();
+                O::Call
+            }
+            Punct::LSquare if self.peek_is(1, Punct::RSquare) => {
+                self.bump();
+                O::Subscript
+            }
+            _ => Self::single_token_operator(p)?,
         };
         self.bump();
         Some(op)

@@ -23000,3 +23000,75 @@ int check = PairGate<int, int>::ok;
         });
     }
 }
+
+/// WP-4845: dependent friend operator-function-id and literal-operator-id
+/// specializations record declarative `Elaborated` pattern entries with
+/// `args`, per-specialization rows via `note_written_spec_friend`, and zero
+/// `spec_misses`.
+#[test]
+fn wp4845_friend_operator_written_refs() {
+    let src = "\
+template<class T> struct X;
+template<class T> bool operator==(const X<T>&, const X<T>&) { return true; }
+template<class T> struct X { friend bool operator== <>(const X&, const X&); };
+namespace N {
+  template<class T> struct Q;
+  template<class T> bool operator==(const Q<T>&, const Q<T>&) { return true; }
+  template<class T> struct Q { friend bool N::operator== <>(const Q&, const Q&); };
+}
+template<char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+template<char C> struct Y { friend int operator\"\"_x<C>(); };
+X<int> xi;
+bool b1 = xi == xi;
+N::Q<int> qi;
+bool b2 = qi == qi;
+Y<'a'> y;
+";
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("args=")
+                        && l.contains("dep")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing dependent friend operator== pattern row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("-> operator==<int>@")
+                        && l.contains("spec=X<int>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing friend operator== specialization row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("-> N::operator==<int>@")
+                        && l.contains("spec=N::Q<int>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing qualified friend operator== specialization row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator\"\"_x'")
+                        && l.contains("-> operator\"\"_x<'a'>@")
+                        && l.contains("spec=Y<'a'>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing friend literal operator specialization row\n{dump}"
+                );
+            });
+        }
+    }
+}

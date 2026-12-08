@@ -4446,7 +4446,7 @@ impl Parser<'_, '_> {
             if qual.is_some()
                 && self.at_kw(Kw::Template)
                 && ((self.ident_of(self.peek(1)).is_some() && self.peek_is(2, Punct::Less))
-                    || self.kw_of(self.peek(1)) == Some(Kw::Operator))
+                    || self.operator_template_id_at(self.pos() + 1))
             {
                 self.bump();
                 d.template_kw = true;
