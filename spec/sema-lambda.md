@@ -443,7 +443,13 @@ only, and `BuildVariableInstantiation`), while an alias template directly inside
 `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
 `export { ... }`) enters its own declaration context (unwrapping transparent
 `LinkageSpec | Export` blocks to the enclosing semantic `TranslationUnit` or
-`Namespace` for lambda numbering, closure linkage, and module-prefix mangling;
+`Namespace` for lambda numbering, closure linkage, and module-prefix mangling,
+matching `clang++-19` and deliberately diverging from `clang++-22` when
+closures inside `extern "C++" { ... }` or `export { ... }` share an enclosing
+namespace with other namespace-numbered closures, where `clang++-22` keys its
+numbering stream by the `LinkageSpec`/`Export` `DeclContext` and collides at
+`_ZNK1NUlvE_clEv`; `docs/status/deviations.md`,
+`tests/conformance/expr.prim.lambda/alias-linkage-spec-namespace-collision-run.cpp`,
 WP-4861), and an alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
