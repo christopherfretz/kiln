@@ -21920,3 +21920,309 @@ int run_neg() {
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
 }
+
+const WP4809_SRC: &str = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+
+template<class T> inline constexpr bool IsNullable = false;
+template<class T> inline constexpr bool IsNullable<T*> = true;
+
+template<class T, class Enable = void> struct ValueIsPresent {
+  static bool isPresent(const T&) { return true; }
+};
+template<class T>
+struct ValueIsPresent<T, enable_if_t<IsNullable<T>>> {
+  static bool isPresent(const T& t) { return bool(t); }
+};
+
+template<class Outer> struct Wrap {
+  template<class T, class Enable = void> struct VIP {};
+  template<class T> struct VIP<T, enable_if_t<IsNullable<T>>> {};
+  template<class U> using Res = enable_if_t<IsNullable<U>>;
+  template<class U, bool B = IsNullable<U>> static bool check() { return B; }
+};
+
+template<class T, bool B = IsNullable<T>> struct Holder {};
+template<class U> struct UseHolder { Holder<U> h; };
+
+namespace inner {
+  template<class T> inline constexpr bool AliasedFlag = false;
+}
+namespace mid {
+  using inner::AliasedFlag;
+}
+namespace outer_ns {
+  using mid::AliasedFlag;
+  template<class T, bool B = AliasedFlag<T>> struct AliasedHolder {};
+  template<class U> struct UseAliased {
+    AliasedHolder<U> h;
+    using R = enable_if_t<outer_ns::AliasedFlag<U>>;
+  };
+}
+
+struct BaseFlag {
+  template<class U> static constexpr bool MemberFlag = true;
+};
+template<class T> struct DerivedFlag : BaseFlag {
+  using BaseFlag::MemberFlag;
+  template<class U> static auto m() -> enable_if_t<MemberFlag<U>>;
+};
+
+namespace scope_v {
+  template<class T> inline constexpr bool same_name = true;
+  template<class T> constexpr bool use_v_unqual() { return same_name<T>; }
+}
+namespace scope_f {
+  template<class T> constexpr bool same_name() { return false; }
+  template<class T> constexpr bool use_f_unqual() { return same_name<T>(); }
+}
+template<class T> constexpr bool use_v_qual() { return scope_v::same_name<T>; }
+template<class T> constexpr bool use_f_qual() { return scope_f::same_name<T>(); }
+
+template<class T> int ovl(T);
+template<class T> int ovl(T, int);
+template<class T> int call_ovl(T x) { return ovl(x); }
+template<class T> int call_ovl_tid(T x) { return ovl<T>(x); }
+
+int plain_var = 1;
+template<class T> constexpr bool dep_qual_flag() { return T::template MemberFlag<T>; }
+
+void instantiate() {
+  (void)ValueIsPresent<int*>::isPresent(nullptr);
+  Wrap<int> w; (void)w;
+  DerivedFlag<int> d; (void)d;
+  (void)IsNullable<int>;
+  (void)plain_var;
+}
+";
+
+fn wp4809_find_var_template(ast: &kiln_ast::Ast, name: &str) -> kiln_ast::ids::DeclId {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::ids::DeclId;
+
+    (1..ast.decls.len())
+        .map(|i| DeclId::new(i as u32))
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::VarTemplate
+                && ast.first(d) == d
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|s| ast.symbols().as_str(s) == name)
+        })
+        .unwrap_or_else(|| panic!("missing VarTemplate '{name}'"))
+}
+
+#[allow(clippy::too_many_lines, reason = "end-to-end variable-template-id matrix check")]
+fn wp4809_check_exprs(ast: &kiln_ast::Ast, sm: &SourceManager, compat: u32, keys: bool) {
+    use std::collections::HashMap;
+
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::{DeclId, ExprId};
+
+    let is_nullable = wp4809_find_var_template(ast, "IsNullable");
+    let aliased_flag = wp4809_find_var_template(ast, "AliasedFlag");
+    let member_flag = wp4809_find_var_template(ast, "MemberFlag");
+    let same_name_var = wp4809_find_var_template(ast, "same_name");
+
+    let mut written_by_loc: HashMap<kiln_source::Loc, (Option<DeclId>, Option<DeclId>)> =
+        HashMap::new();
+    for (_, r) in ast.written_refs.iter() {
+        written_by_loc.insert(sm.spelling_loc(r.range.lo), (r.entity, r.found));
+    }
+
+    let mut is_nullable_nodes = Vec::new();
+    let mut aliased_nodes = Vec::new();
+    let mut member_nodes = Vec::new();
+    let mut same_name_var_nodes = Vec::new();
+    let mut non_var_ules = 0usize;
+    let mut dep_qual_seen = 0usize;
+
+    for i in 1..ast.exprs.len() {
+        let e = ExprId::new(i as u32);
+        let k = ast.exprs.get(e).kind();
+        let got = ast.unresolved_var_template_with_shadow(e);
+        assert_eq!(ast.unresolved_var_template(e), got.map(|(t, _)| t));
+        if k == ExprKind::DependentScopeDeclRefExpr {
+            dep_qual_seen += 1;
+            assert_eq!(got, None);
+            continue;
+        }
+        if k != ExprKind::UnresolvedLookupExpr {
+            assert_eq!(got, None, "non-UnresolvedLookupExpr {k:?} must return None");
+            continue;
+        }
+        let uname = ast.unresolved_name(e).as_ident().map_or("", |s| ast.symbols().as_str(s));
+        let loc = sm.spelling_loc(ast.exprs.get(e).loc());
+        let lc = sm.line_col(loc).expect("lc");
+        match uname {
+            "IsNullable" => {
+                assert_eq!(got, Some((is_nullable, None)), "compat={compat} keys={keys} at {lc:?}");
+                is_nullable_nodes.push((e, lc));
+            }
+            "AliasedFlag" => {
+                let (t, sh) = got.expect("AliasedFlag must bind to VarTemplate");
+                assert_eq!(t, aliased_flag, "compat={compat} keys={keys} at {lc:?}");
+                let sh = sh.expect("AliasedFlag must preserve UsingShadow");
+                assert_eq!(ast.decls.get(sh).kind(), DeclKind::UsingShadow);
+                aliased_nodes.push((e, lc));
+            }
+            "MemberFlag" => {
+                let (t, sh) = got.expect("MemberFlag must bind to VarTemplate");
+                assert_eq!(t, member_flag, "compat={compat} keys={keys} at {lc:?}");
+                let sh = sh.expect("MemberFlag must preserve UsingShadow");
+                assert_eq!(ast.decls.get(sh).kind(), DeclKind::UsingShadow);
+                member_nodes.push((e, lc));
+            }
+            "same_name" if lc.line == 51 || lc.line == 57 => {
+                assert_eq!(got, Some((same_name_var, None)), "at {lc:?}");
+                same_name_var_nodes.push((e, lc));
+            }
+            "same_name" | "ovl" => {
+                assert_eq!(
+                    got, None,
+                    "function template / overload '{uname}' at {lc:?} must return None"
+                );
+                non_var_ules += 1;
+            }
+            _ => {}
+        }
+        // Single-source-of-truth parity with written-refs on every pattern node
+        // (instantiation copies of class-template members hold the instantiated
+        // class's `UsingShadow`, whose `instantiated_from` is the pattern's).
+        if let Some((t, sh)) = got
+            && let Some(&(wr_ent, wr_found)) = written_by_loc.get(&loc)
+        {
+            assert_eq!(wr_ent, Some(t), "written_refs entity mismatch at {lc:?}");
+            if let Some(wf) = wr_found {
+                let sh_matches = sh == Some(wf)
+                    || sh.is_some_and(|s| {
+                        ast.strip_shadow(s) == t && ast.decls.get(s).kind() == DeclKind::UsingShadow
+                    });
+                assert!(
+                    sh_matches,
+                    "written_refs found mismatch at {lc:?}: wr_found={wf:?} sh={sh:?}"
+                );
+            }
+        }
+    }
+
+    // Pattern + instantiation/default-arg copies:
+    // - IsNullable: line 12 (ValueIsPresent partial spec), line 18 (Wrap::VIP pattern + Wrap<int>::VIP copy),
+    //   line 19 (Wrap::Res pattern + Wrap<int>::Res copy), line 20 (Wrap::check pattern + Wrap<int>::check copy),
+    //   line 23 (Holder default arg pattern + UseHolder<U> default-arg substitution copy).
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 12).count() >= 1,
+        "Casting.h ValueIsPresent partial spec head missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 18).count() >= 2,
+        "partial-spec instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 19).count() >= 2,
+        "class-template member alias instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 20).count() >= 2,
+        "function default-arg instantiation copy missing: {is_nullable_nodes:?}"
+    );
+    assert!(
+        is_nullable_nodes.iter().filter(|(_, lc)| lc.line == 23).count() >= 2,
+        "default template-argument substitution copy missing: {is_nullable_nodes:?}"
+    );
+    // AliasedFlag: line 34 (pattern + UseAliased default-arg copy) + line 37 (qualified).
+    assert!(
+        aliased_nodes.iter().filter(|(_, lc)| lc.line == 34).count() >= 2,
+        "using-shadowed default-arg copy missing: {aliased_nodes:?}"
+    );
+    assert!(
+        aliased_nodes.iter().any(|(_, lc)| lc.line == 37),
+        "qualified using-shadowed VarTemplate missing: {aliased_nodes:?}"
+    );
+    // MemberFlag: line 46 (DerivedFlag pattern + DerivedFlag<int> instantiation copy).
+    assert!(
+        member_nodes.iter().filter(|(_, lc)| lc.line == 46).count() >= 2,
+        "class using-shadowed instantiation copy missing: {member_nodes:?}"
+    );
+    assert_eq!(same_name_var_nodes.len(), 2, "unqualified + qualified var same_name");
+    assert!(non_var_ules >= 4, "function template same_name + ovl controls: {non_var_ules}");
+    assert!(dep_qual_seen >= 1, "dependent qualifier control missing");
+
+    // Confirm instantiation copies genuinely lack their own written-ref rows
+    // (one written-ref row per written occurrence, multiple AST ExprIds).
+    let is_nullable_wr_count =
+        ast.written_refs.iter().filter(|(_, r)| r.entity == Some(is_nullable)).count();
+    assert!(
+        is_nullable_nodes.len() > is_nullable_wr_count,
+        "expected more IsNullable ULEs ({}) than written-ref rows ({is_nullable_wr_count})",
+        is_nullable_nodes.len()
+    );
+}
+
+#[test]
+fn wp4809_unresolved_var_template_query_and_copies() {
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4809.cpp", WP4809_SRC.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                decl_extents: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+            assert!(tu.ast.written_refs.spec_misses().is_empty());
+            wp4809_check_exprs(&tu.ast, &sm, compat, keys);
+        }
+    }
+
+    // Ambiguous lookup error control: every expression returns None.
+    let ambig_src = "\
+namespace A { template<class T> constexpr bool amb = true; }
+namespace B { template<class T> constexpr bool amb = false; }
+using namespace A;
+using namespace B;
+template<class T> constexpr bool f() { return amb<T>; }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("ambig.cpp", ambig_src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() },
+        ConstexprLimits::default(),
+    );
+    assert!(engine.error_count() > 0, "ambiguous lookup must diagnose");
+    for i in 1..tu.ast.exprs.len() {
+        let e = kiln_ast::ids::ExprId::new(i as u32);
+        assert_eq!(tu.ast.unresolved_var_template(e), None);
+    }
+}

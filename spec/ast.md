@@ -5638,6 +5638,21 @@ kept here (§18.7, §18.9.1 for the written-reference table's).
   Option<DeclId>)>`: every element with its shadow, in the node's order
   (unqualified: newest first, spec/sema-overload.md §2.1); empty when
   `e` is not an `UnresolvedLookupExpr`.
+  `Ast::unresolved_var_template_with_shadow(e) -> Option<(DeclId,
+  Option<DeclId>)>` and `Ast::unresolved_var_template(e) ->
+  Option<DeclId>` (WP-4809): the canonical first `VarTemplate`
+  declaration (and optional `UsingShadow`) that a dependent
+  variable-template-id `UnresolvedLookupExpr` names (`[temp.names]/2`,
+  `[temp.dep.expr]/3`). Total: returns `Some` iff `e` is an
+  `UnresolvedLookupExpr` whose lookup set has exactly one declaration
+  and stripping any using-shadow yields `DeclKind::VarTemplate`; returns
+  `None` for every other expression kind, empty or multi-candidate
+  overload sets, ambiguous lookups, function templates, and non-template
+  variables. `Sema::written_var_template` delegates to this query as the
+  single source of truth, and because it reads only the node's lookup
+  set and `unresolved_found`, it also answers instantiation,
+  default-argument, and partial-specialization copies that carry no
+  written-ref entry, as well as PCH-snapshot and BMI-image ASTs.
 
 Tests: `crates/kiln_parse/tests/unresolved_found.rs` (qualified and
 unqualified, an inline namespace, two shadows of one entity, a class
@@ -7505,7 +7520,9 @@ stage 1.
   entry; `n::S::w<T>` and `n::D<int>::w<T>` in a class that is not
   dependent; `v<T>` after `using n::v;`, the template, as the
   non-dependent `v<int>` and a function template-id's found set keep
-  no using-shadow).
+  no using-shadow; downstream AST consumers query the same rule directly
+  via `Ast::unresolved_var_template` /
+  `Ast::unresolved_var_template_with_shadow`, §8.8, WP-4809).
   None of them is overloaded, so each specialization is that
   template's whatever the arguments ([temp.dep.expr]/3 makes the
   expression dependent, not the name). A function template-id

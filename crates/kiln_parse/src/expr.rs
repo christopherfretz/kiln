@@ -2678,6 +2678,12 @@ impl Parser<'_, '_> {
         (begin, start): (Loc, usize),
         template_loc: Option<Loc>,
     ) -> ExprId {
+        if matches!(class, NameClass::VarTemplate(_))
+            && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
+        {
+            let _ = self.parse_template_arg_list();
+            return self.s.act_on_error_expr(&[], nl);
+        }
         if let (NameClass::VarTemplate(d), Some(q)) = (class, qual) {
             self.s.check_var_template_name_access(name, q.ctx, d, nl);
         }
