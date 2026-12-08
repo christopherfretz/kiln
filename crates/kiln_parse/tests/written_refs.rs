@@ -21921,9 +21921,10 @@ int run_neg() {
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
 }
 
-fn collect_wp4824_en_arg0s(
+fn collect_wp4824_tmpl_arg0s(
     ast: &kiln_ast::Ast,
     ty: kiln_ast::QualType,
+    tmpl_name: &str,
     out: &mut Vec<kiln_ast::types::ArgView>,
 ) {
     use kiln_ast::types::{ArgView, Nns, TypeView};
@@ -21936,18 +21937,18 @@ fn collect_wp4824_en_arg0s(
                     .get(d)
                     .name()
                     .as_ident()
-                    .is_some_and(|s| ast.symbols().as_str(s) == "en")
+                    .is_some_and(|s| ast.symbols().as_str(s) == tmpl_name)
                 && let Some(&a0) = ast.types.args(args).first()
             {
                 out.push(a0.view());
             }
             for &a in ast.types.args(args) {
                 if let ArgView::Type(t) = a.view() {
-                    collect_wp4824_en_arg0s(ast, t, out);
+                    collect_wp4824_tmpl_arg0s(ast, t, tmpl_name, out);
                 }
             }
             if let Some(u) = underlying {
-                collect_wp4824_en_arg0s(ast, u, out);
+                collect_wp4824_tmpl_arg0s(ast, u, tmpl_name, out);
             }
         }
         TypeView::DependentName { nns, .. }
@@ -21955,7 +21956,7 @@ fn collect_wp4824_en_arg0s(
             let mut cur = Some(nns);
             while let Some(n) = cur {
                 if let Nns::Type { ty, .. } = ast.types.nns_view(n) {
-                    collect_wp4824_en_arg0s(ast, ty, out);
+                    collect_wp4824_tmpl_arg0s(ast, ty, tmpl_name, out);
                 }
                 cur = ast.types.nns_prefix(n);
             }
@@ -21966,11 +21967,11 @@ fn collect_wp4824_en_arg0s(
         | TypeView::Elaborated { named: inner, .. }
         | TypeView::Typedef { underlying: inner, .. }
         | TypeView::Using { underlying: inner, .. }
-        | TypeView::Paren(inner) => collect_wp4824_en_arg0s(ast, inner, out),
+        | TypeView::Paren(inner) => collect_wp4824_tmpl_arg0s(ast, inner, tmpl_name, out),
         TypeView::Function(p) => {
-            collect_wp4824_en_arg0s(ast, p.ret(), out);
+            collect_wp4824_tmpl_arg0s(ast, p.ret(), tmpl_name, out);
             for &param in ast.types.params(&p) {
-                collect_wp4824_en_arg0s(ast, param, out);
+                collect_wp4824_tmpl_arg0s(ast, param, tmpl_name, out);
             }
         }
         _ => {}
@@ -21979,16 +21980,43 @@ fn collect_wp4824_en_arg0s(
 
 fn assert_wp4824_expr_with_profile(
     ast: &kiln_ast::Ast,
+    sm: &SourceManager,
     args: &[kiln_ast::types::ArgView],
+    expected_line: u32,
+    shared_profile_line: Option<u32>,
     ctx: &str,
 ) {
     use kiln_ast::types::{ArgView, TemplateArg};
 
-    assert!(!args.is_empty(), "{ctx}: expected at least one en<...> argument");
+    assert!(!args.is_empty(), "{ctx}: expected at least one template argument");
     for &av in args {
         match av {
             ArgView::Expr { expr, profile: Some(p) } => {
-                assert!(ast.types.profile_expr(p).is_some(), "{ctx}: profile must carry expr");
+                let prof_expr = ast
+                    .types
+                    .profile_expr(p)
+                    .unwrap_or_else(|| panic!("{ctx}: profile must carry expr"));
+                let expr_lc = sm
+                    .line_col(ast.exprs.get(expr).loc())
+                    .unwrap_or_else(|| panic!("{ctx}: kept expr must have valid source loc"));
+                assert_eq!(
+                    expr_lc.line, expected_line,
+                    "{ctx}: kept expr must come from line {expected_line}, got {expr_lc:?}"
+                );
+                if let Some(other_line) = shared_profile_line {
+                    let prof_lc =
+                        sm.line_col(ast.exprs.get(prof_expr).loc()).unwrap_or_else(|| {
+                            panic!("{ctx}: profile_expr must have valid source loc")
+                        });
+                    assert_eq!(
+                        prof_lc.line, other_line,
+                        "{ctx}: profile_expr(p) must point to earlier shared-profile line {other_line}, got {prof_lc:?}"
+                    );
+                    assert_ne!(
+                        expr, prof_expr,
+                        "{ctx}: kept expr must not be replaced by profile_expr(p)"
+                    );
+                }
                 let ta = TemplateArg::expr(expr, Some(p));
                 assert_eq!(
                     ast.types.canonical_arg(ta),
@@ -22006,6 +22034,9 @@ template <bool B, class T = void> struct en { using type = T; };
 template <class A, class B> struct same { static constexpr bool value = false; };
 template <class T> T&& dv();
 template <class S> using gen_t = decltype(dv<S&>().generate());
+template <class U> struct eng;
+template <class S> using other = typename en<same<S, eng<unsigned>>::value>::type;
+template <class S, class = other<S>> void use_other(S&) {}
 template <class S, class E, class G = gen_t<S>> using ifs_for = typename en<same<S, E>::value>::type;
 template <class S, class E> using ifs_for_no_g = typename en<same<S, E>::value>::type;
 
@@ -22039,13 +22070,19 @@ template <class S, class = top_ifs_fn<S>> void top_fn2(S&) {}
 /// template instantiated through its class, such as `eng<unsigned>::ifs<S>`,
 /// nested/non-member aliases, and pointer/function wrappers) must keep
 /// `ArgView::Expr` with its profile rather than collapsing non-type expression
-/// arguments to `ArgView::Profile` alone, while canonicalizing use-site sugar
-/// and preserving profile identity.
+/// arguments to `ArgView::Profile` alone, must keep the alias's own expression
+/// rather than an earlier declaration sharing the same `ProfileId`, and must
+/// canonicalize use-site sugar while preserving profile identity.
 #[test]
+#[allow(clippy::too_many_lines, reason = "compat 19 and 22 alias root and shared-profile test")]
 fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::types::{ArgView, TemplateArg};
     use kiln_ast::written_refs::SubstKind;
+
+    const OTHER_LINE: u32 = 7;
+    const IFS_FOR_LINE: u32 = 9;
+    const IFS_FOR_NO_G_LINE: u32 = 10;
 
     for clang_compat in [19, 22] {
         let opts = ParseOptions {
@@ -22070,10 +22107,13 @@ fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
                 assert_eq!(root.len(), 1, "compat={clang_compat}\n{dump}");
                 let ty = root[0].as_type().expect("alias root type");
                 let mut en_args = Vec::new();
-                collect_wp4824_en_arg0s(ast, ty, &mut en_args);
+                collect_wp4824_tmpl_arg0s(ast, ty, "en", &mut en_args);
                 assert_wp4824_expr_with_profile(
                     ast,
+                    sm,
                     &en_args,
+                    IFS_FOR_LINE,
+                    Some(OTHER_LINE),
                     &format!("compat={clang_compat} alias root\n{dump}"),
                 );
             }
@@ -22092,18 +22132,27 @@ fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
                 let kind = ast.decls.get(d).kind();
                 if kind == DeclKind::TypeAliasTemplate
                     && ast.instantiated_from(d).is_some()
-                    && ast.decls.get(d).name().as_ident().is_some_and(|s| {
-                        matches!(ast.symbols().as_str(s), "ifs" | "ifs_ptr" | "ifs_no_g" | "nifs")
-                    })
+                    && let Some(name) = ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s))
+                        .filter(|&n| matches!(n, "ifs" | "ifs_ptr" | "ifs_no_g" | "nifs"))
                 {
                     let pat = ast.template_info(d).and_then(|i| i.pattern).unwrap();
                     let u = ast.decls.typedef(pat).unwrap().underlying;
                     let mut en_args = Vec::new();
-                    collect_wp4824_en_arg0s(ast, u, &mut en_args);
+                    collect_wp4824_tmpl_arg0s(ast, u, "en", &mut en_args);
+                    let expected_line =
+                        if name == "ifs_no_g" { IFS_FOR_NO_G_LINE } else { IFS_FOR_LINE };
                     assert_wp4824_expr_with_profile(
                         ast,
+                        sm,
                         &en_args,
-                        &format!("compat={clang_compat} member alias"),
+                        expected_line,
+                        Some(OTHER_LINE),
+                        &format!("compat={clang_compat} member alias {name}"),
                     );
                     checked_aliases += 1;
                 }
@@ -22120,10 +22169,13 @@ fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
                         ast.templates.defaults.get(p1).map(TemplateArg::view)
                 {
                     let mut en_args = Vec::new();
-                    collect_wp4824_en_arg0s(ast, def_ty, &mut en_args);
+                    collect_wp4824_tmpl_arg0s(ast, def_ty, "en", &mut en_args);
                     assert_wp4824_expr_with_profile(
                         ast,
+                        sm,
                         &en_args,
+                        IFS_FOR_LINE,
+                        Some(OTHER_LINE),
                         &format!("compat={clang_compat} ctor default"),
                     );
                     checked_ctor_default = true;
@@ -22136,6 +22188,98 @@ fn wp4824_member_alias_dependent_root_keeps_expr_arg_and_profile() {
             assert!(
                 checked_ctor_default,
                 "compat={clang_compat}: missing instantiated ctor default"
+            );
+        });
+    }
+}
+
+/// WP-4824: a dependent-prior `NttpType` key root (such as `nttp-type:PairGate`
+/// with a dependent prior template argument and explicit NTTP argument) must
+/// keep `ArgView::Expr` with its profile rather than collapsing the expression
+/// argument to `ArgView::Profile` alone, must keep `PairGate`'s own expression
+/// rather than an earlier declaration sharing the same `ProfileId`, and must
+/// canonicalize use-site typedef sugar, at both Clang 19 and Clang 22
+/// compatibility modes.
+#[test]
+fn wp4824_nttp_type_dependent_root_keeps_expr_arg_and_profile() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const OTHER_GATE_LINE: u32 = 6;
+    const PAIR_GATE_NTTP_LINE: u32 = 12;
+
+    let src = "\
+template <bool B> struct Box {};
+template <class T> struct IsDef { static constexpr bool value = __is_constructible(T); };
+
+using MyInt = int;
+template <class S>
+using other_gate = Box<__is_constructible(S) && IsDef<int>::value>*;
+template <class S, class = other_gate<S>> void use_other_gate(S&) {}
+
+template <
+    class T1,
+    class T2,
+    Box<__is_constructible(T1) && IsDef<T2>::value>* = nullptr>
+struct PairGate {
+    static constexpr int ok = 1;
+};
+
+template <class S> using GateUse = PairGate<S, MyInt>;
+template <class S> int take_gate(GateUse<S>*);
+int check = PairGate<int, int>::ok;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut dep_nttp_keys = 0;
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::NttpType {
+                    continue;
+                }
+                let root = refs.subst_root(id);
+                if root.len() != 1 {
+                    continue;
+                }
+                let Some(ty) = root[0].as_type() else { continue };
+                if !ast.types.is_dependent(ty) {
+                    continue;
+                }
+                dep_nttp_keys += 1;
+                let mut box_args = Vec::new();
+                collect_wp4824_tmpl_arg0s(ast, ty, "Box", &mut box_args);
+                assert_wp4824_expr_with_profile(
+                    ast,
+                    sm,
+                    &box_args,
+                    PAIR_GATE_NTTP_LINE,
+                    Some(OTHER_GATE_LINE),
+                    &format!("compat={clang_compat} PairGate NttpType root\n{dump}"),
+                );
+            }
+            assert_eq!(
+                dep_nttp_keys, 1,
+                "compat={clang_compat}: expected 1 dependent PairGate NttpType key\n{dump}"
+            );
+            assert!(
+                dump.lines().any(|l| l.starts_with("keys  key=nttp-type:PairGate@")
+                    && l.contains("<type-parameter-0-0, int>#2")),
+                "compat={clang_compat}: expected canonical dependent PairGate NttpType key\n{dump}"
+            );
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  key=nttp-type:PairGate@")
+                    && l.contains("<type-parameter-0-0, MyInt>#2")),
+                "compat={clang_compat}: typedef sugar MyInt leaked into NttpType key identity\n{dump}"
             );
         });
     }
