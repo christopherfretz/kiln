@@ -1,10 +1,11 @@
 files=151
 spec-misses=54
+spec-misses by frame:  discarded-no-key 54
 withheld-run=170388
 inert-key-commits=5531
 dependent-no-account-commits=0
 failed-run-no-remark=0
-kind=alias keys=76836 complete=76836 no-account=0 rows=48758 unkeyed=914 failed=9818 rejected=0 diverged=0
+kind=alias keys=75668 complete=75668 no-account=0 rows=48028 unkeyed=914 failed=9818 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 153
@@ -24,7 +25,7 @@ kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=45539 complete=43650 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
+kind=partial keys=45247 complete=43358 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 1894  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 80
@@ -35,9 +36,9 @@ kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 spec-misses by template:
-  misses=19 tus=19 frame=unknown template=llvm::SmallVectorImpl::append
-  misses=19 tus=19 frame=unknown template=llvm::SmallVectorImpl::assign
-  misses=16 tus=3 frame=unknown template=llvm::function_ref::function_ref
+  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::append
+  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::assign
+  misses=16 tus=3 frame=discarded-no-key template=llvm::function_ref::function_ref
 unaccounted leaves by template family:
   kind=default unaccounted=1940 no-account=0 tus=116 template=std::__is_destructible_safe
   kind=deduce unaccounted=1110 no-account=0 tus=126 template=std::pair::pair<_T1, _T2>

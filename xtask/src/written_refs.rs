@@ -38,7 +38,7 @@ Subcommand `census`:
 
 Subcommand `llvm-support-cost`:
   Measures wall time, user CPU, and peak RSS across the 151 LLVM lib/Support TUs
-  in four modes (plain, keys, keys+dump, keys+census) at `-fclang-compat=19`.
+  in four modes (plain, keys, keys+census, keys+dump) at `-fclang-compat=19`.
   Requires KILN_LLVM19_SRC and KILN_LLVM19_BUILD (and GNU `/usr/bin/time`).
 
   --compiler <path>      kiln++ binary (default: builds kiln_driver in --profile)
@@ -119,6 +119,7 @@ pub(crate) struct DivergedStats {
 pub(crate) struct CensusReport {
     pub files: u64,
     pub spec_misses: u64,
+    pub spec_misses_by_frame: BTreeMap<String, u64>,
     pub shadow_repeat_mismatches: u64,
     pub withheld_runs: u64,
     pub inert_key_commits: u64,
@@ -133,6 +134,9 @@ pub(crate) struct CensusReport {
     pub diverged_keys: BTreeMap<(String, String), DivergedStats>,
 }
 
+const SPEC_MISS_FRAMES: [&str; 5] =
+    ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
     /// `-fkiln-dump-written-ref-census` into `self`.
@@ -144,6 +148,14 @@ impl CensusReport {
         for line in output.lines() {
             if let Some(count) = line.strip_prefix("census-spec-misses ") {
                 self.spec_misses += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-spec-miss-frame ")
+                && let Some((frame, count)) = rest.split_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.spec_misses_by_frame.entry(frame.to_owned()).or_default() += n;
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-spec-miss ") {
@@ -344,6 +356,25 @@ impl CensusReport {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
         let _ = writeln!(out, "spec-misses={}", self.spec_misses);
+        let frames = if self.spec_misses_by_frame.is_empty() {
+            "none".to_owned()
+        } else {
+            let mut parts = Vec::new();
+            for frame in SPEC_MISS_FRAMES {
+                if let Some(&n) = self.spec_misses_by_frame.get(frame)
+                    && n != 0
+                {
+                    parts.push(format!("{frame} {n}"));
+                }
+            }
+            for (frame, &n) in &self.spec_misses_by_frame {
+                if n != 0 && !SPEC_MISS_FRAMES.contains(&frame.as_str()) {
+                    parts.push(format!("{frame} {n}"));
+                }
+            }
+            if parts.is_empty() { "none".to_owned() } else { parts.join("  ") }
+        };
+        let _ = writeln!(out, "spec-misses by frame:  {frames}");
         if self.shadow_repeat_mismatches != 0 {
             let _ = writeln!(out, "shadow-repeat-mismatches={}", self.shadow_repeat_mismatches);
         }
@@ -443,6 +474,21 @@ impl CensusReport {
             }
         }
         out
+    }
+
+    fn parse_miss_frames(rest: &str, out: &mut BTreeMap<String, u64>) -> Result<(), String> {
+        let rest = rest.trim();
+        if rest == "none" {
+            return Ok(());
+        }
+        let mut it = rest.split_whitespace();
+        while let (Some(frame), Some(n)) = (it.next(), it.next()) {
+            let v: u64 = n.parse().map_err(|e| format!("bad miss frame count `{n}`: {e}"))?;
+            if v != 0 {
+                out.insert(frame.to_owned(), v);
+            }
+        }
+        Ok(())
     }
 
     /// Parses a baseline written by [`Self::format_text`].
@@ -552,6 +598,8 @@ impl CensusReport {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
             } else if let Some(v) = line.strip_prefix("spec-misses=") {
                 rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
+            } else if let Some(rest) = line.strip_prefix("spec-misses by frame:") {
+                Self::parse_miss_frames(rest, &mut rep.spec_misses_by_frame)?;
             } else if let Some(v) = line.strip_prefix("shadow-repeat-mismatches=") {
                 rep.shadow_repeat_mismatches = v
                     .parse()
@@ -692,6 +740,13 @@ impl CensusReport {
                 "{name}: shadow-repeat-mismatches rose from {} to {}",
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
+        }
+        for frame in ["instantiation", "unknown"] {
+            let g = self.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
+            let b = baseline.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
+            if g > b {
+                errs.push(format!("{name}: spec-miss frame `{frame}` rose from {b} to {g}"));
+            }
         }
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
@@ -1700,9 +1755,15 @@ census kind=partial complete=0 no_account=0 unaccounted=3 foreign=1 expanded=0 n
 census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked_attempt=1
 census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
 census-spec-misses 3
+census-spec-miss-frame instantiation 1
+census-spec-miss-frame discarded-no-key 2
+census-spec-miss count=1 frame=instantiation template=ns::Foo
+census-spec-miss count=2 frame=discarded-no-key template=ns::Foo
 census-spec-misses 2
-census-spec-miss count=3 frame=unknown template=ns::Foo
-census-spec-miss count=2 frame=unknown template=ns::operator<<
+census-spec-miss-frame committed-repeat 1
+census-spec-miss-frame discarded-no-key 1
+census-spec-miss count=1 frame=committed-repeat template=ns::operator<<
+census-spec-miss count=1 frame=discarded-no-key template=ns::operator<<
 census-leaf kind=partial unaccounted=2 no_account=1 template=ns::Bar
 census-diverged kind=deduce count=1 template=ns::Baz
 census-withheld-run 4
@@ -1714,18 +1775,31 @@ census-shadow-repeat-mismatches 1
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
         assert_eq!(rep.spec_misses, 5);
+        assert_eq!(rep.spec_misses_by_frame.get("instantiation").copied(), Some(1));
+        assert_eq!(rep.spec_misses_by_frame.get("committed-repeat").copied(), Some(1));
+        assert_eq!(rep.spec_misses_by_frame.get("discarded-no-key").copied(), Some(3));
         assert_eq!(rep.shadow_repeat_mismatches, 1);
         assert_eq!(rep.withheld_runs, 4);
         assert_eq!(rep.inert_key_commits, 2);
         assert_eq!(rep.dependent_no_account_commits, 1);
         assert_eq!(rep.failed_run_no_remark, 3);
         assert_eq!(
-            rep.spec_misses_by_template[&("ns::Foo".to_owned(), "unknown".to_owned())],
-            SpecMissGroup { misses: 3, tus: 1 }
+            rep.spec_misses_by_template[&("ns::Foo".to_owned(), "instantiation".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
         );
         assert_eq!(
-            rep.spec_misses_by_template[&("ns::operator<<".to_owned(), "unknown".to_owned())],
+            rep.spec_misses_by_template[&("ns::Foo".to_owned(), "discarded-no-key".to_owned())],
             SpecMissGroup { misses: 2, tus: 1 }
+        );
+        assert_eq!(
+            rep.spec_misses_by_template
+                [&("ns::operator<<".to_owned(), "committed-repeat".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
+        );
+        assert_eq!(
+            rep.spec_misses_by_template
+                [&("ns::operator<<".to_owned(), "discarded-no-key".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
         );
         assert_eq!(
             rep.unaccounted_leaves[&("partial".to_owned(), "ns::Bar".to_owned())],
@@ -1777,22 +1851,27 @@ census-shadow-repeat-mismatches 1
     }
 
     #[test]
-    fn spec_miss_rise_gate_names_template_and_allows_decrease() {
+    fn spec_miss_rise_gate_checks_both_template_and_frame_and_allows_decrease() {
         let tu1 = "\
 census-spec-misses 2
-census-spec-miss count=2 frame=unknown template=llvm::Foo
+census-spec-miss-frame discarded-no-key 2
+census-spec-miss count=2 frame=discarded-no-key template=llvm::Foo
 ";
         let tu2 = "\
 census-spec-misses 3
-census-spec-miss count=1 frame=unknown template=llvm::Foo
-census-spec-miss count=2 frame=unknown template=llvm::Bar
+census-spec-miss-frame discarded-no-key 1
+census-spec-miss-frame keyless-frame 2
+census-spec-miss count=1 frame=discarded-no-key template=llvm::Foo
+census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
 ";
         let mut base = CensusReport { files: 2, ..Default::default() };
         base.ingest(tu1);
         base.ingest(tu2);
         assert_eq!(base.spec_misses, 5);
+        assert_eq!(base.spec_misses_by_frame.get("discarded-no-key").copied(), Some(3));
+        assert_eq!(base.spec_misses_by_frame.get("keyless-frame").copied(), Some(2));
         assert_eq!(
-            base.spec_misses_by_template[&("llvm::Foo".to_owned(), "unknown".to_owned())],
+            base.spec_misses_by_template[&("llvm::Foo".to_owned(), "discarded-no-key".to_owned())],
             SpecMissGroup { misses: 3, tus: 2 }
         );
         let parsed = CensusReport::parse_text(&base.format_text()).expect("parse");
@@ -1804,30 +1883,56 @@ census-spec-miss count=2 frame=unknown template=llvm::Bar
         // Decreased passes.
         let mut better = base.clone();
         better.spec_misses = 3;
+        *better.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() = 1;
         better
             .spec_misses_by_template
-            .get_mut(&("llvm::Foo".to_owned(), "unknown".to_owned()))
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
             .unwrap()
             .misses = 1;
         assert!(better.check_regressions(&base, "llvm-support-cxx17").is_empty());
 
-        // Refining `frame=unknown` to a concrete frame without raising misses passes.
+        // Refining a non-gated frame to another non-gated frame without raising
+        // template counts passes.
         let mut refined = base.clone();
         let foo = refined
             .spec_misses_by_template
-            .remove(&("llvm::Foo".to_owned(), "unknown".to_owned()))
+            .remove(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
             .unwrap();
         refined
             .spec_misses_by_template
-            .insert(("llvm::Foo".to_owned(), "deduction".to_owned()), foo);
+            .insert(("llvm::Foo".to_owned(), "committed-repeat".to_owned()), foo);
+        refined.spec_misses_by_frame.remove("discarded-no-key");
+        refined.spec_misses_by_frame.insert("committed-repeat".to_owned(), 3);
         assert!(refined.check_regressions(&base, "llvm-support-cxx17").is_empty());
+
+        // Per-frame gate catches a rise in `instantiation` even when per-template
+        // totals stay flat.
+        let mut rose_frame = base.clone();
+        *rose_frame.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() -= 1;
+        rose_frame.spec_misses_by_frame.insert("instantiation".to_owned(), 1);
+        rose_frame
+            .spec_misses_by_template
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap()
+            .misses -= 1;
+        rose_frame.spec_misses_by_template.insert(
+            ("llvm::Foo".to_owned(), "instantiation".to_owned()),
+            SpecMissGroup { misses: 1, tus: 1 },
+        );
+        let fregs = rose_frame.check_regressions(&base, "llvm-support-cxx17");
+        assert_eq!(fregs.len(), 1);
+        assert!(
+            fregs[0].contains("spec-miss frame `instantiation` rose from 0 to 1"),
+            "unexpected error: {fregs:?}"
+        );
 
         // Existing template rising fails and names the template.
         let mut rose_existing = base.clone();
         rose_existing.spec_misses += 1;
+        *rose_existing.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() += 1;
         rose_existing
             .spec_misses_by_template
-            .get_mut(&("llvm::Foo".to_owned(), "unknown".to_owned()))
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
             .unwrap()
             .misses += 1;
         let regs = rose_existing.check_regressions(&base, "llvm-support-cxx17");
@@ -1837,11 +1942,14 @@ census-spec-miss count=2 frame=unknown template=llvm::Bar
             "unexpected error: {regs:?}"
         );
 
-        // New template rising from 0 fails and names it even if total did not rise.
+        // New template rising from 0 fails and names it even if total did not rise,
+        // and also reports a gated frame rise (`unknown`) when both occur.
         let mut rose_new = base.clone();
+        *rose_new.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() -= 1;
+        rose_new.spec_misses_by_frame.insert("unknown".to_owned(), 1);
         rose_new
             .spec_misses_by_template
-            .get_mut(&("llvm::Foo".to_owned(), "unknown".to_owned()))
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
             .unwrap()
             .misses -= 1;
         rose_new.spec_misses_by_template.insert(
@@ -1849,10 +1957,14 @@ census-spec-miss count=2 frame=unknown template=llvm::Bar
             SpecMissGroup { misses: 1, tus: 1 },
         );
         let nregs = rose_new.check_regressions(&base, "conformance-written-refs");
-        assert_eq!(nregs.len(), 1);
+        assert_eq!(nregs.len(), 2);
         assert!(
-            nregs[0].contains("llvm::NewMiss") && nregs[0].contains("rose from 0 to 1"),
-            "unexpected error: {nregs:?}"
+            nregs.iter().any(|e| e.contains("llvm::NewMiss") && e.contains("rose from 0 to 1")),
+            "missing template regression: {nregs:?}"
+        );
+        assert!(
+            nregs.iter().any(|e| e.contains("spec-miss frame `unknown` rose from 0 to 1")),
+            "missing frame regression: {nregs:?}"
         );
     }
 

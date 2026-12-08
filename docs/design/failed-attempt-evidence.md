@@ -656,9 +656,9 @@ with the extra full text dump), while the compact census dump (`(iii) -fkiln-dum
 adds negligible wall time (within 0.6% run-to-run variance) and `~0.9%` sum RSS on top of
 `(ii) -fkiln-written-ref-keys`. Census baseline across all 151
 TUs (`tests/written_refs_census/llvm-support-cxx17.txt`, `-fclang-compat=19`): 54
-`spec-misses` across 3 templates (`llvm::SmallVectorImpl::append` 19,
-`llvm::SmallVectorImpl::assign` 19, `llvm::function_ref::function_ref` 16), 198,542
-committed keys (76,836 alias, 41,512 deduce, 34,655 default, 45,539 partial), 1,914
+`spec-misses` (all `frame=discarded-no-key`: `llvm::SmallVectorImpl::append` 19,
+`llvm::SmallVectorImpl::assign` 19, `llvm::function_ref::function_ref` 16), 197,082
+committed keys (75,668 alias, 41,512 deduce, 34,655 default, 45,247 partial), 1,914
 diverged deduction keys, 170,388 withheld dependent runs, 5,531 inert key commits, 0
 dependent no-account commits, and 0 failed-run un-remarked twins.
 

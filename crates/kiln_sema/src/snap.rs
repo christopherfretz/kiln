@@ -276,7 +276,7 @@ macro_rules! sema_fields {
                 requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
-                pending_friend_cmp, friend_template_apart, range_for_outer_depth, unevaluated, immediate,
+                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, classified_call_ref, extend_collector, agg_error_mark,

@@ -97,6 +97,13 @@ impl Sema<'_, '_> {
         if outer_depth.is_none() {
             self.range_for_outer_depth = Some(self.clang_scope_depth());
         }
+        let take_outer_scopes = self.inst_outer_scopes.is_none();
+        let saved_scopes = if take_outer_scopes {
+            self.inst_outer_scopes = Some(std::mem::take(&mut self.scopes));
+            crate::scope::ScopeStack::default()
+        } else {
+            std::mem::take(&mut self.scopes)
+        };
         let imm = self.take_immediate_state(true);
         let classes = std::mem::take(&mut self.classes);
         self.suspended_classes.push(classes);
@@ -113,7 +120,7 @@ impl Sema<'_, '_> {
             false
         };
         let saved = SavedState {
-            scopes: std::mem::take(&mut self.scopes),
+            scopes: saved_scopes,
             ctx: Some(self.ctx),
             func: None,
             unevaluated: std::mem::take(&mut self.unevaluated),
@@ -180,7 +187,11 @@ impl Sema<'_, '_> {
         let r = self.setting_aside_uses_outside(&[], f);
         self.lambda_base = lambda_base;
         self.access_ctx = access_ctx;
-        self.scopes = saved.scopes;
+        self.scopes = if take_outer_scopes {
+            self.inst_outer_scopes.take().unwrap_or_default()
+        } else {
+            saved.scopes
+        };
         self.ctx = saved.ctx.unwrap_or(self.ast.tu);
         self.func =
             if saved_fn_pushed { self.fn_saved.pop().and_then(|s| s.func) } else { saved.func };
@@ -736,7 +747,7 @@ impl Sema<'_, '_> {
                 // dependent names is its own occurrence there (§18.9.4).
                 let scope = written::WrittenScope {
                     anchor: at,
-                    ..written::WrittenScope::after(written_at)
+                    ..written::WrittenScope::expansion(written_at)
                 };
                 sub.with_written_scope(scope, |sub| sub.ty(u, at))
             })
@@ -880,11 +891,12 @@ impl Sema<'_, '_> {
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
-        self.key_scopes.replaying_alias_root = true;
+        let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
         let result = substitute(self);
-        self.key_scopes.replaying_alias_root = false;
-        self.ast.written_refs.set_on(true);
+        self.key_scopes.replaying_alias_root = was_replaying;
+        self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
@@ -3281,7 +3293,7 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let mut pats = Vec::with_capacity(1 + exprs.len());
-                let scope = written::WrittenScope::after(b.loc);
+                let scope = written::WrittenScope::expansion(b.loc);
                 pats.push(crate::templ::pack_empty::PackPattern::ScopedType(b.ty, b.loc, scope));
                 pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
                 let elems = self.expand_patterns(&pats, None, false, |s| {
@@ -3345,7 +3357,7 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             // The base's type is written after its start (§5.8).
-            let scope = written::WrittenScope::after(b.loc);
+            let scope = written::WrittenScope::expansion(b.loc);
             let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
                 && !self.sema.ast.types.is_dependent(b.ty);
             let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {

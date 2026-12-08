@@ -24,16 +24,30 @@ fn parse(src: &str) -> (Ast, Arc<Interner>) {
 }
 
 fn parse_in(src: &str, interner: &Arc<Interner>) -> Ast {
+    parse_in_std(src, interner, ParseOptions::default().std)
+}
+
+fn parse_std(src: &str, std: kiln_lex::Std) -> (Ast, Arc<Interner>) {
+    let interner = Arc::new(Interner::new());
+    (parse_in_std(src, &interner, std), interner)
+}
+
+fn parse_in_std(src: &str, interner: &Arc<Interner>, std: kiln_lex::Std) -> Ast {
+    let (ast, diags) = parse_std_raw(src, interner, std);
+    assert!(diags.is_empty(), "unexpected diagnostics under {std:?}: {diags:?}");
+    ast
+}
+
+fn parse_std_raw(src: &str, interner: &Arc<Interner>, std: kiln_lex::Std) -> (Ast, Vec<String>) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let opts = ParseOptions::default();
+    let opts = ParseOptions { std, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let ast = parse_file(&sm, interner, file, &engine, target, &opts);
-    let diags: Vec<String> = sink.take().iter().map(|d| d.message.clone()).collect();
-    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
-    ast
+    let diags = sink.take().iter().map(|d| d.message.clone()).collect();
+    (ast, diags)
 }
 
 /// The simple name of `d`.
@@ -295,5 +309,127 @@ fn anonymous_union_member_is_not_name_independent() {
     assert!(got.len() >= 8, "{got:?}");
     for (in_anonymous, independent) in got {
         assert_eq!(independent, !in_anonymous);
+    }
+}
+
+/// [over.match.oper]/3.4, spec/ast.md §8.5 (WP-4766): rewritten operator names
+/// (`operator==` for `!=`, `operator<=>` for `<`, `>`, `<=`, `>=`) are looked
+/// up and recorded in `OperLookups` only from C++20 onward. Under C++17,
+/// dependent `!=` expressions (binary operators, NTTP `static_assert(A != 0u)`,
+/// and fold-expressions) record only direct `operator!=` candidates and never
+/// `operator==`; direct `operator==` on `==` is still recorded in both modes.
+#[test]
+fn dependent_operator_rewrites_respect_language_mode() {
+    use kiln_lex::Std;
+
+    const REPRO: &str = "\
+namespace legacy {
+  struct Num { int v; };
+  bool operator==(Num, Num);
+  template<class T> bool differ(T a, T b) { return a != b; }
+  template<auto A> int nonzero() { static_assert(A != 0u); return 0; }
+  template<class T> bool same(T a, T b) { return a == b; }
+  template<class... X> bool fold_ne(X... a) { return (... != a); }
+}
+namespace direct {
+  struct Box { int v; };
+  bool operator==(Box, Box);
+  bool operator!=(Box, Box);
+  template<class T> bool differ(T a, T b) { return a != b; }
+  template<class... X> bool fold_ne(X... a) { return (... != a); }
+}
+int ok = legacy::nonzero<1u>();
+";
+    const REL20: &str = "\
+namespace ord {
+  struct S {};
+  int operator<=>(S, S);
+  template<class T> bool lt(T a, T b) { return a < b; }
+  template<class T> bool le(T a, T b) { return a <= b; }
+  template<class T> bool gt(T a, T b) { return a > b; }
+  template<class T> bool ge(T a, T b) { return a >= b; }
+}
+";
+
+    let collect_sets = |ast: &Ast, i: &Interner, k: ExprKind| -> Vec<Vec<String>> {
+        exprs(ast)
+            .filter(|&e| ast.exprs.get(e).kind() == k)
+            .filter_map(|e| ast.dependent_oper_candidates(e))
+            .map(|cs| cs.iter().map(|c| name(ast, i, c.decl)).collect())
+            .collect()
+    };
+
+    let (ast17, i17) = parse_std(REPRO, Std::Cxx17);
+    assert_eq!(
+        collect_sets(&ast17, &i17, ExprKind::BinaryOperator),
+        vec![vec![], vec![], vec!["operator==".to_owned()], vec!["operator!=".to_owned()],],
+        "C++17: legacy differ/nonzero have no operator==; same keeps ==; direct differ keeps !="
+    );
+    assert_eq!(
+        collect_sets(&ast17, &i17, ExprKind::CXXFoldExpr),
+        vec![vec![], vec!["operator!=".to_owned()]],
+        "C++17: folds over != must not include operator=="
+    );
+
+    let (ast20, i20) = parse_std(REPRO, Std::Cxx20);
+    assert_eq!(
+        collect_sets(&ast20, &i20, ExprKind::BinaryOperator),
+        vec![
+            vec!["operator==".to_owned()],
+            vec!["operator==".to_owned()],
+            vec!["operator==".to_owned()],
+            vec!["operator!=".to_owned(), "operator==".to_owned()],
+        ],
+        "C++20: != records rewritten operator== alongside any direct operator!="
+    );
+    assert_eq!(
+        collect_sets(&ast20, &i20, ExprKind::CXXFoldExpr),
+        vec![vec!["operator==".to_owned()], vec!["operator!=".to_owned(), "operator==".to_owned()]],
+        "C++20: folds over != include rewritten operator=="
+    );
+
+    let (rel_ast, rel_i) = parse_std(REL20, Std::Cxx20);
+    assert_eq!(
+        collect_sets(&rel_ast, &rel_i, ExprKind::BinaryOperator),
+        vec![vec!["operator<=>".to_owned()]; 4],
+        "C++20: relational operators record rewritten operator<=>"
+    );
+}
+
+/// [over.match.oper]/3.4 (WP-4766): overload resolution itself rejects
+/// rewritten `!=` (from `operator==`) and reversed `==` (member and non-member)
+/// in C++17 and accepts them in C++20, for both direct and dependent calls.
+#[test]
+fn dependent_operator_overload_rewrites_respect_language_mode() {
+    use kiln_lex::Std;
+
+    const NE_INST: &str = "\
+namespace legacy {
+  struct Num { int v; };
+  bool operator==(Num, Num);
+  template<class T> bool differ(T a, T b) { return a != b; }
+}
+bool r1 = legacy::Num{1} != legacy::Num{2};
+bool r2 = legacy::differ(legacy::Num{1}, legacy::Num{2});
+";
+    const REV_EQ: &str = "\
+struct A {};
+struct B { bool operator==(A) const; };
+struct C {};
+bool operator==(C, A);
+template<class X, class Y> bool same(X x, Y y) { return x == y; }
+bool r1 = A{} == B{};
+bool r2 = same(A{}, B{});
+bool r3 = A{} == C{};
+bool r4 = same(A{}, C{});
+";
+    for (label, src) in [("ne_inst", NE_INST), ("rev_eq", REV_EQ)] {
+        let i17 = Arc::new(Interner::new());
+        let (_, diags17) = parse_std_raw(src, &i17, Std::Cxx17);
+        assert!(!diags17.is_empty(), "C++17 must reject {label}");
+
+        let i20 = Arc::new(Interner::new());
+        let (_, diags20) = parse_std_raw(src, &i20, Std::Cxx20);
+        assert!(diags20.is_empty(), "C++20 must accept {label}: {diags20:?}");
     }
 }

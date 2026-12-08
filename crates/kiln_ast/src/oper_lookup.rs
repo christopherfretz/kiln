@@ -172,6 +172,11 @@ impl OperLookups {
         self.set_of(e).map(|id| self.candidates(id))
     }
 
+    /// The candidates recorded for dependent range-for statement `s` ([`Self::set_of_stmt`]).
+    pub fn of_stmt(&self, s: StmtId) -> Option<&[OperCandidate]> {
+        self.set_of_stmt(s).map(|id| self.candidates(id))
+    }
+
     /// The number of expressions with a set.
     pub fn len(&self) -> usize {
         self.by_expr.len()
@@ -207,6 +212,14 @@ impl crate::Ast {
     /// argument-dependent lookup only.
     pub fn dependent_oper_candidates(&self, e: ExprId) -> Option<&[OperCandidate]> {
         self.templates.oper_lookups.of(e)
+    }
+
+    /// The non-member operator functions (`!=`, `==`, `++`, `*`) the
+    /// unqualified lookup at the template's definition found for dependent
+    /// range-for statement `s` ([temp.dep.candidate], §18.15.2): `None` when
+    /// none was recorded (a non-dependent range-for or another statement).
+    pub fn dependent_stmt_oper_candidates(&self, s: StmtId) -> Option<&[OperCandidate]> {
+        self.templates.oper_lookups.of_stmt(s)
     }
 }
 

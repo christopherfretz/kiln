@@ -1716,14 +1716,19 @@ impl WrittenRefs {
             );
         }
         self.dump_unkeyed_census(&mut out);
-        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
-        let mut misses_by_template: BTreeMap<String, usize> = BTreeMap::new();
+        self.dump_spec_miss_census(&mut out);
+        let mut misses_by_template: BTreeMap<(String, super::SpecMissFrame), usize> =
+            BTreeMap::new();
         for miss in self.spec_misses() {
             let family = Self::census_template_family(ast, &names, miss.spec);
-            *misses_by_template.entry(family).or_default() += 1;
+            *misses_by_template.entry((family, miss.frame)).or_default() += 1;
         }
-        for (tmpl, count) in misses_by_template {
-            let _ = writeln!(out, "census-spec-miss count={count} frame=unknown template={tmpl}");
+        for ((tmpl, frame), count) in misses_by_template {
+            let _ = writeln!(
+                out,
+                "census-spec-miss count={count} frame={} template={tmpl}",
+                frame.spelling()
+            );
         }
         for ((kind, tmpl), (unacc, na)) in leaves {
             let _ = writeln!(
@@ -1743,6 +1748,16 @@ impl WrittenRefs {
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         out
+    }
+
+    fn dump_spec_miss_census(&self, out: &mut String) {
+        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
+        for frame in super::SpecMissFrame::ALL {
+            let n = self.spec_misses().iter().filter(|m| m.frame == frame).count();
+            if n != 0 {
+                let _ = writeln!(out, "census-spec-miss-frame {} {n}", frame.spelling());
+            }
+        }
     }
 
     fn census_template_family(

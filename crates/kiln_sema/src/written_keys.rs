@@ -31,8 +31,8 @@ use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry, PatternNode,
     QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
     SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -700,7 +700,7 @@ fn shadow_repeat_delegations_consistent(
 pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
-    pub(crate) miss: Option<DeclId>,
+    pub(crate) miss: Option<(DeclId, SpecMissFrame)>,
     pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
@@ -1691,6 +1691,9 @@ impl Sema<'_, '_> {
     }
 
     fn in_deduced_default_attempt(&self) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
         let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
         self.key_scope_records(KeyScopeId(attempt.caller.index))
             && matches!(
@@ -3619,13 +3622,51 @@ impl Sema<'_, '_> {
     }
 
     /// Copies the dependent lookups already performed when the
-    /// enclosing class instantiated a member alias template's type-id.
-    /// An ordinary row for the exact enclosing specialization supplies
-    /// the target and naming class even when the alias no longer sees
-    /// the original dependent type.
+    /// enclosing class instantiated a member alias template's type-id
+    /// (WP-4657).
     pub(crate) fn replay_member_alias_type_rows(
         &mut self,
         id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::Alias,
+            RegionPart::AliasType,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Copies the dependent lookups already performed when the
+    /// enclosing class instantiated a member template's default template
+    /// argument (WP-4659).
+    pub(crate) fn replay_member_default_arg_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::DefaultArg,
+            RegionPart::DefaultArg,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Shared implementation for [`Self::replay_member_alias_type_rows`] and
+    /// [`Self::replay_member_default_arg_rows`]: copies uncovered region rows
+    /// from the exact enclosing class specialization(s) and computes member
+    /// routes for class-member bindings, charging key-scoped misses whenever a
+    /// required route is missing (fail-closed).
+    fn replay_member_enclosing_rows(
+        &mut self,
+        id: KeyScopeId,
+        kind: SubstKind,
+        part: RegionPart,
         context_pairs: &[(DeclId, DeclId)],
         failed: bool,
     ) {
@@ -3633,8 +3674,7 @@ impl Sema<'_, '_> {
             return;
         }
         let scope = &self.key_scopes.scopes[id.0 as usize];
-        let Some(region) = self.written_key_pattern_region(scope.region_decl, SubstKind::Alias)
-        else {
+        let Some(region) = self.written_key_pattern_region(scope.region_decl, kind) else {
             return;
         };
         let refs = &self.ast.written_refs;
@@ -3649,10 +3689,8 @@ impl Sema<'_, '_> {
             }))
             .collect();
         let mut entries: Vec<_> = refs
-            .subst_region_for(region, SubstKind::Alias)
-            .filter_map(|(entry, part, _)| {
-                (part == RegionPart::AliasType && !covered.contains(&entry)).then_some(entry)
-            })
+            .subst_region_for(region, kind)
+            .filter_map(|(entry, p, _)| (p == part && !covered.contains(&entry)).then_some(entry))
             .collect();
         if entries.is_empty() {
             return;
@@ -3660,9 +3698,9 @@ impl Sema<'_, '_> {
         entries.sort_unstable();
         entries.dedup();
         // An uncovered dependent type-member lookup needs a binding or a
-        // miss on a completed alias. On a failed alias, later unreached
-        // entries are accounted as after-failure, so only entries replayed
-        // from the enclosing class require complete routes.
+        // miss on a completed key. On a failed key, later unreached entries
+        // are accounted as after-failure, so only entries replayed from the
+        // enclosing class require complete routes.
         let mut needs_route: FxHashSet<_> = if failed {
             FxHashSet::default()
         } else {
@@ -3691,17 +3729,35 @@ impl Sema<'_, '_> {
         outer.sort_unstable_by_key(|&(id, _)| id);
         let mut routed = FxHashSet::default();
         for (_, mut row) in outer {
-            needs_route.insert(row.entry);
-            if row.routes.is_none()
-                && let Some(class) = row.naming_class
-            {
+            let is_direct_enum_const = row.how == kiln_ast::written_refs::RefLookup::Qualified
+                && self.ast.written_refs.get(row.entry).qualifier.link() != QualLink::None
+                && row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
+                && row.naming_class.is_none()
+                && row.found.is_none();
+            let requires_route = !is_direct_enum_const && row.flags & SPEC_BUILTIN == 0;
+            if requires_route {
+                needs_route.insert(row.entry);
+            }
+            let using_owner = row.found.and_then(|found| {
+                (self.kind_of(found) == DeclKind::UsingShadow)
+                    .then(|| self.ast.decls.get(found).ctx())
+                    .flatten()
+                    .filter(|&ctx| {
+                        kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                            && context_pairs
+                                .iter()
+                                .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
+                    })
+            });
+            let needs_member_routes = row.routes.is_none()
+                || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
+            if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
                 let role = self.ast.written_refs.get(row.entry).role;
                 row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
             }
             let scope = self.key_scope_ref(id, row.entry, None);
             if self.key_scope_push(scope, row).is_some()
-                && (row.flags & SPEC_BUILTIN != 0
-                    || self.ast.written_refs.subst_routes_complete(&row))
+                && (!requires_route || self.ast.written_refs.subst_routes_complete(&row))
             {
                 routed.insert(row.entry);
             }
@@ -4585,6 +4641,18 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the innermost owning key scope is a `Skip` repeat of an
+    /// already-committed substitution key (WP-4665, WP-4788).
+    pub(crate) fn is_active_committed_repeat_key(&self) -> bool {
+        let Some(owner) = self.written_key_owner() else { return false };
+        if owner.0 < self.key_scopes.silenced() {
+            return false;
+        }
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        s.mode == KeyMode::Skip
+            && self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra).is_some()
+    }
+
     /// Flags a `Skip` repeat of an already-committed key when a concrete lookup
     /// binding is not covered by the committed key's rows (WP-4665).
     pub(crate) fn note_skip_uncovered_binding(
@@ -4837,34 +4905,38 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A pack sweep or an ordering trial discards its own substitutions,
+    /// A pack sweep, an ordering trial, or a non-recording tooling replay
+    /// (such as [`Sema::replay_alias_key_root`] or any scope with
+    /// `written_refs` temporarily turned off) discards its own substitutions,
     /// including transparent requirement/lambda/binding frames pushed while
-    /// sweeping its pattern (WP-4254 H8). An independent nested instantiation,
-    /// satisfaction check, or nested partial-specialization deduction still
-    /// does real work.
+    /// sweeping its pattern (WP-4254 H8, WP-4757). An independent nested
+    /// instantiation, satisfaction check, or nested partial-specialization
+    /// deduction outside a non-recording replay still does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
-            self.inst.stack.frames.get(depth..).is_some_and(|fs| {
-                fs.iter().all(|f| {
-                    if f.key_scope > below {
-                        return false;
-                    }
-                    match f.kind {
-                        FrameKind::LambdaSubstitution
-                        | FrameKind::BindingInit
-                        | FrameKind::RequirementInstantiation
-                        | FrameKind::DefaultArgChecking
-                        | FrameKind::PriorArgSubstitution
-                        | FrameKind::BuildingDeductionGuides
-                        | FrameKind::PartialOrderingTtp => true,
-                        FrameKind::ConstraintSubstitution => {
-                            self.kind_of(f.entity) == DeclKind::RequiresExprBody
+        self.key_scopes.replaying_alias_root
+            || !self.records_written_refs()
+            || self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
+                self.inst.stack.frames.get(depth..).is_some_and(|fs| {
+                    fs.iter().all(|f| {
+                        if f.key_scope > below {
+                            return false;
                         }
-                        _ => false,
-                    }
+                        match f.kind {
+                            FrameKind::LambdaSubstitution
+                            | FrameKind::BindingInit
+                            | FrameKind::RequirementInstantiation
+                            | FrameKind::DefaultArgChecking
+                            | FrameKind::PriorArgSubstitution
+                            | FrameKind::BuildingDeductionGuides
+                            | FrameKind::PartialOrderingTtp => true,
+                            FrameKind::ConstraintSubstitution => {
+                                self.kind_of(f.entity) == DeclKind::RequiresExprBody
+                            }
+                            _ => false,
+                        }
+                    })
                 })
             })
-        })
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -5162,8 +5234,8 @@ mod tests {
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
     use kiln_ast::written_refs::{
-        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SubstKind, SubstRef,
-        WrittenRef, WrittenRefId,
+        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SpecMissFrame,
+        SubstKind, SubstRef, WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};
@@ -5281,7 +5353,10 @@ mod tests {
                 s.pop_inst_frame();
                 assert_eq!(
                     s.ast.written_refs.spec_misses(),
-                    &[SpecMiss { spec: tu, at }, SpecMiss { spec: tu, at: poi }]
+                    &[
+                        SpecMiss { spec: tu, at, frame: SpecMissFrame::KeylessFrame },
+                        SpecMiss { spec: tu, at: poi, frame: SpecMissFrame::KeylessFrame },
+                    ]
                 );
             });
         }
@@ -5971,6 +6046,63 @@ mod tests {
         });
     }
 
+    /// WP-4757: canonical-root replay (`replaying_alias_root`) and any scope
+    /// with `written_refs` temporarily turned off stay inside
+    /// `in_written_resolution_trial()` even across nested `AliasTemplate`
+    /// frames, so enclosing `WrittenLookupAttempt`s receive neither phantom
+    /// occurrences nor inflated `bound_lookups` nor spurious `SpecMiss`es.
+    #[test]
+    fn non_recording_alias_root_replay_stays_in_trial() {
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let e = entry(s);
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, t, t, Loc::INVALID));
+            s.push_test_written_attempt(t);
+            assert!(!s.in_written_resolution_trial());
+
+            // Simulate `replay_alias_key_root` pushing a nested AliasTemplate frame.
+            let outer_mark = s.attempt_carry_mark();
+            s.key_scope_suspend();
+            let pattern_nodes = s.ast.written_refs.set_pattern_nodes(false);
+            let was_on = s.ast.written_refs.is_on();
+            s.ast.written_refs.set_on(false);
+            s.key_scopes.replaying_alias_root = true;
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+
+            assert!(s.in_written_resolution_trial());
+            let replay_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            s.note_written_spec_miss(Loc::from_raw(12), true);
+            assert!(!s.finish_still_dependent_carry(e, replay_mark));
+
+            s.pop_inst_frame();
+            s.key_scopes.replaying_alias_root = false;
+            s.ast.written_refs.set_on(was_on);
+            s.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            s.key_scope_resume();
+
+            // Also verify `written_refs.set_on(false)` alone (e.g. redecl /
+            // friend-form probes without `replaying_alias_root`).
+            s.ast.written_refs.set_on(false);
+            assert!(s.in_written_resolution_trial());
+            let off_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            assert!(!s.finish_still_dependent_carry(e, off_mark));
+            s.ast.written_refs.set_on(true);
+
+            // Outer carry mark observes zero bound lookups from the non-recording scopes.
+            assert!(!s.finish_still_dependent_carry(e, outer_mark));
+
+            let att = s.end_written_substitution_attempt(true).expect("attempt");
+            assert!(att.occurrences.is_empty());
+            assert!(att.missed_locs.is_empty());
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            s.pop_inst_frame();
+        });
+    }
+
     /// PR1 carry-forward: `SubstFail::NO_CHILD` (`u16::MAX` = 65535) collides
     /// with a delegation index at the u16 boundary. Index 65534 commits with
     /// `child == 65534`; index 65535 withholds the key.
@@ -6213,20 +6345,26 @@ mod tests {
     #[test]
     fn replayed_memo_miss_delegates_to_committed_failed_key() {
         use crate::written_memos::WrittenMemoFact;
+        use kiln_ast::types::TemplateArg;
         use kiln_ast::written_refs::{FailReason, RegionPart, RegionSpan, SubstDelegation};
+        use kiln_ast::{QualType, TypeId};
         use kiln_diag::DiagId;
+
+        let arg = |s: &mut Sema<'_, '_>, ty: TypeId| {
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::unqual(ty))])
+        };
+        let fail_close = super::CloseKind::Failed {
+            reason: FailReason::diagnostic(DiagId::sema_no_member),
+            reached: &[],
+            stable: true,
+        };
 
         with_sema(|s| {
             let t = s.ast.tu;
             let w = entry(s);
             let at = s.ast.written_refs.get(w).range.lo;
-            let a0 = s.ast.types.arg_list(&[]);
-            let a1 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
-            )]);
-            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
-            )]);
+            let (a0, a1, a2) =
+                (s.ast.types.arg_list(&[]), arg(s, TypeId::INT), arg(s, TypeId::CHAR));
             s.ast.written_refs.set_subst_region(
                 t,
                 &[RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 }],
@@ -6235,21 +6373,15 @@ mod tests {
 
             // Absent failed key: keeps ordinary SpecMiss.
             s.replay_alias_written_memo_with_args(&fact, t, Some(a0));
-            assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
+            assert_eq!(
+                s.ast.written_refs.spec_misses(),
+                &[SpecMiss { spec: t, at, frame: SpecMissFrame::Instantiation }]
+            );
 
             // Commit one failed Alias key for `(t, a0)` covering `w` at `at`.
             let fid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
             s.key_scope_unresolved_or_poison(w, sref(s, fid.0));
-            let _ = s
-                .close_attempt_key(
-                    fid,
-                    super::CloseKind::Failed {
-                        reason: FailReason::diagnostic(DiagId::sema_no_member),
-                        reached: &[],
-                        stable: true,
-                    },
-                )
-                .unwrap();
+            let _ = s.close_attempt_key(fid, fail_close).unwrap();
 
             // Exact identity match (`a0`): delegates to `(t, a0)` without adding a miss.
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
@@ -6265,16 +6397,15 @@ mod tests {
 
             // Different args (`a2`) or missing args (`None`) at the SAME location
             // must NOT delegate to `(t, a0)` and must keep the ordinary SpecMiss!
-            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
-            )]);
+            let a3 = arg(s, TypeId::BOOL);
             let other_owner = dummy_fn_template(s, 1);
             let other_fact = [WrittenMemoFact::miss(Some(other_owner), at)];
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
             let second_scope = s.key_scope_open(SubstKind::Alias, t, a3, 0, None).unwrap();
             s.replay_alias_written_memo(&other_fact, t);
             assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
-            assert!(s.ast.written_refs.spec_misses().contains(&SpecMiss { spec: other_owner, at }));
+            let expected = SpecMiss { spec: other_owner, at, frame: SpecMissFrame::Instantiation };
+            assert!(s.ast.written_refs.spec_misses().contains(&expected));
             s.replay_alias_written_memo_with_args(&fact, t, Some(a2));
             assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
             let _ = s.key_scope_close(second_scope, true).unwrap();
@@ -6288,29 +6419,15 @@ mod tests {
             let t = s.ast.tu;
             let w = entry(s);
             let at = s.ast.written_refs.get(w).range.lo;
-            let a0 = s.ast.types.arg_list(&[]);
-            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
-            )]);
-            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
-            )]);
+            let (a0, a2, a3) =
+                (s.ast.types.arg_list(&[]), arg(s, TypeId::CHAR), arg(s, TypeId::BOOL));
             s.ast.written_refs.set_subst_region(
                 t,
                 &[RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 }],
             );
             let fid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
             s.key_scope_unresolved_or_poison(w, sref(s, fid.0));
-            let _ = s
-                .close_attempt_key(
-                    fid,
-                    super::CloseKind::Failed {
-                        reason: FailReason::diagnostic(DiagId::sema_no_member),
-                        reached: &[],
-                        stable: true,
-                    },
-                )
-                .unwrap();
+            let _ = s.close_attempt_key(fid, fail_close).unwrap();
             assert!(s.ast.written_refs.spec_misses().is_empty());
             let fact = [WrittenMemoFact::miss(None, at)];
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
@@ -6319,7 +6436,10 @@ mod tests {
             let caller_key = s.key_scope_close(caller, true).unwrap();
             s.pop_inst_frame();
             assert!(s.ast.written_refs.subst_delegations(caller_key).is_empty());
-            assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
+            assert_eq!(
+                s.ast.written_refs.spec_misses(),
+                &[SpecMiss { spec: t, at, frame: SpecMissFrame::Instantiation }]
+            );
         });
     }
 
@@ -7210,7 +7330,7 @@ mod tests {
             assert!(active, "attempt should activate");
             s.key_scopes.substitution_attempts.last_mut().unwrap().occurrences.push(w);
             let attempt = s.end_written_substitution_attempt(active);
-            s.record_discarded_attempt(attempt, Some(k), None, false);
+            s.record_discarded_attempt(attempt, Some(k), None, false, false);
             let added = s.ast.written_refs.spec_misses().len() - before;
             assert_eq!(added, usize::from(expect_miss), "unexpected spec_miss delta for {k:?}");
         };
@@ -8062,8 +8182,16 @@ mod tests {
             assert!(diags[0].message.contains("neither a covering keyed row nor a SpecMiss"));
 
             // Add SpecMiss for w1 (needed) AND spurious SpecMiss for w0 (covered) -> Check 3 fault.
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(2) });
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(0) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(2),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(0),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert_eq!(diags.len(), 1, "expected Check 3 fault: {diags:?}");
@@ -8360,7 +8488,11 @@ mod tests {
                     },
                 )
                 .unwrap();
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(3) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(3),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             let checks = vec![
                 super::CarriedLookupCheck { entry: w_tm, node_id: 2, bound: 3, recorded: 1 },
                 super::CarriedLookupCheck { entry: w_arrow, node_id: 2, bound: 3, recorded: 1 },
@@ -8385,7 +8517,11 @@ mod tests {
                 "expected fault for dropped sibling w_arrow: {diags:?}"
             );
             // Once w_arrow also has a SpecMiss, node 2 verifies and excuses parent w_comma.
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(1) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(1),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert!(diags.is_empty(), "verified child node must excuse parent: {diags:?}");
@@ -8711,6 +8847,64 @@ mod tests {
             assert_eq!(mm[0].kind, SubstKind::NttpType);
             assert!(mm[0].rows_differ);
             assert!(!mm[0].delegations_differ);
+        });
+    }
+
+    /// WP-4765 / WP-4767: a replayed enclosing enumerator row with
+    /// `naming_class == None` and `found == Some(UsingShadow)` whose shadow
+    /// does not belong to an enclosing class in `context_pairs` must NOT be
+    /// exempted as a direct enumerator and must fail closed with a key-scoped
+    /// miss (`unaccounted=1`, `subst_misses=1`).
+    #[test]
+    fn replay_member_enclosing_rows_fails_closed_when_using_shadow_unroutable() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::written_refs::{RefLookup, RegionPart, RegionSpan, SpecRef};
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let e_name = DeclName::ident(s.ast.symbols().intern("E"));
+            let v_name = DeclName::ident(s.ast.symbols().intern("V"));
+            let c_name = DeclName::ident(s.ast.symbols().intern("Enclosing"));
+            let enum_d =
+                s.builder().enumeration(DeclHead::new(tu, e_name, Loc::INVALID), 0, None, None);
+            let enum_const =
+                s.builder().enumerator(DeclHead::new(enum_d, v_name, Loc::INVALID), None);
+            // Shadow lives in `tu` (a namespace, NOT an enclosing class in `context_pairs`).
+            let shadow =
+                s.builder().using_shadow(DeclHead::new(tu, v_name, Loc::INVALID), enum_const, None);
+            let enclosing =
+                s.builder().record(DeclHead::new(tu, c_name, Loc::INVALID), TagKind::Struct, None);
+            let w = entry(s);
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[RegionSpan {
+                    lo: w.index() as u32,
+                    hi: (w.index() + 1) as u32,
+                    part: RegionPart::AliasType,
+                    index: 0,
+                }],
+            );
+            s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: enclosing,
+                entity: Some(enum_const),
+                found: Some(shadow),
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            let args = s.ast.types.arg_list(&[]);
+            let scope = s.key_scope_open(SubstKind::Alias, tu, args, 0, None).unwrap();
+            s.replay_member_alias_type_rows(scope, &[(enclosing, enclosing)], false);
+            let key = s.key_scope_close(scope, true).expect("alias key commits");
+            assert_eq!(s.ast.written_refs.subst_misses(key), 1);
+            assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
     }
 }

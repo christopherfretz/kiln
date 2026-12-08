@@ -1,0 +1,17 @@
+spec-miss  9:67 spec=k<S>@9:23 frame=instantiation
+spec-miss  9:67 spec=k@9:23 frame=instantiation
+9:64-9:65  nns  'T' -> T@9:16 in=(lambda)::operator()@9:34
+9:67-9:68  type  'X' -> (dependent) q=9:64 in=(lambda)::operator()@9:34 dep-lookup=type-member
+9:74-9:75  expr  'p' -> p@9:69 in=(lambda)::operator()@9:34
+9:76-9:77  member  'm' -> (dependent) in=(lambda)::operator()@9:34
+9:76-9:77  member  'm' -> S::X::m@8:27 spec=k<S>@9:23
+9:83-9:84  operator  '(' -> (dependent) close=9:84 in=(anonymous)@9:87 search=operator():per-instantiation(member,conversions)
+9:83-9:84  operator  '(' -> (lambda)::operator()@9:34 spec=k<S>@9:23 how=member routes=none search=operator():member+conversions
+10:12-10:13  nns  'T' -> T@9:16 in=o@10:17
+10:15-10:16  type  'X' -> (dependent) q=10:12 in=o@10:17 dep-lookup=type-member
+10:15-10:16  type  'X' -> S::X@8:19 spec=k<S>@9:23
+11:10-11:11  expr  'o' -> o@10:17 in=k@9:23
+11:12-11:13  member  'm' -> (dependent) in=k@9:23
+11:12-11:13  member  'm' -> S::X::m@8:27 spec=k<S>@9:23
+13:11-13:12  type  'S' -> S@8:8 in=r@13:5
+13:9-13:10  expr  'k' -> k<S>@9:23 found=k@9:23 in=r@13:5 adl-ns= routes=ord(::->k@9:23)

@@ -634,8 +634,13 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
-    /// Class member lookup through a type-valued qualifier
-    /// ([class.member.lookup]).
+    /// Class member lookup ([class.member.lookup]): through a type-valued
+    /// qualifier, a replayed enclosing-class qualified member lookup, or an
+    /// unqualified lookup through an enclosing class's dependent
+    /// `using`-declaration replayed onto a member `Alias` or `DefaultArg` key
+    /// (where `class` is the enclosing specialization owning the instantiated
+    /// `UsingShadow`, even when the lookup began inside a nested class;
+    /// WP-4537, WP-4657, WP-4659, WP-4767).
     Member {
         /// The class searched, by its first declaration.
         class: DeclId,
@@ -1314,9 +1319,56 @@ impl TokenLessRole {
     }
 }
 
+/// [`TokenLessSelection::flags`]: a pattern-level row for a dependent
+/// construct (e.g., a dependent `CXXForRangeStmt`'s five implicit calls),
+/// recording definition-context lookup routes prior to instantiation
+/// (spec/ast.md §18.15.2, WP-4786).
+pub const TOKEN_LESS_DEPENDENT: u8 = 0x04;
+
 /// [`TokenLessSelection::flags`]: a dropped entry (SFINAE rollback); never
 /// seen through the read API.
 pub const TOKEN_LESS_DEAD: u8 = 0x80;
+
+/// Known deliberate divergence between Kiln and Clang on a construct in the
+/// translation unit (spec/ast.md §18.15.6, WP-3824 / WP-4786).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum KnownDivergenceKind {
+    /// A dependent range-for statement resolved `!=`, `++`, or `*` via
+    /// definition-context ordinary lookup (`[stmt.ranged]/1`,
+    /// `[over.match.oper]/3.2`, `[temp.dep.candidate]`) to a declaration that
+    /// Clang 19/22's instantiation-scope lookup cannot see (matching GCC).
+    RangeForDefinitionLookup = 0,
+}
+
+impl KnownDivergenceKind {
+    /// Human-readable spelling for dumps and diagnostics.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            KnownDivergenceKind::RangeForDefinitionLookup => "range-for-definition-lookup",
+        }
+    }
+
+    /// Decodes a `u8` tag carried in a module image.
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(KnownDivergenceKind::RangeForDefinitionLookup),
+            _ => None,
+        }
+    }
+}
+
+/// One recorded unit-level known Clang divergence (spec/ast.md §18.15.6,
+/// WP-3824 / WP-4786).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct KnownDivergence {
+    /// Which deliberate divergence occurred.
+    pub kind: KnownDivergenceKind,
+    /// Source location of the pattern construct.
+    pub loc: Loc,
+    /// The pattern declaration selected by Kiln's lookup, if any.
+    pub entity: Option<DeclId>,
+}
 
 /// One token-less selection (spec/ast.md §18.15, WP-3706; 48 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -1356,8 +1408,18 @@ pub struct TokenLessSelection {
     pub role: TokenLessRole,
     /// How lookup found `entity` (§18.7.2).
     pub how: RefLookup,
-    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`TOKEN_LESS_DEAD`].
+    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`TOKEN_LESS_DEPENDENT`],
+    /// [`TOKEN_LESS_DEAD`].
     pub flags: u8,
+}
+
+impl TokenLessSelection {
+    /// True when this row is a pattern-level row for a dependent construct
+    /// ([`TOKEN_LESS_DEPENDENT`]).
+    #[inline]
+    pub const fn is_dependent(&self) -> bool {
+        self.flags & TOKEN_LESS_DEPENDENT != 0
+    }
 }
 
 /// A rebuilt overload set whose resolution's rows are collected after
@@ -1503,8 +1565,10 @@ pub struct WrittenRefs {
     /// The per-specialization rows a recording site could not place
     /// (spec/ast.md §18.9.4 "Misses"), each kept once, in recording order.
     spec_misses: Vec<SpecMiss>,
-    /// The index of [`Self::spec_misses`].
-    spec_miss_seen: HashSet<SpecMiss>,
+    /// The index of [`Self::spec_misses`], mapping `(spec, at)` to its slot so
+    /// duplicate misses at the same `(spec, at)` merge to the strongest
+    /// [`SpecMissFrame`] (never downgrading `Instantiation`; WP-4788).
+    spec_miss_seen: HashMap<(DeclId, Loc), usize>,
     /// Owners in [`Self::spec_misses`], indexed for cached substitutions.
     spec_miss_owners: HashSet<DeclId>,
     /// The leading `::` and `~` tokens of the entries that have one, by
@@ -1555,6 +1619,23 @@ pub struct WrittenRefs {
     /// ([`Self::pin_token_less_since`]), ascending: claims skip them.
     /// Parse-time only (no claim crosses a snapshot), so not carried.
     token_less_pinned: Vec<u32>,
+    /// Definition-context ordinary lookup routes of dependent range-for
+    /// statements, keyed by `(pattern_stmt, candidate_first_decl)`
+    /// (§18.15.2, WP-4786). Empty when recording is off.
+    stmt_ord_routes: HashMap<(StmtId, DeclId), RouteSetId>,
+    /// Using-directive through which definition-context ordinary lookup found
+    /// a candidate for a dependent range-for statement, keyed by
+    /// `(pattern_stmt, candidate_first_decl)` (§18.15.2, WP-4786).
+    stmt_udirs: HashMap<(StmtId, DeclId), DeclId>,
+    /// Maps a still-dependent rebuilt `CXXForRangeStmt` (e.g., inside a
+    /// nested template or generic lambda) back to its root pattern
+    /// `CXXForRangeStmt` (§18.15.2, WP-4786).
+    stmt_pattern_origins: HashMap<StmtId, StmtId>,
+    /// Opt-in unit-level list of known deliberate divergences from Clang
+    /// (§18.15.6, WP-3824 / WP-4786), deduplicated in recording order.
+    known_divergences: Vec<KnownDivergence>,
+    /// Deduplication index for [`Self::known_divergences`]. Rebuilt on restore.
+    known_divergence_seen: FxHashSet<KnownDivergence>,
     /// Contiguous ranges of `entries` belonging to friend template-heads
     /// (`(head, start, len)`, sorted by `TemplateParamListId`; spec/ast.md
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
@@ -1592,6 +1673,10 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
+    /// verify-only; never carried in snapshots or module images.
+    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1852,8 +1937,70 @@ pub const SPEC_BUILTIN: u8 = 32;
 pub enum PendingSpec {
     /// Record a row for this specialization.
     Row(DeclId, Option<SpecUnkeyedKind>),
-    /// Record a miss with this key if no substitution row covers it.
-    Miss(DeclId),
+    /// Record a miss with this key and frame class if no substitution row covers it.
+    Miss(DeclId, SpecMissFrame),
+}
+
+/// The substitution frame class that produced a [`SpecMiss`]
+/// (spec/ast.md §18.9.4 "Misses", WP-4788).
+///
+/// Ordered from strongest to weakest severity (`Instantiation < Unknown <
+/// KeylessFrame < CommittedRepeat < DiscardedNoKey`): when two misses share
+/// `(spec, at)`, [`WrittenRefs::note_spec_miss`] merges them and keeps the
+/// minimum (strongest) frame class so a weaker path can never overwrite or
+/// hide an `Instantiation` (or fail-closed `Unknown`) gap.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum SpecMissFrame {
+    /// A real instantiation of a specialization (or a live non-repeat keyed
+    /// substitution that lost a pattern node).
+    Instantiation = 0,
+    /// Only where the recording site truly cannot determine its frame class
+    /// (fail-closed).
+    Unknown = 1,
+    /// A live frame that records no substitution key at all (e.g., implicit
+    /// deduction guide synthesis or a keyless non-instantiation frame).
+    KeylessFrame = 2,
+    /// A repeat of an already-committed substitution key (WP-4665).
+    CommittedRepeat = 3,
+    /// A discarded or failed substitution attempt that had no covering key.
+    DiscardedNoKey = 4,
+}
+
+impl SpecMissFrame {
+    /// All frame classes in canonical severity order.
+    pub const ALL: [Self; 5] = [
+        Self::Instantiation,
+        Self::Unknown,
+        Self::KeylessFrame,
+        Self::CommittedRepeat,
+        Self::DiscardedNoKey,
+    ];
+
+    /// Machine-readable dump and census spelling.
+    #[must_use]
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Instantiation => "instantiation",
+            Self::Unknown => "unknown",
+            Self::KeylessFrame => "keyless-frame",
+            Self::CommittedRepeat => "committed-repeat",
+            Self::DiscardedNoKey => "discarded-no-key",
+        }
+    }
+
+    /// Decodes a wire discriminant from a module image.
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Instantiation),
+            1 => Some(Self::Unknown),
+            2 => Some(Self::KeylessFrame),
+            3 => Some(Self::CommittedRepeat),
+            4 => Some(Self::DiscardedNoKey),
+            _ => None,
+        }
+    }
 }
 
 /// A gap in substitution lookup evidence
@@ -1862,6 +2009,9 @@ pub enum PendingSpec {
 /// Rejected partial matches and function deductions use the written owner.
 /// An entry with no rows remains inconclusive when a miss applies to its
 /// owner or occurrence.
+///
+/// Layout: 12 bytes (`DeclId` 4B + `Loc` 4B + `SpecMissFrame` 1B + 3B
+/// alignment padding; `DeclId` and `Loc` use all 32 bits each).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
     /// The row's specialization key (§18.9.2), or the nearest written
@@ -1871,6 +2021,8 @@ pub struct SpecMiss {
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
     pub at: Loc,
+    /// The substitution frame class that produced this miss (WP-4788).
+    pub frame: SpecMissFrame,
 }
 
 /// What one dependent name of a template pattern resolved to in one
@@ -3314,6 +3466,28 @@ impl WrittenRefs {
         &self.failed_unqual_member_calls
     }
 
+    /// Records that entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call (spec/ast.md
+    /// §18.16.1, WP-4789).
+    #[inline]
+    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call.
+    #[inline]
+    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as successful unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.unqual_member_calls
+    }
+
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -3934,11 +4108,11 @@ impl WrittenRefs {
         self.on && !self.no_nodes
     }
 
-    /// True when some dependent entry has a pattern node: the
-    /// substituter's one branch (§18.9.4).
+    /// True when recording is on and some dependent entry has a pattern node:
+    /// the substituter's one branch (§18.9.4).
     #[inline]
     pub fn has_pattern_nodes(&self) -> bool {
-        !self.spec_nodes.is_empty()
+        self.on && !self.spec_nodes.is_empty()
     }
 
     /// Every pattern node and its entry, in no particular order.
@@ -4000,12 +4174,27 @@ impl WrittenRefs {
     }
 
     /// Notes that a site could not place a specialization row of `m.spec`
-    /// (§18.9.4 "Misses"). Kept once, with no record when
-    /// written references are off or pattern nodes are suspended.
+    /// (§18.9.4 "Misses"). Kept once per `(spec, at)`, merging duplicates by
+    /// retaining the strongest [`SpecMissFrame`] (`m.frame < existing.frame`),
+    /// with no record when written references are off or pattern nodes are
+    /// suspended.
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
-        if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
-            self.spec_misses.push(m);
-            self.spec_miss_owners.insert(m.spec);
+        if !self.on || self.no_nodes {
+            return;
+        }
+        match self.spec_miss_seen.entry((m.spec, m.at)) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let idx = self.spec_misses.len();
+                e.insert(idx);
+                self.spec_misses.push(m);
+                self.spec_miss_owners.insert(m.spec);
+            }
+            std::collections::hash_map::Entry::Occupied(e) => {
+                let slot = &mut self.spec_misses[*e.get()];
+                if m.frame < slot.frame {
+                    slot.frame = m.frame;
+                }
+            }
         }
     }
 
@@ -4706,7 +4895,7 @@ impl WrittenRefs {
             let updated = TokenLessSelection { holder: Some(holder), ..r };
             if self.token_less_seen.contains_key(&updated) {
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
             } else {
                 self.token_less[i] = updated;
@@ -4721,14 +4910,20 @@ impl WrittenRefs {
     }
 
     #[inline]
-    fn inc_token_less_pattern(&mut self, key: TokenLessKey) {
-        *self.token_less_pattern.entry(key).or_insert(0) += 1;
+    fn inc_token_less_pattern(&mut self, r: &TokenLessSelection) {
+        if r.flags & TOKEN_LESS_DEPENDENT != 0 {
+            return;
+        }
+        *self.token_less_pattern.entry(Self::token_less_key(r)).or_insert(0) += 1;
     }
 
     #[inline]
-    fn dec_token_less_pattern(&mut self, key: TokenLessKey) {
+    fn dec_token_less_pattern(&mut self, r: &TokenLessSelection) {
+        if r.flags & TOKEN_LESS_DEPENDENT != 0 {
+            return;
+        }
         if let std::collections::hash_map::Entry::Occupied(mut e) =
-            self.token_less_pattern.entry(key)
+            self.token_less_pattern.entry(Self::token_less_key(r))
         {
             let count = e.get_mut();
             if *count <= 1 {
@@ -4810,7 +5005,7 @@ impl WrittenRefs {
             return false;
         }
         let idx = self.token_less.len() as u32;
-        self.inc_token_less_pattern(Self::token_less_key(&row));
+        self.inc_token_less_pattern(&row);
         self.index_token_less_cause(row.cause, idx);
         self.token_less.push(row);
         self.token_less_seen.insert(row, idx);
@@ -4857,7 +5052,7 @@ impl WrittenRefs {
         updated.cause = new;
         if self.token_less_seen.contains_key(&updated) {
             self.token_less[i].flags |= TOKEN_LESS_DEAD;
-            self.dec_token_less_pattern(Self::token_less_key(&r));
+            self.dec_token_less_pattern(&r);
         } else {
             self.token_less[i] = updated;
             self.token_less_seen.insert(updated, idx);
@@ -4906,7 +5101,7 @@ impl WrittenRefs {
                     self.token_less_seen.remove(&r);
                 }
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, i as u32);
             }
         }
@@ -4928,7 +5123,7 @@ impl WrittenRefs {
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 let mut updated = r;
                 updated.spec = Some(to);
                 if self.token_less_seen.contains_key(&updated) {
@@ -4937,7 +5132,7 @@ impl WrittenRefs {
                 } else {
                     self.token_less[i] = updated;
                     self.token_less_seen.insert(updated, i as u32);
-                    self.inc_token_less_pattern(Self::token_less_key(&updated));
+                    self.inc_token_less_pattern(&updated);
                 }
             }
         }
@@ -4995,6 +5190,124 @@ impl WrittenRefs {
         self.route_state_of(r.routes)
     }
 
+    /// Records the definition-context ordinary lookup routes of candidate
+    /// `cand` (its first declaration) for dependent range-for statement `stmt`
+    /// (§18.15.2, WP-4786).
+    pub fn note_stmt_ord_routes(&mut self, stmt: StmtId, cand: DeclId, rs: RouteSetId) {
+        if self.on {
+            self.stmt_ord_routes.entry((stmt, cand)).or_insert(rs);
+        }
+    }
+
+    /// The definition-context ordinary lookup routes of candidate `cand` (its
+    /// first declaration) for dependent range-for statement `stmt`, if stored.
+    pub fn stmt_ord_routes(&self, stmt: StmtId, cand: DeclId) -> Option<RouteSetId> {
+        self.stmt_ord_routes.get(&(stmt, cand)).copied()
+    }
+
+    /// Records the using-directive through which definition-context ordinary
+    /// lookup found candidate `cand` (its first declaration) for dependent
+    /// range-for statement `stmt` (§18.15.2, WP-4786).
+    pub fn note_stmt_udir(&mut self, stmt: StmtId, cand: DeclId, udir: DeclId) {
+        if self.on {
+            self.stmt_udirs.entry((stmt, cand)).or_insert(udir);
+        }
+    }
+
+    /// The using-directive through which definition-context ordinary lookup
+    /// found candidate `cand` for dependent range-for statement `stmt`, if any.
+    pub fn stmt_udir(&self, stmt: StmtId, cand: DeclId) -> Option<DeclId> {
+        self.stmt_udirs.get(&(stmt, cand)).copied()
+    }
+
+    /// Maps a still-dependent rebuilt `CXXForRangeStmt` `rebuilt` back to its
+    /// root pattern `CXXForRangeStmt` `root` (§18.15.2, WP-4786).
+    pub fn note_stmt_pattern_origin(&mut self, rebuilt: StmtId, root: StmtId) {
+        if self.on && rebuilt != root {
+            self.stmt_pattern_origins.insert(rebuilt, root);
+        }
+    }
+
+    /// The root pattern `CXXForRangeStmt` of still-dependent rebuilt statement
+    /// `stmt`, if any.
+    pub fn stmt_pattern_origin(&self, stmt: StmtId) -> Option<StmtId> {
+        self.stmt_pattern_origins.get(&stmt).copied()
+    }
+
+    /// All stored `(pattern_stmt, candidate_first_decl) -> RouteSetId` entries
+    /// (for module-image carriage).
+    pub fn stmt_ord_routes_iter(
+        &self,
+    ) -> impl Iterator<Item = ((StmtId, DeclId), RouteSetId)> + '_ {
+        self.stmt_ord_routes.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// All stored `(pattern_stmt, candidate_first_decl) -> udir` entries (for
+    /// module-image carriage).
+    pub fn stmt_udirs_iter(&self) -> impl Iterator<Item = ((StmtId, DeclId), DeclId)> + '_ {
+        self.stmt_udirs.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// All stored `(rebuilt_stmt, root_pattern_stmt)` origin pairs (for
+    /// module-image carriage).
+    pub fn stmt_pattern_origins_iter(&self) -> impl Iterator<Item = (StmtId, StmtId)> + '_ {
+        self.stmt_pattern_origins.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// True when dependent range-for statement `stmt` (resolved through any
+    /// nested still-dependent rebuild) has all five dependent pattern rows
+    /// (`RangeBegin`, `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`), every
+    /// specialization recorded on it has all five roles, and every token-less
+    /// row caused by it has [`ROUTES_COMPLETE`] set.
+    pub fn stmt_oper_routes_complete(&self, stmt: StmtId) -> bool {
+        const ALL_FIVE: u8 = 0b1_1111;
+        let role_bit = |role: TokenLessRole| -> u8 {
+            match role {
+                TokenLessRole::RangeBegin => 1 << 0,
+                TokenLessRole::RangeEnd => 1 << 1,
+                TokenLessRole::RangeNe => 1 << 2,
+                TokenLessRole::RangeInc => 1 << 3,
+                TokenLessRole::RangeDeref => 1 << 4,
+                _ => 0,
+            }
+        };
+        let root = self.stmt_pattern_origin(stmt).unwrap_or(stmt);
+        let mut pat_mask = 0u8;
+        let mut spec_masks: Vec<(Option<DeclId>, u8)> = Vec::new();
+        for r in self.token_less_for(TokenLessCause::Stmt(root)) {
+            if !self.token_less_routes_complete(r) {
+                return false;
+            }
+            let bit = role_bit(r.role);
+            if r.is_dependent() {
+                pat_mask |= bit;
+            } else if let Some((_, mask)) = spec_masks.iter_mut().find(|(s, _)| *s == r.spec) {
+                *mask |= bit;
+            } else {
+                spec_masks.push((r.spec, bit));
+            }
+        }
+        pat_mask == ALL_FIVE && spec_masks.iter().all(|&(_, m)| m == ALL_FIVE)
+    }
+
+    /// Records a unit-level known deliberate divergence from Clang
+    /// (§18.15.6, WP-3824 / WP-4786). No-op when recording is off or already
+    /// recorded.
+    pub fn push_known_divergence(&mut self, d: KnownDivergence) -> bool {
+        if !self.on || !self.known_divergence_seen.insert(d) {
+            return false;
+        }
+        self.known_divergences.push(d);
+        true
+    }
+
+    /// The unit-level list of known deliberate divergences from Clang, in
+    /// recording order (§18.15.6, WP-3824 / WP-4786). Empty when recording is
+    /// off.
+    pub fn known_divergences(&self) -> &[KnownDivergence] {
+        &self.known_divergences
+    }
+
     /// The bytes (live, reserved) of the token-less table (§18.15.5).
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
@@ -5042,7 +5355,7 @@ impl WrittenRefs {
                     if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                         self.token_less_seen.remove(&r);
                     }
-                    self.dec_token_less_pattern(Self::token_less_key(&r));
+                    self.dec_token_less_pattern(&r);
                     self.unindex_token_less_cause(r.cause, i as u32);
                 }
             }
@@ -5097,6 +5410,7 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
+        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
@@ -5188,7 +5502,7 @@ impl WrittenRefs {
             if self.token_less_seen.contains_key(&updated) {
                 // The claim made it an exact duplicate of a live row.
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
             } else {
                 self.token_less[i] = updated;
@@ -5380,7 +5694,7 @@ impl WrittenRefs {
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
         // A miss in the list and in its index.
-        let miss = (size_of::<SpecMiss>() as u64) * 3;
+        let miss = size_of::<SpecMiss>() as u64 + (size_of::<((DeclId, Loc), usize)>() as u64) * 2;
         let miss_owner = (size_of::<DeclId>() as u64) * 2;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let (index_live, index_reserved) = self.spec_occurrences.as_ref().map_or((0, 0), |index| {
@@ -5669,6 +5983,8 @@ impl WrittenRefs {
                 } else {
                     Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
                 }
+                l.push_str(" frame=");
+                l.push_str(m.frame.spelling());
                 l.push('\n');
                 l
             })
@@ -5759,8 +6075,21 @@ impl WrittenRefs {
         }
         self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
+        self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
         out
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
+    fn dump_loc_key(sm: &SourceManager, main: Option<FileId>, l: Loc) -> (String, u32, u32) {
+        match sm.line_col(sm.spelling_loc(l)) {
+            Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
+            Some(lc) => {
+                let n = sm.file_name(lc.file);
+                (n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned(), lc.line, lc.col)
+            }
+            None => ("?".to_owned(), 0, 0),
+        }
     }
 
     /// The token-less selections section (§18.15.4), sorted so instantiation
@@ -5779,15 +6108,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
-        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
-        let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
-            Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
-            Some(lc) => {
-                let n = sm.file_name(lc.file);
-                (n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned(), lc.line, lc.col)
-            }
-            None => ("?".to_owned(), 0, 0),
-        };
+        let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
         for r in self.token_less_selections() {
             let mut l = String::from("token-less  ");
@@ -5810,6 +6131,7 @@ impl WrittenRefs {
                         fmt_decl(d, &mut l);
                     }
                 }
+                None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
                 None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
                 None => l.push_str("(none)"),
             }
@@ -5856,6 +6178,45 @@ impl WrittenRefs {
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
+        }
+        lines.sort();
+        lines.dedup();
+        for (_, l) in lines {
+            out.push_str(&l);
+        }
+    }
+
+    /// The unit-level known-divergences section (§18.15.6), sorted so
+    /// instantiation order does not affect output. Empty when none occurred.
+    fn dump_divergences(
+        &self,
+        sm: &SourceManager,
+        main: Option<FileId>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        type DivergenceSortKey = (String, u32, u32, u8, String);
+        if self.known_divergences.is_empty() {
+            return;
+        }
+        let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
+        let mut lines: Vec<(DivergenceSortKey, String)> = Vec::new();
+        for d in &self.known_divergences {
+            let mut l = String::from("divergence  ");
+            l.push_str(&pos(d.loc));
+            l.push_str("  ");
+            l.push_str(d.kind.spelling());
+            l.push_str(" -> ");
+            let entity_start = l.len();
+            match d.entity {
+                Some(e) => decl(e, &mut l),
+                None => l.push_str("(none)"),
+            }
+            let entity_str = l[entity_start..].to_owned();
+            l.push('\n');
+            let (f, ln, col) = loc_key(d.loc);
+            lines.push(((f, ln, col, d.kind as u8, entity_str), l));
         }
         lines.sort();
         lines.dedup();
@@ -6233,6 +6594,27 @@ impl crate::Ast {
     /// is complete (§18.16.1, WP-3959).
     pub fn token_less_route_state(&self, row: &TokenLessSelection) -> RouteState {
         self.written_refs.token_less_route_state(row)
+    }
+
+    /// Definition-context ordinary lookup routes of candidate `cand` for
+    /// dependent range-for statement `stmt` (§18.15.2, WP-4786).
+    pub fn stmt_pattern_ord_routes(&self, stmt: StmtId, cand: DeclId) -> Option<&[Route]> {
+        let root = self.written_refs.stmt_pattern_origin(stmt).unwrap_or(stmt);
+        let rs = self.written_refs.stmt_ord_routes(root, self.first(cand))?;
+        Some(self.written_refs.routes_of(rs))
+    }
+
+    /// True when dependent range-for statement `stmt` has complete lookup
+    /// routes across its pattern rows and every instantiated specialization
+    /// row (§18.15.2, WP-4786).
+    pub fn stmt_oper_routes_complete(&self, stmt: StmtId) -> bool {
+        self.written_refs.stmt_oper_routes_complete(stmt)
+    }
+
+    /// Unit-level list of known deliberate divergences from Clang recorded
+    /// when written references are enabled (§18.15.6, WP-3824 / WP-4786).
+    pub fn known_divergences(&self) -> &[KnownDivergence] {
+        self.written_refs.known_divergences()
     }
 
     /// The declaration of a dependent entry's found set that the
@@ -6891,8 +7273,26 @@ mod tests {
     }
 
     #[test]
+    fn has_pattern_nodes_respects_on_flag() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+        t.note_pattern_node(PatternNode::Expr(ExprId::new(5)), w);
+        assert!(t.has_pattern_nodes());
+        t.set_on(false);
+        assert!(!t.has_pattern_nodes());
+        t.set_on(true);
+        assert!(t.has_pattern_nodes());
+    }
+
+    #[test]
     fn spec_misses_are_kept_once_and_not_when_off_or_suspended() {
-        let m = SpecMiss { spec: DeclId::new(5), at: Loc::from_raw(40) };
+        assert_eq!(size_of::<SpecMiss>(), 12);
+        let m = SpecMiss {
+            spec: DeclId::new(5),
+            at: Loc::from_raw(40),
+            frame: SpecMissFrame::DiscardedNoKey,
+        };
         let mut t = WrittenRefs::default();
         t.note_spec_miss(m);
         assert!(t.spec_misses().is_empty());
@@ -6903,9 +7303,29 @@ mod tests {
         t.set_pattern_nodes(was);
         t.note_spec_miss(m);
         t.note_spec_miss(m);
-        let n = SpecMiss { spec: DeclId::new(6), at: Loc::from_raw(40) };
+        let n = SpecMiss {
+            spec: DeclId::new(6),
+            at: Loc::from_raw(40),
+            frame: SpecMissFrame::KeylessFrame,
+        };
         t.note_spec_miss(n);
         assert_eq!(t.spec_misses(), &[m, n]);
+        // Stronger frame merges in place; weaker frame never downgrades.
+        t.note_spec_miss(SpecMiss {
+            spec: m.spec,
+            at: m.at,
+            frame: SpecMissFrame::CommittedRepeat,
+        });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::CommittedRepeat);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Unknown });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::Unknown);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::KeylessFrame });
+        assert_eq!(t.spec_misses()[0].frame, SpecMissFrame::Unknown);
+        let strong = SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Instantiation };
+        t.note_spec_miss(strong);
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::DiscardedNoKey });
+        t.note_spec_miss(SpecMiss { spec: m.spec, at: m.at, frame: SpecMissFrame::Unknown });
+        assert_eq!(t.spec_misses(), &[strong, n]);
         assert!(t.spec_mem().0 > 0);
     }
 

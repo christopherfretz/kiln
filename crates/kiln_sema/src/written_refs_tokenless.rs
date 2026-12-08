@@ -8,19 +8,22 @@
 //! (one branch when recording is off; zero allocations).
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, REF_REVERSED, REF_REWRITTEN, RefLookup, RouteSetId, TokenLessCause,
+    AdlSet, AdlSetId, KnownDivergence, KnownDivergenceKind, REF_REVERSED, REF_REWRITTEN,
+    ROUTES_COMPLETE, RefLookup, Route, RouteSetId, TOKEN_LESS_DEPENDENT, TokenLessCause,
     TokenLessRole, TokenLessSelection,
 };
 use kiln_ast::{DeclId, ExprId, StmtId};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 use crate::class::CmpOrdRoutes;
-use crate::overload::Rewrite;
+use crate::overload::oper::{OperForm, rewritten_of};
+use crate::overload::{OvlOutcome, Rewrite};
 
 /// True for implicit cast kinds that perform a value or type conversion
 /// ([conv.prom], [conv.integral], [conv.fpprom], [conv.double], [conv.fpint],
@@ -407,16 +410,34 @@ impl Sema<'_, '_> {
 
     /// Captures the definition-context ordinary operator lookups (`!=`, `==`,
     /// `++`, `*`) of a dependent `CXXForRangeStmt` `stmt` ([temp.dep.candidate]).
+    /// When written-reference recording is enabled, also stores each candidate's
+    /// definition-context ordinary lookup routes and using-directive on `stmt`,
+    /// plus five [`TOKEN_LESS_DEPENDENT`] pattern rows (`begin`, `end`, `!=`,
+    /// `++`, `*`) with complete route sets (§18.15.2, WP-4786).
+    #[allow(clippy::too_many_lines, reason = "captures 4 operators and 5 dependent pattern rows")]
     pub(crate) fn note_dependent_range_for_opers(
         &mut self,
         stmt: StmtId,
+        loc: Loc,
         inherited: Option<OperSetId>,
+        pattern_stmt: Option<StmtId>,
     ) {
-        let set = if let Some(id) = inherited {
-            id
+        if let Some(id) = inherited {
+            let _ = self.ast.templates.oper_lookups.set_stmt(stmt, id);
+            if let Some(root) = pattern_stmt {
+                self.ast.written_refs.note_stmt_pattern_origin(stmt, root);
+            }
+            return;
+        }
+        let cxx20 = self.std >= kiln_lex::Std::Cxx20;
+        let ops: &[OO] = if cxx20 {
+            &[OO::ExclaimEqual, OO::EqualEqual, OO::PlusPlus, OO::Star]
         } else {
+            &[OO::ExclaimEqual, OO::PlusPlus, OO::Star]
+        };
+        if !self.records_written_refs() {
             let mut fns: Vec<OperCandidate> = Vec::new();
-            for op in [OO::ExclaimEqual, OO::EqualEqual, OO::PlusPlus, OO::Star] {
+            for &op in ops {
                 let found = self.lookup_operator_name(DeclName::operator(op));
                 for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
                     let first = self.ast.first(d);
@@ -425,9 +446,134 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            self.ast.templates.oper_lookups.intern(&fns)
-        };
+            let set = self.ast.templates.oper_lookups.intern(&fns);
+            let _ = self.ast.templates.oper_lookups.set_stmt(stmt, set);
+            return;
+        }
+
+        let mut fns: Vec<OperCandidate> = Vec::new();
+        let mut ne_routes: Vec<Route> = Vec::new();
+        let mut ne_ok = true;
+        let mut inc_routes: Vec<Route> = Vec::new();
+        let mut inc_ok = true;
+        let mut deref_routes: Vec<Route> = Vec::new();
+        let mut deref_ok = true;
+
+        for &op in ops {
+            let dn = DeclName::operator(op);
+            let (found, prov) = self.lookup_operator_name_provenance(dn);
+            if !found.decls.is_empty() {
+                self.note_attempt_bound_lookup();
+            }
+            let mut seen_keys = FxHashSet::default();
+            for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
+                let first = self.ast.first(d);
+                if !fns.iter().any(|o| self.ast.first(o.decl) == first) {
+                    fns.push(OperCandidate { decl: d, found: f });
+                }
+                let target = self.ast.strip_shadow(d);
+                let key = self.ast.first(target);
+                if !seen_keys.insert(key) {
+                    continue;
+                }
+                let kind = self.kind_of(target);
+                if !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+                    || self.is_member_or_builtin_fn(target)
+                {
+                    continue;
+                }
+                let (cand_routes, ok) = self.collect_ordinary_routes_from_walk(key, dn, &prov);
+                let rflags = if ok && !cand_routes.is_empty() { ROUTES_COMPLETE } else { 0 };
+                let rs = self.ast.written_refs.intern_routes(&[dn], &cand_routes, rflags);
+                self.ast.written_refs.note_stmt_ord_routes(stmt, key, rs);
+                if self.any_using_directive()
+                    && self.in_namespace_scope(key)
+                    && let Some(u) = self.written_udir_of(key, dn, &prov)
+                {
+                    self.ast.written_refs.note_stmt_udir(stmt, key, u);
+                }
+                let (dst, dst_ok) = match op {
+                    OO::ExclaimEqual => (&mut ne_routes, &mut ne_ok),
+                    OO::EqualEqual => {
+                        if !cxx20 {
+                            continue;
+                        }
+                        (&mut ne_routes, &mut ne_ok)
+                    }
+                    OO::PlusPlus => (&mut inc_routes, &mut inc_ok),
+                    OO::Star => (&mut deref_routes, &mut deref_ok),
+                    _ => continue,
+                };
+                if !ok || cand_routes.is_empty() {
+                    *dst_ok = false;
+                } else {
+                    for rt in cand_routes {
+                        if !dst.contains(&rt) {
+                            dst.push(rt);
+                        }
+                    }
+                }
+            }
+        }
+        let set = self.ast.templates.oper_lookups.intern(&fns);
         let _ = self.ast.templates.oper_lookups.set_stmt(stmt, set);
+
+        if !loc.is_valid() {
+            return;
+        }
+        let cause = TokenLessCause::Stmt(stmt);
+        let holder = Some(self.token_less_holder(cause, None));
+        let begin_dn = [DeclName::ident(self.intern("begin"))];
+        let end_dn = [DeclName::ident(self.intern("end"))];
+        let ne_names = self.oper_lookup_names(OO::ExclaimEqual, true);
+        let inc_names = self.oper_lookup_names(OO::PlusPlus, false);
+        let deref_names = self.oper_lookup_names(OO::Star, false);
+
+        let rows: [(TokenLessRole, RouteSetId); 5] = [
+            (TokenLessRole::RangeBegin, self.intern_empty_complete_routes(&begin_dn)),
+            (TokenLessRole::RangeEnd, self.intern_empty_complete_routes(&end_dn)),
+            (
+                TokenLessRole::RangeNe,
+                self.ast.written_refs.intern_routes(
+                    &ne_names,
+                    if ne_ok { &ne_routes } else { &[] },
+                    if ne_ok { ROUTES_COMPLETE } else { 0 },
+                ),
+            ),
+            (
+                TokenLessRole::RangeInc,
+                self.ast.written_refs.intern_routes(
+                    &inc_names,
+                    if inc_ok { &inc_routes } else { &[] },
+                    if inc_ok { ROUTES_COMPLETE } else { 0 },
+                ),
+            ),
+            (
+                TokenLessRole::RangeDeref,
+                self.ast.written_refs.intern_routes(
+                    &deref_names,
+                    if deref_ok { &deref_routes } else { &[] },
+                    if deref_ok { ROUTES_COMPLETE } else { 0 },
+                ),
+            ),
+        ];
+        for (role, rs) in rows {
+            let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
+                cause,
+                loc,
+                holder,
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: None,
+                routes: Some(rs),
+                index: 0,
+                role,
+                how: RefLookup::None,
+                flags: TOKEN_LESS_DEPENDENT,
+            });
+        }
     }
 
     /// Computes `(how, udir, adl, routes)` for a non-member operator `dn`
@@ -539,6 +685,127 @@ impl Sema<'_, '_> {
         (how, udir, adl_id, routes)
     }
 
+    /// Compares Kiln's definition-context dependent range-for operator selection
+    /// (`kiln_winner`, canonical `first(decl)` or `None` for built-in) against
+    /// Clang 19/22's instantiation-scope model (`CurScope` at the point of
+    /// instantiation, `inst_outer_scopes`, plus member, ADL, and built-in
+    /// candidates). Records [`KnownDivergenceKind::RangeForDefinitionLookup`] at
+    /// `stmt_loc` with `div_entity` if and only if Clang's resolution yields a
+    /// different outcome (a different canonical declaration, ambiguity, deleted
+    /// candidate, or no viable candidate).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "range-for op shape, operands, def-context set, and Kiln winner"
+    )]
+    fn check_range_for_clang_divergence(
+        &mut self,
+        stmt_loc: Loc,
+        op_loc: Loc,
+        role: TokenLessRole,
+        args: &[ExprId],
+        ord_set: Option<OperSetId>,
+        kiln_winner: Option<DeclId>,
+        div_entity: Option<DeclId>,
+    ) {
+        let (form, op, rewrites) = match role {
+            TokenLessRole::RangeNe => {
+                (OperForm::Binary(BinaryOp::NE), OO::ExclaimEqual, self.std >= kiln_lex::Std::Cxx20)
+            }
+            TokenLessRole::RangeInc => (OperForm::Unary(UnaryOp::PreInc), OO::PlusPlus, false),
+            TokenLessRole::RangeDeref => (OperForm::Unary(UnaryOp::Deref), OO::Star, false),
+            _ => return,
+        };
+        if self.is_c() || args.is_empty() || !args.iter().any(|&a| self.overloadable_operand(a)) {
+            return;
+        }
+        let Some(mut outer) = self.inst_outer_scopes.take() else {
+            return;
+        };
+        let extra = rewrites.then(|| rewritten_of(op)).flatten();
+        let mut kiln_ord: FxHashSet<DeclId> = FxHashSet::default();
+        if let Some(id) = ord_set {
+            for c in self.ast.templates.oper_lookups.candidates(id) {
+                let target = self.ast.strip_shadow(c.decl);
+                let name = self.ast.decls.get(target).name();
+                if name == DeclName::operator(op)
+                    || extra.is_some_and(|x| name == DeclName::operator(x))
+                {
+                    kiln_ord.insert(self.ast.first(target));
+                }
+            }
+        }
+        std::mem::swap(&mut self.scopes, &mut outer);
+        self.suspend_attempt_lookup_count(true);
+        let mut clang_ord: FxHashSet<DeclId> = FxHashSet::default();
+        for name in [Some(op), extra].into_iter().flatten() {
+            let found = self.lookup_operator_name(DeclName::operator(name));
+            for &cand in &found.decls {
+                clang_ord.insert(self.ast.first(self.ast.strip_shadow(cand)));
+            }
+        }
+        self.suspend_attempt_lookup_count(false);
+        // Fast path: when ordinary non-member candidates are identical between
+        // definition scope and Clang's instantiation scope, member/ADL/built-in
+        // candidates are also identical so overload resolution must agree.
+        let diverges = if clang_ord == kiln_ord {
+            false
+        } else {
+            let prev_override = self.oper_override.take();
+            let capture = self.open_capture(true);
+            let failures = self.failures.get();
+            let access_checks = self.access_checks;
+            let numbering = self.lambda_mangle.begin_probe();
+            self.key_scope_suspend();
+            let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+            let refs_on = self.ast.written_refs.is_on();
+            self.ast.written_refs.set_on(false);
+            self.lmarks.suspend(true);
+
+            let brs = [None, None];
+            let (set, out, _, _) = self.oper_set(
+                form,
+                op,
+                args,
+                &brs[..args.len()],
+                args.len(),
+                op_loc,
+                rewrites,
+                true,
+            );
+            let diff = match (kiln_winner, out) {
+                (Some(kw), OvlOutcome::Success(b)) => {
+                    set.cand(b).decl.map(|d| self.ast.first(d)) != Some(kw)
+                }
+                (None, OvlOutcome::Success(b)) => set.cand(b).decl.is_some(),
+                (None, OvlOutcome::NoViable) => false,
+                (_, OvlOutcome::Ambiguous | OvlOutcome::Deleted(_))
+                | (Some(_), OvlOutcome::NoViable) => true,
+            };
+            self.end_set(set);
+
+            self.lmarks.suspend(false);
+            self.ast.written_refs.set_on(refs_on);
+            self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            self.key_scope_resume();
+            self.lambda_mangle.end_probe(numbering, true);
+            self.access_checks = access_checks;
+            self.failures.set(failures);
+            let held = self.close_capture(capture);
+            self.refile_stash(held.serial, true);
+            self.oper_override = prev_override;
+            diff
+        };
+        std::mem::swap(&mut self.scopes, &mut outer);
+        self.inst_outer_scopes = Some(outer);
+        if diverges {
+            self.ast.written_refs.push_known_divergence(KnownDivergence {
+                kind: KnownDivergenceKind::RangeForDefinitionLookup,
+                loc: stmt_loc,
+                entity: div_entity,
+            });
+        }
+    }
+
     /// Records a resolved `CXXOperatorCallExpr` `call` for `cause`/`role`.
     #[allow(
         clippy::too_many_arguments,
@@ -554,13 +821,18 @@ impl Sema<'_, '_> {
         flags: u8,
         adl_override: Option<&[ExprId]>,
         ord_set: Option<OperSetId>,
+        pattern_stmt: Option<StmtId>,
         written_op: Option<OO>,
+        check_clang_div: bool,
     ) {
         let n = *self.ast.exprs.get(call);
         if n.is_type_dependent() {
             return;
         }
         let Some((d, found)) = self.written_callee(self.ast.exprs.callee(call)) else {
+            if pattern_stmt.is_some() {
+                self.push_token_less_incomplete_oper(cause, loc, role);
+            }
             return;
         };
         let entity = Some(self.ast.first(d));
@@ -572,7 +844,28 @@ impl Sema<'_, '_> {
         let op = self.ast.exprs.operator_call_op(call);
         let is_binary = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(call)).count() == 2;
         let names = self.oper_lookup_names(written_op.unwrap_or(op), is_binary);
+        let owned;
+        let args: &[ExprId] = if let Some(a) = adl_override {
+            a
+        } else {
+            owned = self.written_call_unconverted_args(call);
+            &owned
+        };
+        let winner_key = self.winner_lookup_key(d);
+        if pattern_stmt.is_some() && check_clang_div {
+            self.check_range_for_clang_divergence(
+                loc,
+                n.loc(),
+                role,
+                args,
+                ord_set,
+                entity,
+                Some(winner_key),
+            );
+        }
         if matches!(self.kind_of(d), DeclKind::CXXMethod | DeclKind::CXXConversion) {
+            let adl = (!self.is_c() && crate::overload::oper::has_nonmember_candidates(op))
+                .then(|| self.token_less_adl_set(args, n.loc()));
             let routes = Some(self.intern_empty_complete_routes(&names));
             self.push_token_less_resolved(
                 cause,
@@ -584,20 +877,13 @@ impl Sema<'_, '_> {
                 found,
                 RefLookup::Member,
                 None,
-                None,
+                adl,
                 routes,
                 flags,
             );
             return;
         }
         let dn = DeclName::operator(op);
-        let owned;
-        let args: &[ExprId] = if let Some(a) = adl_override {
-            a
-        } else {
-            owned = self.written_call_unconverted_args(call);
-            &owned
-        };
         let ord: Option<Vec<(DeclId, DeclId)>> = ord_set.map(|id| {
             self.ast
                 .templates
@@ -608,6 +894,8 @@ impl Sema<'_, '_> {
                 .map(|c| (c.decl, c.found))
                 .collect()
         });
+        let stmt_ord_buf =
+            pattern_stmt.and_then(|ps| self.stmt_ord_routes_for_winner(ps, winner_key));
         let adl_only = n.has(ExprFlags::ADL);
         let (how, udir, adl, routes) = self.token_less_nonmember_oper_prov(
             dn,
@@ -618,15 +906,74 @@ impl Sema<'_, '_> {
             n.loc(),
             adl_only,
             ord.as_deref(),
-            None,
+            stmt_ord_buf.as_ref().map(AsRef::as_ref),
         );
         self.push_token_less_resolved(
             cause, loc, spec, role, index, entity, found, how, udir, adl, routes, flags,
         );
     }
 
+    /// Looks up stored definition-context ordinary lookup routes for `winner_key`
+    /// (or its template pattern) on root dependent range-for statement `ps`.
+    fn stmt_ord_routes_for_winner(
+        &self,
+        ps: StmtId,
+        winner_key: DeclId,
+    ) -> Option<[CmpOrdRoutes; 1]> {
+        let root = self.ast.written_refs.stmt_pattern_origin(ps).unwrap_or(ps);
+        let (cand_key, rs) = self
+            .ast
+            .written_refs
+            .stmt_ord_routes(root, winner_key)
+            .map(|rs| (winner_key, rs))
+            .or_else(|| {
+                let pat = self.ast.first(self.ast.instantiated_from(winner_key)?);
+                self.ast.written_refs.stmt_ord_routes(root, pat).map(|rs| (pat, rs))
+            })?;
+        let complete = self.ast.written_refs.route_flags_of(rs) & ROUTES_COMPLETE != 0;
+        let routes = self.ast.written_refs.routes_of(rs).to_vec();
+        let udir = self.ast.written_refs.stmt_udir(root, cand_key);
+        Some([CmpOrdRoutes { key: winner_key, routes, udir, complete }])
+    }
+
+    /// Emits a fail-closed (`routes=incomplete`) row for a dependent range-for
+    /// iterator operator whose resolved expression could not be classified.
+    fn push_token_less_incomplete_oper(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        role: TokenLessRole,
+    ) {
+        let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
+        if decision == TokenLessSpec::Skip {
+            return;
+        }
+        let names = match role {
+            TokenLessRole::RangeNe => self.oper_lookup_names(OO::ExclaimEqual, true),
+            TokenLessRole::RangeInc => self.oper_lookup_names(OO::PlusPlus, false),
+            TokenLessRole::RangeDeref => self.oper_lookup_names(OO::Star, false),
+            _ => Vec::new(),
+        };
+        let routes = Some(self.ast.written_refs.intern_routes(&names, &[], 0));
+        self.push_token_less_resolved(
+            cause,
+            loc,
+            decision.key(),
+            role,
+            0,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            routes,
+            0,
+        );
+    }
+
     /// Records an operator expression `e` (overloaded call, rewritten
-    /// comparison, or built-in on a class/enum operand) for `cause`/`role`.
+    /// comparison, or built-in on a class/enum operand — or any built-in when
+    /// instantiating a dependent range-for) for `cause`/`role`.
     #[allow(clippy::too_many_lines, reason = "one arm per operator expression kind")]
     fn record_token_less_oper_expr(
         &mut self,
@@ -635,6 +982,7 @@ impl Sema<'_, '_> {
         role: TokenLessRole,
         e: ExprId,
         ord_set: Option<OperSetId>,
+        pattern_stmt: Option<StmtId>,
     ) {
         let x = self.written_oper_peel(e);
         let n = *self.ast.exprs.get(x);
@@ -643,7 +991,19 @@ impl Sema<'_, '_> {
         }
         match n.kind() {
             ExprKind::CXXOperatorCallExpr => {
-                self.record_token_less_oper_call(cause, loc, role, 0, x, 0, None, ord_set, None);
+                self.record_token_less_oper_call(
+                    cause,
+                    loc,
+                    role,
+                    0,
+                    x,
+                    0,
+                    None,
+                    ord_set,
+                    pattern_stmt,
+                    None,
+                    true,
+                );
             }
             ExprKind::CXXRewrittenBinaryOperator => {
                 let written_op =
@@ -661,7 +1021,9 @@ impl Sema<'_, '_> {
                         flags,
                         Some(&written),
                         ord_set,
+                        pattern_stmt,
                         written_op,
+                        true,
                     );
                     if let Some(c) = second {
                         self.record_token_less_oper_call(
@@ -673,9 +1035,13 @@ impl Sema<'_, '_> {
                             REF_REWRITTEN,
                             None,
                             ord_set,
+                            pattern_stmt,
                             None,
+                            false,
                         );
                     }
+                } else if pattern_stmt.is_some() {
+                    self.push_token_less_incomplete_oper(cause, loc, role);
                 }
             }
             ExprKind::BinaryOperator => {
@@ -685,13 +1051,26 @@ impl Sema<'_, '_> {
                 }
                 let l = self.written_oper_unconverted(ExprId::new(n.a()));
                 let r = self.written_oper_unconverted(ExprId::new(n.b()));
-                if self.overloadable_operand(l) || self.overloadable_operand(r) {
+                let overloadable = self.overloadable_operand(l) || self.overloadable_operand(r);
+                if overloadable || pattern_stmt.is_some() {
                     let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
                     if decision == TokenLessSpec::Skip {
                         return;
                     }
                     let spec = decision.key();
-                    let adl = (!self.is_c()).then(|| self.token_less_adl_set(&[l, r], n.loc()));
+                    if pattern_stmt.is_some() && overloadable {
+                        self.check_range_for_clang_divergence(
+                            loc,
+                            n.loc(),
+                            role,
+                            &[l, r],
+                            ord_set,
+                            None,
+                            None,
+                        );
+                    }
+                    let adl = (!self.is_c() && overloadable)
+                        .then(|| self.token_less_adl_set(&[l, r], n.loc()));
                     let routes = crate::overload::oper::binary_oper(bop).map(|op| {
                         let names = self.oper_lookup_names(op, true);
                         self.intern_empty_complete_routes(&names)
@@ -715,16 +1094,32 @@ impl Sema<'_, '_> {
             ExprKind::UnaryOperator => {
                 let uop = self.ast.exprs.unary_op(x);
                 let Some(op) = crate::overload::oper::unary_oper(uop) else {
+                    if pattern_stmt.is_some() {
+                        self.push_token_less_incomplete_oper(cause, loc, role);
+                    }
                     return;
                 };
                 let o = self.written_oper_unconverted(self.ast.exprs.operand(x));
-                if self.overloadable_operand(o) {
+                let overloadable = self.overloadable_operand(o);
+                if overloadable || pattern_stmt.is_some() {
                     let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
                     if decision == TokenLessSpec::Skip {
                         return;
                     }
                     let spec = decision.key();
-                    let adl = (!self.is_c()).then(|| self.token_less_adl_set(&[o], n.loc()));
+                    if pattern_stmt.is_some() && overloadable {
+                        self.check_range_for_clang_divergence(
+                            loc,
+                            n.loc(),
+                            role,
+                            &[o],
+                            ord_set,
+                            None,
+                            None,
+                        );
+                    }
+                    let adl = (!self.is_c() && overloadable)
+                        .then(|| self.token_less_adl_set(&[o], n.loc()));
                     let names = self.oper_lookup_names(op, false);
                     let routes = Some(self.intern_empty_complete_routes(&names));
                     self.push_token_less_resolved(
@@ -743,7 +1138,11 @@ impl Sema<'_, '_> {
                     );
                 }
             }
-            _ => {}
+            _ => {
+                if pattern_stmt.is_some() {
+                    self.push_token_less_incomplete_oper(cause, loc, role);
+                }
+            }
         }
     }
 
@@ -751,8 +1150,10 @@ impl Sema<'_, '_> {
 
     /// Records the token-less selections of the range-for statement `stmt`:
     /// `RangeBegin` / `RangeEnd` (member, ADL with associated set, or array
-    /// built-in) and overloaded/class-enum iterator operations (`RangeNe`,
-    /// `RangeInc`, `RangeDeref`).
+    /// built-in) and iterator operations (`RangeNe`, `RangeInc`, `RangeDeref`).
+    /// When `pattern_stmt` is `Some`, rows attach to the root pattern
+    /// `CXXForRangeStmt` and built-in pointer/array iterator operations emit
+    /// per-specialization rows as well (§18.15.2, WP-4786).
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -761,9 +1162,11 @@ impl Sema<'_, '_> {
     pub(crate) fn note_token_less_range_for(
         &mut self,
         stmt: StmtId,
+        pattern_stmt: Option<StmtId>,
         loc: Loc,
         colon: Loc,
         is_array: bool,
+        member_begin_end: bool,
         begin_call: Option<ExprId>,
         end_call: Option<ExprId>,
         cond: Option<ExprId>,
@@ -771,7 +1174,7 @@ impl Sema<'_, '_> {
         deref: Option<ExprId>,
         ord_set: Option<OperSetId>,
     ) {
-        let cause = TokenLessCause::Stmt(stmt);
+        let cause = TokenLessCause::Stmt(pattern_stmt.unwrap_or(stmt));
         if is_array {
             for (role, label) in
                 [(TokenLessRole::RangeBegin, "begin"), (TokenLessRole::RangeEnd, "end")]
@@ -802,41 +1205,93 @@ impl Sema<'_, '_> {
                 (TokenLessRole::RangeBegin, "begin", begin_call),
                 (TokenLessRole::RangeEnd, "end", end_call),
             ] {
-                let Some(call) = call else { continue };
-                let c = self.written_oper_peel(call);
-                let ck = self.ast.exprs.get(c).kind();
-                if !matches!(ck, ExprKind::CallExpr | ExprKind::CXXMemberCallExpr) {
-                    continue;
-                }
-                let Some((d, found)) = self.written_callee(self.ast.exprs.callee(c)) else {
-                    continue;
-                };
-                let entity = Some(self.ast.first(d));
-                let decision = self.resolve_token_less_spec(loc, role, 0, entity, None, false);
-                if decision == TokenLessSpec::Skip {
-                    continue;
-                }
-                let spec = decision.key();
                 let dn = DeclName::ident(self.intern(label));
-                if ck == ExprKind::CXXMemberCallExpr
-                    || matches!(self.kind_of(d), DeclKind::CXXMethod)
+                let peeled = call.map(|e| self.written_oper_peel(e));
+                let ck = peeled.map(|c| self.ast.exprs.get(c).kind());
+                if member_begin_end {
+                    let plain_method = peeled.and_then(|c| {
+                        let k = self.ast.exprs.get(c).kind();
+                        if !matches!(k, ExprKind::CallExpr | ExprKind::CXXMemberCallExpr) {
+                            return None;
+                        }
+                        let (d, found) = self.written_callee(self.ast.exprs.callee(c))?;
+                        (k == ExprKind::CXXMemberCallExpr
+                            || matches!(self.kind_of(d), DeclKind::CXXMethod))
+                        .then_some((d, found))
+                    });
+                    if let Some((d, found)) = plain_method {
+                        let entity = Some(self.ast.first(d));
+                        let decision =
+                            self.resolve_token_less_spec(loc, role, 0, entity, None, false);
+                        if decision == TokenLessSpec::Skip {
+                            continue;
+                        }
+                        let routes = Some(self.intern_empty_complete_routes(&[dn]));
+                        self.push_token_less_resolved(
+                            cause,
+                            loc,
+                            decision.key(),
+                            role,
+                            0,
+                            entity,
+                            found,
+                            RefLookup::Member,
+                            None,
+                            None,
+                            routes,
+                            0,
+                        );
+                    } else {
+                        // Non-plain member `begin`/`end` (callable data member
+                        // via `operator()`, pointer-to-function data member,
+                        // surrogate conversion): record fail-closed `Member`
+                        // row (`routes=incomplete`) rather than skipping or
+                        // misclassifying as ADL.
+                        let member_decl = peeled.and_then(|c| match self.ast.exprs.get(c).kind() {
+                            ExprKind::CallExpr => self.written_callee(self.ast.exprs.callee(c)),
+                            ExprKind::CXXOperatorCallExpr => self
+                                .ast
+                                .lists
+                                .iter::<ExprId>(self.ast.exprs.call_args(c))
+                                .next()
+                                .and_then(|a| self.written_callee(a)),
+                            _ => None,
+                        });
+                        let (entity, found) = match member_decl {
+                            Some((d, f)) => (Some(self.ast.first(d)), f),
+                            None => (None, None),
+                        };
+                        let decision =
+                            self.resolve_token_less_spec(loc, role, 0, entity, None, false);
+                        if decision == TokenLessSpec::Skip {
+                            continue;
+                        }
+                        let routes = Some(self.ast.written_refs.intern_routes(&[dn], &[], 0));
+                        self.push_token_less_resolved(
+                            cause,
+                            loc,
+                            decision.key(),
+                            role,
+                            0,
+                            entity,
+                            found,
+                            RefLookup::Member,
+                            None,
+                            None,
+                            routes,
+                            0,
+                        );
+                    }
+                } else if let Some(c) = peeled
+                    && ck == Some(ExprKind::CallExpr)
+                    && let Some((d, found)) = self.written_callee(self.ast.exprs.callee(c))
                 {
-                    let routes = Some(self.intern_empty_complete_routes(&[dn]));
-                    self.push_token_less_resolved(
-                        cause,
-                        loc,
-                        spec,
-                        role,
-                        0,
-                        entity,
-                        found,
-                        RefLookup::Member,
-                        None,
-                        None,
-                        routes,
-                        0,
-                    );
-                } else {
+                    let entity = Some(self.ast.first(d));
+                    let decision = self.resolve_token_less_spec(loc, role, 0, entity, None, false);
+                    if decision == TokenLessSpec::Skip {
+                        continue;
+                    }
+                    let spec = decision.key();
                     let args: Vec<ExprId> = self
                         .ast
                         .lists
@@ -872,17 +1327,58 @@ impl Sema<'_, '_> {
                         routes,
                         0,
                     );
+                } else {
+                    let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
+                    if decision == TokenLessSpec::Skip {
+                        continue;
+                    }
+                    let routes = Some(self.ast.written_refs.intern_routes(&[dn], &[], 0));
+                    self.push_token_less_resolved(
+                        cause,
+                        loc,
+                        decision.key(),
+                        role,
+                        0,
+                        None,
+                        None,
+                        RefLookup::Adl,
+                        None,
+                        None,
+                        routes,
+                        0,
+                    );
                 }
             }
         }
         if let Some(cond) = cond {
-            self.record_token_less_oper_expr(cause, loc, TokenLessRole::RangeNe, cond, ord_set);
+            self.record_token_less_oper_expr(
+                cause,
+                loc,
+                TokenLessRole::RangeNe,
+                cond,
+                ord_set,
+                pattern_stmt,
+            );
         }
         if let Some(inc) = inc {
-            self.record_token_less_oper_expr(cause, loc, TokenLessRole::RangeInc, inc, ord_set);
+            self.record_token_less_oper_expr(
+                cause,
+                loc,
+                TokenLessRole::RangeInc,
+                inc,
+                ord_set,
+                pattern_stmt,
+            );
         }
         if let Some(deref) = deref {
-            self.record_token_less_oper_expr(cause, loc, TokenLessRole::RangeDeref, deref, ord_set);
+            self.record_token_less_oper_expr(
+                cause,
+                loc,
+                TokenLessRole::RangeDeref,
+                deref,
+                ord_set,
+                pattern_stmt,
+            );
         }
     }
 
@@ -1291,6 +1787,8 @@ impl Sema<'_, '_> {
                 None,
                 ord_set,
                 None,
+                None,
+                false,
             );
         } else {
             let decision = self.resolve_token_less_spec(
@@ -1441,7 +1939,11 @@ impl Sema<'_, '_> {
     /// Builds one `TokenLessSelection` row for a subobject comparison in
     /// defaulted comparison `f` at `index` (buffered in `analyze_cmp` and
     /// committed only if `f` is not deleted).
-    #[allow(clippy::too_many_arguments, reason = "candidate facts from analyze_cmp")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "candidate facts from analyze_cmp"
+    )]
     pub(crate) fn make_token_less_defaulted_cmp(
         &mut self,
         f: DeclId,
@@ -1496,8 +1998,10 @@ impl Sema<'_, '_> {
             };
             let found_decl = found_decl.map(|x| self.ast.first(x)).filter(|&x| x != entity);
             if matches!(self.kind_of(fd), DeclKind::CXXMethod | DeclKind::CXXConversion) {
+                let adl = (!self.is_c() && crate::overload::oper::has_nonmember_candidates(op))
+                    .then(|| self.token_less_adl_set(&[xi, xi], loc));
                 let routes = Some(self.intern_empty_complete_routes(&names));
-                (Some(entity), found_decl, RefLookup::Member, None, None, routes)
+                (Some(entity), found_decl, RefLookup::Member, None, adl, routes)
             } else {
                 let looked_op = if rewrite == Rewrite::None {
                     op

@@ -288,3 +288,7 @@ mod projected_owner;
 mod retained;
 #[path = "ns_requal_in_place/segments.rs"]
 mod segments;
+#[path = "ns_requal_in_place/wp4653.rs"]
+mod wp4653;
+#[path = "ns_requal_in_place/wp4780.rs"]
+mod wp4780;
