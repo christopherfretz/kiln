@@ -3415,6 +3415,9 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.note_dependent_using_owner(r, o);
             return Ok(r);
         }
+        if self.sema.diagnose_member_ambiguity(&found, name, loc) {
+            return Err(SubstFail);
+        }
         // The class's own member template is always found (it made `f<`
         // a template-id when the pattern was parsed).
         let t = found.decls.iter().find_map(|&x| self.sema.template_of(x)).ok_or(SubstFail)?;

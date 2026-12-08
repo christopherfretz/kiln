@@ -1397,6 +1397,9 @@ impl Sema<'_, '_> {
             }
             None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
+        if self.diagnose_member_ambiguity(&found, name, loc) {
+            return self.act_on_error_expr(&[], loc);
+        }
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         let functions = decls.iter().all(|&d| {
             matches!(

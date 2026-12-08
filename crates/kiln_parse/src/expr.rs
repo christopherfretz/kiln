@@ -2681,8 +2681,10 @@ impl Parser<'_, '_> {
         (begin, start): (Loc, usize),
         template_loc: Option<Loc>,
     ) -> ExprId {
-        if matches!(class, NameClass::VarTemplate(_))
-            && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
+        if matches!(
+            class,
+            NameClass::VarTemplate(_) | NameClass::FunctionTemplate(_) | NameClass::Concept(_)
+        ) && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
         {
             let _ = self.parse_template_arg_list();
             return self.s.act_on_error_expr(&[], nl);

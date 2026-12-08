@@ -1090,16 +1090,26 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
-  In expression position (`Parser::template_id_expr`, WP-4809), an
-  ambiguous variable-template-id lookup (`[basic.lookup.general]/1`,
-  `[namespace.udir]/6`, `[class.member.lookup]/6` — unqualified or
-  qualified, concrete or dependent) calls `Sema::diagnose_ambiguous_name`,
+  In expression position (`Parser::template_id_expr`, WP-4809, WP-4901), an
+  ambiguous variable-template-id, function-template-id, or concept-id
+  lookup (`[basic.lookup.general]/1`, `[namespace.udir]/6`,
+  `[class.member.lookup]/6` — unqualified or qualified, concrete or
+  dependent, including operator function template-ids via
+  `Sema::act_on_operator_template_id` and substituted `T::template m<...>`
+  member template lookups via `Substituter::member_template_named_dn_found`)
+  calls `Sema::diagnose_ambiguous_name` / `Sema::diagnose_member_ambiguity`,
   consumes the template argument list, and recovers with an error
   expression so an ambiguous name never silently binds to the first
-  candidate. Kiln diagnoses each ambiguous site once (whereas clang emits
-  the diagnostic group twice per site; tests
-  `temp.names/ambiguous-variable-template-id.cpp`,
-  `class.member.lookup/static-member-variable-template-diamond.cpp`).
+  candidate. Qualified member class/alias template-ids (`D::S<...>`,
+  `D::S<...>::m`) likewise check member ambiguity while preserving
+  `[temp.local]/4` (injected-class-names of specializations of one class
+  template). Kiln diagnoses each ambiguous site once (whereas clang emits
+  the diagnostic group twice per site for variable templates and concepts;
+  tests `temp.names/ambiguous-variable-template-id.cpp`,
+  `temp.names/ambiguous-template-id-expr.cpp`,
+  `class.member.lookup/static-member-variable-template-diamond.cpp`,
+  `class.member.lookup/qualified-fn-template-id-diamond-ambiguous.cpp`,
+  `class.member.lookup/qualified-fn-template-id-diamond-valid-run.cpp`).
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also

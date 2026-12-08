@@ -2112,20 +2112,24 @@ impl Parser<'_, '_> {
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
             if let NameClass::TypeTemplate(d) = class {
-                // Class templates of two namespaces (`W::S<int>` with an
-                // `S` in `W` and in an inline namespace of `W`):
-                // ambiguous, recovering with the first (WP-3856).
-                let namespace = matches!(
-                    self.s.ast.decls.get(q.ctx).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                );
+                // Ambiguous template-name lookup across namespaces
+                // (`W::S<int>` with an `S` in `W` and in an inline
+                // namespace of `W`, WP-3856) or distinct base classes
+                // (`[class.member.lookup]/6`, except injected-class-names
+                // of specializations of one template, `[temp.local]/4`),
+                // recovering with the first.
+                let check_ambig =
+                    matches!(
+                        self.s.ast.decls.get(q.ctx).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) || self.s.ambiguous_injected_class_in(name, Some(q.ctx)).is_none();
                 if let Some(via) = friend_via {
-                    *via = if namespace {
+                    *via = if check_ambig {
                         self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc)
                     } else {
                         self.s.friend_type_name_via(name, Some(q.ctx), d)
                     };
-                } else if namespace {
+                } else if check_ambig {
                     self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
                 }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);

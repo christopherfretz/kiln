@@ -304,6 +304,9 @@ struct LeafWalk {
 struct ClassHit {
     found: Found,
     paths: Vec<BasePath>,
+    /// One representative declaration per distinct base class leaf
+    /// (clang's `AmbiguousBaseSubobjectTypes` emits one note per base).
+    ambig_decls: Vec<DeclId>,
     /// Different declaration sets met: the lookup is ambiguous.
     mixed: bool,
 }
@@ -1625,7 +1628,7 @@ impl Sema<'_, '_> {
         let mut found = hit.found;
         found.naming = Some(def);
         if hit.mixed {
-            found.ambiguity = Some(MemberAmbiguity::Types(found.decls.clone()));
+            found.ambiguity = Some(MemberAmbiguity::Types(hit.ambig_decls));
             return found;
         }
         let mut keys: Vec<(Option<DeclId>, Vec<u32>)> = Vec::new();
@@ -1637,7 +1640,13 @@ impl Sema<'_, '_> {
         }
         if keys.len() > 1
             && !found.decls.iter().all(|&d| self.is_static_member_kind(d))
-            && let Some(&decl) = found.decls.first()
+            && let Some(&decl) = found
+                .decls
+                .iter()
+                .find(|&&d| {
+                    self.kind_of(d) == DeclKind::FunctionTemplate || !self.is_static_member_kind(d)
+                })
+                .or_else(|| found.decls.first())
         {
             found.ambiguity = Some(MemberAmbiguity::Subobjects { decl, paths: hit.paths });
         }
@@ -1646,10 +1655,15 @@ impl Sema<'_, '_> {
 
     /// clang's `HasOnlyStaticMembers` test for one declaration: a static
     /// data member (or member variable template, [temp.pre]), a static
-    /// member function, a type or an enumerator.
+    /// member function, a member class or alias template, a type or an
+    /// enumerator.
     fn is_static_member_kind(&self, d: DeclId) -> bool {
         match self.kind_of(d) {
-            DeclKind::Var | DeclKind::VarTemplate | DeclKind::EnumConstant => true,
+            DeclKind::Var
+            | DeclKind::VarTemplate
+            | DeclKind::EnumConstant
+            | DeclKind::ClassTemplate
+            | DeclKind::TypeAliasTemplate => true,
             k if is_type_kind(k) => true,
             DeclKind::CXXMethod => self
                 .ast
@@ -1678,7 +1692,8 @@ impl Sema<'_, '_> {
         self.remove_dominated(&mut leaves);
         let mut it = leaves.into_iter();
         let (found, path, _) = it.next()?;
-        let mut acc = ClassHit { found, paths: vec![path], mixed: false };
+        let ambig_decls: Vec<DeclId> = found.decls.first().copied().into_iter().collect();
+        let mut acc = ClassHit { found, paths: vec![path], ambig_decls, mixed: false };
         // [class.member.lookup]/3: a type declaration stands for the type
         // it designates (clang `HasSameDeclarations`), so typedefs of one
         // type found in different bases name the same member.
@@ -1697,6 +1712,12 @@ impl Sema<'_, '_> {
             x.len() == y.len() && x.iter().all(|k| y.contains(k))
         };
         for (sub, path, _) in it {
+            if let Some(&d) = sub.decls.first() {
+                let f = self.ast.first(d);
+                if !acc.ambig_decls.iter().any(|&o| self.ast.first(o) == f) {
+                    acc.ambig_decls.push(d);
+                }
+            }
             if acc.mixed || !same(&acc.found, &sub) {
                 acc.mixed = true;
                 for (j, &d) in sub.decls.iter().enumerate() {
