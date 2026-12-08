@@ -2420,6 +2420,9 @@ impl Sema<'_, '_> {
                 || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
+                || (!no_temp
+                    && self.ast.types.is_function(self.address_target(cr).0)
+                    && self.overload_operand(e).is_some())
             {
                 return self.init_from_expr(ty, e, ConvCtx::Initialization, at);
             }

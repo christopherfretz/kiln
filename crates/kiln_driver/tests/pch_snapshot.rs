@@ -2511,6 +2511,82 @@ mod behaviour {
         assert_eq!(s.code, 0, "{}", s.stderr);
         assert_eq!(diags(&s), diags(&r));
     }
+
+    const WP4899_PCH_H: &str = "\
+template<class T, class U = decltype([]{})> int h(T) { return 1; }
+namespace B {
+  template<class T, class U, class V = decltype([]{})>
+  constexpr auto h(T, U) { return 2; }
+  inline constexpr int (*hp_hdr)(int, long) = &h<int, long>;
+}
+struct C {
+  template<class T, class U = decltype([]{})> static int h(T) { return 3; }
+};
+";
+
+    /// WP-4899: lambda discriminators for function templates with default
+    /// template argument lambdas survive PCH snapshot restoration identically
+    /// to textual replay and match clang 19/22's mangled names.
+    #[test]
+    fn pch_snapshot_default_template_arg_lambda_mangling() {
+        let d = scratch("wp4899-default-arg-lambda-pch");
+        write(
+            &d,
+            &[
+                ("h.h", WP4899_PCH_H),
+                (
+                    "m.cpp",
+                    "int (*p_global)(int) = &h<int>;\n\
+                     constexpr int (*p_ns)(int, long) = &B::h<int, long>;\n\
+                     int (*p_mem)(int) = &C::h<int>;\n\
+                     int use() { return p_global(1) + B::hp_hdr(1, 2L) + p_ns(1, 2L) + p_mem(1); }\n",
+                ),
+            ],
+        );
+        produce(&d, &["-std=c++20"], "c++-header", "h.h", "h.pch");
+        let replay = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "h.pch",
+                "-fno-kiln-pch-snapshot",
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "replay.ll",
+                "m.cpp",
+            ],
+        );
+        let snap = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "snap.ll",
+                "m.cpp",
+            ],
+        );
+        assert!(restored(&snap), "{}", snap.stderr);
+        assert_eq!((replay.code, snap.code), (0, 0), "{}", snap.stderr);
+        let replay_ir = std::fs::read_to_string(d.join("replay.ll")).unwrap();
+        let snap_ir = std::fs::read_to_string(d.join("snap.ll")).unwrap();
+        assert_eq!(snap_ir, replay_ir);
+        for sym in [
+            "_Z1hIiUlvE0_EiT_",
+            "_ZN1B1hIilNS_UlvE0_EEEDaT_T0_",
+            "_ZN1B1hIilNS_UlvE2_EEEDaT_T0_",
+            "_ZN1C1hIiNS_UlvE0_EEEiT_",
+        ] {
+            assert!(snap_ir.contains(sym), "missing {sym} in IR:\n{snap_ir}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// WP-1415: a PCH is byte-reproducible (spec/pch.md "Reproducibility").

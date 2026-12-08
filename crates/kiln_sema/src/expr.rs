@@ -8002,28 +8002,51 @@ impl Sema<'_, '_> {
         // implicit conversion resolves by explicit arguments alone; C-style
         // and functional casts try a function target first and fall back to
         // single-specialization resolution for their `reinterpret_cast` path.
+        let is_ref = self.ast.types.is_reference(ty);
+        let is_void = self.ast.types.is_void(ty);
+        let check_before_perform =
+            style.allows_static() && !is_ref && !is_void && self.overload_has_template_candidate(e);
         if self.overload_operand(e).is_some_and(|(u, _)| self.ast.templates.expr_targs.contains(u))
         {
             match style {
                 CastStyle::Reinterpret | CastStyle::Const => {
                     if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::CStyle | CastStyle::Functional => {
-                    if self.ast.types.is_function(self.address_target(ty).0)
-                        && let Some(r) =
+                    if self.ast.types.is_function(self.address_target(ty).0) {
+                        if check_before_perform {
+                            self.holding_pending_uses(|s| {
+                                let _ = s.address_match(e, ty);
+                            });
+                        }
+                        if let Some(r) =
                             self.resolve_address_of_overloaded(e, ty, false, AddrCtx::Convert, at)
-                    {
-                        return Some(r);
+                        {
+                            self.forget_template_id(r);
+                            return Some(r);
+                        }
+                    }
+                    if check_before_perform {
+                        self.holding_pending_uses(|s| {
+                            let _ = s.try_implicit_conversion(
+                                &s.arg_info(e),
+                                ty,
+                                crate::overload::IcsOptions::NONE,
+                            );
+                        });
                     }
                     if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::Static => {
-                    if self.ast.types.is_void(ty) {
+                    if is_void {
                         if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                            self.forget_template_id(r);
                             return Some(r);
                         }
                     } else if !self.ast.types.is_function(self.address_target(ty).0)
@@ -8036,13 +8059,23 @@ impl Sema<'_, '_> {
                             .is_bad()
                         && let Some(r) = self.resolve_single_template_id_at_use(e)
                     {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::Dynamic => {}
             }
         }
-        self.resolve_address_of_overloaded(e, ty, true, ctx, at)
+        if check_before_perform {
+            self.holding_pending_uses(|s| {
+                let _ = s.address_match(e, ty);
+            });
+        }
+        let r = self.resolve_address_of_overloaded(e, ty, true, ctx, at);
+        if let Some(x) = r {
+            self.forget_template_id(x);
+        }
+        r
     }
 
     /// An explicit type conversion `style<ty>(e)` ([expr.cast],
@@ -8199,12 +8232,16 @@ impl Sema<'_, '_> {
         }
         // A class type is no [over.over] target: the cast
         // direct-initializes it through a constructor taking the set.
+        let mut cast_ovl_src: Option<ExprId> = None;
         let e = if self.ety(e) == QualType::OVERLOAD
             && !self.overload_set_converts_to_class(
                 e,
                 ty,
                 crate::overload::ics::IcsOptions::ALLOW_EXPLICIT,
             ) {
+            if self.overload_has_template_candidate(e) {
+                cast_ovl_src = Some(e);
+            }
             match self.cast_overload_set(style, ty, e, loc) {
                 Some(x) => x,
                 None => return self.recover(ty, &[e], loc),
@@ -8215,7 +8252,20 @@ impl Sema<'_, '_> {
             e
         };
         if self.ast.types.is_reference(ty) {
-            return self.ref_cast(style, ty, e, loc, rparen);
+            let res = self.ref_cast(style, ty, e, loc, rparen);
+            if let Some(orig) = cast_ovl_src
+                && style.allows_static()
+                && !self.is_err_expr(res)
+            {
+                let referee = self.non_reference(ty);
+                let r_un = self.ast.types.unqualified(self.ast.types.canonical(referee));
+                if !self.ast.types.is_function(r_un) {
+                    self.holding_pending_uses(|s| {
+                        let _ = s.address_match(orig, r_un);
+                    });
+                }
+            }
+            return res;
         }
         // [expr.static.cast]/6: any expression can be converted to cv void.
         if self.ast.types.is_void(ty) {

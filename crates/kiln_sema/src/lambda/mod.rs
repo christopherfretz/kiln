@@ -94,6 +94,15 @@ pub struct LambdaSpecifiers {
     pub attrs: Vec<AttrId>,
 }
 
+/// One entry recorded by [`ManglingState::begin_probe`]: the numbering key
+/// `(context, <lambda-sig>)` and whether the closure was created while
+/// substituting a default template argument ([`ManglingState::template_default`]).
+#[derive(Debug, Clone, kiln_snap::Snap)]
+pub(crate) struct ProbeEntry {
+    pub(crate) key: (DeclId, String),
+    pub(crate) template_default: bool,
+}
+
 /// What decides a closure type's mangling number (clang
 /// `getCurrentMangleNumberContext`, `ItaniumNumberingContext`).
 #[derive(Debug, Default, kiln_snap::Snap)]
@@ -134,27 +143,28 @@ pub(crate) struct ManglingState {
     /// template-head's requires-clause and the parameter types).
     numbers: kiln_source::fx::FxHashMap<(DeclId, String), u32>,
     /// The numbers given while a pack expansion's pattern is probed for
-    /// its packs (`templ::pack`): the probe's lambdas are discarded when
-    /// it found a pack, and their numbers with them, as clang never
-    /// creates them.
-    journal: Option<Vec<(DeclId, String)>>,
+    /// its packs (`templ::pack`) or a template-id is probed in
+    /// `resolve_single_template_id`: the probe's lambdas are discarded when
+    /// it found a pack or deferred, and their numbers with them, as clang
+    /// never creates them.
+    journal: Option<Vec<ProbeEntry>>,
 }
 
 impl ManglingState {
     /// Starts journaling the numbers given; returns the enclosing
     /// journal for [`Self::end_probe`].
-    pub(crate) fn begin_probe(&mut self) -> Option<Vec<(DeclId, String)>> {
+    pub(crate) fn begin_probe(&mut self) -> Option<Vec<ProbeEntry>> {
         self.journal.replace(Vec::new())
     }
 
     /// Ends a probe begun by [`Self::begin_probe`]: with `discard`, the
     /// numbers it gave are taken back; otherwise they stay and join the
     /// enclosing journal.
-    pub(crate) fn end_probe(&mut self, outer: Option<Vec<(DeclId, String)>>, discard: bool) {
+    pub(crate) fn end_probe(&mut self, outer: Option<Vec<ProbeEntry>>, discard: bool) {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         if discard {
-            for k in mine {
-                if let Some(n) = self.numbers.get_mut(&k) {
+            for e in mine {
+                if let Some(n) = self.numbers.get_mut(&e.key) {
                     *n = n.saturating_sub(1);
                 }
             }
@@ -164,14 +174,11 @@ impl ManglingState {
     }
 
     /// Ends a probe begun by [`Self::begin_probe`], keeping its numbers:
-    /// returns the keys it numbered (one entry per number given). Only
+    /// returns the entries it numbered (one entry per number given). Only
     /// an outermost probe returns them; inside another probe they join
     /// that one's journal and nothing is returned, so a caller never
     /// takes back numbers an enclosing probe may discard too.
-    pub(crate) fn end_probe_keys(
-        &mut self,
-        outer: Option<Vec<(DeclId, String)>>,
-    ) -> Vec<(DeclId, String)> {
+    pub(crate) fn end_probe_keys(&mut self, outer: Option<Vec<ProbeEntry>>) -> Vec<ProbeEntry> {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         if let Some(j) = self.journal.as_mut() {
             j.extend(mine);
@@ -1082,7 +1089,10 @@ impl Sema<'_, '_> {
         // mangled <lambda-sig>.
         let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
         if let Some(j) = self.lambda_mangle.journal.as_mut() {
-            j.push((key, sig.clone()));
+            j.push(ProbeEntry {
+                key: (key, sig.clone()),
+                template_default: self.lambda_mangle.template_default,
+            });
         }
         let n = self.lambda_mangle.numbers.entry((key, sig)).or_insert(0);
         *n += 1;
@@ -1113,9 +1123,9 @@ impl Sema<'_, '_> {
             }
         }
         if let Some(journal) = &mut m.journal {
-            for (ctx, _) in journal {
-                if *ctx == closure {
-                    *ctx = f;
+            for entry in journal {
+                if entry.key.0 == closure {
+                    entry.key.0 = f;
                 }
             }
         }
