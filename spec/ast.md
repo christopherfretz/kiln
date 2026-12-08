@@ -160,9 +160,9 @@ struct DeclNode {        // 28 bytes
     kind: DeclKind,      // u8 (§4.2)
     flags: DeclFlags,    // u8: INVALID IMPLICIT USED REFERENCED HAS_ATTRS
                          //     HAS_LEXICAL_CTX DEPENDENT_CTX INJECTED
-    misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) reserved(3, zero)
-                         //      name_independent(1, P2169 `_`) linkage cache(3) visibility(2)
-                         //      first(1) definition(1)
+    misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) expl_inst_directive(1)
+                         //      expl_inst_dump_kind(2) name_independent(1, P2169 `_`)
+                         //      linkage_cache(3) visibility_cache(2) first(1) definition(1)
     name: DeclName,      // u32
     ctx: Option<DeclId>, // semantic DeclContext; None only for the TU
     next: Option<DeclId>,// next sibling in the *lexical* context's member list
@@ -182,10 +182,23 @@ struct DeclNode {        // 28 bytes
   a non-redeclarable declaration is its own definition. A template decl
   is first when its pattern is first and describes it; a concept always
   is; `Ast::set_definition(d)` sets `d`'s definition bit.
-- The three reserved bits are zero: no declaration header records module
-  ownership; the owner is `Ast::modules.owner(d)` (spec/modules.md), and
-  the never-called `DeclMisc::with_module_ownership` and its enum were
-  removed (WP-2477).
+- **`DeclMisc(u16)` bit layout** (all 16 bits occupied; WP-2477 removed
+  module ownership from bits `5..=7` — ownership lives in
+  `Ast::modules.owner(d)`, `spec/modules.md` — and WP-4738 assigned bits
+  `5..=7` to explicit instantiation directives; WP-4791):
+
+  | bits | field | meaning | WP | PCH (`Snap`) | modules (BMI image) |
+  |---|---|---|---|---|---|
+  | `0..=1` | `access` | `Access`: `None=0`, `Public=1`, `Protected=2`, `Private=3` | WP-041 | carried verbatim (`DeclNode` `Snap`) | carried in declaration/member records (locals with non-`None` access fall back to replay) |
+  | `2..=3` | `friend` | `FriendKind`: `None=0`, `Declared=1`, `Undeclared=2` | WP-041 | carried verbatim | carried (`friend::owner_bits` / `with_friend`) |
+  | `4` | `local_extern` | block-scope `extern` declaration (currently no writer; WP-2080) | WP-041 | carried verbatim | refused if set (falls back to replay; block-scope `extern`s travel via `local_externs`, WP-1293) |
+  | `5` | `expl_inst_directive` | per-directive explicit instantiation redeclaration kept in `members(opening)` for lexical/written namespace ownership, hidden from `-fdump-ast`, and never treated as a variable definition | WP-4738 | carried verbatim | not stored directly; reconstructed when explicit instantiation sections replay sema actions on import (`check_carried_explicit_spec` / `varspec` refuse unsupported forms and fall back to replay) |
+  | `6..=7` | `expl_inst_dump_kind` | per-redeclaration `-fdump-ast` kind override for no-effect class explicit instantiations following an explicit specialization (`[temp.explicit]/8`: `0=None` follow `SpecInfo::kind`, `1=Some(true)` declaration, `2=Some(false)` definition) | WP-4738 | carried verbatim | not carried (`check_carried_explicit_spec` refuses `Some(_)`, falling back to replay) |
+  | `8` | `name_independent` | P2169 `_` name-independent placeholder declaration (`[basic.scope.scope]/5`) | WP-041 | carried verbatim | refused if set (falls back to replay) |
+  | `9..=11` | `linkage_cache` | cached linkage slot (`0` = uncomputed; currently no writer, always `0` — sema computes linkage without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
+  | `12..=13` | `visibility_cache` | cached visibility slot (2 bits; currently no writer, always `0` — visibility is computed without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
+  | `14` | `first` (`is_first`) | arena-owned query cache: `Ast::first(d) == d` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` on import) |
+  | `15` | `definition` (`is_definition`) | arena-owned query cache: `Ast::definition(d) == Some(d)` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` / `Ast::set_definition` on import) |
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
   definitions, friends, local externs, redeclarations/definitions in a
@@ -3219,18 +3232,40 @@ three in-place declarator queries (`respell_out_of_line_in_place`,
 `respell_namespace_declarator_in_place`, and
 `respell_member_declarator_in_place`) additionally verify that renaming the
 selected openings does not break or silently change recorded uses in retained
-scopes or split ADL / overloaded-operator lookups across the translation unit
-(WP-4653):
+scopes, uses in selected scopes that resolved to retained declarations, or
+split ADL / overloaded-operator lookups across the translation unit
+(WP-4653, WP-4780):
 - Uses in **retained scopes** — both lexically inside a retained opening of the
   renamed root and inside out-of-line definitions at translation-unit scope of
   retained members semantically owned under that root (`[basic.scope.namespace]`,
   `[namespace.memdef]/2`) — refuse with `QualifierUnstable` if a qualified
-  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration, or
-  dangling `using namespace` directive resolves to a moved entity (except
-  C-language-linkage entities retained on both sides, `[dcl.link]`), or with
-  `DependentName` if a dependent use (including one spelled through a macro
+  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration,
+  retained route through a moved `using`-declaration or `using namespace`
+  directive, or dangling `using namespace` directive resolves to a moved entity
+  (except C-language-linkage entities retained on both sides, `[dcl.link]`), or
+  with `DependentName` if a dependent use (including one spelled through a macro
   expansion whose identifier matches a moved declaration or cannot be
   determined) can bind to a moved declaration (`[temp.dep.candidate]`).
+- Uses in **selected scopes** — both lexically inside a selected opening of the
+  renamed root (including inside `extern "C"`, `extern "C++"`, and `export`
+  blocks, nested classes, templates, and lambdas) and inside out-of-line
+  definitions at translation-unit scope of moved free functions, member
+  functions, static data members, templates, nested classes, and lambdas
+  semantically owned under that root (`[basic.lookup.unqual]`,
+  `[namespace.memdef]/2`, WP-4780) — refuse when their lookup starts
+  unqualified in the renamed namespace (including relative qualifiers starting
+  inside the renamed root such as `detail::helper` or `kept_sub::x`, while
+  allowing explicitly rooted or `old_root`-qualified retained references such
+  as `legacy::detail::Kept` that still resolve to the retained namespace) and
+  touches a retained entity, retained `using`-declaration, retained
+  `using namespace` directive, retained namespace alias, or retained-only
+  nested namespace (except C-language-linkage entities declared on both sides,
+  `[dcl.link]/6-7`): concrete unqualified/relative uses refuse with
+  `QualifierUnstable` (or `HiddenEntity` for overloaded/rewritten operators and
+  ADL-eligible lookups, `[basic.lookup.argdep]`, `[over.match.oper]/3`), and
+  dependent unqualified or macro-spelled uses whose name matches a retained
+  declaration, split ADL namespace, or cannot be recovered fail closed with
+  `DependentName` (`[temp.dep.candidate]`).
 - **TU-wide ADL, overloaded-operator, and token-less lookups**
   (`[basic.lookup.argdep]`, `[over.match.oper]/3-4`) refuse with `HiddenEntity`
   when associated classes, enums, or namespaces under the renamed root and the
@@ -3243,12 +3278,20 @@ scopes or split ADL / overloaded-operator lookups across the translation unit
   `DependentName` when a definition-time candidate moved away, when their
   searched name or C++20 rewritten operator name matches a function or operator
   declared in any split ADL-associated namespace group under the renamed root,
-  or when the written name cannot be recovered.
-- The retained-use verdict depends only on `(old_root, selected)` within a
+  or when the written name cannot be recovered. Constructors, destructors,
+  conversion functions, and deduction guides (`NonAdl`) skip the ADL name check
+  because they are never found by unqualified namespace lookup or ADL
+  (`[basic.lookup.argdep]/3`, `[class.conv.fct]`); fallback text parsing after
+  `operator` accepts `NonAdl` only when the trailing text parses as a valid
+  `conversion-type-id` with declared type names and no comments or macro
+  placeholders, failing closed to `Unknown` otherwise (WP-4780).
+- The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference
-only retained entities, and no TU-wide dependent call or operator matches a
-split ADL-associated namespace group, in-place admission still certifies.
+only retained entities, selected scopes have no unqualified/relative
+dependencies on retained entities, and no TU-wide dependent call or operator
+matches a split ADL-associated namespace group, in-place admission still
+certifies.
 
 Whole-opening in-place renames and out-of-line definitions may sit
 inside braced `extern "C++" { }` linkage-specification blocks (including
@@ -3984,9 +4027,42 @@ variables, functions, their parameters and locals, classes and
 enumerations (their own declarations; their members are inside their
 bodies), templates and their parameters, concepts, structured bindings,
 the declarations of lambdas' bodies. `Ast::decl_order(sm)` (a
-`DeclOrder`, in `kiln_ast::decl_order`, built from the §19 table in one
-walk) answers `contains(d)`: `d` has a row, this unit owns it, and it is
-none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off form.
+`DeclOrder`, in `kiln_ast::decl_order`, O(1) to construct) answers
+`contains(d)` (`d`'s first §19 row exists, this unit owns `d`, and `d`
+is none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off
+form) and `locus_order(a, b) -> Option<Ordering>` (WP-4760).
+
+**The query (`DeclOrder::locus_order`, WP-4760).** Clients comparing the
+declaration order of two declarations call only `locus_order(a, b)`,
+never raw `DeclId` order or raw source positions:
+
+- `Some(o)` certifies that the true locus order ([basic.scope.pdecl]) of
+  `a` and `b` is `o`.
+- `locus_order` is antisymmetric: `locus_order(a, b) ==
+  locus_order(b, a).map(Ordering::reverse)`.
+- `locus_order(a, b) == Some(Ordering::Equal)` holds **exactly** when
+  `a == b`.
+- `None` is always allowed when `DeclOrder` cannot prove the order;
+  clients fail closed on `None`. `DeclOrder` never answers `Some(Less)`
+  or `Some(Greater)` without proof.
+
+`locus_order` certifies two tiers:
+
+1. **Ordered class (Tier (i)).** Both declarations satisfy `contains(a)
+   && contains(b)`: `Some(a.cmp(&b))` (O(1), including declarations
+   written inside one macro expansion such as `#define M using namespace
+   al; struct A {};` then `M`, or a default-argument lambda
+   `int f(int x = [] { using namespace N; return 0; }());`).
+2. **Separated locus bounds (Tier (ii)).** Otherwise, for two
+   unit-owned non-specialization declarations with valid, non-inverted
+   locus bounds (`DeclOrder::locus` in `tu_position`), strict separation
+   `a.hi < b.lo` certifies `Some(Ordering::Less)` and `b.hi < a.lo`
+   certifies `Some(Ordering::Greater)`. Tier (ii) keeps plain-source
+   exempt declarations (inside class bodies, enum-bases, and trailing
+   requires-clauses) ordered against declarations outside their macro
+   expansion, while declarations collapsed into one macro expansion
+   (where `tu_position` cannot separate an exempt declaration from its
+   enclosing or neighboring declaration) return `None`.
 
 **The guarantee.** For two declarations `a` and `b` of the ordered
 class, `a < b` exactly when `a`'s locus ([basic.scope.pdecl]) precedes
@@ -4018,13 +4094,13 @@ locus:
 - a for-range-declaration's variables (and an expansion statement's)
   after the for-range-initializer ([stmt.ranged]/1, [stmt.expand]).
 
-Macro expansions change nothing (the tokens reach the parser in order:
-`#define M using namespace al; struct A {};` then `M` gives `al` < the
-directive < `A`). Comparing two `DeclId`s is O(1); the client needs no
-position.
-
 **Exemptions** (each confirmed by the investigation, WP-3900;
-`DeclOrder::contains` is false for each):
+`DeclOrder::contains` is false for each). The parser marks
+`DeclExtent::order_exempt` directly on every §19 row created inside an
+exempt region (carried in PCH snapshots, §19.2; WP-4760), rather than
+re-deriving region containment from source positions, so every exempt
+region holds identically regardless of how macro expansions, nested
+macros, macro arguments, or token pasting project its endpoints:
 
 - *Class bodies.* Member function bodies, default arguments, default
   member initializers and exception specifications are parsed when the
@@ -4033,34 +4109,30 @@ position.
   their declarations (locals, using-directives, lambdas' locals, a class
   an elaborated-type-specifier in a late-parsed default argument
   declares at namespace scope) follow members written after them. Every
-  declaration written in a class body is exempt: `DeclOrder` checks both
-  enclosing non-lambda class ancestors in `DeclArena::lexical_ctx`
-  (stopping at lambda closures and counting a class only when the
-  declaration's anchor lies within that class's body extent in token
-  expansion order; WP-4756) and exempt-region intervals `[body.lo,
-  body.hi)` in token expansion order (so macro-spelled class bodies,
-  lambdas inside class bodies, and namespace-scoped declarations written
-  inside class bodies are exempt even when both braces come from one
-  macro expansion, while base-clause lambdas, out-of-line member
-  definitions and initializers, and explicit-instantiation declarator
-  parameters remain ordered).
+  declaration parsed inside a class body's `{ ... }` or its delayed
+  complete-class replay phases has `order_exempt = true` (including
+  nested classes, lambdas inside class bodies, and classes opened in a
+  file and closed by a macro; base-clauses, out-of-line member
+  definitions and initializers, explicit-instantiation declarator
+  parameters, and declarations following the closing `}` inside the same
+  macro remain ordered).
 - *Trailing requires-clauses.* A function's trailing requires-clause is
   parsed before sema makes the function, since it takes part in
   matching redeclarations ([basic.scope.scope]/4), so the declarations
   in it (a requires-expression's parameters, lambdas' declarations, a
   class an elaborated-type-specifier there declares) precede the
   function and its template although its locus is before them: `void
-  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. The
-  declarations written from the start of the clause's expression to the
-  function's body (or the end of its declaration) in token expansion
-  order are exempt; the function itself is not.
+  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. Every
+  declaration parsed inside a function declarator's trailing
+  requires-clause has `order_exempt = true`; the function itself does
+  not.
 - *Enum-bases.* A named enumeration's enum-base is parsed before sema
   makes the enumeration, since its fixed underlying type takes part in
   matching redeclarations, so the declarations in it precede the
   enumeration although its locus is before them (`enum E :
-  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). The declarations written
-  between the enumeration's name and its body in token expansion order
-  are exempt; the enumeration is not.
+  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). Every declaration parsed
+  inside a named enumeration's enum-base has `order_exempt = true`; the
+  enumeration and its enumerators do not.
 - *Specializations.* An explicit specialization or explicit
   instantiation of a class, function or variable template, or of a
   member of a class template specialization, is keyed by the
@@ -4087,11 +4159,13 @@ classifies names), and a PCH snapshot restores its prefix's
 declarations before the main file's, in their own order.
 
 **The verifier.** `DeclOrder::violations` (`Ast::decl_order_violations(sm)`)
-walks the §19 rows in `DeclId` order, skipping the declarations
-`contains` rejects (it checks labels as below). From each row it bounds
-where the declaration's locus can be, in translation-unit order
-(`decl_order::tu_position`: the `#include` chain down to the file
-location, the expansion point for a macro token):
+walks the §19 rows in `DeclId` order using the exact same membership
+predicate as `contains` (checking each declaration's first row when
+`contains` holds). From each row it bounds where the declaration's locus
+can be, in token expansion order (`tu_position` refined by the
+root-to-leaf macro expansion path, so misorders both across files /
+separate macro invocations and inside a single collapsed macro expansion
+are caught; WP-4760):
 
 - exactly, for the kinds whose locus is a token: a class, enumeration,
   namespace or concept at the end of its name; a template parameter,
@@ -4102,7 +4176,6 @@ location, the expansion point for a macro token):
   initializer (a variable), of its trailing requires-clause or body (a
   function), or the end of its row (any other declarator, a
   using-declaration);
-- a label at or before its definition's name;
 - a structured binding, and a variable whose row ends with neither a
   `;` nor a `}` (`DeclEnd::Other`: a for-range-declaration's, a
   condition's), at or after its name only: the row does not bound a
@@ -4110,14 +4183,11 @@ location, the expansion point for a macro token):
 
 It reports each declaration whose latest possible locus is before the
 earliest possible locus of a declaration with a smaller `DeclId`. Its
-limits: the tokens of one macro expansion compare equal (their
-locations follow the order the expansion allocated them in, not the
-order the parser reads them: a macro argument's tokens are not where
-its parameter is); a declarator made early or late within its bounds
+limits: a declarator made early or late within its bounds
 (a parameter made after its default argument, a variable after its
 initializer's first token) is not caught; structured bindings,
 for-range and condition variables are checked only against the
-declarations after them; labels only against those before them.
+declarations after them.
 `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s environment turns the table on
 and reports each violation as the error `kiln internal check failed
 (KILN_DECL_ORDER_VERIFY): ...` (`drv_verify_decl_order`), so
@@ -14132,8 +14202,9 @@ kiln token locations (§19.6). An absent part is `Span::INVALID` /
 | `body` | `Span` (8) | a function body with its ctor-initializer and a function-try-block's handlers; the braces of a class, enumeration, namespace, linkage specification, `export` block or consteval block; `= default`, `= delete` (with its reason) or `= 0` |
 | `specs_end` | `Loc` (4) | the end of the decl-specifier-seq (§19.5); invalid when there is none (a constructor, a namespace) |
 | `end` | `DeclEnd` (1) | the last token: `Semi` (`;`, `semi()` gives its span), `Brace` (the `}` that ends the body, `full.hi == body.hi`) or `Other` (§19.3) |
+| `order_exempt` | `bool` (1) | true when parsed inside a declaration-order exempt region: class body (including delayed complete-class replay), named enumeration's enum-base, or function's trailing requires-clause (§4.6, WP-4760) |
 
-Three padding bytes remain. 44 bytes for the row plus 4 bytes of index
+Two padding bytes remain. 44 bytes for the row plus 4 bytes of index
 per declaration up to the last one with a row, and 8 more per later row
 of a declaration written more than once under one `DeclId` (§19.1).
 
@@ -14789,12 +14860,24 @@ is set (`aux != 0`), or an unqualified `DeclRefExpr` naming a non-member,
 non-builtin, non-block-scope function or function template (after stripping
 using-shadows); and (3) either at least one written (non-`CXXDefaultArgExpr`)
 argument is type-dependent (`ExprDeps::TYPE` — including pack expansions
-`args...`, `*this` in a class template, and braced-init-list arguments
-containing a type-dependent initializer, while excluding value-dependent-only
-arguments such as a non-type template parameter `N` of non-dependent type), or
+`args...`, `*this` in a class template, braced-init-list arguments containing
+a type-dependent initializer, and inherited members of the current
+instantiation reached through a class with a dependent base per WP-4785,
+while excluding value-dependent-only arguments such as a non-type template
+parameter `N` of non-dependent type), or
 the unqualified `UnresolvedLookupExpr` callee is itself type-dependent (e.g. a
 function template-id `h<T>(x)` or `h<N>(x)` with a dependent explicit template
-argument, whose overload resolution and ADL run at instantiation). `DESIGNATED` marks a semantic sublist
+argument, whose overload resolution and ADL run at instantiation). Controls without a dependent base or naming direct members, direct
+non-dependent `using`-declarations, or non-dependent-base qualifiers
+(`Base::m`) stay bound at definition time and return `false`. Per
+`[temp.dep.type]/5` and `[temp.dep.expr]/3`, `Small::arg` is a member of the
+current instantiation whose type is not dependent (so GCC binds the call at
+definition), whereas Clang 19 and Clang 22 treat inherited members named
+through a current instantiation with a dependent base (including qualified
+member pointers `&Small::field` and `&Small::mf`) as type-dependent and defer
+the call to instantiation; because kiln's default mode is `-fclang-compat=22`
+(with no separate standard-only mode) and Clang 19 and Clang 22 agree, kiln
+follows Clang's type-dependence in every compatibility mode. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

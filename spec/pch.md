@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 273)
+u32 FORMAT_VERSION                      little-endian (now 274)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -310,6 +310,9 @@ enclosing class whose dependent using-declaration an unqualified implicit
 Version 273 (WP-4788) adds `frame: SpecMissFrame` (`Instantiation`, `Unknown`,
 `KeylessFrame`, `CommittedRepeat`, `DiscardedNoKey`) to `SpecMiss` in
 `WrittenRefsSection::spec_misses` (spec/ast.md §18.9.4, §18.9.5).
+
+Version 274 (WP-4760) adds `DeclExtent::order_exempt`, the parser-recorded
+declaration-order exemption flag (spec/ast.md §4.6, §19.2).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
