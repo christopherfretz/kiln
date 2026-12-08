@@ -108,7 +108,7 @@ impl Substituter<'_, '_, '_> {
                     ExprOperand::Expr(e) => Ok(e),
                     ExprOperand::Profile(p) => profile(self, p),
                 };
-                index.and_then(|e| self.expr(e).map(|i| (e, i))).map(|(e, i)| {
+                index.and_then(|e| self.constant_operand(e).map(|i| (e, i))).map(|(e, i)| {
                     if i == e {
                         return q;
                     }
@@ -121,7 +121,7 @@ impl Substituter<'_, '_, '_> {
                     ExprOperand::Expr(e) => Ok(e),
                     ExprOperand::Profile(p) => profile(self, p),
                 };
-                w.and_then(|e| self.expr(e).map(|n| (e, n))).map(|(e, n)| {
+                w.and_then(|e| self.constant_operand(e).map(|n| (e, n))).map(|(e, n)| {
                     if n == e { q } else { self.sema.build_bit_int_type(!signed, n, loc) }
                 })
             }
@@ -679,7 +679,7 @@ impl Substituter<'_, '_, '_> {
                         if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
                             || self.needs_rebuild(expr) =>
                     {
-                        let e = self.expr(expr)?;
+                        let e = self.constant_operand(expr)?;
                         self.sema.act_on_noexcept_spec(e, loc, loc)
                     }
                     // [temp.inst]/14 (C++14 [except.spec]): the
@@ -715,7 +715,7 @@ impl Substituter<'_, '_, '_> {
                     // its operand is the profile's first expression.
                     ExcSpec::DependentNoexcept(pr) => {
                         let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
-                        let e = self.expr(e)?;
+                        let e = self.constant_operand(e)?;
                         self.sema.act_on_noexcept_spec(e, loc, loc)
                     }
                     other => other,
@@ -1075,7 +1075,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 self.sema.act_on_splice_type(e, loc, loc).ok_or(SubstFail)
             }
             // GNU `typeof` (spec/sema.md §5.8).

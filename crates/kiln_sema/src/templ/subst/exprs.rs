@@ -1106,7 +1106,7 @@ impl Substituter<'_, '_, '_> {
                 let op = ex(self).splice_operand(e);
                 let base = ex(self).splice_base(e);
                 let targs = ex(self).splice_template_args(e);
-                let op = self.expr(op)?;
+                let op = self.constant_operand(op)?;
                 if let Some(list) = targs {
                     let list = self.args(list, loc)?;
                     let v = self.sema.ast.types.args(list).to_vec();
@@ -4416,10 +4416,13 @@ impl Substituter<'_, '_, '_> {
                     let dot = if i == 0 { first_begin.unwrap_or(loc) } else { loc };
                     D::Field(name, loc, dot)
                 }
-                A::Index { index, loc } => D::Index(self.expr(index)?, loc),
-                A::Range { first, last, loc, ellipsis } => {
-                    D::Range(self.expr(first)?, self.expr(last)?, loc, ellipsis)
-                }
+                A::Index { index, loc } => D::Index(self.constant_operand(index)?, loc),
+                A::Range { first, last, loc, ellipsis } => D::Range(
+                    self.constant_operand(first)?,
+                    self.constant_operand(last)?,
+                    loc,
+                    ellipsis,
+                ),
             });
         }
         Ok(out)

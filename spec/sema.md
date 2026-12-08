@@ -5825,7 +5825,11 @@ instantiation unless stated.
     evaluated: a message whose evaluation would throw, read a null
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
-    message in a constant-evaluated context, `parse_constant_expr`).
+    message in a constant-evaluated context, `parse_constant_expr`,
+    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    in `Substituter::static_assert_decl`, and `static_assert_message_parts`
+    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
     `sema_static_assert_message_not_constant` as an error by default:

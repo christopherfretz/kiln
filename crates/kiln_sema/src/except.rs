@@ -1126,7 +1126,7 @@ impl Sema<'_, '_> {
                     // Substitution keeps each requirement's lexical body
                     // for closures formed while checking it.
                     let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
-                    let e = sub.expr(expr);
+                    let e = sub.constant_operand(expr);
                     sub.sema.ctx = saved_ctx;
                     let at = sub.sema.ast.exprs.get(expr).loc();
                     let start = sub.sema.begin_loc(expr);

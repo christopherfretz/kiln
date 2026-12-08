@@ -974,7 +974,7 @@ impl Substituter<'_, '_, '_> {
         let n = *self.sema.ast.exprs.get(e);
         let pattern = ExprId::from_raw(n.a()).ok_or(SubstFail)?;
         let index = ExprId::from_raw(n.b()).ok_or(SubstFail)?;
-        let index = self.expr(index)?;
+        let index = self.constant_operand(index)?;
         if self.sema.expr_is_value_dependent(index) {
             let p = self.kept_pack_pattern(|s| s.expr(pattern))?;
             return Ok(self.sema.act_pack_indexing(p, loc, index, end));
@@ -1017,7 +1017,7 @@ impl Substituter<'_, '_, '_> {
         index: ExprId,
         loc: Loc,
     ) -> SubstResult<QualType> {
-        let index = self.expr(index)?;
+        let index = self.constant_operand(index)?;
         if self.sema.expr_is_value_dependent(index) {
             let p = self.kept_pack_pattern(|s| s.element_ty(pattern, loc))?;
             let at = self.sema.begin_loc(index);

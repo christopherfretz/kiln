@@ -14752,27 +14752,36 @@ impl Sema<'_, '_> {
             self.emit(d);
             return Some(None);
         }
-        // clang's `BuildExpr`: `m.size()`, `m.data()`.
-        let call = |s: &mut Self, sym: Symbol| {
-            let f = s.act_on_member(m, sym, at, at, false);
-            if s.is_err_expr(f) {
-                return None;
-            }
-            let c = s.act_on_call(f, &[], at, at);
-            (!s.is_err_expr(c) && !s.expr_is_value_dependent(c)).then_some(c)
-        };
-        let size = call(self, size_sym);
-        let data = call(self, data_sym);
-        let size_t = self.size_type();
-        let ccp = self.const_char_ptr(QualType::CHAR);
-        let Some(size) = self.static_assert_message_conv(size, size_t, "0", "std::size_t", at)
-        else {
-            return Some(None);
-        };
-        let Some(data) = self.static_assert_message_conv(data, ccp, "1", "const char *", at) else {
-            return Some(None);
-        };
-        Some(Some((size, data)))
+        // clang's `BuildExpr`: `m.size()`, `m.data()`. Synthesize and convert
+        // these probe calls in a constant-evaluated context ([dcl.pre]/12) so
+        // `consteval` `size()`/`data()` members never enqueue immediate
+        // invocations when the assertion holds.
+        self.enter_constant_evaluated();
+        let res = (|| {
+            let call = |s: &mut Self, sym: Symbol| {
+                let f = s.act_on_member(m, sym, at, at, false);
+                if s.is_err_expr(f) {
+                    return None;
+                }
+                let c = s.act_on_call(f, &[], at, at);
+                (!s.is_err_expr(c) && !s.expr_is_value_dependent(c)).then_some(c)
+            };
+            let size = call(self, size_sym);
+            let data = call(self, data_sym);
+            let size_t = self.size_type();
+            let ccp = self.const_char_ptr(QualType::CHAR);
+            let Some(size) = self.static_assert_message_conv(size, size_t, "0", "std::size_t", at)
+            else {
+                return Some(None);
+            };
+            let Some(data) = self.static_assert_message_conv(data, ccp, "1", "const char *", at)
+            else {
+                return Some(None);
+            };
+            Some(Some((size, data)))
+        })();
+        self.exit_constant_evaluated(None);
+        res
     }
 
     /// The `size()` or `data()` call `e` of a `static_assert` message
