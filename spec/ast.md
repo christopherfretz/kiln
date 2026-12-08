@@ -1480,13 +1480,18 @@ pub enum MacroState { Undefined, Defined(u32) }
       `edit_front` in declaration order, or `before_exact_front` when an
       exact edit front is available; nothing before the first edit can
       bind differently).
-    - After the front (kept) or moved: a function or typedef (a function
-      template is not: its template-head also decides redeclaration)
-      whose signature passes table B, rule K, the elaborated rule E2,
-      and, for each written reference of its signature (outside a
-      function body and default arguments), table A. A missing
-      written-reference table or extent, or a nesting deeper than 64,
-      makes it unstable.
+    - After the front (kept) or moved: a function, typedef, or
+      unconstrained namespace-scope function template (`[temp.over.link]/4,6`,
+      WP-4783) whose signature (including, for a function template, its
+      template-head non-type parameter types, written return type, and
+      exception specification) passes table B, rule K, the elaborated rule
+      E2, and, for each written reference of its signature (outside a
+      function body and default function arguments), table A. A function
+      template with enclosing template parameter lists (`depth > 0`), a
+      template-head or trailing `requires`-clause, any parameter
+      type-constraint, a deduced `auto` return type, or a dependent member
+      type remains unstable. A missing written-reference table or extent, or
+      a nesting deeper than 64, makes it unstable.
 
     Two properties of a type entity are kept apart. *ID*: the name
     binds to the same entity in every program the view stands for, and
@@ -1559,7 +1564,7 @@ pub enum MacroState { Undefined, Defined(u32) }
     | values, operands | table B | Unstable, as table B says. |
     | K: class-scope lookup (K′) | a declaration written inside a class (a friend a moved class carries, or the first component of a non-global `as_if` path) | Each class around it, out to its namespace (through `extern` and `export` blocks only), is not templated, not (in) a specialization, and completely defined; else `-C:K`. With no base-specifier nothing changes. When any class around it has base-specifiers, every checked unqualified name `n` (and each base-specifier in the hierarchy) must satisfy all four conditions, else unstable: (1) `-C:K-base-name`: each base-specifier of the class and of every class or pattern in its hierarchy `H` is a plain class name or a template-id of a class template with namespace qualifiers only (no typedef, alias template, or class qualifier), and for any class/pattern not frozen before the edit front its `RefRole::Base` row and namespace qualifier chain pass table A's *Bind* (template arguments are not read); (2) `-C:K-base-open`: the closed hierarchy `H` (each concrete base class; for a class-template base, its primary pattern and every partial and explicit specialization in the unit; transitively their bases, a dependent base counting only as a template-id of a known class template) is complete, contains no template-parameter, dependent-member, pack-expansion, `decltype`, or splice base, no node with a dependent `using` (`UnresolvedUsingValue`, `UnresolvedUsingTypename`) or `using enum` (`UsingEnum`), and stays within 64 inheritance levels and 256 nodes; (3) `-C:K-using`: `n` does not bind to a `using`-declaration or `using`-shadow member of any class around the declaration; (4) `-C:K-base-found`: no node of `H` has a `lookup_local` entry for `n`, and `n` is not the name of any class or owning class template in `H` (injected-class-names). When all four hold, tally `+C:K-bases`; a name then binds to a direct member of such a class (including its own injected-class-name) or goes to the namespace rules. |
     | declaring effect of an elaborated-type-specifier | table A, `Elaborated` | E1, E2, with the carrier rule and ΔNames. |
-    | template-head, constraints | a function template | Unstable after the front. |
+    | template-head, constraints | a function template | Unconstrained namespace-scope function templates (`depth == 0`, no `requires`-clauses or parameter type-constraints) check their template-head non-type parameter types (allowing unconstrained `auto` NTTPs), recursive template-template parameter lists, written return type (`[temp.over.link]/4`), exception specification, and parameter types (including pack expansions) through tables A and B, skipping only own template/function parameters and body/default-argument interiors (WP-4783). Constrained or nested templates remain unstable after the front. |
     | alias template substitution | an alias template | Unstable. |
     | parameter type adjustment | decay, top-level cv | A function of the written type's identity: nothing to check. |
 
