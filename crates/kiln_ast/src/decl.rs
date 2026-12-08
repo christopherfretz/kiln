@@ -532,12 +532,14 @@ pub enum FriendKind {
 /// - bit `8` (`name_independent`, 1 bit, WP-041): P2169 `_` placeholder
 ///   declaration (`[basic.scope.scope]/5`). Carried by PCH snapshots; BMI
 ///   images refuse declarations with this bit set (fall back to replay).
-/// - bits `9..=11` (`linkage_cache`, 3 bits, WP-041): cached linkage
-///   (`0` = uncomputed, else sema linkage code + 1). Carried by PCH
-///   snapshots; starts at `0` on BMI import and recomputes lazily.
+/// - bits `9..=11` (`linkage_cache`, 3 bits, WP-041): cached linkage slot
+///   (`0` = uncomputed; currently no writer, always `0` — sema computes
+///   linkage without this cache). Carried verbatim by PCH snapshots; not
+///   carried by BMI images (always `0`).
 /// - bits `12..=13` (`visibility_cache`, 2 bits, WP-041): cached visibility
-///   (sema-defined). Carried by PCH snapshots; starts at `0` on BMI import
-///   and recomputes lazily.
+///   slot (currently no writer, always `0` — visibility is computed without
+///   this cache). Carried verbatim by PCH snapshots; not carried by BMI images
+///   (always `0`).
 /// - bits `14` (`first`, WP-655) and `15` (`definition`, WP-655): arena-owned
 ///   query caches — set, the declaration is its entity's first declaration
 ///   ([`crate::Ast::first`] returns it) or its definition
