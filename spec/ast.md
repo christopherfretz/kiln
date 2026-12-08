@@ -5683,20 +5683,28 @@ unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
 
-### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+### 8.9 Definition-time owner of an unqualified implicit dependent member (`TemplateTables::dependent_using_owner`, WP-4773, WP-4802)
 When unqualified lookup inside a template finds an `UnresolvedUsingValue`
 member (alone, beside the class's own overloads, or beside its member
 function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
 (`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
 declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
 ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
-that name) via `Ast::note_dependent_using_owner`. At instantiation,
-substitution resolves that owner to its specialization and looks the name up
-there while keeping the result unqualified (`nns == None`), so a nested
-class template's newly-concrete dependent base cannot shadow the enclosing
-class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
-automatically; native module declaration images carry it per node via
-`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
+that name) via `Ast::note_dependent_using_owner`. Likewise, when unqualified
+lookup inside a member of a class template with a dependent base finds an
+overloaded member function or member function template in a single
+non-dependent base class (`Sema::implicit_member_overload`,
+`Sema::implicit_member_template_id`; `[temp.dep.type]`, WP-4802), sema builds
+an implicit `CXXDependentScopeMemberExpr` (`base == Some(implicit CXXThisExpr)`,
+`expr_nns == None`) and records that non-dependent base class in the same
+map. At instantiation, substitution resolves the recorded owner to its
+specialization (or keeps the non-dependent base as-is) and looks the name up
+there while keeping the result unqualified (`nns == None`), so a newly-concrete
+dependent base cannot shadow or conflict with the definition-time binding
+while virtual dispatch is preserved (`[temp.dep.general]/4`, `[temp.dep.type]`).
+Snapshots carry the map automatically; native module declaration images carry
+it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
+§11.11).
 
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
@@ -12654,7 +12662,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The census
-  also totals ordinary occurrence misses separately from key accounts.
+  also totals ordinary occurrence misses separately from key accounts
+  with a per-frame summary (`spec-misses by frame:`, §18.9.4, WP-4788),
+  groups `spec-misses` by `(template, frame)` with TU count using each
+  miss's `SpecMissFrame` class, lists report-only `unaccounted` / `no-account`
+  leaf families and per-template `diverged` keys, and emits report-only
+  parse-local counters for withheld dependent runs (`withheld-run`),
+  inert dependent key commits (`inert-key-commits`), dependent runs
+  committing with `SUBST_NO_ACCOUNT` (`dependent-no-account-commits`),
+  and non-committing failed runs that skipped re-marking ordinary `Twin`
+  rows (`failed-run-no-remark`) (WP-4666 / WP-4787).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
@@ -12664,12 +12681,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__unicode::operator==` link to four keys whose accounts include the
   skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
-  baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
-  `tests/written_refs_census/conformance-written-refs.txt` records
-  `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
-  `unaccounted by role: expr 1  nns 1  type 1` with `designator` at `0`,
-  `unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0`,
-  `not-reached by reason: empty-expansion 7`, `foreign: 0  expanded: 0`).
+  baselines in `tests/written_refs_census/` (including the opt-in
+  `--suite llvm-support` C++17 `-fclang-compat=19` baseline
+  `llvm-support-cxx17.txt`, which requires `KILN_LLVM19_SRC` and
+  `KILN_LLVM19_BUILD`, skips cleanly when absent unless
+  `KILN_REQUIRE_LLVM19_TREE=1` is set), and
+  `census --check` fails whenever any gated account cell, shadow-repeat
+  mismatch count, per-frame `spec-misses` count (`instantiation`, `unknown`),
+  or per-template `spec-misses` count rises above the committed
+  baseline in any suite, naming the regressing frame or template
+  (WP-4630 / WP-4787 / WP-4788).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the
