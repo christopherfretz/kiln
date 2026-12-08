@@ -881,6 +881,17 @@ impl Sema<'_, '_> {
     /// type-id's own sugar and expression nodes. The ordinary run supplies
     /// the written lookups and cache entries. A root-only closure keeps its
     /// nodes but does not advance numbering for the ordinary run.
+    ///
+    /// Note (WP-4792): every current call site (`templ/class.rs`,
+    /// `templ/args.rs`) is guarded by a recording `KeyScopeId` opened via
+    /// `key_scope_open_with_region`, which requires `written_refs.subst_keys_on()`
+    /// (`written_refs.is_on() && subst.on`), and every `set_on(false)` in
+    /// `kiln_sema` is balanced before returning. Because this function turns
+    /// `written_refs.on` off before invoking `substitute`, nested alias or
+    /// NTTP-type substitutions receive `None` from `key_scope_open_with_region`
+    /// and cannot re-enter this function recursively. Thus `was_on == false`
+    /// and `was_replaying == true` are currently unreachable; the save/restore
+    /// is kept defensively against future callers or re-entrant paths.
     pub(super) fn replay_alias_key_root(
         &mut self,
         substitute: impl FnOnce(&mut Self) -> SubstResult<QualType>,
