@@ -756,6 +756,13 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Completed substitution identities recorded for the independent key
+    /// verifier (`None` when verification is off; for integration tests).
+    #[doc(hidden)]
+    pub fn completed_written_substitutions(&self) -> Option<&FxHashSet<SubstDelegation>> {
+        self.key_scopes.completed_substitutions.as_ref()
+    }
+
     /// Shadow-comparison mismatches observed on `Skip` repeats of committed failed
     /// identities under `KILN_VERIFY_WRITTEN_REFS=1` (WP-4670 PR 5).
     pub fn shadow_failed_repeat_mismatches(&self) -> &[ShadowFailedRepeat] {

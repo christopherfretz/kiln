@@ -22374,3 +22374,239 @@ enum class [: ^^N :]::E : int { A };
 ";
     let _ = run("wp4812_splice_tag.cpp", splice, kiln_lex::Std::Cxx26, true);
 }
+
+/// WP-4826 (`[temp.param]`, `[temp.arg.nontype]`, `[temp.alias]`): end-to-end
+/// pin for the `WP-4812` no-new-error gates at the real default-argument,
+/// non-type parameter type, and alias-template substitution sites.
+///
+/// In a TU that already has an unrelated hard error (`error_count() > 0` before
+/// any substitution runs) plus error-recovered controls of each kind, clean
+/// non-trivial completions of `DefaultArg`, `NttpType`, and `Alias` MUST still
+/// reach `completed_written_substitutions` and trigger `drv_verify_written_refs`
+/// if their committed key is dropped, while error-recovered substitutions (and
+/// cached replays of an errored alias) MUST NOT reach `completed_written_substitutions`
+/// or emit false verification faults.
+const WP4826_GATES_SRC: &str = r"
+// Unrelated hard error first so error_count() > 0 before any template runs.
+int unrelated_error = undeclared_identifier;
+
+class Priv { using X = int; };
+struct Pub { using X = int; };
+struct Narrow { static constexpr long long value = 1099511627776LL; };
+template <class T> struct Wrap { using type = T; };
+template <int N> struct Box { using type = int; };
+
+template <class T, class U = typename Wrap<typename T::X>::type> struct CleanDef {};
+template <class T, typename Wrap<typename T::X>::type N> struct CleanNttp {};
+template <class T> using CleanAlias = typename Wrap<typename T::X>::type;
+template <class T> using ErroredAlias = typename Box<T::value>::type;
+
+void f() {
+  // Error-recovered controls (including cached replay of an errored alias).
+  CleanDef<Priv> bad_def;
+  CleanNttp<Priv, 1> bad_nttp;
+  CleanAlias<Priv> bad_alias;
+  ErroredAlias<Narrow> bad_cached_1;
+  ErroredAlias<Narrow> bad_cached_2;
+
+  // Clean completions after earlier errors.
+  CleanDef<Pub> ok_def;
+  CleanNttp<Pub, 1> ok_nttp;
+  CleanAlias<Pub> ok_alias;
+  (void)bad_def; (void)bad_nttp; (void)bad_alias;
+  (void)bad_cached_1; (void)bad_cached_2;
+  (void)ok_def; (void)ok_nttp; (void)ok_alias;
+}
+";
+
+#[test]
+fn wp4826_clean_completions_after_earlier_error_reach_verifier() {
+    use kiln_ast::written_refs::{SubstDelegation, SubstKind};
+    use kiln_diag::DiagId;
+    use kiln_lex::Std;
+    use kiln_parse::parse_preprocessed_retained;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4826_gates.cpp", WP4826_GATES_SRC.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { error_limit: 0, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: Std::Cxx23,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx23));
+    pp.enter_main_file(file);
+    let (mut sema, _pp) = parse_preprocessed_retained(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+        None,
+    );
+    sema.ast.build_ref_directives();
+    sema.flush_subst_failed();
+    assert!(engine.error_count() > 0, "TU must contain the unrelated + control C++ errors");
+
+    let verify_faults = |since: usize| -> Vec<String> {
+        sink.diagnostics()[since..]
+            .iter()
+            .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+            .map(|d| d.message.clone())
+            .collect()
+    };
+
+    // 1. Intact keys: zero verifier faults (error-recovered controls did not leak).
+    let before = sink.diagnostics().len();
+    sema.report_written_ref_faults();
+    assert!(verify_faults(before).is_empty(), "unexpected faults with intact keys");
+
+    // 2. Every clean non-trivial completion reached completed_written_substitutions,
+    //    and no error-recovered substitution leaked in.
+    let completed =
+        sema.completed_written_substitutions().expect("verify_written_refs enabled").clone();
+    let find_clean = |kind: SubstKind, label: &str| -> SubstDelegation {
+        let matches: Vec<SubstDelegation> = sema
+            .ast
+            .written_refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == kind)
+            .map(|(_, k)| SubstDelegation {
+                kind: k.kind,
+                template: k.template,
+                args: k.args,
+                extra: k.extra,
+            })
+            .filter(|d| !sema.ast.written_refs.is_delegation_trivial(&sema.ast, *d))
+            .collect();
+        assert_eq!(matches.len(), 1, "expected 1 non-trivial committed {label} key: {matches:?}");
+        assert!(
+            completed.contains(&matches[0]),
+            "clean {label} completion after earlier error must reach completed_written_substitutions"
+        );
+        matches[0]
+    };
+    let cases = [
+        (find_clean(SubstKind::DefaultArg, "DefaultArg"), "has no DefaultArg key"),
+        (find_clean(SubstKind::NttpType, "NttpType"), "has no NttpType key"),
+        (find_clean(SubstKind::Alias, "Alias"), "has no Alias key"),
+    ];
+    for &d in &completed {
+        if matches!(d.kind, SubstKind::DefaultArg | SubstKind::NttpType | SubstKind::Alias) {
+            assert!(
+                sema.ast.written_refs.subst_delegation_key(d).is_some(),
+                "error-recovered {d:?} leaked into completed_written_substitutions"
+            );
+        }
+    }
+
+    // 3. Dropping each clean key's index entry fires its exact missing-key fault.
+    for (d, expected_msg) in cases {
+        assert!(sema.ast.written_refs.drop_subst_key_index(d.kind, d.template, d.args, d.extra));
+        let mark = sink.diagnostics().len();
+        sema.report_written_ref_faults();
+        let faults = verify_faults(mark);
+        assert_eq!(faults.len(), 1, "expected 1 fault for {expected_msg:?}, got {faults:?}");
+        assert!(faults[0].contains(expected_msg), "expected {expected_msg:?}, got {faults:?}");
+    }
+}
+
+/// WP-4826 (`[temp.alias]`): end-to-end pin for the cached alias-template
+/// replay gate (`alias_cache` hit path).
+///
+/// Warms `alias_cache` for a clean non-trivial alias in a prefix (verification
+/// off), drops that alias's committed key index before continuing the consumer
+/// TU (verification on, with an earlier unrelated hard error), and replays the
+/// alias from `alias_cache`. The replay MUST note the completion on the cache
+/// hit path so end-of-TU verification emits `has no Alias key`.
+#[test]
+fn wp4826_cached_alias_replay_after_earlier_error_reaches_verifier() {
+    use kiln_ast::written_refs::SubstKind;
+    use kiln_diag::DiagId;
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let prefix_src = r"
+struct Pub { using X = int; };
+template <class T> struct Wrap { using type = T; };
+template <class T> using CachedAlias = typename Wrap<typename T::X>::type;
+CachedAlias<Pub> warm_cache;
+";
+    let consumer_src = r"
+int unrelated_error = undeclared_identifier;
+CachedAlias<Pub> hit_cache;
+";
+
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { error_limit: 0, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+
+    let prefix_opts = ParseOptions {
+        std: Std::Cxx23,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: false,
+        ..ParseOptions::default()
+    };
+    let prefix_file = sm.add_virtual("wp4826_prefix.h", prefix_src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(Std::Cxx23);
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(prefix_file);
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &prefix_opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    assert_eq!(engine.error_count(), 0, "prefix must parse cleanly");
+
+    // Drop the committed Alias key while keeping the warmed alias_cache entry.
+    let alias_keys: Vec<_> = prefix
+        .sema
+        .ast
+        .written_refs
+        .subst_keys()
+        .filter(|(_, k)| k.kind == SubstKind::Alias)
+        .map(|(_, k)| *k)
+        .collect();
+    assert_eq!(alias_keys.len(), 1, "expected 1 committed Alias key in prefix: {alias_keys:?}");
+    let k = alias_keys[0];
+    assert!(prefix.sema.ast.written_refs.drop_subst_key_index(k.kind, k.template, k.args, k.extra));
+
+    // Continue with verification enabled and an unrelated hard error before the
+    // cached alias replay.
+    let consumer_opts = ParseOptions { verify_written_refs: true, ..prefix_opts };
+    let consumer_file = sm.add_virtual("wp4826_use.cpp", consumer_src.to_owned()).expect("loc");
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx23));
+    pp.enter_main_file(consumer_file);
+    let (_tu, _pp) = continue_preprocessed(prefix.sema, pp, &target, &consumer_opts);
+
+    assert!(engine.error_count() > 0, "consumer TU must have the unrelated C++ error");
+    let faults: Vec<_> = sink
+        .diagnostics()
+        .into_iter()
+        .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+        .map(|d| d.message)
+        .collect();
+    assert!(
+        faults.iter().any(|m| m.contains("has no Alias key")),
+        "cached alias replay after earlier error must trigger missing Alias key fault, got {faults:?}"
+    );
+}
