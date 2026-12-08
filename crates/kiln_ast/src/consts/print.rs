@@ -77,9 +77,10 @@ pub struct PrintOptions {
     /// declaration-extent dumps).
     pub exact_floats: bool,
     /// Preserve every template-argument-equivalence distinction (`[temp.type]/2`)
-    /// in printed constant values for substitution-key headers: trailing base
-    /// subobject steps on pointers (`&d.(Base)` vs `&d`) and member-pointer
-    /// conversion paths (`&A::x[base:B::D]`). Default `false`.
+    /// in printed constant values for substitution-key headers: every base
+    /// subobject step on pointers (`&d.(B).(A)`, `&d.(B).(A).x`) in qualified
+    /// canonical form and member-pointer conversion paths
+    /// (`&A::x[base:B->D]`). Default `false`.
     pub exact_keys: bool,
 }
 
@@ -534,7 +535,7 @@ impl Printer<'_> {
                     out.push_str(if derived { "derived:" } else { "base:" });
                     for (i, &cls) in path.iter().enumerate() {
                         if i > 0 {
-                            out.push_str("::");
+                            out.push_str("->");
                         }
                         self.env.decl_name(cls, out);
                     }
@@ -723,28 +724,53 @@ impl Printer<'_> {
         if let Some(ty) = ty {
             let w = super::designate::walk(self.env, ty, offset, pointee, past, sel, true);
             if w.complete() {
+                if self.opts.exact_keys {
+                    let last = w.steps.len().wrapping_sub(1);
+                    for (i, (step, name)) in w.steps.iter().zip(&w.names).enumerate() {
+                        match *step {
+                            Step::Index(k) if w.past && i == last => {
+                                let _ = write!(out, "[{}]", k + 1);
+                            }
+                            Step::Index(k) => {
+                                let _ = write!(out, "[{k}]");
+                            }
+                            Step::Base { class, is_virtual } => {
+                                out.push_str(if is_virtual { ".(virtual " } else { ".(" });
+                                self.env.decl_name(class, out);
+                                out.push(')');
+                            }
+                            Step::Field { union_index, .. } if name.is_empty() => {
+                                if let Some(idx) = union_index {
+                                    let _ = write!(out, ".<anon {idx}>");
+                                }
+                            }
+                            Step::Field { .. } => {
+                                out.push('.');
+                                out.push_str(name);
+                            }
+                            Step::Opaque => {}
+                        }
+                    }
+                    if w.past && !matches!(w.steps.last(), Some(Step::Index(_))) {
+                        out.push_str(" + 1");
+                    }
+                    return;
+                }
                 // clang's `CastToBase`: every field after a base step
                 // names the last base.
                 let mut base: Option<&str> = None;
-                let mut trailing_base: Option<&str> = None;
                 let last = w.steps.len().wrapping_sub(1);
                 for (i, (step, name)) in w.steps.iter().zip(&w.names).enumerate() {
                     match *step {
                         Step::Index(k) if w.past && i == last => {
-                            trailing_base = None;
                             let _ = write!(out, "[{}]", k + 1);
                         }
                         Step::Index(k) => {
-                            trailing_base = None;
                             let _ = write!(out, "[{k}]");
                         }
-                        Step::Base { .. } => {
-                            base = Some(name);
-                            trailing_base = Some(name);
-                        }
+                        Step::Base { .. } => base = Some(name),
                         Step::Field { .. } if name.is_empty() => {}
                         Step::Field { .. } => {
-                            trailing_base = None;
                             out.push('.');
                             if let Some(b) = base {
                                 out.push_str(b);
@@ -754,11 +780,6 @@ impl Printer<'_> {
                         }
                         Step::Opaque => {}
                     }
-                }
-                if self.opts.exact_keys
-                    && let Some(b) = trailing_base
-                {
-                    let _ = write!(out, ".({b})");
                 }
                 if w.past && !matches!(w.steps.last(), Some(Step::Index(_))) {
                     out.push_str(" + 1");
@@ -773,200 +794,333 @@ impl Printer<'_> {
     }
 
     /// Prints the object of type `ty` at byte `at` of `img`.
-    #[allow(clippy::too_many_lines, reason = "one arm per object kind")]
+    ///
+    /// Uses an explicit heap cursor stack so deeply nested aggregates
+    /// (`max_depth == u32::MAX` in substitution-key mode) never exhaust the
+    /// Rust call stack.
+    #[allow(clippy::too_many_lines, reason = "explicit-stack object printer")]
     fn object(&self, img: &ByteImage<'_>, ty: QualType, at: u64, depth: u32, out: &mut String) {
-        if let Ok(i) = img.relocs.binary_search_by_key(&at, |r| u64::from(r.at)) {
-            // A pointer-like subobject (or an aggregate starting with one).
-            if !matches!(
-                self.env.shape(ty),
-                Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. }
-            ) {
-                self.value(img.relocs[i].value, depth, out);
-                return;
-            }
+        enum Frame {
+            Object {
+                ty: QualType,
+                at: u64,
+                depth: u32,
+            },
+            Seq {
+                elem: QualType,
+                stride: u64,
+                at: u64,
+                depth: u32,
+                next: u64,
+                shown: u64,
+                len: u64,
+            },
+            Record {
+                members: Vec<Member>,
+                at: u64,
+                depth: u32,
+                next: usize,
+                emitted: usize,
+            },
+            CloseBrace,
         }
-        match self.env.shape(ty) {
-            Shape::Unknown => {
-                self.lost();
-                if depth == 0 && at == 0 && ty == img.ty {
-                    out.push_str("{...}");
-                } else {
-                    out.push('?');
-                }
-            }
-            Shape::Bool => {
-                out.push_str(if read_le(img.bytes, at, 1) != 0 { "true" } else { "false" });
-            }
-            Shape::Int { width, signed, .. } => {
-                let width = width.clamp(1, IntBits::MAX_WIDTH);
-                let w = read_bits(img.bytes, at * 8, width);
-                self.image_int(ty, signed, width, &w, out);
-            }
-            Shape::Float(kind) => {
-                self.float(ty, kind, read_le(img.bytes, at, kind.value_bytes()), out);
-            }
-            Shape::NullPtr => out.push_str("nullptr"),
-            Shape::Pointer { .. } | Shape::MemberPointer | Shape::Reflection => {
-                self.lost();
-                out.push('?');
-            }
-            Shape::Array { elem, stride, len } => {
-                if depth >= self.opts.max_depth {
-                    self.lost();
-                    out.push_str("{...}");
-                    return;
-                }
-                if self.opts.gcc {
-                    let plain_char = matches!(
-                        self.env.shape(elem),
-                        Shape::Int { style: IntStyle::Char(StringEncoding::Ordinary), .. }
-                    );
-                    if plain_char && stride == 1 {
-                        // GCC keeps a `char` array constant as a string
-                        // literal, its trailing NULs not printed.
-                        let n = usize::try_from(len).unwrap_or(0);
-                        let start = usize::try_from(at).unwrap_or(0);
-                        let bytes = img.bytes.get(start..start + n).unwrap_or(&[]);
-                        let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
-                        out.push('"');
-                        for &b in &bytes[..end] {
-                            push_gcc_char(u32::from(b), out);
+
+        let mut stack = vec![Frame::Object { ty, at, depth }];
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::CloseBrace => out.push('}'),
+                Frame::Seq { elem, stride, at, depth, next, shown, len } => {
+                    if next < shown {
+                        if next > 0 {
+                            out.push_str(", ");
                         }
-                        out.push('"');
-                        return;
+                        stack.push(Frame::Seq {
+                            elem,
+                            stride,
+                            at,
+                            depth,
+                            next: next + 1,
+                            shown,
+                            len,
+                        });
+                        stack.push(Frame::Object {
+                            ty: elem,
+                            at: at + next * stride,
+                            depth: depth.saturating_add(1),
+                        });
+                    } else {
+                        if shown < len {
+                            self.lost();
+                            out.push_str(if shown > 0 { ", ..." } else { "..." });
+                        }
+                        out.push('}');
                     }
-                    self.env.type_name(ty, out);
                 }
-                out.push('{');
-                let shown = len.min(u64::from(self.opts.max_elems));
-                for i in 0..shown {
-                    if i > 0 {
+                Frame::Record { members, at, depth, mut next, mut emitted } => loop {
+                    while next < members.len() {
+                        let m = &members[next];
+                        if !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())) {
+                            break;
+                        }
+                        next += 1;
+                    }
+                    if next >= members.len() {
+                        out.push('}');
+                        break;
+                    }
+                    if emitted == self.opts.max_elems as usize {
+                        self.lost();
+                        out.push_str(if emitted > 0 { ", ..." } else { "..." });
+                        out.push('}');
+                        break;
+                    }
+                    if emitted > 0 {
                         out.push_str(", ");
                     }
-                    self.object(img, elem, at + i * stride, depth + 1, out);
-                }
-                if shown < len {
-                    self.lost();
-                    out.push_str(if shown > 0 { ", ..." } else { "..." });
-                }
-                out.push('}');
-            }
-            Shape::Vector { elem, stride, len, bit_packed } => {
-                if depth >= self.opts.max_depth {
-                    self.lost();
-                    out.push_str("{...}");
-                    return;
-                }
-                out.push('{');
-                let shown = len.min(u64::from(self.opts.max_elems));
-                let elem_int = if bit_packed {
-                    None
-                } else if let Shape::Int { width, signed, .. } = self.env.shape(elem) {
-                    Some((width.clamp(1, IntBits::MAX_WIDTH), signed))
-                } else {
-                    None
-                };
-                for i in 0..shown {
-                    if i > 0 {
-                        out.push_str(", ");
+                    if let Some((m_ty, m_at)) = self.member_or_child(img, &members[next], at, out) {
+                        stack.push(Frame::Record {
+                            members,
+                            at,
+                            depth,
+                            next: next + 1,
+                            emitted: emitted + 1,
+                        });
+                        stack.push(Frame::Object {
+                            ty: m_ty,
+                            at: m_at,
+                            depth: depth.saturating_add(1),
+                        });
+                        break;
                     }
-                    if bit_packed {
-                        let b = at * 8 + i;
-                        let set = img
-                            .bytes
-                            .get((b / 8) as usize)
-                            .is_some_and(|&x| (x >> (b % 8)) & 1 != 0);
-                        out.push_str(if set { "true" } else { "false" });
-                    } else if let Some((width, signed)) = elem_int {
-                        // clang's `APValue::printPretty` prints integer vector
-                        // lanes in plain decimal (no type cast, suffix, or
-                        // character quotes).
-                        let w = read_bits(img.bytes, (at + i * stride) * 8, width);
-                        if let Some(bits) = IntBits::from_words(width, &w) {
-                            bits.write_decimal(signed, out);
-                        } else {
+                    next += 1;
+                    emitted += 1;
+                },
+                Frame::Object { ty, at, depth } => {
+                    if let Ok(i) = img.relocs.binary_search_by_key(&at, |r| u64::from(r.at)) {
+                        // A pointer-like subobject (or an aggregate starting with one).
+                        if !matches!(
+                            self.env.shape(ty),
+                            Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. }
+                        ) {
+                            self.value(img.relocs[i].value, depth, out);
+                            continue;
+                        }
+                    }
+                    match self.env.shape(ty) {
+                        Shape::Unknown => {
+                            self.lost();
+                            if depth == 0 && at == 0 && ty == img.ty {
+                                out.push_str("{...}");
+                            } else {
+                                out.push('?');
+                            }
+                        }
+                        Shape::Bool => {
+                            out.push_str(if read_le(img.bytes, at, 1) != 0 {
+                                "true"
+                            } else {
+                                "false"
+                            });
+                        }
+                        Shape::Int { width, signed, .. } => {
+                            let width = width.clamp(1, IntBits::MAX_WIDTH);
+                            let w = read_bits(img.bytes, at * 8, width);
+                            self.image_int(ty, signed, width, &w, out);
+                        }
+                        Shape::Float(kind) => {
+                            self.float(ty, kind, read_le(img.bytes, at, kind.value_bytes()), out);
+                        }
+                        Shape::NullPtr => out.push_str("nullptr"),
+                        Shape::Pointer { .. } | Shape::MemberPointer | Shape::Reflection => {
                             self.lost();
                             out.push('?');
                         }
-                    } else {
-                        self.object(img, elem, at + i * stride, depth + 1, out);
-                    }
-                }
-                if shown < len {
-                    self.lost();
-                    out.push_str(if shown > 0 { ", ..." } else { "..." });
-                }
-                out.push('}');
-            }
-            Shape::Record { members, union } => {
-                // clang's `TemplateArgument::print` names the class of the
-                // value only (`Out{{2}}`; `APValue::printPretty` prints a
-                // subobject, a base included, as a braced list), GCC every
-                // one (`Out{In{2}}`).
-                if self.template() && (depth == 0 || self.opts.gcc) {
-                    self.env.type_name(ty, out);
-                }
-                if depth >= self.opts.max_depth {
-                    self.lost();
-                    out.push_str("{...}");
-                    return;
-                }
-                if union {
-                    let active =
-                        img.unions.iter().filter(|u| u64::from(u.at) == at).find_map(|u| {
-                            members.iter().enumerate().find(|(_, m)| m.field == Some(u.field))
-                        });
-                    if self.opts.gcc {
-                        // GCC prints the active member's value without its
-                        // designator (`U{2.0e+0f}`), no member as `U()`.
-                        match active {
-                            Some((_, m)) => {
-                                out.push('{');
-                                self.member(img, m, at, depth, out);
-                                out.push('}');
+                        Shape::Array { elem, stride, len } => {
+                            if depth >= self.opts.max_depth {
+                                self.lost();
+                                out.push_str("{...}");
+                                continue;
                             }
-                            None => out.push_str("()"),
+                            if self.opts.gcc {
+                                let plain_char = matches!(
+                                    self.env.shape(elem),
+                                    Shape::Int {
+                                        style: IntStyle::Char(StringEncoding::Ordinary),
+                                        ..
+                                    }
+                                );
+                                if plain_char && stride == 1 {
+                                    // GCC keeps a `char` array constant as a string
+                                    // literal, its trailing NULs not printed.
+                                    let n = usize::try_from(len).unwrap_or(0);
+                                    let start = usize::try_from(at).unwrap_or(0);
+                                    let bytes = img.bytes.get(start..start + n).unwrap_or(&[]);
+                                    let end =
+                                        bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+                                    out.push('"');
+                                    for &b in &bytes[..end] {
+                                        push_gcc_char(u32::from(b), out);
+                                    }
+                                    out.push('"');
+                                    continue;
+                                }
+                                self.env.type_name(ty, out);
+                            }
+                            out.push('{');
+                            let shown = len.min(u64::from(self.opts.max_elems));
+                            stack.push(Frame::Seq { elem, stride, at, depth, next: 0, shown, len });
                         }
-                        return;
-                    }
-                    out.push('{');
-                    if let Some((idx, m)) = active {
-                        if m.name.is_empty() {
-                            let _ = write!(out, ".<anon {idx}> = ");
-                        } else {
-                            let _ = write!(out, ".{} = ", m.name);
+                        Shape::Vector { elem, stride, len, bit_packed } => {
+                            if depth >= self.opts.max_depth {
+                                self.lost();
+                                out.push_str("{...}");
+                                continue;
+                            }
+                            out.push('{');
+                            let shown = len.min(u64::from(self.opts.max_elems));
+                            let elem_int = if bit_packed {
+                                None
+                            } else if let Shape::Int { width, signed, .. } = self.env.shape(elem) {
+                                Some((width.clamp(1, IntBits::MAX_WIDTH), signed))
+                            } else {
+                                None
+                            };
+                            if bit_packed || elem_int.is_some() {
+                                for i in 0..shown {
+                                    if i > 0 {
+                                        out.push_str(", ");
+                                    }
+                                    if bit_packed {
+                                        let b = at * 8 + i;
+                                        let set = img
+                                            .bytes
+                                            .get((b / 8) as usize)
+                                            .is_some_and(|&x| (x >> (b % 8)) & 1 != 0);
+                                        out.push_str(if set { "true" } else { "false" });
+                                    } else if let Some((width, signed)) = elem_int {
+                                        // clang's `APValue::printPretty` prints integer vector
+                                        // lanes in plain decimal (no type cast, suffix, or
+                                        // character quotes).
+                                        let w = read_bits(img.bytes, (at + i * stride) * 8, width);
+                                        if let Some(bits) = IntBits::from_words(width, &w) {
+                                            bits.write_decimal(signed, out);
+                                        } else {
+                                            self.lost();
+                                            out.push('?');
+                                        }
+                                    }
+                                }
+                                if shown < len {
+                                    self.lost();
+                                    out.push_str(if shown > 0 { ", ..." } else { "..." });
+                                }
+                                out.push('}');
+                            } else {
+                                stack.push(Frame::Seq {
+                                    elem,
+                                    stride,
+                                    at,
+                                    depth,
+                                    next: 0,
+                                    shown,
+                                    len,
+                                });
+                            }
                         }
-                        self.member(img, m, at, depth, out);
+                        Shape::Record { members, union } => {
+                            // clang's `TemplateArgument::print` names the class of the
+                            // value only (`Out{{2}}`; `APValue::printPretty` prints a
+                            // subobject, a base included, as a braced list), GCC every
+                            // one (`Out{In{2}}`).
+                            if self.template() && (depth == 0 || self.opts.gcc) {
+                                self.env.type_name(ty, out);
+                            }
+                            if depth >= self.opts.max_depth {
+                                self.lost();
+                                out.push_str("{...}");
+                                continue;
+                            }
+                            if union {
+                                let active =
+                                    img.unions.iter().filter(|u| u64::from(u.at) == at).find_map(
+                                        |u| {
+                                            members
+                                                .iter()
+                                                .enumerate()
+                                                .find(|(_, m)| m.field == Some(u.field))
+                                        },
+                                    );
+                                if self.opts.gcc {
+                                    // GCC prints the active member's value without its
+                                    // designator (`U{2.0e+0f}`), no member as `U()`.
+                                    match active {
+                                        Some((_, m)) => {
+                                            out.push('{');
+                                            if let Some((m_ty, m_at)) =
+                                                self.member_or_child(img, m, at, out)
+                                            {
+                                                stack.push(Frame::CloseBrace);
+                                                stack.push(Frame::Object {
+                                                    ty: m_ty,
+                                                    at: m_at,
+                                                    depth: depth.saturating_add(1),
+                                                });
+                                            } else {
+                                                out.push('}');
+                                            }
+                                        }
+                                        None => out.push_str("()"),
+                                    }
+                                    continue;
+                                }
+                                out.push('{');
+                                if let Some((idx, m)) = active {
+                                    if m.name.is_empty() {
+                                        let _ = write!(out, ".<anon {idx}> = ");
+                                    } else {
+                                        let _ = write!(out, ".{} = ", m.name);
+                                    }
+                                    if let Some((m_ty, m_at)) =
+                                        self.member_or_child(img, m, at, out)
+                                    {
+                                        stack.push(Frame::CloseBrace);
+                                        stack.push(Frame::Object {
+                                            ty: m_ty,
+                                            at: m_at,
+                                            depth: depth.saturating_add(1),
+                                        });
+                                        continue;
+                                    }
+                                }
+                                out.push('}');
+                                continue;
+                            }
+                            let has_shown = members.iter().any(|m| {
+                                !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty()))
+                            });
+                            if self.opts.gcc && !has_shown {
+                                // GCC prints an empty CONSTRUCTOR as `T()`.
+                                out.push_str("()");
+                                continue;
+                            }
+                            out.push('{');
+                            stack.push(Frame::Record { members, at, depth, next: 0, emitted: 0 });
+                        }
                     }
-                    out.push('}');
-                    return;
                 }
-                let shown = members
-                    .iter()
-                    .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())));
-                if self.opts.gcc && shown.clone().next().is_none() {
-                    // GCC prints an empty CONSTRUCTOR as `T()`.
-                    out.push_str("()");
-                    return;
-                }
-                out.push('{');
-                for (n, m) in shown.enumerate() {
-                    if n == self.opts.max_elems as usize {
-                        self.lost();
-                        out.push_str(if n > 0 { ", ..." } else { "..." });
-                        break;
-                    }
-                    if n > 0 {
-                        out.push_str(", ");
-                    }
-                    self.member(img, m, at, depth, out);
-                }
-                out.push('}');
             }
         }
     }
 
-    fn member(&self, img: &ByteImage<'_>, m: &Member, at: u64, depth: u32, out: &mut String) {
+    /// Prints a bit-field member directly (returning `None`), or returns the
+    /// child `(ty, at)` to push onto the iterative object stack.
+    fn member_or_child(
+        &self,
+        img: &ByteImage<'_>,
+        m: &Member,
+        at: u64,
+        out: &mut String,
+    ) -> Option<(QualType, u64)> {
         match m.bit_width {
             Some(width) if width > 0 => {
                 let signed = matches!(self.env.shape(m.ty), Shape::Int { signed: true, .. });
@@ -976,9 +1130,13 @@ impl Printer<'_> {
                 } else {
                     self.image_int(m.ty, signed, width, &w, out);
                 }
+                None
             }
-            Some(_) => out.push('0'),
-            None => self.object(img, m.ty, at + m.offset_bits / 8, depth + 1, out),
+            Some(_) => {
+                out.push('0');
+                None
+            }
+            None => Some((m.ty, at + m.offset_bits / 8)),
         }
     }
 
@@ -1003,5 +1161,65 @@ fn push_gcc_char(c: u32, out: &mut String) {
         _ => {
             let _ = write!(out, "\\{c:03o}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::TypeId;
+
+    struct DeepEnv;
+
+    impl PrintEnv for DeepEnv {
+        fn shape(&self, ty: QualType) -> Shape {
+            let idx = ty.ty().index();
+            if idx == 1 {
+                Shape::Int { width: 32, signed: true, style: IntStyle::Plain { suffix: "" } }
+            } else {
+                Shape::Record {
+                    members: vec![Member {
+                        name: "inner".to_owned(),
+                        ty: QualType::unqual(TypeId::new(idx - 1)),
+                        offset_bits: 0,
+                        size: 4,
+                        bit_width: None,
+                        field: None,
+                        base_class: None,
+                        is_virtual: false,
+                        mutable: false,
+                    }],
+                    union: false,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deep_nested_aggregate_prints_iteratively_without_stack_overflow() {
+        const DEPTH: u32 = 5_000;
+        let mut store = ConstStore::with_pointer_bytes(8);
+        let strings = StringPool::new();
+        let root_ty = QualType::unqual(TypeId::new(DEPTH + 1));
+        let val = store
+            .push_aggregate(ByteImage {
+                ty: root_ty,
+                bytes: &42_i32.to_le_bytes(),
+                relocs: &[],
+                padding: &[],
+                unions: &[],
+            })
+            .expect("push_aggregate");
+        let opts = PrintOptions {
+            max_depth: u32::MAX,
+            max_elems: u32::MAX,
+            ..PrintOptions::with_style(PrintStyle::Dump)
+        };
+        let mut out = String::new();
+        store.print(val, &strings, &DeepEnv, &opts, &mut out);
+        assert_eq!(out.len(), (DEPTH as usize) * 2 + 2);
+        assert!(out.starts_with(&"{".repeat(DEPTH as usize)));
+        assert!(out.ends_with(&"}".repeat(DEPTH as usize)));
+        assert!(out.contains("42"));
     }
 }

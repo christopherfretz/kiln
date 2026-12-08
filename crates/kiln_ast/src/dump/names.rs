@@ -285,6 +285,12 @@ impl<'a> AstNames<'a> {
                         out,
                     );
                 }
+            } else if self.subst_key_args
+                && matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+                && let Some((_, info)) = self.ast.spec_info(d)
+            {
+                let args = self.ast.types.canonical_args(info.args);
+                crate::types::write_arg_list_scoped_of(&self.ast.types, self, d, args, out);
             }
         }
     }
@@ -742,7 +748,10 @@ impl<'a> AstNames<'a> {
         {
             return Some(info.canonical);
         }
-        if self.ast.decls.get(d).kind() != DeclKind::CXXRecord {
+        if !matches!(
+            self.ast.decls.get(d).kind(),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
             return None;
         }
         self.ast.spec_info(d).map(|(_, s)| self.ast.types.canonical_args(s.args))
@@ -2995,7 +3004,7 @@ impl TypeNames for AstNames<'_> {
             include_type: integral,
             exact_floats: (self.exact_floats || subst_key) && !self.debug_info,
             exact_keys: subst_key,
-            max_depth: if subst_key { 128 } else { ValueOptions::DEFAULT.max_depth },
+            max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
             max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
@@ -3037,7 +3046,7 @@ impl TypeNames for AstNames<'_> {
             include_type: true,
             exact_floats: (self.exact_floats || subst_key) && !self.debug_info,
             exact_keys: subst_key,
-            max_depth: if subst_key { 128 } else { ValueOptions::DEFAULT.max_depth },
+            max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
             max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };

@@ -4587,6 +4587,21 @@ impl WrittenRefs {
         }
     }
 
+    /// Preserves any entry already recorded for `x` in `spec_last` or
+    /// `subst.last` on the watch stack until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), so nested resolutions
+    /// (call arguments or lazy instantiations before `act_on_call`) cannot
+    /// overwrite them.
+    pub fn preserve_spec_last(&mut self, x: ExprId) -> bool {
+        let spec = self.spec_last.filter(|&(e, _)| e == x).map(|(_, id)| id);
+        let key = self.subst.last.filter(|&(e, _, _)| e == x).map(|(_, s, i)| (s, i));
+        if spec.is_none() && key.is_none() {
+            return false;
+        }
+        self.spec_watch.push(SpecWatch { set: x, spec, key });
+        true
+    }
+
     /// The innermost watch of the overload set `x`.
     #[inline]
     fn watch_of(&mut self, x: ExprId) -> Option<&mut SpecWatch> {

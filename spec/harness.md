@@ -20,7 +20,7 @@ cargo xtask test [options] [paths...]
 | `--no-gcc` | Drop the GCC comparisons only. |
 | `--meta-header` | The header-differential mode: the reflection tests compile against GCC 16.1's real `<meta>` instead of kiln's `tests/support/kiln_meta.h` (see "Header-differential mode"). Needs kiln as the compiler under test and a GCC oracle whose install prefix can be found (a usage error, exit 2, otherwise). |
 | `--debug-sweep` | The debug-info sweep: compile each positive test with and without `-g` instead of checking its expectations (see "Debug-info sweep"). Not with `--meta-header` (usage error). |
-| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804): compile each valid conformance test with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, ICE, duplicate substitution-key header, or keys-only verifier failure fails. No oracle runs; not with another variant (usage error). |
+| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804): compile every well-formed conformance test (including well-formed `verify` tests without `expected-error`/`expected-fatal`, `as-header-unit` tests, and prebuilt modules, header units, and PCHs) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1`; any compile error, crash, ICE, duplicate substitution-key header, or written-ref verifier failure fails. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. No oracle runs; not with another variant (usage error). |
 | `--bmi-kind 1\|2` | The module-file kind variant: only the tests with `module:` or `header-unit:` lines, every one two-step, with kiln writing kind-`N` module files (see "Module-file kinds"). Needs kiln as the compiler (otherwise a usage error). WP-985. |
 | `--bmi-image` | With `--bmi-kind 2` (implied when no kind is given; with `--bmi-kind 1` a usage error): kiln's module-file builds and its importing compiles also get `-fkiln-bmi-image`, so units that qualify are imported through the declaration image (see "Module-file kinds"). WP-1048. |
 | `--pch-diff replay\|snapshot` | The PCH differential: each test that opens with `#include`s is compiled again with a PCH of them, and the two results are compared instead of the test's expectations (see "PCH differential"). Needs kiln as the compiler (otherwise a usage error); no oracle runs; not with another variant (usage error). WP-1036; `snapshot` WP-1383/WP-1395; `load` and `check` retired with the declaration image (WP-1397). |
@@ -2563,12 +2563,15 @@ if the first fails, so one cannot hide the other:
    `--oracle-only` skips it.
 8. **Written-reference keys sweep** (WP-4804): `cargo xtask test --compiler
    <that kiln> --written-ref-keys-sweep tests/conformance`, printed as
-   `corpus (kiln --written-ref-keys-sweep)`. Compiles every valid
-   conformance test with `-fsyntax-only -fkiln-written-ref-keys
-   -fkiln-decl-extents` and `KILN_VERIFY_WRITTEN_REFS=1` so any keys-on
-   ICE, panic, or duplicate substitution-key header anywhere in
-   `tests/conformance` fails CI. Selected by `--step kiln`, takes the same
-   `--shard`; `--oracle-only` skips it.
+   `corpus (kiln --written-ref-keys-sweep)`. Compiles every well-formed
+   conformance test (including well-formed `verify` tests, `as-header-unit`
+   tests, and prebuilt module/header-unit/PCH inputs) with
+   `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` and
+   `KILN_VERIFY_WRITTEN_REFS=1` (with at least a 300s timeout on module,
+   header-unit, and `import std` tests) so any compile failure, ICE, panic,
+   duplicate substitution-key header, or written-ref verifier failure
+   anywhere in `tests/conformance` fails CI. Selected by `--step kiln`,
+   takes the same `--shard`; `--oracle-only` skips it.
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,
 where `<line>` is the run's summary line ("Output"), `skipped (<reason>)`, or

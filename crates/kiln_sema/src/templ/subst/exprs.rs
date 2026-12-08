@@ -747,7 +747,18 @@ impl Substituter<'_, '_, '_> {
                 let pat_callee = ex(self).callee(e);
                 let args = ex(self).call_args(e);
                 let callee = self.callee(pat_callee)?;
-                let args = self.call_arg_list(args)?;
+                let callee_peeled = self.sema.written_target_peeled(callee);
+                let watched = self.sema.records_written_refs()
+                    && self.sema.ast.written_refs.preserve_spec_last(callee_peeled);
+                let args = match self.call_arg_list(args) {
+                    Ok(args) => args,
+                    Err(err) => {
+                        if watched {
+                            self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
+                        }
+                        return Err(err);
+                    }
+                };
                 // A call of an explicit object member function (`o.f(x)`
                 // built as `f(o, x)`, P0847) is rebuilt as one.
                 let named = self.sema.ignore_parens(callee);
@@ -762,6 +773,9 @@ impl Substituter<'_, '_, '_> {
                     let r = self.recovering_call(e, |s| {
                         s.sema.rebuild_explicit_object_call(m, at, &args, lparen, end)
                     });
+                    if watched {
+                        self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
+                    }
                     if self.sema.sfinae_errors() > trapped {
                         self.sema.note_written_call_attempt_failure(e, pat_callee);
                     }
@@ -772,6 +786,9 @@ impl Substituter<'_, '_, '_> {
                 let lparen = self.sema.begin_loc(callee);
                 let trapped = self.sema.sfinae_errors();
                 let r = self.recovering_call(e, |s| s.sema.act_on_call(callee, &args, lparen, end));
+                if watched {
+                    self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
+                }
                 if self.sema.sfinae_errors() > trapped {
                     self.sema.note_written_call_attempt_failure(e, pat_callee);
                 }

@@ -12055,7 +12055,22 @@ A function template also includes its pattern's return type, template
 head and associated requires-clauses, and a specialization includes
 its converted arguments.
 Non-type arguments display their canonical types, and an argument pack
-displays as `pack<...>...`. An unnamed tag identifies its first
+displays as `pack<...>...`. Non-type constant values in substitution-key
+headers preserve template-argument-equivalence (`[temp.type]/2`)
+distinctions: variable-template specializations include their canonical
+arguments (`&tag_v<int>`); deduced pointer and member-pointer arguments
+prefix their canonical type (`(const int *)&x`, `(int *)nullptr`);
+pointer designators print every base-class subobject step in qualified
+canonical form (`&d.(B).(A)`, `&d.(B).(A).x`, `&e.(TB<1>).y`, with
+`.(virtual Base)` for virtual bases) and anonymous union slots as
+`.<anon i>`; member-pointer conversion paths print in brackets with
+`->`-separated qualified canonical classes (`&A::x[base:TB<1>->TDer]`,
+`[derived:...]`); floating-point values use shortest round-trip digits
+and type suffixes (distinguishing `+0.0` and `-0.0`); aggregates print
+without depth or element caps; reflection constants print their
+canonical target or value; and expression printer coverage includes
+`new`, `delete`, and parenthesized initializer lists (`ParenListExpr`).
+An unnamed tag identifies its first
 declarator or enumerator when available. A closure identifies its owner
 and numbered instance. An owner distinguishes repeated declarations in
 the same scope by their ordinal. When the owner does not identify the

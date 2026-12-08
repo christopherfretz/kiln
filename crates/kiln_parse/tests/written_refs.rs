@@ -22033,7 +22033,241 @@ NK<int>* (*fn2)(int) = &f_new<int>;
         assert!(dump.contains("(int *)nullptr"), "compat={compat}:\n{dump}");
         assert!(dump.contains("(char *)nullptr"), "compat={compat}:\n{dump}");
         assert!(dump.contains("&g_der.(Base)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&MA::x[base:MB->MD]"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&MA::x[base:MC->MD]"), "compat={compat}:\n{dump}");
         assert!(dump.contains("new NA("), "compat={compat}:\n{dump}");
         assert!(dump.contains("new NK("), "compat={compat}:\n{dump}");
+    }
+}
+
+/// WP-4804: diamond base chains (pointer-to-base and pointer-to-field) and
+/// template base classes (pointer-to-base, pointer-to-field, and member
+/// pointers) stay distinct in substitution-key headers.
+#[test]
+fn wp4804_subst_key_headers_distinguish_diamond_and_template_base_paths() {
+    let src = r"
+struct VoidPtr { const void* p; };
+template <VoidPtr V> struct VBox { using type = int; };
+template <VoidPtr V> using v_alias = typename VBox<V>::type;
+
+struct IntPtr { const int* p; };
+template <IntPtr P> struct IBox { using type = int; };
+template <IntPtr P> using i_alias = typename IBox<P>::type;
+
+// 1. Diamond pointer-to-base and pointer-to-field subobject paths.
+struct MA { int x; };
+struct MB : MA {};
+struct MC : MA {};
+struct MD : MB, MC {};
+MD g_md{};
+using D1 = v_alias<VoidPtr{static_cast<const MA*>(static_cast<const MB*>(&g_md))}>;
+using D2 = v_alias<VoidPtr{static_cast<const MA*>(static_cast<const MC*>(&g_md))}>;
+using DF1 = i_alias<IntPtr{&static_cast<const MB&>(g_md).x}>;
+using DF2 = i_alias<IntPtr{&static_cast<const MC&>(g_md).x}>;
+
+// 2. Template-base pointer-to-base, pointer-to-field, and member-pointer paths.
+template <int N> struct TB { int y; };
+struct TE : TB<1>, TB<2> {};
+TE g_te{};
+using TB1 = v_alias<VoidPtr{static_cast<const TB<1>*>(&g_te)}>;
+using TB2 = v_alias<VoidPtr{static_cast<const TB<2>*>(&g_te)}>;
+using TBF1 = i_alias<IntPtr{&static_cast<const TB<1>&>(g_te).y}>;
+using TBF2 = i_alias<IntPtr{&static_cast<const TB<2>&>(g_te).y}>;
+
+struct TBase { int z; };
+template <int N> struct TMid : TBase {};
+struct TDer : TMid<1>, TMid<2> {};
+struct TMemPtr { int TDer::* p; };
+template <TMemPtr M> struct TMBox { using type = int; };
+template <TMemPtr M> using tm_alias = typename TMBox<M>::type;
+using TM1 = tm_alias<TMemPtr{static_cast<int TDer::*>(static_cast<int TMid<1>::*>(&TBase::z))}>;
+using TM2 = tm_alias<TMemPtr{static_cast<int TDer::*>(static_cast<int TMid<2>::*>(&TBase::z))}>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804_bases.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        assert!(
+            tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+            "compat={compat}: unexpected duplicate substitution-key headers"
+        );
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(dump.contains("&g_md.(MB).(MA)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MC).(MA)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MB).(MA).x"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_md.(MC).(MA).x"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<1>)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<2>)"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<1>).y"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&g_te.(TB<2>).y"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&TBase::z[base:TMid<1>->TDer]"), "compat={compat}:\n{dump}");
+        assert!(dump.contains("&TBase::z[base:TMid<2>->TDer]"), "compat={compat}:\n{dump}");
+    }
+}
+
+/// WP-4804: deeply nested class-type NTTP aggregates (`W<200>`, `W<500>`)
+/// print completely without depth truncation or call-stack overflow in
+/// substitution-key headers.
+#[test]
+fn wp4804_deep_aggregate_nttp_keys_do_not_truncate_or_overflow() {
+    let run_depth = |depth: u32| {
+        let src = format!(
+            r"
+template <int N> struct W {{
+  W<N - 1> inner;
+  constexpr W(int x) : inner(x) {{}}
+}};
+template <> struct W<0> {{
+  int leaf;
+  constexpr W(int x) : leaf(x) {{}}
+}};
+template <auto V> struct Box {{ using type = int; }};
+template <auto V> using alias_v = typename Box<V>::type;
+
+using A1 = alias_v<W<{depth}>(1)>;
+using A2 = alias_v<W<{depth}>(2)>;
+"
+        );
+        for compat in [19, 22] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4804_deep.cpp", src.clone()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(
+                engine.error_count(),
+                0,
+                "depth={depth} compat={compat} diags: {:?}",
+                sink.diagnostics()
+            );
+            assert!(
+                tu.ast.written_refs.duplicate_subst_headers(&tu.ast, &sm, Some(file)).is_empty(),
+                "depth={depth} compat={compat}: unexpected duplicate substitution-key headers"
+            );
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            let headers: Vec<&str> = dump
+                .lines()
+                .filter_map(|l| l.strip_prefix("keys  key="))
+                .filter_map(|l| l.split_once(" rows=").map(|(h, _)| h))
+                .collect();
+            assert_eq!(headers.len(), 2, "depth={depth} compat={compat}:\n{dump}");
+            for h in &headers {
+                assert!(!h.contains("{...}"), "depth={depth} compat={compat}: truncated key {h}");
+            }
+            let open = "{".repeat(depth as usize + 1);
+            let close = "}".repeat(depth as usize + 1);
+            assert!(
+                headers.iter().any(|h| h.contains(&format!("W<{depth}>{open}1{close}"))),
+                "depth={depth} compat={compat}:\n{dump}"
+            );
+            assert!(
+                headers.iter().any(|h| h.contains(&format!("W<{depth}>{open}2{close}"))),
+                "depth={depth} compat={compat}:\n{dump}"
+            );
+        }
+    };
+    // Deep recursive template instantiation (W<200>, W<500>) needs more than
+    // Rust's 2 MiB unit-test thread stack in unoptimized debug builds (sema
+    // recursion); the aggregate printer itself is iterative (tested at depth
+    // 5000 on the default stack in `kiln_ast::consts::print::tests`).
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            run_depth(200);
+            run_depth(500);
+        })
+        .expect("spawn")
+        .join()
+        .expect("W<200> and W<500>");
+}
+
+/// WP-4804: implicit-`this` member calls in template instantiations keep
+/// their route set when nested argument calls or lazy instantiation of the
+/// callee's body overwrite `spec_last` / `subst.last` before `act_on_call`.
+#[test]
+fn wp4804_nested_implicit_this_member_call_keeps_routes() {
+    let src = r"
+template <class T> struct Alloc {
+  constexpr int tag() const { return 1; }
+};
+template <class T> struct Vec {
+  Alloc<T> a;
+  constexpr Vec() = default;
+  constexpr explicit Vec(Alloc<T> al) : a(al) {}
+  constexpr const Alloc<T>& base_alloc() const { return a; }
+  constexpr Alloc<T> get_allocator() const { return Alloc<T>(base_alloc()); }
+  constexpr int leaf() const { return a.tag(); }
+  constexpr int outer(int x) const { return x; }
+  constexpr int run() const {
+    Vec tmp(get_allocator());
+    return outer(leaf()) + tmp.leaf();
+  }
+};
+constexpr int v = Vec<int>{}.run();
+static_assert(v == 2);
+";
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4804_routes.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions::default();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let _tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "keys={keys} diags: {:?}", sink.diagnostics());
     }
 }

@@ -3033,8 +3033,8 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() {
             return;
         }
-        let c = self.ignore_parens(callee);
         if !self.inst.stack.is_empty() {
+            let c = self.written_target_peeled(callee);
             let n = *self.ast.exprs.get(c);
             if !matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
                 return;
@@ -3054,6 +3054,7 @@ impl Sema<'_, '_> {
             }
             return;
         }
+        let c = self.ignore_parens(callee);
         let ord_prov = self.written_walk_prov.exprs.remove(&c);
         let n = *self.ast.exprs.get(c);
         if !matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
