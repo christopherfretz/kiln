@@ -2102,7 +2102,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
                         self.nns_template_ty(ty, loc, shared_prefix)
                     }
-                    _ => self.ty(ty, loc),
+                    _ => self.nns_ty(ty, loc),
                 };
                 let ty = match ty {
                     Ok(t) => t,

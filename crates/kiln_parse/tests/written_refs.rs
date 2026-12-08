@@ -21920,3 +21920,134 @@ int run_neg() {
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
 }
+
+/// WP-4825 (`spec/ast.md` §18.9.4, §18.14): a dependent `using typename T::In;`
+/// used as a nested-name-specifier (`In::k`, `typename In::type`,
+/// `In::template Rebind<U>::m`, `In::Sub::s`, `E::ek`, `AliasIn::k`) through
+/// member-template defaults, member aliases, and direct members must neither
+/// record a `spec-miss` (`frame=instantiation`) nor hijack a standalone
+/// `type 'In'` occurrence, and replayed `DefaultArg`/`Alias` keys must record
+/// the enclosing class specialization's `UsingShadow` and member route with
+/// `unaccounted=0`.
+#[test]
+fn wp4825_unresolved_using_typename_qualifier_in_member_template_default() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{Route, RouteKind, SubstKind};
+
+    let src = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    using type = int;
+    struct Sub { static constexpr int s = 3; };
+    template <class X> struct Rebind { static constexpr int m = 9; };
+  };
+  enum class E { ek = 5 };
+  using AliasIn = In;
+};
+
+struct D1 : Base {};
+struct D2 : Base {};
+
+template <class T>
+struct Box : T {
+  using typename T::In;
+  using typename T::E;
+  using typename T::AliasIn;
+
+  In standalone_field;
+  static constexpr int direct_k = In::k;
+  using direct_t = typename In::type;
+
+  template <int N = In::k>
+  static constexpr int fn_nttp() { return N; }
+
+  template <class U = typename In::type>
+  static constexpr int fn_type() { return sizeof(U); }
+
+  template <class U = In, int N = U::k>
+  static constexpr int fn_in_then_k() { return N; }
+
+  template <class U, int N = sizeof(U) + In::k>
+  struct MemDep { static constexpr int v = N; };
+
+  template <class U, int N = In::template Rebind<U>::m>
+  struct MemRebind { static constexpr int v = N; };
+
+  template <class U, int N = sizeof(U) + In::Sub::s>
+  struct MemSub { static constexpr int v = N; };
+
+  template <class U, int N = sizeof(U) + static_cast<int>(E::ek)>
+  struct MemEnum { static constexpr int v = N; };
+
+  template <class U, int N = sizeof(U) + AliasIn::k>
+  struct MemAliasIn { static constexpr int v = N; };
+
+  template <class U>
+  using AliasDep = int[sizeof(U) + In::k];
+
+  template <class U, int N = sizeof(U) + In::k>
+  static constexpr int var_dep = N;
+};
+
+int r1 = Box<D1>::direct_k + Box<D1>::fn_nttp() + Box<D1>::fn_type() + Box<D1>::fn_in_then_k();
+int r2 = Box<D1>::MemDep<char>::v + Box<D2>::MemDep<char>::v;
+int r3 = Box<D1>::MemRebind<char>::v + Box<D1>::MemSub<char>::v;
+int r4 = Box<D1>::MemEnum<char>::v + Box<D1>::MemAliasIn<char>::v;
+Box<D1>::AliasDep<char> r5{};
+int r6 = Box<D1>::var_dep<char>;
+";
+
+    let (ast, _, dump) = parse_written_refs_keys_parity("wp4825.cpp", src);
+    let refs = &ast.written_refs;
+    assert!(
+        refs.spec_misses().is_empty(),
+        "expected zero spec-misses for using typename qualifier:\n{dump}"
+    );
+
+    let mut default_keys = 0;
+    let mut alias_keys = 0;
+    let mut routed_owners = Vec::new();
+    for (id, key) in refs.subst_keys() {
+        match key.kind {
+            SubstKind::DefaultArg => default_keys += 1,
+            SubstKind::Alias => alias_keys += 1,
+            _ => continue,
+        }
+        assert_eq!(key.unaccounted(), Some(0), "key {key:?} unaccounted:\n{dump}");
+        assert_eq!(refs.subst_misses(id), 0, "key {key:?} misses:\n{dump}");
+        for row in refs.subst_rows(id) {
+            if let Some(shadow) = row.found
+                && ast.decls.get(shadow).kind() == DeclKind::UsingShadow
+                && refs.subst_routes_complete(row)
+            {
+                let owner = ast.first(ast.decls.get(shadow).ctx().unwrap());
+                assert_eq!(
+                    refs.subst_routes(row),
+                    &[Route { kind: RouteKind::Member { class: owner }, found: shadow }],
+                    "unexpected member route on using-typename qualifier:\n{dump}"
+                );
+                routed_owners.push(owner);
+            }
+        }
+    }
+    assert_eq!(default_keys, 7, "expected 7 default-arg keys:\n{dump}");
+    assert_eq!(alias_keys, 1, "expected 1 member alias key:\n{dump}");
+    assert!(
+        routed_owners.len() >= 7,
+        "expected member routes for all replayed using-typename qualifiers:\n{dump}"
+    );
+    // Distinct specializations Box<D1> and Box<D2> must keep their own UsingShadow owners,
+    // and qualifier uses like `direct_k = In::k` must never hijack standalone `type 'In'`.
+    assert!(
+        !dump
+            .contains("type  'In' -> Base::In@2:10 found=Box<D1>::In@17:21 spec=Box<D1>::direct_k"),
+        "{dump}"
+    );
+    assert!(dump.contains("routes=member(Box<D1>@"), "{dump}");
+    assert!(dump.contains("routes=member(Box<D2>@"), "{dump}");
+    assert!(dump.contains("found=Box<D1>::In@"), "{dump}");
+    assert!(dump.contains("found=Box<D2>::In@"), "{dump}");
+    assert!(dump.contains("found=Box<D1>::AliasIn@"), "{dump}");
+    assert!(dump.contains("found=Box<D1>::E@"), "{dump}");
+}

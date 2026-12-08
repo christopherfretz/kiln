@@ -2824,34 +2824,94 @@ impl Sema<'_, '_> {
             let q = *self.ast.written_refs.get(qid);
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                 let bound = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(Some(ns)),
-                    Nns::NamespaceAlias { alias, .. } => Some(Some(alias)),
+                    Nns::Namespace { ns, .. } => Some((Some(ns), None)),
+                    Nns::NamespaceAlias { alias, .. } => Some((Some(alias), None)),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(Some(d)),
+                        Some((d, f)) => {
+                            let f =
+                                f.or_else(|| self.nns_using_shadow_for(&q, d, prefix_cls, None));
+                            Some((Some(d), f))
+                        }
                         None if self.ast.types.is_dependent(ty) => None,
-                        None => Some(None),
+                        None => Some((None, None)),
                     },
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
-                    Nns::Global => Some(None),
+                    Nns::Global => Some((None, None)),
                 };
-                if let Some(entity) = bound
+                if let Some((entity, found)) = bound
                     && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
                 {
                     self.note_attempted_written_lookup(qid);
                     self.note_verifier_carried_bound_qual(qid);
                     if let Some(k) = key {
-                        let prefix_cls =
-                            self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                         let qual_keys =
                             RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                        self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
                     }
                 }
             }
             link = q.qualifier;
             cur = self.ast.types.nns_prefix(c);
         }
+    }
+
+    /// Recovers the `UsingShadow` through which an unqualified dependent
+    /// qualifier component (`using typename T::In;` followed by `In::k`,
+    /// WP-4825) resolved to `entity`. Walks enclosing class specializations
+    /// from innermost outward, stopping at the first class declaring
+    /// `entity`'s name locally, so direct, PCH, and BMI replays all agree
+    /// without transient side maps.
+    fn nns_using_shadow_for(
+        &self,
+        q: &kiln_ast::written_refs::WrittenRef,
+        entity: DeclId,
+        prefix_cls: Option<DeclId>,
+        spec: Option<DeclId>,
+    ) -> Option<DeclId> {
+        if prefix_cls.is_some()
+            || q.qualifier.link() != QualLink::None
+            || q.flags & REF_MEMBER != 0
+            || q.is_pack_index_qualifier()
+        {
+            return None;
+        }
+        let name = self.ast.decls.get(entity).name();
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let target = self.ast.first(entity);
+        let lookup_chain = |start: DeclId| {
+            let mut cur = Some(start);
+            for _ in 0..16 {
+                let d = cur?;
+                if kiln_ast::assoc::is_class_kind(self.kind_of(d)) {
+                    let cls = self.ast.definition(d).unwrap_or(d);
+                    let local = self.ast.lookup_local(cls, name);
+                    if !local.is_empty() {
+                        return local.iter().find(|&s| {
+                            self.kind_of(s) == DeclKind::UsingShadow
+                                && self.ast.first(self.ast.strip_shadow(s)) == target
+                        });
+                    }
+                }
+                cur = self.ast.decls.get(d).ctx();
+            }
+            None
+        };
+        if let Some(s) = spec
+            && let Some(shadow) = lookup_chain(s)
+        {
+            return Some(shadow);
+        }
+        for f in self.inst.stack.frames.iter().rev() {
+            if let Some(shadow) = lookup_chain(f.entity).or_else(|| lookup_chain(f.template)) {
+                return Some(shadow);
+            }
+        }
+        None
     }
 
     /// The dependent components of entry `w`'s qualifier, paired from the
@@ -2868,22 +2928,27 @@ impl Sema<'_, '_> {
             // names something else now (§18.9.1).
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
-                let entity = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(ns),
-                    Nns::NamespaceAlias { alias, .. } => Some(alias),
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
+                let (entity, found) = match self.ast.types.nns_view(c) {
+                    Nns::Namespace { ns, .. } => (Some(ns), None),
+                    Nns::NamespaceAlias { alias, .. } => (Some(alias), None),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(d),
+                        Some((d, f)) => {
+                            let f = f.or_else(|| {
+                                self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec)
+                            });
+                            (Some(d), f)
+                        }
                         None if self.ast.types.is_dependent(ty) => return,
-                        None => None,
+                        None => (None, None),
                     },
                     // Still dependent: resolved by a later instantiation.
                     Nns::Identifier { .. } | Nns::Splice(_) => return,
-                    Nns::Global => None,
+                    Nns::Global => (None, None),
                 };
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
-                    let prefix_cls =
-                        self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
-                    self.push_written_spec(qid, keys, entity, None, prefix_cls);
+                    self.push_written_spec(qid, keys, entity, found, prefix_cls);
                 }
             }
             link = q.qualifier;

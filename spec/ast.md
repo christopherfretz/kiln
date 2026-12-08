@@ -9054,6 +9054,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   links that qualifier's `Nns` entry to the class type's pattern node.
   Substitution of the class type records the lookup through that entry,
   including in a key scope or as a miss under the ordinary failure rules.
+  An `UnresolvedUsing` type (`using typename T::In;`) appearing as a
+  qualifier component (`In::k`, `typename In::type`,
+  `In::template Rebind<U>::m`) is substituted with qualifier use rather
+  than as a standalone type occurrence—so it neither records a spurious
+  `spec-miss` for a missing `PatternNode::Type` nor hijacks an unrelated
+  standalone `type 'In'` occurrence—and its unqualified qualifier row
+  carries the enclosing class specialization's `UsingShadow` in `found`
+  (recovered by local lookup in the enclosing class chain so direct,
+  PCH, and BMI replays agree; WP-4825).
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch
@@ -11676,7 +11685,11 @@ there is recorded, including for both single and overloaded member
 functions)—requires a complete route and adds a key-scoped miss
 (`unaccounted += 1`) when none is recorded; an uncovered dependent
 type-member lookup with no outer binding likewise adds a key-scoped miss
-(WP-4659, WP-4765, WP-4767).
+(WP-4659, WP-4765, WP-4767). Unqualified dependent `using typename T::In;`
+qualifier components (`In::k`, `In::Sub::s`, `E::ek`) likewise carry the
+enclosing class specialization's `UsingShadow` in `found` on their
+qualifier rows, so replayed `DefaultArg` and `Alias` keys record the
+`RouteKind::Member` route and complete with `unaccounted = 0` (WP-4825).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key
