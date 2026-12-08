@@ -997,20 +997,37 @@ impl Oven {
     /// it may: such a value is consteval-only and the object holding it an
     /// immediate object ([expr.const.const]/1-4), checked by sema.
     fn check_not_immediate(
-        &self,
-        b: &dyn SemaBridge,
+        &mut self,
+        b: &mut dyn SemaBridge,
         d: DeclId,
         reference: bool,
         loc: Loc,
     ) -> Result<(), Freeze> {
+        // An immediate-escalating specialization (`constexpr` function template
+        // specialization, member of a class template, or defaulted function)
+        // whose address is taken in a template definition may not have been
+        // instantiated yet: instantiate it before querying `escalated()` so
+        // both pre-P4101R1 permitted-result checks and P4101R1 consteval-only
+        // value tracking see whether it escalated ([expr.const]/13-14, P2564).
+        if !self.run.silent {
+            let may_escalate = b.ast().decls.function(d).is_some_and(|f| {
+                f.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::Consteval
+                    && !f.spec.escalated()
+                    && (f.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Constexpr
+                        || f.spec.defaulted() != kiln_ast::decl::Defaulted::No)
+            });
+            if may_escalate && b.ast().definition(d).is_none() {
+                let _ = b.ensure_body(d, self);
+            }
+        }
         if b.consteval_only_values() {
             return Ok(());
         }
         let ast = b.ast();
-        let immediate = ast.decls.function(d).is_some_and(|f| {
-            f.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Consteval
-                || f.spec.escalated()
-        });
+        let immediate = ast.decls.function(d).is_some_and(|f| f.spec.is_immediate())
+            || ast.definition(d).is_some_and(|def| {
+                def != d && ast.decls.function(def).is_some_and(|f| f.spec.is_immediate())
+            });
         if !immediate {
             return Ok(());
         }
@@ -1757,6 +1774,9 @@ impl Oven {
                     return Err(self.uninit(b, field, t, loc));
                 }
                 let v = sp.read(abs, info.size);
+                if let Some(m) = self.mp.get(v).filter(|e| e.func).map(|e| e.member) {
+                    self.check_not_immediate(b, m, false, loc)?;
+                }
                 let id =
                     self.mp_freeze(b, t, v).map_err(|_| Freeze::Fault(FailKind::NotConstant))?;
                 s.relocs.push(Reloc { at: at as u32, value: id });
