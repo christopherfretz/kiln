@@ -329,6 +329,10 @@ pub struct Parser<'a, 'sm> {
     /// declaration after it ([class.access]/7), taken by
     /// `parse_simple_declaration`.
     pub(crate) template_delay_level: Option<usize>,
+    /// The deprecation delay level a member template head opened for the
+    /// member declaration after it, taken by `parse_member_declaration`
+    /// (or dropped when the templated declaration is an alias template).
+    pub(crate) template_depr_level: Option<usize>,
     /// The kind of template declaration whose declaration is parsed
     /// next, taken by `parse_simple_declaration` and
     /// `parse_member_declaration`: a later declarator is "a template
@@ -612,6 +616,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             annotated_scopes: Vec::new(),
             promoted_wrefs: Vec::new(),
             template_delay_level: None,
+            template_depr_level: None,
             template_decl_kind: None,
             attr_ends: Vec::new(),
             stmt_attrs: Vec::new(),
@@ -937,7 +942,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `kw` | configuration | from the options and the interner ([`Parser::new`]), less the trait keywords reverted so far, whose written copy is [`Sema::reverted_traits`] |
     /// | `lex_opts`, `lit_opts`, `std` | configuration | from the options and the interner ([`Parser::new`]) |
     /// | `targs_memo` | rebuilt | a memo valid for one lookup stamp |
-    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
+    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_depr_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
@@ -1027,6 +1032,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             annotated_scopes,
             promoted_wrefs,
             template_delay_level,
+            template_depr_level,
             template_decl_kind,
             stmt_attrs,
             lead_decl_attrs,
@@ -1056,6 +1062,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("annotated_scopes", !annotated_scopes.is_empty()),
             ("promoted_wrefs", !promoted_wrefs.is_empty()),
             ("template_delay_level", template_delay_level.is_some()),
+            ("template_depr_level", template_depr_level.is_some()),
             ("template_decl_kind", template_decl_kind.is_some()),
             ("halt", halt.get().is_some()),
             ("in_stmt_expr", *in_stmt_expr),

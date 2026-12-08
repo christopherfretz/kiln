@@ -1542,10 +1542,16 @@ impl Parser<'_, '_> {
                 true
             }
             (_, Some(Kw::Using)) => {
+                if let Some(level) = self.member_depr.take() {
+                    self.s.end_delayed_deprecation_to(level, None);
+                }
                 self.parse_using();
                 true
             }
             _ if self.at_attributed_using() => {
+                if let Some(level) = self.member_depr.take() {
+                    self.s.end_delayed_deprecation_to(level, None);
+                }
                 self.parse_attributed_using();
                 true
             }
@@ -1988,8 +1994,10 @@ impl Parser<'_, '_> {
     /// `ParseCXXClassMemberDeclaration`).
     pub(crate) fn parse_member_declaration(&mut self) {
         // Deprecation warnings in the decl-specifiers and first declarator
-        // wait for the member they declare (clang's `ParsingDeclRAIIObject`).
-        let level = self.s.begin_delayed_deprecation();
+        // wait for the member they declare (clang's `ParsingDeclRAIIObject`),
+        // together with those of a member template head.
+        let level =
+            self.template_depr_level.take().unwrap_or_else(|| self.s.begin_delayed_deprecation());
         let saved = self.member_depr.replace(level);
         // The member's declarators claim its written names (spec/ast.md
         // §18.3).

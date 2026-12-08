@@ -302,11 +302,16 @@ impl Parser<'_, '_> {
         // [class.access]/7: the names in a namespace-scope template head
         // are checked in the context of the declared entity
         // (`template<A::I> struct A::Q`), closed by the declaration.
+        // At class scope, deprecation warnings in the template head wait
+        // for the declared member (or are discarded for an alias template,
+        // matching clang's `ParsingDeclRAIIObject`).
         let level = self.s.delayed_access_level();
         let delays = ctx != DeclaratorContext::Member && self.template_delay_level.is_none();
         if delays {
             self.s.begin_delayed_access();
         }
+        let depr_level = (ctx == DeclaratorContext::Member && self.template_depr_level.is_none())
+            .then(|| self.s.begin_delayed_deprecation());
         let l_angle = self.bump().span.lo;
         let wmark = self.template_params_start(loc, l_angle);
         let r_angle = self.parse_template_param_list_tail();
@@ -325,14 +330,18 @@ impl Parser<'_, '_> {
         if self.failed_head_as_empty(head, loc, ctx) {
             if delays {
                 self.s.end_delayed_access_to(level, None);
+            } else if let Some(dlevel) = depr_level {
+                self.s.end_delayed_deprecation_to(dlevel, None);
             }
             return;
         }
         if delays {
             self.template_delay_level = Some(level);
+        } else if let Some(dlevel) = depr_level {
+            self.template_depr_level = Some(dlevel);
         }
         self.templated_decl = None;
-        self.parse_templated_declaration(ctx, head, loc);
+        let is_alias = self.parse_templated_declaration(ctx, head, loc);
         self.s.note_template_constraint_region(wmark, head, self.templated_decl);
         // The templated declaration claims the head's names (spec/ast.md
         // §18.3) and its requires-clause's closures (§5.9). An enclosing
@@ -341,7 +350,22 @@ impl Parser<'_, '_> {
         self.s.claim_template_head(wmark, self.templated_decl);
         if delays {
             self.template_delay_level = None;
-            self.s.end_delayed_access_to(level, None);
+            if is_alias {
+                // Clang's `ParseDeclarationStartingWithTemplate` never
+                // completes its `ParsingDeclRAIIObject` for an alias
+                // template, discarding delayed diagnostics collected across
+                // the template head and alias type-id (both compat 19 and 22).
+                self.s.end_delayed_access_to_enclosing(level, true);
+            } else {
+                self.s.end_delayed_access_to(level, None);
+            }
+        } else if let Some(dlevel) = depr_level {
+            self.template_depr_level = None;
+            if is_alias {
+                self.s.drop_delayed_deprecations_to(dlevel);
+            } else {
+                self.s.end_delayed_deprecation_to(dlevel, None);
+            }
         }
         self.s.act_on_finish_template_decl();
     }
@@ -567,27 +591,41 @@ impl Parser<'_, '_> {
     }
 
     /// The declaration after a template head ([temp.pre]/1: the
-    /// template-head's declaration).
+    /// template-head's declaration). Returns whether it parsed an alias
+    /// template (`using name = type-id;`).
     fn parse_templated_declaration(
         &mut self,
         ctx: DeclaratorContext,
         head: kiln_ast::ids::TemplateParamListId,
         loc: Loc,
-    ) {
+    ) -> bool {
         match self.kw() {
-            Some(Kw::Template) => return self.parse_template_declaration(ctx),
+            Some(Kw::Template) => {
+                self.parse_template_declaration(ctx);
+                return false;
+            }
             // `template<...> export ...`: an exported template head
             // after this one; anything else drops this head.
-            Some(Kw::Export) => return self.parse_export_template(ctx),
-            Some(Kw::Concept) => return self.parse_concept_definition(head),
+            Some(Kw::Export) => {
+                self.parse_export_template(ctx);
+                return false;
+            }
+            Some(Kw::Concept) => {
+                self.parse_concept_definition(head);
+                return false;
+            }
             Some(Kw::Using) => {
+                let is_alias = self.ident_of(self.peek(1)).is_some()
+                    && (self.peek_is(2, Punct::Equal)
+                        || self.peek_is(2, Punct::LSquare)
+                        || matches!(self.kw_of(self.peek(2)), Some(Kw::Attribute | Kw::Alignas)));
                 self.parse_using();
-                return;
+                return is_alias;
             }
             Some(Kw::StaticAssert) => {
                 self.error_here(DiagId::parse_expected_unqualified_id);
                 self.skip_unsupported_declaration();
-                return;
+                return false;
             }
             // [temp.pre]/2: an enumeration is not a templated entity of
             // its own (`template<class T> enum E {};`); a member
@@ -595,7 +633,7 @@ impl Parser<'_, '_> {
             // `template<class T> enum E v;` is a variable template.
             Some(Kw::Enum) if !self.at_qualified_enum() && self.at_enum_declaration() => {
                 self.enum_template_declaration();
-                return;
+                return false;
             }
             _ => {}
         }
@@ -605,7 +643,7 @@ impl Parser<'_, '_> {
             // (clang: "'friend' used outside of class").
             self.s.templ_unimplemented("friend templates outside a class", self.loc());
             self.skip_unsupported_declaration();
-            return;
+            return false;
         }
         self.template_decl_kind = Some(TemplateDeclKind::Template);
         if ctx == DeclaratorContext::Member {
@@ -615,6 +653,7 @@ impl Parser<'_, '_> {
             self.templated_decl = ds.last().copied();
         }
         self.template_decl_kind = None;
+        false
     }
 
     /// The template-declaration state of a declarator group whose
@@ -2255,7 +2294,11 @@ impl Parser<'_, '_> {
             self.emit(m);
         }
         self.s.mark_type_referenced(d);
-        self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
+        if kw == TagKeyword::Typename {
+            self.s.check_typename_type_name_access(name, Some(q.ctx), d, name_loc);
+        } else {
+            self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
+        }
         let kind = self.s.ast.decls.get(d).kind();
         let named = if kiln_sema::lookup::is_tag_kind(kind) { self.s.tag_type(d) } else { t };
         // The qualifier as written is sugar: `'S::P':'int *'`.
