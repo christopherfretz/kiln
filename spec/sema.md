@@ -4873,8 +4873,15 @@ instantiation unless stated.
     and variable-template declaration instantiations
     (`VarTemplateInstantiation`, matching clang
     `BuildVariableInstantiation`; WP-4850) at an active declaration delay
-    point: non-function decl-specifiers/declarators, keyword-started
-    block-scope declarations, and in-place variable / static-member
+    point: non-function decl-specifiers/declarators, block-scope and
+    `for`-init declarations starting with a cv-qualifier (`const`,
+    `volatile`, `restrict`), storage-class specifier (`static`, `extern`,
+    `thread_local`, `register`, `mutable`), `inline`, `constexpr`,
+    `constinit`, `typedef`, `signed`, `unsigned`, `short`, `long`, or
+    `__extension__` (other leading type-specifier keywords such as `int`,
+    `char`, `bool`, `double`, `void`, or `struct` are not delayed at
+    function scope because tentative-declarator cases keep the alias
+    note), and in-place variable / static-member
     initializers (`begin_delayed_init_deprecation` /
     `end_delayed_deprecation_to`, including lambda expressions nested
     within an initializer while resetting across non-lambda local
