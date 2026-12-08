@@ -93,7 +93,7 @@
 67:30-67:32  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 67:34-67:35  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=67:30 in=DD::f@48:7
 68:12-68:13  expr  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7 routes=none
-68:18-68:19  expr  'h' -> DD::h@46:7 in=DD::f@48:7
+68:18-68:19  expr  'h' -> DD::h@46:7 in=DD::f@48:7 routes=none
 68:31-68:32  member  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7
 68:43-68:44  member  'h' -> DD::h@46:7 in=DD::f@48:7
 68:50-68:52  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
@@ -112,7 +112,7 @@
 71:22-71:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
 71:26-71:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 71:30-71:31  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
-72:12-72:14  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
+72:12-72:14  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
 72:20-72:22  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
 72:39-72:41  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
 72:53-72:55  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
@@ -156,7 +156,7 @@
 85:54-85:55  member  'g' -> B::g@18:7 in=Direct::f@81:7
 85:60-85:66  nns  'Direct' -> Direct@80:8 in=Direct::f@81:7 how=injected
 85:68-85:69  expr  'g' -> B::g@18:7 q=85:60 in=Direct::f@81:7
-86:12-86:14  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7
+86:12-86:14  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7 routes=none
 86:20-86:22  expr  'mt' -> B::mt<int>@23:26 found=B::mt@23:26 in=Direct::f@81:7 routes=none
 86:33-86:35  expr  'vt' -> B::vt@25:43 found=B::vt@25:43 in=Direct::f@81:7
 87:20-87:22  expr  'pm' -> Direct::pm@83:10 in=Direct::f@81:7

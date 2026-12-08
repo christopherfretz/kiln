@@ -2536,7 +2536,7 @@ impl Parser<'_, '_> {
         self.bump();
         let scope = self.s.act_on_start_trailing_requires(d);
         let lo = self.s.written_ref_len();
-        d.trailing_requires = self.parse_requires_clause();
+        d.trailing_requires = self.with_decl_order_exempt(Self::parse_requires_clause);
         if d.trailing_requires.is_some() {
             self.s.note_head_constraint_span(lo);
             d.trailing_requires_refs =
