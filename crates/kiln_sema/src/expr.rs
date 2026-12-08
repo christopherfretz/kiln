@@ -2309,6 +2309,23 @@ impl Sema<'_, '_> {
         self.act_on_id_expression_dn_impl(name, loc, qualifier, None)
     }
 
+    /// [`Sema::act_on_id_expression_dn`] for an id-expression that is the
+    /// whole operand of unary `&` when `address_operand` (`&C::operator+`,
+    /// `&C::operator int`, and dependent qualified-id substitution).
+    pub fn act_on_id_expression_dn_in(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        qualifier: Option<crate::using::Qualifier>,
+        address_operand: bool,
+    ) -> ExprId {
+        let addr = address_operand && qualifier.is_some();
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let e = self.act_on_id_expression_dn_impl(name, loc, qualifier, None);
+        self.address_operand = saved;
+        e
+    }
+
     /// Re-resolves an unqualified dependent using-declarator reference
     /// ([temp.dep.general]/4, WP-4773) in the instantiated enclosing class
     /// `owner` that declared the `UnresolvedUsingValue`, keeping the result
@@ -2616,14 +2633,14 @@ impl Sema<'_, '_> {
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());
         }
-        // `&N::f` naming an overload set stays the qualified name, not
-        // `this->N::f`: an address-of operand forms no implicit member
-        // access ([expr.unary.op]/3), so the set is resolved against the
-        // target type ([over.over]) even when `N` turns out unrelated to
-        // the instantiated class (WP-715).
-        let addr_set = self.address_operand && valid.len() > 1;
+        // `&N::f` stays the qualified name, not `this->N::f`: an address-of
+        // operand forms no implicit member access ([expr.unary.op]/3), so a
+        // single member forms a pointer to member without touching `this` and
+        // an overload set is resolved against the target type ([over.over])
+        // even when `N` turns out unrelated to the instantiated class (WP-715).
+        let addr_qualified = self.address_operand && nns.is_some();
         if fns
-            && !addr_set
+            && !addr_qualified
             && found.naming.is_some()
             && valid.iter().any(|&x| self.member_via_dependent_base(x))
             && let Some((this_ty, _)) = self.this_class()
@@ -2700,7 +2717,8 @@ impl Sema<'_, '_> {
             self.check_member_access(via, naming, object, loc);
         }
         if self.is_class_member_ref(d) {
-            if self.member_via_dependent_base(d)
+            if !(self.address_operand && nns.is_some())
+                && self.member_via_dependent_base(d)
                 && let Some((this_ty, _)) = self.this_class()
             {
                 let e = self.dependent_implicit_member(this_ty, name, nns, loc);
@@ -2826,6 +2844,13 @@ impl Sema<'_, '_> {
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,
     ) -> Option<ExprId> {
+        // `&C::f` naming a qualified overload set forms a pointer to member
+        // ([expr.unary.op]/3), never an implicit `this->C::f` (which would
+        // capture `this` in a lambda or trigger a static member function
+        // declaration's `this` watch, [expr.prim.this]/3).
+        if self.address_operand && nns.is_some() {
+            return None;
+        }
         let instance = |s: &Self, d: DeclId| {
             let d = if s.kind_of(d) == DeclKind::FunctionTemplate {
                 s.pattern_of(d).unwrap_or(d)
@@ -2877,16 +2902,17 @@ impl Sema<'_, '_> {
             // (`try_dependent_member_q`). Overloads that differ only in a
             // dependent `enable_if_t<…, int> = 0` cannot be told apart
             // before then (libc++ `__shared_ptr_emplace`).
+            // [temp.dep.type]: an unqualified name found in a non-dependent
+            // base class binds to that base at definition time and must not
+            // re-lookup into dependent bases at instantiation (WP-4802).
             let b = conv::decay_dependent(self, this);
-            return Some(self.builder().dependent_member(
-                Some(b),
-                true,
-                name,
-                false,
-                nns,
-                None,
-                loc,
-            ));
+            let e = self.builder().dependent_member(Some(b), true, name, false, nns, None, loc);
+            if nns.is_none()
+                && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            return Some(e);
         }
         let set = crate::overload::OvlMember {
             name,
@@ -7232,12 +7258,26 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
+        self.act_on_member_in(base, qual, None, name, loc, op_loc, arrow)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_member_in(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        name: DeclName,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
         if self.is_err_expr(base) {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self.act_on_member_in(call, qual, bound_base, name, loc, op_loc, arrow);
         }
         // [expr.ref]/7.3.2: a bound member function base (`g.s.x` for a
         // member function `s`) is recovered by calling it, as clang's
@@ -7247,9 +7287,12 @@ impl Sema<'_, '_> {
             if self.is_err_expr(call) {
                 return self.recover_err(&[call], loc);
             }
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self.act_on_member_in(call, qual, bound_base, name, loc, op_loc, arrow);
         }
         if let Some(e) = self.try_dependent_member_q(base, qual, name, None, false, loc, arrow) {
+            if let Some(owner) = bound_base {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
             }
@@ -7261,6 +7304,7 @@ impl Sema<'_, '_> {
         };
         // clang `LookupMemberExpr`: `v.xy` / `p->xy` on an ext vector.
         if qual.is_none()
+            && bound_base.is_none()
             && let Some(id) = name.as_ident()
             && let Some(vt) = self.ext_vector_base(base, arrow)
         {
@@ -7270,7 +7314,7 @@ impl Sema<'_, '_> {
             Ok(x) => x,
             Err(e) => return e,
         };
-        self.member_access(base, b, obj_ty, def, arrow, name, qual, loc)
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, bound_base, loc)
     }
 
     /// [over.ref]/1: `x->m` on a class `x` is `(x.operator->())->m`;
