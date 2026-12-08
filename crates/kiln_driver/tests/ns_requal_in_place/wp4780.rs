@@ -609,9 +609,6 @@ int main() { return legacy::detail::wrap(42) != 42; }
 /// calls all continue to certify and run with exit 0 under clang 19 and 22.
 #[test]
 fn wp4780_in_place_positive_controls_selected_only_and_c_linkage_certify() {
-    // Note: `using namespace moved_sub;` lives at block scope inside the moved
-    // opening (`sel_sub`); narrowing WP-4781's coarse namespace-scope moved
-    // `using` leak rule for moved-only out-of-line bodies is tracked in WP-4800.
     let source = "\
 extern \"C\" int shared_c_helper(int x) { return x; }
 int outer_fn(int x) { return x + 1; }
@@ -624,14 +621,14 @@ namespace legacy::detail {
   struct Moved { int n; };
   int sel_helper(int x) { return x; }
   namespace moved_sub { int s() { return 2; } }
-  int sel_sub() { using namespace moved_sub; return s(); }
+  using namespace moved_sub;
   template<class T> int id_tmpl(T x) { return outer_fn(x); }
   int use_all();
   int anchor();
 }
 int legacy::detail::use_all() {
   Moved m{sel_helper(10)};
-  return m.n + sel_sub() + shared_c_helper(10) + id_tmpl(9) + legacy::detail::stayed_only() - 10;
+  return m.n + s() + shared_c_helper(10) + id_tmpl(9) + legacy::detail::stayed_only() - 10;
 }
 int legacy::detail::anchor() { return 0; }
 int main() { return legacy::detail::use_all() != 32; }
