@@ -8723,3 +8723,240 @@ long use() { return trigger() + fail_fn(Empty{}); }
         imp.stderr
     );
 }
+
+const WP4822_MOD: &str = "\
+export module m;
+export namespace A { template<class T> constexpr int f(T) { return 1; } }
+export namespace B { template<class T, class U> constexpr int f(T, U) { return 2; } }
+using namespace A;
+using namespace B;
+export template<class P> int use() { P p = &f<int>; return p ? 1 : 0; }
+export template<class P, class... Args> constexpr int call_sel(Args... args) {
+    P p = &f<int>;
+    return p(args...);
+}
+export template<class P> constexpr P var_fp = &f<int>;
+export template<class P, class... Args> constexpr int call_cast(Args... args) {
+    auto p = static_cast<P>(&f<int>);
+    return p(args...);
+}
+template<class U>
+constexpr int invoke_2(int (*fn)(int, U), int a, U b) {
+    return fn(a, b);
+}
+export template<class U> constexpr int deduce_call(U u) {
+    return invoke_2(&f<int>, 1, u);
+}
+
+namespace hidden_a { template<class T> constexpr int g(T) { return 10; } }
+namespace hidden_b { template<class T, class U> constexpr int g(T, U) { return 20; } }
+using hidden_a::g;
+using hidden_b::g;
+export template<class P, class... Args> constexpr int call_shadow(Args... args) {
+    P p = &g<int>;
+    return p(args...);
+}
+
+export struct S {
+    template<class T> static constexpr int sf(T) { return 100; }
+    template<class T, class U> static constexpr int sf(T, U) { return 200; }
+    template<class T> constexpr int mf(T) const { return 300; }
+    template<class T, class U> constexpr int mf(T, U) const { return 400; }
+};
+export template<class P, class... Args> constexpr int call_static_mem(Args... args) {
+    P p = &S::sf<int>;
+    return p(args...);
+}
+export template<class P, class... Args> constexpr int call_mem(Args... args) {
+    P p = &S::mf<int>;
+    S s{};
+    return (s.*p)(args...);
+}
+";
+
+const WP4822_IMP: &str = "\
+import m;
+int b = use<int(*)(int, long)>();
+int a = use<int(*)(int)>();
+static_assert(call_sel<int(*)(int, long)>(1, 2L) == 2);
+static_assert(call_sel<int(*)(int)>(1) == 1);
+static_assert(var_fp<int(*)(int, long)>(1, 2L) == 2);
+static_assert(var_fp<int(*)(int)>(1) == 1);
+static_assert(call_cast<int(*)(int, long)>(1, 2L) == 2);
+static_assert(call_cast<int(*)(int)>(1) == 1);
+static_assert(deduce_call(2L) == 2);
+static_assert(call_shadow<int(*)(int, long)>(1, 2L) == 20);
+static_assert(call_shadow<int(*)(int)>(1) == 10);
+static_assert(call_static_mem<int(*)(int, long)>(1, 2L) == 200);
+static_assert(call_static_mem<int(*)(int)>(1) == 100);
+static_assert(call_mem<int (S::*)(int, long) const>(1, 2L) == 400);
+static_assert(call_mem<int (S::*)(int) const>(1) == 300);
+";
+
+/// WP-4822: BMI declaration image preserves the `[over.over]` overload set
+/// (`ovl.template_id_refs`) of an early-resolved function template-id inside an
+/// exported template so importers can retarget it to another overload (free
+/// templates via using-directives, using-declarations / non-exported helpers,
+/// static & non-static member function templates, variable templates, casts,
+/// and call deduction).
+#[test]
+fn exported_template_over_over_template_id_bmi_image() {
+    let d = scratch("wp4822-over-over-template-id-bmi");
+    std::fs::write(d.join("m.cppm"), WP4822_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4822_IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp =
+        kiln(&d, &["-v", "-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(imp.code, 0, "BMI image importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+
+    // Replay control must also accept identically.
+    let replay =
+        kiln(&d, &["-fsyntax-only", "-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(replay.code, 0, "replay importer failed:\n{}", replay.stderr);
+
+    // Written-references mode with invariant verification must also pass.
+    let run_wr = |args: &[&str]| {
+        let out = Command::new(kilnpp())
+            .arg("-std=c++20")
+            .args(args)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "kiln++ {args:?} failed:\n{err}");
+        err
+    };
+    let pre_wr_err = run_wr(&[
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "m.cppm",
+        "-o",
+        "m_wr.pcm",
+    ]);
+    assert!(pre_wr_err.contains("with a declaration image"), "expected image:\n{pre_wr_err}");
+    let imp_wr_err = run_wr(&[
+        "-v",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "-fmodule-file=m=m_wr.pcm",
+        "imp.cpp",
+    ]);
+    assert!(
+        imp_wr_err.contains("imported 'm' from its declaration image"),
+        "expected import from image:\n{imp_wr_err}"
+    );
+}
+
+/// WP-4822: transitive module re-export (`export import base;`) preserves
+/// `[over.over]` template-id overload sets when `base` is imported via its BMI
+/// declaration image through `mid`.
+#[test]
+fn exported_template_over_over_template_id_transitive_bmi() {
+    const BASE: &str = "\
+export module base;
+export namespace A { template<class T> constexpr int f(T) { return 1; } }
+export namespace B { template<class T, class U> constexpr int f(T, U) { return 2; } }
+using namespace A;
+using namespace B;
+export template<class P, class... Args> constexpr int use_base(Args... args) {
+    P p = &f<int>;
+    return p(args...);
+}
+";
+    const MID: &str = "\
+export module mid;
+export import base;
+";
+    const IMP: &str = "\
+import mid;
+static_assert(use_base<int(*)(int, long)>(1, 2L) == 2);
+static_assert(use_base<int(*)(int)>(1) == 1);
+";
+    let d = scratch("wp4822-over-over-template-id-transitive");
+    std::fs::write(d.join("base.cppm"), BASE).unwrap();
+    std::fs::write(d.join("mid.cppm"), MID).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+
+    let pre_base = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "base.cppm",
+            "-o",
+            "base.pcm",
+        ],
+    );
+    assert_eq!(pre_base.code, 0, "base precompile failed:\n{}", pre_base.stderr);
+    assert!(
+        pre_base.stderr.contains("with a declaration image"),
+        "expected base declaration image:\n{}",
+        pre_base.stderr
+    );
+
+    let pre_mid = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "-fmodule-file=base=base.pcm",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "mid.cppm",
+            "-o",
+            "mid.pcm",
+        ],
+    );
+    assert_eq!(pre_mid.code, 0, "mid precompile failed:\n{}", pre_mid.stderr);
+    assert!(
+        pre_mid.stderr.contains("with a declaration image"),
+        "expected mid declaration image:\n{}",
+        pre_mid.stderr
+    );
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=base=base.pcm",
+            "-fmodule-file=mid=mid.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp.code, 0, "transitive importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'base' from its declaration image")
+            && imp.stderr.contains("imported 'mid' from its declaration image"),
+        "expected import of base and mid from declaration images:\n{}",
+        imp.stderr
+    );
+}

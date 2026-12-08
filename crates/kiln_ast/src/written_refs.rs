@@ -1673,10 +1673,6 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
-    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
-    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
-    /// verify-only; never carried in snapshots or module images.
-    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1754,6 +1750,18 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
+    /// Completed dependent runs withheld by the coverage policy across all
+    /// dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`; parse-local).
+    withheld_runs: u32,
+    /// Dependent runs that committed with no qualifying rows, delegations, or
+    /// misses (parse-local census counter, WP-4666 / WP-4787).
+    inert_key_commits: u32,
+    /// Dependent runs that committed with `SUBST_NO_ACCOUNT` (parse-local
+    /// census counter, WP-4666 / WP-4787).
+    dependent_no_account_commits: u32,
+    /// Non-committing failed/aborted runs that skipped re-marking at least one
+    /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
+    failed_run_no_remark: u32,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -3454,28 +3462,6 @@ impl WrittenRefs {
         &self.failed_unqual_member_calls
     }
 
-    /// Records that entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call (spec/ast.md
-    /// §18.16.1, WP-4789).
-    #[inline]
-    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
-        self.unqual_member_calls.insert(id);
-    }
-
-    /// True if entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call.
-    #[inline]
-    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
-        self.unqual_member_calls.contains(&id)
-    }
-
-    /// The entries recorded as successful unqualified implicit-`this` member
-    /// calls.
-    #[inline]
-    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
-        &self.unqual_member_calls
-    }
-
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -3918,6 +3904,14 @@ impl WrittenRefs {
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
         self.extra.entry(id).or_default().routes = Some(set);
+    }
+
+    /// Removes the lookup-route record attached to entry `id`, if any (used by
+    /// verifier sabotage tests).
+    pub fn clear_routes(&mut self, id: WrittenRefId) {
+        if let Some(x) = self.extra.get_mut(&id) {
+            x.routes = None;
+        }
     }
 
     /// The interned lookup-route record id of entry `id`, if recorded.
@@ -5413,7 +5407,6 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
-        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);

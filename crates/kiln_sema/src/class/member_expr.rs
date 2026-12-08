@@ -270,6 +270,19 @@ impl Sema<'_, '_> {
         shadow: Option<DeclId>,
         nns: Option<kiln_ast::NnsId>,
     ) -> ExprId {
+        self.implicit_member_ref_targs(d, loc, shadow, nns, None)
+    }
+
+    /// [`Self::implicit_member_ref`] keeping explicit template arguments
+    /// `targs` written on a resolved member function template-id (`&C::mt<A>`).
+    pub(crate) fn implicit_member_ref_targs(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        shadow: Option<DeclId>,
+        nns: Option<kiln_ast::NnsId>,
+        targs: Option<kiln_ast::ids::ArgListId>,
+    ) -> ExprId {
         // As `member_ref_without_object`: an invalid field (`Ts m;`,
         // [temp.variadic]/12) names nothing, silently.
         if self.ast.decls.get(d).has(DeclFlags::INVALID)
@@ -278,12 +291,14 @@ impl Sema<'_, '_> {
             return self.recover_err(&[], loc);
         }
         let qualified = nns.is_some();
-        // `&C::m` in a lambda: the operand is the name, not `this->C::m`,
-        // whose `this` the lambda would capture (clang's
-        // `BuildPossibleImplicitMemberExpr` with `isAddressOfOperand`).
+        // `&C::m` names the member without an object ([expr.unary.op]/3):
+        // never rewrite it to `this->C::m` (clang's
+        // `BuildPossibleImplicitMemberExpr` with `isAddressOfOperand`),
+        // which would capture `this` in a lambda or trigger a static member
+        // function declaration's `this` watch ([expr.prim.this]/3).
         let addr_operand = std::mem::take(&mut self.address_operand);
-        if addr_operand && qualified && !self.lambdas.is_empty() {
-            return self.member_ref_without_object(d, loc, shadow, nns);
+        if addr_operand && qualified {
+            return self.member_ref_without_object_targs(d, loc, shadow, nns, targs);
         }
         if let Some(class) = self.implicit_object_class(d)
             && let Some((this_ty, _)) = self.this_class()
@@ -314,7 +329,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        self.member_ref_without_object(d, loc, shadow, nns)
+        self.member_ref_without_object_targs(d, loc, shadow, nns, targs)
     }
 
     /// `N::m` built as the implicit `this->N::m` through a dependent base
@@ -384,6 +399,17 @@ impl Sema<'_, '_> {
         shadow: Option<DeclId>,
         nns: Option<kiln_ast::NnsId>,
     ) -> ExprId {
+        self.member_ref_without_object_targs(d, loc, shadow, nns, None)
+    }
+
+    fn member_ref_without_object_targs(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        shadow: Option<DeclId>,
+        nns: Option<kiln_ast::NnsId>,
+        targs: Option<kiln_ast::ids::ArgListId>,
+    ) -> ExprId {
         // clang `BuildDeclarationNameExpr`: an invalid declaration (a
         // field whose type failed) names nothing, silently.
         if self.ast.decls.get(d).has(DeclFlags::INVALID)
@@ -405,6 +431,9 @@ impl Sema<'_, '_> {
                 return self.recover_err(&[], loc);
             }
         }
+        self.diagnose_deprecated(d, loc);
+        self.check_sve_use(d, loc);
+        let _ = self.check_long_double_use(d, loc);
         let declared = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
         let ty = self.non_reference(declared);
         self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
@@ -412,13 +441,11 @@ impl Sema<'_, '_> {
             self.diagnose_deleted_use(d, loc);
         }
         let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
+        let targs = targs.map(|l| self.resolved_written_arg_list_id(l));
         // The qualifier is kept so that a substitution rebuilds `&C::m`
         // (a local class of a function template) as qualified.
-        let extra = (shadow.is_some() || nns.is_some()).then_some(DeclRefExtra {
-            qualifier: nns,
-            template_args: None,
-            found_decl: shadow,
-        });
+        let extra = (shadow.is_some() || nns.is_some() || targs.is_some())
+            .then_some(DeclRefExtra { qualifier: nns, template_args: targs, found_decl: shadow });
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, ExprFlags::NONE);
         if nns.is_some_and(|q| {
             self.nns_traverses_dependent_base_inherited(q, self.ast.decls.get(d).name())
@@ -633,12 +660,35 @@ impl Sema<'_, '_> {
         qual: Option<crate::using::Qualifier>,
         loc: Loc,
     ) -> ExprId {
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, None, loc)
+    }
+
+    /// [`Self::member_access`] with an optional non-dependent base class
+    /// `bound_base` that an unqualified member reference bound to at template
+    /// definition time (`[temp.dep.type]`, WP-4802): lookup searches
+    /// `bound_base` rather than `def` so dependent bases cannot shadow or
+    /// conflict with it, while keeping `qual = None` (preserving virtual
+    /// dispatch) and `naming = def`.
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn member_access_in(
+        &mut self,
+        base: ExprId,
+        b: ExprId,
+        obj_ty: QualType,
+        def: DeclId,
+        arrow: bool,
+        name: kiln_ast::names::DeclName,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        loc: Loc,
+    ) -> ExprId {
         // `e.N::m` ([expr.ref]/4, [basic.lookup.qual]/1): `m` is looked
         // up in the qualifier's scope, which must be the object's class
         // or one of its bases.
-        let look = qual.map_or(def, |q| q.ctx);
+        let search_def = bound_base.unwrap_or(def);
+        let look = qual.map_or(search_def, |q| q.ctx);
         self.declare_implicit_named(look, name);
-        let mut found = self.member_lookup(qual, def, look, name, loc);
+        let mut found = self.member_lookup(qual, search_def, look, name, loc);
         self.drop_invalid_members(&mut found);
         if self.diagnose_member_ambiguity(&found, name, loc) {
             return self.recover_member_lookup(base, loc, look);
@@ -716,13 +766,14 @@ impl Sema<'_, '_> {
                 return self.recover_err(&[base], loc);
             }
             // spec/sema-overload.md §2.3: resolved by the call.
+            let naming = if bound_base.is_some() { def } else { found.naming.unwrap_or(look) };
             let set = crate::overload::OvlMember {
                 name,
                 decls: found.decls.clone(),
                 found: (0..found.decls.len())
                     .map(|i| found.found.get(i).copied().unwrap_or(found.decls[i]))
                     .collect(),
-                naming: found.naming.unwrap_or(look),
+                naming,
                 obj_ty,
                 def,
                 base: b,
@@ -738,14 +789,14 @@ impl Sema<'_, '_> {
         }
         if crate::lookup::is_type_kind(self.kind_of(m)) {
             let via = found.found.first().copied().unwrap_or(m);
-            let naming = found.naming.unwrap_or(look);
+            let naming = if bound_base.is_some() { def } else { found.naming.unwrap_or(look) };
             return self
                 .diagnose_member_type_via_access(base, obj_ty, arrow, name, m, via, naming, loc);
         }
         // A name found in an enumeration qualifier (`d.E::e`) has no
         // naming class and no access check, as for `B::E::e` (clang's
         // `LookupQualifiedName` names only a class).
-        let naming = found.naming.unwrap_or(look);
+        let naming = if bound_base.is_some() { def } else { found.naming.unwrap_or(look) };
         let via = found.found.first().copied().unwrap_or(m);
         if found.naming.is_some() || self.kind_of(look) != DeclKind::Enum {
             self.check_member_access(via, naming, Some(def), loc);

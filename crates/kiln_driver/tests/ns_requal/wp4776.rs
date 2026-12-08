@@ -965,11 +965,11 @@ const VALID_TEMPLATE_REORDER_CASES: &[ValidTemplateReorderCase] = &[
     },
     ValidTemplateReorderCase {
         label: "fn-template-single-decl-with-default",
-        moved_text: "template<class T = int> int h(T x) { return x; }",
+        moved_text: "template<class T = long> int h(T x) { return int(x); }",
         target_name: "h",
         target_nth: 0,
         also_unplaced: true,
-        source: "namespace N {\n  /*P*/\n  void g();\n  template<class T = int> int h(T x) { return x; }\n}\nvoid N::g() {}\nint main() { N::g(); return N::h(42) != 42; }\n",
+        source: "namespace N {\n  /*P*/\n  void g();\n  template<class T = long> int h(T x) { return int(x); }\n}\nvoid N::g() {}\nint main() { N::g(); return N::h(42) != 42; }\n",
     },
     ValidTemplateReorderCase {
         label: "fn-template-non-trailing-default-single-decl",
@@ -1000,11 +1000,11 @@ const VALID_TEMPLATE_REORDER_CASES: &[ValidTemplateReorderCase] = &[
     },
     ValidTemplateReorderCase {
         label: "sole-friend-fn-template-move",
-        moved_text: "struct S { template<class T = int> friend int h(S, T x) { return x; } };",
+        moved_text: "struct S { template<class T = long> friend int h(S, T x) { return int(x); } };",
         target_name: "S",
         target_nth: 0,
         also_unplaced: true,
-        source: "namespace N {\n  /*P*/\n  void g();\n  struct S { template<class T = int> friend int h(S, T x) { return x; } };\n}\nvoid N::g() {}\nint main() { N::g(); N::S s; return h(s, 42) != 42; }\n",
+        source: "namespace N {\n  /*P*/\n  void g();\n  struct S { template<class T = long> friend int h(S, T x) { return int(x); } };\n}\nvoid N::g() {}\nint main() { N::g(); N::S s; return h(s, 42) != 42; }\n",
     },
     ValidTemplateReorderCase {
         label: "defaultless-friend-fn-template-move-owner",
