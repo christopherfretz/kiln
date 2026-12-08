@@ -1,6 +1,7 @@
 // [over.literal], [dcl.meaning], [temp.expl.spec], [temp.explicit],
-// [temp.names]/5: explicit specializations, explicit instantiations, friend
-// declarations, and negative diagnostic cases for literal operator templates.
+// [temp.friend], [temp.names]/5: explicit specializations, explicit
+// instantiations, friend declarations, and negative diagnostic cases for
+// literal operator templates.
 //@ verify
 //@ args: -std=c++20 -Wno-deprecated-literal-operator -ferror-limit=0
 
@@ -219,3 +220,55 @@ template <>
 int En::operator""_x<'4'>() { // expected-error-re {{non-namespace scope 'En{{(::)?}}' cannot have a literal operator member}}
   return 4;
 }
+
+// [temp.friend], [temp.expl.spec]: friend literal-operator function template
+// partial specializations are ill-formed in both classes and class templates,
+// whether unqualified or namespace-qualified.
+namespace FZ {
+template <char...>
+int operator""_z();
+} // namespace FZ
+template <char...>
+int operator""_z();
+
+struct FriendPartialSpec {
+  template <char... U>
+  friend int operator""_z<'1'>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int operator""_z<U...>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int FZ::operator""_z<'1'>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int FZ::operator""_z<U...>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int operator""_z<'1'>; // expected-error {{friends can only be classes or functions}}
+  friend int operator""_z<'1'>; // expected-error {{friends can only be classes or functions}}
+  template <char... U>
+  friend int FZ::operator""_z<'1'>; // expected-error {{friends can only be classes or functions}}
+  template <char... U>
+  friend int operator""_z();
+  template <char... U>
+  friend int FZ::operator""_z();
+};
+
+template <class T>
+struct FriendPartialSpecTemplate {
+  template <char... U>
+  friend int operator""_z<'1'>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int operator""_z<U...>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int FZ::operator""_z<'1'>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  friend int FZ::operator""_z<U...>(); // expected-error {{function template partial specialization is not allowed}}
+};
+template struct FriendPartialSpecTemplate<int>;
+
+// [temp.expl.spec], [over.literal]: non-friend member literal-operator
+// partial specialization and non-function member declarator.
+struct MemberPartialSpec {
+  template <char... U>
+  int operator""_z<'1'>(); // expected-error {{function template partial specialization is not allowed}}
+  template <char... U>
+  int operator""_z<'1'>; // expected-error {{'operator""_z' cannot be the name of a variable or data member}}
+};

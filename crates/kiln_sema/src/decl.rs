@@ -4893,9 +4893,11 @@ impl Sema<'_, '_> {
                 && !self.ast.types.is_function(ty)
                 && !matches!(ds.storage, Some((StorageSpec::Static, _)))
             {
-                let n = d.name.map_or(String::new(), |n| format!("'{}'", sym_str(self, n.0)));
-                let msg = self.diag(DiagId::sema_member_template_field, d.name_loc()).arg(n);
-                self.emit(msg);
+                if d.op_name.is_none() && d.lit_suffix.is_none() {
+                    let n = d.name.map_or(String::new(), |n| format!("'{}'", sym_str(self, n.0)));
+                    let msg = self.diag(DiagId::sema_member_template_field, d.name_loc()).arg(n);
+                    self.emit(msg);
+                }
                 self.templ.cur = None;
             } else {
                 self.check_cxx98_template_declarator(head, d, ty);

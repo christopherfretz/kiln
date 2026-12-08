@@ -1349,6 +1349,22 @@ impl Sema<'_, '_> {
         };
         if self.friend_fn_type_invalid(ty, d) {
             self.templ.cur = None;
+            if let Some(sid) = &d.spec_id {
+                self.discard_resolved_nttp_exprs(&sid.args);
+            }
+            return None;
+        }
+        // [temp.friend], [temp.expl.spec], [over.literal]: a friend
+        // literal-operator function declarator with both a template parameter
+        // list and template arguments is a function template partial
+        // specialization.
+        if head.is_some()
+            && d.lit_suffix.is_some()
+            && d.spec_langle.is_valid()
+            && self.ast.types.is_function(ty)
+        {
+            self.templ.cur = None;
+            self.error(DiagId::sema_function_partial_spec, d.name_loc());
             return None;
         }
         if head.is_none()
