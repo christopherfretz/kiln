@@ -3769,11 +3769,12 @@ access, out-of-line declarator scope.**
   `Box<T>::In::template Rebind<U>`) rebuilds to `Nns::Type` over
   `UnresolvedUsing(m)` whose canonical qualifier matches `In::` inside
   `Box<T>`. WP-4915 adds definition-time ambiguity diagnostics in
-  `rebuild_ci_type`, `rebuild_ci_nns_ident`, and
-  `rebuild_ci_member_template_id` (propagating `CiNns::Error` /
-  `QualType::ERROR` without spurious out-of-line redefinition errors) when
-  current-instantiation lookup finds ambiguous dependent `using typename`
-  members (`[namespace.udecl]`, `[class.member.lookup]`). Tests:
+  `rebuild_ci_type`, `rebuild_ci_nns_ident`, `rebuild_ci_member_template_id`
+  (propagating `CiNns::Error` / `QualType::ERROR` without spurious out-of-line
+  redefinition errors), base-specifiers, mem-initializers, and
+  current-instantiation member accesses / destructor names when lookup finds
+  ambiguous dependent `using typename` members (`[namespace.udecl]`,
+  `[class.member.lookup]`). Tests:
   `temp.dep.type/out-of-line-current-instantiation-using-typename-{run,neg}.cpp`,
   `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
   `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`.

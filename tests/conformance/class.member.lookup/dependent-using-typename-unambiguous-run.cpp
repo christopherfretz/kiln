@@ -4,11 +4,12 @@
 // - a derived class template `using typename U::In;` hiding a base class
 //   template's `using typename T::In;`,
 // - two non-type `using T::f; using U::f;` forming an overload set,
-// - `using typename T::In; using U::In;` used as a nested-name-specifier
-//   (`In::Sub`, `NnsOnly<T, U>::In::Sub`, where `[basic.lookup.qual]/1`
-//   ignores the non-type declaration),
-// - `typename AmbigBox<T, U>::In` outside `AmbigBox` (not the current
-//   instantiation).
+// - `using typename T::In; using U::In;` (in either order) used as a
+//   nested-name-specifier (`In::Sub`, `NnsOnly<T, U>::In::Sub`) or a
+//   base-specifier (`struct Base : In {}`, `NnsOnly<T, U>::In`), where
+//   type-only lookup ignores the non-type declaration,
+// - `typename AmbigBox<T, U>::In` and `o.In` outside `AmbigBox` (not the
+//   current instantiation).
 //@ expect: run
 //@ std: c++20
 
@@ -64,8 +65,8 @@ template <class T, class U>
 struct OverloadBox : T, U {
   using T::f;
   using U::f;
-  int call_int(int a) const { return f(a); }
-  int call_double(double d) const { return f(d); }
+  int call_int(int a) const { return this->f(a); }
+  int call_double(double d) const { return this->OverloadBox<T, U>::f(d); }
 };
 
 template <class T, class U>
@@ -74,6 +75,18 @@ struct NnsOnly : T, U {
   using U::In;
   typename In::Sub a;
   typename NnsOnly<T, U>::In::Sub b;
+  struct Base1 : In {};
+  struct Base2 : NnsOnly::In {};
+  struct Base3 : NnsOnly<T, U>::In {};
+};
+
+template <class T, class U>
+struct ValFirst : T, U {
+  using U::In;
+  using typename T::In;
+  struct Base1 : In {};
+  struct Base2 : ValFirst::In {};
+  struct Base3 : ValFirst<T, U>::In {};
 };
 
 template <class T, class U>
@@ -84,6 +97,11 @@ struct AmbigBox : T, U {
 
 template <class T, class U>
 void free_fn(typename AmbigBox<T, U>::In);
+
+template <class T, class U>
+void free_mem(AmbigBox<T, U>& o) {
+  (void)o.In;
+}
 
 int main() {
   Pack<BaseA> p{{}, {1}, {2}, {3}, {4}};
@@ -99,5 +117,12 @@ int main() {
 
   NnsOnly<BaseA, NonTypeB> nns{{}, {}, {11}, {13}};
   if (nns.a.w + nns.b.w != 24) return 6;
+  NnsOnly<BaseA, NonTypeB>::Base1 nb1{{3}};
+  NnsOnly<BaseA, NonTypeB>::Base2 nb2{{4}};
+  NnsOnly<BaseA, NonTypeB>::Base3 nb3{{5}};
+  ValFirst<BaseA, NonTypeB>::Base1 vb1{{6}};
+  ValFirst<BaseA, NonTypeB>::Base2 vb2{{7}};
+  ValFirst<BaseA, NonTypeB>::Base3 vb3{{8}};
+  if (nb1.v + nb2.v + nb3.v + vb1.v + vb2.v + vb3.v != 33) return 7;
   return 0;
 }

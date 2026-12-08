@@ -2079,7 +2079,11 @@ impl Parser<'_, '_> {
             };
             return Some(self.s.act_dependent_name_at(q.nns, name, targs, kw, name_loc));
         }
-        let mut class = self.s.classify_name(name, Some(q.ctx));
+        let mut class = if self.base_specifier {
+            self.s.classify_base_class_name(name, Some(q.ctx))
+        } else {
+            self.s.classify_name(name, Some(q.ctx))
+        };
         if !template_kw
             && !self.at(Punct::Less)
             && matches!(class, NameClass::TypeTemplate(_))
@@ -2230,6 +2234,8 @@ impl Parser<'_, '_> {
         };
         if let Some(via) = friend_via {
             *via = self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc);
+        } else if self.base_specifier {
+            self.s.diagnose_base_class_ambiguity(name, Some(q.ctx), name_loc);
         } else {
             self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
         }
@@ -2464,9 +2470,11 @@ impl Parser<'_, '_> {
     /// [`Self::parse_template_type_name`] for the class name of a
     /// base-specifier or mem-initializer, where `typename` is never needed
     /// ([temp.res.general]/4 before P0634 too).
-    pub(crate) fn parse_base_type_name(&mut self) -> Option<QualType> {
+    pub(crate) fn parse_base_type_name(&mut self, is_base_specifier: bool) -> Option<QualType> {
         let saved = std::mem::replace(&mut self.base_type_name, true);
+        let saved_spec = std::mem::replace(&mut self.base_specifier, is_base_specifier);
         let ty = self.parse_template_type_name(DeclaratorContext::TypeName, None);
+        self.base_specifier = saved_spec;
         self.base_type_name = saved;
         ty
     }

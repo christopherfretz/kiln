@@ -1214,7 +1214,7 @@ impl Parser<'_, '_> {
     fn parse_template_mem_initializer(&mut self) -> (Option<MemInitInfo>, bool) {
         let loc = self.loc();
         let wmark = self.s.written_ref_mark();
-        let ty = self.parse_base_type_name();
+        let ty = self.parse_base_type_name(false);
         // The class name is the mem-initializer-id (spec/ast.md §18.4).
         self.rerole_type_name(wmark, RefRole::MemInit);
         let Some(ty) = ty else {
@@ -1339,7 +1339,11 @@ impl Parser<'_, '_> {
             },
             Some(q) => {
                 if let NameClass::Type(ty, d) = self.s.classify_name(name, Some(q)) {
-                    MemInitId::Type(self.named_type(ty, d))
+                    if self.s.diagnose_ambiguous_name(name, Some(q), loc) {
+                        MemInitId::Type(QualType::ERROR)
+                    } else {
+                        MemInitId::Type(self.named_type(ty, d))
+                    }
                 } else if let Some(d) = self.s.inherited_injected_class(name, Some(q)) {
                     // `D::B()` naming the injected-class-name of a base
                     // class template specialization ([temp.local]/1-2,
@@ -3293,7 +3297,7 @@ impl Parser<'_, '_> {
             let scanned =
                 self.scan_name_at(self.pos()).and_then(|(end, split, ..)| (!split).then_some(end));
             let wmark = self.s.written_ref_mark();
-            let ty = self.parse_base_type_name();
+            let ty = self.parse_base_type_name(true);
             // The class name is the base's (spec/ast.md §18.4).
             self.rerole_type_name(wmark, RefRole::Base);
             let Some(ty) = ty else {
@@ -3367,6 +3371,7 @@ impl Parser<'_, '_> {
             self.s.error(DiagId::parse_expected_class_name, id_loc);
             return None;
         };
+        self.s.diagnose_base_class_ambiguity(name, q, id_loc);
         self.s.check_type_name_access(name, q, d, id_loc);
         let ty = self.named_type(ty, d);
         // `Ts...[i]` (C++26 [dcl.type.pack.index]: a computed-type-specifier

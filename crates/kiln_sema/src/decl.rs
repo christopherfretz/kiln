@@ -18046,6 +18046,43 @@ impl Sema<'_, '_> {
         self.diagnose_name_lookup(name, qualifier, loc).is_some_and(|(_, ambiguous)| ambiguous)
     }
 
+    /// Diagnoses an ambiguous base-specifier class-name ([class.derived.general]/2,
+    /// [namespace.udecl], [class.member.lookup]): a type-only lookup (`LookupKind::Type`
+    /// in clang 22, `LookupKind::Nested` in clang 19), matching
+    /// [`Sema::classify_base_class_name`], so non-type declarations such as
+    /// `UnresolvedUsingValue` do not conflict with a type.
+    pub fn diagnose_base_class_ambiguity(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        loc: Loc,
+    ) -> bool {
+        let qualifier = qualifier.map(|q| self.type_name_qualifier(q));
+        if qualifier
+            .is_some_and(|q| self.kind_of(q) == DeclKind::ClassTemplate || self.is_dependent_ctx(q))
+        {
+            return false;
+        }
+        let kind = if self.clang_compat >= 22 { LookupKind::Type } else { LookupKind::Nested };
+        let found = match qualifier {
+            Some(q) => self.lookup_qualified(q, name, kind),
+            None => self.lookup_name(name, kind),
+        };
+        if self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+            return true;
+        }
+        if !self.is_ambiguous_lookup(&found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(
+            DeclName::ident(name),
+            &found.decls,
+            qualifier.is_none(),
+            loc,
+        );
+        true
+    }
+
     /// The using-declaration selected by the ordinary lookup used to
     /// diagnose the committed type-name of a friend declaration.
     pub fn diagnose_friend_type_name(
@@ -18340,7 +18377,26 @@ impl Sema<'_, '_> {
         found: &crate::lookup::Found,
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
-        self.nested_name_from_found_written(prefix.map(|q| (q, None)), name, found, loc, true)
+        self.nested_name_from_found_inner(
+            prefix.map(|q| (q, None)),
+            name,
+            found,
+            prefix.is_none(),
+            loc,
+            true,
+        )
+    }
+
+    /// [`Sema::nested_name_from_found`] for the first component of a member
+    /// access's qualifier found by class member lookup in the object's class:
+    /// ambiguity notes use qualified declaration order.
+    pub(crate) fn nested_name_from_member_found(
+        &mut self,
+        name: Symbol,
+        found: &crate::lookup::Found,
+        loc: Loc,
+    ) -> Option<(DeclId, DeclId)> {
+        self.nested_name_from_found_inner(None, name, found, false, loc, true)
     }
 
     /// Reports an ambiguous nested-name-specifier lookup: `In` found in
@@ -18397,8 +18453,27 @@ impl Sema<'_, '_> {
         loc: Loc,
         require_complete: bool,
     ) -> Option<(DeclId, DeclId)> {
+        self.nested_name_from_found_inner(
+            written,
+            name,
+            found,
+            written.is_none(),
+            loc,
+            require_complete,
+        )
+    }
+
+    fn nested_name_from_found_inner(
+        &mut self,
+        written: Option<(DeclId, Option<kiln_ast::ids::NnsId>)>,
+        name: Symbol,
+        found: &crate::lookup::Found,
+        unqualified: bool,
+        loc: Loc,
+        require_complete: bool,
+    ) -> Option<(DeclId, DeclId)> {
         let prefix = written.map(|w| w.0);
-        if self.diagnose_nested_name_ambiguity(found, name, prefix.is_none(), loc) {
+        if self.diagnose_nested_name_ambiguity(found, name, unqualified, loc) {
             return None;
         }
         let Some(&d) = found.decls.first() else {

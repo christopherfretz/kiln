@@ -350,14 +350,23 @@ impl Substituter<'_, '_, '_> {
             // A `using typename B<T>::type;` member instantiated as a
             // using-declaration (WP-169): the type its shadow names.
             DeclKind::Using => {
-                let node = *self.sema.ast.decls.get(d);
-                let (ctx, name) = (node.ctx(), node.name());
-                let target = ctx.and_then(|c| {
-                    self.sema.ast.lookup_local(c, name).iter().find_map(|s| {
-                        let t = self.sema.ast.strip_shadow(s);
-                        (s != t && self.sema.kind_of(t) != DeclKind::Using).then_some(t)
-                    })
-                });
+                let target = self
+                    .sema
+                    .ast
+                    .using_shadows(d)
+                    .map(|s| self.sema.ast.strip_shadow(s))
+                    .find(|&t| crate::lookup::is_type_kind(self.sema.kind_of(t)))
+                    .or_else(|| {
+                        let node = *self.sema.ast.decls.get(d);
+                        let (ctx, name) = (node.ctx(), node.name());
+                        ctx.and_then(|c| {
+                            self.sema.ast.lookup_local(c, name).iter().find_map(|s| {
+                                let t = self.sema.ast.strip_shadow(s);
+                                (s != t && crate::lookup::is_type_kind(self.sema.kind_of(t)))
+                                    .then_some(t)
+                            })
+                        })
+                    });
                 target.map_or(QualType::ERROR, |t| self.decl_type(t))
             }
             _ => self.sema.tag_type(d),

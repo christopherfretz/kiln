@@ -774,9 +774,12 @@ translation unit that fails costs about what it costs clang:
     with `UnresolvedUsingValue`) in the same class template are ambiguous
     at definition time (`[namespace.udecl]`, `[class.member.lookup]`,
     WP-4915; `diagnose_nested_name_ambiguity` applies the same class-scope
-    check to `LookupKind::Nested`, and `lexically_within` checks
-    `declarator_records.first()` so out-of-line parameter notes stay in
-    declaration order). Member lookup's subobject merge (`class_hit`)
+    check to `LookupKind::Nested`, `diagnose_base_class_ambiguity` checks
+    base-specifiers with type-only lookup, `try_dependent_member_q` and
+    destructor/pseudo-destructor lookups diagnose ambiguous
+    current-instantiation member accesses and destructor type names, and
+    `lexically_within` checks `declarator_records.first()` so out-of-line
+    parameter notes stay in declaration order). Member lookup's subobject merge (`class_hit`)
     keys declarations the same way, and its candidate note names a
     record by its canonical type. Tests:
     `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
