@@ -227,6 +227,9 @@ pub struct FnState {
     /// (afterward `map_enclosing_locals` walks the attached AST body).
     pub(crate) member_constraint_locals:
         kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, crate::templ::subst::DeclOrPack)>>,
+    /// Next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833) for a
+    /// user-declared block-scope variable in this function or lambda body.
+    pub(crate) next_local_index: u32,
 }
 
 impl FnState {
@@ -266,11 +269,35 @@ impl FnState {
             uninit_vars: false,
             constexpr_rules: true,
             member_constraint_locals: kiln_source::fx::FxHashMap::default(),
+            next_local_index: 0,
         }
     }
 }
 
 impl Sema<'_, '_> {
+    /// Assigns the next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833)
+    /// to a newly declared block-scope variable `v` iff:
+    /// 1. `ds.from_parser` is `true` (its decl-specifier-seq came from the
+    ///    parser, never from sema synthesis or `Substituter`),
+    /// 2. `v` is a new entity (caller checked `!ext && prev_ok.is_none()`), and
+    /// 3. `v`'s semantic context is the open function or lambda call operator
+    ///    in `self.func`.
+    pub(crate) fn assign_local_index(&mut self, v: DeclId, ds: &crate::declspec::DeclSpec) {
+        if !ds.from_parser {
+            return;
+        }
+        let Some(ctx) = self.ast.decls.get(v).ctx() else { return };
+        if !self.kind_of(ctx).is_function() {
+            return;
+        }
+        let Some(f) = self.func.as_mut() else { return };
+        if f.decl != ctx {
+            return;
+        }
+        let idx = f.next_local_index;
+        f.next_local_index = idx.saturating_add(1);
+        self.ast.decls.set_local_index(v, idx);
+    }
     // -- scopes -----------------------------------------------------------
 
     /// Enters a scope of `kind` (block scopes for compound statements and

@@ -992,17 +992,19 @@ impl Sema<'_, '_> {
         if instance {
             // A non-static member without an object: `&C::f`, or "call to
             // non-static member function without an object argument".
-            let e = self.implicit_member_ref(d, loc, shadow, nns);
+            let e = self.implicit_member_ref_targs(d, loc, shadow, nns, explicit_targs);
             // The explicit template arguments written on the name
-            // (`pick<X>()` through an implicit `this`) stay on the access,
-            // so an instantiation names the specialization again with
-            // them ([temp.arg.explicit]/1).
+            // (`pick<X>()` through an implicit `this`, or `&C::mt<X>` as a
+            // pointer to member) stay on the reference, so an instantiation
+            // names the specialization again with them ([temp.arg.explicit]/1).
             if let Some(targs) = explicit_targs {
-                if self.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
-                    let targs = self.resolved_written_arg_list_id(targs);
-                    let _ = self.ast.exprs.set_member_template_args(e, targs);
-                } else {
-                    self.discard_resolved_nttp_exprs_in_list(targs);
+                match self.ast.exprs.get(e).kind() {
+                    ExprKind::MemberExpr => {
+                        let targs = self.resolved_written_arg_list_id(targs);
+                        let _ = self.ast.exprs.set_member_template_args(e, targs);
+                    }
+                    ExprKind::DeclRefExpr => {}
+                    _ => self.discard_resolved_nttp_exprs_in_list(targs),
                 }
             }
             self.keep_template_id_end(ule, e);

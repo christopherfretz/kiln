@@ -346,8 +346,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// declaration-order exemptions.
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
-/// Version 276 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key links in written references.
-pub(crate) const FORMAT_VERSION: u32 = 277;
+/// Version 276 (WP-4833) adds `VarData::local_index` (`Ast::local_index`).
+/// Version 277 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
+/// Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`.
+/// Version 279 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key links in written references.
+pub(crate) const FORMAT_VERSION: u32 = 279;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

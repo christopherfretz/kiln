@@ -461,6 +461,15 @@ pub struct TemplateTables {
     /// context, so a nested template's newly-concrete dependent base cannot
     /// shadow the enclosing class's `using`-declaration.
     pub dependent_using_owner: ColdMap<ExprId, DeclId>,
+    /// Definition-time found declarations (`found.found`: the `UsingShadow`
+    /// when found through a using-declaration, else the declaration itself,
+    /// including `UnresolvedUsingValue` declarations and the class's own
+    /// members) for a `CXXDependentScopeMemberExpr` whose definition-time
+    /// lookup found declarations in the current instantiation or an enclosing
+    /// class template ([basic.scope.class]/2, [class.mem.general]/7,
+    /// [temp.dep.expr], spec/ast.md §8.10; WP-4869).
+    /// Read with [`Ast::dependent_member_found`].
+    pub dependent_member_found: ColdMap<ExprId, ListId>,
     /// The templated declaration (pattern) whose template-head declares
     /// a concept template parameter: its semantic parent for mangling a
     /// type-constraint that names it (clang 22's `N <owner> <name> E`,
@@ -646,6 +655,7 @@ impl Default for TemplateTables {
             template_kw: ColdMap::new("template_kw"),
             unresolved_found: ColdMap::new("unresolved_found"),
             dependent_using_owner: ColdMap::new("dependent_using_owner"),
+            dependent_member_found: ColdMap::new("dependent_member_found"),
             ttp_owner: ColdMap::new("ttp_owner"),
             member_like_friend: ColdMap::new("member_like_friend"),
             anon_window_tags: ColdMap::new("anon_window_tags"),
@@ -1113,6 +1123,7 @@ impl HeapSize for TemplateTables {
         r.push(self.template_kw.mem_row());
         r.push(self.unresolved_found.mem_row());
         r.push(self.dependent_using_owner.mem_row());
+        r.push(self.dependent_member_found.mem_row());
         r.push(self.anon_window_tags.mem_row());
         r.push(self.expr_nns.mem_row());
         self.oper_lookups.mem_rows(&mut r);
@@ -1747,6 +1758,56 @@ impl Ast {
         })
     }
 
+    /// The bound variable template (canonical first declaration) and optional
+    /// `UsingShadow` that an `UnresolvedLookupExpr` variable-template-id names
+    /// (`[temp.names]/2`, `[temp.dep.expr]/3`, spec/ast.md §8.8; WP-4809).
+    ///
+    /// Total: returns `Some((canonical_var_template, using_shadow))` iff `e`
+    /// is an `UnresolvedLookupExpr` whose lookup found one declaration and
+    /// stripping any using-shadow yields a `DeclKind::VarTemplate`. Returns
+    /// `None` for every other expression kind, empty or multi-candidate
+    /// overload sets, ambiguous lookups, function templates, and non-template
+    /// variables.
+    ///
+    /// Shared with written-refs recording (`Sema::written_var_template`) so
+    /// downstream consumers and written-refs follow one rule, including on
+    /// instantiation, default-argument, and partial-specialization copies of
+    /// the `UnresolvedLookupExpr` that carry no written-ref entry, and after
+    /// PCH snapshot or module declaration image deserialization.
+    #[must_use]
+    pub fn unresolved_var_template_with_shadow(
+        &self,
+        e: ExprId,
+    ) -> Option<(DeclId, Option<DeclId>)> {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let mut iter = self.lists.iter::<DeclId>(ListId::new(n.b()));
+        let d = iter.next()?;
+        if iter.next().is_some() {
+            return None;
+        }
+        let t = self.strip_shadow(d);
+        if self.decls.get(t).kind() != DeclKind::VarTemplate {
+            return None;
+        }
+        let shadow = self
+            .unresolved_shadow(e, 0)
+            .filter(|&f| f != t && self.decls.get(f).kind() == DeclKind::UsingShadow)
+            .or_else(|| (d != t).then_some(d));
+        Some((self.first(t), shadow))
+    }
+
+    /// The bound variable template (canonical first declaration) that an
+    /// `UnresolvedLookupExpr` variable-template-id names (spec/ast.md §8.8;
+    /// WP-4809). Shorthand for
+    /// [`Self::unresolved_var_template_with_shadow`]`(e).map(|(t, _)| t)`.
+    #[must_use]
+    pub fn unresolved_var_template(&self, e: ExprId) -> Option<DeclId> {
+        self.unresolved_var_template_with_shadow(e).map(|(t, _)| t)
+    }
+
     /// Records what lookup found for the declarations of unresolved
     /// lookup `e` (`found`, parallel to them; spec/ast.md §8.8): an
     /// element of `found` is kept when it is a using-shadow of the
@@ -1805,6 +1866,41 @@ impl Ast {
         {
             let _ = self.templates.dependent_using_owner.insert(e, owner);
         }
+    }
+
+    /// Definition-time found declarations (`UsingShadow` when found through a
+    /// using-declaration, else the declaration itself) of dependent member
+    /// reference `e` ([basic.scope.class]/2, [class.mem.general]/7,
+    /// [temp.dep.expr], spec/ast.md §8.10; WP-4869).
+    /// Total: returns an empty vector when `e` is not a
+    /// `CXXDependentScopeMemberExpr` or has no recorded found set.
+    #[must_use]
+    pub fn dependent_member_found(&self, e: ExprId) -> Vec<DeclId> {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::CXXDependentScopeMemberExpr {
+            return Vec::new();
+        }
+        match self.templates.dependent_member_found.get(e).copied() {
+            Some(l) => self.lists.iter::<DeclId>(l).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Records the definition-time found declarations (`found.found`) for
+    /// `CXXDependentScopeMemberExpr` `e` (spec/ast.md §8.10; WP-4869).
+    /// Returns `false` without storing when `e` is not a
+    /// `CXXDependentScopeMemberExpr`, `found` is empty, or `e` already has a
+    /// recorded set.
+    pub fn note_dependent_member_found(&mut self, e: ExprId, found: &[DeclId]) -> bool {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::CXXDependentScopeMemberExpr
+            || found.is_empty()
+            || self.templates.dependent_member_found.contains(e)
+        {
+            return false;
+        }
+        let l = self.lists.push(found);
+        self.templates.dependent_member_found.insert(e, l).is_ok()
     }
 
     /// The requires-expression record of `RequiresExpr` `e`.
@@ -2750,6 +2846,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::Specialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2829,6 +2926,7 @@ impl AstBuilder<'_> {
             spec: vspec,
             eval: crate::decl::VarEval::default(),
             templ,
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2864,6 +2962,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(h, tmpl, params, args, canonical, DeclKind::Var, ty, payload, None)
     }
@@ -2894,6 +2993,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(
             h,
@@ -3716,5 +3816,147 @@ mod tests {
         let empty_owned = SpecWrittenArgs::Owned(Vec::new());
         assert_eq!(empty_borrowed, empty_owned);
         assert_ne!(empty_borrowed, one);
+    }
+
+    #[test]
+    fn unresolved_var_template_totality_and_rule() {
+        use std::sync::Arc;
+
+        use kiln_source::symbol::Interner;
+
+        use crate::builder::DeclHead;
+        use crate::decl::{DeclKind, FnSpec, VarSpec};
+        use crate::expr::{ExprFlags, NonOdrUse};
+        use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+        let interner = Arc::new(Interner::new());
+        let (v_sym, f_sym, p_sym) =
+            (interner.intern("V"), interner.intern("F"), interner.intern("plain"));
+        let mut ast = Ast::new(interner, TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let loc = Loc::from_raw(10);
+        let params = ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+
+        let plain_var = ast.builder().var(
+            DeclHead::new(tu, DeclName::ident(p_sym), loc),
+            QualType::BOOL,
+            VarSpec::new(),
+            None,
+        );
+        let lit = ast.builder().bool_literal(QualType::BOOL, true, loc);
+        let dre = ast.builder().decl_ref(
+            plain_var,
+            QualType::BOOL,
+            loc,
+            None,
+            NonOdrUse::None,
+            ExprFlags::NONE,
+        );
+        assert_eq!(ast.unresolved_var_template(lit), None);
+        assert_eq!(ast.unresolved_var_template_with_shadow(lit), None);
+        assert_eq!(ast.unresolved_var_template(dre), None);
+
+        let mut mk_vt = |prev_var, prev_tmpl| {
+            let pat = ast.builder().var(
+                DeclHead::new(tu, DeclName::ident(v_sym), loc),
+                QualType::BOOL,
+                VarSpec::new(),
+                prev_var,
+            );
+            (pat, ast.builder().template_decl(DeclKind::VarTemplate, pat, params, prev_tmpl))
+        };
+        let (v_pat1, vt1) = mk_vt(None, None);
+        let (_, vt2) = mk_vt(Some(v_pat1), Some(vt1));
+        let (_, vt_other) = mk_vt(None, None);
+
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let fn_pat = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let ft = ast.builder().template_decl(DeclKind::FunctionTemplate, fn_pat, params, None);
+        let shadow =
+            ast.builder().using_shadow(DeclHead::new(tu, DeclName::ident(v_sym), loc), vt2, None);
+
+        let mut mk_ule = |sym, decls: &[DeclId]| {
+            ast.builder().unresolved_lookup(DeclName::ident(sym), decls, false, None, None, loc)
+        };
+        let ule_empty = mk_ule(v_sym, &[]);
+        let ule_var = mk_ule(p_sym, &[plain_var]);
+        let ule_fn = mk_ule(f_sym, &[ft]);
+        let ule_ambig = mk_ule(v_sym, &[vt1, vt_other]);
+        let ule_redecl = mk_ule(v_sym, &[vt2]);
+        let ule_found_shadow = mk_ule(v_sym, &[vt2]);
+        let ule_direct_shadow = mk_ule(v_sym, &[shadow]);
+        assert!(ast.note_unresolved_found(ule_found_shadow, &[shadow]));
+
+        assert_eq!(ast.unresolved_var_template(ule_empty), None);
+        assert_eq!(ast.unresolved_var_template(ule_var), None);
+        assert_eq!(ast.unresolved_var_template(ule_fn), None);
+        assert_eq!(ast.unresolved_var_template(ule_ambig), None);
+        assert_eq!(ast.unresolved_var_template(ule_redecl), Some(vt1));
+        assert_eq!(ast.unresolved_var_template_with_shadow(ule_redecl), Some((vt1, None)));
+        assert_eq!(ast.unresolved_var_template(ule_found_shadow), Some(vt1));
+        assert_eq!(
+            ast.unresolved_var_template_with_shadow(ule_found_shadow),
+            Some((vt1, Some(shadow)))
+        );
+        assert_eq!(ast.unresolved_var_template(ule_direct_shadow), Some(vt1));
+        assert_eq!(
+            ast.unresolved_var_template_with_shadow(ule_direct_shadow),
+            Some((vt1, Some(shadow)))
+        );
+    }
+
+    #[test]
+    fn dependent_member_found_query_totality_and_first_write_wins() {
+        use std::sync::Arc;
+
+        use kiln_source::symbol::Interner;
+
+        use crate::builder::DeclHead;
+        use crate::decl::{DeclKind, FnSpec};
+        use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+        let interner = Arc::new(Interner::new());
+        let (f_sym, g_sym) = (interner.intern("f"), interner.intern("g"));
+        let mut ast = Ast::new(interner, TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let loc = Loc::from_raw(10);
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let d1 = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let d2 = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(g_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let lit = ast.builder().bool_literal(QualType::BOOL, true, loc);
+        let dm = ast.builder().dependent_member(
+            None,
+            true,
+            DeclName::ident(f_sym),
+            false,
+            None,
+            None,
+            loc,
+        );
+        assert!(ast.dependent_member_found(lit).is_empty());
+        assert!(!ast.note_dependent_member_found(lit, &[d1]));
+        assert!(ast.dependent_member_found(dm).is_empty());
+        assert!(!ast.note_dependent_member_found(dm, &[]));
+        assert!(ast.note_dependent_member_found(dm, &[d1, d2]));
+        assert!(!ast.note_dependent_member_found(dm, &[d2]));
+        assert_eq!(ast.dependent_member_found(dm), vec![d1, d2]);
     }
 }

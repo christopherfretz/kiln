@@ -1697,10 +1697,6 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
-    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
-    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
-    /// verify-only; never carried in snapshots or module images.
-    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -3702,28 +3698,6 @@ impl WrittenRefs {
         &self.failed_unqual_member_calls
     }
 
-    /// Records that entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call (spec/ast.md
-    /// §18.16.1, WP-4789).
-    #[inline]
-    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
-        self.unqual_member_calls.insert(id);
-    }
-
-    /// True if entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call.
-    #[inline]
-    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
-        self.unqual_member_calls.contains(&id)
-    }
-
-    /// The entries recorded as successful unqualified implicit-`this` member
-    /// calls.
-    #[inline]
-    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
-        &self.unqual_member_calls
-    }
-
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -4166,6 +4140,14 @@ impl WrittenRefs {
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
         self.extra.entry(id).or_default().routes = Some(set);
+    }
+
+    /// Removes the lookup-route record attached to entry `id`, if any (used by
+    /// verifier sabotage tests).
+    pub fn clear_routes(&mut self, id: WrittenRefId) {
+        if let Some(x) = self.extra.get_mut(&id) {
+            x.routes = None;
+        }
     }
 
     /// The interned lookup-route record id of entry `id`, if recorded.
@@ -4835,6 +4817,21 @@ impl WrittenRefs {
         if let Some(i) = self.spec_watch.iter().rposition(|w| w.set == x) {
             self.spec_watch.remove(i);
         }
+    }
+
+    /// Preserves any entry already recorded for `x` in `spec_last` or
+    /// `subst.last` on the watch stack until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), so nested resolutions
+    /// (call arguments or lazy instantiations before `act_on_call`) cannot
+    /// overwrite them.
+    pub fn preserve_spec_last(&mut self, x: ExprId) -> bool {
+        let spec = self.spec_last.filter(|&(e, _)| e == x).map(|(_, id)| id);
+        let key = self.subst.last.filter(|&(e, _, _)| e == x).map(|(_, s, i)| (s, i));
+        if spec.is_none() && key.is_none() {
+            return false;
+        }
+        self.spec_watch.push(SpecWatch { set: x, spec, key });
+        true
     }
 
     /// The innermost watch of the overload set `x`.
@@ -5702,7 +5699,6 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
-        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);

@@ -2105,10 +2105,12 @@ impl Parser<'_, '_> {
                 return;
             }
             let decl_mark = self.s.written_place_mark();
+            let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
+                decl_locus = self.prev_end();
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }
@@ -2123,6 +2125,9 @@ impl Parser<'_, '_> {
             };
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
+            if !d.has_name() && has_width {
+                decl_locus = self.prev_end();
+            }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             // [dcl.contract.func]/1: after the virt-specifiers; a
             // complete-class context ([class.mem.general]/7).
@@ -2145,7 +2150,7 @@ impl Parser<'_, '_> {
                     base,
                     &d,
                     parts,
-                    (begin, specs_end),
+                    (begin, specs_end, decl_locus),
                     fn_place,
                 );
                 return;
@@ -2198,6 +2203,10 @@ impl Parser<'_, '_> {
             if self.ext_on() {
                 if let Some(pure) = pure {
                     self.ext_set_body(target, pure);
+                }
+                self.ext_locus(decl, decl_locus);
+                if target != decl {
+                    self.ext_locus(target, decl_locus);
                 }
                 self.ext_member(decl, target, &d, specs_end, &mut ext_decls);
             }
@@ -2287,13 +2296,17 @@ impl Parser<'_, '_> {
     /// A member function definition in a class (clang's
     /// `ParseCXXInlineMethodDef`): declares it, then saves its body for
     /// the replay after the outermost class.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "declarator selection place and declaration locus bookkeeping around one declaration"
+    )]
     fn parse_member_function_definition(
         &mut self,
         ds: &DeclSpec,
         base: QualType,
         d: &Declarator,
         parts: LateFnParts,
-        (begin, specs_end): (Loc, Loc),
+        (begin, specs_end, decl_locus): (Loc, Loc, Loc),
         ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) {
         // A friend definition: sema checks where it may be defined
@@ -2314,6 +2327,10 @@ impl Parser<'_, '_> {
             {
                 self.s.note_decl_type_place(fd, ds_place);
             }
+        }
+        self.ext_locus(decl, decl_locus);
+        if target != decl {
+            self.ext_locus(target, decl_locus);
         }
         if friend {
             self.s.act_function_def_next(false);

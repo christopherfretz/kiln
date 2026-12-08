@@ -23,7 +23,7 @@
 44:14-44:15  type  'X' -> S::X@14:10 q=44:11 in=Holder@44:26
 48:39-48:40  nns  'T' -> T@48:17 in=PTtp@49:8
 48:42-48:43  type  'X' -> (dependent) q=48:39 in=PTtp@49:8 dep-lookup=type-member
-48:42-48:43  type  'X' -> S::X@14:10 key=partial:PTtp@49:8<S, Holder<nullptr>>
+48:42-48:43  type  'X' -> S::X@14:10 key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>>
 49:13-49:14  type  'T' -> T@48:17 in=PTtp@49:8
 49:16-49:18  template  'TT' -> TT@48:53 in=PTtp@49:8
 49:8-49:12  spec-target  'PTtp' -> PTtp@45:36 in=PTtp@49:8
@@ -68,8 +68,8 @@ keys  key=partial:PMemPtr@30:27<S, void> rows=1 unaccounted=0
 keys  key=partial:PMemPtr@30:27<S, void> place=written:nns@70:15
 keys  key=partial:PMemPtr@30:27<S, void> root[0]=S
 keys  key=partial:PMemPtr@30:27<S, void> root[1]=void_t<int S::X::*>
-keys  key=partial:PTtp@49:8<S, Holder<nullptr>> rows=1 unaccounted=0
-keys  key=partial:PTtp@49:8<S, Holder<nullptr>> place=written:nns@72:15
-keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[0]=S
-keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[1]=Holder<nullptr>
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> rows=1 unaccounted=0
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> place=written:nns@72:15
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> root[0]=S
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> root[1]=Holder<nullptr>
 token-less  72:30  builtin-conversion -> (builtin) in=static_assert@72:1 how=builtin

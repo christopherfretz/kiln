@@ -311,6 +311,7 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, None);
+        self.assign_local_index(v, ds);
         let _ = self.builder().set_decomposition(v, &bindings);
         self.lambda_mangle.var = Some(v);
         // P2686R5: `constinit auto [a, b] = e;` requires constant

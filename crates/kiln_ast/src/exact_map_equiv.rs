@@ -2608,6 +2608,14 @@ impl SemEquiv<'_> {
                     (None, None) => {}
                     _ => return SigCheck::SignatureChanged,
                 }
+                let old_found = self.old_ast.dependent_member_found(oe);
+                let new_found = self.new_ast.dependent_member_found(ne);
+                if !old_found.is_empty() || !new_found.is_empty() {
+                    seq_check!(
+                        acc,
+                        self.same_entity_set_bijection(&old_found, &new_found, depth + 1)
+                    );
+                }
                 acc
             }
             EK::CXXThisExpr => {
