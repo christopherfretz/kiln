@@ -891,11 +891,12 @@ impl Sema<'_, '_> {
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
-        self.key_scopes.replaying_alias_root = true;
+        let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
         let result = substitute(self);
-        self.key_scopes.replaying_alias_root = false;
-        self.ast.written_refs.set_on(true);
+        self.key_scopes.replaying_alias_root = was_replaying;
+        self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);

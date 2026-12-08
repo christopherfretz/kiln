@@ -78,6 +78,17 @@ impl Parser<'_, '_> {
         (end, kind)
     }
 
+    /// Runs `f` inside a declaration-order exempt region (class body, delayed
+    /// complete-class contexts, named enumeration's enum-base, or function's
+    /// trailing requires-clause; spec/ast.md §4.6, WP-4760).
+    #[inline]
+    pub(crate) fn with_decl_order_exempt<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.decl_order_exempt_depth += 1;
+        let r = f(self);
+        self.decl_order_exempt_depth -= 1;
+        r
+    }
+
     /// `d`'s row (created when missing, and shared with the template `d`
     /// is the pattern of), when recording.
     pub(crate) fn ext_row(&mut self, d: DeclId) -> Option<&mut DeclExtent> {
@@ -85,7 +96,9 @@ impl Parser<'_, '_> {
             return None;
         }
         if self.s.ast.decl_extents.get(d).is_none() {
-            let _ = self.s.ast.decl_extents.entry(d);
+            if let Some(e) = self.s.ast.decl_extents.entry(d) {
+                e.order_exempt = self.decl_order_exempt_depth > 0;
+            }
             if let Some(t) = self.s.ast.described_template(d) {
                 self.s.ast.decl_extents.share(t, d);
             }
@@ -102,6 +115,9 @@ impl Parser<'_, '_> {
     pub(crate) fn ext_redecl(&mut self, d: DeclId) {
         if self.ext_on() && self.s.ast.decl_extents.get(d).is_some() {
             self.s.ast.decl_extents.redeclare(d);
+            if let Some(e) = self.s.ast.decl_extents.get_mut(d) {
+                e.order_exempt = self.decl_order_exempt_depth > 0;
+            }
         }
     }
 
