@@ -348,7 +348,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and unit-level `known_divergences` in written references.
 /// Version 276 (WP-4833) adds `VarData::local_index` (`Ast::local_index`).
 /// Version 277 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
-pub(crate) const FORMAT_VERSION: u32 = 277;
+/// Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`.
+pub(crate) const FORMAT_VERSION: u32 = 278;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

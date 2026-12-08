@@ -1879,8 +1879,23 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let pre_found =
+            self.expand_dependent_member_found(e, qual.map(|q| q.ctx).or(bound_owner), loc)?;
         let trapped = self.sema.sfinae_errors();
-        let r = if bound_owner.is_some() {
+        let r = if let Some(found) = pre_found {
+            self.sema.act_on_template_member_found(
+                base,
+                qual,
+                bound_owner,
+                found,
+                name,
+                targs,
+                kw,
+                loc,
+                op,
+                arrow,
+            )
+        } else if bound_owner.is_some() {
             self.sema.act_on_template_member_bound(
                 base,
                 bound_owner,
@@ -3312,6 +3327,219 @@ impl Substituter<'_, '_, '_> {
         self.find_instantiated_decl(owner, loc)
     }
 
+    /// Expands the definition-time found set recorded on
+    /// `CXXDependentScopeMemberExpr` `e` (`TemplateTables::dependent_member_found`;
+    /// `[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`,
+    /// WP-4869) into an instantiated [`crate::lookup::Found`].
+    ///
+    /// Returns `Ok(None)` when `e` has no recorded found set or when an owning
+    /// class resolved to an explicit specialization not instantiated from the
+    /// pattern (so the caller falls back to normal lookup).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "expands UnresolvedUsingValue, UsingShadow, and direct member found entries"
+    )]
+    fn expand_dependent_member_found(
+        &mut self,
+        e: ExprId,
+        default_naming: Option<DeclId>,
+        loc: Loc,
+    ) -> SubstResult<Option<crate::lookup::Found>> {
+        let pattern_found = self.sema.ast.dependent_member_found(e);
+        if pattern_found.is_empty() {
+            return Ok(None);
+        }
+        let mut decls = Vec::new();
+        let mut found = Vec::new();
+        let mut seen = kiln_source::fx::FxHashSet::default();
+        let mut naming = default_naming;
+        let mut push_one = |sema: &crate::Sema, target: DeclId, via: DeclId| {
+            let key = sema.ast.first(sema.ast.strip_shadow(target));
+            if seen.insert(key) {
+                decls.push(target);
+                found.push(via);
+            }
+        };
+        for &pf in &pattern_found {
+            match self.sema.kind_of(pf) {
+                DeclKind::UnresolvedUsingValue => {
+                    let Some(u_owner) = self
+                        .sema
+                        .ast
+                        .decls
+                        .get(pf)
+                        .ctx()
+                        .filter(|&c| self.sema.kind_of(c) == DeclKind::CXXRecord)
+                    else {
+                        return Ok(None);
+                    };
+                    let inst_u_owner = self.resolve_using_owner(u_owner, loc)?;
+                    let inst_u_def = self.sema.ast.definition(inst_u_owner).unwrap_or(inst_u_owner);
+                    if self.sema.ast.first(inst_u_def) == self.sema.ast.first(u_owner) {
+                        if naming.is_none() {
+                            naming = Some(inst_u_def);
+                        }
+                        push_one(self.sema, pf, pf);
+                        continue;
+                    }
+                    if self.sema.ast.spec_info(inst_u_def).is_some_and(|(_, s)| {
+                        s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    }) {
+                        return Ok(None);
+                    }
+                    if naming.is_none() {
+                        naming = Some(inst_u_def);
+                    }
+                    let is_packed = self.sema.ast.using_qualifier(pf).is_some_and(|pnns| {
+                        self.sema
+                            .ast
+                            .types
+                            .nns_flags(pnns)
+                            .contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+                    }) || matches!(
+                        self.sema.ast.names.view(self.sema.ast.decls.get(pf).name()),
+                        DeclNameView::Conversion(t) if self.sema.has_unexpanded_pack(t)
+                    );
+                    let inst_usings: Vec<DeclId> = if is_packed {
+                        self.sema
+                            .ast
+                            .members(inst_u_def)
+                            .filter(|&x| {
+                                matches!(
+                                    self.sema.kind_of(x),
+                                    DeclKind::Using | DeclKind::UnresolvedUsingValue
+                                ) && self.sema.ast.templates.instantiated_from_map(x) == Some(pf)
+                            })
+                            .collect()
+                    } else {
+                        self.find_member_of(inst_u_owner, pf)
+                            .or_else(|| {
+                                (inst_u_def != inst_u_owner)
+                                    .then(|| self.find_member_of(inst_u_def, pf))
+                                    .flatten()
+                            })
+                            .into_iter()
+                            .collect()
+                    };
+                    for iu in inst_usings {
+                        if self.sema.kind_of(iu) == DeclKind::UnresolvedUsingValue {
+                            push_one(self.sema, iu, iu);
+                        } else if self.sema.kind_of(iu) == DeclKind::Using {
+                            let shadows: Vec<DeclId> = self.sema.ast.using_shadows(iu).collect();
+                            for sh in shadows {
+                                if self.sema.ast.decls.hidden_shadow(sh).is_some() {
+                                    continue;
+                                }
+                                let target = self.sema.ast.strip_shadow(sh);
+                                push_one(self.sema, target, sh);
+                            }
+                        }
+                    }
+                }
+                DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
+                    let target = self.sema.ast.strip_shadow(pf);
+                    if self.sema.ast.decls.get(pf).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+                        let inst_target = self.find_instantiated_decl(target, loc)?;
+                        if let Some(sh) = self.instantiated_shadow(pf, inst_target) {
+                            if self.sema.ast.decls.hidden_shadow(sh).is_none() {
+                                if naming.is_none() {
+                                    naming =
+                                        self.sema.ast.decls.get(sh).ctx().filter(|&c| {
+                                            self.sema.kind_of(c) == DeclKind::CXXRecord
+                                        });
+                                }
+                                push_one(self.sema, self.sema.ast.strip_shadow(sh), sh);
+                            }
+                        } else if let Some(u_owner) = self
+                            .sema
+                            .ast
+                            .decls
+                            .get(pf)
+                            .ctx()
+                            .filter(|&c| self.sema.kind_of(c) == DeclKind::CXXRecord)
+                            && let Some(u) = self.sema.ast.shadow_using(pf)
+                        {
+                            let inst_u_owner = self.resolve_using_owner(u_owner, loc)?;
+                            let inst_u_def =
+                                self.sema.ast.definition(inst_u_owner).unwrap_or(inst_u_owner);
+                            if self.sema.ast.first(inst_u_def) == self.sema.ast.first(u_owner) {
+                                if naming.is_none() {
+                                    naming = Some(inst_u_def);
+                                }
+                                push_one(self.sema, target, pf);
+                            } else if let Some(iu) =
+                                self.find_member_of(inst_u_owner, u).or_else(|| {
+                                    (inst_u_def != inst_u_owner)
+                                        .then(|| self.find_member_of(inst_u_def, u))
+                                        .flatten()
+                                })
+                            {
+                                let first =
+                                    self.sema.ast.first(self.sema.ast.strip_shadow(inst_target));
+                                if let Some(sh) = self.sema.ast.using_shadows(iu).find(|&t| {
+                                    self.sema.ast.first(self.sema.ast.strip_shadow(t)) == first
+                                }) && self.sema.ast.decls.hidden_shadow(sh).is_none()
+                                {
+                                    if naming.is_none() {
+                                        naming = Some(inst_u_def);
+                                    }
+                                    push_one(self.sema, self.sema.ast.strip_shadow(sh), sh);
+                                }
+                            }
+                        }
+                    } else {
+                        push_one(self.sema, target, pf);
+                    }
+                }
+                _ => {
+                    let inst_d = if let Some(d_owner) = self
+                        .sema
+                        .ast
+                        .decls
+                        .get(pf)
+                        .ctx()
+                        .filter(|&c| self.sema.kind_of(c) == DeclKind::CXXRecord)
+                    {
+                        let inst_d_owner = self.resolve_using_owner(d_owner, loc)?;
+                        let inst_d_def =
+                            self.sema.ast.definition(inst_d_owner).unwrap_or(inst_d_owner);
+                        if self.sema.ast.first(inst_d_def) == self.sema.ast.first(d_owner) {
+                            if naming.is_none() {
+                                naming = Some(inst_d_def);
+                            }
+                            pf
+                        } else {
+                            if self.sema.ast.spec_info(inst_d_def).is_some_and(|(_, s)| {
+                                s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+                            }) {
+                                return Ok(None);
+                            }
+                            if naming.is_none() {
+                                naming = Some(inst_d_def);
+                            }
+                            match self.find_member_of(inst_d_owner, pf).or_else(|| {
+                                (inst_d_def != inst_d_owner)
+                                    .then(|| self.find_member_of(inst_d_def, pf))
+                                    .flatten()
+                            }) {
+                                Some(m) => m,
+                                None => self.find_instantiated_decl(pf, loc)?,
+                            }
+                        }
+                    } else {
+                        self.find_instantiated_decl(pf, loc)?
+                    };
+                    push_one(self.sema, inst_d, inst_d);
+                }
+            }
+        }
+        Ok(Some(crate::lookup::Found { decls, found, naming, ambiguity: None }))
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles template-ids, dependent qualifiers, and recorded found sets"
+    )]
     fn implicit_dependent_member(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let addr = std::mem::take(&mut self.sema.address_operand);
         let callee = std::mem::take(&mut self.as_callee);
@@ -3328,7 +3556,7 @@ impl Substituter<'_, '_, '_> {
         {
             let owner = using_owner.map(|o| self.resolve_using_owner(o, loc)).transpose()?;
             let (name, conv_written) = self.expr_member_name(e, name, loc)?;
-            let r = self.implicit_member_template_id(name, l, loc, callee, owner)?;
+            let r = self.implicit_member_template_id(e, name, l, loc, callee, owner)?;
             if let Some(w) = conv_written {
                 self.sema.note_conv_written_type(r, w);
             }
@@ -3368,6 +3596,9 @@ impl Substituter<'_, '_, '_> {
                         None,
                         loc,
                     );
+                    if let Ok(Some(inst_found)) = self.expand_dependent_member_found(e, None, loc) {
+                        self.sema.note_dep_member_found_from(r, &inst_found);
+                    }
                     if let Some(at) = at {
                         let _ = self.sema.ast.templates.expr_begin.insert(r, at);
                     }
@@ -3409,19 +3640,28 @@ impl Substituter<'_, '_, '_> {
         // `operator T()` in a member function ([temp.dep.expr]/3): an
         // implicit `this->operator U`, whose conversion templates are
         // found by deduction rather than by name ([temp.mem]/6).
-        let r = match (qual, using_owner) {
-            (None, None)
-                if matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
-                    && self.sema.current_this().is_some() =>
-            {
-                let this = self.this_expr(true, loc);
-                self.sema.act_on_member_q(this, None, name, loc, loc, true)
+        let inst_owner = match (qual, using_owner) {
+            (None, Some(owner)) => Some(self.resolve_using_owner(owner, loc)?),
+            _ => None,
+        };
+        let pre_found =
+            self.expand_dependent_member_found(e, qual.map(|q| q.ctx).or(inst_owner), loc)?;
+        let r = if let Some(found) = pre_found {
+            self.sema.act_on_id_expression_dn_with_found(name, loc, qual, inst_owner, found, addr)
+        } else {
+            match (qual, inst_owner) {
+                (None, None)
+                    if matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
+                        && self.sema.current_this().is_some() =>
+                {
+                    let this = self.this_expr(true, loc);
+                    self.sema.act_on_member_q(this, None, name, loc, loc, true)
+                }
+                (None, Some(inst_owner)) => {
+                    self.sema.act_on_id_expression_in_using_owner(name, loc, inst_owner)
+                }
+                _ => self.sema.act_on_id_expression_dn_in(name, loc, qual, addr),
             }
-            (None, Some(owner)) => {
-                let inst_owner = self.resolve_using_owner(owner, loc)?;
-                self.sema.act_on_id_expression_in_using_owner(name, loc, inst_owner)
-            }
-            _ => self.sema.act_on_id_expression_dn_in(name, loc, qual, addr),
         };
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -3440,15 +3680,23 @@ impl Substituter<'_, '_, '_> {
     /// Not called, it names its one specialization ([over.over]).
     fn implicit_member_template_id(
         &mut self,
+        e: ExprId,
         name: DeclName,
         l: ArgListId,
         loc: Loc,
         callee: bool,
         owner: Option<DeclId>,
     ) -> SubstResult<ExprId> {
-        let found = match owner {
-            Some(o) => self.sema.lookup_qualified_dn(o, name, crate::lookup::LookupKind::Ordinary),
-            None => self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary),
+        let pre_found = self.expand_dependent_member_found(e, owner, loc)?;
+        let from_recorded = pre_found.is_some();
+        let found = match pre_found {
+            Some(f) => f,
+            None => match owner {
+                Some(o) => {
+                    self.sema.lookup_qualified_dn(o, name, crate::lookup::LookupKind::Ordinary)
+                }
+                None => self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary),
+            },
         };
         if let Some(o) = owner
             && self.sema.finds_member_dependent_using(&found)
@@ -3457,6 +3705,9 @@ impl Substituter<'_, '_, '_> {
             let r =
                 self.sema.builder().dependent_member(None, true, name, false, None, Some(l), loc);
             self.sema.ast.note_dependent_using_owner(r, o);
+            if from_recorded {
+                self.sema.note_dep_member_found_from(r, &found);
+            }
             return Ok(r);
         }
         // The class's own member template is always found (it made `f<`
@@ -3467,7 +3718,11 @@ impl Substituter<'_, '_, '_> {
         let tn = self.sema.template_name_for(t);
         match self.sema.act_template_id(tn, &args, loc, loc) {
             Ok(crate::templ::actions::TemplateIdRef::Overload(x)) => {
-                let x = self.sema.widen_function_template_id_dn(x, name, owner);
+                let x = if from_recorded {
+                    self.sema.widen_function_template_id_with_found(x, name, owner, &found, None)
+                } else {
+                    self.sema.widen_function_template_id_dn(x, name, owner)
+                };
                 if callee {
                     self.sema.act_on_template_id_call_name(x);
                     Ok(x)

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 277)
+u32 FORMAT_VERSION                      little-endian (now 278)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -322,6 +322,10 @@ in `WrittenRefsSection` (spec/ast.md §18.15).
 
 Version 277 (WP-3930) adds `DeclExtent::locus`, the exact
 point-of-declaration token location (spec/ast.md §4.6).
+
+Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`, the
+definition-time found declarations of a `CXXDependentScopeMemberExpr`
+(spec/ast.md §8.10).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

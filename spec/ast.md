@@ -5740,6 +5740,47 @@ Snapshots carry the map automatically; native module declaration images carry
 it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
 §11.11).
 
+### 8.10 Definition-time found set of a dependent member reference (`TemplateTables::dependent_member_found`, WP-4869)
+When definition-time lookup for a `CXXDependentScopeMemberExpr` finds one or
+more `UnresolvedUsingValue` declarations (alone, beside the class's own
+members or member function templates, or through a current-instantiation
+qualifier or explicit `this->`), or finds direct members of a class currently
+being defined (a non-complete-class context per `[basic.scope.class]/2`,
+`[class.mem.general]/7`, `[temp.dep.expr]`), sema records the found
+declarations (`found.found`: the `UsingShadow` when found through a
+using-declaration, else the declaration itself) in
+`templates.dependent_member_found: ColdMap<ExprId, ListId>` (map name
+`dependent_member_found`, memory row of that name) via
+`Ast::note_dependent_member_found`.
+
+- **Query** (total): `Ast::dependent_member_found(e) -> Vec<DeclId>` returns
+  the recorded definition-time found declarations for `e`, or an empty vector
+  for any other expression kind or unrecorded node.
+- **Instantiation**: substitution expands each recorded declaration in its
+  owning specialization (mapping each `UnresolvedUsingValue` to its
+  instantiated `Using` declaration's unhidden shadows — including all
+  declarators of a pack expansion — and each direct member or shadow to its
+  instantiated counterpart, or preserving the pattern declaration unchanged
+  when substituting an inner template while the owner itself remains a
+  pattern) and builds the expression directly from that instantiated set
+  instead of re-looking up the name in the complete class. Thus
+  non-complete-class contexts (static data member initializers, nested type
+  aliases, member template default arguments, trailing return types) see only
+  declarations visible before them, while complete-class contexts (member
+  function bodies, default member initializers, default arguments, exception
+  specifications — replayed after `}`) record and see the full class's set.
+- **Written references & equivalence**: `Sema::note_pattern_found` exposes
+  `dependent_member_found` as the entry's `FoundSet` (`found_at_definition`,
+  §18.12), and `exact_map_equiv` compares it order-insensitively with
+  `same_entity_set_bijection` so moving a declaration past a non-complete-class
+  use invalidates signature equivalence while leaving complete-class uses
+  unaffected.
+- **Snapshots and images**: PCH snapshots carry the map automatically
+  (`FORMAT_VERSION = 276`, spec/pch.md). Native module declaration images
+  carry it per node via `COLD_DEP_MEMBER_FOUND` (bit 25, `F::DL(Dc::Lookup)`,
+  `CXXDependentScopeMemberExpr` only, `IMAGE_VERSION = 184`, spec/modules.md
+  §11.11); `Dc::Lookup` accepts `Payload::DepUsing { typename: false, .. }`.
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**
@@ -12483,7 +12524,12 @@ non-recording substitution with `written_refs` off run as resolution trials
 with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires
 `on`), so they neither leak nested alias occurrences, carry marks, or
 `SpecMiss` records into enclosing substitution attempts nor inflate attempt
-bound-lookup counters (WP-4757).
+bound-lookup counters (WP-4757). Canonical-root replay
+(`Sema::replay_alias_key_root`) also discards any delayed access checks
+(`delayed_access`), delayed deprecations (`delayed_deprecations`), and delayed
+typos (`delayed_typos`) queued during replay, and restores the top
+instantiation frame's `availability_checked`, so replay cannot leak delayed
+diagnostics into an enclosing declaration (WP-4827).
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -17051,7 +17097,7 @@ clang 19 and 22 restrict template template argument ADL to class templates
 only and ignore alias templates); `std::meta::info` associates `std::meta`
 and `std::meta::operators` (/3.1, P2996R13).
 
-For dependent types (WP-4808, WP-4851), `associated_entities`,
+For dependent types (WP-4808, WP-4851, WP-4862, WP-4889), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
@@ -17070,6 +17116,30 @@ contributions guaranteed across every specialization:
   conflicting specializations); variable template template arguments, concept
   template arguments, and unexpanded type or template template pack
   expansions contribute nothing.
+- A templated pattern record or enumeration reached directly through
+  `TypeView::Record` or `TypeView::Enum` (WP-4862, WP-4889) — a class
+  template pattern, a class template partial specialization, a nested member
+  class or enumeration of one (current-instantiation member types such as
+  `const Inner&` or `E` inside `template<class T> struct Outer`), a local
+  class or enumeration inside a function template, or a closure type or
+  local class/enumeration inside a lambda in a template context (variable-
+  template and variable-template partial-specialization initializers,
+  function-template and abbreviated-function-template default arguments,
+  generic lambdas, template-parameter default arguments, alias templates,
+  requires-clauses, concepts, class-template NSDMIs and static data member
+  initializers, and arbitrarily nested lambdas inside them) — never adds the
+  pattern record or enumeration, any templated enclosing class, or any base
+  classes to `classes` or `enums` (each specialization has its own distinct
+  class/enum, and explicit specializations can replace bases and friends).
+  Instead, it contributes only its guaranteed innermost enclosing namespace
+  (walking transparent `extern "C++"`/`export` wrappers and applying
+  inline-namespace transparency per `[namespace.def]/7`) with the member and
+  its enclosing class/template as bringers (plus the direct concrete
+  non-templated enclosing class and any partial-specialization template
+  arguments when the record itself is a template pattern or partial
+  specialization). Concrete specializations, explicit specializations,
+  never-dependent substituted closures, and non-template lambdas are
+  unaffected.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the

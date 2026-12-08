@@ -660,7 +660,7 @@ impl Sema<'_, '_> {
         qual: Option<crate::using::Qualifier>,
         loc: Loc,
     ) -> ExprId {
-        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, None, loc)
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, None, None, loc)
     }
 
     /// [`Self::member_access`] with an optional non-dependent base class
@@ -669,7 +669,11 @@ impl Sema<'_, '_> {
     /// `bound_base` rather than `def` so dependent bases cannot shadow or
     /// conflict with it, while keeping `qual = None` (preserving virtual
     /// dispatch) and `naming = def`.
-    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the operands of a member access"
+    )]
     pub(crate) fn member_access_in(
         &mut self,
         base: ExprId,
@@ -680,6 +684,7 @@ impl Sema<'_, '_> {
         name: kiln_ast::names::DeclName,
         qual: Option<crate::using::Qualifier>,
         bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         loc: Loc,
     ) -> ExprId {
         // `e.N::m` ([expr.ref]/4, [basic.lookup.qual]/1): `m` is looked
@@ -687,8 +692,15 @@ impl Sema<'_, '_> {
         // or one of its bases.
         let search_def = bound_base.unwrap_or(def);
         let look = qual.map_or(search_def, |q| q.ctx);
-        self.declare_implicit_named(look, name);
-        let mut found = self.member_lookup(qual, search_def, look, name, loc);
+        let mut found = if let Some(mut f) = pre_found {
+            if f.naming.is_none() {
+                f.naming = Some(look);
+            }
+            f
+        } else {
+            self.declare_implicit_named(look, name);
+            self.member_lookup(qual, search_def, look, name, loc)
+        };
         self.drop_invalid_members(&mut found);
         if self.diagnose_member_ambiguity(&found, name, loc) {
             return self.recover_member_lookup(base, loc, look);
