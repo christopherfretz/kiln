@@ -651,6 +651,13 @@ impl Sema<'_, '_> {
         let name_loc = d.name_loc();
         if inst.is_none() {
             self.warn_explicit_spec_storage(ds, d);
+            if d.id_span.is_valid()
+                && ds.friend.is_none()
+                && let Some((crate::declspec::StorageSpec::Static, at)) = ds.storage
+                && d.qualifier.is_some_and(|q| self.kind_of(q) == DeclKind::CXXRecord)
+            {
+                self.error(DiagId::sema_static_out_of_class, at);
+            }
         }
         // [temp.expl.spec]/2, [temp.dep.general]: a class-scope explicit
         // specialization in a dependent class with no member function
@@ -1281,7 +1288,28 @@ impl Sema<'_, '_> {
         } else {
             (s, self.declare_first_function_spec(s, lexical, name_loc, ty, fspec))
         };
-        Some(self.finish_explicit_spec_decl(f, ds, d, matched_params))
+        let f = self.finish_explicit_spec_decl(f, ds, d, matched_params);
+        if d.op_name.is_some_and(|op| {
+            matches!(
+                op,
+                kiln_ast::names::OverloadedOperator::New
+                    | kiln_ast::names::OverloadedOperator::ArrayNew
+                    | kiln_ast::names::OverloadedOperator::Delete
+                    | kiln_ast::names::OverloadedOperator::ArrayDelete
+            )
+        }) {
+            let written_static = d.id_span.is_valid()
+                && ds.friend.is_none()
+                && matches!(ds.storage, Some((crate::declspec::StorageSpec::Static, _)));
+            let fname = self.decl_name_str(self.ast.decls.get(f).name());
+            if self.check_new_delete_scope(f, &fname, written_static) {
+                self.invalidate(f);
+                if f != s {
+                    self.invalidate(s);
+                }
+            }
+        }
+        Some(f)
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument

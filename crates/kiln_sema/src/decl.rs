@@ -5128,7 +5128,7 @@ impl Sema<'_, '_> {
         let decl = if ds.is_typedef() {
             self.act_on_typedef(ds, ty, d, name, false)
         } else if self.ast.types.is_function(ty) {
-            self.act_on_function(ds, ty, d, name, false)
+            self.act_on_function(ds, ty, d, name, false, invalid)
         } else if d.ctx == DeclaratorContext::Member
             && !matches!(ds.storage, Some((StorageSpec::Static, _)))
         {
@@ -6346,6 +6346,7 @@ impl Sema<'_, '_> {
         d: &Declarator,
         name: Symbol,
         friend: bool,
+        invalid: bool,
     ) -> DeclId {
         let (ctx, lexical) = self.decl_contexts(d);
         let ctx = if friend && d.qualifier.is_none() {
@@ -6364,7 +6365,7 @@ impl Sema<'_, '_> {
         let dep_member_friend = friend && d.qualifier.is_some() && self.is_dependent_ctx(ctx);
         let mut spec = FnSpec::new();
         let block = self.in_local_scope();
-        let mut invalid_decl = false;
+        let mut invalid_decl = invalid;
         match ds.storage {
             Some((StorageSpec::Static, loc)) if method && !in_class => {
                 self.error(DiagId::sema_static_out_of_class, loc);
@@ -7749,7 +7750,7 @@ impl Sema<'_, '_> {
                 // [basic.stc.dynamic.deallocation]/1-2 (`alloc_decl`).
                 if !friend
                     && !self.ast.decls.get(f).flags().contains(DeclFlags::INVALID)
-                    && (self.check_new_delete_scope(f, &fname)
+                    && (self.check_new_delete_scope(f, &fname, false)
                         || !self.check_new_delete_signature(f, op, new_fn.head.is_some(), &fname))
                 {
                     self.invalidate(f);
