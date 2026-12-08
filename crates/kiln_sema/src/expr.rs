@@ -6503,7 +6503,13 @@ impl Sema<'_, '_> {
                     adl_winner = adl;
                     single = (!addr).then_some(e);
                     if addr {
-                        self.rebuild_over(callee, ule, e)
+                        // A rejected `&` (e.g. [namespace.std]/6, already
+                        // reported) is an error callee: no second diagnostic.
+                        let r = self.rebuild_over(callee, ule, e);
+                        if self.is_err_expr(r) {
+                            return self.recover_err(&kids, loc);
+                        }
+                        r
                     } else {
                         self.rebuild_parens(callee, e)
                     }
