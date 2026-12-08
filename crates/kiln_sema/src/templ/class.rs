@@ -626,6 +626,7 @@ impl Sema<'_, '_> {
         // The alias cache is part of ordinary substitution. Re-running a cached
         // expansion just to try for a missing key can change later deduction
         // and the declarations left by substitution (WP-4658, WP-4698).
+        let shadow_cached_alias = shadow && self.inst.alias_cache.contains_key(&key);
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
@@ -752,7 +753,13 @@ impl Sema<'_, '_> {
                 sub.with_written_scope(scope, |sub| sub.ty(u, at))
             })
         };
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays += 1;
+        }
         let r = substitute(self, &args);
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays -= 1;
+        }
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
@@ -854,7 +861,11 @@ impl Sema<'_, '_> {
         // `decltype`) is redone too, so every use fails
         // ([temp.deduct.general]/8). One that created a lambda produces a
         // fresh closure type at each use ([expr.prim.lambda.closure]/1).
-        if cacheable && !availability_checked && !self.key_scopes.replaying_alias_root {
+        if cacheable
+            && !availability_checked
+            && !self.key_scopes.replaying_alias_root
+            && !shadow_cached_alias
+        {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);

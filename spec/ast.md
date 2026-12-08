@@ -12663,7 +12663,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   inert dependent key commits (`inert-key-commits`), dependent runs
   committing with `SUBST_NO_ACCOUNT` (`dependent-no-account-commits`),
   and non-committing failed runs that skipped re-marking ordinary `Twin`
-  rows (`failed-run-no-remark`) (WP-4666 / WP-4787).
+  rows (`failed-run-no-remark`) (WP-4666 / WP-4787). Verifier-only shadow
+  re-substitutions (`KILN_VERIFY_WRITTEN_REFS=1`) of cached dependent
+  alias expansions and repeated dependent keys do not commit new keys or
+  increment parse-local census counters, so plain `census` and
+  `census --verify` produce byte-identical census output (WP-4815).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
