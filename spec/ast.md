@@ -5769,10 +5769,17 @@ using-declaration, else the declaration itself) in
   declarations visible before them, while complete-class contexts (member
   function bodies, default member initializers, default arguments, exception
   specifications — replayed after `}`) record and see the full class's set.
+  When every recorded declaration is a pack-expanded using-declaration that
+  instantiates to an empty pack (`[namespace.udecl]`, `[temp.variadic]`,
+  WP-4920), instantiation diagnoses `sema_using_decl_empty_pack`
+  (`"[member] using declaration '<name>' instantiates to an empty pack"`)
+  instead of falling through to an undeclared-identifier or no-member error.
 - **Written references & equivalence**: `Sema::note_pattern_found` exposes
   `dependent_member_found` as the entry's `FoundSet` (`found_at_definition`,
   §18.12), and `exact_map_equiv` compares it order-insensitively with
-  `same_entity_set_bijection` so moving a declaration past a non-complete-class
+  `same_entity_set_bijection` (preserving written `Decltype` and `NoexceptExpr`
+  expressions rather than erasing them to a shared `[temp.over.link]`
+  `ProfileId`, WP-4920) so moving a declaration past a non-complete-class
   use invalidates signature equivalence while leaving complete-class uses
   unaffected.
 - **Snapshots and images**: PCH snapshots carry the map automatically
@@ -17097,47 +17104,77 @@ clang 19 and 22 restrict template template argument ADL to class templates
 only and ignore alias templates); `std::meta::info` associates `std::meta`
 and `std::meta::operators` (/3.1, P2996R13).
 
-For dependent types (WP-4808, WP-4851, WP-4862, WP-4889), `associated_entities`,
+For dependent types (WP-4808, WP-4851, WP-4862, WP-4889, WP-4916, WP-4926), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
 - A dependent specialization of a known class template (`const ErrorOr<T>&`,
-  `const v1::Box<T>&`, including through alias templates that expand to it
-  and injected class names; `[basic.lookup.argdep]/3.3`, C++23 /3.2) adds
-  the class template's innermost enclosing namespace (walking up
-  inline-namespace chains past `extern "C++"`/`export` wrappers with the
-  class template as bringer), its direct concrete non-templated enclosing
-  class if any (skipping class template patterns, class template partial
-  specializations, and member classes nested inside them), and guaranteed
-  contributions from its template arguments: non-pack concrete or dependent
-  template-id type arguments, type template template arguments (class
-  templates and alias templates), and guaranteed dependent member type
-  template arguments (`Outer<T>::template Nested`, checked against visible
-  conflicting specializations); variable template template arguments, concept
-  template arguments, and unexpanded type or template template pack
-  expansions contribute nothing.
+  `const v1::Box<T>&`, including through alias templates that expand to it,
+  injected class names, and dependent `typeof(T)` / `typeof_unqual(T)` over a
+  type operand; `[basic.lookup.argdep]/3.3`, C++23 /3.2) adds the class
+  template's innermost enclosing namespace (walking up inline-namespace chains
+  past `extern "C++"`/`export` wrappers with the class template as bringer),
+  its direct concrete non-templated enclosing class if any (skipping class
+  template patterns, class template partial specializations, and member
+  classes nested inside them), and guaranteed contributions from its template
+  arguments: non-pack concrete or dependent template-id type arguments, type
+  template template arguments (class templates and alias templates), and
+  guaranteed dependent member type template arguments
+  (`Outer<T>::template Nested`, checked against visible conflicting
+  specializations); variable template template arguments, concept template
+  arguments, and unexpanded type or template template pack expansions
+  (`Outer<Box<Ts>...>`, `WTPack<Outer<Ts>::template Nested...>`) contribute
+  nothing (while `Box<Ts...>` still contributes `Box` and its namespace).
+- A **top-level pack expansion** (`TypeView::PackExpansion` queried directly,
+  as for a function parameter pack `const Box<Ts>&...`, `Box<Ts>*...`,
+  `void (*...)(Box<Ts>)`, `int (Box<Ts>::*...)`, `Alias<Ts>...`,
+  `typename Box<Ts>::Inner...`, `__typeof_unqual__(const Box<Ts>)...`)
+  contributes the guaranteed associated entities of its pattern per element
+  (bounded by `MAX_ASSOC_DEPTH`): every argument bound to the parameter pack
+  has the pattern's type, and an empty pack binds no argument. Inside a
+  template argument list (`Outer<Box<Ts>...>`) or a function type's parameter
+  list (`int (*)(Box<Ts>...)`, `int(Box<Ts>...)`), an unexpanded pack
+  expansion can expand to zero elements (`Outer<>`, `int(*)()`), so nested
+  pack expansions contribute nothing (while non-pack parts such as `Outer` or
+  the return type of `Box<T> (*)(Other<Us>...)` still contribute).
+- An unexpanded C++26 pack index (`TypeView::PackIndexing`: `Ts...[I]`)
+  contributes only the **intersection** of guaranteed associated entities
+  (namespaces, classes, enumerations, and common bringers — falling back to
+  the namespace itself when no single bringer is shared across all elements)
+  shared by every element of a partially-substituted pack
+  (`SubstTemplateTypeParmPack`), and nothing when the pack is unexpanded or
+  empty. A partially-substituted pack inside a top-level pack expansion
+  (`SubstTemplateTypeParmPack`, `SubstTemplateTemplateParmPack`, e.g.,
+  `S<a::A, b::B>::g(void (*...)(Ts, Us))`, `ST<a::BoxA, b::BoxB>::g(TTs<Us>...)`)
+  has fixed arity across every specialization and contributes from its
+  substituted elements (class templates only when used as the template name of
+  a specialization `TTs<Us>...`, class and alias templates when used as a type
+  template template argument).
 - A templated pattern record or enumeration reached directly through
-  `TypeView::Record` or `TypeView::Enum` (WP-4862, WP-4889) — a class
+  `TypeView::Record` or `TypeView::Enum` (WP-4862, WP-4889, WP-4916) — a class
   template pattern, a class template partial specialization, a nested member
   class or enumeration of one (current-instantiation member types such as
   `const Inner&` or `E` inside `template<class T> struct Outer`), a local
-  class or enumeration inside a function template, or a closure type or
-  local class/enumeration inside a lambda in a template context (variable-
-  template and variable-template partial-specialization initializers,
-  function-template and abbreviated-function-template default arguments,
-  generic lambdas, template-parameter default arguments, alias templates,
-  requires-clauses, concepts, class-template NSDMIs and static data member
-  initializers, and arbitrarily nested lambdas inside them) — never adds the
-  pattern record or enumeration, any templated enclosing class, or any base
-  classes to `classes` or `enums` (each specialization has its own distinct
-  class/enum, and explicit specializations can replace bases and friends).
-  Instead, it contributes only its guaranteed innermost enclosing namespace
-  (walking transparent `extern "C++"`/`export` wrappers and applying
-  inline-namespace transparency per `[namespace.def]/7`) with the member and
-  its enclosing class/template as bringers (plus the direct concrete
-  non-templated enclosing class and any partial-specialization template
-  arguments when the record itself is a template pattern or partial
+  class or enumeration inside a function template or inside a friend function
+  defined in a templated class (a primary class template, class template
+  partial specialization, or nested class thereof, walked through the friend's
+  lexical context), or a closure type or local class/enumeration inside a
+  lambda in a template context (variable-template and variable-template
+  partial-specialization initializers, function-template and abbreviated-
+  function-template default arguments, generic lambdas, template-parameter
+  default arguments, alias templates, requires-clauses, concepts, class-
+  template NSDMIs and static data member initializers, and arbitrarily nested
+  lambdas inside them) — never adds the pattern record or enumeration, any
+  templated enclosing class, or any base classes to `classes` or `enums` (each
+  specialization has its own distinct class/enum, and explicit specializations
+  can replace bases and friends). Instead, it contributes only its guaranteed
+  innermost enclosing namespace (walking transparent `extern "C++"`/`export`
+  wrappers and applying inline-namespace transparency per `[namespace.def]/7`)
+  with the member and its enclosing class/template as bringers (plus the direct
+  concrete non-templated enclosing class and any partial-specialization
+  template arguments when the record itself is a template pattern or partial
   specialization). Concrete specializations, explicit specializations,
+  instantiated concrete friend definitions, friends of non-template classes,
   never-dependent substituted closures, and non-template lambdas are
   unaffected.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
@@ -17153,10 +17190,12 @@ contributions guaranteed across every specialization:
   similarly, `typename Outer<T>::template Nested<U>` for a member class
   template adds `Nested`'s namespace (bringer `Nested`) and `Nested`'s own
   template arguments.
-- Bare template parameters (`T`), dependent names on unknown types
-  (`typename T::Inner`), template template parameter specializations
-  (`TT<T>`), unexpanded alias templates, and pack expansions contribute
-  nothing.
+- Bare template parameters (`T`, `Ts...`, `Ts...[0]`), nested unexpanded pack
+  expansions (`Outer<Box<Ts>...>`, `int (*)(Box<Ts>...)`,
+  `WTPack<Outer<Ts>::template Nested...>`), dependent names on unknown types
+  (`typename T::Inner`, `typename Ts::Inner...`), template template parameter
+  specializations (`TT<T>`, `TTs<Ts>...`), dependent `decltype(expr)`, and
+  unexpanded alias templates contribute nothing.
 
 The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
 `add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
@@ -17262,7 +17301,14 @@ results.
 `crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
 `var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
 `associated_entities_uninstantiated_specialization`,
-`associated_entities_meta_info`, `visibility_default_hidden_class_member`
+`associated_entities_meta_info`,
+`associated_entities_pack_expansion_parameters_and_compounds`,
+`associated_entities_pack_expansion_targs_aliases_members_and_controls`,
+`associated_entities_pack_indexing_intersection`,
+`associated_entities_pack_indexing_and_partial_subst_packs`,
+`associated_entities_pack_expansion_concrete_mode_and_pch_roundtrip`,
+`associated_entities_pack_expansion_bmi_roundtrip`,
+`visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
 `visibility_namespace_explicit` (`VisibilityQuery::namespace_explicit`

@@ -1875,6 +1875,9 @@ impl Sema<'_, '_> {
             // `DeduceAutoType` resolves a function template-id again.
             self.rerun_template_id_single(e);
             let d = conv::decay(self, e);
+            if self.is_err_expr(d) {
+                return Err(());
+            }
             pty = conv::strip_cv(self, self.ast.exprs.get(d).ty());
         } else if self.is_ctad_placeholder(pty) {
             // `template<C V>` of a class template `C`
@@ -1957,6 +1960,9 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             };
+            if self.is_err_expr(r) {
+                return Err(());
+            }
             resolved_written = Some(r);
             (r, self.ast.exprs.get(r).ty())
         } else {

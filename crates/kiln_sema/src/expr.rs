@@ -4067,12 +4067,25 @@ impl Sema<'_, '_> {
             },
             UnaryOp::Deref => {
                 // A type-dependent operand that is not of an overloadable
-                // type (`*a` for `T (&a)[N]`): the result type is dependent
-                // (clang's `CheckIndirectionOperand`).
+                // type (`*p` for `T*` or `X*`, `*a` for `T (&a)[N]`): when
+                // the operand is already a pointer to a dependent type (e.g.
+                // `*(X*)nullptr` or `*this`), the result has that pointee
+                // type (clang's `CheckIndirectionOperand`), so member access
+                // `(*(X*)nullptr).m` sees the current instantiation.
                 if self.ast.types.is_dependent(t0) {
+                    if self.ast.types.is_pointer(t0)
+                        && let Some(p) = self.pointee_sugared(t0)
+                        && self.ast.types.is_dependent(p)
+                    {
+                        let x = conv::decay_dependent(self, e);
+                        return self.builder().unary(op, x, p, loc, ExprFlags::CANNOT_OVERFLOW);
+                    }
                     return self.builder().dependent_unary(op, e, loc);
                 }
                 let x = conv::decay(self, e);
+                if self.is_err_expr(x) {
+                    return self.recover_err(&[x], loc);
+                }
                 let pt = self.ety(x);
                 let Some(p) =
                     self.ast.types.is_pointer(pt).then(|| self.pointee_sugared(pt)).flatten()
@@ -4652,6 +4665,23 @@ impl Sema<'_, '_> {
         self.builder().binary(op, l2, r2, ty, loc)
     }
 
+    /// Rejects bound-member or non-callable builtin operands on built-in
+    /// binary operators other than `.*` / `->*` (clang `CheckPlaceholderExpr`).
+    fn reject_binary_placeholder(&mut self, op: BinaryOp, l: ExprId, r: ExprId) -> bool {
+        if matches!(op, BinaryOp::PtrMemD | BinaryOp::PtrMemI) {
+            return false;
+        }
+        if let Some(&x) =
+            [l, r].iter().find(|&&x| self.ast.exprs.get(x).ty() == QualType::BOUND_MEMBER)
+        {
+            self.diagnose_bound_member(x);
+            return true;
+        }
+        let bad_l = self.check_builtin_fn_use(l);
+        let bad_r = op != BinaryOp::Assign && self.check_builtin_fn_use(r);
+        bad_l || bad_r
+    }
+
     /// The built-in binary operator `op` ([expr.mul] .. [expr.comma]).
     pub(crate) fn builtin_binary(
         &mut self,
@@ -4668,13 +4698,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[l, r], loc);
         }
         self.check_type_support_operands([l, r], loc);
-        // [expr.ref]/7.3.2: a bound member function operand can only be
-        // called; clang's `CheckPlaceholderExpr` rejects the operator.
-        if !matches!(op, BinaryOp::PtrMemD | BinaryOp::PtrMemI)
-            && let Some(&x) =
-                [l, r].iter().find(|&&x| self.ast.exprs.get(x).ty() == QualType::BOUND_MEMBER)
-        {
-            self.diagnose_bound_member(x);
+        if self.reject_binary_placeholder(op, l, r) {
             return self.recover_err(&[l, r], loc);
         }
         self.check_arithmetic_null(op, l, r, loc);
@@ -5588,6 +5612,11 @@ impl Sema<'_, '_> {
         // ([over.over]/1 lists no conditional operand): clang's
         // `CheckPlaceholderExpr` reports the first and stops.
         if self.check_overload_use(t) || self.check_overload_use(f) {
+            return self.recover_err(&[c, t, f], loc);
+        }
+        let bad_t = self.check_builtin_fn_use(t);
+        let bad_f = self.check_builtin_fn_use(f);
+        if bad_t || bad_f {
             return self.recover_err(&[c, t, f], loc);
         }
         // The GNU element-wise conditional (clang `CXXCheckConditionalOperands`).
@@ -6549,9 +6578,12 @@ impl Sema<'_, '_> {
         }
         let f = match self.builtin_callee(callee) {
             Some(b) => self.builtin_fn_to_ptr(callee, b),
-            // A builtin alias (WP-810) may be called: its decay is not a use
-            // `check_builtin_fn_use` rejects.
-            None if self.is_builtin_alias_ref(callee) => {
+            // A builtin alias (WP-810) or non-addressable `std` builtin
+            // ([namespace.std]/6) may be called directly: its decay is not a
+            // use `check_builtin_fn_use` rejects.
+            None if self.is_builtin_alias_ref(callee)
+                || self.is_non_addressable_std_fn_ref(callee) =>
+            {
                 let t = self.ety(callee);
                 let p = self.ast.types.pointer_to(t);
                 conv::raw_cast(
@@ -7497,9 +7529,13 @@ impl Sema<'_, '_> {
             return Err(self.recover_err(&[base], loc));
         }
         // A member access the pattern resolved into the current
-        // instantiation is formed again with the member it found, without
-        // a completeness check (clang `TreeTransform::RebuildMemberExpr`):
-        // a friend's trailing `decltype(l.base())` on the class being
+        // instantiation (either a `MemberExpr` or a
+        // `CXXDependentScopeMemberExpr` carrying its definition-time found
+        // set, WP-4869 / WP-4921) is formed again with the member(s) it
+        // found, without a completeness check (clang
+        // `TreeTransform::RebuildMemberExpr`): a friend's trailing
+        // `decltype(l.base())` or a member's declared
+        // `decltype(((X*)nullptr)->fn(1))` on the class being
         // instantiated. Also where the class's definition is set aside by
         // an instantiation it triggered ([expr.ref]/4: the access appears
         // in the definition of that class; a member template's trailing
@@ -7819,6 +7855,9 @@ impl Sema<'_, '_> {
         let e = self.resolve_single_overload_candidate(e);
         if self.reject_objectless_method(e) || self.check_overload_use(e) {
             return self.recover_err(&[e], loc);
+        }
+        if self.is_non_addressable_std_fn_ref(e) {
+            let _ = self.diagnose_non_addressable_std_fn(e);
         }
         self.check_unevaluated_side_effects(e);
         // A type-dependent operand whose type is not itself dependent (a

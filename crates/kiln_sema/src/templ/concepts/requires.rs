@@ -591,6 +591,11 @@ impl Substituter<'_, '_, '_> {
                 s.sema.diagnose_bound_member(x);
                 return None;
             }
+            let skip_unparen_std_tid = s.sema.ovl.template_id_refs.contains_key(&x)
+                && s.sema.is_non_addressable_std_fn_ref(x);
+            if !skip_unparen_std_tid && s.sema.check_builtin_fn_use(x) {
+                return None;
+            }
             (!s.sema.check_overload_use(x)).then_some(x)
         };
         match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, checked) {

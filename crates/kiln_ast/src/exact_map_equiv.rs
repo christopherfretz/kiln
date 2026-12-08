@@ -25,12 +25,14 @@ use crate::exact_map::is_synthesized_decl;
 use crate::expr::{ExprFlags, ExprKind as EK, TypeidOperand};
 use crate::ids::{
     AnnId, ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType,
-    RawId, ReflectionId, TemplateNameId, TemplateParamListId,
+    RawId, ReflectionId, TemplateNameId, TemplateParamListId, TypeId,
 };
 use crate::names::DeclNameView;
 use crate::reflect::Reflectee;
 use crate::templates::{Requirement, SpecKind};
-use crate::types::{ArgView, ExprOperand, Nns, TemplateName, TypeOfOperand, TypeView};
+use crate::types::{
+    ArgView, ExprOperand, Nns, TemplateName, TypeFlags, TypeKind, TypeOfOperand, TypeView,
+};
 use kiln_source::symbol::Symbol;
 
 /// Maximum structural recursion depth before denying as
@@ -970,14 +972,7 @@ impl SemEquiv<'_> {
         if acc == SigCheck::SignatureChanged {
             return SigCheck::SignatureChanged;
         }
-        seq_check!(
-            acc,
-            self.same_arg_list(
-                self.old_ast.types.canonical_args(osp.args),
-                self.new_ast.types.canonical_args(nsp.args),
-                depth + 1,
-            )
-        );
+        seq_check!(acc, self.same_arg_list(osp.args, nsp.args, depth + 1));
         acc
     }
 
@@ -1159,14 +1154,7 @@ impl SemEquiv<'_> {
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(
-                    acc,
-                    self.same_arg_list(
-                        self.old_ast.types.canonical_args(osp.args),
-                        self.new_ast.types.canonical_args(nsp.args),
-                        depth + 1,
-                    )
-                );
+                seq_check!(acc, self.same_arg_list(osp.args, nsp.args, depth + 1));
                 return acc;
             }
             if o_synth != n_synth {
@@ -1268,20 +1256,119 @@ impl SemEquiv<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "exhaustive canonical TypeView comparator")]
+    /// Peels transparent sugar (`Typedef`, `Using`, `Elaborated`, `Paren`,
+    /// `Decayed`, `Attributed`, `SubstTemplateTypeParm`, alias templates,
+    /// `QualifiedArray`, non-dependent `Decltype`/`TypeOf`/`UnaryTransform`/
+    /// `Auto`/`Splice`) while stopping at nodes whose written expressions or
+    /// sugared children must be inspected (`Decltype` of a `DependentDecltype`,
+    /// `Function`, `DependentSizedArray`, `TemplateSpecialization`, etc.).
+    fn peel_to_written(ast: &Ast, mut q: QualType) -> QualType {
+        for _ in 0..64 {
+            match ast.types.view(q.ty()) {
+                // Unwrap `QualifiedArray` without canonicalizing its element
+                // (`desugar_once` calls `canonical(q)` which would erase nested
+                // `Decltype` sugar). Canonical qualifiers are checked on the
+                // canonical pair alongside this sugared walk.
+                TypeView::QualifiedArray { base, .. } => {
+                    q = QualType::unqual(base);
+                }
+                // For a non-alias `TemplateSpecialization` with a non-canonical
+                // `underlying` (e.g. converted/defaulted dependent args keeping
+                // sugared `Decltype`), step into `underlying`; if `underlying`
+                // is already a canonical `TemplateSpecialization`, stop here to
+                // keep the written sugared arguments.
+                TypeView::TemplateSpecialization { underlying: Some(u), alias: false, .. }
+                    if ast.types.kind(u.ty()) == TypeKind::TemplateSpecialization =>
+                {
+                    if ast.types.is_canonical(u.ty()) {
+                        break;
+                    }
+                    q = u;
+                }
+                _ => {
+                    let next = ast.types.desugar_once(q);
+                    if next.ty() == q.ty() {
+                        break;
+                    }
+                    q = next;
+                }
+            }
+        }
+        q
+    }
+
+    /// Extracts the written `Decltype` expression from `sugared` when present,
+    /// falling back to `profile_expr(profile)` when no sugared `Decltype`
+    /// wrapper is available.
+    fn dependent_decltype_expr(
+        ast: &Ast,
+        sugared: Option<TypeId>,
+        profile: ProfileId,
+    ) -> Option<ExprId> {
+        if let Some(t) = sugared
+            && let TypeView::Decltype { expr, .. } = ast.types.view(t)
+        {
+            return Some(expr);
+        }
+        ast.types.profile_expr(profile)
+    }
+
+    /// Peels sugar wrappers on a `TemplateNameId` (`Qualified`, `Using`,
+    /// `SubstTemplateTemplateParm`) while keeping written dependent `Nns` and
+    /// `Splice` expressions intact.
+    fn peel_template_name(ast: &Ast, mut n: TemplateNameId) -> TemplateNameId {
+        for _ in 0..32 {
+            match ast.types.template_name_view(n) {
+                TemplateName::Qualified { underlying, .. }
+                | TemplateName::Using { underlying, .. }
+                | TemplateName::SubstTemplateTemplateParm { replacement: underlying, .. } => {
+                    if underlying == n {
+                        break;
+                    }
+                    n = underlying;
+                }
+                _ => break,
+            }
+        }
+        n
+    }
+
     fn same_type(&mut self, old_t: QualType, new_t: QualType, depth: u32) -> SigCheck {
+        self.same_type_with_sugar(old_t, new_t, Some(old_t), Some(new_t), depth)
+    }
+
+    fn same_type_with_sugar(
+        &mut self,
+        old_c: QualType,
+        new_c: QualType,
+        old_s: Option<QualType>,
+        new_s: Option<QualType>,
+        depth: u32,
+    ) -> SigCheck {
         if depth > MAX_DEPTH {
             self.hit_depth_cap = true;
             return SigCheck::ReferentUnmapped;
         }
-        let oc = self.old_ast.types.canonical(old_t);
-        let nc = self.new_ast.types.canonical(new_t);
+        let oc = self.old_ast.types.canonical(old_c);
+        let nc = self.new_ast.types.canonical(new_c);
         if oc.quals() != nc.quals() {
             return SigCheck::SignatureChanged;
         }
 
+        // Dependent / instantiation-dependent canonical types can share a
+        // `[temp.over.link]` `ProfileId` across distinct written expressions
+        // with different definition-time found sets (`dependent_member_found`),
+        // including when nested inside pointers, references, arrays, template
+        // arguments, function types, etc. Bypass `type_memo` (keyed on the
+        // shared canonical id) and walk the sugared types alongside the
+        // canonical pair so every reached dependent expression is compared as
+        // written.
+        let dep = self.old_ast.types.flags(oc.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            || self.new_ast.types.flags(nc.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+
         let memo_idx = oc.ty().raw() as usize;
-        let can_memo = self.use_memo
+        let can_memo = !dep
+            && self.use_memo
             && depth <= MEMO_MAX_DEPTH
             && self.active_fn.is_none()
             && self.active_pairs.is_empty()
@@ -1296,10 +1383,23 @@ impl SemEquiv<'_> {
             }
         }
 
+        let (os, ns) = if dep {
+            (
+                old_s
+                    .filter(|s| s.ty() != oc.ty())
+                    .map(|s| Self::peel_to_written(self.old_ast, s).ty()),
+                new_s
+                    .filter(|s| s.ty() != nc.ty())
+                    .map(|s| Self::peel_to_written(self.new_ast, s).ty()),
+            )
+        } else {
+            (None, None)
+        };
+
         let saved_cap = self.hit_depth_cap;
         self.hit_depth_cap = false;
 
-        let res = self.same_canon_type_inner(oc.ty(), nc.ty(), depth);
+        let res = self.same_canon_type_inner(oc.ty(), nc.ty(), os, ns, depth);
 
         let sub_hit_cap = self.hit_depth_cap;
         self.hit_depth_cap = saved_cap || sub_hit_cap;
@@ -1314,10 +1414,14 @@ impl SemEquiv<'_> {
     #[allow(clippy::too_many_lines, reason = "exhaustive canonical TypeView comparator")]
     fn same_canon_type_inner(
         &mut self,
-        oc: crate::ids::TypeId,
-        nc: crate::ids::TypeId,
+        oc: TypeId,
+        nc: TypeId,
+        os: Option<TypeId>,
+        ns: Option<TypeId>,
         depth: u32,
     ) -> SigCheck {
+        let ov = os.map(|t| self.old_ast.types.view(t));
+        let nv = ns.map(|t| self.new_ast.types.view(t));
         match (self.old_ast.types.view(oc), self.new_ast.types.view(nc)) {
             (TypeView::Builtin(a), TypeView::Builtin(b)) => SigCheck::from_bool(a == b),
             (
@@ -1331,26 +1435,122 @@ impl SemEquiv<'_> {
                 if sa != sb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_expr_operand(wa, wb, depth + 1)
+                let swa = match ov {
+                    Some(TypeView::DependentBitInt { width, .. }) => width,
+                    _ => wa,
+                };
+                let swb = match nv {
+                    Some(TypeView::DependentBitInt { width, .. }) => width,
+                    _ => wb,
+                };
+                self.same_expr_operand(swa, swb, depth + 1)
             }
-            (TypeView::Pointer(a), TypeView::Pointer(b))
-            | (TypeView::LValueRef(a), TypeView::LValueRef(b))
-            | (TypeView::RValueRef(a), TypeView::RValueRef(b))
-            | (TypeView::IncompleteArray(a), TypeView::IncompleteArray(b))
-            | (TypeView::Complex(a), TypeView::Complex(b))
-            | (TypeView::Atomic(a), TypeView::Atomic(b))
-            | (TypeView::Paren(a), TypeView::Paren(b)) => self.same_type(a, b, depth + 1),
+            (TypeView::Pointer(a), TypeView::Pointer(b)) => {
+                let sa = match ov {
+                    Some(TypeView::Pointer(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::Pointer(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::LValueRef(a), TypeView::LValueRef(b)) => {
+                let sa = match ov {
+                    Some(TypeView::LValueRef(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::LValueRef(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::RValueRef(a), TypeView::RValueRef(b)) => {
+                let sa = match ov {
+                    Some(TypeView::RValueRef(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::RValueRef(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::IncompleteArray(a), TypeView::IncompleteArray(b)) => {
+                let sa = match ov {
+                    Some(TypeView::IncompleteArray(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::IncompleteArray(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::Complex(a), TypeView::Complex(b)) => {
+                let sa = match ov {
+                    Some(TypeView::Complex(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::Complex(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::Atomic(a), TypeView::Atomic(b)) => {
+                let sa = match ov {
+                    Some(TypeView::Atomic(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::Atomic(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
+            (TypeView::Paren(a), TypeView::Paren(b)) => {
+                let sa = match ov {
+                    Some(TypeView::Paren(x)) => Some(x),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::Paren(x)) => Some(x),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a, b, sa, sb, depth + 1)
+            }
             (
                 TypeView::MemberPointer { pointee: pa, class: ca },
                 TypeView::MemberPointer { pointee: pb, class: cb },
             ) => {
-                let mut acc = self.same_type(pa, pb, depth + 1);
+                let (spa, sca) = match ov {
+                    Some(TypeView::MemberPointer { pointee, class }) => {
+                        (Some(pointee), Some(QualType::unqual(class)))
+                    }
+                    _ => (None, None),
+                };
+                let (spb, scb) = match nv {
+                    Some(TypeView::MemberPointer { pointee, class }) => {
+                        (Some(pointee), Some(QualType::unqual(class)))
+                    }
+                    _ => (None, None),
+                };
+                let mut acc = self.same_type_with_sugar(pa, pb, spa, spb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
                 seq_check!(
                     acc,
-                    self.same_type(QualType::unqual(ca), QualType::unqual(cb), depth + 1)
+                    self.same_type_with_sugar(
+                        QualType::unqual(ca),
+                        QualType::unqual(cb),
+                        sca,
+                        scb,
+                        depth + 1,
+                    )
                 );
                 acc
             }
@@ -1358,13 +1558,29 @@ impl SemEquiv<'_> {
                 if a.size != b.size {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(a.elem, b.elem, depth + 1)
+                let sa = match ov {
+                    Some(TypeView::ConstantArray(x)) => Some(x.elem),
+                    _ => None,
+                };
+                let sb = match nv {
+                    Some(TypeView::ConstantArray(x)) => Some(x.elem),
+                    _ => None,
+                };
+                self.same_type_with_sugar(a.elem, b.elem, sa, sb, depth + 1)
             }
             (
                 TypeView::VariableArray { elem: ea, size: sa },
                 TypeView::VariableArray { elem: eb, size: sb },
             ) => {
-                let mut acc = self.same_type(ea, eb, depth + 1);
+                let sea = match ov {
+                    Some(TypeView::VariableArray { elem, .. }) => Some(elem),
+                    _ => None,
+                };
+                let seb = match nv {
+                    Some(TypeView::VariableArray { elem, .. }) => Some(elem),
+                    _ => None,
+                };
+                let mut acc = self.same_type_with_sugar(ea, eb, sea, seb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
@@ -1375,60 +1591,31 @@ impl SemEquiv<'_> {
                 TypeView::DependentSizedArray { elem: ea, size: sa },
                 TypeView::DependentSizedArray { elem: eb, size: sb },
             ) => {
-                let mut acc = self.same_type(ea, eb, depth + 1);
+                let (sea, ssa) = match ov {
+                    Some(TypeView::DependentSizedArray { elem, size }) => (Some(elem), size),
+                    _ => (None, sa),
+                };
+                let (seb, ssb) = match nv {
+                    Some(TypeView::DependentSizedArray { elem, size }) => (Some(elem), size),
+                    _ => (None, sb),
+                };
+                let mut acc = self.same_type_with_sugar(ea, eb, sea, seb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                seq_check!(acc, self.same_expr_operand(ssa, ssb, depth + 1));
                 acc
             }
             (TypeView::Function(fa), TypeView::Function(fb)) => {
-                let ia = fa.info();
-                let ib = fb.info();
-                let semantic_bits = |i: crate::types::FuncInfo| {
-                    (
-                        i.variadic(),
-                        i.no_proto(),
-                        i.ref_qual(),
-                        i.this_quals(),
-                        i.cc(),
-                        i.noreturn(),
-                        i.no_caller_saved_regs(),
-                        i.regparm(),
-                        i.sme(),
-                    )
+                let sfa = match ov {
+                    Some(TypeView::Function(f)) => Some(f),
+                    _ => None,
                 };
-                if semantic_bits(ia) != semantic_bits(ib) {
-                    return SigCheck::SignatureChanged;
-                }
-                let pa = self.old_ast.types.params(&fa);
-                let pb = self.new_ast.types.params(&fb);
-                if pa.len() != pb.len() {
-                    return SigCheck::SignatureChanged;
-                }
-                for idx in 0..pa.len() {
-                    if self.old_ast.types.param_abi(ia, idx)
-                        != self.new_ast.types.param_abi(ib, idx)
-                    {
-                        return SigCheck::SignatureChanged;
-                    }
-                }
-                let mut acc = self.same_type(fa.ret(), fb.ret(), depth + 1);
-                if acc == SigCheck::SignatureChanged {
-                    return SigCheck::SignatureChanged;
-                }
-                for (&a, &b) in pa.iter().zip(pb) {
-                    seq_check!(acc, self.same_type(a, b, depth + 1));
-                }
-                seq_check!(
-                    acc,
-                    self.same_exc_spec(
-                        self.old_ast.types.exc_spec(&fa),
-                        self.new_ast.types.exc_spec(&fb),
-                        depth + 1,
-                    )
-                );
-                acc
+                let sfb = match nv {
+                    Some(TypeView::Function(f)) => Some(f),
+                    _ => None,
+                };
+                self.same_function_proto(&fa, &fb, sfa.as_ref(), sfb.as_ref(), depth)
             }
             (TypeView::Record(a), TypeView::Record(b))
             | (TypeView::Enum(a), TypeView::Enum(b))
@@ -1443,7 +1630,15 @@ impl SemEquiv<'_> {
                 if ca != cb || ka != kb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(ea, eb, depth + 1)
+                let sea = match ov {
+                    Some(TypeView::Vector { elem, .. }) => Some(elem),
+                    _ => None,
+                };
+                let seb = match nv {
+                    Some(TypeView::Vector { elem, .. }) => Some(elem),
+                    _ => None,
+                };
+                self.same_type_with_sugar(ea, eb, sea, seb, depth + 1)
             }
             (
                 TypeView::DependentVector { elem: ea, size: sa, kind: ka },
@@ -1452,11 +1647,19 @@ impl SemEquiv<'_> {
                 if ka != kb {
                     return SigCheck::SignatureChanged;
                 }
-                let mut acc = self.same_type(ea, eb, depth + 1);
+                let (sea, ssa) = match ov {
+                    Some(TypeView::DependentVector { elem, size, .. }) => (Some(elem), size),
+                    _ => (None, sa),
+                };
+                let (seb, ssb) = match nv {
+                    Some(TypeView::DependentVector { elem, size, .. }) => (Some(elem), size),
+                    _ => (None, sb),
+                };
+                let mut acc = self.same_type_with_sugar(ea, eb, sea, seb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                seq_check!(acc, self.same_expr_operand(ssa, ssb, depth + 1));
                 acc
             }
             (
@@ -1466,17 +1669,33 @@ impl SemEquiv<'_> {
                 if wa != wb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(ba, bb, depth + 1)
+                let sba = match ov {
+                    Some(TypeView::ExtQual { base, .. }) => Some(base),
+                    _ => None,
+                };
+                let sbb = match nv {
+                    Some(TypeView::ExtQual { base, .. }) => Some(base),
+                    _ => None,
+                };
+                self.same_type_with_sugar(ba, bb, sba, sbb, depth + 1)
             }
             (
                 TypeView::DependentAddrSpace { pointee: pa, space: sa },
                 TypeView::DependentAddrSpace { pointee: pb, space: sb },
             ) => {
-                let mut acc = self.same_type(pa, pb, depth + 1);
+                let (spa, ssa) = match ov {
+                    Some(TypeView::DependentAddrSpace { pointee, space }) => (Some(pointee), space),
+                    _ => (None, sa),
+                };
+                let (spb, ssb) = match nv {
+                    Some(TypeView::DependentAddrSpace { pointee, space }) => (Some(pointee), space),
+                    _ => (None, sb),
+                };
+                let mut acc = self.same_type_with_sugar(pa, pb, spa, spb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(acc, self.same_expr_operand(sa, sb, depth + 1));
+                seq_check!(acc, self.same_expr_operand(ssa, ssb, depth + 1));
                 acc
             }
             (
@@ -1486,7 +1705,21 @@ impl SemEquiv<'_> {
                 if qa != qb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(QualType::unqual(ba), QualType::unqual(bb), depth + 1)
+                let sba = match ov {
+                    Some(TypeView::QualifiedArray { base, .. }) => Some(QualType::unqual(base)),
+                    _ => None,
+                };
+                let sbb = match nv {
+                    Some(TypeView::QualifiedArray { base, .. }) => Some(QualType::unqual(base)),
+                    _ => None,
+                };
+                self.same_type_with_sugar(
+                    QualType::unqual(ba),
+                    QualType::unqual(bb),
+                    sba,
+                    sbb,
+                    depth + 1,
+                )
             }
             (
                 TypeView::CanonTemplateTypeParm { depth: da, index: ia, pack: pa },
@@ -1499,21 +1732,39 @@ impl SemEquiv<'_> {
                 if ia != ib {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_arg_list(pa, pb, depth + 1)
+                let spa = match ov {
+                    Some(TypeView::SubstTemplateTypeParmPack { pack, .. }) => Some(pack),
+                    _ => None,
+                };
+                let spb = match nv {
+                    Some(TypeView::SubstTemplateTypeParmPack { pack, .. }) => Some(pack),
+                    _ => None,
+                };
+                self.same_arg_list_with_sugar(pa, pb, spa, spb, depth + 1)
             }
             (
                 TypeView::TemplateSpecialization { name: na, args: aa, .. },
                 TypeView::TemplateSpecialization { name: nb, args: ab, .. },
             ) => {
-                let mut acc = self.same_template_name(na, nb, depth + 1);
+                let (sna, saa) = match ov {
+                    Some(TypeView::TemplateSpecialization { name, args, .. }) => (name, Some(args)),
+                    _ => (na, None),
+                };
+                let (snb, sab) = match nv {
+                    Some(TypeView::TemplateSpecialization { name, args, .. }) => (name, Some(args)),
+                    _ => (nb, None),
+                };
+                let mut acc = self.same_template_name(sna, snb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
                 seq_check!(
                     acc,
-                    self.same_arg_list(
+                    self.same_arg_list_with_sugar(
                         self.old_ast.types.canonical_args(aa),
                         self.new_ast.types.canonical_args(ab),
+                        saa,
+                        sab,
                         depth + 1,
                     )
                 );
@@ -1527,7 +1778,15 @@ impl SemEquiv<'_> {
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(acc, self.same_type(ia, ib, depth + 1));
+                let sia = match ov {
+                    Some(TypeView::InjectedClassName { injected, .. }) => Some(injected),
+                    _ => None,
+                };
+                let sib = match nv {
+                    Some(TypeView::InjectedClassName { injected, .. }) => Some(injected),
+                    _ => None,
+                };
+                seq_check!(acc, self.same_type_with_sugar(ia, ib, sia, sib, depth + 1));
                 acc
             }
             (
@@ -1537,7 +1796,15 @@ impl SemEquiv<'_> {
                 if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_nns(na, nb, depth + 1)
+                let sna = match ov {
+                    Some(TypeView::DependentName { nns, .. }) => nns,
+                    _ => na,
+                };
+                let snb = match nv {
+                    Some(TypeView::DependentName { nns, .. }) => nns,
+                    _ => nb,
+                };
+                self.same_nns(sna, snb, depth + 1)
             }
             (
                 TypeView::DependentTemplateSpecialization { nns: na, name: sa, args: aa, .. },
@@ -1546,15 +1813,29 @@ impl SemEquiv<'_> {
                 if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
                     return SigCheck::SignatureChanged;
                 }
-                let mut acc = self.same_nns(na, nb, depth + 1);
+                let (sna, saa) = match ov {
+                    Some(TypeView::DependentTemplateSpecialization { nns, args, .. }) => {
+                        (nns, Some(args))
+                    }
+                    _ => (na, None),
+                };
+                let (snb, sab) = match nv {
+                    Some(TypeView::DependentTemplateSpecialization { nns, args, .. }) => {
+                        (nns, Some(args))
+                    }
+                    _ => (nb, None),
+                };
+                let mut acc = self.same_nns(sna, snb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
                 seq_check!(
                     acc,
-                    self.same_arg_list(
+                    self.same_arg_list_with_sugar(
                         self.old_ast.types.canonical_args(aa),
                         self.new_ast.types.canonical_args(ab),
+                        saa,
+                        sab,
                         depth + 1,
                     )
                 );
@@ -1567,21 +1848,42 @@ impl SemEquiv<'_> {
                 if na != nb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(pa, pb, depth + 1)
+                let spa = match ov {
+                    Some(TypeView::PackExpansion { pattern, .. }) => Some(pattern),
+                    _ => None,
+                };
+                let spb = match nv {
+                    Some(TypeView::PackExpansion { pattern, .. }) => Some(pattern),
+                    _ => None,
+                };
+                self.same_type_with_sugar(pa, pb, spa, spb, depth + 1)
             }
             (
                 TypeView::PackIndexing { pattern: pa, index: ia, .. },
                 TypeView::PackIndexing { pattern: pb, index: ib, .. },
             ) => {
-                let mut acc = self.same_type(pa, pb, depth + 1);
+                let (spa, sia) = match ov {
+                    Some(TypeView::PackIndexing { pattern, index, .. }) => (Some(pattern), index),
+                    _ => (None, ia),
+                };
+                let (spb, sib) = match nv {
+                    Some(TypeView::PackIndexing { pattern, index, .. }) => (Some(pattern), index),
+                    _ => (None, ib),
+                };
+                let mut acc = self.same_type_with_sugar(pa, pb, spa, spb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
-                seq_check!(acc, self.same_expr_operand(ia, ib, depth + 1));
+                seq_check!(acc, self.same_expr_operand(sia, sib, depth + 1));
                 acc
             }
             (TypeView::DependentDecltype(pa), TypeView::DependentDecltype(pb)) => {
-                self.same_profile(pa, pb, depth + 1)
+                let ea = Self::dependent_decltype_expr(self.old_ast, os, pa);
+                let eb = Self::dependent_decltype_expr(self.new_ast, ns, pb);
+                match (ea, eb) {
+                    (Some(ea), Some(eb)) => self.same_expr(ea, eb, depth + 1),
+                    _ => SigCheck::ReferentUnmapped,
+                }
             }
             (TypeView::Decltype { expr: ea, .. }, TypeView::Decltype { expr: eb, .. }) => {
                 self.same_expr(ea, eb, depth + 1)
@@ -1595,7 +1897,19 @@ impl SemEquiv<'_> {
                 }
                 match (oa, ob) {
                     (TypeOfOperand::Type(a), TypeOfOperand::Type(b)) => {
-                        self.same_type(a, b, depth + 1)
+                        let sa = match ov {
+                            Some(TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. }) => {
+                                Some(t)
+                            }
+                            _ => None,
+                        };
+                        let sb = match nv {
+                            Some(TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. }) => {
+                                Some(t)
+                            }
+                            _ => None,
+                        };
+                        self.same_type_with_sugar(a, b, sa, sb, depth + 1)
                     }
                     (TypeOfOperand::Expr(a), TypeOfOperand::Expr(b)) => {
                         self.same_expr(a, b, depth + 1)
@@ -1610,7 +1924,15 @@ impl SemEquiv<'_> {
                 if ka != kb {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_type(ba, bb, depth + 1)
+                let sba = match ov {
+                    Some(TypeView::UnaryTransform { base, .. }) => Some(base),
+                    _ => None,
+                };
+                let sbb = match nv {
+                    Some(TypeView::UnaryTransform { base, .. }) => Some(base),
+                    _ => None,
+                };
+                self.same_type_with_sugar(ba, bb, sba, sbb, depth + 1)
             }
             (
                 TypeView::Auto { keyword: ka, deduced: da, concept: ca, args: aa, pack: pa },
@@ -1628,14 +1950,30 @@ impl SemEquiv<'_> {
                     (Some(a), Some(b)) => seq_check!(acc, self.same_entity(a, b, depth + 1)),
                     _ => return SigCheck::SignatureChanged,
                 }
-                seq_check!(acc, self.same_opt_arg_list(aa, ab, depth + 1));
+                let saa = match ov {
+                    Some(TypeView::Auto { args, .. }) => args,
+                    _ => aa,
+                };
+                let sab = match nv {
+                    Some(TypeView::Auto { args, .. }) => args,
+                    _ => ab,
+                };
+                seq_check!(acc, self.same_opt_arg_list(saa, sab, depth + 1));
                 acc
             }
             (
                 TypeView::DeducedTemplateSpecialization { name: na, deduced: da },
                 TypeView::DeducedTemplateSpecialization { name: nb, deduced: db },
             ) => {
-                let mut acc = self.same_template_name(na, nb, depth + 1);
+                let sna = match ov {
+                    Some(TypeView::DeducedTemplateSpecialization { name, .. }) => name,
+                    _ => na,
+                };
+                let snb = match nv {
+                    Some(TypeView::DeducedTemplateSpecialization { name, .. }) => name,
+                    _ => nb,
+                };
+                let mut acc = self.same_template_name(sna, snb, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
@@ -1643,7 +1981,15 @@ impl SemEquiv<'_> {
                 acc
             }
             (TypeView::Splice { operand: oa, .. }, TypeView::Splice { operand: ob, .. }) => {
-                self.same_expr_operand(oa, ob, depth + 1)
+                let soa = match ov {
+                    Some(TypeView::Splice { operand, .. }) => operand,
+                    _ => oa,
+                };
+                let sob = match nv {
+                    Some(TypeView::Splice { operand, .. }) => operand,
+                    _ => ob,
+                };
+                self.same_expr_operand(soa, sob, depth + 1)
             }
             // Different canonical type constructors (or unexpected sugar): unequal.
             (
@@ -1698,6 +2044,77 @@ impl SemEquiv<'_> {
         }
     }
 
+    fn same_function_proto(
+        &mut self,
+        fa: &crate::types::FuncProto,
+        fb: &crate::types::FuncProto,
+        sfa: Option<&crate::types::FuncProto>,
+        sfb: Option<&crate::types::FuncProto>,
+        depth: u32,
+    ) -> SigCheck {
+        let ia = fa.info();
+        let ib = fb.info();
+        let semantic_bits = |i: crate::types::FuncInfo| {
+            (
+                i.variadic(),
+                i.no_proto(),
+                i.ref_qual(),
+                i.this_quals(),
+                i.cc(),
+                i.noreturn(),
+                i.no_caller_saved_regs(),
+                i.regparm(),
+                i.sme(),
+            )
+        };
+        if semantic_bits(ia) != semantic_bits(ib) {
+            return SigCheck::SignatureChanged;
+        }
+        let pa = self.old_ast.types.params(fa);
+        let pb = self.new_ast.types.params(fb);
+        if pa.len() != pb.len() {
+            return SigCheck::SignatureChanged;
+        }
+        for idx in 0..pa.len() {
+            if self.old_ast.types.param_abi(ia, idx) != self.new_ast.types.param_abi(ib, idx) {
+                return SigCheck::SignatureChanged;
+            }
+        }
+        let mut acc = self.same_type_with_sugar(
+            fa.ret(),
+            fb.ret(),
+            sfa.map(crate::types::FuncProto::ret),
+            sfb.map(crate::types::FuncProto::ret),
+            depth + 1,
+        );
+        if acc == SigCheck::SignatureChanged {
+            return SigCheck::SignatureChanged;
+        }
+        let spa = sfa.map(|s| self.old_ast.types.params(s)).filter(|s| s.len() == pa.len());
+        let spb = sfb.map(|s| self.new_ast.types.params(s)).filter(|s| s.len() == pb.len());
+        for (idx, (&a, &b)) in pa.iter().zip(pb).enumerate() {
+            let sa = spa.map(|s| s[idx]);
+            let sb = spb.map(|s| s[idx]);
+            seq_check!(acc, self.same_type_with_sugar(a, b, sa, sb, depth + 1));
+        }
+        let exc_a = self.old_ast.types.exc_spec(fa);
+        let exc_b = self.new_ast.types.exc_spec(fb);
+        let eff_exc_a = match exc_a {
+            crate::types::ExcSpec::DependentNoexcept(_) | crate::types::ExcSpec::Dynamic(_) => {
+                sfa.map_or(exc_a, |s| self.old_ast.types.exc_spec(s))
+            }
+            _ => exc_a,
+        };
+        let eff_exc_b = match exc_b {
+            crate::types::ExcSpec::DependentNoexcept(_) | crate::types::ExcSpec::Dynamic(_) => {
+                sfb.map_or(exc_b, |s| self.new_ast.types.exc_spec(s))
+            }
+            _ => exc_b,
+        };
+        seq_check!(acc, self.same_exc_spec(eff_exc_a, eff_exc_b, depth + 1));
+        acc
+    }
+
     fn same_exc_spec(
         &mut self,
         a: crate::types::ExcSpec,
@@ -1715,14 +2132,27 @@ impl SemEquiv<'_> {
                 self.same_profile(pa, pb, depth + 1)
             }
             (
+                ExcSpec::NoexceptExpr { expr: ea, value: NoexceptValue::Dependent(_) },
+                ExcSpec::DependentNoexcept(pb),
+            ) => self
+                .new_ast
+                .types
+                .profile_expr(pb)
+                .map_or(SigCheck::ReferentUnmapped, |eb| self.same_expr(ea, eb, depth + 1)),
+            (
+                ExcSpec::DependentNoexcept(pa),
+                ExcSpec::NoexceptExpr { expr: eb, value: NoexceptValue::Dependent(_) },
+            ) => self
+                .old_ast
+                .types
+                .profile_expr(pa)
+                .map_or(SigCheck::ReferentUnmapped, |ea| self.same_expr(ea, eb, depth + 1)),
+            (
                 ExcSpec::NoexceptExpr { expr: ea, value: va },
                 ExcSpec::NoexceptExpr { expr: eb, value: vb },
             ) => match (va, vb) {
                 (NoexceptValue::True, NoexceptValue::True)
                 | (NoexceptValue::False, NoexceptValue::False) => SigCheck::Equal,
-                (NoexceptValue::Dependent(pa), NoexceptValue::Dependent(pb)) => {
-                    self.same_profile(pa, pb, depth + 1)
-                }
                 _ => self.same_expr(ea, eb, depth + 1),
             },
             (ExcSpec::Dynamic(la), ExcSpec::Dynamic(lb)) => {
@@ -1803,7 +2233,15 @@ impl SemEquiv<'_> {
                 self.same_entity(na, nb, depth + 1)
             }
             (Nns::Type { ty: ta, .. }, Nns::Type { ty: tb, .. }) => {
-                self.same_type(ta, tb, depth + 1)
+                let sta = match self.old_ast.types.nns_view(a) {
+                    Nns::Type { ty, .. } => Some(ty),
+                    _ => None,
+                };
+                let stb = match self.new_ast.types.nns_view(b) {
+                    Nns::Type { ty, .. } => Some(ty),
+                    _ => None,
+                };
+                self.same_type_with_sugar(ta, tb, sta, stb, depth + 1)
             }
             (
                 Nns::Identifier { prefix: pa, name: sa },
@@ -1812,7 +2250,15 @@ impl SemEquiv<'_> {
                 if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_opt_nns(pa, pb, depth + 1)
+                let spa = match self.old_ast.types.nns_view(a) {
+                    Nns::Identifier { prefix, .. } => prefix,
+                    _ => pa,
+                };
+                let spb = match self.new_ast.types.nns_view(b) {
+                    Nns::Identifier { prefix, .. } => prefix,
+                    _ => pb,
+                };
+                self.same_opt_nns(spa, spb, depth + 1)
             }
             (Nns::Splice(ea), Nns::Splice(eb)) => self.same_expr(ea, eb, depth + 1),
             (
@@ -1835,6 +2281,7 @@ impl SemEquiv<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "exhaustive TemplateName comparator")]
     fn same_template_name(&mut self, a: TemplateNameId, b: TemplateNameId, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
             self.hit_depth_cap = true;
@@ -1842,19 +2289,29 @@ impl SemEquiv<'_> {
         }
         let ca = self.old_ast.types.canonical_template_name(a);
         let cb = self.new_ast.types.canonical_template_name(b);
+        let sa = Self::peel_template_name(self.old_ast, a);
+        let sb = Self::peel_template_name(self.new_ast, b);
         match (self.old_ast.types.template_name_view(ca), self.new_ast.types.template_name_view(cb))
         {
             (TemplateName::Template(da), TemplateName::Template(db)) => {
                 self.same_entity(da, db, depth + 1)
             }
             (
-                TemplateName::DependentIdentifier { nns: na, name: sa },
-                TemplateName::DependentIdentifier { nns: nb, name: sb },
+                TemplateName::DependentIdentifier { nns: na, name: sym_a },
+                TemplateName::DependentIdentifier { nns: nb, name: sym_b },
             ) => {
-                if self.old_ast.symbols().as_str(sa) != self.new_ast.symbols().as_str(sb) {
+                if self.old_ast.symbols().as_str(sym_a) != self.new_ast.symbols().as_str(sym_b) {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_nns(na, nb, depth + 1)
+                let sna = match self.old_ast.types.template_name_view(sa) {
+                    TemplateName::DependentIdentifier { nns, .. } => nns,
+                    _ => na,
+                };
+                let snb = match self.new_ast.types.template_name_view(sb) {
+                    TemplateName::DependentIdentifier { nns, .. } => nns,
+                    _ => nb,
+                };
+                self.same_nns(sna, snb, depth + 1)
             }
             (
                 TemplateName::DependentOperator { nns: na, op: oa },
@@ -1863,7 +2320,15 @@ impl SemEquiv<'_> {
                 if oa != ob {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_nns(na, nb, depth + 1)
+                let sna = match self.old_ast.types.template_name_view(sa) {
+                    TemplateName::DependentOperator { nns, .. } => nns,
+                    _ => na,
+                };
+                let snb = match self.new_ast.types.template_name_view(sb) {
+                    TemplateName::DependentOperator { nns, .. } => nns,
+                    _ => nb,
+                };
+                self.same_nns(sna, snb, depth + 1)
             }
             (
                 TemplateName::CanonTemplateTemplateParm { depth: da, index: ia, pack: pa },
@@ -1880,7 +2345,15 @@ impl SemEquiv<'_> {
                 if ia != ib {
                     return SigCheck::SignatureChanged;
                 }
-                self.same_arg_list(aa, ab, depth + 1)
+                let saa = match self.old_ast.types.template_name_view(sa) {
+                    TemplateName::SubstTemplateTemplateParmPack { args, .. } => Some(args),
+                    _ => None,
+                };
+                let sab = match self.new_ast.types.template_name_view(sb) {
+                    TemplateName::SubstTemplateTemplateParmPack { args, .. } => Some(args),
+                    _ => None,
+                };
+                self.same_arg_list_with_sugar(aa, ab, saa, sab, depth + 1)
             }
             (TemplateName::Overloaded(sa), TemplateName::Overloaded(sb)) => {
                 let da = self.old_ast.types.name_decls(sa);
@@ -1888,7 +2361,18 @@ impl SemEquiv<'_> {
                 self.same_entity_set_bijection(da, db, depth + 1)
             }
             (TemplateName::SpliceProfile(pa), TemplateName::SpliceProfile(pb)) => {
-                self.same_profile(pa, pb, depth + 1)
+                let ea = match self.old_ast.types.template_name_view(sa) {
+                    TemplateName::Splice { expr, .. } => Some(expr),
+                    _ => self.old_ast.types.profile_expr(pa),
+                };
+                let eb = match self.new_ast.types.template_name_view(sb) {
+                    TemplateName::Splice { expr, .. } => Some(expr),
+                    _ => self.new_ast.types.profile_expr(pb),
+                };
+                match (ea, eb) {
+                    (Some(ea), Some(eb)) => self.same_expr(ea, eb, depth + 1),
+                    _ => SigCheck::ReferentUnmapped,
+                }
             }
             (TemplateName::Splice { expr: ea, .. }, TemplateName::Splice { expr: eb, .. }) => {
                 self.same_expr(ea, eb, depth + 1)
@@ -1921,16 +2405,30 @@ impl SemEquiv<'_> {
     ) -> SigCheck {
         match (a, b) {
             (None, None) => SigCheck::Equal,
-            (Some(a), Some(b)) => self.same_arg_list(
-                self.old_ast.types.canonical_args(a),
-                self.new_ast.types.canonical_args(b),
-                depth + 1,
-            ),
+            (Some(a), Some(b)) => self.same_arg_list(a, b, depth + 1),
             _ => SigCheck::SignatureChanged,
         }
     }
 
     fn same_arg_list(&mut self, a: ArgListId, b: ArgListId, depth: u32) -> SigCheck {
+        self.same_arg_list_with_sugar(
+            self.old_ast.types.canonical_args(a),
+            self.new_ast.types.canonical_args(b),
+            Some(a),
+            Some(b),
+            depth,
+        )
+    }
+
+    #[allow(clippy::too_many_lines, reason = "exhaustive TemplateArg comparator")]
+    fn same_arg_list_with_sugar(
+        &mut self,
+        a: ArgListId,
+        b: ArgListId,
+        sa: Option<ArgListId>,
+        sb: Option<ArgListId>,
+        depth: u32,
+    ) -> SigCheck {
         if depth > MAX_DEPTH {
             self.hit_depth_cap = true;
             return SigCheck::ReferentUnmapped;
@@ -1940,15 +2438,41 @@ impl SemEquiv<'_> {
         if aa.len() != ab.len() {
             return SigCheck::SignatureChanged;
         }
+        let saa = sa.map(|l| self.old_ast.types.args(l));
+        let sab = sb.map(|l| self.new_ast.types.args(l));
         let mut acc = SigCheck::Equal;
-        for (&x, &y) in aa.iter().zip(ab) {
+        for (idx, (&x, &y)) in aa.iter().zip(ab).enumerate() {
             let cx = self.old_ast.types.canonical_arg(x);
             let cy = self.new_ast.types.canonical_arg(y);
+            let sx = saa
+                .and_then(|s| s.get(idx).copied())
+                .filter(|&arg| self.old_ast.types.canonical_arg(arg) == cx);
+            let sy = sab
+                .and_then(|s| s.get(idx).copied())
+                .filter(|&arg| self.new_ast.types.canonical_arg(arg) == cy);
             let step = match (cx.view(), cy.view()) {
                 (ArgView::Null, ArgView::Null) => SigCheck::Equal,
-                (ArgView::Type(ta), ArgView::Type(tb)) => self.same_type(ta, tb, depth + 1),
+                (ArgView::Type(ta), ArgView::Type(tb)) => {
+                    let sta = sx.and_then(|arg| match arg.view() {
+                        ArgView::Type(q) => Some(q),
+                        _ => None,
+                    });
+                    let stb = sy.and_then(|arg| match arg.view() {
+                        ArgView::Type(q) => Some(q),
+                        _ => None,
+                    });
+                    self.same_type_with_sugar(ta, tb, sta, stb, depth + 1)
+                }
                 (ArgView::Value { ty: ta, value: va }, ArgView::Value { ty: tb, value: vb }) => {
-                    let t = self.same_type(ta, tb, depth + 1);
+                    let sta = sx.and_then(|arg| match arg.view() {
+                        ArgView::Value { ty, .. } => Some(ty),
+                        _ => None,
+                    });
+                    let stb = sy.and_then(|arg| match arg.view() {
+                        ArgView::Value { ty, .. } => Some(ty),
+                        _ => None,
+                    });
+                    let t = self.same_type_with_sugar(ta, tb, sta, stb, depth + 1);
                     if t == SigCheck::SignatureChanged {
                         SigCheck::SignatureChanged
                     } else {
@@ -1956,35 +2480,84 @@ impl SemEquiv<'_> {
                     }
                 }
                 (ArgView::Template(na), ArgView::Template(nb)) => {
-                    self.same_template_name(na, nb, depth + 1)
+                    let sna = sx
+                        .and_then(|arg| match arg.view() {
+                            ArgView::Template(n) => Some(n),
+                            _ => None,
+                        })
+                        .unwrap_or(na);
+                    let snb = sy
+                        .and_then(|arg| match arg.view() {
+                            ArgView::Template(n) => Some(n),
+                            _ => None,
+                        })
+                        .unwrap_or(nb);
+                    self.same_template_name(sna, snb, depth + 1)
                 }
                 (
                     ArgView::TemplateExpansion { name: na, num_expansions: xa },
                     ArgView::TemplateExpansion { name: nb, num_expansions: xb },
                 ) => {
                     if xa == xb {
-                        self.same_template_name(na, nb, depth + 1)
+                        let sna = sx
+                            .and_then(|arg| match arg.view() {
+                                ArgView::TemplateExpansion { name, .. } => Some(name),
+                                _ => None,
+                            })
+                            .unwrap_or(na);
+                        let snb = sy
+                            .and_then(|arg| match arg.view() {
+                                ArgView::TemplateExpansion { name, .. } => Some(name),
+                                _ => None,
+                            })
+                            .unwrap_or(nb);
+                        self.same_template_name(sna, snb, depth + 1)
                     } else {
                         SigCheck::SignatureChanged
                     }
                 }
                 (ArgView::Profile(pa), ArgView::Profile(pb)) => {
-                    self.same_profile(pa, pb, depth + 1)
+                    let ea = match sx.map(|arg| arg.view()) {
+                        Some(ArgView::Expr { expr, .. }) => Some(expr),
+                        _ => self.old_ast.types.profile_expr(pa),
+                    };
+                    let eb = match sy.map(|arg| arg.view()) {
+                        Some(ArgView::Expr { expr, .. }) => Some(expr),
+                        _ => self.new_ast.types.profile_expr(pb),
+                    };
+                    match (ea, eb) {
+                        (Some(ea), Some(eb)) => self.same_expr(ea, eb, depth + 1),
+                        _ => SigCheck::ReferentUnmapped,
+                    }
                 }
                 (ArgView::Expr { expr: ea, .. }, ArgView::Expr { expr: eb, .. }) => {
                     self.same_expr(ea, eb, depth + 1)
                 }
-                (ArgView::Expr { expr: ea, .. }, ArgView::Profile(pb)) => self
-                    .new_ast
-                    .types
-                    .profile_expr(pb)
-                    .map_or(SigCheck::ReferentUnmapped, |eb| self.same_expr(ea, eb, depth + 1)),
-                (ArgView::Profile(pa), ArgView::Expr { expr: eb, .. }) => self
-                    .old_ast
-                    .types
-                    .profile_expr(pa)
-                    .map_or(SigCheck::ReferentUnmapped, |ea| self.same_expr(ea, eb, depth + 1)),
-                (ArgView::Pack(pa), ArgView::Pack(pb)) => self.same_arg_list(pa, pb, depth + 1),
+                (ArgView::Expr { expr: ea, .. }, ArgView::Profile(pb)) => {
+                    let eb = match sy.map(|arg| arg.view()) {
+                        Some(ArgView::Expr { expr, .. }) => Some(expr),
+                        _ => self.new_ast.types.profile_expr(pb),
+                    };
+                    eb.map_or(SigCheck::ReferentUnmapped, |eb| self.same_expr(ea, eb, depth + 1))
+                }
+                (ArgView::Profile(pa), ArgView::Expr { expr: eb, .. }) => {
+                    let ea = match sx.map(|arg| arg.view()) {
+                        Some(ArgView::Expr { expr, .. }) => Some(expr),
+                        _ => self.old_ast.types.profile_expr(pa),
+                    };
+                    ea.map_or(SigCheck::ReferentUnmapped, |ea| self.same_expr(ea, eb, depth + 1))
+                }
+                (ArgView::Pack(pa), ArgView::Pack(pb)) => {
+                    let spa = sx.and_then(|arg| match arg.view() {
+                        ArgView::Pack(p) => Some(p),
+                        _ => None,
+                    });
+                    let spb = sy.and_then(|arg| match arg.view() {
+                        ArgView::Pack(p) => Some(p),
+                        _ => None,
+                    });
+                    self.same_arg_list_with_sugar(pa, pb, spa, spb, depth + 1)
+                }
                 (
                     ArgView::Null
                     | ArgView::Type(_)

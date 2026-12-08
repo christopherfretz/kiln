@@ -1094,6 +1094,10 @@ pub struct Sema<'a, 'sm> {
     /// The null dereferences warned about per instantiation context
     /// (`queue_null_deref`).
     pub(crate) null_deref_seen: kiln_source::fx::FxHashSet<(ExprId, u64)>,
+    /// Pre-C++20 references to non-addressable `std` functions already warned
+    /// about (`diagnose_non_addressable_std_fn`), avoiding duplicate warnings
+    /// when a single expression is checked at both conversion and decay.
+    pub(crate) std_non_addr_warned: kiln_source::fx::FxHashSet<ExprId>,
     /// The warnings of the list being checked in a template definition,
     /// collected for `designator_rewarn`.
     pub(crate) designator_pending: Option<Vec<Diag>>,
@@ -1865,6 +1869,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             any_diagnose_if: false,
             diagnose_if_recheck: kiln_source::fx::FxHashMap::default(),
             null_deref_seen: kiln_source::fx::FxHashSet::default(),
+            std_non_addr_warned: kiln_source::fx::FxHashSet::default(),
             designator_pending: None,
             designated_depth: 0,
             written_lists: kiln_source::fx::FxHashMap::default(),

@@ -693,7 +693,9 @@ impl Sema<'_, '_> {
         let search_def = bound_base.unwrap_or(def);
         let look = qual.map_or(search_def, |q| q.ctx);
         let mut found = if let Some(mut f) = pre_found {
-            if f.naming.is_none() {
+            if qual.is_none() {
+                f.naming = Some(def);
+            } else if f.naming.is_none() {
                 f.naming = Some(look);
             }
             f
