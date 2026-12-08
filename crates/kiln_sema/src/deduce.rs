@@ -721,12 +721,6 @@ impl Sema<'_, '_> {
         Some(self.ast.types.function(ret, &declared_params, pf.info(), exc))
     }
 
-    /// `return e;` (or `return;` when `value` is `None`) in a function
-    /// with a deduced return type ([dcl.spec.auto.general]/9,
-    /// [dcl.type.auto.deduct]/2.3). Deduces the return type from the
-    /// first return statement and checks later ones against it; returns
-    /// the (deduced) return type to convert `value` to. `value` has not
-    /// been through the implicit move yet.
     /// Deduces the return type of a placeholder-return function from return
     /// operand `e` ([dcl.spec.auto.general]/2, /11).
     fn deduce_return_from_expr(
@@ -775,6 +769,12 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// `return e;` (or `return;` when `value` is `None`) in a function
+    /// with a deduced return type ([dcl.spec.auto.general]/9,
+    /// [dcl.type.auto.deduct]/2.3). Deduces the return type from the
+    /// first return statement and checks later ones against it; returns
+    /// the (deduced) return type to convert `value` to. `value` has not
+    /// been through the implicit move yet.
     pub(crate) fn deduce_return(&mut self, value: Option<ExprId>, loc: Loc) -> QualType {
         let Some(state) = self.func.as_ref() else { return QualType::ERROR };
         let (fdecl, ret, done) = (state.decl, state.ret, state.deduced);

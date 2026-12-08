@@ -1933,13 +1933,16 @@ Where the code differs from (or details) the design above:
     through `resolve_single_overload_candidate`, `cast_overload_set`,
     `address_match`, `resolve_address_of_overloaded_noted`,
     `deduce_from_overload_set` for `auto`/`decltype(auto)` variables,
-    copy-list-init, `auto(x)`, NTTP, and deduced returns,
+    copy-list-init, `new auto`/`new decltype(auto)` (`deduce_new_auto`),
+    `auto(x)`, NTTP, and deduced returns,
     `contextually_convert_to_bool`, `act_on_start_switch`,
     `act_on_noexcept_expr`, `act_on_typeid`, `requires` requirements, and
     range-for), using silent return-type deduction (`try_deduce_return_type`)
     so undefined placeholder-return templates remain `<overloaded function
     type>` as in clang (`tests/conformance/over.over/template-id-deduced-return-retarget-run.cpp`,
-    `template-id-deduced-return-errors.cpp`).
+    `template-id-deduced-return-errors.cpp`,
+    `tests/conformance/expr.new/new-auto-template-id-deduced-return-run.cpp`,
+    `new-auto-template-id-deduced-return-errors.cpp`).
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is
