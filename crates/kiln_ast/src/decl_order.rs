@@ -32,6 +32,14 @@ pub fn tu_position(sm: &SourceManager, loc: Loc) -> Vec<u32> {
         chain.push(inc.to_raw());
         cur = inc;
     }
+    // `<built-in>` (which also carries `<command line>` `-include` and
+    // replayed `-include-pch` directives) is allocated after the main file
+    // buffer by `enter_main_file` but preprocessed before it.
+    let root_tier = u32::from(
+        !sm.offset_of(cur)
+            .is_some_and(|(f, _)| kiln_source::image_locs::is_predefined(sm.file_name(f))),
+    );
+    chain.push(root_tier);
     chain.reverse();
     chain
 }
@@ -160,7 +168,9 @@ impl<'a> DeclOrder<'a> {
     /// Membership predicate shared by [`Self::contains`] and
     /// [`Self::violations`] for `d`'s first row `e`.
     fn contains_row(&self, d: DeclId, e: &DeclExtent) -> bool {
-        !e.order_exempt && self.ordered_kind(d) && Self::anchor(e).is_valid()
+        !e.order_exempt
+            && self.ordered_kind(d)
+            && (e.locus.is_valid() || Self::anchor(e).is_valid())
     }
 
     /// Whether `d` is in the ordered class of spec/ast.md §4.6: it has a
@@ -226,7 +236,7 @@ impl<'a> DeclOrder<'a> {
             return None;
         }
         let e = self.first_row(d)?;
-        if !Self::anchor(e).is_valid() {
+        if !e.locus.is_valid() && !Self::anchor(e).is_valid() {
             return None;
         }
         let l = self.locus(d, e, |loc| tu_position(self.sm, loc));
@@ -240,11 +250,24 @@ impl<'a> DeclOrder<'a> {
 
     /// Where `d`'s locus can be ([basic.scope.pdecl]), from its row `e`,
     /// projected with `pos`.
+    ///
+    /// When the row records an explicit [`DeclExtent::locus`] (spec/ast.md
+    /// §4.6, §19.2; WP-3930), that exact token position bounds both ends
+    /// (`lo == hi`), except for `DeclKind::Label` (which a prior `goto` may
+    /// have declared earlier). Rows without an explicit `locus` fall back to
+    /// the structural bounds from `e`.
     fn locus<P: Ord + Clone>(&self, d: DeclId, e: &DeclExtent, pos: impl Fn(Loc) -> P) -> Locus<P> {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
-        let at = pos(Self::anchor(e));
         let exact = |p: P| Locus { lo: Some(p.clone()), hi: Some(p) };
+        if kind == DeclKind::Label {
+            let at = if e.locus.is_valid() { pos(e.locus) } else { pos(Self::anchor(e)) };
+            return Locus { lo: None, hi: Some(at) };
+        }
+        if e.locus.is_valid() {
+            return exact(pos(e.locus));
+        }
+        let at = pos(Self::anchor(e));
         let after = |l: Loc| if l.is_valid() { Some(pos(l)) } else { None };
         let named = e.name.lo.is_valid();
         // The templated declaration of a template's row (they share it).
@@ -364,7 +387,7 @@ impl<'a> DeclOrder<'a> {
             if !self.contains_row(d, e) {
                 continue;
             }
-            let at = Self::anchor(e);
+            let at = if Self::anchor(e).is_valid() { Self::anchor(e) } else { e.locus };
             let l = self.locus(d, e, |loc| token_position(sm, loc));
             if let (Some(hi), Some((mpos, p, mat))) = (&l.hi, &max)
                 && hi < mpos

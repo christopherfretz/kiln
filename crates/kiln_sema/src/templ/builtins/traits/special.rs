@@ -188,12 +188,14 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let found = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let l = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
-            let rr = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
-            let e = s.binary_operator(BinaryOp::EQ, l, rr, None, loc);
-            s.exit_unevaluated();
-            if s.is_err_expr(e) { None } else { s.operator_call_callee(e) }
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let l = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
+                let rr = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
+                let e = s.binary_operator(BinaryOp::EQ, l, rr, None, loc);
+                s.exit_unevaluated();
+                if s.is_err_expr(e) { None } else { s.operator_call_callee(e) }
+            })
         });
         self.ctx = saved;
         let Some((Some(callee), Ok(()))) = found else { return false };
