@@ -164,7 +164,7 @@ impl Sema<'_, '_> {
         if !attempts.is_empty() {
             if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
                 self.attach_selection_attempts(place, attempts);
-            } else if let Some(place) = self.expr_type_place(cond) {
+            } else if let Some(place) = self.expr_row_place(cond) {
                 self.attach_selection_attempts(place, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);
@@ -402,7 +402,7 @@ impl Sema<'_, '_> {
         if !attempts.is_empty() {
             if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
                 self.attach_selection_attempts(place, attempts);
-            } else if let Some(place) = self.expr_type_place(e) {
+            } else if let Some(place) = self.expr_row_place(e) {
                 self.attach_selection_attempts(place, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);

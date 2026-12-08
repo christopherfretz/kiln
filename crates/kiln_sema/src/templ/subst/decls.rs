@@ -481,7 +481,11 @@ impl Substituter<'_, '_, '_> {
         let var_place = place_hint
             .or_else(|| self.sema.decl_type_place(v))
             .or_else(|| self.sema.decl_type_place(d))
-            .or_else(|| data.init.and_then(|init| self.sema.expr_type_place(init)));
+            .or_else(|| {
+                data.init.and_then(|init| {
+                    self.sema.expr_row_place(init).or_else(|| self.sema.expr_type_place(init))
+                })
+            });
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());

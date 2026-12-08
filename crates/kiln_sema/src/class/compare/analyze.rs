@@ -76,6 +76,8 @@ struct Cx {
     subobj_index: u32,
     /// Buffered token-less selections (committed iff the comparison is not deleted).
     recorded: Vec<kiln_ast::written_refs::TokenLessSelection>,
+    /// Selection attempts collected per subobject ordinal (WP-4790 D8).
+    attempts: Vec<(u32, crate::written_keys::AttemptBuf)>,
 }
 
 impl Sema<'_, '_> {
@@ -106,27 +108,20 @@ impl Sema<'_, '_> {
             fname,
             subobj_index: 0,
             recorded: Vec::new(),
+            attempts: Vec::new(),
         };
-        let collecting = self.push_attempt_collector();
         let r = self.analyze_top(&mut cx);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         self.special.cmp.exclude = saved;
-        let mut places = Vec::new();
         if !r.deleted && !diagnose && self.records_written_refs() {
             for row in cx.recorded {
+                let row_idx = row.index;
                 if let Some(tl_id) = self.ast.written_refs.push_token_less(row) {
-                    places.push(kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id));
+                    self.record_cmp_member_row(f, row_idx, tl_id);
                 }
             }
         }
-        if !attempts.is_empty() {
-            if !places.is_empty() {
-                self.attach_selection_attempts_to_places(&places, attempts);
-            } else if let Some(place) = self.decl_type_place(f) {
-                self.attach_selection_attempts(place, attempts);
-            } else {
-                self.propagate_selection_attempts(attempts);
-            }
+        for (idx, attempts) in cx.attempts {
+            self.attach_cmp_attempts(f, Some(idx), attempts);
         }
         (r, cx.notes)
     }
@@ -158,10 +153,34 @@ impl Sema<'_, '_> {
             fname,
             subobj_index: 0,
             recorded: Vec::new(),
+            attempts: Vec::new(),
         };
         let _ = self.analyze_top(&mut cx);
         self.special.cmp.exclude = saved;
+        for (idx, attempts) in cx.attempts {
+            self.attach_cmp_attempts(f, Some(idx), attempts);
+        }
         cx.notes
+    }
+
+    fn collect_cmp_subobj_attempts(
+        &mut self,
+        cx: &mut Cx,
+        body: impl FnOnce(&mut Self, &mut Cx) -> CmpAnalysis,
+    ) -> CmpAnalysis {
+        let expr_mark = self.ast.exprs.len();
+        let collecting = self.push_attempt_collector();
+        let r = body(self, cx);
+        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if self.ast.written_refs.subst_keys_on() {
+            self.drain_expr_attempts_since(expr_mark, &mut attempts);
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+        } else {
+            cx.attempts.push((cx.subobj_index, attempts));
+        }
+        r
     }
 
     fn analyze_top(&mut self, cx: &mut Cx) -> CmpAnalysis {
@@ -188,7 +207,7 @@ impl Sema<'_, '_> {
             self.visit_subobjects(cx, &mut res, rd, quals);
         } else {
             let sub = Subobj { kind: 0, decl: self.decl_arg(rd), loc: cx.floc };
-            let r = self.visit_expanded(cx, plval, &sub);
+            let r = self.collect_cmp_subobj_attempts(cx, |s, cx| s.visit_expanded(cx, plval, &sub));
             let _ = res.add(r);
         }
         res
@@ -213,7 +232,7 @@ impl Sema<'_, '_> {
                 None => self.ty_arg(bty),
             };
             let sub = Subobj { kind: 2, decl, loc: bloc };
-            let r = self.visit_subobject(cx, t, &sub);
+            let r = self.collect_cmp_subobj_attempts(cx, |s, cx| s.visit_subobject(cx, t, &sub));
             cx.subobj_index += 1;
             if res.add(r) {
                 return true;
@@ -247,7 +266,7 @@ impl Sema<'_, '_> {
             }
             let t = self.ast.types.qualify(fty, q);
             let sub = Subobj { kind: 1, decl: self.decl_arg(fd), loc: n.loc() };
-            let r = self.visit_subobject(cx, t, &sub);
+            let r = self.collect_cmp_subobj_attempts(cx, |s, cx| s.visit_subobject(cx, t, &sub));
             cx.subobj_index += 1;
             if res.add(r) {
                 return true;

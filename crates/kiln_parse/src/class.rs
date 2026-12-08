@@ -2104,6 +2104,7 @@ impl Parser<'_, '_> {
                 self.skip_to_semi();
                 return;
             }
+            let decl_mark = self.s.written_place_mark();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
                 self.parse_declarator_in_group(&ds, &mut d);
@@ -2115,6 +2116,11 @@ impl Parser<'_, '_> {
             let base = *base_ty.get_or_insert_with(|| self.member_base_type(&ds, &d));
             self.repeat_member_declspec_errors(&ds, &d, first, &mut restrict_error);
             let is_fn = d.is_function_declarator();
+            let fn_place = if is_fn {
+                ds_place.or_else(|| self.s.written_type_place_since(decl_mark))
+            } else {
+                ds_place
+            };
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
@@ -2140,7 +2146,7 @@ impl Parser<'_, '_> {
                     &d,
                     parts,
                     (begin, specs_end),
-                    ds_place,
+                    fn_place,
                 );
                 return;
             }

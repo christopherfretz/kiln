@@ -308,11 +308,11 @@ impl Sema<'_, '_> {
             && let Some(ex) = e
         {
             let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-            self.note_expr_type_place(ex, place);
+            self.note_expr_row_place(ex, place);
             if let Some(px) = peeled_expr
                 && px != ex
             {
-                self.note_expr_type_place(px, place);
+                self.note_expr_row_place(px, place);
             }
         }
     }
@@ -2037,43 +2037,12 @@ impl Sema<'_, '_> {
             );
         }
         for (_, loc, keys) in self.key_scopes.expr_attempts.values() {
-            for &key in keys {
+            for &a in keys {
                 emit_err(
                     sm.spelling_loc(*loc),
                     format!(
                         "dangling expression attempt hand-over for key {} left at end of TU",
-                        key.index()
-                    ),
-                );
-            }
-        }
-
-        for &(place, key, range) in wr.verify_link_ranges() {
-            if !wr.is_selection_place_live(place) || !wr.subst_attempts_at(place).contains(&key) {
-                continue;
-            }
-            let place_loc = match place {
-                kiln_ast::written_refs::SelectionPlace::Written(id) => wr.get(id).range.lo,
-                kiln_ast::written_refs::SelectionPlace::Spec(id) => {
-                    wr.get(wr.spec(id).entry).range.lo
-                }
-                kiln_ast::written_refs::SelectionPlace::SpecEntry { entry, .. } => {
-                    wr.get(entry).range.lo
-                }
-                kiln_ast::written_refs::SelectionPlace::TokenLess(id) => wr.token_less(id).loc,
-                kiln_ast::written_refs::SelectionPlace::Subst(_) => continue,
-            };
-            if let (Some((pf, po)), Some((lf, lo)), Some((hf, hi))) = (
-                sm.offset_of(sm.expansion_loc(place_loc)),
-                sm.offset_of(sm.expansion_loc(range.lo)),
-                sm.offset_of(sm.expansion_loc(range.hi)),
-            ) && (pf != lf || pf != hf || po < lo || po > hi)
-            {
-                emit_err(
-                    sm.spelling_loc(place_loc),
-                    format!(
-                        "selection attempt link ({place:?}, key {}) lies outside attaching construct range",
-                        key.index()
+                        a.key().index()
                     ),
                 );
             }

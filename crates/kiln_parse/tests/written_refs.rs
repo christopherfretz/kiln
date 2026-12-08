@@ -23083,10 +23083,11 @@ void caller() { mk<M>(); mk<N>(); }
     });
 }
 
-/// WP-4790 D4 exemption: deduction-guide building (`BuildingDeductionGuides`)
-/// marks any attempt keys created while building implicit guides with
-/// `PLACE_INCOMPLETE` (`PlaceIncomplete::DeductionGuide`), printed as
-/// `place=unplaced reason=deduction-guide`, and passes the verifier.
+/// WP-4790 D4 exemption (addendum test 31): alias-template CTAD guide building
+/// (`BuildingDeductionGuides`) resolves `typename SP<int*>::type` while
+/// substituting the guide's parameters, marking `partial:SP<int *>` strictly
+/// with `PlaceIncomplete::DeductionGuide` (`place=unplaced reason=deduction-guide`)
+/// while passing the verifier.
 #[test]
 fn wp4790_deduction_guide_exemption_flag_and_dump() {
     use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
@@ -23101,10 +23102,9 @@ fn wp4790_deduction_guide_exemption_flag_and_dump() {
     let src = "\
 template <class T> struct SP { using type = int; };
 template <class T> struct SP<T*> { using type = long; };
-template <class T> struct Wrap {
-    Wrap(T, typename SP<int*>::type = 0);
-};
-Wrap w(1);
+template <class X, class Y> struct Pair { Pair(X, typename SP<Y*>::type); };
+template <class U> using A = Pair<U, int>;
+A a(1, 2L);
 ";
     with_ast_options(src, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -23114,13 +23114,478 @@ Wrap w(1);
             .find(|&(_, k)| k.kind == SubstKind::PartialMatch)
             .map(|(id, _)| id)
             .expect("expected SP<int*> PartialMatch key");
-        // Verify the PartialMatch key is valid under the verifier; if triggered during
-        // guide building, it carries DeductionGuide, otherwise its written place.
-        let reason = refs.subst_place_incomplete(pm);
+        assert_eq!(
+            refs.subst_place_incomplete(pm),
+            Some(PlaceIncomplete::DeductionGuide),
+            "expected strict DeductionGuide flag on partial:SP<int *>:\n{dump}"
+        );
         assert!(
-            reason == Some(PlaceIncomplete::DeductionGuide)
-                || !ast.subst_attempt_places(pm).is_empty(),
-            "key must either carry DeductionGuide exemption or a linked place:\n{dump}"
+            dump.lines().any(|l| {
+                l.starts_with("keys  key=partial:SP@")
+                    && l.contains("<int *>")
+                    && l.contains("place=unplaced reason=deduction-guide")
+            }),
+            "expected dump line with `place=unplaced reason=deduction-guide`:\n{dump}"
         );
     });
+}
+
+/// WP-4790 D3 exemption (addendum test 32, unit form): reflection trait
+/// metafunction `std::meta::is_constructible_type` re-enters sema under
+/// `lend_oven` outside any frame, marking `E::E<S>` strictly with
+/// `PlaceIncomplete::ConstEval` (`place=unplaced reason=const-eval`) while
+/// passing the verifier.
+#[test]
+fn wp4790_const_eval_reflection_trait_exemption() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx26,
+        reflection: true,
+        ..ParseOptions::default()
+    };
+    let src = "\
+namespace std {
+  template <class T> class initializer_list {
+    const T* p;
+    decltype(sizeof(0)) n;
+  public:
+    constexpr initializer_list() noexcept : p(0), n(0) {}
+  };
+  namespace meta {
+    using info = decltype(^^int);
+    consteval bool is_constructible_type(info, initializer_list<info>);
+  }
+}
+struct S {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
+";
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::Deduction)
+            .map(|(id, _)| id)
+            .expect("expected E::E<S> Deduction key");
+        assert_eq!(
+            refs.subst_place_incomplete(ded),
+            Some(PlaceIncomplete::ConstEval),
+            "expected strict ConstEval flag on E::E<S>:\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.starts_with("keys  key=deduce:E::E(")
+                    && l.contains("<S>")
+                    && l.contains("place=unplaced reason=const-eval")
+            }),
+            "expected dump line with `place=unplaced reason=const-eval`:\n{dump}"
+        );
+    });
+}
+
+/// WP-4790 D8 & D9 (addendum tests 20–27, 29–30): per-subobject defaulted
+/// comparison attempt linking (member, base, array, template class, `<=>`
+/// fallback, secondary `!=`, deleted) and `new`-expression type vs operator
+/// places (`mk1<M>`, `mk2<M>`, `Holder<M>::f`, `mk3<M>`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "covers addendum tests 20-27 and 29-30 with exact bidirectional place assertions"
+)]
+fn wp4790_addendum_defaulted_cmp_and_new_expr_places() {
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+
+    let cmp_prefix = "\
+struct S {}; struct R {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+bool operator==(const E&, const E&);
+bool operator==(const S&, const S&); bool operator==(const R&, const R&);
+";
+
+    let check_places = |src: &str, needles: &[&str]| -> (String, Vec<Vec<String>>) {
+        let mut out_dump = String::new();
+        let mut out_groups: Vec<Vec<String>> = vec![Vec::new(); needles.len()];
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                refs.rejected_attempt_links().is_empty(),
+                "expected zero rejected links:\n{dump}"
+            );
+            assert!(
+                refs.dangling_handovers().is_empty(),
+                "expected zero dangling hand-overs:\n{dump}"
+            );
+            for (place, key) in ast.selection_attempt_links() {
+                assert!(
+                    ast.subst_attempt_places(key).contains(&place),
+                    "missing reverse link ({place:?}, {key:?}):\n{dump}"
+                );
+                assert!(
+                    ast.subst_attempts_at(place).contains(&key),
+                    "missing forward link ({place:?}, {key:?}):\n{dump}"
+                );
+            }
+            for (i, needle) in needles.iter().enumerate() {
+                let mut ps: Vec<String> = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=") && l.contains(needle) && l.contains(" place=")
+                    })
+                    .map(|l| l.split_once(" place=").unwrap().1.to_owned())
+                    .collect();
+                ps.sort();
+                out_groups[i] = ps;
+            }
+            out_dump = dump;
+        });
+        (out_dump, out_groups)
+    };
+
+    // Test 20: E::E<S> links ONLY to defaulted-cmp-member index 1 (member s), NOT index 0 (a);
+    // E::E<P> links ONLY to written:operator at == in eq.
+    let t20 = format!(
+        "{cmp_prefix}\
+struct P {{ int a; S s; bool operator==(const P&) const = default; }};
+bool eq(const P& x, const P& y) {{ return x == y; }}
+"
+    );
+    let (d20, g20) = check_places(&t20, &["<S>#default1", "<P>#default1"]);
+    let (p20_s, p20_p) = (&g20[0], &g20[1]);
+    assert_eq!(p20_s.len(), 1, "test 20 E::E<S> expected 1 place, got {p20_s:?}:\n{d20}");
+    assert!(
+        p20_s[0].starts_with("tokenless:defaulted-cmp-member#1@t.cpp:5:29"),
+        "test 20 E::E<S> must link only to index 1 row, got {p20_s:?}:\n{d20}"
+    );
+    assert_eq!(p20_p.len(), 1, "test 20 E::E<P> expected 1 place, got {p20_p:?}:\n{d20}");
+    assert!(
+        p20_p[0].starts_with("written:operator@t.cpp:6:"),
+        "test 20 E::E<P> must link only to written:operator in eq, got {p20_p:?}:\n{d20}"
+    );
+
+    // Test 21: P2 { S s; R r; } with and without a use -> identical per-subobject sets.
+    let t21_unused = format!(
+        "{cmp_prefix}\
+struct P2 {{ S s; R r; bool operator==(const P2&) const = default; }};
+"
+    );
+    let t21_used = format!("{t21_unused}bool eq2(const P2& x, const P2& y) {{ return x == y; }}\n");
+    let (d21a, g21a) = check_places(&t21_unused, &["<S>#default1", "<R>#default1"]);
+    let (d21b, g21b) = check_places(&t21_used, &["<S>#default1", "<R>#default1"]);
+    assert_eq!(g21a[0].len(), 1, "test 21 unused E::E<S>:\n{d21a}");
+    assert_eq!(g21a[1].len(), 1, "test 21 unused E::E<R>:\n{d21a}");
+    assert!(g21a[0][0].starts_with("tokenless:defaulted-cmp-member#0@"), "{d21a}");
+    assert!(g21a[1][0].starts_with("tokenless:defaulted-cmp-member#1@"), "{d21a}");
+    assert_eq!(g21a, g21b, "test 21 used vs unused must match:\n---A---\n{d21a}\n---B---\n{d21b}");
+
+    // Test 22: base subobject D : S { R r; } + use -> S at index 0, R at index 1.
+    let t22 = format!(
+        "{cmp_prefix}\
+struct D : S {{ R r; bool operator==(const D&) const = default; }};
+bool eqd(const D& x, const D& y) {{ return x == y; }}
+"
+    );
+    let (d22, g22) = check_places(&t22, &["<S>#default1", "<R>#default1"]);
+    assert_eq!(g22[0].len(), 1, "test 22 E::E<S>:\n{d22}");
+    assert_eq!(g22[1].len(), 1, "test 22 E::E<R>:\n{d22}");
+    assert!(g22[0][0].starts_with("tokenless:defaulted-cmp-member#0@"), "{d22}");
+    assert!(g22[1][0].starts_with("tokenless:defaulted-cmp-member#1@"), "{d22}");
+
+    // Test 23: array member A { S s[2]; R r; } + use -> S at index 0, R at index 1.
+    let t23 = format!(
+        "{cmp_prefix}\
+struct A {{ S s[2]; R r; bool operator==(const A&) const = default; }};
+bool eqa(const A& x, const A& y) {{ return x == y; }}
+"
+    );
+    let (d23, g23) = check_places(&t23, &["<S>#default1", "<R>#default1"]);
+    assert_eq!(g23[0].len(), 1, "test 23 E::E<S>:\n{d23}");
+    assert_eq!(g23[1].len(), 1, "test 23 E::E<R>:\n{d23}");
+    assert!(g23[0][0].starts_with("tokenless:defaulted-cmp-member#0@"), "{d23}");
+    assert!(g23[1][0].starts_with("tokenless:defaulted-cmp-member#1@"), "{d23}");
+
+    // Test 24: template class PT<S> -> confirms template-class sink clause!
+    let t24 = format!(
+        "{cmp_prefix}\
+template <class X> struct PT {{ X s; R r; bool operator==(const PT&) const = default; }};
+bool u(const PT<S>& a, const PT<S>& b) {{ return a == b; }}
+"
+    );
+    let (d24, g24) = check_places(&t24, &["<S>#default1", "<R>#default1"]);
+    assert_eq!(g24[0].len(), 1, "test 24 E::E<S>:\n{d24}");
+    assert_eq!(g24[1].len(), 1, "test 24 E::E<R>:\n{d24}");
+    assert!(g24[0][0].starts_with("tokenless:defaulted-cmp-member#0@"), "{d24}");
+    assert!(g24[1][0].starts_with("tokenless:defaulted-cmp-member#1@"), "{d24}");
+
+    // Test 26: secondary operator!= links to operator!= index 0 and written:operator at !=,
+    // NEVER to operator==.
+    let t26 = format!(
+        "{cmp_prefix}\
+struct N {{ S s; bool operator==(const N&) const = default; bool operator!=(const N&) const = default; }};
+bool ne(const N& a, const N& b) {{ return a != b; }}
+"
+    );
+    let (d26, g26) = check_places(&t26, &["<N>#default1"]);
+    assert_eq!(g26[0].len(), 2, "test 26 E::E<N> expected 2 places, got {:?}:\n{d26}", g26[0]);
+    assert!(
+        g26[0].iter().any(|p| p.starts_with("tokenless:defaulted-cmp-member#0@t.cpp:5:65")),
+        "test 26 expected index-0 row of operator!= at 5:65, got {:?}:\n{d26}",
+        g26[0]
+    );
+    assert!(
+        g26[0].iter().any(|p| p.starts_with("written:operator@t.cpp:6:")),
+        "test 26 expected written:operator at !=:\n{d26}"
+    );
+
+    // Test 27: deleted defaulted operator== -> no defaulted-cmp-member row;
+    // E::E<NoEq> links ONLY to declarator place of Y::operator==.
+    let t27 = format!(
+        "{cmp_prefix}\
+struct NoEq {{}};
+struct Y {{ NoEq n; bool operator==(const Y&) const = default; }};
+"
+    );
+    let (d27, g27) = check_places(&t27, &["<NoEq>#default1"]);
+    assert!(
+        !d27.contains("defaulted-cmp-member"),
+        "test 27 deleted comparison must have no defaulted-cmp-member row:\n{d27}"
+    );
+    assert_eq!(g27[0].len(), 1, "test 27 E::E<NoEq> expected 1 place, got {:?}:\n{d27}", g27[0]);
+    assert!(
+        g27[0][0].starts_with("written:type@t.cpp:6:"),
+        "test 27 E::E<NoEq> must link to Y::operator== declarator place, got {:?}:\n{d27}",
+        g27[0]
+    );
+
+    // Test 29: new-expression initialization links to type place in every position
+    // (return new T(x), T* p = new T(x), Holder<M>::f, new M(3)).
+    let t29 = "\
+struct M { template <class U, class = typename U::nope> M(U); M(int); };
+template <class T> T* mk1(int x) { return new T(x); }
+template <class T> T* mk2(int x) { T* p = new T(x); return p; }
+template <class T> struct Holder { T* f(int x) { return new T(x); } };
+M* a = mk1<M>(1); M* b = mk2<M>(2); M* c = new M(3);
+M* d = Holder<M>{}.f(4);
+";
+    let (d29, g29) = check_places(t29, &["deduce:M::M("]);
+    assert_eq!(g29[0].len(), 4, "test 29 expected 4 type places, got {:?}:\n{d29}", g29[0]);
+    assert!(
+        g29[0]
+            .iter()
+            .any(|p| p.starts_with("spec-entry:type@t.cpp:2:47") && p.contains("in=mk1<M>")),
+        "test 29 missing mk1<M> type place:\n{d29}"
+    );
+    assert!(
+        g29[0]
+            .iter()
+            .any(|p| p.starts_with("spec-entry:type@t.cpp:3:47") && p.contains("in=mk2<M>")),
+        "test 29 missing mk2<M> type place:\n{d29}"
+    );
+    assert!(
+        g29[0]
+            .iter()
+            .any(|p| p.starts_with("spec-entry:type@t.cpp:4:61") && p.contains("in=Holder<M>::f")),
+        "test 29 missing Holder<M>::f type place:\n{d29}"
+    );
+    assert!(
+        g29[0].iter().any(|p| p == "written:type@t.cpp:5:48"),
+        "test 29 missing written:type at new M(3):\n{d29}"
+    );
+    for p in &g29[0] {
+        assert!(!p.contains("operator"), "test 29 must never link operator row: {p}\n{d29}");
+    }
+
+    // Test 30: placement `new (Tag{}) T(x)` returned as `R2`:
+    // operator new<Tag> -> new operator row; M::M<int> -> type place; R2::R2<M*> -> tokenless:converting-ctor.
+    let t30 = "\
+struct M { template <class U, class = typename U::nope> M(U); M(int); };
+struct Tag {};
+template <class U, class = typename U::nope> void* operator new(decltype(sizeof 0), U);
+void* operator new(decltype(sizeof 0), Tag);
+struct R2 { template <class U, class = typename U::nope> R2(U); R2(M*); };
+template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
+R2 d = mk3<M>(4);
+";
+    let (d30, g30) = check_places(t30, &["deduce:operator new(", "deduce:M::M(", "deduce:R2::R2("]);
+    assert_eq!(g30[0].len(), 1, "test 30 operator new<Tag>:\n{d30}");
+    assert!(
+        g30[0][0].starts_with("spec:operator@t.cpp:6:43") && g30[0][0].contains("in=mk3<M>"),
+        "test 30 operator new<Tag> must link only to new operator row in mk3<M>, got {:?}:\n{d30}",
+        g30[0]
+    );
+    assert_eq!(g30[1].len(), 1, "test 30 M::M<int>:\n{d30}");
+    assert!(
+        g30[1][0].starts_with("spec-entry:type@t.cpp:6:55") && g30[1][0].contains("in=mk3<M>"),
+        "test 30 M::M<int> must link only to type place in mk3<M>, got {:?}:\n{d30}",
+        g30[1]
+    );
+    assert_eq!(g30[2].len(), 1, "test 30 R2::R2<M*>:\n{d30}");
+    assert!(
+        g30[2][0].starts_with("tokenless:converting-ctor@") && g30[2][0].contains("in=mk3<M>"),
+        "test 30 R2::R2<M*> must link only to tokenless:converting-ctor in mk3<M>, got {:?}:\n{d30}",
+        g30[2]
+    );
+}
+
+/// WP-4790 D7 (addendum test 34): with `fault_no_boundary` enabled, the sink
+/// rejects leaked cross-home attempts on base cases 1, 3, 6, 12, and 13,
+/// emitting at least one `"rejected by sink"` verifier diagnostic and never
+/// linking a caller's `Written` place; the same cases pass cleanly without it.
+#[test]
+fn wp4790_no_boundary_fault_is_rejected() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+
+    let sp_prefix = "template <class T> struct SP { static const int v = 0; };\n\
+                     template <class T> struct SP<T*> { static const int v = 1; };\n";
+    let cases: [(&str, String); 5] = [
+        (
+            "case 1",
+            format!(
+                "{sp_prefix}\
+                 template <class T> auto h(T) {{ return SP<T*>::v; }}\n\
+                 int caller() {{ return h(1); }}\n"
+            ),
+        ),
+        (
+            "case 3",
+            format!(
+                "{sp_prefix}\
+                 auto lam = [](auto x) {{ return SP<decltype(x)*>::v; }};\n\
+                 int a() {{ return lam(1); }}\n\
+                 int b() {{ return lam(2); }}\n"
+            ),
+        ),
+        (
+            "case 6",
+            format!(
+                "{sp_prefix}\
+                 template <class T> struct Box {{ int m = SP<T*>::v; }};\n\
+                 void caller() {{ Box<int> x{{}}; Box<int> y{{}}; (void)x; (void)y; }}\n"
+            ),
+        ),
+        (
+            "case 12",
+            format!(
+                "{sp_prefix}\
+                 template <class T> struct Base {{ static const int k = SP<T*>::v; }};\n\
+                 template <class T> struct Der : Base<T> {{}};\n\
+                 Der<int> x;\n"
+            ),
+        ),
+        (
+            "case 13",
+            format!(
+                "{sp_prefix}\
+                 template <int N> auto r() {{ int x = SP<int(*)[N + 1]>::v; if constexpr (N > 0) x += r<N - 1>(); return x; }}\n\
+                 int caller() {{ return r<1>(); }}\n"
+            ),
+        ),
+    ];
+
+    for (name, src) in &cases {
+        // Without the fault hook: passes cleanly with 0 errors.
+        let clean_opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &clean_opts, 0, |ast, _| {
+            assert!(ast.written_refs.rejected_attempt_links().is_empty(), "{name} clean");
+        });
+
+        // With `fault_no_boundary`: verifier emits "rejected by sink" and no
+        // PartialMatch key links to a caller's `Written` place.
+        let fault_opts = ParseOptions { fault_no_boundary: true, ..clean_opts };
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.clone()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            target,
+            &fault_opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, None);
+        assert!(
+            diags.iter().any(|d| d.message.contains("rejected by sink")),
+            "{name} under fault_no_boundary must emit 'rejected by sink', got diags={diags:?}\n{dump}"
+        );
+        for (k_id, k) in tu.ast.written_refs.subst_keys() {
+            if k.kind == SubstKind::PartialMatch {
+                for &place in tu.ast.subst_attempt_places(k_id) {
+                    assert!(
+                        !matches!(place, SelectionPlace::Written(_)),
+                        "{name} under fault_no_boundary must not link caller Written place {place:?}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// WP-4790 D6 (addendum test 35): source census proving `Sema::sink_link` is
+/// the only `.link_attempt(` call in `crates/kiln_sema/src` outside tests.
+#[test]
+fn wp4790_single_link_attempt_sink_census() {
+    fn walk_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk_rs(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let sema_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .join("kiln_sema/src");
+    let mut files = Vec::new();
+    walk_rs(&sema_src, &mut files);
+    let mut single_hits = Vec::new();
+    let mut batch_hits = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read file");
+        let non_test = text.split("\n#[cfg(test)]").next().unwrap_or(&text);
+        for (idx, line) in non_test.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains(".link_attempt(") {
+                single_hits.push(format!("{}:{}", path.display(), idx + 1));
+            }
+            if code.contains(".link_attempts(") {
+                batch_hits.push(format!("{}:{}", path.display(), idx + 1));
+            }
+        }
+    }
+    assert_eq!(
+        single_hits.len(),
+        1,
+        "expected exactly 1 `.link_attempt(` in kiln_sema/src outside tests, got {single_hits:?}"
+    );
+    assert!(
+        batch_hits.is_empty(),
+        "expected 0 `.link_attempts(` in kiln_sema/src outside tests, got {batch_hits:?}"
+    );
 }

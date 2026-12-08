@@ -94,17 +94,12 @@ impl Sema<'_, '_> {
     fn finish_written_oper_attempts(
         &mut self,
         before: usize,
-        mut attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
+        mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
     ) {
         let more = self.take_expr_attempts(extra);
         if !more.is_empty() {
-            for &k in &more {
-                if !attempts.contains(&k) {
-                    attempts.push(k);
-                }
-            }
-            self.recycle_attempt_vec(more);
+            self.merge_attempts(&mut attempts, more);
         }
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
@@ -131,17 +126,12 @@ impl Sema<'_, '_> {
     fn finish_spec_oper_attempts(
         &mut self,
         before: usize,
-        mut attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
+        mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
     ) {
         let more = self.take_expr_attempts(extra);
         if !more.is_empty() {
-            for &k in &more {
-                if !attempts.contains(&k) {
-                    attempts.push(k);
-                }
-            }
-            self.recycle_attempt_vec(more);
+            self.merge_attempts(&mut attempts, more);
         }
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
@@ -211,9 +201,9 @@ impl Sema<'_, '_> {
             && let Some((id, _)) = self.ast.written_refs.entry_id_at(before)
         {
             let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-            self.note_expr_type_place(e, place);
+            self.note_expr_row_place(e, place);
             if x != e {
-                self.note_expr_type_place(x, place);
+                self.note_expr_row_place(x, place);
             }
         }
         self.finish_written_oper_attempts(before, attempts, x);
@@ -422,6 +412,11 @@ impl Sema<'_, '_> {
                 if let Some(id) = id {
                     self.ast.written_refs.set_how(id, RefLookup::Qualified);
                     self.ast.written_refs.set_using_directive(id, None);
+                    let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+                    self.note_expr_row_place(e, place);
+                    if x != e {
+                        self.note_expr_row_place(x, place);
+                    }
                 }
             }
             None if self.written_alloc_dependent(x) => {

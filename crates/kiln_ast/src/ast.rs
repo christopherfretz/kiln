@@ -1762,7 +1762,6 @@ impl Ast {
         place: crate::written_refs::SelectionPlace,
         key: crate::written_refs::SubstKeyId,
         owner: crate::written_refs::AttemptOwner,
-        construct_range: Option<kiln_source::Span>,
     ) -> bool {
         let decls = &self.decls;
         let redecls = &self.redecls;
@@ -1806,7 +1805,7 @@ impl Ast {
             }
         };
         let parent_ctx = |d: DeclId| decls.get(d).ctx();
-        self.written_refs.link_attempt(place, key, owner, construct_range, first, parent_ctx)
+        self.written_refs.link_attempt(place, key, owner, first, parent_ctx)
     }
 
     /// Batch wrapper around [`Self::link_attempt`].
@@ -1815,10 +1814,9 @@ impl Ast {
         place: crate::written_refs::SelectionPlace,
         keys: &[crate::written_refs::SubstKeyId],
         owner: crate::written_refs::AttemptOwner,
-        construct_range: Option<kiln_source::Span>,
     ) {
         for &key in keys {
-            let _ = self.link_attempt(place, key, owner, construct_range);
+            let _ = self.link_attempt(place, key, owner);
         }
     }
 

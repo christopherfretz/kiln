@@ -12941,20 +12941,31 @@ special-member, type-trait, and partial-specialization match attempts:
   - `Subst(SubstKeyId)` — an enclosing substitution key whose own substitution
     tried the candidate (concept satisfaction, alias, default argument, NTTP
     type, partial match, or outer deduction).
-- **Home derivation (`selection_home`) and checked sink (`link_attempt`):**
+- **Home derivation (`selection_home`), note-time stamps (`NotedAttempt`), and
+  single checked sink (`sink_attempt` / `link_attempt`):**
   every attempt belongs to a single home derived purely from the active
   instantiation frame stack (`inst.stack.frames`), synthesized special-member
   stack (`synth`), and constant-evaluation re-entry stamps (`lend_oven`):
   `Exempt(ConstEval)` (constant evaluation outside any instantiation/synth
-  frame), `Exempt(DeductionGuide)` (implicit deduction-guide building),
-  `Key(scope)` (innermost recording key scope), `Entity { entity, synth_class }`
-  (innermost entity instantiation or synthesized member body), or `Unit`
-  (top-level parsing/checking). A single checked sink
-  `Ast::link_attempt(place, key, owner, range)` rejects any place whose owning
-  entity does not match the attempt's home (recording the mismatch and marking
-  the key `PLACE_INCOMPLETE`), so attempts inside a cached specialization or
-  synthesized member can never leak outward to the caller, requester, or an
-  enclosing scope.
+  frame, e.g. reflection trait queries under `lend_oven`),
+  `Exempt(DeductionGuide)` (alias-template CTAD guide building),
+  `Key(scope)` (innermost recording key scope, disambiguated by stack index and
+  monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
+  instantiation or synthesized member body), or `Unit` (top-level
+  parsing/checking). Every noted attempt carries its note-time home in a
+  module-private `NotedAttempt { key, home }` (stamped only by `stamp_attempt`
+  at note/completion time, or restamped by `rehome` at a keyless key-scope
+  close). Propagation, stashing, taking, draining, and merging preserve that
+  stamp. A single sink `Sema::sink_attempt` (holding the only call to
+  `Ast::link_attempt(place, key, owner)` in `kiln_sema` outside tests) routes
+  solely by the attempt's carried stamp and rejects any place whose owning
+  entity does not match, any stale key scope, or any invalid restamp
+  (recording `(Option<SelectionPlace>, SubstKeyId, AttemptOwner)` in
+  `rejected_attempt_links` and marking the key `PLACE_INCOMPLETE(Unplaced)`),
+  so attempts inside a cached specialization or synthesized member can never
+  leak outward to the caller, requester, or an enclosing scope. Debug assertion
+  I5 verifies in the note path that when no home boundary separates a collector
+  from the current point, the collector's home equals the current home.
 - **Routing rules (R1–R5):**
   - *R1 (direct note):* attempts noted in `Exempt(r)` mark `PLACE_INCOMPLETE(r)`;
     attempts in `Key(s)` go to the innermost collector in `s` or `s.attempt_keys`;
@@ -12962,21 +12973,27 @@ special-member, type-trait, and partial-specialization match attempts:
     opened without crossing a home boundary, else mark `PLACE_INCOMPLETE(Unplaced)`.
   - *R2 (explicit collectors):* selection sites push an explicit collector and
     attach its attempts to the construct's own place; if a key scope closes
-    without committing a key, its attempts return to the collector open when
-    the scope opened (or the enclosing home).
+    without committing a key, its attempts are restamped (`rehome`) to the
+    enclosing home and returned to the collector open when the scope opened (or
+    routed in the enclosing home).
   - *R3 (completions):* every site requiring a class or variable specialization
-    `C` complete links `C`'s `PartialMatch` keys at that site's declared place
-    inside the site's own home, regardless of whether `C` was newly instantiated
-    or reused from cache.
+    `C` complete stamps and links `C`'s `PartialMatch` keys at that site's
+    declared place inside the site's own home, regardless of whether `C` was
+    newly instantiated or reused from cache.
   - *R4 (carried pattern places):* dependent declarations, bases,
-    mem-initializers, and expressions record their pattern `WrittenRefId` in
-    `PatternNode::{DeclType, Base, MemInit, ExprType}` (carried through PCH
-    snapshots and BMI images) so specializations resolve `SpecEntry` places
-    deterministically across textual includes, PCH, and module images.
+    mem-initializers, type-naming expressions, and operand/operator/callee
+    expressions record their pattern `WrittenRefId` in
+    `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` (carried
+    through PCH snapshots and BMI images) so specializations resolve
+    `SpecEntry` places deterministically across textual includes, PCH, and
+    module images. `PatternNode::ExprType` holds type-naming constructs only
+    (casts, `new`, `sizeof`/`alignof`, `typeid`); operand, operator, callee,
+    and member rows live in `PatternNode::ExprRow` (read by `expr_row_place`).
   - *R5 (boundary stamps):* collectors, declared places, and `expr_attempts`
-    hand-overs are stamped with `(frames, synth, keys)` depths so they never
-    cross a home boundary, and any `expr_attempts` hand-over that survives home
-    exit or end-of-TU is flagged as a dangling hand-over by the verifier.
+    hand-overs are stamped with `(frames, synth, const_eval, scopes, spec_key,
+    rebuild)` so they never cross a home boundary, and any `expr_attempts`
+    hand-over that survives home exit or end-of-TU is flagged as a dangling
+    hand-over by the verifier.
 - **Per-construct place rule:** every attempt links to the exact real
   `SelectionPlace` of the selection site inside its own home — never to an
   unrelated earlier declaration, requester, or caller:
@@ -12995,26 +13012,44 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Same-class copy-initialization* (which has no `ConvertingCtor` token-less
     row per §18.15.2, e.g., when a templated constructor `M(T&&)` is tried
     alongside `M(const M&)`):
-    - `return e;`: its own per-return site place — the `Spec(SpecRefId)`,
-      `SpecEntry`, or `Written(WrittenRefId)` of the return operand `e` at that
-      `return` statement (falling back to the declared return-type ref only when
-      `e` contains no written reference, such as `return *this;` or `return { ... };`).
+    - `return e;`: the conversion's `TokenLess` row
+      (`written_udc_token_less_place_since`), else `expr_row_place(e)` at that
+      `return` statement, else the declared return-type ref
+      (`decl_type_place(function)`). Inside instantiations, `e` is substituted
+      before the return's copy-init place is computed (R5).
     - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` (or
       `SpecEntry` inside a specialization) of the declarator's type specifier `M`.
     - call-argument copy-initialization `take(r)`: the call site's
       `Written(WrittenRefId)` (or `Spec(SpecRefId)` / `SpecEntry` inside an instantiation).
+  - *Defaulted comparisons (`==`, `<=>`, `!=`, `<`, `<=`, `>`, `>=`):*
+    attempts from both analysis (`analyze_cmp`, `explain_cmp_not_constexpr`) and
+    body synthesis (`build_cmp_body`, wrapped by `cmp_attempt_scope` so no
+    expression hand-over dangles at `pop_synth`) link **per subobject ordinal
+    `i`** to every live `DefaultedCmpMember` row with `cause = Decl(first(f))`
+    and `index = i` (two rows when `<=>` synthesizes `==` and `<`; index 0 for
+    secondary operators). When no row exists (a deleted comparison or skipped
+    row), attempts link to `decl_type_place(f)`, else propagate. The sink
+    accepts a `DefaultedCmpMember` row for any `Entity { entity, .. }` owner
+    with `first(cause) == first(entity)`, regardless of the row's `spec`.
+  - *`new`-expressions and `delete`-expressions:* a `new`-expression separates
+    its **operator place** (`new` keyword's `Written`/`Spec` operator row —
+    allocation/deallocation lookup and placement argument conversions) from its
+    **type place** (`PatternNode::ExprType` / `Written` / `SpecEntry` of the
+    allocated type — constructor selection and placeholder CTAD), in every
+    syntactic position (including `return new T(x);` in a template). `delete`
+    has only its operator place.
   - *Other compiler-initiated selections* (range-for hooks, structured-binding
-    hooks, `new`/`delete` allocators, coroutine hooks, and defaulted comparison
-    members): `TokenLess(TokenLessId)` of that hook's row (§18.15).
+    hooks, and coroutine hooks): `TokenLess(TokenLessId)` of that hook's row
+    (§18.15).
   - *Direct-initialization, direct-list-initialization, default/value
-    initialization, explicit/functional casts, `new T(...)`, `sizeof(T)`,
-    mem-initializers, and implicit special-member subobject operations:* the
-    exact `Written(WrittenRefId)` in non-template code (or inside a non-template
+    initialization, explicit/functional casts, `sizeof(T)`, mem-initializers,
+    and implicit special-member subobject operations:* the exact
+    `Written(WrittenRefId)` in non-template code (or inside a non-template
     class's synthesized special member) of the constructed type specifier, cast
-    target type, allocated type, `sizeof` operand type, mem-initializer target,
-    field type, or base specifier at that site. Inside template instantiations,
-    these constructs link to `SpecEntry { spec, entry }` (or `Spec(SpecRefId)`
-    when a per-specialization row exists).
+    target type, `sizeof` operand type, mem-initializer target, field type, or
+    base specifier at that site. Inside template instantiations, these
+    constructs link to `SpecEntry { spec, entry }` (or `Spec(SpecRefId)` when a
+    per-specialization row exists).
   - *Class and variable template partial-specialization selection
     (`PartialMatch`):* the exact completing or selecting site where partial
     specialization matching or cached reuse of the completed specialization
@@ -13080,16 +13115,17 @@ special-member, type-trait, and partial-specialization match attempts:
   consistency between `subst_attempts_at` and `subst_attempt_places`, live and
   in-bounds places, `Deduction`/`PartialMatch` key kind restriction, and
   absence of self-links (`SelectionPlace::Subst(k) -> k`); (2) owner agreement
-  (zero rejected links from `link_attempt`); (3) construct-range containment
-  when a construct range was supplied; (4) zero dangling `expr_attempts`
-  hand-overs at home exit or end-of-TU; and (5) completeness (every committed
-  `Deduction` and `PartialMatch` key has either at least one linked selection
-  place with no `Unplaced` flag, or an explicit `ConstEval`/`DeductionGuide`
-  exemption when `subst_keys_complete()`).
-- **Carriage:** PCH snapshots (`FORMAT_VERSION = 276`, `subst_place_attempts`,
-  `subst_place_incomplete`, and `PatternNode::{DeclType, Base, MemInit, ExprType}`)
-  and native module declaration images (`IMAGE_VERSION = 183`, `place_attempts`,
-  `place_incomplete`, and `nodes` tags `5`–`8`) carry, remap, and validate all
+  (zero rejected links from `sink_attempt` / `link_attempt`, verified in
+  isolation via the hidden `fault_no_boundary` test hook); (3) zero dangling
+  `expr_attempts` hand-overs at home exit or end-of-TU; and (4) completeness
+  (every committed `Deduction` and `PartialMatch` key has either at least one
+  linked selection place with no `Unplaced` flag, or an explicit
+  `ConstEval`/`DeductionGuide` exemption when `subst_keys_complete()`).
+- **Carriage:** PCH snapshots (`FORMAT_VERSION = 277`, `subst_place_attempts`,
+  `subst_place_incomplete`, and
+  `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
+  module declaration images (`IMAGE_VERSION = 184`, `place_attempts`,
+  `place_incomplete`, and `nodes` tags `5`–`9`) carry, remap, and validate all
   live links and incomplete flags.
 
 ### 18.15 Token-less selections (WP-3706)

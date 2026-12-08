@@ -591,7 +591,7 @@ impl Sema<'_, '_> {
         }
         let e = self.finish_member_winner(&m, d, f, loc);
         if let Some(w) = wref {
-            self.note_expr_type_place(e, Some(kiln_ast::written_refs::SelectionPlace::Written(w)));
+            self.note_expr_row_place(e, Some(kiln_ast::written_refs::SelectionPlace::Written(w)));
         }
         self.keep_template_id_end(x, e);
         self.ovl.resolved_member = Some(e);

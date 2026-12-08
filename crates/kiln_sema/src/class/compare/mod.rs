@@ -511,6 +511,12 @@ pub(crate) struct CompareState {
     /// of its pattern (clang instantiates it from the pattern's implicit
     /// declaration).
     pub implicit_eq: FxHashMap<DeclId, DeclId>,
+    /// Cache of `DefaultedCmpMember` token-less rows keyed by the first
+    /// declaration of the defaulted comparison: `(subobject_index, row_id)`
+    /// (WP-4790 D8). Transient; rebuilt on a miss from carried
+    /// `written_refs.token_less` rows (I4).
+    #[snap(skip)]
+    pub member_rows: FxHashMap<DeclId, Vec<(u32, kiln_ast::written_refs::TokenLessId)>>,
 }
 
 impl Sema<'_, '_> {
@@ -518,5 +524,98 @@ impl Sema<'_, '_> {
     /// synthesized, when the current context is the one it is resolved in.
     pub(crate) fn cmp_active(&self) -> Option<DeclId> {
         self.special.cmp.exclude.filter(|&(_, c)| c == self.ctx).map(|(f, _)| f)
+    }
+
+    /// Caches a freshly pushed `DefaultedCmpMember` row for defaulted
+    /// comparison `f` at subobject `index` (WP-4790 D8).
+    pub(crate) fn record_cmp_member_row(
+        &mut self,
+        f: DeclId,
+        index: u32,
+        id: kiln_ast::written_refs::TokenLessId,
+    ) {
+        let first = self.ast.first(f);
+        let list = self.special.cmp.member_rows.entry(first).or_default();
+        if !list.contains(&(index, id)) {
+            list.push((index, id));
+        }
+    }
+
+    /// Returns every live `DefaultedCmpMember` row with `cause = Decl(first(f))`
+    /// and `index == index`, rebuilding the cache from carried `token_less` rows
+    /// on a miss (WP-4790 D8, I4).
+    pub(crate) fn cmp_member_places(
+        &mut self,
+        f: DeclId,
+        index: u32,
+    ) -> Vec<kiln_ast::written_refs::SelectionPlace> {
+        use kiln_ast::written_refs::{SelectionPlace, TokenLessCause, TokenLessRole};
+        if !self.ast.written_refs.subst_keys_on() {
+            return Vec::new();
+        }
+        let first = self.ast.first(f);
+        if !self.special.cmp.member_rows.contains_key(&first) {
+            let len = self.ast.written_refs.token_less_len_raw();
+            for i in 0..len {
+                let Some((id, row)) = self.ast.written_refs.token_less_id_at(i) else { continue };
+                if row.role == TokenLessRole::DefaultedCmpMember
+                    && let TokenLessCause::Decl(d) = row.cause
+                {
+                    let fd = self.ast.first(d);
+                    let list = self.special.cmp.member_rows.entry(fd).or_default();
+                    if !list.contains(&(row.index, id)) {
+                        list.push((row.index, id));
+                    }
+                }
+            }
+        }
+        let Some(rows) = self.special.cmp.member_rows.get(&first) else {
+            return Vec::new();
+        };
+        let mut places = Vec::new();
+        for &(row_idx, tl_id) in rows {
+            if row_idx != index {
+                continue;
+            }
+            let place = SelectionPlace::TokenLess(tl_id);
+            if !self.ast.written_refs.is_selection_place_live(place) {
+                continue;
+            }
+            let row = self.ast.written_refs.token_less(tl_id);
+            if row.role == TokenLessRole::DefaultedCmpMember
+                && row.index == index
+                && matches!(row.cause, TokenLessCause::Decl(d) if self.ast.first(d) == first)
+                && !places.contains(&place)
+            {
+                places.push(place);
+            }
+        }
+        places
+    }
+
+    /// Attaches attempts collected for defaulted comparison `f` (at subobject
+    /// `index`, or `None` for the whole-body wrapper) by the D8 place rule.
+    pub(crate) fn attach_cmp_attempts(
+        &mut self,
+        f: DeclId,
+        index: Option<u32>,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some(i) = index {
+            let places = self.cmp_member_places(f, i);
+            if !places.is_empty() {
+                self.attach_selection_attempts_to_places(&places, attempts);
+                return;
+            }
+        }
+        if let Some(place) = self.decl_type_place(f) {
+            self.attach_selection_attempts(place, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
     }
 }

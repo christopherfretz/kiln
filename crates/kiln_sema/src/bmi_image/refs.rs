@@ -270,6 +270,11 @@ pub(super) enum NodeRec {
         entry: u32,
         expr: u32,
     },
+    /// Written operand/operator/callee row of an expression (`PatternNode::ExprRow`, WP-4790).
+    ExprRow {
+        entry: u32,
+        expr: u32,
+    },
     /// Base-specifier entry of a class pattern (`PatternNode::Base`, WP-4790).
     Base {
         entry: u32,
@@ -1591,6 +1596,10 @@ impl Writer<'_, '_, '_> {
                     let Ok(expr) = self.expr_word(e) else { continue };
                     NodeRec::ExprType { entry, expr }
                 }
+                PatternNode::ExprRow(e) => {
+                    let Ok(expr) = self.expr_word(e) else { continue };
+                    NodeRec::ExprRow { entry, expr }
+                }
                 PatternNode::Base(d, l) => {
                     let Some(decl) = self.ref_word(d) else { continue };
                     let Ok(loc) = self.ref_loc(l) else { continue };
@@ -1685,6 +1694,11 @@ fn encode_node(b: &mut Wr, n: &NodeRec) {
             b.u32(entry);
             b.u32(decl);
             b.u32(loc);
+        }
+        NodeRec::ExprRow { entry, expr } => {
+            b.u8(9);
+            b.u32(entry);
+            b.u32(expr);
         }
     }
 }
@@ -2182,6 +2196,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             6 => NodeRec::ExprType { entry: r.u32()?, expr: r.u32()? },
             7 => NodeRec::Base { entry: r.u32()?, decl: r.u32()?, loc: r.u32()? },
             8 => NodeRec::MemInit { entry: r.u32()?, decl: r.u32()?, loc: r.u32()? },
+            9 => NodeRec::ExprRow { entry: r.u32()?, expr: r.u32()? },
             _ => return bad("bad written-reference pattern node"),
         });
     }
@@ -2623,9 +2638,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     });
     let nx = img.bodies.exprs.len() as u32;
     let ok_nodes = t.nodes.iter().all(|n| match *n {
-        NodeRec::Expr { entry, expr } | NodeRec::ExprType { entry, expr } => {
-            entry < ne && expr < nx
-        }
+        NodeRec::Expr { entry, expr }
+        | NodeRec::ExprType { entry, expr }
+        | NodeRec::ExprRow { entry, expr } => entry < ne && expr < nx,
         NodeRec::Type { entry, ty, .. } => entry < ne && qref_ok(ty),
         NodeRec::Decl { entry, decl }
         | NodeRec::DeclType { entry, decl }
@@ -3335,6 +3350,7 @@ impl Sema<'_, '_> {
             NodeRec::ExprType { entry, expr } => {
                 (entry, PatternNode::ExprType(cx.built.expr(expr)))
             }
+            NodeRec::ExprRow { entry, expr } => (entry, PatternNode::ExprRow(cx.built.expr(expr))),
             NodeRec::Base { entry, decl, loc: l } => (entry, PatternNode::Base(dec(decl)?, loc(l))),
             NodeRec::MemInit { entry, decl, loc: l } => {
                 (entry, PatternNode::MemInit(dec(decl)?, loc(l)))

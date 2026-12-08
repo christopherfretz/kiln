@@ -347,7 +347,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
 /// Version 276 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key links in written references.
-pub(crate) const FORMAT_VERSION: u32 = 276;
+pub(crate) const FORMAT_VERSION: u32 = 277;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

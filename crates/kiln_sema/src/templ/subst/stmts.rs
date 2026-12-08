@@ -423,15 +423,10 @@ impl Substituter<'_, '_, '_> {
                         .with_selection_place(fn_ret_place, |s| s.act_on_return_list(&l, loc)));
                 }
                 let pat_v = v;
-                let spec_mark = self.sema.written_spec_len();
                 let v = self.opt_expr(v)?;
-                let ret_place = self
-                    .sema
-                    .written_spec_place_since(spec_mark)
-                    .or_else(|| pat_v.and_then(|pv| self.sema.expr_type_place(pv)))
-                    .or_else(|| {
-                        self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl))
-                    });
+                let ret_place = pat_v.and_then(|pv| self.sema.expr_row_place(pv)).or_else(|| {
+                    self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl))
+                });
                 Ok(self.sema.with_selection_place(ret_place, |s| s.act_on_return(v, loc)))
             }
             StmtKind::IfStmt => self.if_stmt(s),

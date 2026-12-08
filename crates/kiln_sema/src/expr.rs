@@ -4797,7 +4797,7 @@ impl Sema<'_, '_> {
         let lt = self.ety(l);
         let to = conv::strip_cv(self, lt);
         let assign_place = if self.current_selection_place().is_none() {
-            self.expr_type_place(l).or_else(|| self.expr_type_place(r))
+            self.expr_row_place(l).or_else(|| self.expr_row_place(r))
         } else {
             None
         };
@@ -5618,6 +5618,27 @@ impl Sema<'_, '_> {
         self.recover_err(&[c, t, f], loc)
     }
 
+    /// Selection place for a conditional-operator arm conversion: prefers
+    /// `primary`'s operand row, then type place (for temporary objects/casts),
+    /// then `secondary`'s, then the enclosing function's return type place.
+    fn cond_arm_place(
+        &self,
+        primary: ExprId,
+        secondary: ExprId,
+    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        let try_one = |e: ExprId| {
+            let p = self.ignore_paren_casts(e);
+            self.expr_row_place(e)
+                .or_else(|| self.expr_type_place(e))
+                .or_else(|| (p != e).then(|| self.expr_row_place(p)).flatten())
+                .or_else(|| (p != e).then(|| self.expr_type_place(p)).flatten())
+                .or_else(|| self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(p)))
+        };
+        try_one(primary)
+            .or_else(|| try_one(secondary))
+            .or_else(|| self.func.as_ref().and_then(|fn_s| self.decl_type_place(fn_s.decl)))
+    }
+
     /// [expr.cond]/4: the class-type arms converted to match each other
     /// (clang `TryClassUnification` both ways); `Err` carries the
     /// recovery expression after a diagnosed failure.
@@ -5641,17 +5662,7 @@ impl Sema<'_, '_> {
                 return Err(self.recover_err(&[c, t, f], loc));
             }
             (Ok(Some(ty)), Ok(None)) => {
-                let arm_place = self
-                    .expr_type_place(t)
-                    .or_else(|| self.expr_type_place(f))
-                    .or_else(|| {
-                        let pt = self.ignore_paren_casts(t);
-                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pt))
-                    })
-                    .or_else(|| {
-                        let pf = self.ignore_paren_casts(f);
-                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pf))
-                    });
+                let arm_place = self.cond_arm_place(t, f);
                 let tl_mark = self.written_token_less_len();
                 let res = self.with_selection_place(arm_place, |s| {
                     conv::implicit_convert(s, t, ty, ConvCtx::Initialization)
@@ -5671,17 +5682,7 @@ impl Sema<'_, '_> {
                 }
             }
             (Ok(None), Ok(Some(ty))) => {
-                let arm_place = self
-                    .expr_type_place(f)
-                    .or_else(|| self.expr_type_place(t))
-                    .or_else(|| {
-                        let pf = self.ignore_paren_casts(f);
-                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pf))
-                    })
-                    .or_else(|| {
-                        let pt = self.ignore_paren_casts(t);
-                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pt))
-                    });
+                let arm_place = self.cond_arm_place(f, t);
                 let tl_mark = self.written_token_less_len();
                 let res = self.with_selection_place(arm_place, |s| {
                     conv::implicit_convert(s, f, ty, ConvCtx::Initialization)
@@ -5914,21 +5915,25 @@ impl Sema<'_, '_> {
             // copy that may be elided (spec/sema-class.md §5.5).
             let mut arms = [t2, f2];
             let pre17 = self.std < kiln_lex::Std::Cxx17;
-            for a in &mut arms {
-                let glvalue = self.ast.exprs.get(*a).value_category().is_glvalue();
+            for i in 0..2 {
+                let a = arms[i];
+                let glvalue = self.ast.exprs.get(a).value_category().is_glvalue();
                 if !pre17 && !glvalue {
                     continue;
                 }
-                match conv::implicit_convert(self, *a, ty, ConvCtx::Initialization) {
+                let arm_place = self.cond_arm_place(a, arms[1 - i]);
+                match self.with_selection_place(arm_place, |s| {
+                    conv::implicit_convert(s, a, ty, ConvCtx::Initialization)
+                }) {
                     // The copy is a temporary destroyed at the end of the
                     // full-expression unless it initializes an object
                     // ([class.temporary]/4; clang: a bound
                     // `InitializeTemporary`), for a glvalue arm's copy as
                     // for the elidable copy of a prvalue arm.
-                    Ok(x) if !self.is_err_expr(x) && x != *a => {
-                        *a = self.maybe_bind_temporary(x);
+                    Ok(x) if !self.is_err_expr(x) && x != a => {
+                        arms[i] = self.maybe_bind_temporary(x);
                     }
-                    Ok(x) if !self.is_err_expr(x) => *a = x,
+                    Ok(x) if !self.is_err_expr(x) => arms[i] = x,
                     Ok(_) => return self.recover_err(&[c, t, f], loc),
                     Err(err) => return self.conv_failed(&err, t, f, loc),
                 }
@@ -6522,7 +6527,7 @@ impl Sema<'_, '_> {
             }
         }
         let call_place = if self.current_selection_place().is_none() {
-            self.expr_type_place(callee)
+            self.expr_row_place(callee)
         } else {
             None
         };
@@ -6899,7 +6904,7 @@ impl Sema<'_, '_> {
                             if !probe_attempts.is_empty() {
                                 if self.has_local_attempt_sink() {
                                     self.propagate_selection_attempts(probe_attempts);
-                                } else if let Some(p) = self.expr_type_place(callee) {
+                                } else if let Some(p) = self.expr_row_place(callee) {
                                     self.attach_selection_attempts(p, probe_attempts);
                                 } else {
                                     self.propagate_selection_attempts(probe_attempts);
@@ -6916,7 +6921,7 @@ impl Sema<'_, '_> {
                     let at = self.begin_loc(a);
                     let tl_mark = self.written_token_less_len();
                     let callee_place = self
-                        .expr_type_place(callee)
+                        .expr_row_place(callee)
                         .or_else(|| {
                             let c = self.ignore_paren_casts(callee);
                             self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
@@ -6974,7 +6979,7 @@ impl Sema<'_, '_> {
                         if !probe_attempts.is_empty() {
                             if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
-                            } else if let Some(p) = self.expr_type_place(callee) {
+                            } else if let Some(p) = self.expr_row_place(callee) {
                                 self.attach_selection_attempts(p, probe_attempts);
                             } else {
                                 self.propagate_selection_attempts(probe_attempts);
@@ -6991,7 +6996,7 @@ impl Sema<'_, '_> {
                 }
                 let tl_mark = self.written_token_less_len();
                 let arg_place = self
-                    .expr_type_place(callee)
+                    .expr_row_place(callee)
                     .or_else(|| {
                         let c = self.ignore_paren_casts(callee);
                         self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
@@ -7601,7 +7606,7 @@ impl Sema<'_, '_> {
             if !attempts.is_empty() {
                 if self.has_local_attempt_sink() {
                     self.propagate_selection_attempts(attempts);
-                } else if let Some(p) = self.expr_type_place(base) {
+                } else if let Some(p) = self.expr_row_place(base) {
                     self.attach_selection_attempts(p, attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);

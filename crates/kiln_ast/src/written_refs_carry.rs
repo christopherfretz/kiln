@@ -585,8 +585,6 @@ impl WrittenRefs {
             places_by_attempt,
             key_place_incomplete,
             rejected_attempt_links: Vec::new(),
-            verify_attempt_ranges: false,
-            verify_link_ranges: Vec::new(),
             dangling_handovers: Vec::new(),
         })
     }
@@ -3357,7 +3355,7 @@ mod tests {
         let spec_decl = refs.spec(s0).spec;
         let se0 = SelectionPlace::SpecEntry { spec: spec_decl, entry: w0 };
         let link = |r: &mut WrittenRefs, place, key, owner| {
-            assert!(r.link_attempt(place, key, owner, None, |d| d, |_| None));
+            assert!(r.link_attempt(place, key, owner, |d| d, |_| None));
         };
         link(refs, SelectionPlace::Written(w0), ded_key, crate::written_refs::AttemptOwner::Unit);
         link(refs, SelectionPlace::Written(w1), ded_key, crate::written_refs::AttemptOwner::Unit);

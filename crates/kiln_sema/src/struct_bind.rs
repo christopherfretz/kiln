@@ -903,7 +903,7 @@ impl Sema<'_, '_> {
         dty: QualType,
         (n, ts_class): (u64, DeclId),
         bindings: &[DeclId],
-        ts_attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
+        ts_attempts: crate::written_keys::AttemptBuf,
     ) -> bool {
         let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else {
             self.propagate_selection_attempts(ts_attempts);

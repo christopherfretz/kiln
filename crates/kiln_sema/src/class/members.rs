@@ -741,6 +741,10 @@ impl Sema<'_, '_> {
     /// already made (an instantiated base-specifier's, substituted from
     /// its pattern's), after those its own attributes give
     /// ([dcl.attr.annotation]/1; spec/annotations.md §3).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "attaches and validates each base specifier of a class definition"
+    )]
     pub(crate) fn attach_bases_annotated(
         &mut self,
         r: DeclId,
@@ -809,12 +813,25 @@ impl Sema<'_, '_> {
             // clang `CheckBaseSpecifier`'s `RequireCompleteType`: a base
             // whose instantiation fails here is dropped, quietly; lookup
             // in the derived class does not find its members.
-            if self.with_selection_place(base_place, |sema| sema.instantiation_fails(s.ty, s.loc)) {
+            let collecting = self.push_attempt_collector();
+            let failed =
+                self.with_selection_place(base_place, |sema| sema.instantiation_fails(s.ty, s.loc));
+            let complete = !failed
+                && self.with_selection_place(base_place, |sema| sema.require_complete(s.ty, s.loc));
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                if let Some(p) = base_place {
+                    self.attach_selection_attempts(p, attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+            if failed {
                 self.invalidate_defining(r);
                 dropped = true;
                 continue;
             }
-            if !self.with_selection_place(base_place, |sema| sema.require_complete(s.ty, s.loc)) {
+            if !complete {
                 let msg = self.diag(DiagId::sema_base_incomplete, s.loc);
                 // A class being defined gets clang's "not complete until
                 // the closing '}'" note from `incomplete_note`.

@@ -8675,3 +8675,563 @@ void consumer(const Agg& a) {
         );
     }
 }
+
+fn kiln_verified(dir: &Path, args: &[&str]) -> Out {
+    let o = Command::new(kilnpp())
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr,
+    }
+}
+
+/// WP-4790 D8 (addendum test 25): defaulted `operator<=>` fallback to `==` and
+/// `<` with `#include <compare>` links `E3::E3<W>` to both index-0 rows (`==`
+/// and `<`) of `Q::operator<=>`, `E::E<W>` to index-0 rows of `Q::operator<=>`
+/// and its implicit `operator==`, and `E3::E3<Q>` only to `written:operator` at `<`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "verifies exact bidirectional TokenLess places for spaceship fallback and implicit =="
+)]
+fn wp4790_addendum_test_25_spaceship_fallback_places() {
+    use kiln_ast::written_refs::{
+        RefRole, SelectionPlace, SubstKind, TokenLessCause, TokenLessRole,
+    };
+
+    let dir = scratch("wp4790-test-25-spaceship");
+    let src = "\
+#include <compare>
+struct S {}; struct R {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+bool operator==(const E&, const E&);
+bool operator==(const S&, const S&); bool operator==(const R&, const R&);
+struct W {};
+bool operator==(const W&, const W&);
+bool operator<(const W&, const W&);
+struct E3 { template <class T, class = typename T::nope> E3(T); };
+std::strong_ordering operator<=>(const E3&, const E3&);
+struct Q { W w; std::strong_ordering operator<=>(const Q&) const = default; };
+bool lt(const Q& a, const Q& b) { return a < b; }
+";
+    let path = dir.join("t25.cpp");
+    std::fs::write(&path, src).unwrap();
+    let args = vec![
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-written-ref-keys".to_owned(),
+        path.to_string_lossy().into_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_keys = true;
+    let report = run_front_end("kiln++", &args, opts, |fe| {
+        let ast = fe.ast;
+        let wr = &ast.written_refs;
+        let dump = wr.dump(ast, fe.sm, None);
+
+        // Bidirectional consistency check for all links.
+        for (place, key) in ast.selection_attempt_links() {
+            assert!(ast.subst_attempt_places(key).contains(&place));
+            assert!(ast.subst_attempts_at(place).contains(&key));
+        }
+
+        let decl_spelling = |d: kiln_ast::DeclId| -> String {
+            let n = ast.decls.get(d).name();
+            if let Some(op) = n.as_operator() {
+                format!("operator{}", op.spelling())
+            } else {
+                ast.names.simple_spelling(n, ast.symbols()).unwrap_or_default()
+            }
+        };
+
+        let find_key = |class_name: &str, arg_type_name: &str| {
+            wr.subst_keys()
+                .find(|&(_, k)| {
+                    if k.kind != SubstKind::Deduction {
+                        return false;
+                    }
+                    let Some(owner) = ast.decls.get(k.template).ctx() else {
+                        return false;
+                    };
+                    if decl_spelling(owner) != class_name {
+                        return false;
+                    }
+                    let args = ast.types.args(k.args);
+                    args.first()
+                        .and_then(|a| match a.view() {
+                            kiln_ast::types::ArgView::Type(qt) => ast.types.as_record(qt),
+                            _ => None,
+                        })
+                        .is_some_and(|rd| decl_spelling(rd) == arg_type_name)
+                })
+                .map_or_else(
+                    || panic!("missing key {class_name}<{arg_type_name}>:\n{dump}"),
+                    |(id, _)| id,
+                )
+        };
+
+        let k_e3_w = find_key("E3", "W");
+        let k_e_w = find_key("E", "W");
+        let k_e3_q = find_key("E3", "Q");
+
+        let op_name = |d: kiln_ast::DeclId| -> String { decl_spelling(d) };
+
+        // E3::E3<W>: exactly the two index-0 rows (operator== and operator<) of Q::operator<=>.
+        let p_e3_w = ast.subst_attempt_places(k_e3_w);
+        assert_eq!(
+            p_e3_w.len(),
+            2,
+            "E3::E3<W> expected 2 TokenLess places, got {p_e3_w:?}:\n{dump}"
+        );
+        let mut e3_w_targets: Vec<String> = Vec::new();
+        for &p in p_e3_w {
+            let SelectionPlace::TokenLess(tl_id) = p else {
+                panic!("E3::E3<W> expected TokenLess place, got {p:?}:\n{dump}");
+            };
+            let row = wr.token_less(tl_id);
+            assert_eq!(row.role, TokenLessRole::DefaultedCmpMember);
+            assert_eq!(row.index, 0);
+            let TokenLessCause::Decl(cause_fn) = row.cause else {
+                panic!("expected Decl cause: {row:?}");
+            };
+            assert_eq!(
+                op_name(cause_fn),
+                "operator<=>",
+                "E3::E3<W> must link only to Q::operator<=>"
+            );
+            e3_w_targets.push(op_name(row.entity.expect("target")));
+        }
+        e3_w_targets.sort();
+        assert_eq!(e3_w_targets, vec!["operator<", "operator=="], "E3::E3<W> targets:\n{dump}");
+
+        // E::E<W>: index-0 rows only, of Q::operator<=> (== and <) and its implicit Q::operator==.
+        let p_e_w = ast.subst_attempt_places(k_e_w);
+        assert_eq!(p_e_w.len(), 3, "E::E<W> expected 3 TokenLess places, got {p_e_w:?}:\n{dump}");
+        let mut e_w_causes: Vec<(String, String)> = Vec::new();
+        for &p in p_e_w {
+            let SelectionPlace::TokenLess(tl_id) = p else {
+                panic!("E::E<W> expected TokenLess place, got {p:?}:\n{dump}");
+            };
+            let row = wr.token_less(tl_id);
+            assert_eq!(row.role, TokenLessRole::DefaultedCmpMember);
+            assert_eq!(row.index, 0);
+            let TokenLessCause::Decl(cause_fn) = row.cause else {
+                panic!("expected Decl cause: {row:?}");
+            };
+            e_w_causes.push((op_name(cause_fn), op_name(row.entity.expect("target"))));
+        }
+        e_w_causes.sort();
+        assert_eq!(
+            e_w_causes,
+            vec![
+                ("operator<=>".to_owned(), "operator<".to_owned()),
+                ("operator<=>".to_owned(), "operator==".to_owned()),
+                ("operator==".to_owned(), "operator==".to_owned()),
+            ],
+            "E::E<W> causes & targets:\n{dump}"
+        );
+
+        // E3::E3<Q>: only written:operator at `<` in `lt` (12:44).
+        let p_e3_q = ast.subst_attempt_places(k_e3_q);
+        assert!(!p_e3_q.is_empty(), "E3::E3<Q> expected written:operator at `<`:\n{dump}");
+        for &p in p_e3_q {
+            let SelectionPlace::Written(w) = p else {
+                panic!("E3::E3<Q> expected Written place, got {p:?}:\n{dump}");
+            };
+            assert_eq!(wr.get(w).role, RefRole::Operator);
+            let lc = fe.sm.line_col(fe.sm.spelling_loc(wr.get(w).range.lo)).unwrap();
+            assert_eq!(
+                (lc.line, lc.col),
+                (12, 44),
+                "E3::E3<Q> must link only to `<` at 12:44:\n{dump}"
+            );
+        }
+    });
+    let report = report.expect("run_front_end");
+    assert_eq!(report.errors, 0, "test 25 errors: {}", report.errors);
+    // Also verify end-to-end under KILN_VERIFY_WRITTEN_REFS=1 via kiln++.
+    let verified =
+        kiln_verified(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys", "t25.cpp"]);
+    assert_eq!(verified.code, 0, "test 25 verifier failed:\n{}", verified.stderr);
+}
+
+/// WP-4790 D8 (addendum test 28): real standard library `<string>` +
+/// `<system_error>` defaulted `<=>` and `==` twins pass
+/// `KILN_VERIFY_WRITTEN_REFS=1` in both C++20 and C++23 with zero dangling
+/// hand-overs and zero unreasoned `place=unplaced` lines.
+#[test]
+fn wp4790_addendum_test_28_stdlib_defaulted_cmp() {
+    let dir = scratch("wp4790-test-28-stdlib-cmp");
+    let src_sp = "\
+#include <string>
+#include <system_error>
+struct P {
+  int a;
+  std::string s;
+  auto operator<=>(const P&) const = default;
+};
+bool lt(const P& x, const P& y) { return x < y; }
+";
+    let src_eq = "\
+#include <string>
+#include <system_error>
+struct P {
+  int a;
+  std::string s;
+  bool operator==(const P&) const = default;
+};
+bool eq(const P& x, const P& y) { return x == y; }
+";
+    std::fs::write(dir.join("sp.cpp"), src_sp).unwrap();
+    std::fs::write(dir.join("eq.cpp"), src_eq).unwrap();
+
+    for std_flag in ["-std=c++20", "-std=c++23"] {
+        for file in ["sp.cpp", "eq.cpp"] {
+            let out = kiln_verified(
+                &dir,
+                &[
+                    std_flag,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    file,
+                ],
+            );
+            assert_eq!(out.code, 0, "{std_flag} {file} failed:\n{}", out.stderr);
+            for line in out.stdout.lines() {
+                if line.contains("place=unplaced") {
+                    assert!(
+                        line.contains("reason="),
+                        "{std_flag} {file}: unreasoned place=unplaced line:\n{line}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// WP-4790 D9 & D10 (addendum tests 29/30/31/32 PCH + BMI round-trips):
+/// - D4 (`reason=deduction-guide`) survives PCH snapshot and BMI module-image
+///   round-trips strictly.
+/// - D3 (`reason=const-eval` via `std::meta::is_constructible_type`) survives
+///   PCH snapshot and BMI module-image round-trips strictly (and with real
+///   `<meta>` when the GCC 16 toolchain is present).
+/// - D9 (`PatternNode::ExprRow` + `new T(x)` in templates) round-trips
+///   identically through PCH and BMI.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers D4, D3, and D9 end-to-end PCH and BMI round-trips"
+)]
+fn wp4790_addendum_d10_exemptions_and_new_expr_pch_bmi_round_trip() {
+    let dir = scratch("wp4790-d10-d9-carry");
+
+    // 1. Test 31 (D4 deduction-guide): PCH and BMI round-trip.
+    let d4_decls = "\
+template <class T> struct SP { using type = int; };
+template <class T> struct SP<T*> { using type = long; };
+template <class X, class Y> struct Pair { Pair(X, typename SP<Y*>::type); };
+template <class U> using A = Pair<U, int>;
+";
+    let d4_hdr = format!("{d4_decls}inline void d4_preuse() {{ A a0(1, 2L); (void)a0; }}\n");
+    let d4_main = "inline void d4_use() { A a1(3, 4L); (void)a1; }\n";
+    std::fs::write(dir.join("d4.h"), &d4_hdr).unwrap();
+    std::fs::write(dir.join("d4_main.cpp"), d4_main).unwrap();
+    std::fs::write(
+        dir.join("d4_mod.cppm"),
+        format!("export module d4_mod;\nexport {{\n{d4_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("d4_imp.cpp"), format!("import d4_mod;\n{d4_main}")).unwrap();
+
+    let run20 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let d4_text =
+        run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d4.h", "d4_main.cpp"]);
+    run20(&["-x", "c++-header", "d4.h", "-o", "d4.pch"]);
+    let d4_pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d4.pch",
+        "d4_main.cpp",
+    ]);
+    assert!(
+        d4_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        d4_pch.stderr
+    );
+    assert_eq!(d4_pch.stdout, d4_text.stdout, "test 31 PCH must match textual include");
+    assert!(
+        d4_pch.stdout.contains("place=unplaced reason=deduction-guide"),
+        "test 31 PCH must preserve reason=deduction-guide:\n{}",
+        d4_pch.stdout
+    );
+
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "d4_mod.cppm",
+        "-o",
+        "d4_mod.pcm",
+    ]);
+    let d4_bmi = run20(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d4_mod=d4_mod.pcm",
+        "d4_imp.cpp",
+    ]);
+    assert!(
+        d4_bmi.stderr.contains("imported 'd4_mod' from its declaration image"),
+        "{}",
+        d4_bmi.stderr
+    );
+    assert!(
+        d4_bmi.stdout.contains("place=unplaced reason=deduction-guide"),
+        "test 31 BMI must preserve reason=deduction-guide:\n{}",
+        d4_bmi.stdout
+    );
+
+    // 2. Test 32 (D3 const-eval): self-contained C++26 reflection PCH + BMI round-trip,
+    //    plus real `#include <meta>` when GCC 16 is present.
+    let d3_meta_stub = "\
+namespace std {
+  template <class T> class initializer_list {
+    const T* p;
+    decltype(sizeof(0)) n;
+  public:
+    constexpr initializer_list() noexcept : p(0), n(0) {}
+  };
+  namespace meta {
+    using info = decltype(^^int);
+    consteval bool is_constructible_type(info, initializer_list<info>);
+  }
+}
+";
+    let d3_types = "\
+struct S {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+";
+    let d3_check = "static_assert(!std::meta::is_constructible_type(^^E, {^^S}));\n";
+    let d3_hdr = format!("{d3_meta_stub}{d3_types}{d3_check}");
+    let d3_main = "inline int d3_use() { return 0; }\n";
+    std::fs::write(dir.join("d3.h"), &d3_hdr).unwrap();
+    std::fs::write(dir.join("d3_main.cpp"), d3_main).unwrap();
+    // Module exports S and E as a native declaration image; importer runs the
+    // reflection trait query against the imported declarations.
+    std::fs::write(
+        dir.join("d3_mod.cppm"),
+        format!("export module d3_mod;\nexport {{\n{d3_types}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("d3_imp.cpp"), format!("import d3_mod;\n{d3_meta_stub}{d3_check}"))
+        .unwrap();
+
+    let run26 = |args: &[&str]| {
+        let out = kiln_verified(
+            &dir,
+            &[&["-std=c++26", "-freflection", "-fkiln-written-ref-keys"][..], args].concat(),
+        );
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let d3_text =
+        run26(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d3.h", "d3_main.cpp"]);
+    run26(&["-x", "c++-header", "d3.h", "-o", "d3.pch"]);
+    let d3_pch = run26(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d3.pch",
+        "d3_main.cpp",
+    ]);
+    assert!(
+        d3_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        d3_pch.stderr
+    );
+    assert_eq!(d3_pch.stdout, d3_text.stdout, "test 32 PCH must match textual include");
+    assert!(
+        d3_pch.stdout.contains("place=unplaced reason=const-eval"),
+        "test 32 PCH must preserve reason=const-eval:\n{}",
+        d3_pch.stdout
+    );
+
+    run26(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "d3_mod.cppm",
+        "-o",
+        "d3_mod.pcm",
+    ]);
+    let d3_bmi = run26(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d3_mod=d3_mod.pcm",
+        "d3_imp.cpp",
+    ]);
+    assert!(
+        d3_bmi.stderr.contains("imported 'd3_mod' from its declaration image"),
+        "{}",
+        d3_bmi.stderr
+    );
+    assert!(
+        d3_bmi.stdout.contains("place=unplaced reason=const-eval"),
+        "test 32 BMI must preserve reason=const-eval:\n{}",
+        d3_bmi.stdout
+    );
+
+    // Real `#include <meta>` test 32 with GCC 16 when available in the workspace.
+    let gcc16 = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|a| a.join(".toolchain/gcc-16.1.0-image/usr/local"))
+        .chain(std::env::var_os("CARGO_HOME").into_iter().filter_map(|p| {
+            PathBuf::from(p).parent().map(|d| d.join("gcc-16.1.0-image/usr/local"))
+        }))
+        .find(|p| p.join("include/c++/16.1.0/meta").is_file());
+    if let Some(gcc16) = gcc16 {
+        let meta_src = "\
+#include <meta>
+struct S {};
+struct E { template <class T, class = typename T::nope> E(T); E(int); };
+static_assert(!std::meta::is_constructible_type(^^E, {^^S}));
+";
+        std::fs::write(dir.join("t32_meta.cpp"), meta_src).unwrap();
+        let tc = format!("--gcc-toolchain={}", gcc16.display());
+        let meta_out = kiln_verified(
+            &dir,
+            &[
+                "-std=c++26",
+                "-freflection",
+                &tc,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t32_meta.cpp",
+            ],
+        );
+        assert_eq!(meta_out.code, 0, "test 32 <meta> failed:\n{}", meta_out.stderr);
+        assert!(
+            meta_out.stdout.lines().any(|l| {
+                l.starts_with("keys  key=deduce:E::E(")
+                    && l.contains("<S>")
+                    && l.contains("place=unplaced reason=const-eval")
+            }),
+            "test 32 <meta> must print place=unplaced reason=const-eval for E::E<S>:\n{}",
+            meta_out.stdout
+        );
+    }
+
+    // 3. Test 29/30 (`PatternNode::ExprRow` + `new T(x)`): PCH and BMI round-trip.
+    let d9_hdr = "\
+struct M { template <class U, class = typename U::nope> M(U); M(int); };
+struct Tag {};
+template <class U, class = typename U::nope> void* operator new(decltype(sizeof 0), U);
+void* operator new(decltype(sizeof 0), Tag);
+struct R2 { template <class U, class = typename U::nope> R2(U); R2(M*); };
+template <class T> T* mk1(int x) { return new T(x); }
+template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
+";
+    let d9_main = "inline M* p1 = mk1<M>(1);\ninline R2 r3 = mk3<M>(4);\n";
+    std::fs::write(dir.join("d9.h"), d9_hdr).unwrap();
+    std::fs::write(dir.join("d9_main.cpp"), d9_main).unwrap();
+    std::fs::write(
+        dir.join("d9_mod.cppm"),
+        format!("export module d9_mod;\nexport {{\n{d9_hdr}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("d9_imp.cpp"), format!("import d9_mod;\n{d9_main}")).unwrap();
+
+    let d9_text =
+        run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d9.h", "d9_main.cpp"]);
+    run20(&["-x", "c++-header", "d9.h", "-o", "d9.pch"]);
+    let d9_pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d9.pch",
+        "d9_main.cpp",
+    ]);
+    assert!(
+        d9_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        d9_pch.stderr
+    );
+    assert_eq!(d9_pch.stdout, d9_text.stdout, "D9 PCH must match textual include");
+
+    run20(&["--precompile", "-x", "c++-module", "d9_mod.cppm", "-o", "d9_replay.pcm"]);
+    let d9_replay = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d9_mod=d9_replay.pcm",
+        "d9_imp.cpp",
+    ]);
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "d9_mod.cppm",
+        "-o",
+        "d9_img.pcm",
+    ]);
+    let d9_bmi = run20(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d9_mod=d9_img.pcm",
+        "d9_imp.cpp",
+    ]);
+    assert!(
+        d9_bmi.stderr.contains("imported 'd9_mod' from its declaration image"),
+        "{}",
+        d9_bmi.stderr
+    );
+    let d9_bmi_places: Vec<&str> = d9_bmi
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+        .collect();
+    let d9_replay_places: Vec<&str> = d9_replay
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+        .collect();
+    assert_eq!(
+        d9_bmi_places, d9_replay_places,
+        "D9 BMI key->place set must match module replay:\n---BMI---\n{}\n---REPLAY---\n{}",
+        d9_bmi.stdout, d9_replay.stdout
+    );
+    assert!(
+        d9_bmi.stdout.contains("place=spec-entry:type@d9_mod.cppm:8:47 in=mk1<M>")
+            && d9_bmi.stdout.contains("place=spec-entry:type@d9_mod.cppm:9:55 in=mk3<M>")
+            && d9_bmi.stdout.contains("place=spec:operator@d9_mod.cppm:9:43 in=mk3<M>")
+            && d9_bmi.stdout.contains("place=tokenless:converting-ctor@d9_mod.cppm:9:43 in=mk3<M>"),
+        "D9 BMI missing expected new-expression places:\n{}",
+        d9_bmi.stdout
+    );
+}

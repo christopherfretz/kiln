@@ -287,7 +287,7 @@ impl Sema<'_, '_> {
                 attempts,
             );
             if let Some((built_callee, _)) = r {
-                self.note_expr_type_place(
+                self.note_expr_row_place(
                     built_callee,
                     Some(kiln_ast::written_refs::SelectionPlace::Written(w)),
                 );

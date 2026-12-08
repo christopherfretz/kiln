@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use kiln_source::fx::FxHashMap;
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     AdlSet, AttemptOwner, DeductionExtra, OuterBoundEntry, PatternNode, PlaceIncomplete,
@@ -769,7 +769,6 @@ impl WrittenRefs {
         place: SelectionPlace,
         key: SubstKeyId,
         owner: AttemptOwner,
-        construct_range: Option<Span>,
         first: impl Fn(DeclId) -> DeclId,
         parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
     ) -> bool {
@@ -786,19 +785,11 @@ impl WrittenRefs {
             return false;
         }
         if !self.place_matches_owner(place, owner, &first, &parent_ctx) {
-            self.subst.rejected_attempt_links.push((place, key, owner));
+            self.subst.rejected_attempt_links.push((Some(place), key, owner));
             self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
             return false;
         }
         self.insert_selection_attempt_unchecked(place, key);
-        if self.subst.verify_attempt_ranges
-            && let Some(range) = construct_range
-            && range.lo.is_valid()
-            && range.hi.is_valid()
-            && !matches!(place, SelectionPlace::Subst(_))
-        {
-            self.subst.verify_link_ranges.push((place, key, range));
-        }
         true
     }
 
@@ -808,7 +799,6 @@ impl WrittenRefs {
         place: SelectionPlace,
         keys: &[SubstKeyId],
         owner: AttemptOwner,
-        construct_range: Option<Span>,
         first: impl Fn(DeclId) -> DeclId,
         parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
     ) {
@@ -816,8 +806,31 @@ impl WrittenRefs {
             return;
         }
         for &key in keys {
-            let _ = self.link_attempt(place, key, owner, construct_range, &first, &parent_ctx);
+            let _ = self.link_attempt(place, key, owner, &first, &parent_ctx);
         }
+    }
+
+    /// Records an attempt link rejected before reaching the table (e.g. a stale
+    /// key scope or an invalid restamp at a keyless key-scope close; §18.14.12,
+    /// WP-4790 D6): marks `key` [`PlaceIncomplete::Unplaced`] and appends to
+    /// [`Self::rejected_attempt_links`].
+    pub fn note_rejected_attempt(
+        &mut self,
+        place: Option<SelectionPlace>,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+    ) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        self.subst.rejected_attempt_links.push((place, key, owner));
+        self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
     }
 
     /// Loader-only helper used by BMI image import to restore a validated
@@ -858,7 +871,14 @@ impl WrittenRefs {
             }
             (AttemptOwner::Entity { entity, synth_class }, SelectionPlace::TokenLess(tl)) => {
                 let row = self.token_less(tl);
-                if let Some(s) = row.spec {
+                if row.role == super::TokenLessRole::DefaultedCmpMember
+                    && matches!(
+                        row.cause,
+                        super::TokenLessCause::Decl(d) if first(d) == first(entity)
+                    )
+                {
+                    true
+                } else if let Some(s) = row.spec {
                     first(s) == first(entity)
                 } else if synth_class.is_some() {
                     let target = first(entity);
@@ -943,29 +963,11 @@ impl WrittenRefs {
         out
     }
 
-    /// Links rejected by [`Self::link_attempt`] due to owner mismatch.
+    /// Links rejected by [`Self::link_attempt`] due to owner mismatch or
+    /// stale/invalid attempt home.
     #[inline]
-    pub fn rejected_attempt_links(&self) -> &[(SelectionPlace, SubstKeyId, AttemptOwner)] {
+    pub fn rejected_attempt_links(&self) -> &[(Option<SelectionPlace>, SubstKeyId, AttemptOwner)] {
         &self.subst.rejected_attempt_links
-    }
-
-    /// Enables or disables recording construct source ranges on accepted
-    /// selection-place links for verify-mode containment checks (§2.3 check 3).
-    #[inline]
-    pub fn set_verify_attempt_ranges(&mut self, on: bool) {
-        self.subst.verify_attempt_ranges = on;
-    }
-
-    /// True when verify-mode construct range recording is active.
-    #[inline]
-    pub fn verify_attempt_ranges(&self) -> bool {
-        self.subst.verify_attempt_ranges
-    }
-
-    /// Construct source ranges recorded in verify mode for accepted links.
-    #[inline]
-    pub fn verify_link_ranges(&self) -> &[(SelectionPlace, SubstKeyId, Span)] {
-        &self.subst.verify_link_ranges
     }
 
     /// Records a hand-over attempt key left unconsumed at the end of its home
@@ -1373,37 +1375,6 @@ impl WrittenRefs {
                     {
                         self.insert_selection_attempt_unchecked(place, key);
                     }
-                }
-            }
-        }
-        if !self.subst.verify_link_ranges.is_empty()
-            && (key_remap.is_some() || entries_truncated || tl_truncated)
-        {
-            let old_ranges = std::mem::take(&mut self.subst.verify_link_ranges);
-            for (old_place, old_key, span) in old_ranges {
-                let new_place = match old_place {
-                    SelectionPlace::Written(id) => (id.index() < n).then_some(old_place),
-                    SelectionPlace::Spec(id) => self
-                        .specs
-                        .get(id.index())
-                        .is_some_and(|r| r.flags & SPEC_DEAD == 0 && r.entry.index() < n)
-                        .then_some(old_place),
-                    SelectionPlace::TokenLess(id) => self
-                        .token_less
-                        .get(id.index())
-                        .is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
-                        .then_some(old_place),
-                    SelectionPlace::Subst(_) => None,
-                    SelectionPlace::SpecEntry { entry, .. } => {
-                        (entry.index() < n).then_some(old_place)
-                    }
-                };
-                let new_key = match key_remap.as_deref() {
-                    Some(map) => map.get(old_key.index()).copied().flatten(),
-                    None => (old_key.index() < self.subst.keys.len()).then_some(old_key),
-                };
-                if let (Some(place), Some(key)) = (new_place, new_key) {
-                    self.subst.verify_link_ranges.push((place, key, span));
                 }
             }
         }
@@ -3169,7 +3140,6 @@ mod tests {
             SelectionPlace::Written(w_off),
             SubstKeyId::from_index(0),
             AttemptOwner::Unit,
-            None,
             |d| d,
             |_| None,
         ));
@@ -3245,7 +3215,7 @@ mod tests {
             .unwrap();
 
         let link = |t: &mut WrittenRefs, place, key, owner| {
-            t.link_attempt(place, key, owner, None, |d| d, |_| None)
+            t.link_attempt(place, key, owner, |d| d, |_| None)
         };
         // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
         assert!(!link(&mut t, w_place0, alias, AttemptOwner::Unit));
@@ -3486,7 +3456,6 @@ mod tests {
             SelectionPlace::Written(e_field),
             pm,
             synth_owner,
-            None,
             |d| d,
             parent_ctx,
         ));
@@ -3501,7 +3470,6 @@ mod tests {
             SelectionPlace::Written(e_unit),
             pm,
             entity_owner,
-            None,
             |d| d,
             parent_ctx,
         ));
@@ -3516,7 +3484,6 @@ mod tests {
             SelectionPlace::Spec(spec_row),
             pm,
             AttemptOwner::Unit,
-            None,
             |d| d,
             parent_ctx,
         ));
@@ -3524,7 +3491,6 @@ mod tests {
             SelectionPlace::TokenLess(tl_unit),
             pm,
             entity_owner,
-            None,
             |d| d,
             parent_ctx,
         ));
@@ -3532,7 +3498,6 @@ mod tests {
             SelectionPlace::Spec(spec_row),
             pm,
             AttemptOwner::Key { key: Some(alias), spec_mark: 1, tl_mark: 0 },
-            None,
             |d| d,
             parent_ctx,
         ));
@@ -3540,7 +3505,6 @@ mod tests {
             SelectionPlace::Spec(spec_row),
             pm,
             AttemptOwner::Key { key: Some(alias), spec_mark: 0, tl_mark: 0 },
-            None,
             |d| d,
             parent_ctx,
         ));

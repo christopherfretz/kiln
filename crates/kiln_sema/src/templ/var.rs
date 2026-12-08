@@ -215,8 +215,8 @@ impl Sema<'_, '_> {
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
         if !partial_attempts.is_empty() {
-            for &k in &partial_attempts {
-                self.record_spec_partial_attempt(spec, k);
+            for &a in &partial_attempts {
+                self.record_spec_partial_attempt(spec, a.key());
             }
             self.recycle_attempt_vec(partial_attempts);
             self.link_completion(spec, None);

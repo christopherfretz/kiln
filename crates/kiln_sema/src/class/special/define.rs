@@ -1630,10 +1630,10 @@ impl Sema<'_, '_> {
         let mut stmts: Vec<StmtId> = Vec::new();
         let mut invalid = false;
         for (idx, spec) in self.indexed_bases(class) {
-            if self.base_class(&spec).is_none() {
+            let Some(base_rec) = self.base_class(&spec) else {
                 invalid = true;
                 continue;
-            }
+            };
             let path = self.ast.lists.push_raw(&[idx]);
             let from = self.param_ref(p, other_ty, loc);
             let from_ty =
@@ -1658,7 +1658,10 @@ impl Sema<'_, '_> {
                 ValueCategory::LValue,
                 Some(path),
             );
-            match self.assign_subobject(spec.ty, to, from, loc) {
+            let base_place = self.base_type_place(class, base_rec);
+            match self
+                .with_selection_place(base_place, |s| s.assign_subobject(spec.ty, to, from, loc))
+            {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }
@@ -1697,7 +1700,9 @@ impl Sema<'_, '_> {
                 let this = self.builder().this_expr(this_ty, false, loc);
                 self.field_access(this, m, obj_q, true, loc)
             };
-            match self.assign_subobject(fty, to, from, loc) {
+            let field_place = self.decl_type_place(m);
+            match self.with_selection_place(field_place, |s| s.assign_subobject(fty, to, from, loc))
+            {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }

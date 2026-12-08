@@ -1637,7 +1637,18 @@ impl Sema<'_, '_> {
         }
         if self.field_has_nsdmi(f) {
             let ctx = self.context();
-            if let Some(e) = self.default_member_init(f, ctx, at) {
+            let place = self.current_selection_place();
+            let collecting = self.push_attempt_collector();
+            let res = self.default_member_init(f, ctx, at);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                if let Some(p) = place {
+                    self.attach_selection_attempts(p, attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+            if let Some(e) = res {
                 self.note_default_use(e, f, at);
                 return e;
             }

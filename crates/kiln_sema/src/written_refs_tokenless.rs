@@ -989,12 +989,7 @@ impl Sema<'_, '_> {
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
         if !more.is_empty() {
-            for &k in &more {
-                if !attempts.contains(&k) {
-                    attempts.push(k);
-                }
-            }
-            self.recycle_attempt_vec(more);
+            self.merge_attempts(&mut attempts, more);
         }
         let n = *self.ast.exprs.get(x);
         if n.is_type_dependent() || self.is_err_expr(x) {
@@ -1208,7 +1203,7 @@ impl Sema<'_, '_> {
         &self,
         loc: Loc,
         role: TokenLessRole,
-        attempts: &mut Vec<kiln_ast::written_refs::SubstKeyId>,
+        attempts: &mut crate::written_keys::AttemptBuf,
     ) {
         if attempts.is_empty() || !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
             return;
@@ -1232,8 +1227,8 @@ impl Sema<'_, '_> {
         if enclosing_places.is_empty() {
             return;
         }
-        attempts.retain(|&k| {
-            let places = self.ast.written_refs.subst_attempt_places(k);
+        attempts.retain(|&a| {
+            let places = self.ast.written_refs.subst_attempt_places(a.key());
             !enclosing_places.iter().any(|p| places.contains(p))
         });
     }
@@ -1339,12 +1334,7 @@ impl Sema<'_, '_> {
                 if let Some(c) = peeled {
                     let more = self.take_expr_attempts(c);
                     if !more.is_empty() {
-                        for &k in &more {
-                            if !attempts.contains(&k) {
-                                attempts.push(k);
-                            }
-                        }
-                        self.recycle_attempt_vec(more);
+                        self.merge_attempts(&mut attempts, more);
                     }
                 }
                 let ck = peeled.map(|c| self.ast.exprs.get(c).kind());

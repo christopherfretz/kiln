@@ -118,9 +118,7 @@ impl Parser<'_, '_> {
         } else {
             NewInit::None
         };
-        let e = self.s.with_selection_place(ty_place, |s| {
-            s.act_on_cxx_new(global, start, placement, tid, init, end)
-        });
+        let e = self.s.act_on_cxx_new(global, start, placement, tid, init, end, ty_place);
         self.s.note_expr_type_place(e, ty_place);
         // spec/ast.md §18.13.6: the `new` keyword names the allocation
         // function, `::` its lead.

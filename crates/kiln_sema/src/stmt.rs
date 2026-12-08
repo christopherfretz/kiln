@@ -2083,7 +2083,7 @@ impl Sema<'_, '_> {
                         s.act_on_full_expr_in(c, loc, deferred_ret_l2r)
                     });
                     if self.in_template() {
-                        self.note_expr_type_place(final_e, operand_place);
+                        self.note_expr_row_place(final_e, operand_place);
                     }
                     Some(final_e)
                 }
@@ -2113,7 +2113,7 @@ impl Sema<'_, '_> {
             return None;
         }
         self.current_selection_place()
-            .or_else(|| self.expr_type_place(e))
+            .or_else(|| self.expr_row_place(e))
             .or_else(|| self.func.as_ref().and_then(|f| self.decl_type_place(f.decl)))
     }
 

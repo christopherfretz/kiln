@@ -184,7 +184,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `TOKEN_LESS_DEPENDENT` rows, and unit-level `known_divergences` in `refs`.
 /// Version 183 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
 /// links (`place_attempts`) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 183;
+pub(crate) const IMAGE_VERSION: u32 = 184;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

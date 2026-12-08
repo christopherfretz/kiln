@@ -1874,15 +1874,9 @@ struct SubstTable {
     /// (§18.14.12, WP-4790 D2–D4). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
     /// Links rejected by [`WrittenRefs::link_attempt`] due to home-owner
-    /// mismatch (transient, never carried; verified under
-    /// `KILN_VERIFY_WRITTEN_REFS=1`).
-    rejected_attempt_links: Vec<(SelectionPlace, SubstKeyId, AttemptOwner)>,
-    /// When true (verify mode), [`WrittenRefs::link_attempt`] records the
-    /// attaching construct's source range for containment checking.
-    verify_attempt_ranges: bool,
-    /// Construct source ranges recorded in verify mode for accepted links
-    /// (transient, never carried).
-    verify_link_ranges: Vec<(SelectionPlace, SubstKeyId, Span)>,
+    /// mismatch or stale/invalid attempt home (transient, never carried;
+    /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    rejected_attempt_links: Vec<(Option<SelectionPlace>, SubstKeyId, AttemptOwner)>,
     /// Unconsumed hand-over attempt keys left when a home ended (transient,
     /// never carried; verified under `KILN_VERIFY_WRITTEN_REFS=1`).
     dangling_handovers: Vec<(Loc, SubstKeyId)>,
@@ -2003,9 +1997,15 @@ pub enum PatternNode {
     /// The declarator type entry of a declaration (`Var`, `Field`, `ParmVar`,
     /// `Function`, etc.; §18.14.12, WP-4790).
     DeclType(DeclId),
-    /// The written type entry of an expression construct (`T(...)`, `T{...}`,
-    /// cast, `new`, `sizeof`/`alignof`; §18.14.12, WP-4790).
+    /// The written type entry of an expression construct that names a type
+    /// (`T(...)`, `T{...}`, cast, `new`, `sizeof`/`alignof`, `typeid`;
+    /// §18.14.12, WP-4790).
     ExprType(ExprId),
+    /// The written operand/operator/callee row of an expression (`PatternNode::ExprRow`;
+    /// §18.14.12, WP-4790). Kept apart from [`PatternNode::ExprType`] so a
+    /// type-naming construct such as `new T(x)` carries its type entry in
+    /// `ExprType` and its operator row in `ExprRow`.
+    ExprRow(ExprId),
     /// The base-specifier entry of class (or class template pattern) `DeclId`
     /// at its base-specifier location (§18.14.12, WP-4790).
     Base(DeclId, Loc),
