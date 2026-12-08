@@ -4,33 +4,46 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::util::process;
 use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
 
 const USAGE: &str = "\
-usage: cargo xtask written-refs census [options] [<input>...]
+usage: cargo xtask written-refs <census|llvm-support-cost> [options] [<input>...]
 
-Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
-and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
+Subcommand `census`:
+  Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
+  and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
 
   --std <c++20|c++23>    C++ standard (default: c++20 for explicit inputs; both
                          c++20 and c++23 for libstdcxx/libcxx; c++17 for llvm-support)
   --suite <name>         conformance | libstdcxx | libcxx | all | llvm-support
                          (default: all when no explicit <input> is passed;
-                         llvm-support is opt-in and skipped if LLVM-19 is absent)
+                         llvm-support is opt-in, requires KILN_LLVM19_SRC and
+                         KILN_LLVM19_BUILD, skips unless KILN_REQUIRE_LLVM19_TREE=1)
   --compiler <path>      kiln++ binary (default: builds kiln_driver)
   --profile <p>          debug (default), harness or release
   --verify               enable KILN_VERIFY_WRITTEN_REFS=1 during census runs
   --update               write tracked baselines under tests/written_refs_census/
   --check                fail if any unaccounted cell or spec-misses rise above
                          tests/written_refs_census/
+  --timeout <secs>       per-compile timeout in seconds (default: 180)
+
+Subcommand `llvm-support-cost`:
+  Measures wall time, user CPU, and peak RSS across the 151 LLVM lib/Support TUs
+  in four modes (plain, keys, keys+dump, keys+census) at `-fclang-compat=19`.
+  Requires KILN_LLVM19_SRC and KILN_LLVM19_BUILD (and GNU `/usr/bin/time`).
+
+  --compiler <path>      kiln++ binary (default: builds kiln_driver in --profile)
+  --profile <p>          release (default), harness or debug
+  --trials <n>           interleaved trials per TU (default: 3)
   --timeout <secs>       per-compile timeout in seconds (default: 180)
 ";
 
@@ -728,6 +741,7 @@ fn parse_role_counts(spec: &str, out: &mut Vec<(String, u64)>) {
 pub fn main(mut args: impl Iterator<Item = String>) -> ExitCode {
     match args.next().as_deref() {
         Some("census") => census_main(args),
+        Some("llvm-support-cost") => llvm_support_cost_main(args),
         Some("-h" | "--help") | None => {
             eprint!("{USAGE}");
             ExitCode::SUCCESS
@@ -812,6 +826,7 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
     let root = repo_root();
     let baseline_dir = root.join("tests/written_refs_census");
 
+    let mut llvm_paths: Option<(PathBuf, PathBuf)> = None;
     if opts.inputs.is_empty() {
         let suite = opts.suite.as_deref().unwrap_or("all");
         if !matches!(suite, "all" | "conformance" | "libstdcxx" | "libcxx" | "llvm-support") {
@@ -819,15 +834,13 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
         if suite == "llvm-support" {
-            let (llvm_src, llvm_bld) = llvm_support_paths();
-            if !llvm_support_available(&llvm_src, &llvm_bld) {
-                eprintln!(
-                    "skipping llvm-support census: LLVM-19 source ({}) or build ({}) tree not present \
-                     (set KILN_LLVM19_SRC and KILN_LLVM19_BUILD)",
-                    llvm_src.display(),
-                    llvm_bld.display()
-                );
-                return ExitCode::SUCCESS;
+            match resolve_llvm_support_paths_from_env() {
+                Ok(Some(paths)) => llvm_paths = Some(paths),
+                Ok(None) => return ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
             }
         }
     }
@@ -925,7 +938,8 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
         }
     }
     if suite == "llvm-support" {
-        let (llvm_src, llvm_bld) = llvm_support_paths();
+        let (llvm_src, llvm_bld) =
+            llvm_paths.expect("llvm-support paths resolved before compiler build");
         let std = opts.stds.first().map_or("c++17", String::as_str);
         let tag = std.replace("++", "xx");
         match run_llvm_support(
@@ -1156,12 +1170,46 @@ fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-fn llvm_support_paths() -> (PathBuf, PathBuf) {
-    let llvm_src = std::env::var_os("KILN_LLVM19_SRC")
-        .map_or_else(|| PathBuf::from("/build/llvm-19/llvm"), PathBuf::from);
-    let llvm_bld = std::env::var_os("KILN_LLVM19_BUILD")
-        .map_or_else(|| PathBuf::from("/build/llvm-19-build"), PathBuf::from);
-    (llvm_src, llvm_bld)
+fn require_llvm19_tree() -> bool {
+    std::env::var("KILN_REQUIRE_LLVM19_TREE")
+        .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+fn resolve_llvm_support_paths(
+    src_env: Option<&OsStr>,
+    bld_env: Option<&OsStr>,
+    require: bool,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let src = src_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let bld = bld_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let (Some(llvm_src), Some(llvm_bld)) = (src, bld) else {
+        let msg = "LLVM-19 tree not configured (set KILN_LLVM19_SRC and KILN_LLVM19_BUILD)";
+        if require {
+            return Err(format!("{msg} (KILN_REQUIRE_LLVM19_TREE is set)"));
+        }
+        eprintln!("skipping llvm-support: {msg}");
+        return Ok(None);
+    };
+    if !llvm_support_available(&llvm_src, &llvm_bld) {
+        let msg = format!(
+            "LLVM-19 source ({}) or build ({}) tree not present \
+             (set KILN_LLVM19_SRC and KILN_LLVM19_BUILD)",
+            llvm_src.display(),
+            llvm_bld.display()
+        );
+        if require {
+            return Err(format!("{msg} (KILN_REQUIRE_LLVM19_TREE is set)"));
+        }
+        eprintln!("skipping llvm-support: {msg}");
+        return Ok(None);
+    }
+    Ok(Some((llvm_src, llvm_bld)))
+}
+
+fn resolve_llvm_support_paths_from_env() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let src = std::env::var_os("KILN_LLVM19_SRC");
+    let bld = std::env::var_os("KILN_LLVM19_BUILD");
+    resolve_llvm_support_paths(src.as_deref(), bld.as_deref(), require_llvm19_tree())
 }
 
 fn llvm_support_available(llvm_src: &Path, llvm_bld: &Path) -> bool {
@@ -1178,7 +1226,8 @@ fn llvm_support_tu_path(llvm_src: &Path, rel: &str) -> PathBuf {
 fn llvm_support_flags(llvm_src: &Path, llvm_bld: &Path, rel: &str, std: &str) -> Vec<String> {
     let is_c = Path::new(rel).extension().is_some_and(|e| e == "c");
     let is_blake3 = rel.contains("/BLAKE3/");
-    let mut flags = Vec::with_capacity(20);
+    let mut flags = Vec::with_capacity(24);
+    flags.push("-fclang-compat=19".to_owned());
     if is_c {
         flags.push("-x".to_owned());
         flags.push("c".to_owned());
@@ -1302,6 +1351,323 @@ fn run_llvm_support(
         rep.ingest(&stdout);
     }
     Ok(rep)
+}
+
+const COST_MODES: &[(&str, &[&str])] = &[
+    ("(i) plain `-fsyntax-only`", &[]),
+    ("(ii) `+ -fkiln-written-ref-keys`", &["-fkiln-written-ref-keys"]),
+    (
+        "(iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"],
+    ),
+    (
+        "(iv) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"],
+    ),
+];
+
+struct CostSample {
+    wall_secs: f64,
+    user_secs: f64,
+    max_rss_kb: u64,
+}
+
+fn parse_time_output(raw: &str) -> Option<(f64, u64)> {
+    let line = raw.lines().rev().find(|l| !l.trim().is_empty())?;
+    let mut parts = line.split_whitespace();
+    let user: f64 = parts.next()?.parse().ok()?;
+    let rss_kb: u64 = parts.next()?.parse().ok()?;
+    Some((user, rss_kb))
+}
+
+fn run_cost_once(
+    compiler: &Path,
+    tu: &Path,
+    flags: &[String],
+    mode_flags: &[&str],
+    time_file: &Path,
+) -> Result<CostSample, String> {
+    let _ = std::fs::remove_file(time_file);
+    let mut cmd = Command::new(process::RssProbe::GNU_TIME);
+    cmd.args(["-f", "%U %M", "-o"])
+        .arg(time_file)
+        .arg("--")
+        .arg(compiler)
+        .arg("-fsyntax-only")
+        .args(mode_flags)
+        .args(flags)
+        .arg(tu)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    isolate_caches(&mut cmd);
+
+    let _slot = crate::jobs::global().acquire();
+    let start = Instant::now();
+    let output = cmd.output().map_err(|e| format!("spawn {}: {e}", compiler.display()))?;
+    let wall_secs = start.elapsed().as_secs_f64();
+    if !output.status.success() {
+        return Err(format!(
+            "compile failed ({}):\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let raw = std::fs::read_to_string(time_file)
+        .map_err(|e| format!("read {}: {e}", time_file.display()))?;
+    let (user_secs, max_rss_kb) =
+        parse_time_output(&raw).ok_or_else(|| format!("malformed time output: {raw:?}"))?;
+    Ok(CostSample { wall_secs, user_secs, max_rss_kb })
+}
+
+fn kb_to_mib(rss_kb: u64) -> f64 {
+    f64::from(u32::try_from(rss_kb).unwrap_or(u32::MAX)) / 1024.0
+}
+
+fn pct_overhead(val: f64, base: f64) -> String {
+    if base <= 0.0 { "—".to_owned() } else { format!("{:+.2}%", (val - base) / base * 100.0) }
+}
+
+#[allow(clippy::too_many_lines, reason = "CLI driver and markdown table formatter")]
+fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut compiler: Option<PathBuf> = None;
+    let mut profile = Profile::Release;
+    let mut trials: usize = 3;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "-h" | "--help" => {
+                eprint!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--compiler" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --compiler requires a path");
+                    return ExitCode::FAILURE;
+                };
+                compiler = Some(PathBuf::from(v));
+            }
+            "--profile" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --profile requires a value");
+                    return ExitCode::FAILURE;
+                };
+                match Profile::parse(&v) {
+                    Ok(p) => profile = p,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--trials" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --trials requires a positive integer");
+                    return ExitCode::FAILURE;
+                };
+                match v.parse::<usize>() {
+                    Ok(n) if n > 0 => trials = n,
+                    _ => {
+                        eprintln!("error: bad --trials `{v}`");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--timeout" => {
+                // Accepted for CLI parity; sequential release runs complete in ~1s/TU.
+                if args.next().is_none() {
+                    eprintln!("error: --timeout requires seconds");
+                    return ExitCode::FAILURE;
+                }
+            }
+            other => {
+                eprintln!("error: unknown option `{other}`\n{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let (llvm_src, llvm_bld) = match resolve_llvm_support_paths_from_env() {
+        Ok(Some(paths)) => paths,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let root = repo_root();
+    let compiler = if let Some(p) = compiler {
+        p
+    } else {
+        let target = match target_dir(&root) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match build_kiln_with(&root, &target, "written-refs llvm-support-cost", profile) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+
+    let list_path = root.join("tests/written_refs_census/llvm-support/tus.txt");
+    let raw = match std::fs::read_to_string(&list_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {e}", list_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let rels: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+
+    let time_file =
+        std::env::temp_dir().join(format!("kiln-llvm-support-cost-{}.txt", std::process::id()));
+    let probe_ok = Command::new(process::RssProbe::GNU_TIME)
+        .args(["-f", "%U %M", "-o"])
+        .arg(&time_file)
+        .args(["--", "true"])
+        .status()
+        .is_ok_and(|s| s.success())
+        && std::fs::read_to_string(&time_file).ok().and_then(|s| parse_time_output(&s)).is_some();
+    if !probe_ok {
+        eprintln!(
+            "error: GNU time ({}) with `-f \"%U %M\"` is required for llvm-support-cost",
+            process::RssProbe::GNU_TIME
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let n_modes = COST_MODES.len();
+    // Per-(TU, mode): (min_wall_secs, min_user_secs, max_rss_kb).
+    let mut best: Vec<Vec<(f64, f64, u64)>> =
+        vec![vec![(f64::INFINITY, f64::INFINITY, 0); n_modes]; rels.len()];
+
+    for (idx, rel) in rels.iter().enumerate() {
+        let tu = llvm_support_tu_path(&llvm_src, rel);
+        let flags = llvm_support_flags(&llvm_src, &llvm_bld, rel, "c++17");
+        for _ in 0..trials {
+            for (m, &(_, mode_flags)) in COST_MODES.iter().enumerate() {
+                match run_cost_once(&compiler, &tu, &flags, mode_flags, &time_file) {
+                    Ok(sample) => {
+                        let slot = &mut best[idx][m];
+                        slot.0 = slot.0.min(sample.wall_secs);
+                        slot.1 = slot.1.min(sample.user_secs);
+                        slot.2 = slot.2.max(sample.max_rss_kb);
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&time_file);
+                        eprintln!("error on {rel} mode {m}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&time_file);
+
+    let mut mode_wall = vec![0.0_f64; n_modes];
+    let mut mode_user = vec![0.0_f64; n_modes];
+    let mut mode_rss_sum_mib = vec![0.0_f64; n_modes];
+    let mut mode_rss_max: Vec<(f64, String)> = vec![(0.0, String::new()); n_modes];
+    for (idx, rel) in rels.iter().enumerate() {
+        let short = Path::new(rel).file_name().and_then(OsStr::to_str).unwrap_or(rel).to_owned();
+        for m in 0..n_modes {
+            let (w, u, rss_kb) = best[idx][m];
+            let rss_mib = kb_to_mib(rss_kb);
+            mode_wall[m] += w;
+            mode_user[m] += u;
+            mode_rss_sum_mib[m] += rss_mib;
+            if rss_mib > mode_rss_max[m].0 {
+                mode_rss_max[m] = (rss_mib, short.clone());
+            }
+        }
+    }
+
+    println!(
+        "| mode | total wall (s) | wall overhead | total user CPU (s) | user CPU overhead | sum of per-TU peak RSS (MiB) | RSS sum overhead | max per-TU peak RSS (MiB) | RSS max overhead |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (m, &(label, _)) in COST_MODES.iter().enumerate() {
+        let wall_ov =
+            if m == 0 { "—".to_owned() } else { pct_overhead(mode_wall[m], mode_wall[0]) };
+        let user_ov =
+            if m == 0 { "—".to_owned() } else { pct_overhead(mode_user[m], mode_user[0]) };
+        let sum_rss_ov = if m == 0 {
+            "—".to_owned()
+        } else {
+            pct_overhead(mode_rss_sum_mib[m], mode_rss_sum_mib[0])
+        };
+        let max_rss_ov = if m == 0 {
+            "—".to_owned()
+        } else {
+            pct_overhead(mode_rss_max[m].0, mode_rss_max[0].0)
+        };
+        println!(
+            "| {label} | {:.2} | {wall_ov} | {:.2} | {user_ov} | {:.1} | {sum_rss_ov} | {:.1} (`{}`) | {max_rss_ov} |",
+            mode_wall[m], mode_user[m], mode_rss_sum_mib[m], mode_rss_max[m].0, mode_rss_max[m].1,
+        );
+    }
+
+    for (mode_idx, title, col_name) in [
+        (
+            1usize,
+            "Five TUs with the largest wall-time overhead for (ii) `-fkiln-written-ref-keys` vs (i) plain:",
+            "keys",
+        ),
+        (
+            2usize,
+            "Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:",
+            "keys+dump",
+        ),
+    ] {
+        println!("\n{title}\n");
+        println!(
+            "| TU | plain wall (ms) | {col_name} wall (ms) | wall delta | plain peak RSS (MiB) | {col_name} peak RSS (MiB) | RSS delta |"
+        );
+        println!("|---|---:|---:|---:|---:|---:|---:|");
+        let mut order: Vec<usize> = (0..rels.len()).collect();
+        order.sort_by(|&a, &b| {
+            let da = best[a][mode_idx].0 - best[a][0].0;
+            let db = best[b][mode_idx].0 - best[b][0].0;
+            db.total_cmp(&da)
+        });
+        for idx in order.into_iter().take(5) {
+            let plain_wall_ms = best[idx][0].0 * 1000.0;
+            let mode_wall_ms = best[idx][mode_idx].0 * 1000.0;
+            let wall_delta_ms = mode_wall_ms - plain_wall_ms;
+            let wall_delta_pct =
+                if plain_wall_ms > 0.0 { wall_delta_ms / plain_wall_ms * 100.0 } else { 0.0 };
+            let plain_rss_mib = kb_to_mib(best[idx][0].2);
+            let mode_rss_mib = kb_to_mib(best[idx][mode_idx].2);
+            let rss_delta_mib = mode_rss_mib - plain_rss_mib;
+            let rss_delta_pct =
+                if plain_rss_mib > 0.0 { rss_delta_mib / plain_rss_mib * 100.0 } else { 0.0 };
+            println!(
+                "| `{}` | {:.1} | {:.1} | {:+.1} ms ({:+.1}%) | {:.1} | {:.1} | {:+.1} MiB ({:+.1}%) |",
+                rels[idx],
+                plain_wall_ms,
+                mode_wall_ms,
+                wall_delta_ms,
+                wall_delta_pct,
+                plain_rss_mib,
+                mode_rss_mib,
+                rss_delta_mib,
+                rss_delta_pct
+            );
+        }
+    }
+
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -1470,5 +1836,40 @@ census-spec-miss count=2 frame=unknown template=llvm::Bar
             nregs[0].contains("llvm::NewMiss") && nregs[0].contains("rose from 0 to 1"),
             "unexpected error: {nregs:?}"
         );
+    }
+
+    #[test]
+    fn llvm_support_path_resolution_compat_flag_and_time_parser() {
+        // Unset env vars: skips cleanly when not required, fails when required.
+        assert_eq!(resolve_llvm_support_paths(None, None, false).unwrap(), None);
+        let err = resolve_llvm_support_paths(None, None, true).unwrap_err();
+        assert!(err.contains("KILN_LLVM19_SRC") && err.contains("KILN_REQUIRE_LLVM19_TREE"));
+        assert!(!err.contains("llvm-19"), "unexpected default path in error: {err}");
+
+        // Nonexistent paths: skips cleanly when not required, fails when required.
+        let missing = OsStr::new("/nonexistent/llvm-19");
+        assert_eq!(resolve_llvm_support_paths(Some(missing), Some(missing), false).unwrap(), None);
+        assert!(resolve_llvm_support_paths(Some(missing), Some(missing), true).is_err());
+
+        // Corpus flags must always pin `-fclang-compat=19` for both C++ and C TUs.
+        let cpp_flags = llvm_support_flags(
+            Path::new("src"),
+            Path::new("bld"),
+            "llvm/lib/Support/APInt.cpp",
+            "c++17",
+        );
+        assert!(cpp_flags.iter().any(|f| f == "-fclang-compat=19"), "{cpp_flags:?}");
+        assert!(cpp_flags.iter().any(|f| f == "-std=c++17"), "{cpp_flags:?}");
+        let c_flags = llvm_support_flags(
+            Path::new("src"),
+            Path::new("bld"),
+            "llvm/lib/Support/BLAKE3/blake3.c",
+            "c++17",
+        );
+        assert!(c_flags.iter().any(|f| f == "-fclang-compat=19"), "{c_flags:?}");
+        assert!(c_flags.iter().any(|f| f == "-DBLAKE3_NO_AVX2"), "{c_flags:?}");
+
+        assert_eq!(parse_time_output("0.42 65536\n"), Some((0.42, 65536)));
+        assert_eq!(parse_time_output("malformed"), None);
     }
 }

@@ -12312,8 +12312,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (including the opt-in
-  `--suite llvm-support` C++17 baseline `llvm-support-cxx17.txt`, which
-  skips cleanly when the LLVM-19 source/build tree is absent), and
+  `--suite llvm-support` C++17 `-fclang-compat=19` baseline
+  `llvm-support-cxx17.txt`, which requires `KILN_LLVM19_SRC` and
+  `KILN_LLVM19_BUILD`, skips cleanly when absent unless
+  `KILN_REQUIRE_LLVM19_TREE=1` is set), and
   `census --check` fails whenever any gated account cell, shadow-repeat
   mismatch count, or `spec-misses` count rises above the committed
   baseline in any suite, naming the regressing template (WP-4630 / WP-4787).

@@ -7089,3 +7089,136 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
         }
     }
 }
+
+/// WP-4787 (`spec/ast.md` §18.14.11): end-to-end compiled C++ inputs drive
+/// every per-template census grouping line (`census-spec-miss`, `census-leaf`,
+/// `census-diverged`) to non-zero values via real sema hooks.
+#[test]
+fn wp4787_census_template_groupings() {
+    let dir = scratch("wp4787-census-groupings");
+    let groupings_src = "\
+namespace ns { struct Tag {}; }
+template <class T>
+auto probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }
+int probe(...) { return 0; }
+int ra = probe(ns::Tag{});
+namespace ns { int first_fn(Tag); }
+int rb = probe(ns::Tag{});
+
+template <class T> struct Outer {
+  template <class U> struct Inner {
+    Inner(U, typename T::X = {});
+  };
+};
+struct S { struct X { int m; }; };
+Outer<S>::Inner x(1);
+
+template <class...> using void_t = void;
+template <class T, class D = void_t<decltype([] { return requires(typename T::X p) { p.m; }; }())>>
+struct LeafR { using d = D; typename T::X other; };
+LeafR<S> lr;
+";
+    std::fs::write(dir.join("groupings.cpp"), groupings_src).unwrap();
+    let g = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "groupings.cpp",
+        ],
+    );
+    assert_eq!(g.code, 0, "groupings.cpp:\n{}", g.stderr);
+    for needle in [
+        "census-spec-miss count=1 frame=unknown template=Outer::Inner\n",
+        "census-spec-miss count=1 frame=unknown template=probe\n",
+        "census-spec-miss count=1 frame=unknown template=LeafR\n",
+        "census-leaf kind=deduce unaccounted=1 no_account=0 template=probe\n",
+        "census-leaf kind=default unaccounted=1 no_account=0 template=LeafR\n",
+        "census-diverged kind=deduce count=1 template=probe\n",
+    ] {
+        assert!(g.stdout.contains(needle), "missing `{needle}`:\n{}", g.stdout);
+    }
+}
+
+/// WP-4787 / WP-4666 (`spec/ast.md` §18.14.11): end-to-end compiled C++ inputs
+/// drive all four report-only WP-4666 census counters (`withheld-run`,
+/// `inert-key-commits`, `dependent-no-account-commits`, `failed-run-no-remark`)
+/// to non-zero values via real sema hooks.
+#[test]
+fn wp4787_wp4666_report_only_counters() {
+    let dir = scratch("wp4787-wp4666-counters");
+
+    // 1. `withheld-run` (dependent alias with no qualifying bound row) and
+    //    `failed-run-no-remark` (SFINAE alias that records a `SpecRef` twin
+    //    before creating a closure that makes `stable == false` and failing).
+    let failed_src = "\
+template <class A, class B, class C> struct Triple {};
+struct S { using Good = int; };
+template <class T> using Bad = Triple<typename T::Good, decltype([]{}), typename T::Missing>;
+template <class T> auto f(T) -> Bad<T> { return {}; }
+int f(...) { return 0; }
+int r = f(S{});
+";
+    std::fs::write(dir.join("failed_no_remark.cpp"), failed_src).unwrap();
+    let f = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "failed_no_remark.cpp",
+        ],
+    );
+    assert_eq!(f.code, 0, "failed_no_remark.cpp:\n{}", f.stderr);
+    assert!(f.stdout.contains("census-withheld-run 1\n"), "{}", f.stdout);
+    assert!(f.stdout.contains("census-failed-run-no-remark 1\n"), "{}", f.stdout);
+
+    // 2. `inert-key-commits` and `dependent-no-account-commits`: a template
+    //    compiled into a PCH with keys off (no recorded `subst_region`) whose
+    //    dependent-arg `NttpType` substitution commits with `SUBST_NO_ACCOUNT`
+    //    and no qualifying rows when consumed with keys on.
+    std::fs::write(dir.join("h.h"), "template <class T, T V = 0> struct PchNttp {};\n").unwrap();
+    std::fs::write(
+        dir.join("use_pch.cpp"),
+        "template <class T> struct UsePch { PchNttp<T> n; };\n",
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-emit-pch",
+            "-fkiln-written-refs",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(built.code, 0, "pch build:\n{}", built.stderr);
+    let u = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "-include-pch",
+            "h.pch",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(u.code, 0, "use_pch.cpp:\n{}", u.stderr);
+    assert!(
+        u.stdout
+            .contains("census-leaf kind=nttp-type unaccounted=0 no_account=1 template=PchNttp\n"),
+        "{}",
+        u.stdout
+    );
+    assert!(u.stdout.contains("census-inert-key-commits 1\n"), "{}", u.stdout);
+    assert!(u.stdout.contains("census-dependent-no-account-commits 1\n"), "{}", u.stdout);
+}

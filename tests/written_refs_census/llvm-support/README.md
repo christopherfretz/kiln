@@ -27,7 +27,7 @@ plus the two generated targets above.
 ## Host and flags
 
 - aarch64 Linux, libstdc++ from GCC 14 (`/usr/lib/gcc/aarch64-linux-gnu/14`).
-- kiln runs at its default `-fclang-compat` (19); no compat flag is passed.
+- kiln runs with `-fclang-compat=19` (matching `clang++-19`).
 - Each TU's flags come from its entry in `build/compile_commands.json`. There are
   three flag sets:
   - 142 C++ TUs share one: `-std=c++17 -O3 -DNDEBUG -fno-exceptions -fno-rtti -fPIC`,
