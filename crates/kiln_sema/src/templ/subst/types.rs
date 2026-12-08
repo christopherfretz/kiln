@@ -1034,6 +1034,12 @@ impl Substituter<'_, '_, '_> {
                     self.ctor_name_despite_keyword(n, name, false, loc);
                 }
                 let failed = self.sema.sfinae_errors() > trapped;
+                // Clang 22 diagnoses deprecated/unavailable member types reached
+                // through `typename T::X` (`CheckTypenameType` -> `DiagnoseUseOfDecl`);
+                // Clang 19 does not (WP-4835).
+                if !failed && self.sema.clang_compat >= 22 {
+                    self.sema.diagnose_type_name_use(d, loc);
+                }
                 // What the name resolved to in this specialization
                 // (spec/ast.md §18.9).
                 self.note_spec_type(

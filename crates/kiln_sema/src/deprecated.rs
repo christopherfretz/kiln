@@ -273,7 +273,9 @@ impl Sema<'_, '_> {
     }
 
     fn delay_alias_availability(&self) -> bool {
-        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+        self.func.is_none()
+            && !self.kind_of(self.ctx).is_function()
+            && self.depr_points.last() == Some(&self.ctx)
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -299,12 +301,17 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
+        if self.key_scopes.replaying_alias_root {
+            return;
+        }
         // An alias's type-id can reference an unavailable entity in a
         // context that suppresses the diagnostic. Check again at each use,
         // including when this substitution is nested in another alias.
+        let mut in_alias_frame = false;
         for frame in &mut self.inst.stack.frames {
             if frame.kind == crate::templ::stack::FrameKind::AliasTemplate {
                 frame.availability_checked = true;
+                in_alias_frame = true;
             }
         }
         let unavail = v.result == AvailResult::Unavailable;
@@ -340,15 +347,21 @@ impl Sema<'_, '_> {
             self.diag(DiagId::note_marked_deprecated, at)
         };
         let mut msg = msg.with_note(note.arg(self.name_for_diagnostic(owner)));
-        if note_at.is_some() {
+        if note_at.is_some() || in_alias_frame {
             // The template's warning shares the specialization's id and
-            // location; both print.
+            // location, and alias-template substitutions share the alias's
+            // `using` location across uses and repeated occurrences; each
+            // prints (WP-4835).
             msg = msg.allow_duplicate();
         }
-        let alias_template =
-            self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
+        let only_alias_frames = self
+            .inst
+            .stack
+            .frames
+            .iter()
+            .all(|f| f.kind == crate::templ::stack::FrameKind::AliasTemplate);
         if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
-            || (alias_template && self.delay_alias_availability())
+            || (only_alias_frames && self.delay_alias_availability())
         {
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
