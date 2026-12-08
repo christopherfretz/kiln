@@ -20,7 +20,7 @@ use kiln_ast::{ConstValueId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_oven::{EvalContext, EvalFailure, EvalKind};
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::class::CleanupState;
@@ -171,6 +171,12 @@ pub(crate) struct ImmState {
     /// evaluation point.
     #[snap(skip)]
     last_pure: bool,
+    /// Calls built in a template pattern while inside an immediate function
+    /// context or manifestly constant-evaluated operand (`const_eval > 0`,
+    /// `immediate > 0`, or a `consteval` function body). Consulted by
+    /// [`Sema::mark_shared_expr_referenced`] so shared pattern calls from
+    /// such contexts are not rechecked as standalone immediate invocations.
+    pattern_const_eval_calls: FxHashSet<ExprId>,
 }
 
 /// The results of the immediate invocations of a default argument or
@@ -258,6 +264,30 @@ impl Sema<'_, '_> {
             || self.immediate > 0
             || self.imm.pending.const_eval > 0
             || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
+    }
+
+    /// Whether the expression being built is in an immediate function context
+    /// ([expr.const]/16: `consteval` function body or `if consteval`) or a
+    /// manifestly constant-evaluated operand ([expr.const]/22: `const_eval > 0`).
+    /// Excludes plain unevaluated operands (such as `typeid(...)`).
+    pub(crate) fn in_immediate_or_const_eval(&self) -> bool {
+        self.immediate > 0
+            || self.imm.pending.const_eval > 0
+            || self.func.as_ref().is_some_and(|s| self.is_consteval_kind(s.decl))
+    }
+
+    /// Records `call` (a `CallExpr`, `CXXOperatorCallExpr`, or
+    /// `CXXMemberCallExpr`) as built in a template pattern inside an
+    /// immediate function context or manifestly constant-evaluated operand.
+    pub(crate) fn note_pattern_const_eval_call(&mut self, call: ExprId) {
+        self.imm.pattern_const_eval_calls.insert(call);
+    }
+
+    /// Whether `call` was built in a template pattern inside an immediate
+    /// function context or manifestly constant-evaluated operand.
+    pub(crate) fn is_pattern_const_eval_call(&self, call: ExprId) -> bool {
+        !self.imm.pattern_const_eval_calls.is_empty()
+            && self.imm.pattern_const_eval_calls.contains(&call)
     }
 
     /// Whether the expression being built is exempt from the immediate
@@ -1169,6 +1199,15 @@ impl Sema<'_, '_> {
         f: DeclId,
         callee_ref: Option<ExprId>,
     ) -> ExprId {
+        if self.in_template() && self.in_immediate_or_const_eval() {
+            let inner = self.ignore_implicit_for_imm(call);
+            if matches!(
+                self.ast.exprs.get(inner).kind(),
+                ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr
+            ) {
+                self.imm.pattern_const_eval_calls.insert(inner);
+            }
+        }
         if !self.is_immediate_fn(f) {
             return call;
         }

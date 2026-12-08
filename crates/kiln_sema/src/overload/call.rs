@@ -164,7 +164,8 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
-        let (out, stash) = self.capturing(|s| s.resolve_set(&mut set));
+        let (out, stash) =
+            self.discarding_pending_uses(|s| s.capturing(|s| s.resolve_set(&mut set)));
         self.rollback_token_less(tl);
         self.ovl.lists.truncate(mark);
         let f = match out {

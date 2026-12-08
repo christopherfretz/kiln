@@ -256,7 +256,7 @@ macro_rules! sema_fields {
                 type_spec_locs, inline_fn_begin_locs, ref_locs, inner_chunk_locs,
                 pending_chunk_loc, constexpr_begin_locs, constinit_locs, empty_loop_bodies,
                 designator_rewarn, null_deref_rewarn, null_compare_rewarn, vararg_recheck,
-                diagnose_if_recheck, any_diagnose_if, null_deref_seen, access_failed,
+                diagnose_if_recheck, any_diagnose_if, null_deref_seen, std_non_addr_warned, access_failed,
                 synth_noted, undefined_used, undefined_used_seen, typo_exprs, dropped_typos,
                 cond_typo_at, pending_cond_typo, expr_errors, declarator_type_invalid,
                 declspec_restrict_error, post_param_diagnosed, post_param_pattern_locs,

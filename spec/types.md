@@ -1097,18 +1097,23 @@ declarator around a deduced placeholder (`auto (*p)[f(1)] = &a;`, a
 type-constraint's arguments `C<f(1)> auto v = w;`, or a constrained
 deduced return `C<f(1)> auto g() { return 0; }`) are kept on
 `ColdDeclData::written_decl_type` (`DeclArena::written_decl_type(d) ->
-Option<QualType>`, WP-3640), which records the declared type as written
-(sugar and placeholder included) ONLY when the deduced part contains at
-least one written expression (so plain `auto v = w;` and `auto f()` cost
-zero bytes). `decl_written_exprs` walks `written_decl_type` for a
-deduced variable when present, and for a function whose return type was
-deduced from a placeholder (`FnSpec::return_deduced()`, WP-3641) walks
-its written return type first when present, then its parameter types and
-`noexcept(e)` operand, never its deduced return type. Template
-instantiations substitute `written_decl_type` along with the declared
-type. PCH `FORMAT_VERSION` 188, `IMAGE_VERSION` 102 (the image carries
-`written_decl_type` in its `written_decls` section; 187/101 carried
-`VarSpec::placeholder`). Tests:
+Option<QualType>`, WP-3640, WP-4805) serves two holders: (1) placeholder-deduced
+variables and functions (sugar and placeholder included), recorded only when the
+deduced part contains at least one written expression (so plain `auto v = w;`
+and `auto f()` cost zero bytes), and (2) dependent exception-declarations
+(`VarSpec::is_exception_var()`) whose written type is an array or function type
+before `[except.handle]/2` decay to pointer (WP-4805), so template substitution
+re-checks the undecayed array/function type (`[dcl.array]/1`,
+`[except.handle]/2`) and records written-ref occurrences on it.
+`decl_written_exprs` walks `written_decl_type` for a deduced variable when
+present, and for a function whose return type was deduced from a placeholder
+(`FnSpec::return_deduced()`, WP-3641) walks its written return type first when
+present, then its parameter types and `noexcept(e)` operand, never its deduced
+return type. Template instantiations substitute `written_decl_type` along with
+the declared type (and re-decay exception-declarations after substituting their
+undecayed written type). PCH `FORMAT_VERSION` 188, `IMAGE_VERSION` 102 (the
+image carries `written_decl_type` in its `written_decls` section; 187/101
+carried `VarSpec::placeholder`). Tests:
 `crates/kiln_parse/tests/written_bounds.rs`
 `a_deduced_variable_writes_no_expression`,
 `a_structured_binding_writes_no_expression`,

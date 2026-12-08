@@ -1926,7 +1926,22 @@ Where the code differs from (or details) the design above:
     explicit casts, plus the no-target operand sites in `builtin_unary`
     (not `&`), `builtin_binary` (not assignment RHS),
     `act_on_conditional`, `discarded_value_checks`, and cast to `void`.
-    Entries are isolated across nested evaluation/instantiation contexts.
+    Entries are isolated across nested evaluation/instantiation contexts;
+    speculative trials that discard their results (`verify_paren_aggregate_init`,
+    `enable_if` trial conversions, type-trait / builtin-template /
+    `requires`-expression evaluations, empty pack sweeps, and speculative
+    conversion/lookup probes) run under `discarding_pending_uses` (snapshot
+    and restore discarding anything queued by the trial), and mid-expression
+    `act_on_full_expr` calls (`builtin_nttp_value`, `pack_index_operand`,
+    `check_noexcept_expr`, array designators) isolate outer uses via
+    `setting_aside_uses_outside`, so trials can neither consume nor leak
+    provisional entries while real unevaluated operands (`sizeof`, `decltype`,
+    `noexcept`, `typeid`) still never queue or instantiate. Inside an
+    uninstantiated template definition, skipping eager `note_immediate_ref`
+    for provisional template-ids leaves taking `&c<int>` of a `consteval`
+    template undiagnosed until instantiation (conforming IFNDR under
+    [temp.res.general]/6; clang diagnoses eagerly; pinned by
+    `tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`).
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is
