@@ -65,4 +65,5 @@
 43:32-43:33  type  'T' -> T@40:17 in=WithBase::call@43:7
 43:23-43:31  nns  'WithBase' -> WithBase@40:27 in=WithBase::call@43:7 how=injected
 43:47-43:48  type  'T' -> T@40:17 in=WithBase::call@43:7
-43:45-43:46  expr  'f' -> (dependent) q=43:23 in=WithBase::call@43:7 dep-lookup=type-member
+43:45-43:46  expr  'f' -> (dependent) q=43:23 in=WithBase::call@43:7 dep-lookup=type-member def=1+base
+43:45-43:46  expr  'f' def=Known::f@39:46

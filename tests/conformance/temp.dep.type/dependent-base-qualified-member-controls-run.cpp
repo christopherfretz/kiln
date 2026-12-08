@@ -1,16 +1,16 @@
-// [temp.dep.type], [class.member.lookup] (WP-4801): qualified names naming a
-// member inherited from a non-dependent base of a current instantiation with a
-// dependent base must be looked up again at instantiation. Under virtual-base
-// dominance (`Small : virtual Base, T` with `Dom : virtual Base` declaring the
-// same names), every `Small::...` reference selects `Dom`'s dominating member
-// (matching clang 19 and clang 22; g++ 16 keeps `Base`'s member for
-// `&Small::field`, `Small::arg`, `&Small::mf`, `Small::smf()`, etc.).
-// Positive controls:
-// - `Base::...` still selects `Base`'s member
-// - direct members of `Small` still select `Small`'s member
-// - direct non-dependent `using Base::x;` in a class with a dependent base
-//   still selects `Base`'s member (hiding any member in `T`)
-// - unqualified names in `Small` still resolve in `Base` at definition time
+// [temp.dep.type]/6, [class.member.lookup]/6 (WP-4801): positive controls for
+// qualified inherited members through a class with a dependent base and static
+// member templates inherited through multiple base subobjects of the same type:
+// - non-hiding virtual diamond (`Small : virtual Base, T` with `VPass : virtual
+//   Base`) finds the same `Base` declaration set at definition and
+//   instantiation time and succeeds for every qualified and `this->` form
+// - `Base::...` selects `Base`'s member even when `Dom` dominates in `Small`
+// - direct members and direct non-dependent `using Base::x;` hide `T`'s members
+// - unqualified static names resolve in `Base` at definition time
+// - static member variable templates and static member function templates
+//   inherited through two base subobjects of the same type (`L, R : Base` and
+//   `Mid : Base` + dependent `D : Base`) refer to the same static declaration
+//   and are unambiguous (`[class.member.lookup]/6`, matching clang 19 & 22)
 //@ expect: run
 //@ stdout: ok
 
@@ -29,6 +29,8 @@ struct Base {
   template <class U> int mft() const { return 10; }
   struct Sub { static constexpr int sub_arg = 10; };
 };
+
+struct VPass : virtual Base {};
 
 struct Dom : virtual Base {
   int field = 20;
@@ -55,25 +57,26 @@ template <class T> struct Small : virtual Base, T {
   static constexpr int own_arg = 99;
   static int own_smf() { return 98; }
 
-  int check_dom() {
-    if (Small::arg != 20) return 1;
-    if (Small<T>::arg != 20) return 2;
-    if (Small::smf() != 20) return 3;
-    if ((this->*(&Small::field)) != 20) return 4;
-    if ((this->*(&Small::mf))() != 20) return 5;
-    if (Small::field != 20) return 6;
-    if (Small::mf() != 20) return 7;
-    if (Small::ev != 20) return 8;
-    if (Small::ov(1) != 20) return 9;
-    if (Small::ov(1.5) != 21) return 10;
-    if (Small::template vt<int> != 20) return 11;
-    if (Small::template ft<int>() != 20) return 12;
-    if (Small::template mft<int>() != 20) return 13;
-    if (Small::Sub::sub_arg != 20) return 14;
-    if (this->field != 20) return 15;
-    if (this->mf() != 20) return 16;
-    if (this->Small::field != 20) return 17;
-    if (this->Small::mf() != 20) return 18;
+  int check_same_virtual_diamond() {
+    if (Small::arg != 10) return 1;
+    if (Small<T>::arg != 10) return 2;
+    if (Small::smf() != 10) return 3;
+    if ((this->*(&Small::field)) != 10) return 4;
+    if ((this->*(&Small::mf))() != 10) return 5;
+    if (Small::field != 10) return 6;
+    if (Small::mf() != 10) return 7;
+    if (Small::ev != 10) return 8;
+    if (Small::ov(1) != 10) return 9;
+    if (Small::ov(1.5) != 11) return 10;
+    if (Small::template vt<int> != 10) return 11;
+    if (Small::template ft<int>() != 10) return 12;
+    if (Small::template mft<int>() != 10) return 13;
+    if (Small::Sub::sub_arg != 10) return 14;
+    if (Small<T>::Sub::sub_arg != 10) return 15;
+    if (this->field != 10) return 16;
+    if (this->mf() != 10) return 17;
+    if (this->Small::field != 10) return 18;
+    if (this->Small::mf() != 10) return 19;
     return 0;
   }
 
@@ -136,11 +139,38 @@ template <class T> struct WithUsingNonVirt : Base, T {
   }
 };
 
+// [class.member.lookup]/6: static member variable templates and static member
+// function templates inherited through two base subobjects of the same type
+// are unambiguous (both non-dependent `LR` and dependent-base `SmallTmpl<D>`).
+struct StaticTmplBase {
+  template <class U> static constexpr int vt = 1;
+  template <class U> static int ft() { return 2; }
+};
+struct L : StaticTmplBase {};
+struct R : StaticTmplBase {};
+struct LR : L, R {};
+template <class T> int call_static_tmpls() {
+  return T::template ft<int>() + T::template vt<int>;
+}
+
+struct StaticTmplBaseOne {
+  template <class U> static constexpr int vt = 1;
+  template <class U> static int ft() { return 1; }
+};
+struct Mid : StaticTmplBaseOne {};
+struct D : StaticTmplBaseOne {};
+template <class T> struct SmallTmpl : Mid, T {
+  int i() { return SmallTmpl::template vt<int>; }
+  int j() { return SmallTmpl::template ft<int>(); }
+};
+
 int main() {
-  Small<Dom> s;
-  int r = s.check_dom();
+  Small<VPass> sp;
+  int r = sp.check_same_virtual_diamond();
   if (r != 0) return r;
-  r = s.check_controls();
+
+  Small<Dom> sd;
+  r = sd.check_controls();
   if (r != 0) return r;
 
   WithUsing<Dom> wu;
@@ -150,6 +180,12 @@ int main() {
   WithUsingNonVirt<Conflict> wunv;
   r = wunv.check();
   if (r != 0) return r;
+
+  if (call_static_tmpls<LR>() != 3) return 61;
+
+  SmallTmpl<D> st;
+  if (st.i() != 1) return 62;
+  if (st.j() != 1) return 63;
 
   printf("ok\n");
   return 0;

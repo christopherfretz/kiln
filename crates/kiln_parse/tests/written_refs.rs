@@ -21932,3 +21932,93 @@ int run_neg() {
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
 }
+
+/// spec/ast.md §18.12 (WP-4801): deferred qualified inherited members of an
+/// uninstantiated class template with a dependent base (`R::pg(T())`, `R::s`,
+/// `&R::field`, `&R::operator+`, `R::template ft<T>()`, `R::Sub::sub_s`) keep
+/// `REF_DEPENDENT`, `FOUND_DEPENDENT_BASE` (`+base`), and their exact
+/// definition-time `def=` candidates so downstream found-set queries remain
+/// complete without requiring instantiation.
+#[test]
+fn wp4801_deferred_qualified_inherited_members_keep_def_found_set() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefRole};
+
+    let src = r"
+struct P {
+  static int pg(int);
+  static constexpr int s = 1;
+  int field;
+  int operator+(int) const;
+  template <class U> static int ft();
+  struct Sub { static constexpr int sub_s = 2; };
+};
+
+template <class T> struct R : T, P {
+  int use() {
+    (void)R::pg(T());
+    (void)R::s;
+    (void)&R::field;
+    (void)&R::operator+;
+    (void)R::template ft<T>();
+    (void)R::Sub::sub_s;
+    return 0;
+  }
+};
+";
+    let opts = ParseOptions {
+        written_refs: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        assert_eq!(refs.spec_len(), 0, "template R must remain uninstantiated");
+        let dump = refs.dump(ast, sm, None);
+        let check = |line: u32, spelling: &str, expected_decl_line: u32, expected_def: &str| {
+            let matches: Vec<_> = refs
+                .iter()
+                .filter(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && sm.span_text(r.range) == Some(spelling)
+                })
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "expected 1 Expr written ref for `{spelling}` on line {line}:\n{dump}"
+            );
+            let (id, r) = matches[0];
+            assert_ne!(
+                r.flags & REF_DEPENDENT,
+                0,
+                "`{spelling}` on line {line} must be REF_DEPENDENT:\n{dump}"
+            );
+            let set = refs
+                .found_at_definition(id)
+                .unwrap_or_else(|| panic!("`{spelling}` on line {line} missing def= set:\n{dump}"));
+            assert!(
+                set.dependent_base(),
+                "`{spelling}` on line {line} must carry FOUND_DEPENDENT_BASE (+base):\n{dump}"
+            );
+            let decl_lines: Vec<u32> =
+                set.decls.iter().map(|d| line_col(sm, ast.decls.get(d.decl).loc()).0).collect();
+            assert_eq!(
+                decl_lines,
+                vec![expected_decl_line],
+                "`{spelling}` on line {line} has wrong def= candidates:\n{dump}"
+            );
+            assert!(
+                dump.contains(&format!("def={expected_def}@")),
+                "dump missing `def={expected_def}@` for `{spelling}` on line {line}:\n{dump}"
+            );
+        };
+        check(13, "pg", 3, "P::pg");
+        check(14, "s", 4, "P::s");
+        check(15, "field", 5, "P::field");
+        check(16, "operator+", 6, "P::operator+");
+        check(17, "ft", 7, "P::ft");
+        check(18, "sub_s", 8, "P::Sub::sub_s");
+    });
+}

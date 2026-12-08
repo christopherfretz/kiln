@@ -1518,7 +1518,7 @@ impl Sema<'_, '_> {
     /// Whether `class` declares `name` directly (own member, direct
     /// non-dependent using-shadow, unscoped enumerator, anonymous-record
     /// member, or own injected-class-name) without searching base classes.
-    fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
+    pub(crate) fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
         let Some(def) = self.ast.definition(class) else { return false };
         if self.ast.decls.get(def).name() == name {
             return true;

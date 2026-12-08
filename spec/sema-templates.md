@@ -900,20 +900,37 @@ unqualified calls and unary/binary/conditional operators therefore defer
 overload resolution and ADL to instantiation (and
 `Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
 Furthermore, qualified expression references traversing a class with a
-dependent base into an inherited member (`Sema::dep_member_nns` and
-`parse_qualified_operator_id`) are deferred as `DependentScopeDeclRefExpr`
-(and inherited non-template nested type steps such as `Small::Sub::` are
-re-looked up during `Subst::nns`) so that instantiation re-runs member lookup
-in the complete instantiated class (WP-4801):
+dependent base into an inherited member (`Sema::dep_member_nns`,
+`parse_qualified_operator_id`, and `parse_operator_template_id`) are deferred
+as `DependentScopeDeclRefExpr` while preserving their definition-time `def=`
+found set with `FOUND_DEPENDENT_BASE` (`+base`) in `written_refs`
+(`written_scope_ref_found`), and inherited non-template nested type steps such
+as `Small::Sub::` / `Small<T>::Sub::` are re-looked up during `Subst::nns`, so
+that instantiation re-runs member lookup in the complete instantiated class
+(WP-4801):
 - **Non-virtual base conflicts** (`struct Small : Base, T` where `T` declares
   the same member name) are diagnosed as ambiguous (`member '<name>' found in
   multiple base classes of different types`), including for member templates
   (`member_template_named_dn_found` checks `diagnose_member_ambiguity`),
   matching Clang 19 and Clang 22 (GCC 16 binds `Base`'s member at definition
   time for `Small::arg`, `Small::smf()`, `&Small::field`, `&Small::mf`, etc.).
-- **Virtual-base dominance** (`struct Small : virtual Base, T` where `T :
-  virtual Base` declares a dominating member) selects the dominating member in
-  `T`, matching Clang 19 and Clang 22 (GCC 16 keeps `Base`'s member).
+- **Virtual-base dominance (`[temp.dep.type]/6`)**: when `Small : virtual Base,
+  T` is instantiated with `T = Dom : virtual Base` declaring a dominating
+  member, instantiation-time lookup in `Small<Dom>` yields a different
+  declaration set from definition-time lookup in `Small` (`Dom`'s member vs
+  `Base`'s member). Clang 19/22 select `Dom`'s member while GCC 16 keeps
+  `Base`'s member for `Small::...` and `this->mf()`. Following the standard
+  (`[temp.dep.type]/6`), kiln diagnoses the lookup-set change as ambiguous
+  (`Substituter::diagnose_dep_base_lookup_changed`) for both qualified-ids
+  (`Small::...`, `Small<T>::...`, `Small::Sub::...`) and explicit class member
+  accesses (`this->...`, `this->Small::...`). A virtual diamond without hiding
+  (`VPass : virtual Base`) finds the same declaration set and succeeds.
+- **Static member templates across multiple base subobjects**
+  (`[class.member.lookup]/6`): `Sema::is_static_member_kind` looks through
+  `VarTemplate`, `ClassTemplate`, `TypeAliasTemplate`, and static
+  `FunctionTemplate` patterns, so inheriting the same static member template
+  through two base subobjects of the same type (`L, R : Base` or `Mid : Base`
+  with dependent `D : Base`) is unambiguous, matching Clang 19 and Clang 22.
 - **Controls not deferred**: direct members of the class itself, direct
   non-dependent `using`-declarations (which hide base members), dependent
   `using`-declarations (`using Base<T>::m;`, which keep their
@@ -927,7 +944,8 @@ type-dependence across derived-to-base adjustment for inherited fields when
 the object's class has dependent bases. Tests:
 `temp.dep.expr/dependent-base-member-type-dependent-run.cpp`,
 `temp.dep.type/dependent-base-qualified-member-ambig.cpp`,
-`temp.dep.type/dependent-base-qualified-member-dominance-run.cpp`.
+`temp.dep.type/dependent-base-qualified-member-dominance.cpp`,
+`temp.dep.type/dependent-base-qualified-member-controls-run.cpp`.
 
 #### Calls through `this` of the current instantiation
 
