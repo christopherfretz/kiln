@@ -486,7 +486,7 @@ pub struct Sema<'a, 'sm> {
     /// default on; WP-808): off, the sized global `operator delete` and
     /// `operator delete[]` are not declared implicitly, and a global
     /// deallocation lookup never prefers a sized one
-    /// ([`Sema::usual_delete`]).
+    /// ([`Sema::usual_delete_all`]).
     pub sized_deallocation: bool,
     /// Aligned allocation (clang `LangOptions::AlignedAllocation`, on from
     /// C++17; `-f[no-]aligned-allocation`, `-f[no-]aligned-new`; WP-1487):

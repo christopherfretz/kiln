@@ -177,22 +177,17 @@ impl Sema<'_, '_> {
     }
 
     /// The best usual deallocation functions among `fns` ([basic.stc.dynamic.
-    /// deallocation]/5, [expr.delete]/10): destroying ones first (when
-    /// `destroying`), then alignment matching `aligned` when one exists, then
-    /// size matching `want_size` (`!in_class && sized && sized_deallocation`)
-    /// when one exists. Returns every tied candidate (deduplicated by
-    /// canonical declaration) so callers can diagnose ambiguity rather than
-    /// silently picking the first declared one.
-    #[allow(
-        clippy::fn_params_excessive_bools,
-        reason = "clang's resolveDeallocationOverload flags"
-    )]
+    /// deallocation]/5, [expr.delete]/10, [dcl.fct.def.coroutine]/12):
+    /// destroying ones first (when `destroying`), then alignment matching
+    /// `aligned` when one exists, then size matching `want_size` when one
+    /// exists. Returns every tied candidate (deduplicated by canonical
+    /// declaration) so callers can diagnose ambiguity rather than silently
+    /// picking the first declared one.
     pub(crate) fn usual_delete_all(
         &mut self,
         fns: &[DeclId],
-        in_class: bool,
         aligned: bool,
-        sized: bool,
+        want_size: bool,
         destroying: bool,
     ) -> Vec<(DeclId, bool)> {
         let vp = self.ast.types.pointer_to(QualType::VOID);
@@ -237,30 +232,10 @@ impl Sema<'_, '_> {
         if usual.iter().any(|u| u.2 == aligned) {
             usual.retain(|u| u.2 == aligned);
         }
-        // `-fno-sized-deallocation`: a global sized function is never
-        // preferred, even when declared (clang 19).
-        let want_size = !in_class && sized && self.sized_deallocation;
         if usual.iter().any(|u| u.1 == want_size) {
             usual.retain(|u| u.1 == want_size);
         }
         usual.into_iter().map(|u| (u.0, u.1)).collect()
-    }
-
-    /// Single-candidate convenience wrapper over [`Self::usual_delete_all`]
-    /// for callers that test a single candidate or coroutine deallocation.
-    #[allow(
-        clippy::fn_params_excessive_bools,
-        reason = "clang's resolveDeallocationOverload flags"
-    )]
-    pub(crate) fn usual_delete(
-        &mut self,
-        fns: &[DeclId],
-        in_class: bool,
-        aligned: bool,
-        sized: bool,
-        destroying: bool,
-    ) -> Option<(DeclId, bool)> {
-        self.usual_delete_all(fns, in_class, aligned, sized, destroying).into_iter().next()
     }
 
     /// clang `UsualDeallocFnInfo`: `found` (a function, or a function

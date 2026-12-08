@@ -1933,7 +1933,8 @@ impl Sema<'_, '_> {
             };
             self.resolve_usual_dealloc(&all, want, false, loc).iter().map(|u| u.f).collect()
         } else {
-            self.usual_delete_all(&found.fns, found.in_class, pass_align, true, false)
+            let want_size = !found.in_class && self.sized_deallocation;
+            self.usual_delete_all(&found.fns, pass_align, want_size, false)
                 .into_iter()
                 .map(|u| u.0)
                 .collect()
@@ -2149,7 +2150,10 @@ impl Sema<'_, '_> {
         destroying: bool,
         (loc, diagnose): (Loc, bool),
     ) -> Result<Option<(DeclId, bool)>, ()> {
-        let best = self.usual_delete_all(&found.fns, found.in_class, aligned, sized, destroying);
+        // `-fno-sized-deallocation`: a global sized function is never
+        // preferred, even when declared (clang 19).
+        let want_size = !found.in_class && sized && self.sized_deallocation;
+        let best = self.usual_delete_all(&found.fns, aligned, want_size, destroying);
         match best[..] {
             [u] => Ok(Some(u)),
             [] => Ok(None),
@@ -2164,10 +2168,10 @@ impl Sema<'_, '_> {
     }
 
     /// Diagnoses a tie between multiple equally suitable usual deallocation
-    /// functions (`[expr.delete]/10`, `[over.match.best]`, `[temp.func.order]`),
-    /// in either class scope (`in 'S'`) or the global namespace (`in the global
-    /// namespace`).
-    fn diagnose_ambiguous_usual_delete(
+    /// functions (`[expr.delete]/10`, `[dcl.fct.def.coroutine]/12`,
+    /// `[over.match.best]`, `[temp.func.order]`), in either class scope
+    /// (`in 'S'`) or the global namespace (`in the global namespace`).
+    pub(crate) fn diagnose_ambiguous_usual_delete(
         &mut self,
         found: &AllocFns,
         tied: &[(DeclId, DeclId)],
@@ -2331,12 +2335,15 @@ impl Sema<'_, '_> {
         }
         let Some((ps, _)) = self.fn_params(f) else { return };
         let aligned = ps.len() == 3;
-        if !matches!(self.usual_delete(&[f], in_class, aligned, true, false), Some((_, true))) {
+        let want_size = !in_class && self.sized_deallocation;
+        if !matches!(self.usual_delete_all(&[f], aligned, want_size, false).as_slice(), [(_, true)])
+        {
             return;
         }
         if in_class
-            && let Some((g, false)) = self.usual_delete(fns, in_class, aligned, false, false)
-            && self.fn_params(g).is_some_and(|(gs, _)| gs.len() + 1 == ps.len())
+            && self.usual_delete_all(fns, aligned, false, false).into_iter().any(|(g, sized)| {
+                !sized && self.fn_params(g).is_some_and(|(gs, _)| gs.len() + 1 == ps.len())
+            })
         {
             return;
         }
