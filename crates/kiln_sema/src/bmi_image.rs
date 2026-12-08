@@ -176,7 +176,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
 /// Version 179 (WP-4687) carries `USING_BEGIN` (`ColdDeclData::begin_loc`) in `declocs`
 /// for using-declarations' qualifier start locations.
-pub(crate) const IMAGE_VERSION: u32 = 179;
+/// Version 180 (WP-4773) adds `COLD_USING_OWNER` (bit 23) carrying
+/// `TemplateTables::dependent_using_owner`.
+/// Version 181 (WP-4788) carries the `SpecMissFrame` discriminant byte on each
+/// `spec_misses` record in `refs`.
+/// Version 182 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins,
+/// `TOKEN_LESS_DEPENDENT` rows, and unit-level `known_divergences` in `refs`.
+/// Version 183 (WP-4822) adds `COLD_TEMPLATE_ID_REF` (bit 24) carrying
+/// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
+/// overload set of an early-resolved function template-id).
+pub(crate) const IMAGE_VERSION: u32 = 183;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

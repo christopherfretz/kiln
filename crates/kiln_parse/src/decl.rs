@@ -3181,8 +3181,15 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
-        let fixed =
-            if keyword == TagKeyword::Enum && base_allowed { self.parse_enum_base() } else { None };
+        let fixed = if keyword == TagKeyword::Enum && base_allowed {
+            if name.is_some() {
+                self.with_decl_order_exempt(Self::parse_enum_base)
+            } else {
+                self.parse_enum_base()
+            }
+        } else {
+            None
+        };
         let is_class = keyword != TagKeyword::Enum;
         if is_class
             && !qual_failed
@@ -3310,8 +3317,14 @@ impl Parser<'_, '_> {
             return;
         }
         // A definition after a failed qualifier is parsed as an unnamed
-        // class, declaring nothing.
-        let name = if qual_failed { None } else { name };
+        // class, declaring nothing (clear `qual` and `ext_qual` too so a
+        // rejected splice-scope-specifier leaves no dangling qualifier on the
+        // unnamed recovery tag).
+        let (name, qual, qualifier, ext_qual) = if qual_failed {
+            (None, None, None, Loc::INVALID)
+        } else {
+            (name, qual, qualifier, ext_qual)
+        };
         // A class inside another declaration (a parameter, a type-id, a
         // condition) takes none of the template heads that declaration
         // will consume, and neither do its members ([temp.pre]/1).

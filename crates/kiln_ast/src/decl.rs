@@ -500,19 +500,49 @@ pub enum FriendKind {
     Undeclared = 2,
 }
 
-/// `DeclNode.misc` (spec/ast.md §4.1): `access(2) friend(2)
-/// local_extern(1) reserved(3) name_independent(1) linkage_cache(3)
-/// visibility(2) first(1) definition(1)`. The reserved bits are zero:
-/// a declaration's owning module is the module table's
-/// ([`crate::modules::ModuleTable::owner`]), not a bit of its header
-/// (WP-2477).
+/// `DeclNode.misc` (spec/ast.md §4.1): packed 16-bit header field with all
+/// 16 bits occupied (no reserved bits remain):
 ///
-/// `first` and `definition` are query caches the arena owns (WP-655):
-/// set, the declaration is its entity's first declaration
-/// ([`crate::Ast::first`] returns it) or its definition
-/// ([`crate::Ast::definition`] returns it). Clear means "ask the
-/// redeclaration group". A head's bits are ignored by
-/// [`DeclArena::push`], which computes them.
+/// - bits `0..=1` (`access`, 2 bits, WP-041): [`Access`] (`None=0`,
+///   `Public=1`, `Protected=2`, `Private=3`). Carried by PCH snapshots and
+///   BMI declaration images (locals with non-`None` access fall back to
+///   replay).
+/// - bits `2..=3` (`friend`, 2 bits, WP-041): [`FriendKind`] (`None=0`,
+///   `Declared=1`, `Undeclared=2`). Carried by PCH snapshots and BMI images.
+/// - bit `4` (`local_extern`, 1 bit, WP-041): block-scope `extern`
+///   declaration (currently no writer; WP-2080). Carried by PCH snapshots;
+///   BMI images refuse declarations with this bit set (block-scope `extern`s
+///   travel via the `local_externs` section, WP-1293).
+/// - bit `5` (`expl_inst_directive`, 1 bit, WP-4738): per-directive explicit
+///   instantiation redeclaration kept in `members(opening)` for lexical /
+///   written namespace ownership while hidden from `-fdump-ast` and never
+///   treated as a variable definition. Carried by PCH snapshots; not stored
+///   directly in BMI declaration records (reconstructed when explicit
+///   instantiation sections replay sema's actions on import; declarations
+///   carrying it under `SpecKind::ExplicitSpecialization` or unsupported
+///   forms fall back to replay).
+/// - bits `6..=7` (`expl_inst_dump_kind`, 2 bits, WP-4738): per-redeclaration
+///   `-fdump-ast` kind override for no-effect class explicit instantiations
+///   following an explicit specialization (`[temp.explicit]/8`: `0=None`,
+///   `1=Some(true)` declaration, `2=Some(false)` definition). Carried by PCH
+///   snapshots; not carried by BMI images (declarations with `Some(_)` fall
+///   back to replay). Bits `5..=7` were previously unused after WP-2477
+///   removed module ownership from `DeclMisc` (ownership lives in
+///   [`crate::modules::ModuleTable::owner`]).
+/// - bit `8` (`name_independent`, 1 bit, WP-041): P2169 `_` placeholder
+///   declaration (`[basic.scope.scope]/5`). Carried by PCH snapshots; BMI
+///   images refuse declarations with this bit set (fall back to replay).
+/// - bits `9..=13` (5 bits, unused / always `0`): freed by WP-4798 after
+///   removing the unused `linkage_cache` (`9..=11`) and `visibility_cache`
+///   (`12..=13`) slots (`DeclArena::set_linkage_cache` had no caller;
+///   `Ast::formal_linkage` and `VisibilityQuery`'s memoized cache handle
+///   linkage and visibility directly).
+/// - bits `14` (`first`, WP-655) and `15` (`definition`, WP-655): arena-owned
+///   query caches — set, the declaration is its entity's first declaration
+///   ([`crate::Ast::first`] returns it) or its definition
+///   ([`crate::Ast::definition`] returns it); clear means "ask the
+///   redeclaration group". A head's bits are ignored by [`DeclArena::push`],
+///   which computes them. Carried by PCH snapshots; recomputed on BMI import.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, kiln_snap::Snap)]
 pub struct DeclMisc(u16);
 
@@ -612,14 +642,6 @@ impl DeclMisc {
     #[must_use]
     pub const fn with_name_independent(self, v: bool) -> Self {
         self.with_field(8, 1, v as u16)
-    }
-    /// The linkage cache: 0 = not computed, else sema's linkage code + 1.
-    pub const fn linkage_cache(self) -> u8 {
-        self.field(9, 3) as u8
-    }
-    /// The visibility cache (2 bits, sema-defined).
-    pub const fn visibility_cache(self) -> u8 {
-        self.field(12, 2) as u8
     }
     /// The declaration is known to be its entity's first declaration.
     pub const fn is_first(self) -> bool {
@@ -3093,23 +3115,6 @@ impl DeclArena {
     pub fn set_ty(&mut self, d: DeclId, ty: QualType) {
         self.ty_journal.push(d);
         self.nodes[d.index() as usize].ty = Some(ty);
-    }
-
-    /// Stores the linkage/visibility caches of `misc` (cache semantics:
-    /// idempotent; a different value for a computed cache is a bug).
-    ///
-    /// # Panics
-    /// If a cache was already computed with a different value.
-    pub fn set_linkage_cache(&mut self, d: DeclId, linkage: u8, visibility: u8) {
-        assert!(linkage != 0 && linkage < 8 && visibility < 4, "linkage cache out of range");
-        let n = &mut self.nodes[d.index() as usize];
-        let old = n.misc.linkage_cache();
-        assert!(
-            old == 0 || (old == linkage && n.misc.visibility_cache() == visibility),
-            "linkage cache changed"
-        );
-        n.misc =
-            n.misc.with_field(9, 3, u16::from(linkage)).with_field(12, 2, u16::from(visibility));
     }
 
     /// Sets the access of member `d` ([class.access]), right after the
@@ -7877,5 +7882,107 @@ mod snap_range_tests {
             lhs,
         ));
         decode(&a).expect_err("a BinaryOperator without an opcode decoded");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Access, DeclMisc, FriendKind};
+
+    /// Pins the exact 16-bit layout of [`DeclMisc`] (`spec/ast.md` §4.1,
+    /// WP-4791, WP-4798): size, per-field masks, round-trip values, pairwise
+    /// disjointness, exhaustive accounting of all 16 bits (including free
+    /// bits 9..=13), and cache-clearing behavior.
+    #[test]
+    fn decl_misc_bit_layout_is_disjoint_and_exhaustive() {
+        assert_eq!(size_of::<DeclMisc>(), 2);
+        assert_eq!(DeclMisc::new().bits(), 0);
+
+        // Exact mask of every field in bit order (0..=15).
+        let access_mask = DeclMisc::new().with_access(Access::Private).bits();
+        assert_eq!(access_mask, 0b11);
+        assert_eq!(DeclMisc::new().with_access(Access::None).bits(), 0);
+        assert_eq!(DeclMisc::new().with_access(Access::Public).bits(), 1);
+        assert_eq!(DeclMisc::new().with_access(Access::Protected).bits(), 2);
+        assert_eq!(DeclMisc::new().with_access(Access::Private).bits(), 3);
+        for a in [Access::None, Access::Public, Access::Protected, Access::Private] {
+            assert_eq!(DeclMisc::new().with_access(a).access(), a);
+        }
+
+        let friend_mask = DeclMisc::new().with_field(2, 2, 0b11).bits();
+        assert_eq!(friend_mask, 0b11 << 2);
+        assert_eq!(DeclMisc::new().with_friend(FriendKind::None).bits(), 0);
+        assert_eq!(DeclMisc::new().with_friend(FriendKind::Declared).bits(), 1 << 2);
+        assert_eq!(DeclMisc::new().with_friend(FriendKind::Undeclared).bits(), 2 << 2);
+        for f in [FriendKind::None, FriendKind::Declared, FriendKind::Undeclared] {
+            assert_eq!(DeclMisc::new().with_friend(f).friend(), f);
+        }
+
+        let local_extern_mask = DeclMisc::new().with_local_extern(true).bits();
+        assert_eq!(local_extern_mask, 1 << 4);
+        assert!(DeclMisc(local_extern_mask).local_extern());
+        assert!(!DeclMisc::new().local_extern());
+
+        let expl_inst_directive_mask = DeclMisc::new().with_expl_inst_directive(true).bits();
+        assert_eq!(expl_inst_directive_mask, 1 << 5);
+        assert!(DeclMisc(expl_inst_directive_mask).expl_inst_directive());
+        assert!(!DeclMisc::new().expl_inst_directive());
+
+        let expl_inst_dump_kind_mask = DeclMisc::new().with_field(6, 2, 0b11).bits();
+        assert_eq!(expl_inst_dump_kind_mask, 0b11 << 6);
+        assert_eq!(DeclMisc::new().with_expl_inst_dump_kind(None).bits(), 0);
+        assert_eq!(DeclMisc::new().with_expl_inst_dump_kind(Some(true)).bits(), 1 << 6);
+        assert_eq!(DeclMisc::new().with_expl_inst_dump_kind(Some(false)).bits(), 2 << 6);
+        for k in [None, Some(true), Some(false)] {
+            assert_eq!(DeclMisc::new().with_expl_inst_dump_kind(k).expl_inst_dump_kind(), k);
+        }
+
+        let name_independent_mask = DeclMisc::new().with_name_independent(true).bits();
+        assert_eq!(name_independent_mask, 1 << 8);
+        assert!(DeclMisc(name_independent_mask).name_independent());
+        assert!(!DeclMisc::new().name_independent());
+
+        // Bits 9..=13 are free/reserved (WP-4798 removed the unused linkage/visibility caches).
+        let free_mask: u16 = 0b1_1111 << 9;
+        assert_eq!(free_mask, 0x3E00);
+
+        let first_mask = DeclMisc::new().with_field(14, 1, 1).bits();
+        assert_eq!(first_mask, 1 << 14);
+        assert!(DeclMisc(first_mask).is_first());
+        assert!(!DeclMisc::new().is_first());
+
+        let definition_mask = DeclMisc::new().with_field(15, 1, 1).bits();
+        assert_eq!(definition_mask, 1 << 15);
+        assert!(DeclMisc(definition_mask).is_definition());
+        assert!(!DeclMisc::new().is_definition());
+
+        let fields: [(&str, u16); 9] = [
+            ("access", access_mask),
+            ("friend", friend_mask),
+            ("local_extern", local_extern_mask),
+            ("expl_inst_directive", expl_inst_directive_mask),
+            ("expl_inst_dump_kind", expl_inst_dump_kind_mask),
+            ("name_independent", name_independent_mask),
+            ("free_9_13", free_mask),
+            ("first", first_mask),
+            ("definition", definition_mask),
+        ];
+
+        let mut union = 0u16;
+        for (i, &(name_a, mask_a)) in fields.iter().enumerate() {
+            assert_ne!(mask_a, 0, "field `{name_a}` must occupy at least one bit");
+            for &(name_b, mask_b) in &fields[i + 1..] {
+                assert_eq!(
+                    mask_a & mask_b,
+                    0,
+                    "fields `{name_a}` ({mask_a:#06x}) and `{name_b}` ({mask_b:#06x}) overlap"
+                );
+            }
+            union |= mask_a;
+        }
+        assert_eq!(union, u16::MAX, "all 16 bits of DeclMisc are accounted for");
+
+        // `without_redecl_caches` clears only bits 14..=15.
+        assert_eq!(DeclMisc(u16::MAX).without_redecl_caches().bits(), 0x3FFF);
     }
 }

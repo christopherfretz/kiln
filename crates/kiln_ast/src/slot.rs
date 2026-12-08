@@ -158,6 +158,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "default_arg_rewritten",
     "default_imm",
     "delete_message",
+    "dependent_using_owner",
     "deprecation",
     "designators",
     "dtor_delete",

@@ -369,7 +369,7 @@ token-less  108:25  promise-final-suspend -> Task::promise_type::final_suspend@7
 token-less  108:25  promise-return-void -> Task::promise_type::return_void@75:10 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:25  promise-unhandled-exception -> Task::promise_type::unhandled_exception@76:10 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  builtin-conversion -> (builtin) in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=builtin
-token-less  108:44  operator-co-await -> B::operator co_await@59:9 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member routes=none
+token-less  108:44  operator-co-await -> B::operator co_await@59:9 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 token-less  108:44  await-ready -> Ready::await_ready@23:8 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  await-suspend -> Ready::await_suspend@24:8 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  await-resume -> Ready::await_resume@25:7 in=dep_coawait@108:25 spec=dep_coawait<n1::D1>@108:25 how=member
@@ -388,7 +388,7 @@ token-less  115:6  promise-final-suspend -> Task::promise_type::final_suspend@74
 token-less  115:6  promise-return-void -> Task::promise_type::return_void@75:10 in=direct_coawait@115:6 how=member
 token-less  115:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@76:10 in=direct_coawait@115:6 how=member
 token-less  115:33  builtin-conversion -> (builtin) in=direct_coawait@115:6 how=builtin
-token-less  115:33  operator-co-await -> B::operator co_await@59:9 in=direct_coawait@115:6 how=member routes=none
+token-less  115:33  operator-co-await -> B::operator co_await@59:9 in=direct_coawait@115:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 token-less  115:33  await-ready -> Ready::await_ready@23:8 in=direct_coawait@115:6 how=member
 token-less  115:33  await-suspend -> Ready::await_suspend@24:8 in=direct_coawait@115:6 how=member
 token-less  115:33  await-resume -> Ready::await_resume@25:7 in=direct_coawait@115:6 how=member

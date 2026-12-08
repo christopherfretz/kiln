@@ -1090,6 +1090,16 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
+  In expression position (`Parser::template_id_expr`, WP-4809), an
+  ambiguous variable-template-id lookup (`[basic.lookup.general]/1`,
+  `[namespace.udir]/6`, `[class.member.lookup]/6` — unqualified or
+  qualified, concrete or dependent) calls `Sema::diagnose_ambiguous_name`,
+  consumes the template argument list, and recovers with an error
+  expression so an ambiguous name never silently binds to the first
+  candidate. Kiln diagnoses each ambiguous site once (whereas clang emits
+  the diagnostic group twice per site; tests
+  `temp.names/ambiguous-variable-template-id.cpp`,
+  `class.member.lookup/static-member-variable-template-diamond.cpp`).
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
@@ -6048,6 +6058,17 @@ specification as written (`TypeNames` prints ` noexcept`,
   data members implicitly, is no error there, while the static
   declarator's own later implicit `this` still is
   (`expr.prim.this/static-member-declarator-nested-instantiation*.cpp`).
+  An unparenthesized qualified `&C::m` naming a non-static member
+  ([expr.unary.op]/3, WP-4803) forms a pointer to member without
+  synthesizing `this` or calling `note_this_use` (spec/sema-class.md
+  §2.5), so it is exempt from the static declarator watch (both at
+  parse time and during signature substitution), while parenthesized
+  `&(C::m)` ([expr.unary.op]/4), unqualified `&m`, postfix `&C::a[0]` /
+  `&C::mf()`, non-`&` `C::m` / `m`, and non-`&` member uses nested inside
+  template arguments of `&C::template mt<...>` still trigger the watch
+  and are rejected
+  (`expr.prim.this/static-member-declarator-member-pointer.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer-errors.cpp`).
   When a static member function template's signature is substituted for
   deduction, no `this` is formed, so a dependent call naming a
   non-static member without an object is a deduction failure (`call to non-static member function
