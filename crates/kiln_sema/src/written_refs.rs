@@ -3213,8 +3213,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// True when `e` is a class member function or compiler built-in (whose
-    /// route set is empty + `ROUTES_COMPLETE` per C1).
     /// True when `e` is a non-builtin class member function (or member function
     /// template): `CXXMethod`/`CXXConstructor`/`CXXDestructor`/`CXXConversion`,
     /// or a function/function-template whose enclosing context is a class.
@@ -3238,6 +3236,8 @@ impl Sema<'_, '_> {
                 .is_some_and(|c| crate::overload::adl::is_class_kind(self.kind_of(c))))
     }
 
+    /// True when `e` is a class member function or compiler built-in (whose
+    /// route set is empty + `ROUTES_COMPLETE` per C1).
     pub(crate) fn is_member_or_builtin_fn(&self, e: DeclId) -> bool {
         if self.ast.decls.builtin_id(e).is_some() {
             return true;
