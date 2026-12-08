@@ -467,6 +467,88 @@ int legacy::detail::anchor() { return 0; }
     }
 }
 
+/// WP-4800 (`[namespace.memdef]/2`, `[namespace.udir]`): namespace-scope
+/// `using namespace moved_sub;` in a moved opening combined with an out-of-line
+/// `int legacy::detail::use_all()` containing local `Moved m`, unqualified
+/// `s()`, `extern "C" shared_c_helper`, explicit `legacy::detail::stayed_only()`,
+/// and `main()` calling `legacy::detail::use_all()` certifies at compat 19 & 22
+/// and runs identically under clang 19 & 22.
+#[test]
+fn wp4800_moved_ns_scope_using_directive_with_ool_use_all_and_qualified_retained_certifies() {
+    let source = "\
+extern \"C\" int shared_c_helper(int x) { return x; }
+int outer_fn(int x) { return x + 1; }
+namespace legacy::detail {
+  extern \"C\" int shared_c_helper(int);
+  int stayed_only() { return 10; }
+}
+namespace legacy::detail {
+  extern \"C\" int shared_c_helper(int);
+  struct Moved { int n; };
+  int sel_helper(int x) { return x; }
+  namespace moved_sub { int s() { return 2; } }
+  using namespace moved_sub;
+  template<class T> int id_tmpl(T x) { return outer_fn(x); }
+  int use_all();
+  int anchor();
+}
+int legacy::detail::use_all() {
+  Moved m{sel_helper(10)};
+  return m.n + s() + shared_c_helper(10) + id_tmpl(9) + legacy::detail::stayed_only() - 10;
+}
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::use_all() != 32; }
+";
+    let edited = source
+        .replacen(
+            "namespace legacy::detail {\n  extern \"C\" int shared_c_helper(int);\n  struct Moved",
+            "namespace acme::detail {\n  extern \"C\" int shared_c_helper(int);\n  struct Moved",
+            1,
+        )
+        .replacen("int legacy::detail::use_all", "int ::acme::detail::use_all", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::use_all()", "acme::detail::use_all()", 1);
+
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        if let Some(rc) = run_clang_exit_code(&sources, compat, "use-all-orig", source) {
+            assert_eq!(rc, 0, "use-all c{compat}: orig must exit 0");
+        }
+        if let Some(rc) = run_clang_exit_code(&sources, compat, "use-all-edit", &edited) {
+            assert_eq!(rc, 0, "use-all c{compat}: edit must still exit 0");
+        }
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let chosen = opening_nth(fe, "detail", 1);
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            for decl in ["legacy::detail::use_all", "legacy::detail::anchor"] {
+                let terminal = redecl_row(fe, source, decl);
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, terminal, &[chosen], acme),
+                    Ok(vec![acme, detail]),
+                    "use-all {decl} c{compat} out_of_line"
+                );
+                for form in FORMS {
+                    assert!(
+                        respell_namespace_declarator_in_place(
+                            &session,
+                            terminal,
+                            &[chosen],
+                            acme,
+                            form
+                        )
+                        .is_ok(),
+                        "use-all {decl} c{compat} {form:?}"
+                    );
+                }
+            }
+        });
+    }
+}
+
 struct NegativeOracle {
     edit_reps: &'static [(&'static str, &'static str)],
     main_orig: &'static str,
@@ -712,6 +794,55 @@ int legacy::detail::anchor() { return 0; }
             ],
             main_orig: "int main() { return legacy::detail::use(); }\n",
             main_edit: "int main() { return acme::detail::use(); }\n",
+        }),
+    },
+    NegativeRefusalCase {
+        label: "dependent-old-root-qualified-call-still-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int helper(int) { return 1; } }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+template<class T> int dep_use(T x) { return legacy::detail::helper(x); }
+int legacy::detail::anchor() { return 0; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: Some(NegativeOracle {
+            edit_reps: &[
+                (
+                    "namespace legacy::detail { using other_ns::helper;",
+                    "namespace acme::detail { using other_ns::helper;",
+                ),
+                ("int legacy::detail::anchor()", "int ::acme::detail::anchor()"),
+            ],
+            main_orig: "int main() { return dep_use(42L); }\n",
+            main_edit: "int main() { return dep_use(42L); }\n",
+        }),
+    },
+    NegativeRefusalCase {
+        label: "explicit-old-root-qualified-using-directive-call-in-ool-body",
+        source: "\
+namespace fallback { int s(int) { return 1; } }
+namespace legacy::detail { using namespace fallback; }
+namespace legacy::detail {
+  namespace moved_sub { int s(long) { return 0; } }
+  using namespace moved_sub;
+  int anchor();
+}
+int legacy::detail::anchor() { return legacy::detail::s(42L); }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: Some(NegativeOracle {
+            edit_reps: &[
+                (
+                    "namespace legacy::detail {\n  namespace moved_sub",
+                    "namespace acme::detail {\n  namespace moved_sub",
+                ),
+                ("int legacy::detail::anchor()", "int ::acme::detail::anchor()"),
+            ],
+            main_orig: "int main() { return legacy::detail::anchor(); }\n",
+            main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
     },
 ];
