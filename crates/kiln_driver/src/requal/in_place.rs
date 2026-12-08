@@ -4311,16 +4311,15 @@ template<class T> struct Box { operator T() const; };
         assert!(report.value.is_some());
     }
 
-    /// WP-4811: fail-closed refusal control for the unconsumed-NNS fallback in
-    /// `RetainedUseChecker::check_all_written_refs`. Every valid C++20
-    /// namespace qualifier parsed by `kiln_parse` is followed by a consuming
-    /// child row (the only unconsumed `RefRole::Nns` in valid C++20 is a
-    /// member-pointer class such as `int legacy::detail::S::*pm`, where
-    /// `detail` is already consumed by `S`), so this test injects an
-    /// unconsumed non-moved `RefRole::Nns` row targeting `legacy::detail`
-    /// directly onto a certifying TU and verifies that in-place admission
-    /// flips from `Ok` to `Err(RequalReason::QualifierUnstable)` at both
-    /// `-fclang-compat=19` and `22`.
+    /// WP-4811: fail-closed unit control for the unconsumed-NNS fallback in
+    /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
+    /// reflection operands (`^^legacy::detail::...`) and splice scopes
+    /// (`[: ^^legacy::detail :]::...`) leave the namespace `RefRole::Nns` row
+    /// unconsumed and are covered in `ns_requal_in_place::wp4800`; this unit
+    /// test directly injects an unconsumed non-moved `RefRole::Nns` row
+    /// targeting `legacy::detail` onto a certifying C++20 TU and verifies that
+    /// in-place admission flips from `Ok` to `Err(RequalReason::QualifierUnstable)`
+    /// at both `-fclang-compat=19` and `22`.
     #[test]
     fn wp4811_unconsumed_namespace_nns_row_refuses_moved_using() {
         use std::sync::Arc;
