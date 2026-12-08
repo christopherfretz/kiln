@@ -206,14 +206,19 @@ struct Assoc<'a> {
 
 #[derive(Clone, Copy)]
 enum DepMemberKind {
-    Class,
     ClassOrEnum,
     ClassTemplate,
 }
 
+#[derive(Clone, Copy)]
+enum DepStep {
+    Member(Symbol),
+    MemberTemplate(Symbol),
+}
+
 struct DepNnsClass {
     def: DeclId,
-    owner_ct: Option<(DeclId, Vec<Symbol>)>,
+    root_ct: Option<(DeclId, Vec<DepStep>)>,
 }
 
 impl Assoc<'_> {
@@ -333,6 +338,7 @@ impl Assoc<'_> {
                     if let Some(d) = ast.types.template_decl(n) {
                         if let Some(p) = ast.decls.get(d).ctx()
                             && is_class_kind(self.kind_of(p))
+                            && !self.is_templated_class(p)
                         {
                             self.add_class_only(p, out);
                         }
@@ -345,12 +351,16 @@ impl Assoc<'_> {
         }
     }
 
-    /// True when `c` is a class template's pattern record or a member class
-    /// nested inside one (not a concrete non-templated enclosing class).
+    /// True when `c` is a class template's pattern record, a class template
+    /// partial specialization, or a member class nested inside one (not a
+    /// concrete non-templated enclosing class).
     fn is_templated_class(&self, mut c: DeclId) -> bool {
         let ast = self.ast;
         for _ in 0..MAX_ASSOC_DEPTH {
-            if ast.described_template(c).is_some() {
+            if ast.described_template(c).is_some()
+                || self.kind_of(c) == DeclKind::ClassTemplatePartialSpecialization
+                || ast.partial_spec_info(c).is_some()
+            {
                 return true;
             }
             let Some(p) = ast.decls.get(c).ctx() else { break };
@@ -363,61 +373,170 @@ impl Assoc<'_> {
         false
     }
 
+    /// Walks outward from class/pattern `c` to the outermost enclosing class
+    /// template (if any) and returns `(first_root_ct, path_from_root)`.
+    fn templated_root_of(&self, mut c: DeclId) -> Option<(DeclId, Vec<DepStep>)> {
+        let ast = self.ast;
+        let mut root: Option<DeclId> = None;
+        let mut rev = Vec::new();
+        for _ in 0..MAX_ASSOC_DEPTH {
+            if let Some(ct) = ast
+                .described_template(c)
+                .or_else(|| ast.partial_spec_info(c).map(|(_, p)| p.template))
+            {
+                let first_ct = ast.first(ct);
+                if let Some(p) = ast.decls.get(first_ct).ctx()
+                    && is_class_kind(self.kind_of(p))
+                    && self.is_templated_class(p)
+                {
+                    let sym = ast.decls.get(first_ct).name().as_ident()?;
+                    rev.push(DepStep::MemberTemplate(sym));
+                    c = p;
+                    continue;
+                }
+                root = Some(first_ct);
+                break;
+            }
+            let Some(p) = ast.decls.get(c).ctx() else { break };
+            if is_class_kind(self.kind_of(p)) {
+                let sym = ast.decls.get(c).name().as_ident()?;
+                rev.push(DepStep::Member(sym));
+                c = p;
+            } else {
+                break;
+            }
+        }
+        root.map(|ct| {
+            rev.reverse();
+            (ct, rev)
+        })
+    }
+
     fn matches_dep_member_kind(&self, d: DeclId, expected: DepMemberKind) -> bool {
         let k = self.kind_of(d);
         match expected {
-            DepMemberKind::Class => is_class_kind(k),
             DepMemberKind::ClassOrEnum => is_class_kind(k) || k == DeclKind::Enum,
             DepMemberKind::ClassTemplate => k == DeclKind::ClassTemplate,
         }
     }
 
-    /// True when any partial or explicit specialization of class template `ct`
-    /// visible in this unit declares the member path `path` as something other
-    /// than `expected` (for instance, `template<> struct Outer<int> { using
-    /// Inner = int; };` or `template<> struct Outer<int> { struct Mid { using
-    /// Deep = int; }; };`).
-    fn specialization_redefines_path(
+    /// True when any visible partial specialization, explicit specialization,
+    /// explicit member-class specialization, or member class template
+    /// specialization reachable from class template `ct` along `path` conflicts
+    /// with `expected` at the leaf (or is an undefined specialization that
+    /// could redefine it elsewhere).
+    fn check_template_conflicts(
         &self,
         ct: DeclId,
-        path: &[Symbol],
+        path: &[DepStep],
         expected: DepMemberKind,
+        is_specialized: bool,
+        depth: u32,
     ) -> bool {
-        let Some((&leaf, prefix)) = path.split_last() else {
+        if path.is_empty() || depth > MAX_ASSOC_DEPTH {
             return false;
-        };
+        }
         let ast = self.ast;
         let first_ct = ast.first(ct);
-        let conflicts_in = |scope: DeclId| {
-            let mut cur = ast.definition(scope).unwrap_or(scope);
-            for &seg in prefix {
-                let found = ast.lookup_local(cur, DeclName::ident(seg));
-                if found.is_empty() {
-                    return false;
-                }
-                let Some(next) = found.iter().find(|&d| is_class_kind(self.kind_of(d))) else {
+        let explicit_member_ct = is_specialized
+            || ast
+                .member_spec_info(first_ct)
+                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization);
+
+        if let Some(pat) = ast.template_info(first_ct).and_then(|i| i.pattern) {
+            if let Some(pat_def) = ast.definition(pat) {
+                if self.check_scope_conflicts(
+                    pat_def,
+                    path,
+                    expected,
+                    explicit_member_ct,
+                    depth + 1,
+                ) {
                     return true;
-                };
-                cur = ast.definition(next).unwrap_or(next);
-            }
-            let found = ast.lookup_local(cur, DeclName::ident(leaf));
-            !found.is_empty() && !found.iter().any(|d| self.matches_dep_member_kind(d, expected))
-        };
-        for &pi in ast.templates.partials_of(first_ct) {
-            if let Some(p) = ast.templates.partial(pi)
-                && conflicts_in(p.partial)
-            {
+                }
+            } else if explicit_member_ct {
                 return true;
             }
+        } else if explicit_member_ct {
+            return true;
         }
+
+        for &pi in ast.templates.partials_of(first_ct) {
+            if let Some(p) = ast.templates.partial(pi) {
+                let Some(def) = ast.definition(p.partial) else {
+                    return true;
+                };
+                if self.check_scope_conflicts(def, path, expected, true, depth + 1) {
+                    return true;
+                }
+            }
+        }
+
         for &spec in ast.templates.specs_of(first_ct) {
-            if ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-                && conflicts_in(spec)
-            {
+            let explicit = ast
+                .spec_info(spec)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+            if let Some(def) = ast.definition(spec) {
+                if self.check_scope_conflicts(def, path, expected, explicit, depth + 1) {
+                    return true;
+                }
+            } else if explicit {
                 return true;
             }
         }
         false
+    }
+
+    /// Walks one segment of `path` inside record definition `cur_def`.
+    fn check_scope_conflicts(
+        &self,
+        cur_def: DeclId,
+        path: &[DepStep],
+        expected: DepMemberKind,
+        is_specialized: bool,
+        depth: u32,
+    ) -> bool {
+        if depth > MAX_ASSOC_DEPTH {
+            return true;
+        }
+        let Some((&step, rest)) = path.split_first() else {
+            return false;
+        };
+        let ast = self.ast;
+        let name = match step {
+            DepStep::Member(s) | DepStep::MemberTemplate(s) => s,
+        };
+        let found = ast.lookup_local(cur_def, DeclName::ident(name));
+        if found.is_empty() {
+            return is_specialized && ast.decls.bases(cur_def, &ast.lists).next().is_some();
+        }
+        if rest.is_empty() {
+            return !found.iter().any(|d| self.matches_dep_member_kind(d, expected));
+        }
+        match step {
+            DepStep::Member(_) => {
+                let Some(member) = found.iter().find(|&d| is_class_kind(self.kind_of(d))) else {
+                    return true;
+                };
+                let explicit_member = ast
+                    .member_spec_info(ast.first(member))
+                    .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization);
+                let specialized_next = is_specialized || explicit_member;
+                if let Some(m_def) = ast.definition(member) {
+                    self.check_scope_conflicts(m_def, rest, expected, specialized_next, depth + 1)
+                } else {
+                    specialized_next
+                }
+            }
+            DepStep::MemberTemplate(_) => {
+                let Some(member_ct) =
+                    found.iter().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+                else {
+                    return true;
+                };
+                self.check_template_conflicts(member_ct, rest, expected, is_specialized, depth + 1)
+            }
+        }
     }
 
     fn resolve_dependent_member_class(
@@ -428,18 +547,15 @@ impl Assoc<'_> {
     ) -> Option<DepNnsClass> {
         let ast = self.ast;
         let mut parent = self.resolve_dependent_nns_class(inner_nns, depth)?;
-        if let Some((ct, path)) = &mut parent.owner_ct {
-            path.push(inner_name);
-            if self.specialization_redefines_path(*ct, path, DepMemberKind::Class) {
-                return None;
-            }
+        if let Some((_, path)) = &mut parent.root_ct {
+            path.push(DepStep::Member(inner_name));
         }
         let mid = ast
             .lookup_local(parent.def, DeclName::ident(inner_name))
             .iter()
             .find(|&d| is_class_kind(self.kind_of(d)))?;
         let mid_def = ast.definition(mid)?;
-        Some(DepNnsClass { def: mid_def, owner_ct: parent.owner_ct })
+        Some(DepNnsClass { def: mid_def, root_ct: parent.root_ct })
     }
 
     /// Resolves a dependent nested-name-specifier `nns` rooted at a known class
@@ -463,7 +579,10 @@ impl Assoc<'_> {
                     }
                     let pat = ast.template_info(ct).and_then(|i| i.pattern)?;
                     let pat_def = ast.definition(pat)?;
-                    Some(DepNnsClass { def: pat_def, owner_ct: Some((ast.first(ct), Vec::new())) })
+                    let root_ct = self
+                        .templated_root_of(pat_def)
+                        .or_else(|| Some((ast.first(ct), Vec::new())));
+                    Some(DepNnsClass { def: pat_def, root_ct })
                 }
                 TypeView::DependentName { nns: inner_nns, name: inner_name, .. } => {
                     self.resolve_dependent_member_class(inner_nns, inner_name, depth + 1)
@@ -474,15 +593,8 @@ impl Assoc<'_> {
                     ..
                 } => {
                     let mut parent = self.resolve_dependent_nns_class(inner_nns, depth + 1)?;
-                    if let Some((ct, path)) = &mut parent.owner_ct {
-                        path.push(inner_name);
-                        if self.specialization_redefines_path(
-                            *ct,
-                            path,
-                            DepMemberKind::ClassTemplate,
-                        ) {
-                            return None;
-                        }
+                    if let Some((_, path)) = &mut parent.root_ct {
+                        path.push(DepStep::MemberTemplate(inner_name));
                     }
                     let inner_ct = ast
                         .lookup_local(parent.def, DeclName::ident(inner_name))
@@ -490,16 +602,14 @@ impl Assoc<'_> {
                         .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)?;
                     let pat = ast.template_info(inner_ct).and_then(|i| i.pattern)?;
                     let pat_def = ast.definition(pat)?;
-                    Some(DepNnsClass {
-                        def: pat_def,
-                        owner_ct: Some((ast.first(inner_ct), Vec::new())),
-                    })
+                    let root_ct =
+                        parent.root_ct.or_else(|| Some((ast.first(inner_ct), Vec::new())));
+                    Some(DepNnsClass { def: pat_def, root_ct })
                 }
                 TypeView::Record(r) => {
                     let def = ast.definition(r)?;
-                    let owner_ct =
-                        ast.described_template(def).map(|ct| (ast.first(ct), Vec::new()));
-                    Some(DepNnsClass { def, owner_ct })
+                    let root_ct = self.templated_root_of(def);
+                    Some(DepNnsClass { def, root_ct })
                 }
                 _ => None,
             },
@@ -527,16 +637,16 @@ impl Assoc<'_> {
     /// `typename Outer<T>::Inner` (or `Outer<T>::Mid::Inner`): contributes its
     /// namespace only when `Outer` is a known class template whose pattern
     /// declares `Inner` as a nested class or enum (not a typedef/alias) and no
-    /// visible specialization redefines it otherwise. Does not expand `Outer`'s
-    /// template arguments.
+    /// visible specialization redefines any path segment otherwise. Does not
+    /// expand `Outer`'s template arguments.
     fn add_dependent_name(&self, nns: NnsId, name: Symbol, out: &mut AssocSet, depth: u32) {
         let ast = self.ast;
         let Some(mut owner) = self.resolve_dependent_nns_class(nns, depth) else {
             return;
         };
-        if let Some((ct, path)) = &mut owner.owner_ct {
-            path.push(name);
-            if self.specialization_redefines_path(*ct, path, DepMemberKind::ClassOrEnum) {
+        if let Some((ct, path)) = &mut owner.root_ct {
+            path.push(DepStep::Member(name));
+            if self.check_template_conflicts(*ct, path, DepMemberKind::ClassOrEnum, false, 0) {
                 return;
             }
         }
@@ -548,6 +658,7 @@ impl Assoc<'_> {
             self.add_entity_ns(member, ast.first(member), out);
             let enclosing_bringer = ast
                 .described_template(owner.def)
+                .or_else(|| ast.partial_spec_info(owner.def).map(|(_, p)| p.template))
                 .map_or_else(|| ast.first(owner.def), |t| ast.first(t));
             self.add_entity_ns(owner.def, enclosing_bringer, out);
         }
@@ -569,9 +680,9 @@ impl Assoc<'_> {
         let Some(mut owner) = self.resolve_dependent_nns_class(nns, depth) else {
             return;
         };
-        if let Some((ct, path)) = &mut owner.owner_ct {
-            path.push(name);
-            if self.specialization_redefines_path(*ct, path, DepMemberKind::ClassTemplate) {
+        if let Some((ct, path)) = &mut owner.root_ct {
+            path.push(DepStep::MemberTemplate(name));
+            if self.check_template_conflicts(*ct, path, DepMemberKind::ClassTemplate, false, 0) {
                 return;
             }
         }

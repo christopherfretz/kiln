@@ -16850,20 +16850,24 @@ contributions guaranteed across every specialization:
   names; [basic.lookup.argdep]/3.2) adds the class template's innermost
   enclosing namespace (with inline-namespace transparency and the class
   template as bringer), its direct concrete non-templated enclosing class if
-  any, and guaranteed contributions from its template arguments (non-pack
-  concrete or dependent template-id type arguments and concrete template
-  template arguments; pack expansions are skipped because an empty pack
-  contributes nothing).
+  any (skipping class template patterns, class template partial
+  specializations, and member classes nested inside them), and guaranteed
+  contributions from its template arguments (non-pack concrete or dependent
+  template-id type arguments and concrete template template arguments; pack
+  expansions are skipped because an empty pack contributes nothing).
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
-  `Outer<T>::Mid::Inner`) whose root is a known class template adds the
-  innermost enclosing namespace (with the nested member and its enclosing
-  class/template as bringers, without expanding `Outer`'s template
-  arguments; [basic.lookup.argdep]/3.2–/3.3) only when `Outer`'s pattern
-  declares `Inner` as a nested class or enumeration (not a `typedef` or
-  alias) and no partial or explicit specialization visible in the unit
-  redefines it otherwise; similarly, `typename Outer<T>::template Nested<U>`
-  for a member class template adds `Nested`'s namespace (bringer `Nested`)
-  and `Nested`'s own template arguments.
+  `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
+  is a known class template adds the innermost enclosing namespace (with the
+  nested member and its enclosing class/template as bringers, without
+  expanding `Outer`'s template arguments; [basic.lookup.argdep]/3.2–/3.3)
+  only when the primary path declares the leaf as a nested class or
+  enumeration (not a `typedef` or alias) and no partial specialization,
+  explicit specialization, explicit member-class specialization, or member
+  class template specialization visible in the unit redefines (or leaves
+  undefined/base-inherited) any segment along the path; similarly,
+  `typename Outer<T>::template Nested<U>` for a member class template adds
+  `Nested`'s namespace (bringer `Nested`) and `Nested`'s own template
+  arguments.
 - Bare template parameters (`T`), dependent names on unknown types
   (`typename T::Inner`), template template parameter specializations
   (`TT<T>`), unexpanded alias templates, and pack expansions contribute

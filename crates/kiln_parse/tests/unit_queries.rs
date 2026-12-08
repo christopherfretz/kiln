@@ -690,6 +690,126 @@ fn associated_entities_dependent_nested_args_and_controls() {
     }
 }
 
+/// WP-4808: explicit specializations of member classes, explicit/partial
+/// specializations of member class templates along intermediate path segments,
+/// and member class templates / nested classes inside class template partial
+/// specializations.
+#[test]
+fn associated_entities_member_specializations_and_partial_spec_owners() {
+    let u = parse(
+        "namespace other {\n\
+           struct Z {};\n\
+           struct Base { using Deep = Z; };\n\
+         }\n\
+         namespace lib {\n\
+           template<class T> struct Outer {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct Outer<int>::Mid { using Deep = other::Z; };\n\
+           template<class T> struct OuterFwd {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct OuterFwd<int>::Mid;\n\
+           template<class T> struct OuterBase {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct OuterBase<int>::Mid : other::Base {};\n\
+           template<class T> struct OuterOk {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct OuterOk<int>::Mid { struct Deep {}; };\n\
+           OuterOk<double> implicit_outer_ok;\n\
+           template<class T> struct O2 {\n\
+             template<class V> struct Nested { struct Deep {}; };\n\
+           };\n\
+           template<> template<> struct O2<int>::Nested<int> { using Deep = other::Z; };\n\
+           template<class T> struct O3 {\n\
+             template<class V> struct Nested { struct Deep {}; };\n\
+           };\n\
+           template<class T> template<class V>\n\
+           struct O3<T>::Nested<V*> { using Deep = other::Z; };\n\
+           template<class T> struct O4 {\n\
+             template<class V> struct Nested { struct Deep {}; };\n\
+           };\n\
+           template<> template<class V> struct O4<int>::Nested { using Deep = other::Z; };\n\
+           template<class T> struct O5 {\n\
+             template<class V> struct Nested { struct Deep {}; };\n\
+           };\n\
+           template<template<class> class C, class T> struct Apply {};\n\
+           template<class T> struct Gen {\n\
+             struct Inner {};\n\
+           };\n\
+           template<class T> struct Gen<T*> {\n\
+             template<class U> struct N {};\n\
+             struct Inner {\n\
+               template<class U> struct M {};\n\
+               void imf(const M<T>&);\n\
+             };\n\
+             void pf(const N<T>&);\n\
+             void pf_apply(const Apply<N, T>&);\n\
+           };\n\
+         }\n\
+         template<class T, class U>\n\
+         void f_mem_specs(\n\
+           typename lib::Outer<T>::Mid::Deep p_mem_cls_redef,\n\
+           typename lib::OuterFwd<T>::Mid::Deep p_mem_cls_fwd,\n\
+           typename lib::OuterBase<T>::Mid::Deep p_mem_cls_base,\n\
+           typename lib::OuterOk<T>::Mid::Deep p_mem_cls_ok,\n\
+           typename lib::O2<T>::template Nested<U>::Deep p_mem_tmpl_expl,\n\
+           typename lib::O3<T>::template Nested<U>::Deep p_mem_tmpl_partial,\n\
+           typename lib::O4<T>::template Nested<U>::Deep p_mem_tmpl_own_expl,\n\
+           typename lib::O5<T>::template Nested<U>::Deep p_mem_tmpl_ok,\n\
+           const typename lib::Gen<T*>::Inner& p_ps_inner\n\
+         );\n",
+    );
+
+    // Explicit specialization of member class (`Outer<int>::Mid`), forward-declared
+    // explicit member class spec (`OuterFwd<int>::Mid`), base-inheriting explicit
+    // member class spec (`OuterBase<int>::Mid`), explicit spec of member class
+    // template (`O2<int>::Nested<int>`), partial spec of member class template
+    // (`O3<T>::Nested<V*>`), and explicit spec of member class template itself
+    // (`O4<int>::Nested`) must all suppress guaranteed associated entities.
+    for idx in [0, 1, 2, 4, 5, 6] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_mem_specs", idx));
+        assert_eq!(u.format_assoc(&s), (vec![], vec![], vec![]), "redefined member spec {idx}");
+        assert!(s.bringers_by_namespace().is_empty(), "redefined member spec bringers {idx}");
+    }
+
+    // Positive controls: `OuterOk<int>::Mid` still declares `struct Deep`, and
+    // `OuterOk<double>` is an ordinary implicit instantiation; `O5<T>::Nested<U>::Deep`
+    // has no conflicting specialization.
+    let s_ok_mid = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_mem_specs", 3));
+    assert_eq!(u.format_assoc(&s_ok_mid), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_ok_mid), vec![("lib".to_owned(), strs(&["Deep", "Mid"]))]);
+
+    let s_ok_nested = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_mem_specs", 7));
+    assert_eq!(u.format_assoc(&s_ok_nested), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_ok_nested), vec![("lib".to_owned(), strs(&["Deep", "Nested"]))]);
+
+    // Member class template of a partial specialization (`Gen<T*>::N<T>`):
+    // must NOT add `Gen<T*>` to `classes` or as a bringer.
+    let s_pf = associated_entities_with_bringers(&u.ast, u.fn_param_type("pf", 0));
+    assert_eq!(u.format_assoc(&s_pf), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_pf), vec![("lib".to_owned(), strs(&["N"]))]);
+
+    // Member class template inside a nested class of a partial specialization
+    // (`Gen<T*>::Inner::M<T>`): must NOT add `Inner` or `Gen<T*>` to `classes`.
+    let s_imf = associated_entities_with_bringers(&u.ast, u.fn_param_type("imf", 0));
+    assert_eq!(u.format_assoc(&s_imf), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_imf), vec![("lib".to_owned(), strs(&["M"]))]);
+
+    // Template-template argument naming a member class template of a partial
+    // specialization (`Apply<N, T>` inside `Gen<T*>`): must NOT add `Gen<T*>`.
+    let s_pf_apply = associated_entities_with_bringers(&u.ast, u.fn_param_type("pf_apply", 0));
+    assert_eq!(u.format_assoc(&s_pf_apply), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_pf_apply), vec![("lib".to_owned(), strs(&["Apply", "N"]))]);
+
+    // Dependent nested class of a partial specialization (`typename Gen<T*>::Inner`).
+    let s_ps_inner = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_mem_specs", 8));
+    assert_eq!(u.format_assoc(&s_ps_inner), (strs(&["lib"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_ps_inner), vec![("lib".to_owned(), strs(&["Gen", "Inner"]))]);
+}
+
 /// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an
 /// overload-set argument containing a function template whose parameter is a
 /// dependent template-id (`bar(foo)` must not find `legacy::bar` through
