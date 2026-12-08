@@ -1,0 +1,1 @@
+namespace A{template<class T>constexpr int f(T){static_assert(sizeof(T)==0);return 1;}} namespace B{template<class T,class U>constexpr int f(T,U){return 2;}} using namespace A; using namespace B; void use8(int(*)(int,long)); void use8(int(*)(int)); void use9(){ use8(&f<int>); }
