@@ -119,10 +119,6 @@ impl Sema<'_, '_> {
             self.emit(m.arg(q));
             return QualifiedDecl::Drop;
         }
-        let explicit_inst = self.templ.explicit_inst.is_some() && self.at_explicit_head();
-        if explicit_inst {
-            return QualifiedDecl::Keep;
-        }
         let cur = self.qualified_decl_scope();
         let cur_kind = self.kind_of(cur);
         if let Some(r) = self.diagnose_exported_qualified(d, dc, cur) {
@@ -158,6 +154,13 @@ impl Sema<'_, '_> {
                 self.emit(m);
                 return QualifiedDecl::Unqualify;
             }
+            // [temp.explicit]/2: an explicit instantiation may qualify a
+            // namespace-scope entity with its enclosing namespace or `::`
+            // without triggering `-Wextra-qualification` (clang
+            // `ActOnExplicitInstantiation` skips `diagnoseQualifiedDeclaration`).
+            if self.templ.explicit_inst.is_some() && self.at_explicit_head() {
+                return QualifiedDecl::Keep;
+            }
             let m = self.diag(DiagId::sema_namespace_member_extra_qualification, loc).arg(&n);
             self.emit(m);
             return QualifiedDecl::Keep;
@@ -165,6 +168,7 @@ impl Sema<'_, '_> {
         let Some((n, loc)) = self.qualified_declarator_name(d) else {
             return QualifiedDecl::Keep;
         };
+        let explicit_inst = self.templ.explicit_inst.is_some() && self.at_explicit_head();
         if !self.encloses(cur, dc) {
             // Only a template-id declarator is exempt from the
             // does-not-enclose error (clang passes
@@ -173,7 +177,10 @@ impl Sema<'_, '_> {
             // ([`Sema::check_spec_scope`]). A templated declaration, an
             // explicit specialization without a template-id and a member
             // specialization are all checked here (WP-1174).
-            if d.spec_id.is_none() {
+            // An explicit instantiation's scope is checked against the
+            // instantiated entity ([`Sema::check_explicit_inst_scope`],
+            // clang's `CheckExplicitInstantiationScope`).
+            if d.spec_id.is_none() && !explicit_inst {
                 let m = self.not_enclosing_diag(cur, dc, &n, loc);
                 self.emit(m);
                 let var_like = !ds.is_typedef()
@@ -200,12 +207,15 @@ impl Sema<'_, '_> {
         // [temp.names]/5: `template` cannot be used in or after a declarative
         // nested-name-specifier (clang `-Wtemplate-in-declaration-name`).
         // Emitted after DR482 extra-qualification and scope-error returns,
-        // matching clang's `diagnoseQualifiedDeclaration`; friends and
-        // explicit instantiations returned above.
-        let trailing = d.template_kw.then(|| d.template_kw_span.unwrap_or(Span::INVALID));
-        self.diagnose_template_in_declaration_name(d.qualifier_nns, trailing, d.name_loc());
-        // [expr.prim.id.qual]/3: a declarative nested-name-specifier has no
-        // computed-type-specifier (`void decltype(a)::g() {}`; clang
+        // matching clang's `diagnoseQualifiedDeclaration`; friends returned
+        // above and explicit instantiations are exempt.
+        if !explicit_inst {
+            let trailing = d.template_kw.then(|| d.template_kw_span.unwrap_or(Span::INVALID));
+            self.diagnose_template_in_declaration_name(d.qualifier_nns, trailing, d.name_loc());
+        }
+        // [expr.prim.id.qual]/2-3: a declarative nested-name-specifier has no
+        // computed-type-specifier (`void decltype(a)::g() {}`,
+        // `template void decltype(a)::f<int>(int);`; clang
         // `err_decltype_in_declarator` at the name, the declaration is
         // kept). A friend's is accepted, as clang (WP-3141).
         if d.qualifier_nns.is_some_and(|q| self.nns_starts_with_decltype(q)) {

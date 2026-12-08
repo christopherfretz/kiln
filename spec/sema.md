@@ -1704,7 +1704,13 @@ Redeclaration and linkage rules:
   namespace declarators (`diagnose_qualified_declaration`) and class-head or
   enum-head names (`diagnose_qualified_tag`, including class template
   explicit/partial specializations and member class specializations). Friends,
-  explicit instantiations, and non-declarative type references are exempt.
+  explicit instantiations, and non-declarative type references are exempt. In
+  `diagnose_qualified_declaration`, explicit instantiations skip DR482
+  namespace-member `-Wextra-qualification` ([temp.explicit]/2), the
+  non-enclosing scope check (deferred to `check_explicit_inst_scope`), and
+  `-Wtemplate-in-declaration-name`, while `diagnose_exported_qualified` and
+  the [expr.prim.id.qual]/2-3 `decltype` declarative-NNS error
+  (`sema_decltype_in_declarator`, `docs/status/deviations.md`) still run.
   Matching clang's `diagnoseQualifiedDeclaration`, the warning is emitted
   only after DR482 extra-qualification (`-Wextra-qualification` /
   `sema_member_extra_qualification`), class-scope member qualification
@@ -1713,6 +1719,8 @@ Redeclaration and linkage rules:
   `check_member_spec_scope` still emits it before the deferred scope error.
   Tests:
   `tests/conformance/temp.names/template-in-declaration-name*.cpp`,
+  `tests/conformance/temp.names/explicit-inst-qualified-declarator.cpp`,
+  `tests/conformance/temp.names/explicit-inst-decltype-nns-error.cpp`,
   `tests/conformance/dcl.meaning/qualified-template-not-enclosing.cpp`,
   `qualified-template-enclosing-run.cpp`,
   `tests/conformance/module.interface/export-qualified-tag-errors.cpp`.
