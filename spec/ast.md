@@ -13021,6 +13021,16 @@ special-member, type-trait, and partial-specialization match attempts:
       `SpecEntry` inside a specialization) of the declarator's type specifier `M`.
     - call-argument copy-initialization `take(r)`: the call site's
       `Written(WrittenRefId)` (or `Spec(SpecRefId)` / `SpecEntry` inside an instantiation).
+  - *Conditional-operator arms (`b ? t : f`, `[expr.cond]/4`, `[expr.cond]/6`,
+    `[expr.cond]/7`):* user-defined conversions in arm unification or built-in
+    `operator?:` overload resolution link to their `ConvertingCtor` or
+    `ConversionFunction` `TokenLess` row (and built-in reference conversions
+    link to their `BuiltinConversion` row). Same-class or derived-to-base
+    copy-initialization and non-UDC unification conversions record a
+    `TokenLessRole::ConditionalArm` row (`conditional-arm[0]` for the true arm,
+    `conditional-arm[1]` for the false arm) at the `?` token's location and
+    link their attempts to that `TokenLess` place (never to the other arm or
+    the enclosing function's declared return type).
   - *Defaulted comparisons (`==`, `<=>`, `!=`, `<`, `<=`, `>`, `>=`):*
     attempts from both analysis (`analyze_cmp`, `explain_cmp_not_constexpr`) and
     body synthesis (`build_cmp_body`, wrapped by `cmp_attempt_scope` so no
@@ -13278,6 +13288,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
 | `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
 | `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+| `ConditionalArm` (`conditional-arm`) | `Expr` (the arm's `CXXConstructExpr` or conversion expression) | the conditional-operator arm copy/unification conversion (`[expr.cond]/4`, `[expr.cond]/7`) has no written class name or UDC row of its own; `loc` is the `?` token | selected `CXXConstructor` (`found` = ctor template or using-shadow, `Member`) for class arm copy/move construction, or `None` (`Builtin`) for non-UDC reference unification; `index` = 0 for the true arm, 1 for the false arm |
 
 No other implicit call has a row: a copy or move constructor that
 initializes an object from one of its own class (or a derived one; a
@@ -13381,7 +13392,7 @@ appends sorted `divergence  <pos>  <kind> -> <entity>` lines after the
 translation unit; a pattern without template arguments).
 
 `[<index>]` is printed for indexed roles (`tuple-element`, `get`,
-`defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
+`defaulted-cmp-member`, `conditional-arm`). Lines are sorted by `(pos, role, index, spec,
 entity)` so instantiation order does not affect the dump.
 
 #### 18.15.5 Carriage and cost

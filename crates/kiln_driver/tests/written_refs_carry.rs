@@ -8921,23 +8921,33 @@ bool eq(const P& x, const P& y) { return x == y; }
     }
 }
 
-/// WP-4790 D9 & D10 (addendum tests 29/30/31/32 PCH + BMI round-trips):
-/// - D4 (`reason=deduction-guide`) survives PCH snapshot and BMI module-image
-///   round-trips strictly.
-/// - D3 (`reason=const-eval` via `std::meta::is_constructible_type`) survives
-///   PCH snapshot and BMI module-image round-trips strictly (and with real
-///   `<meta>` when the GCC 16 toolchain is present).
+/// WP-4790 D9 & D10 (addendum tests 29/30/31/32 PCH + BMI checks):
+/// - D4 (`reason=deduction-guide`): the PCH test verifies end-to-end serialized
+///   carriage of `reason=deduction-guide` (dump matches textual include,
+///   including with an empty main TU); BMI wire carriage of `place_incomplete`
+///   is verified by `bmi_image::refs` unit tests, while the BMI module test
+///   here verifies declaration-image import of the exported templates plus
+///   importer-side alias-CTAD with `reason=deduction-guide` preserved (since
+///   purview alias-CTAD bodies currently fall back to replay rather than
+///   emitting declaration images).
+/// - D3 (`reason=const-eval` via `std::meta::is_constructible_type`): the PCH
+///   test verifies end-to-end serialized carriage with a self-contained
+///   `<meta>` stub and an empty-check main TU (dump matches textual include);
+///   the BMI module test verifies declaration-image import of `S`/`E` plus
+///   importer-side reflection query with `reason=const-eval` preserved (since
+///   purview reflection-splice bodies currently fall back to replay rather than
+///   emitting declaration images), and a separate GCC-16 `<meta>` case tests
+///   real `#include <meta>` when GCC 16 is present.
 /// - D9 (`PatternNode::ExprRow` + `new T(x)` in templates) round-trips
-///   identically through PCH and BMI.
+///   identically through PCH and BMI declaration images.
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "covers D4, D3, and D9 end-to-end PCH and BMI round-trips"
-)]
+#[allow(clippy::too_many_lines, reason = "covers D4, D3, and D9 end-to-end PCH and BMI checks")]
 fn wp4790_addendum_d10_exemptions_and_new_expr_pch_bmi_round_trip() {
     let dir = scratch("wp4790-d10-d9-carry");
 
-    // 1. Test 31 (D4 deduction-guide): PCH and BMI round-trip.
+    // 1. Test 31 (D4 deduction-guide): PCH serialized carriage (with both
+    //    empty-use and re-use main TUs) and BMI declaration-image import +
+    //    importer-side alias CTAD.
     let d4_decls = "\
 template <class T> struct SP { using type = int; };
 template <class T> struct SP<T*> { using type = long; };
@@ -8945,8 +8955,10 @@ template <class X, class Y> struct Pair { Pair(X, typename SP<Y*>::type); };
 template <class U> using A = Pair<U, int>;
 ";
     let d4_hdr = format!("{d4_decls}inline void d4_preuse() {{ A a0(1, 2L); (void)a0; }}\n");
+    let d4_empty = "inline int d4_empty() { return 0; }\n";
     let d4_main = "inline void d4_use() { A a1(3, 4L); (void)a1; }\n";
     std::fs::write(dir.join("d4.h"), &d4_hdr).unwrap();
+    std::fs::write(dir.join("d4_empty.cpp"), d4_empty).unwrap();
     std::fs::write(dir.join("d4_main.cpp"), d4_main).unwrap();
     std::fs::write(
         dir.join("d4_mod.cppm"),
@@ -8961,9 +8973,32 @@ template <class U> using A = Pair<U, int>;
         assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
         out
     };
+    let d4_empty_text =
+        run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d4.h", "d4_empty.cpp"]);
     let d4_text =
         run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d4.h", "d4_main.cpp"]);
     run20(&["-x", "c++-header", "d4.h", "-o", "d4.pch"]);
+    let d4_empty_pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d4.pch",
+        "d4_empty.cpp",
+    ]);
+    assert!(
+        d4_empty_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        d4_empty_pch.stderr
+    );
+    assert_eq!(
+        d4_empty_pch.stdout, d4_empty_text.stdout,
+        "test 31 PCH (empty main) must match textual include"
+    );
+    assert!(
+        d4_empty_pch.stdout.contains("place=unplaced reason=deduction-guide"),
+        "test 31 PCH (empty main) must carry serialized reason=deduction-guide:\n{}",
+        d4_empty_pch.stdout
+    );
     let d4_pch = run20(&[
         "-fsyntax-only",
         "-fkiln-dump-written-refs",
@@ -9007,12 +9042,13 @@ template <class U> using A = Pair<U, int>;
     );
     assert!(
         d4_bmi.stdout.contains("place=unplaced reason=deduction-guide"),
-        "test 31 BMI must preserve reason=deduction-guide:\n{}",
+        "test 31 BMI importer must preserve reason=deduction-guide:\n{}",
         d4_bmi.stdout
     );
 
-    // 2. Test 32 (D3 const-eval): self-contained C++26 reflection PCH + BMI round-trip,
-    //    plus real `#include <meta>` when GCC 16 is present.
+    // 2. Test 32 (D3 const-eval): self-contained `<meta>` stub PCH serialized
+    //    carriage + BMI declaration-image import with importer-side reflection
+    //    query, plus separate real `#include <meta>` test when GCC 16 is present.
     let d3_meta_stub = "\
 namespace std {
   template <class T> class initializer_list {
@@ -9234,4 +9270,155 @@ template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
         "D9 BMI missing expected new-expression places:\n{}",
         d9_bmi.stdout
     );
+}
+
+/// WP-4790 conditional-operator arm places (`TokenLessRole::ConditionalArm`):
+/// verifies PCH snapshot and BMI declaration-image round-trip fidelity for
+/// non-template and template conditional-operator arm copy conversions.
+#[test]
+fn wp4790_conditional_arm_pch_bmi_round_trip() {
+    let dir = scratch("wp4790-cond-arm-carry");
+
+    let hdr = "\
+struct M { M(); template <class T, class = typename T::nope> M(T&&); M(const M&); };
+M make();
+inline int h_nondep(bool b, M* p) { (void)(b ? *p : make()); return 0; }
+template <class T> T make_t();
+template <class T> int h_templ(bool b, T* p) { (void)(b ? *p : make_t<T>()); return 0; }
+";
+    let main_cpp =
+        "inline int run_cond(bool b, M* p) { return h_nondep(b, p) + h_templ<M>(b, p); }\n";
+    std::fs::write(dir.join("cond.h"), hdr).unwrap();
+    std::fs::write(dir.join("cond_main.cpp"), main_cpp).unwrap();
+    std::fs::write(
+        dir.join("cond_mod.cppm"),
+        format!("export module cond_mod;\nexport {{\n{hdr}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("cond_imp.cpp"), format!("import cond_mod;\n{main_cpp}")).unwrap();
+
+    let run20 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let text = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "cond.h",
+        "cond_main.cpp",
+    ]);
+    run20(&["-x", "c++-header", "cond.h", "-o", "cond.pch"]);
+    let pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "cond.pch",
+        "cond_main.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "conditional-arm PCH must match textual include");
+    assert!(
+        pch.stdout.contains("place=tokenless:conditional-arm#0@cond.h:3:46")
+            && pch.stdout.contains("place=tokenless:conditional-arm#0@cond.h:5:57 in=h_templ<M>"),
+        "conditional-arm PCH missing expected places:\n{}",
+        pch.stdout
+    );
+
+    run20(&["--precompile", "-x", "c++-module", "cond_mod.cppm", "-o", "cond_replay.pcm"]);
+    let replay = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=cond_mod=cond_replay.pcm",
+        "cond_imp.cpp",
+    ]);
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "cond_mod.cppm",
+        "-o",
+        "cond_img.pcm",
+    ]);
+    let bmi = run20(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=cond_mod=cond_img.pcm",
+        "cond_imp.cpp",
+    ]);
+    assert!(
+        bmi.stderr.contains("imported 'cond_mod' from its declaration image"),
+        "{}",
+        bmi.stderr
+    );
+    let bmi_places: Vec<&str> =
+        bmi.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" place=")).collect();
+    let replay_places: Vec<&str> = replay
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+        .collect();
+    assert_eq!(
+        bmi_places, replay_places,
+        "conditional-arm BMI places must match module replay:\n---BMI---\n{}\n---REPLAY---\n{}",
+        bmi.stdout, replay.stdout
+    );
+    assert!(
+        bmi.stdout.contains("place=tokenless:conditional-arm#0@cond_mod.cppm:5:46")
+            && bmi
+                .stdout
+                .contains("place=tokenless:conditional-arm#0@cond_mod.cppm:7:57 in=h_templ<M>"),
+        "conditional-arm BMI missing expected places:\n{}",
+        bmi.stdout
+    );
+}
+
+/// WP-4790 conditional-operator arm places on real libstdc++ `<functional>`,
+/// `<optional>`, and `<any>` with `(b ? *p : make())` under
+/// `KILN_VERIFY_WRITTEN_REFS=1` in C++17, C++20, and C++23: zero verifier
+/// errors and zero unreasoned `place=unplaced` lines.
+#[test]
+fn wp4790_conditional_arm_libstdcxx_verified() {
+    let dir = scratch("wp4790-cond-arm-libstdcxx");
+    let std_src = "\
+#include <functional>
+#include <optional>
+#include <any>
+std::function<void()> make_fn();
+std::optional<int> make_opt();
+std::any make_any();
+int use_cond(bool b, std::function<void()>* fp, std::optional<int>* op, std::any* ap) {
+    (void)(b ? *fp : make_fn());
+    (void)(b ? *op : make_opt());
+    (void)(b ? *ap : make_any());
+    return 0;
+}
+";
+    std::fs::write(dir.join("std_cond.cpp"), std_src).unwrap();
+    for std_flag in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        let out = kiln_verified(
+            &dir,
+            &[
+                std_flag,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "std_cond.cpp",
+            ],
+        );
+        assert_eq!(out.code, 0, "{std_flag} std_cond.cpp failed:\n{}", out.stderr);
+        for line in out.stdout.lines() {
+            if line.contains("place=unplaced") {
+                assert!(
+                    line.contains("reason="),
+                    "{std_flag} std_cond.cpp: unreasoned place=unplaced:\n{line}"
+                );
+            }
+        }
+    }
 }

@@ -1205,6 +1205,28 @@ impl Sema<'_, '_> {
         role: TokenLessRole,
         attempts: &mut crate::written_keys::AttemptBuf,
     ) {
+        self.retain_unlinked_for_enclosing_token_less_matching(loc, role, None, attempts);
+    }
+
+    /// Indexed twin of [`Self::retain_unlinked_for_enclosing_token_less`] for
+    /// roles that carry a 0-based ordinal (`index`).
+    pub(crate) fn retain_unlinked_for_enclosing_token_less_indexed(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        index: u32,
+        attempts: &mut crate::written_keys::AttemptBuf,
+    ) {
+        self.retain_unlinked_for_enclosing_token_less_matching(loc, role, Some(index), attempts);
+    }
+
+    fn retain_unlinked_for_enclosing_token_less_matching(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        index: Option<u32>,
+        attempts: &mut crate::written_keys::AttemptBuf,
+    ) {
         if attempts.is_empty() || !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -1215,7 +1237,7 @@ impl Sema<'_, '_> {
         let mut enclosing_places = Vec::new();
         for i in (0..len).rev() {
             let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if tl.loc != loc || tl.role != role {
+            if tl.loc != loc || tl.role != role || index.is_some_and(|idx| tl.index != idx) {
                 continue;
             }
             let is_enclosing = tl.spec.is_none()
@@ -1240,6 +1262,26 @@ impl Sema<'_, '_> {
         loc: Loc,
         role: TokenLessRole,
     ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        self.existing_token_less_place_matching(loc, role, None)
+    }
+
+    /// Indexed twin of [`Self::existing_token_less_place`] for roles carrying a
+    /// 0-based ordinal (`index`).
+    pub(crate) fn existing_token_less_place_indexed(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        index: u32,
+    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        self.existing_token_less_place_matching(loc, role, Some(index))
+    }
+
+    fn existing_token_less_place_matching(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        index: Option<u32>,
+    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
         if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
             return None;
         }
@@ -1247,7 +1289,7 @@ impl Sema<'_, '_> {
         let len = self.ast.written_refs.token_less_len_raw();
         for i in (0..len).rev() {
             let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if tl.loc != loc || tl.role != role {
+            if tl.loc != loc || tl.role != role || index.is_some_and(|idx| tl.index != idx) {
                 continue;
             }
             let home_ok = match home {
@@ -1737,6 +1779,42 @@ impl Sema<'_, '_> {
             0,
             None,
         );
+    }
+
+    /// Records a conditional-operator arm copy/unification conversion
+    /// (`[expr.cond]/4`, `[expr.cond]/7`) at the `?` operator's `loc` for arm
+    /// `arm_index` (`0` = true operand, `1` = false operand).
+    pub(crate) fn note_token_less_conditional_arm(
+        &mut self,
+        conv_expr: ExprId,
+        loc: Loc,
+        arm_index: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        let mut inner = conv_expr;
+        while self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
+            inner = self.ast.exprs.operand(inner);
+        }
+        let (entity, found, how) = if self.ast.exprs.get(inner).kind() == ExprKind::CXXConstructExpr
+        {
+            let ctor = self.ast.exprs.constructor(inner);
+            let (e, f) = self.written_fn_found(ctor);
+            (Some(e), f, RefLookup::Member)
+        } else {
+            (None, None, RefLookup::Builtin)
+        };
+        self.push_token_less_row(
+            TokenLessCause::Expr(conv_expr),
+            loc,
+            TokenLessRole::ConditionalArm,
+            arm_index,
+            entity,
+            found,
+            how,
+            None,
+            None,
+            0,
+            None,
+        )
     }
 
     // -- 4. new / delete (§18.15.2) ------------------------------------------

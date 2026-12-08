@@ -1234,11 +1234,13 @@ pub enum TokenLessRole {
     PromiseGetReturnObjectOnAllocFailure = 26,
     /// Defaulted comparison subobject (base or member) or secondary comparison (`index` = subobject index).
     DefaultedCmpMember = 27,
+    /// Conditional-operator arm copy/unification conversion (`[expr.cond]/4`, `[expr.cond]/7`; `index` = 0 for true arm, 1 for false arm).
+    ConditionalArm = 28,
 }
 
 impl TokenLessRole {
     /// Every role, in discriminant order.
-    pub const ALL: [TokenLessRole; 28] = [
+    pub const ALL: [TokenLessRole; 29] = [
         TokenLessRole::RangeBegin,
         TokenLessRole::RangeEnd,
         TokenLessRole::RangeNe,
@@ -1267,6 +1269,7 @@ impl TokenLessRole {
         TokenLessRole::PromiseUnhandledException,
         TokenLessRole::PromiseGetReturnObjectOnAllocFailure,
         TokenLessRole::DefaultedCmpMember,
+        TokenLessRole::ConditionalArm,
     ];
 
     /// The role whose `as u8` is `b`.
@@ -1307,6 +1310,7 @@ impl TokenLessRole {
                 "promise-get-return-object-on-alloc-failure"
             }
             TokenLessRole::DefaultedCmpMember => "defaulted-cmp-member",
+            TokenLessRole::ConditionalArm => "conditional-arm",
         }
     }
 
@@ -1314,7 +1318,10 @@ impl TokenLessRole {
     pub const fn is_indexed(self) -> bool {
         matches!(
             self,
-            TokenLessRole::TupleElement | TokenLessRole::Get | TokenLessRole::DefaultedCmpMember
+            TokenLessRole::TupleElement
+                | TokenLessRole::Get
+                | TokenLessRole::DefaultedCmpMember
+                | TokenLessRole::ConditionalArm
         )
     }
 }

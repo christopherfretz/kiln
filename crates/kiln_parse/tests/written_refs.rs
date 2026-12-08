@@ -23589,3 +23589,227 @@ fn wp4790_single_link_attempt_sink_census() {
         "expected 0 `.link_attempts(` in kiln_sema/src outside tests, got {batch_hits:?}"
     );
 }
+
+/// WP-4790 conditional-operator arm selection places (`[expr.cond]/4`, `/6`, `/7`):
+/// - Arm conversions never fall back to the enclosing function's return type or
+///   to the opposite arm.
+/// - Same-class copy-initialization (`other_conditional`) links each arm's
+///   attempts to its own `TokenLessRole::ConditionalArm` row (`#0` true arm,
+///   `#1` false arm) at the `?` token's location across C++14/17/20/23, both in
+///   non-template functions and in template instantiations (dependent and
+///   non-dependent).
+/// - Class-arm unification (`unify_class_arms`) links derived-to-base copies to
+///   `ConditionalArm`, UDC conversions to `ConvertingCtor`/`ConversionFunction`,
+///   and `overload_class_arms` fallthrough attempts to the selected conversion.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers conditional-operator arm places across C++14-23")]
+fn wp4790_conditional_arm_selection_places() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, TokenLessRole};
+
+    let make_opts = |std: kiln_lex::Std| ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std,
+        ..ParseOptions::default()
+    };
+
+    // 1. Class-returning function with `(void)(b ? *p : []{ return M(); }())`:
+    //    `M::M<M&>` must link ONLY to `tokenless:conditional-arm#0` at `?`,
+    //    NEVER to `written:type@2:1` (`h`'s return type).
+    let src_ret_isolation = "\
+struct M { M(); template <class T, class = typename T::nope> M(T&&); M(const M&); };
+M h(bool b, M* p) { (void)(b ? *p : []{ return M(); }()); return M(); }
+";
+    with_ast_options(src_ret_isolation, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded.len(), 1, "expected 1 Deduction key:\n{dump}");
+        let k_id = ded[0].0;
+        assert_eq!(refs.subst_place_incomplete(k_id), None, "must be placed:\n{dump}");
+        let places = ast.subst_attempt_places(k_id);
+        assert_eq!(places.len(), 1, "expected exact single place:\n{dump}");
+        match places[0] {
+            SelectionPlace::TokenLess(tl_id) => {
+                let row = ast.token_less(tl_id);
+                assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                assert_eq!(row.index, 0, "{dump}");
+                assert_eq!(line_col(sm, row.loc), (2, 30), "expected `?` loc:\n{dump}");
+                assert!(row.spec.is_none(), "{dump}");
+                assert_eq!(ast.subst_attempts_at(places[0]), &[k_id], "{dump}");
+            }
+            other => panic!("expected TokenLess(ConditionalArm#0), got {other:?}:\n{dump}"),
+        }
+        assert!(
+            !dump.contains("place=written:type@2:1"),
+            "must never link conditional arm to enclosing return type:\n{dump}"
+        );
+    });
+
+    // 2. Non-class-returning function with `(void)(b ? *p : make())` across
+    //    C++14, C++17, C++20, C++23: 0 verifier errors and exact arm places.
+    let src_int_ret = "\
+struct M { M(); template <class T, class = typename T::nope> M(T&&); M(const M&); };
+M make();
+int h(bool b, M* p) { (void)(b ? *p : make()); return 0; }
+";
+    for std in
+        [kiln_lex::Std::Cxx14, kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23]
+    {
+        with_ast_options(src_int_ret, &make_opts(std), 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let ded: Vec<_> =
+                refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+            let expected_arms: &[u32] = if std == kiln_lex::Std::Cxx14 { &[0, 1] } else { &[0] };
+            assert_eq!(ded.len(), expected_arms.len(), "{std:?}:\n{dump}");
+            let mut seen_indices = Vec::new();
+            for &(k_id, _) in &ded {
+                assert_eq!(refs.subst_place_incomplete(k_id), None, "{std:?}:\n{dump}");
+                let places = ast.subst_attempt_places(k_id);
+                assert_eq!(places.len(), 1, "{std:?}:\n{dump}");
+                match places[0] {
+                    SelectionPlace::TokenLess(tl_id) => {
+                        let row = ast.token_less(tl_id);
+                        assert_eq!(row.role, TokenLessRole::ConditionalArm, "{std:?}:\n{dump}");
+                        assert_eq!(line_col(sm, row.loc), (3, 32), "{std:?}:\n{dump}");
+                        assert_eq!(ast.subst_attempts_at(places[0]), &[k_id], "{std:?}:\n{dump}");
+                        seen_indices.push(row.index);
+                    }
+                    other => panic!("{std:?}: expected ConditionalArm, got {other:?}:\n{dump}"),
+                }
+            }
+            seen_indices.sort_unstable();
+            assert_eq!(seen_indices, expected_arms, "{std:?}:\n{dump}");
+        });
+    }
+
+    // 3. Function template (dependent `?:` AND non-dependent `?:` instantiated
+    //    twice): dependent `?:` gets per-spec `ConditionalArm#0 in=th<M>`,
+    //    non-dependent `?:` shares its pattern-level `ConditionalArm#0`.
+    let src_templ = "\
+struct M { M(); template <class T, class = typename T::nope> M(T&&); M(const M&); };
+template <class T> T make_t();
+template <class T> int th(bool b, T* p) { (void)(b ? *p : make_t<T>()); return 0; }
+template <class U> int th_nondep(bool b, M* p) { (void)(b ? *p : make_t<M>()); return 0; }
+int r1 = th<M>(true, nullptr);
+int r2 = th_nondep<int>(true, nullptr);
+int r3 = th_nondep<long>(false, nullptr);
+";
+    with_ast_options(src_templ, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded.len(), 1, "expected 1 shared M::M<M&> key:\n{dump}");
+        let k_id = ded[0].0;
+        assert_eq!(refs.subst_place_incomplete(k_id), None, "{dump}");
+        let places = ast.subst_attempt_places(k_id);
+        assert_eq!(places.len(), 2, "expected dependent spec + nondep pattern places:\n{dump}");
+        let mut got: Vec<((u32, u32), u32, bool)> = places
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                    (line_col(sm, row.loc), row.index, row.spec.is_some())
+                }
+                other => panic!("expected ConditionalArm, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        got.sort_unstable();
+        assert_eq!(got, vec![((3, 52), 0, true), ((4, 59), 0, false)], "{dump}");
+    });
+
+    // 4. `unify_class_arms` (derived-to-base l2r + r2l, unrelated UDC ctor,
+    //    and `(Ok(None), Ok(None))` fallthrough to `overload_class_arms`).
+    let src_unify = "\
+struct Base { Base(); template <class T, class = typename T::nope> Base(T&&); Base(const Base&); };
+struct Der : Base {};
+Base make_b();
+int u_l2r(bool b, Der* dp) { (void)(b ? *dp : make_b()); return 0; }
+int u_r2l(bool b, Der* dp) { (void)(b ? make_b() : *dp); return 0; }
+struct A {};
+struct C { C(); template <class T, class = typename T::nope> C(T&&); C(const A&); };
+C make_c();
+C u_udc(bool b, A* ap) { (void)(b ? *ap : make_c()); return C(); }
+struct P { template <class T, class = typename T::nope> P(T&&); operator int() const; };
+struct Q { operator int() const; };
+int u_ovl(bool b, P* pp, Q* qp) { return b ? *pp : *qp; }
+";
+    with_ast_options(src_unify, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        // `Base::Base<Der&>` (ctor template on line 1, with `ConditionalArm` places)
+        // appears at both `u_l2r` (`#0` at 4:39) and `u_r2l` (`#1` at 5:39).
+        let base_key = refs
+            .subst_keys()
+            .find(|&(id, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 1
+                    && ast.subst_attempt_places(id).iter().any(|p| {
+                        matches!(
+                            p,
+                            SelectionPlace::TokenLess(tl)
+                                if ast.token_less(*tl).role == TokenLessRole::ConditionalArm
+                        )
+                    })
+            })
+            .map(|(id, _)| id)
+            .expect("Base::Base<Der&> key");
+        let mut base_places: Vec<((u32, u32), u32)> = ast
+            .subst_attempt_places(base_key)
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                    (line_col(sm, row.loc), row.index)
+                }
+                other => panic!("expected ConditionalArm for Base, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        base_places.sort_unstable();
+        assert_eq!(base_places, vec![((4, 39), 0), ((5, 39), 1)], "{dump}");
+
+        // `C::C<A&>` (ctor template on line 7) links ONLY to
+        // `tokenless:converting-ctor`, NEVER `u_udc`'s return type.
+        let c_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 7
+            })
+            .map(|(id, _)| id)
+            .expect("C::C<A&> key");
+        let c_places = ast.subst_attempt_places(c_key);
+        assert_eq!(c_places.len(), 1, "{dump}");
+        match c_places[0] {
+            SelectionPlace::TokenLess(tl_id) => {
+                assert_eq!(ast.token_less(tl_id).role, TokenLessRole::ConvertingCtor, "{dump}");
+            }
+            other => panic!("expected ConvertingCtor for C, got {other:?}:\n{dump}"),
+        }
+
+        // `P::P<Q&>` (ctor template on line 10) tried during `unify_class_arms`
+        // before `overload_class_arms` links to a `ConversionFunction` row.
+        let p_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 10
+            })
+            .map(|(id, _)| id)
+            .expect("P::P<Q&> key");
+        let p_places = ast.subst_attempt_places(p_key);
+        assert_eq!(p_places.len(), 1, "{dump}");
+        match p_places[0] {
+            SelectionPlace::TokenLess(tl_id) => {
+                assert_eq!(ast.token_less(tl_id).role, TokenLessRole::ConversionFunction, "{dump}");
+            }
+            other => panic!("expected ConversionFunction for P, got {other:?}:\n{dump}"),
+        }
+    });
+}

@@ -643,7 +643,22 @@ impl Sema<'_, '_> {
                 self.note_lookup_mark_at(loc, true);
                 let place_args: Vec<ExprId> =
                     placement.as_ref().map(|p| p.args.clone()).unwrap_or_default();
+                // With function templates among them, the non-template functions
+                // and the templates' deduced specializations go through overload
+                // resolution together ([expr.new]/20, [over.match.best]): a
+                // template's exact match beats a non-template's conversion
+                // (`template <class A> void* operator new(size_t, A*)` over the
+                // library's `operator new(size_t, void*)`).
                 let mut tmpl_notes: Option<Vec<kiln_diag::Diag>> = None;
+                // P2719: once a type-aware allocation function is declared, the
+                // type-aware candidates are tried first with `std::type_identity
+                // <T>{}` prepended (and the alignment, then without it), and only
+                // when none is viable the others as usual (clang
+                // `resolveAllocationOverload`).
+                // `std::type_identity<T>` is built and required complete at the
+                // expression's start; an incomplete one makes the expression
+                // invalid, a malformed one falls back to the untyped functions
+                // (clang `FindAllocationFunctions`).
                 let ti = if self.global_ops.seen_type_aware {
                     self.std_type_identity(elem, loc)
                 } else {
@@ -685,6 +700,10 @@ impl Sema<'_, '_> {
                         )
                     };
                 }
+                // An ambiguous best candidate (typed or not) is clang's
+                // `err_ovl_ambiguous_call` with the tied candidates; the
+                // expression is invalid, with no fallback to the untyped set
+                // (P2719, clang `resolveAllocationOverload`).
                 let found = match found {
                     Ok(f) => f,
                     Err(amb) => {
@@ -706,6 +725,9 @@ impl Sema<'_, '_> {
                                 .is_some_and(|p| !self.ast.types.is_function(p))
                     };
                     let name = format!("'{}'", op_spelling(op));
+                    // "include <new>" only when the lookup was not in the class
+                    // (clang `resolveAllocationOverload`, `!R.isClassLookup()`): a
+                    // class's own `operator new` hides the global placement form.
                     if ptr_like && !alloc.in_class {
                         let msg = self.diag(DiagId::sema_placement_new_no_operator, loc).arg(name);
                         self.emit(msg);
@@ -714,6 +736,8 @@ impl Sema<'_, '_> {
                             .diag(DiagId::sema_ovl_no_viable_function_in_call, loc)
                             .arg(op_spelling(op));
                         let msg = match tmpl_notes.take() {
+                            // With templates, the notes are overload resolution's own
+                            // (a template's deduced specialization included).
                             Some(notes) => notes.into_iter().fold(msg, kiln_diag::Diag::with_note),
                             None => {
                                 self.operator_new_candidate_notes(msg, &untyped_fns, &place_args)
@@ -724,12 +748,18 @@ impl Sema<'_, '_> {
                     return Err(self.recover_err(&kids, loc));
                 };
                 pass_align = with_align;
+                // A class's own allocation function must be accessible
+                // ([expr.new]/19; clang's `CheckAllocationAccess`). As clang, an
+                // inaccessible one does not invalidate the expression, so the
+                // matching deallocation function is still checked below.
                 if let Some(naming) = alloc.naming {
                     self.check_member_access(alloc.found_decl(op_new), naming, None, loc);
                 }
                 if self.is_deleted_fn(op_new)
                     && let Some(notes) = tmpl_notes.take()
                 {
+                    // Chosen by overload resolution: clang's `err_ovl_deleted_call`
+                    // names the operator and lists every candidate.
                     let msg = self
                         .diag(DiagId::sema_call_deleted_function, loc)
                         .arg(format!("'{}'", op_spelling(op)))
@@ -764,6 +794,9 @@ impl Sema<'_, '_> {
                             } else {
                                 conv::strip_cv(self, pt)
                             };
+                            // [expr.new]/20, [dcl.init.general]/16.1: a braced
+                            // placement argument copy-list-initializes its
+                            // parameter, as a call's does.
                             match self.take_braced_arg(a) {
                                 Some(l) => {
                                     self.init_list_entity(to, &l, l.lbrace, ConvCtx::Argument, None)
@@ -772,6 +805,7 @@ impl Sema<'_, '_> {
                             }
                         }
                         None if variadic && self.is_braced_arg(a) => {
+                            // [expr.call]/12: no braced-init-list for the ellipsis.
                             if let Some(l) = self.take_braced_arg(a) {
                                 self.braced_variadic_argument(&l, 0);
                             }
@@ -785,6 +819,9 @@ impl Sema<'_, '_> {
                     };
                     conv_place.push(c);
                 }
+                // The default arguments of the parameters past the placement
+                // arguments, as a call's ([expr.call]/7; clang
+                // `GatherArgumentsForCall` in `BuildCXXNew`).
                 if params.len() > skip + place_args.len() {
                     let Some(defs) = self.new_default_args(op_new, skip + place_args.len(), loc)
                     else {
@@ -792,6 +829,11 @@ impl Sema<'_, '_> {
                     };
                     conv_place.extend(defs);
                 }
+                // The matching deallocation function, called if the
+                // initialization throws ([expr.new]/28).
+                // clang treats any allocation function other than `(size_t)` as a
+                // placement one here, so an aligned `operator new` is matched by
+                // the unsized aligned `operator delete` (`isPlacementNew`).
                 let non_placement = if typed { 3 } else { 1 };
                 let Ok(op_delete) = self.matching_operator_delete(
                     elem,
@@ -807,10 +849,16 @@ impl Sema<'_, '_> {
                     return Err(self.recover_err(&kids, loc));
                 };
                 if let Some((od, naming)) = op_delete {
+                    // The deallocation function is access-checked at the
+                    // new-expression too ([expr.new]/28, [class.access]/1), and
+                    // must not be deleted (P3769R1); clang looks it up only when
+                    // exceptions are enabled.
                     if self.exceptions {
                         if let Some((naming, via)) = naming {
                             self.check_member_access_distinct(via, naming, loc);
                         }
+                        // A deleted one makes the new-expression invalid (clang
+                        // `BuildCXXNew`: `DiagnoseUseOfDecl` returns an error).
                         if self.is_deleted_fn(od) {
                             self.diagnose_deleted_use(od, loc);
                             return Err(self.recover_err(&kids, loc));
@@ -820,6 +868,11 @@ impl Sema<'_, '_> {
                     self.mark_function_referenced(od, loc);
                 }
                 let op_delete = op_delete.map(|d| d.0);
+                // The list keeps the default arguments of an allocation function
+                // called without new-placement (`new A` with `operator new(size_t,
+                // float = 0)`), as clang's placement arguments do: they are passed
+                // to the matching placement deallocation function too
+                // ([expr.new]/28).
                 let placement_list = (placement.is_some() || !conv_place.is_empty())
                     .then(|| self.ast.lists.push(&conv_place));
                 Ok((Some(op_new), op_delete, pass_align, placement_list))

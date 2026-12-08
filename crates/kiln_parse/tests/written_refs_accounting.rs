@@ -1999,10 +1999,12 @@ fn pattern_node_join(
             bad.push((at(), format!("DEPENDENT+ADL entry ({:?}) has no pattern node", r.role)));
             continue;
         }
+        let mut saw_primary = false;
         let mut ok = true;
         for &pn in pns {
             match pn {
                 PatternNode::Expr(e) => {
+                    saw_primary = true;
                     let en = ast.exprs.get(e);
                     if en.kind() != ExprKind::UnresolvedLookupExpr || en.aux() == 0 {
                         bad.push((
@@ -2023,6 +2025,7 @@ fn pattern_node_join(
                     }
                 }
                 PatternNode::Oper(e, _) => {
+                    saw_primary = true;
                     if let Some(cands) = ast.dependent_oper_candidates(e) {
                         if expected_oper_found(ast, cands).as_slice() != set.decls {
                             bad.push((
@@ -2042,6 +2045,11 @@ fn pattern_node_join(
                         ok = false;
                     }
                 }
+                // `PatternNode::ExprRow` (calls/operators) and
+                // `PatternNode::ExprType` (`sizeof(e)` / `typeid(e)`) are
+                // auxiliary selection-place links (WP-4790); the entry must
+                // still carry its primary `Expr`/`Oper` join node.
+                PatternNode::ExprRow(_) | PatternNode::ExprType(_) => {}
                 other => {
                     bad.push((
                         at(),
@@ -2050,6 +2058,13 @@ fn pattern_node_join(
                     ok = false;
                 }
             }
+        }
+        if !saw_primary {
+            bad.push((
+                at(),
+                format!("DEPENDENT+ADL entry ({:?}) has no primary pattern node", r.role),
+            ));
+            ok = false;
         }
         if ok {
             counts.rev_joined += 1;
