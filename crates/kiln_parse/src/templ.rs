@@ -11,13 +11,14 @@
 //! list `>` is not an operator (`greater_is_op`), and the first `>` of a
 //! `>>`-like token closes it ([`Parser::split_greater`]).
 
+use kiln_ast::attr::AttrSyntax;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::BinaryOp;
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::{Requirement, TtpKind};
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{RefQualifier, RefRole};
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_lex::{Punct, Std, TokKind, Token};
 use kiln_sema::DeclSite;
@@ -617,12 +618,10 @@ impl Parser<'_, '_> {
                 return false;
             }
             Some(Kw::Using) => {
-                let is_alias = self.at_using_alias();
-                self.parse_using();
-                return is_alias;
+                return self.parse_templated_using(ctx, &[], None);
             }
             _ if self.at_attributed_using() => {
-                return self.parse_attributed_using_is_alias();
+                return self.parse_attributed_templated_using(ctx);
             }
             Some(Kw::StaticAssert) => {
                 self.error_here(DiagId::parse_expected_unqualified_id);
@@ -656,6 +655,139 @@ impl Parser<'_, '_> {
         }
         self.template_decl_kind = None;
         false
+    }
+
+    /// A `using` declaration after a template head ([temp.pre]/2): only an
+    /// alias-declaration (`using A = ...;`) can be templated; a
+    /// using-directive (`using namespace N;`), using-declaration (`using
+    /// N::x;`), or using-enum-declaration (`using enum E;`) is rejected with
+    /// clang's `cannot template a using directive/declaration` at `using`.
+    /// Returns whether an alias template was parsed.
+    fn parse_templated_using(
+        &mut self,
+        ctx: DeclaratorContext,
+        attrs: &[AttrId],
+        at: Option<Loc>,
+    ) -> bool {
+        if self.at_using_alias() {
+            self.parse_using_leading(attrs, at);
+            return true;
+        }
+        let using_loc = self.loc();
+        let next = self.peek(1);
+        if self.kw_of(next) == Some(Kw::Namespace) {
+            let d = self
+                .s
+                .diag(DiagId::parse_templated_using_directive_declaration, using_loc)
+                .arg(0u32);
+            self.emit(d);
+            if ctx == DeclaratorContext::Member {
+                self.skip_to_semi();
+            } else {
+                self.parse_using_leading(attrs, at);
+            }
+            return false;
+        }
+        for &a in attrs {
+            let node = *self.s.ast.attrs.get(a);
+            if matches!(node.syntax, AttrSyntax::Cxx11 | AttrSyntax::Keyword) {
+                self.s.error(DiagId::parse_cxx11_attr_placement, node.loc);
+            }
+        }
+        let d =
+            self.s.diag(DiagId::parse_templated_using_directive_declaration, using_loc).arg(1u32);
+        self.emit(d);
+        if self.kw_of(next) == Some(Kw::Enum) {
+            self.skip_to_semi();
+        } else {
+            self.skip_templated_using_declarator();
+        }
+        false
+    }
+
+    /// `template<...> [[...]] using ...`: parses the leading
+    /// attribute-specifier-seq, then dispatches to [`Self::parse_templated_using`].
+    /// Holds unknown-attribute diagnostics so they are discarded for alias
+    /// templates and templated using-declarations, and emitted after
+    /// `cannot template a using directive` for templated using-directives.
+    fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
+        let at = self.loc();
+        let held = self.s.hold_unknown_attrs();
+        let mark = self.s.held_attr_diag_mark();
+        let mut attrs = Vec::new();
+        self.parse_attributes(&mut attrs);
+        let is_alias = self.at_using_alias();
+        let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
+        if is_alias || !is_directive {
+            self.s.discard_held_attr_diags_from(mark);
+            self.s.release_unknown_attrs(held);
+            return self.parse_templated_using(ctx, &attrs, Some(at));
+        }
+        let using_loc = self.loc();
+        let d =
+            self.s.diag(DiagId::parse_templated_using_directive_declaration, using_loc).arg(0u32);
+        self.emit(d);
+        self.s.release_unknown_attrs(held);
+        if ctx == DeclaratorContext::Member {
+            self.skip_to_semi();
+        } else {
+            self.parse_using_leading(&attrs, Some(at));
+        }
+        false
+    }
+
+    /// Skips the first declarator of an invalid templated using-declaration
+    /// up to `,` (left unconsumed so the enclosing declaration loop reports
+    /// the trailing comma, matching clang) or `;` (consumed), balancing
+    /// brackets and template argument lists in its nested-name-specifier.
+    fn skip_templated_using_declarator(&mut self) {
+        self.bump(); // `using`
+        let mut angles: u32 = 0;
+        loop {
+            match Self::punct_of(self.tok()) {
+                _ if self.at_eof() => return,
+                Some(Punct::Semi) => {
+                    self.bump();
+                    return;
+                }
+                Some(Punct::Comma) if angles == 0 => return,
+                Some(Punct::RBrace) => return,
+                Some(Punct::LParen) => {
+                    self.bump();
+                    self.skip_until(&[Punct::RParen], false, true);
+                }
+                Some(Punct::LSquare) => {
+                    self.bump();
+                    self.skip_until(&[Punct::RSquare], false, true);
+                }
+                Some(Punct::LBrace) => {
+                    self.bump();
+                    self.skip_until(&[Punct::RBrace], false, true);
+                }
+                Some(Punct::Less) => {
+                    angles += 1;
+                    self.bump();
+                }
+                Some(Punct::Greater) => {
+                    angles = angles.saturating_sub(1);
+                    self.bump();
+                }
+                Some(Punct::GreaterGreater) => {
+                    angles = angles.saturating_sub(2);
+                    self.bump();
+                }
+                _ => {
+                    if self.at_kw(Kw::Operator) {
+                        self.bump();
+                        if self.at(Punct::Less) {
+                            self.bump();
+                        }
+                    } else {
+                        self.bump();
+                    }
+                }
+            }
+        }
     }
 
     /// The template-declaration state of a declarator group whose

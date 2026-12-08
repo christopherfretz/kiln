@@ -2771,18 +2771,42 @@ the name.
     (`parse_statement_after_attrs`, `prohibit_attrs_at`); in a
     member-specification, a `friend` declaration that is not a
     definition (`prohibit_friend_lead_attrs`). The list's start is
-    recorded as `DeclSpec::lead_cxx11` (WP-324).
+    recorded as `DeclSpec::lead_cxx11` (and `stmt_attrs_loc` at block
+    scope) even when the list is empty (`[[ ]]`, `[[,]]`,
+    `[[unknown]]`) across block, namespace, member, and template scopes
+    (WP-324, WP-4883).
   - before `using` ([namespace.udir]/1, [namespace.udecl]/1,
-    [enum.udecl]/1, [dcl.typedef]/2; `parse_using_leading`, in every
-    scope): before a using-directive the attributes are the
-    directive's (subject-checked by sema); before an alias-declaration
-    `an attribute list cannot appear here` and they are dropped (they
+    [enum.udecl]/1, [dcl.typedef]/2, [temp.pre]/2;
+    `parse_using_leading`, in every scope; WP-4883): before a
+    using-directive the attributes are the directive's (subject-checked
+    by sema); before an alias-declaration or alias template
+    `an attribute list cannot appear here` (even when empty, such as
+    `[[]]`, `[[ ]]`, `[[,]]`, or unknown-only, with held
+    unknown-attribute warnings discarded) and they are dropped (they
     belong after the alias name); before a using-declaration or
     using-enum-declaration each `[[...]]`/`alignas` gets clang's
     `ext_cxx11_attr_placement` warning `ISO C++ does not allow an
     attribute list to appear here` at the attribute (the scope token of
     a scoped one), and a using-declaration's are then checked on each
-    declared using-declaration.
+    declared using-declaration. GNU `__attribute__((...))` sequences
+    before `using` are recognized at namespace scope
+    (`at_attributed_using_with_gnu`) and block scope
+    (`at_gnu_attr_before_using`): at block scope, compat 22 also
+    accepts following `[[...]]`/`alignas` specifiers in the same leading
+    sequence and rejects leading attributes on block-scope
+    using-directives, using-declarations, and using-enum-declarations
+    with `'X' attribute cannot be applied to a statement`
+    (`Sema::act_on_decl_stmt_attrs`), while compat 19 keeps accepting
+    GNU attributes before block-scope `using enum` without that error.
+    After a template head (`parse_templated_using`,
+    `parse_attributed_templated_using`, [temp.pre]/2), only an
+    alias-declaration is accepted as an alias template; templated
+    using-directives emit `cannot template a using directive` at
+    `using`, and templated using-declarations and
+    using-enum-declarations emit `cannot template a using declaration`
+    at `using` (after any `-Wcxx-attribute-extension` warning on
+    leading C++11/`alignas` attributes) at both namespace and class
+    scope.
   - before a declaration that declares only a tag (`[[x]] struct S
     { };`, `alignas(4) struct S;`, [dcl.pre]/5: the attributes would
     appertain to the declared entities, and there are none): at file

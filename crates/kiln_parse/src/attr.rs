@@ -501,16 +501,6 @@ impl Parser<'_, '_> {
     /// using-directive, using-declaration or alias-declaration
     /// ([`Parser::parse_using_leading`]).
     pub(crate) fn parse_attributed_using(&mut self) -> Vec<kiln_ast::DeclId> {
-        self.parse_attributed_using_inner().1
-    }
-
-    /// [`Self::parse_attributed_using`], returning whether an alias-declaration
-    /// was parsed (for template-declaration handling).
-    pub(crate) fn parse_attributed_using_is_alias(&mut self) -> bool {
-        self.parse_attributed_using_inner().0
-    }
-
-    fn parse_attributed_using_inner(&mut self) -> (bool, Vec<kiln_ast::DeclId>) {
         let mut at = self.loc();
         let held = self.s.hold_unknown_attrs();
         let mark = self.s.held_attr_diag_mark();
@@ -522,13 +512,11 @@ impl Parser<'_, '_> {
             }
         }
         self.parse_attributes(&mut attrs);
-        let is_alias = self.at_using_alias();
-        if is_alias {
+        if self.at_using_alias() {
             self.s.discard_held_attr_diags_from(mark);
         }
         self.s.release_unknown_attrs(held);
-        let decls = self.parse_using_leading(&attrs, Some(at));
-        (is_alias, decls)
+        self.parse_using_leading(&attrs, Some(at))
     }
 
     /// A `using` declaration after the attribute-specifier-seq `attrs`
