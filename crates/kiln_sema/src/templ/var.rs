@@ -1213,6 +1213,14 @@ impl Sema<'_, '_> {
                 .find(|&c| self.kind_of(c) == DeclKind::Var)
         });
         let Some(m) = found.filter(|&c| self.ast.instantiated_from(c).is_some()) else {
+            if let Some(c) = found
+                && d.qualifier.is_some_and(|q| {
+                    self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record
+                })
+            {
+                self.diag_explicit_inst_not_instantiation(c, true, name_loc);
+                return;
+            }
             let name = d.name.map_or(String::new(), |(n, _)| crate::decl::sym_str(self, n));
             let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
             if let Some(c) = found {

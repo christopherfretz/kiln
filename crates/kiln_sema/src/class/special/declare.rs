@@ -428,49 +428,53 @@ impl Sema<'_, '_> {
         // specialization, so it matches no specialization of a member
         // template the class declares (`template<> E(T);`, WP-3861) and
         // none is deduced below (clang: no matching declaration).
+        let explicit_inst =
+            !in_class && self.at_explicit_head() && self.templ.explicit_inst.is_some();
         let member_only = !in_class && self.templ.spec_own_header == Some(false);
         let mut matched = None;
-        for c in cands {
-            if member_only
-                && self
-                    .ast
-                    .spec_info(self.ast.first(c))
-                    .is_some_and(|(_, i)| self.kind_of(i.template) == DeclKind::FunctionTemplate)
-            {
-                continue;
-            }
-            let c = if templ {
-                // [temp.over.link]/7: member templates are the same entity
-                // only when their template heads are equivalent too; heads
-                // differing in a non-type parameter's (dependent) type,
-                // e.g. `enable_if_t<C1, int> = 0` vs `enable_if_t<C2, int>
-                // = 0`, declare overloads.
-                let head = self.ast.template_info(c).map(|i| i.params);
-                if let (Some(a), Some(b)) = (head, self.templ.cur)
-                    && !self.heads_equivalent(a, b)
+        if !(explicit_inst && d.spec_id.is_some()) {
+            for c in cands {
+                if (member_only || explicit_inst)
+                    && self.ast.spec_info(self.ast.first(c)).is_some_and(|(_, i)| {
+                        self.kind_of(i.template) == DeclKind::FunctionTemplate
+                    })
                 {
                     continue;
                 }
-                match self.pattern_of(c) {
-                    Some(p) => self.ast.latest(p),
-                    None => continue,
+                let c = if templ {
+                    // [temp.over.link]/7: member templates are the same entity
+                    // only when their template heads are equivalent too; heads
+                    // differing in a non-type parameter's (dependent) type,
+                    // e.g. `enable_if_t<C1, int> = 0` vs `enable_if_t<C2, int>
+                    // = 0`, declare overloads.
+                    let head = self.ast.template_info(c).map(|i| i.params);
+                    if let (Some(a), Some(b)) = (head, self.templ.cur)
+                        && !self.heads_equivalent(a, b)
+                    {
+                        continue;
+                    }
+                    match self.pattern_of(c) {
+                        Some(p) => self.ast.latest(p),
+                        None => continue,
+                    }
+                } else {
+                    c
+                };
+                if self.kind_of(c) != fkind || (!templ && self.ast.described_template(c).is_some())
+                {
+                    continue;
                 }
-            } else {
-                c
-            };
-            if self.kind_of(c) != fkind || (!templ && self.ast.described_template(c).is_some()) {
-                continue;
-            }
-            let cty = self.ast.decls.get(c).ty().unwrap_or(QualType::ERROR);
-            // [temp.over.link]/5: a different trailing requires-clause
-            // declares a different (constrained) member.
-            let creq = self.ast.templates.trailing_requires.get(c).copied();
-            if self.same_ignoring_exc_spec(cty, ty)
-                && self.opt_exprs_equivalent(creq, d.trailing_requires)
-                && self.same_enable_if(c, enable_if)
-            {
-                matched = Some(c);
-                break;
+                let cty = self.ast.decls.get(c).ty().unwrap_or(QualType::ERROR);
+                // [temp.over.link]/5: a different trailing requires-clause
+                // declares a different (constrained) member.
+                let creq = self.ast.templates.trailing_requires.get(c).copied();
+                if self.same_ignoring_exc_spec(cty, ty)
+                    && self.opt_exprs_equivalent(creq, d.trailing_requires)
+                    && self.same_enable_if(c, enable_if)
+                {
+                    matched = Some(c);
+                    break;
+                }
             }
         }
         // [over.load]/2.3 (C++20), [basic.scope.scope]/3 (C++23): a
@@ -527,28 +531,44 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        if matched.is_none()
-            && !in_class
-            && self.at_explicit_head()
-            && self.templ.explicit_inst.is_some()
-        {
-            // [temp.explicit]/4: no non-template member matches, so the
-            // declarator names a member function template specialization.
-            let templates = if let Shape::Conv(_) = shape {
-                self.conversion_templates_of(ctx)
+        if explicit_inst {
+            if let Some(p) = matched {
+                let first = self.ast.first(p);
+                if self.ast.member_spec_info(first).is_none() {
+                    // [temp.explicit]/4: a non-template member matched, but it
+                    // is not an instantiation of a member of a class template
+                    // (a member of a non-template class, an explicit
+                    // specialization, or an implicitly declared special
+                    // member).
+                    self.templ.explicit_inst = None;
+                    self.templ.cur = None;
+                    let exc_loc = if ds.loc.is_valid() { ds.loc } else { sloc };
+                    if self.check_inst_exc_spec(first, ty, exc_loc) {
+                        self.diag_explicit_inst_not_instantiation(first, false, sloc);
+                    }
+                    return None;
+                }
             } else {
-                let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
-                self.function_templates_in(&found)
-            };
-            self.act_on_explicit_special_template_inst(
-                ds,
-                &templates,
-                name,
-                ty,
-                d.qualifier_nns,
-                sloc,
-            );
-            return None;
+                // [temp.explicit]/4: either explicit template arguments were
+                // given or no non-template member matched, so the declarator
+                // names a member function template specialization.
+                let templates = if let Shape::Conv(_) = shape {
+                    self.conversion_templates_of(ctx)
+                } else {
+                    let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
+                    self.function_templates_in(&found)
+                };
+                self.act_on_explicit_special_template_inst(
+                    ds,
+                    d,
+                    &templates,
+                    name,
+                    ty,
+                    d.qualifier_nns,
+                    sloc,
+                );
+                return None;
+            }
         }
         let is_spec_head =
             (self.at_explicit_head() && self.templ.explicit_spec.is_some()) || d.spec_id.is_some();

@@ -692,7 +692,7 @@ impl Sema<'_, '_> {
         if d.spec_id.is_none()
             && own_header != Some(true)
             && let Some(m) =
-                self.member_of_spec_candidate(d, dname, ty, inst.is_some(), member_only)
+                self.member_of_spec_candidate(d, dname, ty, inst.is_some(), member_only, ds.loc)
         {
             let Some(m) = m else { return Ok(None) };
             // [temp.expl.spec]/1, [temp.explicit]/3: a member function
@@ -752,19 +752,43 @@ impl Sema<'_, '_> {
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
     }
 
+    /// `[temp.explicit]/4`: an explicit instantiation matched a non-template
+    /// member function or static data member `m` that is not an instantiation
+    /// of a member of a class template (a member of a non-template class, an
+    /// explicit class template specialization, or an implicitly declared
+    /// special member).
+    pub(crate) fn diag_explicit_inst_not_instantiation(
+        &mut self,
+        m: DeclId,
+        is_var: bool,
+        loc: Loc,
+    ) {
+        let latest = self.latest_non_directive(m);
+        let note = self.diag(DiagId::note_explicit_instantiation_here, self.loc_of(latest));
+        let e = self
+            .diag(DiagId::sema_explicit_inst_not_instantiation, loc)
+            .arg(u8::from(is_var))
+            .arg(self.qualified_decl_name(m))
+            .with_note(note);
+        self.emit(e);
+    }
+
     /// `[extern] template C::C(params);` / `template C::operator T*();`:
-    /// an explicit instantiation whose out-of-line constructor or
-    /// conversion-function declarator matched no non-template member of
-    /// `class` names a specialization of one of its member function
-    /// templates (`templates`), deduced from the declarator's type `ty`
+    /// an explicit instantiation whose out-of-line constructor,
+    /// conversion-function, or `operator=` declarator either wrote an explicit
+    /// template-argument-list or matched no non-template member of `class`
+    /// names a specialization of one of its member function templates
+    /// (`templates`), deduced from the declarator's type `ty`
     /// ([temp.explicit]/4, [temp.deduct.decl]; clang
     /// `ActOnExplicitInstantiation`, which for a conversion function
     /// considers every conversion function template, [temp.mem]/6).
     /// No match or an ambiguity is diagnosed as for a named function
     /// template. Declares nothing.
+    #[allow(clippy::too_many_arguments, reason = "explicit instantiation declarator parts")]
     pub(crate) fn act_on_explicit_special_template_inst(
         &mut self,
         ds: &DeclSpec,
+        d: &Declarator,
         templates: &[DeclId],
         name: DeclName,
         ty: QualType,
@@ -775,10 +799,13 @@ impl Sema<'_, '_> {
         let inst_loc = ext.unwrap_or(template_loc);
         self.templ.cur = None;
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
-        let Some(m) = self.match_function_spec_noted(templates, None, name, ty, true, loc, notes)
+        let explicit = d.spec_id.as_ref().map(|s| self.ast.types.arg_list(&s.args));
+        let Some(m) =
+            self.match_function_spec_noted(templates, explicit, name, ty, true, loc, notes)
         else {
             return;
         };
+        self.record_fn_inst_written_args(m.spec, d, loc);
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
         self.note_explicit_inst_named(m.spec);
         self.note_written_inst_target(loc, m.template);
@@ -787,9 +814,18 @@ impl Sema<'_, '_> {
             return;
         }
         self.explicit_inst_attrs(m.spec, &ds.attrs);
+        self.explicit_inst_annotations(m.spec, ds, d, loc);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.act_on_explicit_function_inst(m, ty, None, ext.is_some(), inst_loc, qual_nns, loc);
+        self.act_on_explicit_function_inst(
+            m,
+            ty,
+            d.qualifier,
+            ext.is_some(),
+            inst_loc,
+            qual_nns,
+            loc,
+        );
     }
 
     pub(crate) fn note_explicit_inst_type(&mut self, d: DeclId, inst_loc: Loc, ty: QualType) {
@@ -1464,6 +1500,7 @@ impl Sema<'_, '_> {
         ty: QualType,
         inst: bool,
         member_only: bool,
+        exc_loc: Loc,
     ) -> Option<Option<DeclId>> {
         let q = d.qualifier?;
         if self.kind_of(q).payload() != kiln_ast::decl::PayloadClass::Record {
@@ -1473,6 +1510,9 @@ impl Sema<'_, '_> {
             self.ast.spec_info(q).is_some_and(|(_, x)| x.kind != SpecKind::ExplicitSpecialization)
                 || self.ast.member_spec_info(q).is_some();
         if !in_spec {
+            if inst && self.check_explicit_inst_nontemplate_member(q, d, name, ty, exc_loc) {
+                return Some(None);
+            }
             return None;
         }
         let mut cands = self.prev_candidates_dn(name, Some(q));
@@ -1584,6 +1624,59 @@ impl Sema<'_, '_> {
         };
         self.emit(e);
         Some(None)
+    }
+
+    /// `[temp.explicit]/4`: an explicit instantiation without an explicit
+    /// template-argument-list whose qualifier `q` is a non-template class or
+    /// explicit class template specialization matches a direct non-template
+    /// member function of `q` before considering member function templates,
+    /// and diagnoses it because that member is not an instantiation (clang
+    /// `ActOnExplicitInstantiation`). Returns `true` when a non-template
+    /// member matched and was diagnosed.
+    fn check_explicit_inst_nontemplate_member(
+        &mut self,
+        q: DeclId,
+        d: &Declarator,
+        name: DeclName,
+        ty: QualType,
+        exc_loc: Loc,
+    ) -> bool {
+        let q_first = self.ast.first(q);
+        let mut cands = self.prev_candidates_dn(name, Some(q));
+        cands.retain(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID));
+        for &c in &cands {
+            if self.kind_of(c).payload() != kiln_ast::decl::PayloadClass::Function
+                || self.ast.described_template(c).is_some()
+                || self.ast.decls.get(c).ctx().map(|p| self.ast.first(p)) != Some(q_first)
+            {
+                continue;
+            }
+            let first = self.ast.first(c);
+            // Class-scope explicit specializations of a member function
+            // template are template specializations, not non-template members;
+            // let the template path match them (producing
+            // `-Winstantiation-after-specialization`).
+            if self
+                .ast
+                .spec_info(first)
+                .is_some_and(|(_, i)| self.kind_of(i.template) == DeclKind::FunctionTemplate)
+            {
+                continue;
+            }
+            let Some(pty) = self.declared_fn_type(c) else { continue };
+            let ty_cc = self.with_cc_of(ty, pty);
+            if self.same_ignoring_exc_spec(pty, ty_cc) {
+                if self.clang_compat >= 22 && self.explicit_inst_unsatisfied(first, d, name) {
+                    return true;
+                }
+                let exc_loc = if exc_loc.is_valid() { exc_loc } else { d.name_loc() };
+                if self.check_inst_exc_spec(first, ty_cc, exc_loc) {
+                    self.diag_explicit_inst_not_instantiation(first, false, d.name_loc());
+                }
+                return true;
+            }
+        }
+        false
     }
 
     /// Member `c` of a class template specialization has a trailing
