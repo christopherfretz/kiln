@@ -114,6 +114,22 @@ impl Sema<'_, '_> {
         self.pattern_of(info.template)
     }
 
+    /// Whether `d` is a `Friend` declaration whose befriended function or
+    /// function template failed semantic validation (`DeclFlags::INVALID`),
+    /// where clang's `ActOnFriendFunctionDecl` returns null and discards
+    /// delayed availability diagnostics rather than evaluating them in the
+    /// enclosing namespace.
+    fn is_invalid_friend_decl(&self, d: DeclId) -> bool {
+        if self.kind_of(d) != DeclKind::Friend {
+            return false;
+        }
+        let kiln_ast::decl::FriendTarget::Decl(t) = self.ast.decls.friend_target(d) else {
+            return false;
+        };
+        let target = self.pattern_of(t).unwrap_or(t);
+        self.is_invalid_decl(target)
+    }
+
     /// Unwraps `ctx` to the semantic declaration whose availability and
     /// enclosing semantic contexts govern uses in its decl-specifiers and
     /// declarator (clang `ShouldDiagnoseAvailabilityInContext`).
@@ -121,12 +137,14 @@ impl Sema<'_, '_> {
     /// A friend function or friend function template is wrapped in a `Friend`
     /// node whose context is the lexical befriending class, whereas the friend
     /// itself lives in its semantic context (the enclosing namespace or, for a
-    /// qualified member friend, the befriended class). Friend type and class
-    /// template declarations remain in the befriending class. A template
-    /// declaration's availability attributes sit on its pattern.
+    /// qualified member friend, the befriended class). Invalid friend
+    /// declarations, friend type declarations, and friend class template
+    /// declarations remain in the befriending class. A template declaration's
+    /// availability attributes sit on its pattern.
     fn avail_context_start(&self, ctx: DeclId) -> DeclId {
         let mut d = ctx;
         if self.kind_of(d) == DeclKind::Friend
+            && !self.is_invalid_friend_decl(d)
             && let kiln_ast::decl::FriendTarget::Decl(t) = self.ast.decls.friend_target(d)
             && (self.kind_of(t).is_function() || self.kind_of(t) == DeclKind::FunctionTemplate)
         {
@@ -521,16 +539,12 @@ impl Sema<'_, '_> {
     /// A type-name or elaborated-type-specifier naming `d` at `loc`: a
     /// class, enumeration, typedef or alias is a use (a template name is
     /// not; its specialization is, [`Sema::diagnose_template_id_use`]).
-    pub(crate) fn diagnose_type_name_use(&mut self, d: DeclId, loc: Loc) {
-        self.diagnose_type_name_use_in(d, loc, false);
-    }
-
-    /// Like [`Sema::diagnose_type_name_use`], suppressing availability
-    /// diagnostics when `injected_class_name` is true: in clang, an
-    /// injected-class-name is an implicit member declaration with no
-    /// availability attributes of its own, so `friend void f(DS*);` inside a
+    ///
+    /// Suppresses availability diagnostics when `injected_class_name` is true:
+    /// in clang, an injected-class-name is an implicit member declaration with
+    /// no availability attributes of its own, so `friend void f(DS*);` inside a
     /// `[[deprecated]]` class `DS` does not warn on `DS` while `::DS` does.
-    pub(crate) fn diagnose_type_name_use_in(
+    pub(crate) fn diagnose_type_name_use(
         &mut self,
         d: DeclId,
         loc: Loc,
@@ -647,6 +661,9 @@ impl Sema<'_, '_> {
         };
         let held: Vec<(Diag, bool)> =
             self.delayed_deprecations.drain(start..).map(|(_, d, u)| (d, u)).collect();
+        if decl.is_some_and(|d| self.is_invalid_friend_decl(d)) {
+            return;
+        }
         let at = decl.unwrap_or(self.ctx);
         for (d, unavail) in held {
             if self.in_avail_context(at, unavail)

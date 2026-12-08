@@ -12641,7 +12641,14 @@ impl Sema<'_, '_> {
                     // (Not marked referenced: clang `ActOnTag` marks no
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
-                    self.diagnose_type_name_use(p, nloc);
+                    // In clang < 22, elaborated-type-specifier tag lookup
+                    // resolves injected-class-names (own, enclosing, inherited,
+                    // or class-qualified) to the attribute-less implicit record
+                    // and emits no availability diagnostic; clang 22 diagnoses
+                    // the class itself.
+                    let injected = self.clang_compat < 22
+                        && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
                     return p;
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {

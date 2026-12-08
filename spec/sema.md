@@ -4855,9 +4855,13 @@ instantiation unless stated.
     (WP-4848), `in_avail_context` unwraps the `Friend` wrapper to the
     befriended function (or template pattern) so availability checks walk
     the friend's semantic context (enclosing namespace or befriended class)
-    rather than the lexical befriending class, while friend type and class
-    template declarations remain in the befriending class; an
-    injected-class-name use carries no availability diagnostic of its own.
+    rather than the lexical befriending class, while invalid friend
+    declarations (such as an unmatched local-class friend, whose delayed
+    availability diagnostics are discarded), friend type declarations, and
+    friend class template declarations remain in the befriending class; an
+    injected-class-name use carries no availability diagnostic of its own
+    (for an elaborated-type-specifier `TagUse::Reference`, under
+    `-fclang-compat < 22` only; clang 22 diagnoses the class itself).
     Warnings for uses in a declaration's decl-specifiers, declarator and
     initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
