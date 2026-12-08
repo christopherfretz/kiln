@@ -23000,3 +23000,235 @@ int check = PairGate<int, int>::ok;
         });
     }
 }
+
+fn assert_wp4864_deduction_keys(label: &str, src: &str, required: &[&str], forbidden: &[&str]) {
+    use kiln_ast::written_refs::SubstKind;
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for (_, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "{label} compat={clang_compat}: Deduction key must be complete\n{dump}"
+                );
+            }
+            let deduce_keys: Vec<&str> = dump
+                .lines()
+                .filter(|l| l.starts_with("keys  key=deduce:") && !l.contains(" fail="))
+                .collect();
+            for req in required {
+                assert!(
+                    deduce_keys.iter().any(|k| k.contains(req)),
+                    "{label} compat={clang_compat}: expected Deduction key containing `{req}`, got {deduce_keys:?}\n{dump}"
+                );
+            }
+            for forb in forbidden {
+                assert!(
+                    !deduce_keys.iter().any(|k| k.contains(forb)),
+                    "{label} compat={clang_compat}: unexpected phantom Deduction key containing `{forb}`, got {deduce_keys:?}\n{dump}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4864: instantiating a template body or declaration must strip implicit
+/// conversion, temporary-materialization, and single-argument construction
+/// wrappers from non-dependent pattern operands before re-analyzing enclosing
+/// initializers, so no phantom `Deduction` key is recorded for an
+/// already-converted type.
+#[test]
+fn wp4864_non_dependent_init_records_no_phantom_deduction_keys() {
+    // Exact repro: non-dependent direct-init in class template member body.
+    assert_wp4864_deduction_keys(
+        "direct_init_member_body",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+template <class T> struct EI {
+    int f() { M m(4.0); return 0; }
+};
+int b() { EI<int> e; return e.f(); }
+",
+        &["<double>"],
+        &["<int>"],
+    );
+
+    // Function template body, generic lambda, static data member, variable template,
+    // reference-binding constructor (`MaterializeTemporaryExpr`), UDC argument,
+    // and placement-new with dependent placement.
+    assert_wp4864_deduction_keys(
+        "direct_init_all_contexts",
+        "\
+void* operator new(unsigned long, void*);
+struct Udc { operator int() const; };
+extern Udc gu;
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+struct R {
+    R();
+    template <class U, class = typename U::nope> R(U&&);
+    R(const R&);
+    R(const int&);
+};
+template <class T> int fn_body() { M m(4.0); R r(4.0); M u(gu); return 0; }
+template <class T> struct Holder { static M sm; M* mk(T* p) { return new (p) M(4.0); } };
+template <class T> M Holder<T>::sm(4.0);
+template <class T> M vm(4.0);
+int entry(void* p) {
+    auto lam = [](auto x) { M m(4.0); return x; };
+    Holder<void> h;
+    (void)h.mk(p);
+    (void)Holder<int>::sm;
+    (void)vm<int>;
+    return fn_body<int>() + lam(1);
+}
+",
+        &["M::M", "<double>", "R::R", "<Udc &>"],
+        &["<int>", "<const int &>"],
+    );
+
+    // Copy-init, return copy-init, default argument, member initializer, and NSDMI.
+    assert_wp4864_deduction_keys(
+        "copy_init_return_default_meminit",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+template <class T> struct EI {
+    M m1 = 4.0;
+    M m2;
+    EI() : m2(4.0) {}
+    M f() { M m3 = 4.0; return 4.0; }
+    int h(M m = 4.0) { (void)m; return 0; }
+};
+int b() { EI<int> e; (void)e.f(); return e.h(); }
+",
+        &["<double>"],
+        &["<int>"],
+    );
+}
+
+/// WP-4864: list-initialization, call arguments with a value-dependent
+/// sibling, and dependent positive controls must likewise record only real
+/// `Deduction` keys and never re-resolve on already-converted operands.
+#[test]
+fn wp4864_non_dependent_list_and_call_args_record_no_phantom_deduction_keys() {
+    // List-init: direct-list, copy-list, return-list, NSDMI list, value-dependent list.
+    assert_wp4864_deduction_keys(
+        "list_init_all_forms",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(double);
+};
+struct M2 {
+    M2();
+    template <class U, class = typename U::nope> M2(U&&, int);
+    M2(const M2&);
+    M2(double, int);
+};
+template <int N> struct EI {
+    M nsdmi{1.5f};
+    M f() {
+        M a{1.5f};
+        M b = {1.5f};
+        M2 c{1.5f, N};
+        (void)M2{1.5f, N};
+        (void)a;
+        (void)b;
+        (void)c;
+        return {1.5f};
+    }
+};
+M b() { EI<1> e; return e.f(); }
+",
+        &["<float>"],
+        &["<double>"],
+    );
+
+    // Call arguments with a value-dependent sibling: standard conversion,
+    // implicit converting constructor, implicit parameter copy constructor,
+    // and operator() call.
+    assert_wp4864_deduction_keys(
+        "call_arguments_with_value_dep_sibling",
+        "\
+struct M { M(); M(int); };
+struct S { S(); S(const S&); };
+extern S gs;
+struct Callee {
+    template <class U, class = typename U::nope> void g1(U&&, int);
+    void g1(int, long);
+    template <class U, class = typename U::nope> void g2(U&&, int);
+    void g2(M, long);
+    template <class U, class = typename U::nope> void g3(U&&, int);
+    void g3(S, long);
+    template <class U, class = typename U::nope> void operator()(U&&, int);
+    void operator()(int, long);
+};
+template <int N> void run(Callee& c) {
+    c.g1(4.0, N);
+    c.g2(4.0, N);
+    c.g3(gs, N);
+    c(4.0, N);
+}
+void b(Callee& c) { run<1>(c); }
+",
+        &["Callee::g1", "Callee::g2", "Callee::g3", "Callee::operator()", "<double>", "<S &>"],
+        &["<int>", "<M>", "<S>"],
+    );
+
+    // Positive control: a genuinely dependent operand `M m(t)` still records
+    // its real `Deduction` key, and a non-dependent `M m(4.0)` does not trigger
+    // a hard error in a non-SFINAE guard template for `int`.
+    assert_wp4864_deduction_keys(
+        "dependent_positive_control_and_guard",
+        "\
+template <class U> struct Guard { static_assert(!__is_same(U, int)); };
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    template <class U, class = typename Guard<U>::type> M(U&&, int);
+    M(const M&);
+    M(int);
+    M(int, int);
+};
+template <class T> struct EI {
+    int f(T t) {
+        M m_dep(t);
+        M m_nondep(4.0, 1);
+        (void)m_dep;
+        (void)m_nondep;
+        return 0;
+    }
+};
+int b() { EI<double> e; return e.f(4.0); }
+",
+        &["<double &>", "<double>"],
+        &["<int>"],
+    );
+}
