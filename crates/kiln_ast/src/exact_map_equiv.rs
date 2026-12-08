@@ -1269,6 +1269,27 @@ impl SemEquiv<'_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "exhaustive canonical TypeView comparator")]
+    /// Peels transparent sugar (`Typedef`, `Elaborated`, `Paren`, `Attributed`,
+    /// etc.) while stopping at `Decltype` and `Function` so `same_type` can
+    /// inspect the written dependent expression (whose `dependent_member_found`
+    /// may differ from another expression sharing the same `[temp.over.link]`
+    /// `ProfileId`, WP-4920).
+    fn peel_to_written(ast: &Ast, mut q: QualType) -> QualType {
+        for _ in 0..64 {
+            match ast.types.view(q.ty()) {
+                TypeView::Decltype { .. } | TypeView::Function(_) => break,
+                _ => {
+                    let next = ast.layout_desugar_once(q);
+                    if next.ty() == q.ty() {
+                        break;
+                    }
+                    q = next;
+                }
+            }
+        }
+        q
+    }
+
     fn same_type(&mut self, old_t: QualType, new_t: QualType, depth: u32) -> SigCheck {
         if depth > MAX_DEPTH {
             self.hit_depth_cap = true;
@@ -1278,6 +1299,44 @@ impl SemEquiv<'_> {
         let nc = self.new_ast.types.canonical(new_t);
         if oc.quals() != nc.quals() {
             return SigCheck::SignatureChanged;
+        }
+
+        // Two distinct dependent `decltype(expr)` types can share a canonical
+        // `DependentDecltype(ProfileId)` (`[temp.over.link]`) while carrying
+        // different definition-time found sets (`dependent_member_found`,
+        // WP-4920). Compare the written `Decltype` expressions directly when
+        // available, bypassing `type_memo` keyed on the shared canonical id.
+        if let (TypeView::DependentDecltype(pa), TypeView::DependentDecltype(pb)) =
+            (self.old_ast.types.view(oc.ty()), self.new_ast.types.view(nc.ty()))
+        {
+            let ea = match self.old_ast.types.view(Self::peel_to_written(self.old_ast, old_t).ty())
+            {
+                TypeView::Decltype { expr, .. } => Some(expr),
+                _ => self.old_ast.types.profile_expr(pa),
+            };
+            let eb = match self.new_ast.types.view(Self::peel_to_written(self.new_ast, new_t).ty())
+            {
+                TypeView::Decltype { expr, .. } => Some(expr),
+                _ => self.new_ast.types.profile_expr(pb),
+            };
+            return match (ea, eb) {
+                (Some(ea), Some(eb)) => self.same_expr(ea, eb, depth + 1),
+                _ => SigCheck::ReferentUnmapped,
+            };
+        }
+
+        // Preserve sugared `Function` return/parameter `Decltype` and
+        // `NoexceptExpr` expressions when comparing function types whose
+        // canonical forms erase them to a shared `ProfileId`.
+        if (old_t.ty() != oc.ty() || new_t.ty() != nc.ty())
+            && let (TypeView::Function(fa_c), TypeView::Function(fb_c)) =
+                (self.old_ast.types.view(oc.ty()), self.new_ast.types.view(nc.ty()))
+            && let (TypeView::Function(fa_s), TypeView::Function(fb_s)) = (
+                self.old_ast.types.view(Self::peel_to_written(self.old_ast, old_t).ty()),
+                self.new_ast.types.view(Self::peel_to_written(self.new_ast, new_t).ty()),
+            )
+        {
+            return self.same_function_proto(&fa_c, &fb_c, Some((&fa_s, &fb_s)), depth);
         }
 
         let memo_idx = oc.ty().raw() as usize;
@@ -1383,52 +1442,7 @@ impl SemEquiv<'_> {
                 acc
             }
             (TypeView::Function(fa), TypeView::Function(fb)) => {
-                let ia = fa.info();
-                let ib = fb.info();
-                let semantic_bits = |i: crate::types::FuncInfo| {
-                    (
-                        i.variadic(),
-                        i.no_proto(),
-                        i.ref_qual(),
-                        i.this_quals(),
-                        i.cc(),
-                        i.noreturn(),
-                        i.no_caller_saved_regs(),
-                        i.regparm(),
-                        i.sme(),
-                    )
-                };
-                if semantic_bits(ia) != semantic_bits(ib) {
-                    return SigCheck::SignatureChanged;
-                }
-                let pa = self.old_ast.types.params(&fa);
-                let pb = self.new_ast.types.params(&fb);
-                if pa.len() != pb.len() {
-                    return SigCheck::SignatureChanged;
-                }
-                for idx in 0..pa.len() {
-                    if self.old_ast.types.param_abi(ia, idx)
-                        != self.new_ast.types.param_abi(ib, idx)
-                    {
-                        return SigCheck::SignatureChanged;
-                    }
-                }
-                let mut acc = self.same_type(fa.ret(), fb.ret(), depth + 1);
-                if acc == SigCheck::SignatureChanged {
-                    return SigCheck::SignatureChanged;
-                }
-                for (&a, &b) in pa.iter().zip(pb) {
-                    seq_check!(acc, self.same_type(a, b, depth + 1));
-                }
-                seq_check!(
-                    acc,
-                    self.same_exc_spec(
-                        self.old_ast.types.exc_spec(&fa),
-                        self.new_ast.types.exc_spec(&fb),
-                        depth + 1,
-                    )
-                );
-                acc
+                self.same_function_proto(&fa, &fb, None, depth)
             }
             (TypeView::Record(a), TypeView::Record(b))
             | (TypeView::Enum(a), TypeView::Enum(b))
@@ -1698,6 +1712,95 @@ impl SemEquiv<'_> {
         }
     }
 
+    fn same_function_proto(
+        &mut self,
+        fa: &crate::types::FuncProto,
+        fb: &crate::types::FuncProto,
+        sugared: Option<(&crate::types::FuncProto, &crate::types::FuncProto)>,
+        depth: u32,
+    ) -> SigCheck {
+        let ia = fa.info();
+        let ib = fb.info();
+        let semantic_bits = |i: crate::types::FuncInfo| {
+            (
+                i.variadic(),
+                i.no_proto(),
+                i.ref_qual(),
+                i.this_quals(),
+                i.cc(),
+                i.noreturn(),
+                i.no_caller_saved_regs(),
+                i.regparm(),
+                i.sme(),
+            )
+        };
+        if semantic_bits(ia) != semantic_bits(ib) {
+            return SigCheck::SignatureChanged;
+        }
+        let pa = self.old_ast.types.params(fa);
+        let pb = self.new_ast.types.params(fb);
+        if pa.len() != pb.len() {
+            return SigCheck::SignatureChanged;
+        }
+        for idx in 0..pa.len() {
+            if self.old_ast.types.param_abi(ia, idx) != self.new_ast.types.param_abi(ib, idx) {
+                return SigCheck::SignatureChanged;
+            }
+        }
+        let (ret_a, ret_b) = sugared.map_or((fa.ret(), fb.ret()), |(sa, sb)| (sa.ret(), sb.ret()));
+        let mut acc = self.same_type(ret_a, ret_b, depth + 1);
+        if acc == SigCheck::SignatureChanged {
+            return SigCheck::SignatureChanged;
+        }
+        let sug_params = sugared.and_then(|(sa, sb)| {
+            let spa = self.old_ast.types.params(sa);
+            let spb = self.new_ast.types.params(sb);
+            (spa.len() == pa.len() && spb.len() == pb.len()).then_some((spa, spb))
+        });
+        for (idx, (&a, &b)) in pa.iter().zip(pb).enumerate() {
+            if let Some((spa, spb)) = sug_params
+                && let (TypeView::DependentDecltype(pa_id), TypeView::DependentDecltype(pb_id)) =
+                    (self.old_ast.types.view(a.ty()), self.new_ast.types.view(b.ty()))
+            {
+                let ea = match self
+                    .old_ast
+                    .types
+                    .view(Self::peel_to_written(self.old_ast, spa[idx]).ty())
+                {
+                    TypeView::Decltype { expr, .. } => Some(expr),
+                    _ => self.old_ast.types.profile_expr(pa_id),
+                };
+                let eb = match self
+                    .new_ast
+                    .types
+                    .view(Self::peel_to_written(self.new_ast, spb[idx]).ty())
+                {
+                    TypeView::Decltype { expr, .. } => Some(expr),
+                    _ => self.new_ast.types.profile_expr(pb_id),
+                };
+                let chk = match (ea, eb) {
+                    (Some(ea), Some(eb)) => self.same_expr(ea, eb, depth + 1),
+                    _ => SigCheck::ReferentUnmapped,
+                };
+                seq_check!(acc, chk);
+            } else {
+                seq_check!(acc, self.same_type(a, b, depth + 1));
+            }
+        }
+        let exc_a = self.old_ast.types.exc_spec(fa);
+        let exc_b = self.new_ast.types.exc_spec(fb);
+        let (exc_a, exc_b) = if let Some((sa, sb)) = sugared
+            && matches!(exc_a, crate::types::ExcSpec::DependentNoexcept(_))
+            && matches!(exc_b, crate::types::ExcSpec::DependentNoexcept(_))
+        {
+            (self.old_ast.types.exc_spec(sa), self.new_ast.types.exc_spec(sb))
+        } else {
+            (exc_a, exc_b)
+        };
+        seq_check!(acc, self.same_exc_spec(exc_a, exc_b, depth + 1));
+        acc
+    }
+
     fn same_exc_spec(
         &mut self,
         a: crate::types::ExcSpec,
@@ -1720,9 +1823,6 @@ impl SemEquiv<'_> {
             ) => match (va, vb) {
                 (NoexceptValue::True, NoexceptValue::True)
                 | (NoexceptValue::False, NoexceptValue::False) => SigCheck::Equal,
-                (NoexceptValue::Dependent(pa), NoexceptValue::Dependent(pb)) => {
-                    self.same_profile(pa, pb, depth + 1)
-                }
                 _ => self.same_expr(ea, eb, depth + 1),
             },
             (ExcSpec::Dynamic(la), ExcSpec::Dynamic(lb)) => {

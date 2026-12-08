@@ -21,6 +21,19 @@ use crate::expr::CastStyle;
 use crate::init::{InitItem, InitList, InitValue, Initializer};
 use crate::templ::args::ArgLookup;
 
+/// Outcome of expanding a `CXXDependentScopeMemberExpr`'s definition-time
+/// found set (`TemplateTables::dependent_member_found`, WP-4869 / WP-4920).
+enum ExpandedMemberFound {
+    /// No recorded found set (or owner resolved to an explicit specialization):
+    /// fall back to normal lookup.
+    None,
+    /// Instantiated definition-time found set.
+    Found(crate::lookup::Found),
+    /// Every recorded entry was a pack-expanded using-declaration that
+    /// instantiated to an empty pack (`[namespace.udecl]`, `[temp.variadic]`).
+    EmptyPack,
+}
+
 impl Substituter<'_, '_, '_> {
     /// Whether `e` must be rebuilt (§5.4). An expression with no type,
     /// value or instantiation dependence, no unexpanded pack, and no
@@ -1871,8 +1884,11 @@ impl Substituter<'_, '_, '_> {
         let pre_found =
             self.expand_dependent_member_found(e, qual.map(|q| q.ctx).or(bound_owner), loc)?;
         let trapped = self.sema.sfinae_errors();
-        let r = if let Some(found) = pre_found {
-            self.sema.act_on_template_member_found(
+        let r = match pre_found {
+            ExpandedMemberFound::EmptyPack => {
+                self.diagnose_empty_pack_using(Some(base), name, true, loc)
+            }
+            ExpandedMemberFound::Found(found) => self.sema.act_on_template_member_found(
                 base,
                 qual,
                 bound_owner,
@@ -1883,20 +1899,13 @@ impl Substituter<'_, '_, '_> {
                 loc,
                 op,
                 arrow,
-            )
-        } else if bound_owner.is_some() {
-            self.sema.act_on_template_member_bound(
-                base,
-                bound_owner,
-                name,
-                targs,
-                kw,
-                loc,
-                op,
-                arrow,
-            )
-        } else {
-            self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
+            ),
+            ExpandedMemberFound::None if bound_owner.is_some() => self
+                .sema
+                .act_on_template_member_bound(base, bound_owner, name, targs, kw, loc, op, arrow),
+            ExpandedMemberFound::None => {
+                self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
+            }
         };
         if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
             self.sema.note_written_expr_attempt_failure(e);
@@ -3283,14 +3292,69 @@ impl Substituter<'_, '_, '_> {
         self.find_instantiated_decl(owner, loc)
     }
 
+    /// True when pack-expanded using-declaration `d` expands to an empty pack
+    /// in the current substitution (`[namespace.udecl]`, `[temp.variadic]`,
+    /// WP-4920).
+    fn using_decl_is_empty_pack(&mut self, d: DeclId, loc: Loc) -> bool {
+        let mut pats = Vec::new();
+        if let Some(pnns) = self.sema.ast.using_qualifier(d)
+            && self
+                .sema
+                .ast
+                .types
+                .nns_flags(pnns)
+                .contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+        {
+            pats.push(crate::templ::pack_empty::PackPattern::Nns(pnns, loc));
+        }
+        if let DeclNameView::Conversion(t) =
+            self.sema.ast.names.view(self.sema.ast.decls.get(d).name())
+            && self.sema.has_unexpanded_pack(t)
+        {
+            pats.push(crate::templ::pack_empty::PackPattern::Type(t, loc));
+        }
+        !pats.is_empty()
+            && matches!(
+                self.precheck_patterns(&pats),
+                crate::templ::pack_empty::PackPrecheck::Empty
+            )
+    }
+
+    /// Diagnoses a reference whose definition-time found set consisted solely
+    /// of pack-expanded using-declaration(s) that instantiated to an empty pack
+    /// (clang `err_using_decl_empty_pack`, WP-4920).
+    fn diagnose_empty_pack_using(
+        &mut self,
+        base: Option<ExprId>,
+        name: DeclName,
+        is_member: bool,
+        loc: Loc,
+    ) -> ExprId {
+        let text = self.sema.decl_name_str(name);
+        let msg = self
+            .sema
+            .diag(kiln_diag::DiagId::sema_using_decl_empty_pack, loc)
+            .arg(u8::from(is_member))
+            .arg(text);
+        self.sema.emit(msg);
+        let e = match base {
+            Some(b) => self.sema.recover_err(&[b], loc),
+            None => self.sema.recover_err(&[], loc),
+        };
+        self.sema.mark_expr_error(e)
+    }
+
     /// Expands the definition-time found set recorded on
     /// `CXXDependentScopeMemberExpr` `e` (`TemplateTables::dependent_member_found`;
     /// `[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`,
-    /// WP-4869) into an instantiated [`crate::lookup::Found`].
+    /// WP-4869) into an instantiated [`ExpandedMemberFound`].
     ///
-    /// Returns `Ok(None)` when `e` has no recorded found set or when an owning
-    /// class resolved to an explicit specialization not instantiated from the
-    /// pattern (so the caller falls back to normal lookup).
+    /// Returns [`ExpandedMemberFound::None`] when `e` has no recorded found set
+    /// or when an owning class resolved to an explicit specialization not
+    /// instantiated from the pattern (so the caller falls back to normal
+    /// lookup), and [`ExpandedMemberFound::EmptyPack`] when every recorded
+    /// entry was a pack-expanded using-declaration that instantiated to an
+    /// empty pack (WP-4920).
     #[allow(
         clippy::too_many_lines,
         reason = "expands UnresolvedUsingValue, UsingShadow, and direct member found entries"
@@ -3300,15 +3364,17 @@ impl Substituter<'_, '_, '_> {
         e: ExprId,
         default_naming: Option<DeclId>,
         loc: Loc,
-    ) -> SubstResult<Option<crate::lookup::Found>> {
+    ) -> SubstResult<ExpandedMemberFound> {
         let pattern_found = self.sema.ast.dependent_member_found(e);
         if pattern_found.is_empty() {
-            return Ok(None);
+            return Ok(ExpandedMemberFound::None);
         }
         let mut decls = Vec::new();
         let mut found = Vec::new();
         let mut seen = kiln_source::fx::FxHashSet::default();
         let mut naming = default_naming;
+        let mut saw_empty_pack = false;
+        let mut saw_non_empty_entry = false;
         let mut push_one = |sema: &crate::Sema, target: DeclId, via: DeclId| {
             let key = sema.ast.first(sema.ast.strip_shadow(target));
             if seen.insert(key) {
@@ -3327,7 +3393,7 @@ impl Substituter<'_, '_, '_> {
                         .ctx()
                         .filter(|&c| self.sema.kind_of(c) == DeclKind::CXXRecord)
                     else {
-                        return Ok(None);
+                        return Ok(ExpandedMemberFound::None);
                     };
                     let inst_u_owner = self.resolve_using_owner(u_owner, loc)?;
                     let inst_u_def = self.sema.ast.definition(inst_u_owner).unwrap_or(inst_u_owner);
@@ -3335,13 +3401,14 @@ impl Substituter<'_, '_, '_> {
                         if naming.is_none() {
                             naming = Some(inst_u_def);
                         }
+                        saw_non_empty_entry = true;
                         push_one(self.sema, pf, pf);
                         continue;
                     }
                     if self.sema.ast.spec_info(inst_u_def).is_some_and(|(_, s)| {
                         s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
                     }) {
-                        return Ok(None);
+                        return Ok(ExpandedMemberFound::None);
                     }
                     if naming.is_none() {
                         naming = Some(inst_u_def);
@@ -3377,6 +3444,12 @@ impl Substituter<'_, '_, '_> {
                             .into_iter()
                             .collect()
                     };
+                    if is_packed && inst_usings.is_empty() && self.using_decl_is_empty_pack(pf, loc)
+                    {
+                        saw_empty_pack = true;
+                    } else {
+                        saw_non_empty_entry = true;
+                    }
                     for iu in inst_usings {
                         if self.sema.kind_of(iu) == DeclKind::UnresolvedUsingValue {
                             push_one(self.sema, iu, iu);
@@ -3393,6 +3466,7 @@ impl Substituter<'_, '_, '_> {
                     }
                 }
                 DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
+                    saw_non_empty_entry = true;
                     let target = self.sema.ast.strip_shadow(pf);
                     if self.sema.ast.decls.get(pf).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
                         let inst_target = self.find_instantiated_decl(target, loc)?;
@@ -3448,6 +3522,7 @@ impl Substituter<'_, '_, '_> {
                     }
                 }
                 _ => {
+                    saw_non_empty_entry = true;
                     let inst_d = if let Some(d_owner) = self
                         .sema
                         .ast
@@ -3468,7 +3543,7 @@ impl Substituter<'_, '_, '_> {
                             if self.sema.ast.spec_info(inst_d_def).is_some_and(|(_, s)| {
                                 s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
                             }) {
-                                return Ok(None);
+                                return Ok(ExpandedMemberFound::None);
                             }
                             if naming.is_none() {
                                 naming = Some(inst_d_def);
@@ -3489,7 +3564,15 @@ impl Substituter<'_, '_, '_> {
                 }
             }
         }
-        Ok(Some(crate::lookup::Found { decls, found, naming, ambiguity: None }))
+        if decls.is_empty() && saw_empty_pack && !saw_non_empty_entry {
+            return Ok(ExpandedMemberFound::EmptyPack);
+        }
+        Ok(ExpandedMemberFound::Found(crate::lookup::Found {
+            decls,
+            found,
+            naming,
+            ambiguity: None,
+        }))
     }
 
     #[allow(
@@ -3552,7 +3635,9 @@ impl Substituter<'_, '_, '_> {
                         None,
                         loc,
                     );
-                    if let Ok(Some(inst_found)) = self.expand_dependent_member_found(e, None, loc) {
+                    if let Ok(ExpandedMemberFound::Found(inst_found)) =
+                        self.expand_dependent_member_found(e, None, loc)
+                    {
                         self.sema.note_dep_member_found_from(r, &inst_found);
                     }
                     if let Some(at) = at {
@@ -3602,10 +3687,15 @@ impl Substituter<'_, '_, '_> {
         };
         let pre_found =
             self.expand_dependent_member_found(e, qual.map(|q| q.ctx).or(inst_owner), loc)?;
-        let r = if let Some(found) = pre_found {
-            self.sema.act_on_id_expression_dn_with_found(name, loc, qual, inst_owner, found, addr)
-        } else {
-            match (qual, inst_owner) {
+        let r = match pre_found {
+            ExpandedMemberFound::EmptyPack => {
+                let is_member = self.sema.current_this().is_some();
+                self.diagnose_empty_pack_using(None, name, is_member, loc)
+            }
+            ExpandedMemberFound::Found(found) => self
+                .sema
+                .act_on_id_expression_dn_with_found(name, loc, qual, inst_owner, found, addr),
+            ExpandedMemberFound::None => match (qual, inst_owner) {
                 (None, None)
                     if matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
                         && self.sema.current_this().is_some() =>
@@ -3617,7 +3707,7 @@ impl Substituter<'_, '_, '_> {
                     self.sema.act_on_id_expression_in_using_owner(name, loc, inst_owner)
                 }
                 _ => self.sema.act_on_id_expression_dn_in(name, loc, qual, addr),
-            }
+            },
         };
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -3644,15 +3734,21 @@ impl Substituter<'_, '_, '_> {
         owner: Option<DeclId>,
     ) -> SubstResult<ExprId> {
         let pre_found = self.expand_dependent_member_found(e, owner, loc)?;
-        let from_recorded = pre_found.is_some();
-        let found = match pre_found {
-            Some(f) => f,
-            None => match owner {
-                Some(o) => {
-                    self.sema.lookup_qualified_dn(o, name, crate::lookup::LookupKind::Ordinary)
-                }
-                None => self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary),
-            },
+        let (from_recorded, found) = match pre_found {
+            ExpandedMemberFound::EmptyPack => {
+                let is_member = self.sema.current_this().is_some();
+                return Ok(self.diagnose_empty_pack_using(None, name, is_member, loc));
+            }
+            ExpandedMemberFound::Found(f) => (true, f),
+            ExpandedMemberFound::None => (
+                false,
+                match owner {
+                    Some(o) => {
+                        self.sema.lookup_qualified_dn(o, name, crate::lookup::LookupKind::Ordinary)
+                    }
+                    None => self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary),
+                },
+            ),
         };
         if let Some(o) = owner
             && self.sema.finds_member_dependent_using(&found)
@@ -4001,6 +4097,9 @@ impl Substituter<'_, '_, '_> {
             return Some(self.sema.recover_err(&[], loc));
         }
         let name = self.sema.ast.unresolved_name(e);
+        if self.using_decl_is_empty_pack(d, loc) {
+            return Some(self.diagnose_empty_pack_using(None, name, false, loc));
+        }
         Some(if call {
             self.sema.act_on_call_name_dn(name, loc)
         } else {

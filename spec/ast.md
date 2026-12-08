@@ -5750,10 +5750,17 @@ using-declaration, else the declaration itself) in
   declarations visible before them, while complete-class contexts (member
   function bodies, default member initializers, default arguments, exception
   specifications — replayed after `}`) record and see the full class's set.
+  When every recorded declaration is a pack-expanded using-declaration that
+  instantiates to an empty pack (`[namespace.udecl]`, `[temp.variadic]`,
+  WP-4920), instantiation diagnoses `sema_using_decl_empty_pack`
+  (`"[member] using declaration '<name>' instantiates to an empty pack"`)
+  instead of falling through to an undeclared-identifier or no-member error.
 - **Written references & equivalence**: `Sema::note_pattern_found` exposes
   `dependent_member_found` as the entry's `FoundSet` (`found_at_definition`,
   §18.12), and `exact_map_equiv` compares it order-insensitively with
-  `same_entity_set_bijection` so moving a declaration past a non-complete-class
+  `same_entity_set_bijection` (preserving written `Decltype` and `NoexceptExpr`
+  expressions rather than erasing them to a shared `[temp.over.link]`
+  `ProfileId`, WP-4920) so moving a declaration past a non-complete-class
   use invalidates signature equivalence while leaving complete-class uses
   unaffected.
 - **Snapshots and images**: PCH snapshots carry the map automatically

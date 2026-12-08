@@ -24448,3 +24448,336 @@ struct Mid : M {
         );
     }
 }
+
+/// WP-4920 (`[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`):
+/// Own-member-only dependent member references (with NO `UnresolvedUsingValue`
+/// and NO dependent bases) — covering implicit `this->` (`decltype(g(1))`),
+/// explicit `this->` (`decltype(this->g(1))`), and implicit member template-id
+/// (`decltype(gt<int>(1))`) — record their definition-time found set in
+/// `TemplateTables::dependent_member_found`, expose it in `written_refs`
+/// (`found_at_definition`) under `verify_written_refs=true`, and invalidate
+/// `exact_map_equiv` (`SignatureChanged`) when a later overload moves above the
+/// non-complete-class trailing return use while leaving complete-class uses
+/// mapped.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests implicit, explicit this->, and template-id own-member-only cases"
+)]
+fn wp4920_own_member_only_def_found_set_and_exact_map_equiv() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::exact_map::{
+        DeclMap, ResolvedFileEdit, ResolvedMove, TextReplacement, UnmappedReason,
+        file_identity_in_sm,
+    };
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    fn ident_str(ast: &kiln_ast::Ast, d: kiln_ast::DeclId) -> Option<&str> {
+        ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+    }
+
+    // Side A: `long long g(int) const;` and `template<class U> long long gt(int) const;`
+    // declared BEFORE the trailing-return member declarations (3 overloads visible).
+    let src_before = "\
+template<class T> struct X {
+    char g(double) const;
+    short g(const char*) const;
+    long long g(int) const;
+    template<class U> char gt(double) const;
+    template<class U> short gt(const char*) const;
+    template<class U> long long gt(int) const;
+    auto f_impl() const -> decltype(g(1));
+    auto f_expl() const -> decltype(this->g(1));
+    auto f_tid() const -> decltype(gt<int>(1));
+    constexpr auto body_impl() const { return sizeof(decltype(g(1))); }
+    constexpr auto body_expl() const { return sizeof(decltype(this->g(1))); }
+    constexpr auto body_tid() const { return sizeof(decltype(gt<int>(1))); }
+    int dmi_impl = sizeof(decltype(g(1)));
+    int dmi_expl = sizeof(decltype(this->g(1)));
+};
+static_assert(sizeof(X<int>{}.f_impl()) == sizeof(long long));
+static_assert(sizeof(X<int>{}.f_expl()) == sizeof(long long));
+static_assert(sizeof(X<int>{}.f_tid()) == sizeof(long long));
+static_assert(X<int>{}.body_impl() == sizeof(long long));
+static_assert(X<int>{}.body_expl() == sizeof(long long));
+static_assert(X<int>{}.body_tid() == sizeof(long long));
+static_assert(X<int>{}.dmi_impl == sizeof(long long));
+static_assert(X<int>{}.dmi_expl == sizeof(long long));
+";
+
+    // Side B: `long long g(int) const;` and `template<class U> long long gt(int) const;`
+    // declared AFTER the trailing-return member declarations (only 2 overloads visible
+    // at trailing returns; all 3 visible in complete-class contexts).
+    let src_after = "\
+template<class T> struct X {
+    char g(double) const;
+    short g(const char*) const;
+    template<class U> char gt(double) const;
+    template<class U> short gt(const char*) const;
+    auto f_impl() const -> decltype(g(1));
+    auto f_expl() const -> decltype(this->g(1));
+    auto f_tid() const -> decltype(gt<int>(1));
+    constexpr auto body_impl() const { return sizeof(decltype(g(1))); }
+    constexpr auto body_expl() const { return sizeof(decltype(this->g(1))); }
+    constexpr auto body_tid() const { return sizeof(decltype(gt<int>(1))); }
+    int dmi_impl = sizeof(decltype(g(1)));
+    int dmi_expl = sizeof(decltype(this->g(1)));
+    long long g(int) const;
+    template<class U> long long gt(int) const;
+};
+static_assert(sizeof(X<int>{}.f_impl()) == sizeof(char));
+static_assert(sizeof(X<int>{}.f_expl()) == sizeof(char));
+static_assert(sizeof(X<int>{}.f_tid()) == sizeof(char));
+static_assert(X<int>{}.body_impl() == sizeof(long long));
+static_assert(X<int>{}.body_expl() == sizeof(long long));
+static_assert(X<int>{}.body_tid() == sizeof(long long));
+static_assert(X<int>{}.dmi_impl == sizeof(long long));
+static_assert(X<int>{}.dmi_expl == sizeof(long long));
+";
+
+    let parse_one = |src: &str, compat: u32| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4920.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "compat={compat} errors: {:?}",
+            sink.diagnostics().iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+
+    let found_count_on_line =
+        |ast: &kiln_ast::Ast, sm: &SourceManager, src: &str, needle: &str, sym: &str| {
+            let line_no =
+                src.lines()
+                    .position(|l| l.contains(needle))
+                    .unwrap_or_else(|| panic!("missing line {needle:?}")) as u32
+                    + 1;
+            let refs = &ast.written_refs;
+            let (id, _) = refs
+                .iter()
+                .find(|(_, r)| {
+                    line_col(sm, r.range.lo).0 == line_no
+                        && sm.span_text(r.range) == Some(sym)
+                        && r.flags & REF_DEPENDENT != 0
+                })
+                .unwrap_or_else(|| {
+                    panic!("no dependent written_ref for {sym:?} on line {line_no}")
+                });
+            let set = refs.found_at_definition(id).unwrap_or_else(|| {
+                panic!("missing found_at_definition for {sym:?} on line {line_no}")
+            });
+            assert!(
+                !set.unresolved_using(),
+                "own-member-only case must NOT set FOUND_UNRESOLVED_USING on line {line_no}"
+            );
+            assert!(
+                !set.dependent_base(),
+                "own-member-only case must NOT set FOUND_DEPENDENT_BASE on line {line_no}"
+            );
+            set.decls.len()
+        };
+
+    // (a) written_refs found_at_definition checks under both clang-compat 19 and 22
+    //     with verify_written_refs=true.
+    for compat in [19, 22] {
+        let (ast_a, sm_a, _) = parse_one(src_before, compat);
+        let (ast_b, sm_b, _) = parse_one(src_after, compat);
+
+        for (needle, sym) in [
+            ("auto f_impl() const -> decltype(g(1));", "g"),
+            ("auto f_expl() const -> decltype(this->g(1));", "g"),
+            ("auto f_tid() const -> decltype(gt<int>(1));", "gt"),
+        ] {
+            assert_eq!(
+                found_count_on_line(&ast_a, &sm_a, src_before, needle, sym),
+                3,
+                "compat={compat} side A {needle}"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_b, &sm_b, src_after, needle, sym),
+                2,
+                "compat={compat} side B {needle}"
+            );
+        }
+
+        for (needle, sym) in [
+            ("body_impl()", "g"),
+            ("body_expl()", "g"),
+            ("body_tid()", "gt"),
+            ("dmi_impl", "g"),
+            ("dmi_expl", "g"),
+        ] {
+            assert_eq!(
+                found_count_on_line(&ast_a, &sm_a, src_before, needle, sym),
+                3,
+                "compat={compat} side A complete-class {needle}"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_b, &sm_b, src_after, needle, sym),
+                3,
+                "compat={compat} side B complete-class {needle}"
+            );
+        }
+    }
+
+    // (b) exact_map_equiv: moving `long long g(int) const;` (and separately
+    //     `template<class U> long long gt(int) const;`) across trailing-return
+    //     member declarations invalidates those non-complete-class members with
+    //     `SignatureChanged` while keeping complete-class members mapped.
+    let find_pattern_member = |ast: &kiln_ast::Ast, kind: DeclKind, name: &str| {
+        (1..=ast.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == kind
+                    && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                    && n.ctx().is_some_and(|c| {
+                        ast.decls.get(c).kind() == DeclKind::CXXRecord
+                            && ident_str(ast, c) == Some("X")
+                    })
+                    && ident_str(ast, d) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("missing pattern member X::{name}"))
+    };
+
+    for (label, src, moved_kind, moved_name, moved_line, affected_fns, unaffected_fn) in [
+        (
+            "own_method_impl_and_expl",
+            "\
+template<class T> struct X {
+    char g(double) const;
+    short g(const char*) const;
+#ifndef B
+    long long g(int) const;
+#endif
+    auto f_impl() const -> decltype(g(1));
+    auto f_expl() const -> decltype(this->g(1));
+    constexpr bool in_noexcept() const noexcept(sizeof(decltype(g(1))) == sizeof(long long)) { return true; }
+#ifdef B
+    long long g(int) const;
+#endif
+};
+",
+            DeclKind::CXXMethod,
+            "g",
+            "    long long g(int) const;\n",
+            vec!["f_impl", "f_expl"],
+            "in_noexcept",
+        ),
+        (
+            "own_template_id",
+            "\
+template<class T> struct X {
+    template<class U> char gt(double) const;
+    template<class U> short gt(const char*) const;
+#ifndef B
+    template<class U> long long gt(int) const;
+#endif
+    auto f_tid() const -> decltype(gt<int>(1));
+    constexpr bool in_noexcept() const noexcept(sizeof(decltype(gt<int>(1))) == sizeof(long long)) { return true; }
+#ifdef B
+    template<class U> long long gt(int) const;
+#endif
+};
+",
+            DeclKind::FunctionTemplate,
+            "gt",
+            "    template<class U> long long gt(int) const;\n",
+            vec!["f_tid"],
+            "in_noexcept",
+        ),
+    ] {
+        let src_a = format!("//         \n{src}");
+        let src_b = format!("#define B 1\n{src}");
+        let (ast_a, sm_a, file_a) = parse_one(&src_a, 22);
+        let (ast_b, sm_b, _file_b) = parse_one(&src_b, 22);
+        let file_id = file_identity_in_sm(&sm_a, file_a).expect("file identity");
+
+        let matching: Vec<_> = (1..=ast_a.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .filter(|&d| {
+                let n = ast_a.decls.get(d);
+                n.kind() == moved_kind
+                    && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                    && n.ctx().is_some_and(|c| {
+                        ast_a.decls.get(c).kind() == DeclKind::CXXRecord
+                            && ident_str(&ast_a, c) == Some("X")
+                    })
+                    && ident_str(&ast_a, d) == Some(moved_name)
+            })
+            .collect();
+        let moved_a = *matching.last().expect("moved member in X");
+        let trimmed = moved_line.trim();
+        let b_start = src_b.rfind(trimmed).expect("moved line in B") as u32;
+        let b_end = b_start + trimmed.len() as u32;
+        let edits = vec![ResolvedFileEdit {
+            file: file_id.clone(),
+            replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+        }];
+        let moves = vec![ResolvedMove {
+            decl: moved_a,
+            target_file: file_id.clone(),
+            target_start: b_start,
+            target_end: b_end,
+        }];
+
+        let map = DeclMap::build(&ast_a, &sm_a, &ast_b, &sm_b, &edits, &moves);
+        for &fn_name in &affected_fns {
+            let fn_a = find_pattern_member(&ast_a, DeclKind::CXXMethod, fn_name);
+            assert_eq!(
+                map.get(fn_a),
+                None,
+                "{label}: X::{fn_name} must NOT map when its own-member found set changed"
+            );
+            assert_eq!(
+                map.unmapped_reason(fn_a),
+                Some(UnmappedReason::SignatureChanged),
+                "{label}: X::{fn_name} must report SignatureChanged"
+            );
+        }
+        let noex_a = find_pattern_member(&ast_a, DeclKind::CXXMethod, unaffected_fn);
+        let noex_b = find_pattern_member(&ast_b, DeclKind::CXXMethod, unaffected_fn);
+        assert_eq!(
+            map.get(noex_a),
+            Some(noex_b),
+            "{label}: complete-class X::{unaffected_fn} must still map"
+        );
+
+        // Positive control: unchanged found set keeps every trailing-return method mapped.
+        let (ast_a2, sm_a2, _) = parse_one(&src_a, 22);
+        let map_same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
+        for &fn_name in &affected_fns {
+            let fn_a = find_pattern_member(&ast_a, DeclKind::CXXMethod, fn_name);
+            let fn_a2 = find_pattern_member(&ast_a2, DeclKind::CXXMethod, fn_name);
+            assert_eq!(
+                map_same.get(fn_a),
+                Some(fn_a2),
+                "{label}: X::{fn_name} must map when its own-member found set is unchanged"
+            );
+        }
+    }
+}

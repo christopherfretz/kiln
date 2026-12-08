@@ -1887,7 +1887,10 @@ Diagnosed at definition, as clang does:
   instantiate only from the `UnresolvedUsingValue` declarations and class
   members visible at definition time rather than re-looking up in the complete
   specialization, while complete-class contexts (replayed after `}`) see all
-  class members.
+  class members; if every recorded entry (or a block-scope dependent
+  using-declaration) is a pack expansion that instantiates to an empty pack,
+  instantiation reports `sema_using_decl_empty_pack` (`[namespace.udecl]`,
+  `[temp.variadic]`, WP-4920).
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class

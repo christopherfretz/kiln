@@ -3070,15 +3070,15 @@ impl Sema<'_, '_> {
         // A member of the current instantiation found by lookup is an
         // ordinary member access ([temp.dep.expr]/5, clang's MemberExpr).
         let mut dep_found = None;
-        if targs.is_none()
-            && !template_kw
-            && !dep_qual
+        if !dep_qual
             && !dep_name
             && let Some(found) = self.current_member_lookup(bt, arrow, qual.map(|q| q.ctx), name)
         {
             // A member named by a dependent using-declaration
             // (`using __base::has_value;`) is found at instantiation.
-            if let [d] = found.decls[..]
+            if targs.is_none()
+                && !template_kw
+                && let [d] = found.decls[..]
                 && self.kind_of(d) != DeclKind::UnresolvedUsingValue
             {
                 return None;
