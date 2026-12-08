@@ -722,10 +722,13 @@ impl Parser<'_, '_> {
                 // clang `IsAfterAmp`: `*` directly after a unary `&`.
                 let after_amp = op == UnaryOp::Deref && self.addr_operand_at == Some(self.pos());
                 let tok = self.bump().span;
+                let saved_addr = self.addr_operand_at;
                 if op == UnaryOp::AddrOf {
                     self.addr_operand_at = Some(self.pos());
                 }
-                let e = self.parse_cast_expr()?;
+                let e = self.parse_cast_expr();
+                self.addr_operand_at = saved_addr;
+                let e = e?;
                 let r = if after_amp {
                     self.s.act_on_deref_after_amp(e, loc)
                 } else {
@@ -2875,7 +2878,7 @@ impl Parser<'_, '_> {
         if let Some(q) = qual
             && self.at_kw(Kw::Operator)
         {
-            return self.parse_qualified_operator_id(q, begin, template_loc);
+            return self.parse_qualified_operator_id(q, begin, start, template_loc);
         }
         // `X::~X()` in a non-static member function: the destructor of the
         // implicit object, `(*this).X::~X()` ([expr.prim.id.general]/2,
@@ -3109,6 +3112,7 @@ impl Parser<'_, '_> {
         &mut self,
         q: kiln_sema::using::Qualifier,
         begin: Loc,
+        start: usize,
         template_kw: Option<Loc>,
     ) -> PExpr {
         let link = self.nns_link;
@@ -3116,7 +3120,8 @@ impl Parser<'_, '_> {
         let (name, conv_written) = self.parse_operator_function_name_written()?;
         self.note_wname(nl, link);
         if self.at_operator_template_args(name, Some(q), template_kw) {
-            let e = self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw)?;
+            let e =
+                self.parse_operator_template_id(name, nl, Some((q, begin, start)), template_kw)?;
             if let Some(ty) = conv_written {
                 self.s.note_conv_written_type(e, ty);
             }
@@ -3144,7 +3149,8 @@ impl Parser<'_, '_> {
             self.expr_invalid = true;
             return Some(self.s.act_on_error_expr(&[], nl));
         }
-        let e = self.s.act_on_id_expression_dn(name, nl, Some(q));
+        let e =
+            self.s.act_on_id_expression_dn_in(name, nl, Some(q), self.whole_addr_operand(start));
         if let Some(ty) = conv_written {
             self.s.note_conv_written_type(e, ty);
         }
@@ -3184,11 +3190,11 @@ impl Parser<'_, '_> {
         &mut self,
         name: DeclName,
         nl: Loc,
-        q: Option<(kiln_sema::using::Qualifier, Loc)>,
+        q: Option<(kiln_sema::using::Qualifier, Loc, usize)>,
         template_kw: Option<Loc>,
     ) -> PExpr {
         let (args, _, _) = self.parse_template_arg_list()?;
-        if let Some((q, begin)) = q
+        if let Some((q, begin, _)) = q
             && (self.s.is_dependent_ctx(q.ctx)
                 || self.s.is_unentered_dependent_member_qualifier(q.ctx))
         {
@@ -3198,16 +3204,17 @@ impl Parser<'_, '_> {
             return Some(e);
         }
         let call = self.at(Punct::LParen);
-        let e = self.s.act_on_operator_template_id(name, &args, nl, q.map(|(q, _)| q.ctx), call);
-        if let Some((q, begin)) = q {
+        let e = self.s.act_on_operator_template_id(name, &args, nl, q.map(|(q, _, _)| q.ctx), call);
+        if let Some((q, begin, _)) = q {
             self.s.set_template_id_begin(e, begin, nl);
             self.s.set_template_id_qualifier(e, q.nns);
             self.s.set_template_kw(e, template_kw);
         }
         // `(operator()<A>)(x)` is called as `operator()<A>(x)` is
         // ([`Parser::template_id_is_callee`]).
-        if !self.template_id_is_callee(q.map_or(nl, |(_, begin)| begin)) {
-            return Some(self.s.resolve_single_template_id(e));
+        if !self.template_id_is_callee(q.map_or(nl, |(_, begin, _)| begin)) {
+            let addr = q.is_some_and(|(_, _, start)| self.whole_addr_operand(start));
+            return Some(self.s.resolve_single_template_id_in(e, addr));
         }
         Some(e)
     }

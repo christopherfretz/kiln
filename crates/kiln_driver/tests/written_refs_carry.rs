@@ -8474,3 +8474,53 @@ Bad<S> x;
         out.stdout
     );
 }
+
+/// WP-4815 (`spec/ast.md` §18.14.11): verifier-only shadow re-substitutions of
+/// cached dependent alias expansions (`KILN_VERIFY_WRITTEN_REFS=1`) must not
+/// bump `withheld-run` or any other census counter relative to plain mode
+/// (`KILN_VERIFY_WRITTEN_REFS=0`).
+#[test]
+fn wp4815_verify_shadow_alias_replay_matches_plain_census() {
+    let dir = scratch("wp4815-verify-shadow-census");
+    let src = "\
+struct S { using Elem = int; };
+template <class U, class D = typename U::type> struct WithDef {};
+template <class A, class B> struct Pair {};
+template <class T, class U> using Outer = Pair<typename T::Elem, WithDef<U>>;
+template <class V> struct Use {
+  Outer<S, V> a;
+  Outer<S, V> b;
+};
+";
+    std::fs::write(dir.join("shadow.cpp"), src).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |verify: &str| {
+            let o = Command::new(kilnpp())
+                .args([
+                    "-std=c++20",
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-ref-census",
+                    "shadow.cpp",
+                ])
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", verify)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(0), "{compat} verify={verify}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let plain = run("0");
+        let verify = run("1");
+        assert!(plain.contains("census kind=alias rows=1 complete=1"), "{compat} plain:\n{plain}");
+        assert!(plain.contains("census-withheld-run 2\n"), "{compat} plain:\n{plain}");
+        assert_eq!(
+            plain, verify,
+            "{compat}: census output must be byte-for-byte identical with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+    }
+}

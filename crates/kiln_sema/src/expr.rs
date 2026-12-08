@@ -2309,6 +2309,23 @@ impl Sema<'_, '_> {
         self.act_on_id_expression_dn_impl(name, loc, qualifier, None)
     }
 
+    /// [`Sema::act_on_id_expression_dn`] for an id-expression that is the
+    /// whole operand of unary `&` when `address_operand` (`&C::operator+`,
+    /// `&C::operator int`, and dependent qualified-id substitution).
+    pub fn act_on_id_expression_dn_in(
+        &mut self,
+        name: DeclName,
+        loc: Loc,
+        qualifier: Option<crate::using::Qualifier>,
+        address_operand: bool,
+    ) -> ExprId {
+        let addr = address_operand && qualifier.is_some();
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let e = self.act_on_id_expression_dn_impl(name, loc, qualifier, None);
+        self.address_operand = saved;
+        e
+    }
+
     /// Re-resolves an unqualified dependent using-declarator reference
     /// ([temp.dep.general]/4, WP-4773) in the instantiated enclosing class
     /// `owner` that declared the `UnresolvedUsingValue`, keeping the result
@@ -2616,14 +2633,14 @@ impl Sema<'_, '_> {
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());
         }
-        // `&N::f` naming an overload set stays the qualified name, not
-        // `this->N::f`: an address-of operand forms no implicit member
-        // access ([expr.unary.op]/3), so the set is resolved against the
-        // target type ([over.over]) even when `N` turns out unrelated to
-        // the instantiated class (WP-715).
-        let addr_set = self.address_operand && valid.len() > 1;
+        // `&N::f` stays the qualified name, not `this->N::f`: an address-of
+        // operand forms no implicit member access ([expr.unary.op]/3), so a
+        // single member forms a pointer to member without touching `this` and
+        // an overload set is resolved against the target type ([over.over])
+        // even when `N` turns out unrelated to the instantiated class (WP-715).
+        let addr_qualified = self.address_operand && nns.is_some();
         if fns
-            && !addr_set
+            && !addr_qualified
             && found.naming.is_some()
             && valid.iter().any(|&x| self.member_via_dependent_base(x))
             && let Some((this_ty, _)) = self.this_class()
@@ -2700,7 +2717,8 @@ impl Sema<'_, '_> {
             self.check_member_access(via, naming, object, loc);
         }
         if self.is_class_member_ref(d) {
-            if self.member_via_dependent_base(d)
+            if !(self.address_operand && nns.is_some())
+                && self.member_via_dependent_base(d)
                 && let Some((this_ty, _)) = self.this_class()
             {
                 let e = self.dependent_implicit_member(this_ty, name, nns, loc);
@@ -2826,6 +2844,13 @@ impl Sema<'_, '_> {
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,
     ) -> Option<ExprId> {
+        // `&C::f` naming a qualified overload set forms a pointer to member
+        // ([expr.unary.op]/3), never an implicit `this->C::f` (which would
+        // capture `this` in a lambda or trigger a static member function
+        // declaration's `this` watch, [expr.prim.this]/3).
+        if self.address_operand && nns.is_some() {
+            return None;
+        }
         let instance = |s: &Self, d: DeclId| {
             let d = if s.kind_of(d) == DeclKind::FunctionTemplate {
                 s.pattern_of(d).unwrap_or(d)

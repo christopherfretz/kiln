@@ -20360,6 +20360,65 @@ void test() {
     }
 }
 
+/// WP-4792 (`[temp.alias]`, `[temp.deduct]`, `spec/ast.md` §18.14.10):
+/// when a canonical-root alias replay (`Sema::replay_alias_key_root`) runs
+/// inside a carried, still-dependent type or expression node of an enclosing
+/// failing deduction attempt, `in_written_resolution_trial()` must remain true
+/// across nested `AliasTemplate` frames (`replaying_alias_root || !records_written_refs()`)
+/// so semantic lookups inside the replay do not call `note_attempt_bound_lookup`
+/// and inflate the carried node's bound-lookup delta.
+#[test]
+fn wp4792_alias_root_replay_inside_carried_still_dependent_node() {
+    // During explicit-arg substitution of `probe_type<MyInt>(0, 0, 0)` ([temp.deduct]):
+    // `T` substitutes to sugared `MyInt` while `U` stays dependent, so
+    // `typename StillDep<Outer<T>, U>::type` is carried as still-dependent.
+    // Substituting its first template argument `Outer<MyInt>` ([temp.alias])
+    // triggers `replay_alias_key_root` with canonical `int`, which pushes a
+    // nested `AliasTemplate` frame for `Inner<int>` and performs a concrete
+    // member lookup on `Wrap<int>::type`. The attempt then fails SFINAE on
+    // its second parameter (`typename Wrap<T>::missing`) before the carried
+    // node ever resolves.
+    let carried_type_src = "\
+template<class X> struct Wrap { using type = X; };
+template<class X> using Inner = typename Wrap<X>::type;
+template<class X> using Outer = Inner<X>;
+template<class A, class B> struct StillDep { using type = int; };
+
+template<class T, class U>
+int probe_type(typename StillDep<Outer<T>, U>::type, typename Wrap<T>::missing, U);
+template<class T>
+int probe_type(...);
+
+using MyInt = int;
+int r = probe_type<MyInt>(0, 0, 0);
+";
+
+    // Same mechanism on a carried, still-dependent expression node
+    // (`StillDep<Outer<T>, U>::val` inside `decltype(...)`) during explicit-arg
+    // substitution of `probe_expr<MyInt>(0, 0, 0)`.
+    let carried_expr_src = "\
+template<class X> struct Wrap { using type = X; };
+template<class X> using Inner = typename Wrap<X>::type;
+template<class X> using Outer = Inner<X>;
+template<class A, class B> struct StillDep { static constexpr int val = 0; };
+
+template<class T, class U>
+int probe_expr(decltype(StillDep<Outer<T>, U>::val), typename Wrap<T>::missing, U);
+template<class T>
+int probe_expr(...);
+
+using MyInt = int;
+int r = probe_expr<MyInt>(0, 0, 0);
+";
+
+    for (label, src) in [
+        ("carried_still_dependent_expr_with_nested_alias_replay", carried_expr_src),
+        ("carried_still_dependent_type_with_nested_alias_replay", carried_type_src),
+    ] {
+        assert_wp4757_case(label, src, 1);
+    }
+}
+
 const WP4669_CASES: &[(&str, &str)] = &[
     (
         "basic",
