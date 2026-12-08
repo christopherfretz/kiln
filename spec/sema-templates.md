@@ -909,6 +909,35 @@ type-dependence across derived-to-base adjustment for inherited fields when
 the object's class has dependent bases. Test:
 `temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
 
+Although an unqualified inherited non-static member (`field`, `f()`, `ov(1)`,
+`tmpl(x)`, `tmpl<int>(x)`) in a class template with a dependent base is
+type-dependent per WP-4785, ordinary lookup still binds it to the
+non-dependent base class at template definition time (`[temp.dep.type]`,
+`[temp.res.general]`, `[class.member.lookup]`; WP-4802). At instantiation,
+substitution does not re-look up the name across the newly-concrete dependent
+bases (which would otherwise spuriously report ambiguity when `T` also declares
+the name or let `T` dominate a virtual base):
+- Single unqualified inherited `MemberExpr`s (`field`, single non-static
+  member functions) are rebuilt directly against `find_instantiated_decl(m)`
+  on the substituted implicit `this` (`Subst::rebuild_implicit_bound_member`
+  in `templ/subst/exprs.rs`), keeping `nns = None` so virtual dispatch still
+  calls any final overrider in `T` while derived-to-base conversion still
+  diagnoses non-virtual diamond ambiguity.
+- Unqualified overloaded member functions and member function templates found
+  in a non-dependent base record that base class in
+  `TemplateTables::dependent_using_owner` (`COLD_USING_OWNER`, spec/ast.md
+  §8.9) on the `CXXDependentScopeMemberExpr` built by
+  `Sema::implicit_member_overload` / `Sema::implicit_member_template_id`; at
+  instantiation, `Sema::act_on_template_member_bound` / `Sema::member_access_in`
+  looks the name up in that bound base while keeping `nns = None` and
+  `naming = def`.
+- Explicit `this->field`, `(*this).field`, `x.field`, and `Small::field`
+  remain dependent member lookups across the instantiated class (and continue
+  to diagnose ambiguity or apply virtual-base dominance from `T`).
+Tests: `temp.dep.type/unqualified-nondependent-base-member-run.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-neg.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-module-image-run.cpp`.
+
 #### Calls through `this` of the current instantiation
 
 A member *call* through the current instantiation (`this->fn(42)`, an

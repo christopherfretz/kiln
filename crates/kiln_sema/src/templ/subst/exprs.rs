@@ -957,12 +957,12 @@ impl Substituter<'_, '_, '_> {
                 None => self.callee(e),
             },
             ExprKind::MemberExpr => {
-                let base = ex(self).operand(e);
+                let orig_base = ex(self).operand(e);
                 let m = ex(self).decl(e);
                 let arrow = n.has(ExprFlags::ARROW);
                 // `x->m` through `operator->`: the chain is formed again
                 // from the substituted `x` ([over.ref]/1).
-                let base = if arrow { self.sema.arrow_chain_object(base) } else { base };
+                let base = if arrow { self.sema.arrow_chain_object(orig_base) } else { orig_base };
                 let (base, this_at) = self.member_base_deferred(base)?;
                 // A member splice `x.[: r :]` resolved in the pattern
                 // designates its member ([expr.ref]/7, [expr.prim.splice]):
@@ -1040,11 +1040,29 @@ impl Substituter<'_, '_, '_> {
                     None => None,
                 };
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
-                self.sema.pattern_member_access = true;
-                let r = self
-                    .sema
-                    .act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow);
-                self.sema.pattern_member_access = false;
+                let shadow = ex(self).decl_ref_extra(e).and_then(|x| x.found_decl);
+                // [temp.dep.type]: an unqualified member name inside a class
+                // template with a dependent base that bound to a member of a
+                // non-dependent base at template definition time stays bound
+                // to that member and must not re-lookup into dependent bases
+                // at instantiation (WP-4802).
+                let r = if qual.is_none()
+                    && arrow
+                    && targs.is_none()
+                    && !self.sema.ovl.members.contains_key(&e)
+                    && self.sema.kind_of(m) != DeclKind::VarTemplate
+                    && self.sema.ast.spec_info(m).is_none()
+                    && self.is_implicit_inherited_base_member(orig_base, m, shadow)
+                {
+                    self.rebuild_implicit_bound_member(base, m, shadow, loc, op, arrow)?
+                } else {
+                    self.sema.pattern_member_access = true;
+                    let r = self
+                        .sema
+                        .act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow);
+                    self.sema.pattern_member_access = false;
+                    r
+                };
                 if let Some(w) = conv_written {
                     self.sema.note_conv_written_type(r, w);
                 }
@@ -1166,9 +1184,30 @@ impl Substituter<'_, '_, '_> {
                 }
                 let kw = n.aux() & 2 != 0;
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
+                let bound_owner = if qual.is_none()
+                    && let Some(owner) =
+                        self.sema.ast.templates.dependent_using_owner.get(e).copied()
+                {
+                    let owner = self.find_instantiated_decl(owner, loc)?;
+                    Some(self.sema.ast.definition(owner).unwrap_or(owner))
+                } else {
+                    None
+                };
                 let trapped = self.sema.sfinae_errors();
-                let r =
-                    self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow);
+                let r = if bound_owner.is_some() {
+                    self.sema.act_on_template_member_bound(
+                        base,
+                        bound_owner,
+                        name,
+                        targs,
+                        kw,
+                        loc,
+                        op,
+                        arrow,
+                    )
+                } else {
+                    self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
+                };
                 if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
                     self.sema.note_written_expr_attempt_failure(e);
                 }
@@ -2738,6 +2777,79 @@ impl Substituter<'_, '_, '_> {
                 _ => return false,
             }
         }
+    }
+
+    /// True if `orig_base` peels implicit casts to an implicit `CXXThisExpr`
+    /// of a class with a dependent base and `m` (or its using-shadow `shadow`)
+    /// is inherited from a non-dependent base class rather than declared
+    /// directly in that class (`[temp.dep.type]`, WP-4802).
+    fn is_implicit_inherited_base_member(
+        &self,
+        mut orig_base: ExprId,
+        m: DeclId,
+        shadow: Option<DeclId>,
+    ) -> bool {
+        let exprs = &self.sema.ast.exprs;
+        for _ in 0..16 {
+            match exprs.get(orig_base).kind() {
+                ExprKind::ImplicitCastExpr => orig_base = exprs.operand(orig_base),
+                ExprKind::CXXThisExpr => {
+                    if !exprs.this_is_implicit(orig_base) {
+                        return false;
+                    }
+                    let bt = self.sema.ety(orig_base);
+                    let Some(obj) = self.sema.pointee_sugared(bt) else { return false };
+                    let Some(cls) = self.sema.ast.types.as_record(obj) else { return false };
+                    if !self.sema.has_dependent_bases(cls) {
+                        return false;
+                    }
+                    let via = shadow.unwrap_or(m);
+                    let Some(owner) = self.sema.ast.decls.get(via).ctx() else { return false };
+                    return self.sema.kind_of(owner) == DeclKind::CXXRecord
+                        && self.sema.ast.first(owner) != self.sema.ast.first(cls);
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Rebuilds an unqualified implicit-`this` member access that bound at
+    /// template definition time to a member of a non-dependent base class
+    /// (`[temp.dep.type]`, WP-4802) without re-running class member lookup
+    /// across dependent bases.
+    fn rebuild_implicit_bound_member(
+        &mut self,
+        base: ExprId,
+        m: DeclId,
+        shadow: Option<DeclId>,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> SubstResult<ExprId> {
+        if self.sema.is_err_expr(base) {
+            return Ok(self.sema.recover_err(&[base], loc));
+        }
+        let inst_m = self.find_instantiated_decl(m, loc)?;
+        let inst_shadow = match shadow {
+            Some(s) => Some(self.find_instantiated_decl(s, loc)?),
+            None => None,
+        };
+        self.sema.pattern_member_access = true;
+        let obj = self.sema.member_object(base, loc, op_loc, arrow);
+        self.sema.pattern_member_access = false;
+        let (b, obj_ty, def) = match obj {
+            Ok(x) => x,
+            Err(err) => return Ok(err),
+        };
+        let via = inst_shadow.unwrap_or(inst_m);
+        self.sema.check_member_access(via, def, Some(def), loc);
+        self.sema.diagnose_deprecated(inst_m, loc);
+        self.sema.check_sve_use(inst_m, loc);
+        let _ = self.sema.check_long_double_use(inst_m, loc);
+        let r = self.sema.member_of_object(b, obj_ty, def, arrow, inst_m, inst_shadow, None, loc);
+        self.sema.note_last_naming(r, def);
+        Ok(r)
     }
 
     fn member_base(&mut self, base: ExprId) -> SubstResult<ExprId> {

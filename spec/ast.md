@@ -5614,20 +5614,28 @@ unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
 
-### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+### 8.9 Definition-time owner of an unqualified implicit dependent member (`TemplateTables::dependent_using_owner`, WP-4773, WP-4802)
 When unqualified lookup inside a template finds an `UnresolvedUsingValue`
 member (alone, beside the class's own overloads, or beside its member
 function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
 (`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
 declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
 ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
-that name) via `Ast::note_dependent_using_owner`. At instantiation,
-substitution resolves that owner to its specialization and looks the name up
-there while keeping the result unqualified (`nns == None`), so a nested
-class template's newly-concrete dependent base cannot shadow the enclosing
-class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
-automatically; native module declaration images carry it per node via
-`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
+that name) via `Ast::note_dependent_using_owner`. Likewise, when unqualified
+lookup inside a member of a class template with a dependent base finds an
+overloaded member function or member function template in a single
+non-dependent base class (`Sema::implicit_member_overload`,
+`Sema::implicit_member_template_id`; `[temp.dep.type]`, WP-4802), sema builds
+an implicit `CXXDependentScopeMemberExpr` (`base == Some(implicit CXXThisExpr)`,
+`expr_nns == None`) and records that non-dependent base class in the same
+map. At instantiation, substitution resolves the recorded owner to its
+specialization (or keeps the non-dependent base as-is) and looks the name up
+there while keeping the result unqualified (`nns == None`), so a newly-concrete
+dependent base cannot shadow or conflict with the definition-time binding
+while virtual dispatch is preserved (`[temp.dep.general]/4`, `[temp.dep.type]`).
+Snapshots carry the map automatically; native module declaration images carry
+it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
+§11.11).
 
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)

@@ -1787,12 +1787,19 @@ impl Ast {
     }
 
     /// Records the enclosing class (`CXXRecord`) whose `UnresolvedUsingValue`
-    /// an unqualified implicit `CXXDependentScopeMemberExpr` found at template
-    /// definition time ([temp.dep.general]/4, WP-4773).
+    /// or non-dependent base class an unqualified implicit
+    /// `CXXDependentScopeMemberExpr` found at template definition time
+    /// ([temp.dep.general]/4, [temp.dep.type]; WP-4773, WP-4802).
     pub fn note_dependent_using_owner(&mut self, e: ExprId, owner: DeclId) {
         let n = self.exprs.get(e);
+        let implicit_base = match ExprId::from_raw(n.a()) {
+            None => true,
+            Some(b) => {
+                self.exprs.get(b).kind() == ExprKind::CXXThisExpr && self.exprs.this_is_implicit(b)
+            }
+        };
         if n.kind() == ExprKind::CXXDependentScopeMemberExpr
-            && ExprId::from_raw(n.a()).is_none()
+            && implicit_base
             && !self.templates.expr_nns.contains(e)
             && self.decls.get(owner).kind() == DeclKind::CXXRecord
         {
