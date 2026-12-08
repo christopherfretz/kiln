@@ -3317,8 +3317,14 @@ impl Parser<'_, '_> {
             return;
         }
         // A definition after a failed qualifier is parsed as an unnamed
-        // class, declaring nothing.
-        let name = if qual_failed { None } else { name };
+        // class, declaring nothing (clear `qual` and `ext_qual` too so a
+        // rejected splice-scope-specifier leaves no dangling qualifier on the
+        // unnamed recovery tag).
+        let (name, qual, qualifier, ext_qual) = if qual_failed {
+            (None, None, None, Loc::INVALID)
+        } else {
+            (name, qual, qualifier, ext_qual)
+        };
         // A class inside another declaration (a parameter, a type-id, a
         // condition) takes none of the template heads that declaration
         // will consume, and neither do its members ([temp.pre]/1).

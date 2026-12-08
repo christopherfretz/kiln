@@ -22271,3 +22271,106 @@ static_assert(v == 2);
         assert_eq!(engine.error_count(), 0, "keys={keys} diags: {:?}", sink.diagnostics());
     }
 }
+
+/// WP-4812: substitutions that diagnose a hard error with recovery (`DefaultArg`,
+/// `NttpType`, `Alias`, cached `Alias`, and C++17 lambda default arguments) must
+/// not falsely trigger `drv_verify_written_refs` when §18.14.3 withholds their
+/// key, while clean substitutions later in the same TU (after an unrelated error)
+/// still commit and verify their keys, and rejected splice declarative tag
+/// qualifiers leave no dangling qualifier on the unnamed recovery tag.
+#[test]
+fn wp4812_error_recovered_substitutions_and_unrelated_error_controls() {
+    use kiln_ast::written_refs::SubstKind;
+    use kiln_diag::DiagId;
+
+    let run = |name: &str, src: &str, std: kiln_lex::Std, reflection: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { error_limit: 0, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std,
+            reflection,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.diagnostics();
+        let internal: Vec<_> =
+            diags.iter().filter(|d| d.id == Some(DiagId::drv_verify_written_refs)).collect();
+        assert!(internal.is_empty(), "{name}: unexpected internal check failures: {internal:?}");
+        assert!(engine.error_count() > 0, "{name}: expected C++ compile errors");
+        tu
+    };
+
+    // 1. Error-recovered DefaultArg (private access + narrowing), NttpType
+    //    (private access), Alias (private access + cached narrowing), followed
+    //    by clean DefaultArg / NttpType / Alias in the same ill-formed TU.
+    let src = r"
+class Priv { using X = int; };
+struct Pub { using X = int; };
+struct Narrow { static constexpr long long value = 1099511627776LL; };
+struct OkVal { static constexpr int value = 7; };
+template <class T> struct Wrap { using type = T; };
+template <int N> struct Box { using type = int; };
+
+template <class T, class U = typename Wrap<typename T::X>::type> struct DefPriv {};
+template <class T, int N = T::value> struct DefNarrow {};
+template <class T, typename Wrap<typename T::X>::type N> struct NttpPriv {};
+template <class T> using AliasPriv = typename Wrap<typename T::X>::type;
+template <class T> using AliasNarrow = typename Box<T::value>::type;
+
+void f() {
+  DefPriv<Priv> dp;
+  DefNarrow<Narrow> dn;
+  NttpPriv<Priv, 1> np;
+  AliasPriv<Priv> ap;
+  AliasNarrow<Narrow> an1;
+  AliasNarrow<Narrow> an2;
+
+  // Clean substitutions after earlier errors MUST still commit their keys.
+  DefPriv<Pub> dp_ok;
+  DefNarrow<OkVal> dn_ok;
+  NttpPriv<Pub, 1> np_ok;
+  AliasPriv<Pub> ap_ok;
+  AliasNarrow<OkVal> an_ok;
+  (void)dp; (void)dn; (void)np; (void)ap; (void)an1; (void)an2;
+  (void)dp_ok; (void)dn_ok; (void)np_ok; (void)ap_ok; (void)an_ok;
+}
+";
+    let tu = run("wp4812_errors.cpp", src, kiln_lex::Std::Cxx23, false);
+    let refs = &tu.ast.written_refs;
+    let count_kind = |k: SubstKind| refs.subst_keys().filter(|(_, s)| s.kind == k).count();
+    assert!(count_kind(SubstKind::DefaultArg) >= 2, "clean DefaultArg keys must commit");
+    assert!(count_kind(SubstKind::NttpType) >= 1, "clean NttpType key must commit");
+    assert!(count_kind(SubstKind::Alias) >= 2, "clean Alias keys must commit");
+
+    // 2. C++17 lambda in default template argument (recovered with hard error).
+    let cxx17 = r"
+template <int N> struct X {};
+template <class T, int N = [] { return 1; }()> struct L {};
+L<int> l;
+";
+    let _ = run("wp4812_cxx17_lambda.cpp", cxx17, kiln_lex::Std::Cxx17, false);
+
+    // 3. Rejected splice-scope-specifier in tag definition leaves no dangling qualifier.
+    let splice = r"
+namespace N { struct D; enum class E : int; }
+struct [: ^^N :]::D {};
+enum class [: ^^N :]::E : int { A };
+";
+    let _ = run("wp4812_splice_tag.cpp", splice, kiln_lex::Std::Cxx26, true);
+}

@@ -11814,7 +11814,14 @@ substitution in progress, each with a private row buffer
   `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, or `NttpType`
   substitution can also commit its buffer as a `Failed` or `Rejected`
   attempt key (§18.14.12). Other closes
-  discard the buffer. A default scope with dependent prior arguments
+  discard the buffer. The independent completion verifier
+  (`verify_completed_written_substitutions`) applies the same
+  no-new-error condition (`self.diags.error_count() == errors_before`) to
+  `DefaultArg`, `NttpType`, `Alias` (including cached replays of an
+  error-recovered alias), and `Satisfaction`: a substitution that
+  diagnosed a hard error with recovery does not falsely claim a missing
+  key, while any clean substitution (including one in a translation unit
+  with unrelated earlier errors) still requires a committed key (WP-4812). A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
   defaults have their own parse-local count.

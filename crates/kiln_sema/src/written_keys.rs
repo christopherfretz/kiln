@@ -460,6 +460,10 @@ pub(crate) struct KeyScopes {
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_substitutions: Option<FxHashSet<SubstDelegation>>,
+    /// Verifier-only set of substitution identities whose run diagnosed a hard
+    /// error with recovery (so `finish_recorded_key` withheld the key per
+    /// §18.14.3, even if a later alias cache hit replays the recovered type).
+    pub(crate) errored_substitutions: Option<FxHashSet<SubstDelegation>>,
     /// Verifier-only ledger of discarded attempts (WP-4670 PR 5).
     pub(crate) failed_attempts: Option<Vec<FailedAttemptCheck>>,
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
@@ -744,6 +748,7 @@ impl Sema<'_, '_> {
     /// Collect the semantic outcomes for the independent key verifier.
     pub fn set_verify_written_substitutions(&mut self, verify: bool) {
         self.key_scopes.completed_substitutions = verify.then(Default::default);
+        self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
         if !verify {
@@ -777,6 +782,24 @@ impl Sema<'_, '_> {
         {
             completed.insert(d);
         }
+    }
+
+    /// Record a substitution identity whose run diagnosed a hard error with
+    /// recovery so no key was committed (§18.14.3).
+    pub(crate) fn note_errored_written_substitution(&mut self, d: Option<SubstDelegation>) {
+        if self.key_scopes.image_builds == 0
+            && let (Some(errored), Some(d)) = (&mut self.key_scopes.errored_substitutions, d)
+        {
+            errored.insert(d);
+        }
+    }
+
+    /// True if `d` previously diagnosed a hard error with recovery in this TU.
+    pub(crate) fn is_errored_written_substitution(&self, d: Option<SubstDelegation>) -> bool {
+        let (Some(errored), Some(d)) = (&self.key_scopes.errored_substitutions, d) else {
+            return false;
+        };
+        errored.contains(&d)
     }
 
     /// Opens a key scope for the substitution of `template`'s pattern with
@@ -5282,6 +5305,65 @@ mod tests {
             assert_eq!(diagnostics.len(), 1);
             assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
             assert!(diagnostics[0].message.contains("lacks atomic constraint roots"));
+        });
+    }
+
+    /// WP-4812: error-recovered substitutions do not register missing keys,
+    /// while clean `DefaultArg`, `NttpType`, and `Alias` completions still
+    /// trigger `drv_verify_written_refs` when their key is absent (even when
+    /// an unrelated diagnostic error was emitted earlier in the TU).
+    #[test]
+    fn verifies_missing_default_arg_nttp_and_alias_keys_on_clean_completions() {
+        use kiln_ast::written_refs::SubstDelegation;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let unit = s.ast.tu;
+            let args = ArgListId::EMPTY;
+            s.set_verify_written_substitutions(true);
+
+            // Emit an unrelated error first: clean completions must still be checked.
+            s.diag(DiagId::sema_undeclared_use, Loc::INVALID).arg("x").emit(s.diags);
+            let _ = sink.take();
+            assert_eq!(s.diags.error_count(), 1);
+
+            for (kind, extra, expected_msg) in [
+                (SubstKind::DefaultArg, unit.raw(), "has no DefaultArg key"),
+                (SubstKind::NttpType, unit.raw(), "has no NttpType key"),
+                (SubstKind::Alias, 0, "has no Alias key"),
+            ] {
+                let d = SubstDelegation { kind, template: unit, args, extra };
+                s.note_completed_written_substitution(Some(d));
+                s.report_written_ref_faults();
+                let diagnostics = sink.take();
+                assert_eq!(
+                    diagnostics.len(),
+                    1,
+                    "expected missing-key fault for {kind:?}, got {diagnostics:?}"
+                );
+                assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
+                assert!(
+                    diagnostics[0].message.contains(expected_msg),
+                    "unexpected message for {kind:?}: {}",
+                    diagnostics[0].message
+                );
+                // Clear between iterations so each kind is checked independently.
+                s.key_scopes.completed_substitutions.as_mut().unwrap().clear();
+            }
+
+            // `errored_substitutions` tracks only the errored identity.
+            let errored =
+                SubstDelegation { kind: SubstKind::Alias, template: unit, args, extra: 0 };
+            assert!(!s.is_errored_written_substitution(Some(errored)));
+            s.note_errored_written_substitution(Some(errored));
+            assert!(s.is_errored_written_substitution(Some(errored)));
+            let other = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: unit,
+                args,
+                extra: unit.raw(),
+            };
+            assert!(!s.is_errored_written_substitution(Some(other)));
         });
     }
 
