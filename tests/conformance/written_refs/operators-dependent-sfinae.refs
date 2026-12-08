@@ -1,4 +1,4 @@
-spec-miss  22:48 spec=mul@22:25
+spec-miss  22:48 spec=mul@22:25 frame=discarded-no-key
 13:1-13:2  type  'S' -> lib::S@10:8 in=lib::operator-@13:3
 13:13-13:14  type  'S' -> lib::S@10:8 in=(anonymous)@13:14
 13:16-13:17  type  'S' -> lib::S@10:8 in=(anonymous)@13:17

@@ -1393,7 +1393,50 @@ pub enum MacroState { Undefined, Defined(u32) }
     grown since they stood together; another added using-declaration
     counts by its set recomputed there, and always when the declaration
     checked is a using-declaration too or two using-declarations of the
-    name are added there), or a friend an added class carries there. Two
+    name are added there), or a friend an added class carries there. In
+    addition, for every function, template (`ClassTemplate`, `VarTemplate`,
+    `FunctionTemplate`, `TypeAliasTemplate`), or class carrying member or friend
+    declarations of those kinds touched by `add` or `remove` (including
+    reorders, moves, copies, and removals within or out of its own home scope),
+    `check_added_conflicts` (and `added_entries`) verifies
+    `[dcl.fct.default]/4` function-parameter defaults and
+    `[temp.param]/12,14` template-parameter defaults across
+    all kept and added redeclarations of that entity in each affected scope
+    using each redeclaration's own written default arguments (WP-4775,
+    WP-4776): no parameter may have its default argument written on two
+    redeclarations; every redeclaration in edited translation-unit order of a
+    function (function parameters) or a class, variable, or alias template
+    (template parameters) must have a trailing suffix of accumulated default
+    arguments (ignoring parameter packs); a function template may carry written
+    function-parameter default arguments only on its first declaration (while
+    its template-parameter defaults do not require a trailing suffix and may
+    accumulate across redeclarations); a friend declaration carrying a written
+    function-parameter or template-parameter default argument must be the sole
+    declaration of its entity; and when relative placement order is unknown
+    (unplaced views, same paste offset, imported declarations, or layout edits),
+    kept declarations remain in their original translation-unit order while
+    only added declarations have unknown insertion positions, so any
+    duplicate default, invalid kept prefix, non-suffix added written default
+    (for suffix-requiring rules), or multi-declaration unplaced add on a
+    function template with written function-parameter defaults is refused,
+    whereas unplaced moves of defaultless redeclarations certify whenever the
+    kept declarations' accumulated defaults remain valid (subject to the
+    reachability check that follows). `check_added_conflicts` also checks
+    translation-unit-wide default-argument reachability to surviving call and
+    template-id use sites
+    (`[dcl.fct.default]/4`, `[over.match.viable]`, `[temp.param]/14`, WP-4777):
+    whenever an edit removes or moves a redeclaration supplying a written
+    default function argument or default template argument (or moves a
+    declaration containing a call or template-id), every surviving call
+    (qualified, unqualified, ADL, `using`-declaration snapshot, member,
+    operator, constructor, `new`, friend, or template body) and template-id
+    (class, variable, alias, or function template-id, explicit specialization,
+    or CTAD) that relies on a default parameter must still have a declaration
+    supplying that parameter's default in the entity's surviving scope
+    strictly before the use site (or sharing the same syntactic declaration
+    anchor), failing closed when relative order is unknown while keeping calls
+    and template-ids that supply, deduce, or inherit their defaults from a
+    kept earlier declaration certified. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
@@ -5528,6 +5571,21 @@ unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
 
+### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+When unqualified lookup inside a template finds an `UnresolvedUsingValue`
+member (alone, beside the class's own overloads, or beside its member
+function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
+(`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
+declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
+ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
+that name) via `Ast::note_dependent_using_owner`. At instantiation,
+substitution resolves that owner to its specialization and looks the name up
+there while keeping the result unqualified (`nns == None`), so a nested
+class template's newly-concrete dependent base cannot shadow the enclosing
+class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
+automatically; native module declaration images carry it per node via
+`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**
@@ -9084,26 +9142,63 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   marking `NotReached` via `key_scope_mark_empty_sweep` during an
   `EmptySweep`.
 
-- **Misses** (WP-3919). Each covered recording site (§18.9.1
-  "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it cannot place a concrete resolution in the ordinary
-  row table and the substitution has no exemption, with pattern nodes
-  recorded. A partial match with no ordinary row owner counts its miss
-  only on its substitution key when one is available. A key for an alias
-  or default argument may count the same miss in addition to its ordinary
-  record. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the
-  specialization key the row would have had, or the nearest written template
-  if there is none. When a written owner cannot be identified, `spec` is the
-  translation unit, printed as `spec=(translation unit)` in the dump.
-  This can be the source template of an instantiated member template.
-  An implicit deduction guide's default argument uses its guide
-  template as described in §18.9.2.
-  `at` is the written occurrence (or the substitution's anchor if no
-  occurrence is available). A translation-unit miss with neither
-  takes the nearest frame's valid point of instantiation, if any.
-  An overload set awaits concrete selection before its pending miss
-  is recorded.
+- **Misses** (WP-3919, WP-4788). Each covered recording site (§18.9.1
+  "Completeness") notes a `SpecMiss { spec, at, frame }` (`spec_misses()`,
+  12 bytes, `Copy` and `Ord`, kept once per `(spec, at)`) when it cannot place
+  a concrete resolution in the ordinary row table and the substitution has no
+  exemption, with pattern nodes recorded. A partial match with no ordinary row
+  owner counts its miss only on its substitution key when one is available. A
+  key for an alias or default argument may count the same miss in addition to
+  its ordinary record. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the specialization key the row would have
+  had, or the nearest written template if there is none. When a written owner
+  cannot be identified, `spec` is the translation unit, printed as
+  `spec=(translation unit)` in the dump. This can be the source template of an
+  instantiated member template. An implicit deduction guide's default argument
+  uses its guide template as described in §18.9.2.
+  `at` is the written occurrence (or the substitution's anchor if no occurrence
+  is available). A translation-unit miss with neither takes the nearest frame's
+  valid point of instantiation, if any. An overload set awaits concrete
+  selection before its pending miss is recorded.
+  `frame: SpecMissFrame` (`#[repr(u8)]`, WP-4788) classifies why the miss
+  happened so downstream consumers can distinguish real specialization gaps
+  from discarded/repeat/keyless misses, ordered from strongest to weakest
+  severity:
+  1. `Instantiation` (`0`, dump `frame=instantiation`): a real specialization
+     instantiation, or any live non-repeat keyed substitution frame (including
+     an alias, default template argument, prior argument substitution,
+     constraint check, or a `DeducedArgSubstitution`, `ExplicitArgSubstitution`,
+     or `PartialSpecDeduction` frame carrying a live key scope whose pattern
+     node was lost). Classification checks key-scope ownership before frame
+     kind and fails closed to `Instantiation` when a non-repeat key scope is
+     active.
+  2. `Unknown` (`1`, dump `frame=unknown`): defensive fail-closed fallback when
+     no active frame classifies the miss (empty instantiation stack with no
+     active override); there is no known natural source reproducer for this
+     class, and it is exercised via direct API injection.
+  3. `KeylessFrame` (`2`, dump `frame=keyless-frame`): a non-instantiation
+     substitution frame that has no active key scope (`BuildingDeductionGuides`
+     for a class template guide, `DefaultArgChecking`, `PartialOrderingTtp`,
+     `MetaSubstitution`, builtin `TranslationUnit` constraint checks,
+     current-instantiation rebuilds, or unkeyed `PartialSpecDeduction` /
+     `DeducedArgSubstitution` / `ExplicitArgSubstitution` frames with no key
+     scope attached).
+  4. `CommittedRepeat` (`3`, dump `frame=committed-repeat`): a repeat of an
+     already-committed substitution key (`KeyMode::Skip` with a committed key
+     in `WrittenRefs`, or a repeated failed/withheld deduction or partial
+     attempt whose key was already committed, WP-4665).
+  5. `DiscardedNoKey` (`4`, dump `frame=discarded-no-key`): a discarded or
+     failed substitution attempt (e.g. rejected deduction or partial match)
+     with no committed key.
+  **Deduplication and severity merge:** `note_spec_miss` deduplicates by
+  `(spec, at)` and merges identical pairs by keeping the stronger severity
+  (`min(existing.frame, new.frame)`), so `Instantiation` and fail-closed
+  `Unknown` can never be downgraded or hidden by a weaker class recorded for
+  the same `(spec, at)`. Downstream consumers that gate on hard gaps may
+  filter out `DiscardedNoKey`, `CommittedRepeat`, and `KeylessFrame`, while
+  continuing to treat `Instantiation` and `Unknown` fail-closed.
+  Memoized replays (`written_memos`) carry `SpecMissFrame` verbatim so cached
+  replays preserve the original frame class.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
@@ -9187,9 +9282,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
-  (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
-  a module image as `spec, loc` pairs (a miss of a specialization the
-  image does not carry is left out: the importer makes its rows again).
+  (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses` (with
+  `SpecMissFrame`, PCH `FORMAT_VERSION` 273), in a module image as
+  `(spec, loc, frame)` records (BMI `IMAGE_VERSION` 181, validated via
+  `SpecMissFrame::from_u8`; a miss of a specialization the image does not
+  carry is left out: the importer makes its rows again).
   **Not covered yet.** Module declaration images drop repeated names in
   a function parameter type: an importer of
   `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
@@ -9212,7 +9309,7 @@ misses (§18.9.4), sorted (`<line>:<col>` as on a row's line, with a
 file prefix outside the main file):
 
 ```
-spec-miss  <line>:<col> spec=<specialization>
+spec-miss  <line>:<col> spec=<specialization> frame=<class>
 ```
 
 The positions, role and spelling are the entry's. `<entity>`, `found=`
@@ -9407,7 +9504,8 @@ names to be carried.
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
-  `FORMAT_VERSION` 229); and `WrittenRef::extra_flags`
+  `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
+  WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
   `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
   entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
@@ -9464,7 +9562,8 @@ names to be carried.
   `IMAGE_VERSION` 116), the operator search records with their
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
   the misses of its carried specializations (§18.9.4, WP-3919,
-  `IMAGE_VERSION` 125), plus `WrittenRef::extra_flags`
+  `IMAGE_VERSION` 125; extended with `frame: u8` validated via
+  `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 181), plus `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
   130, validated against `REF_EXTRA_MASK` and rejecting entries that
   combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
@@ -12123,6 +12222,12 @@ the alias's type-id. A definition-time alias root takes the canonical
 type of the ordinary result. Producing that root does not re-substitute
 dependent arguments such as a requires-expression. The ordinary alias
 specialization retains the argument sugar of its compatibility mode.
+Canonical-root replay (`Sema::replay_alias_key_root`) and any other
+non-recording substitution with `written_refs` off run as resolution trials
+with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires
+`on`), so they neither leak nested alias occurrences, carry marks, or
+`SpecMiss` records into enclosing substitution attempts nor inflate attempt
+bound-lookup counters (WP-4757).
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -12990,7 +13095,7 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -13031,8 +13136,12 @@ and the `Ast::token_less_route_state` forwarder) answers
 `route_set_id`/`routes_complete` stay as they were (`routes_complete` is
 `route_state == Complete`). The check is part of the invariant test
 (§18.16.5, **P**): every unqualified function name, operator, or literal
-operator row that selects a non-member function — and every recorded
-failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
+operator row that selects a non-member function — every unqualified
+implicit-`this` member call row across entries, specializations, and
+substitution keys (WP-4789; `Complete` with empty `routes` when member lookup
+is final at the definition, and `Incomplete` when a dependent base or
+unresolved `using`-declaration could affect member lookup) — and every
+recorded failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
 literal operator, or namespace-qualified lookup, as well as every in-scope
 token-less lookup row — has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
@@ -13576,7 +13685,14 @@ specializations.
   goldens `failed-alias-adl-empty-routes.cpp`,
   `failed-alias-adl-ord-routes.cpp`,
   `failed-member-alias-friend-adl-routes.cpp`, and
-  `failed-subst-oper-routes.cpp`);
+  `failed-subst-oper-routes.cpp`; WP-4789 extends invariant P to successful
+  unqualified implicit-`this` member calls across entries, specializations, and
+  substitution keys, with dependent-base fail-closed coverage in
+  `wp4789_successful_implicit_this_member_calls_carry_routes`,
+  `wp4789_implicit_this_member_calls_dependent_bases_fail_closed`,
+  `invariant_p_covers_successful_implicit_this_member_calls`, and PCH/BMI
+  carriage in `wp4789_implicit_this_spec_routes_round_trip_through_pch` and
+  `wp4789_implicit_this_spec_routes_round_trip_through_bmi`);
   `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
   ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
   host's libstdc++; and

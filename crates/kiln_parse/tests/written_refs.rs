@@ -2267,7 +2267,7 @@ fn concrete_default_args_keep_distinct_adl_keys() {
     let (ast, _, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "subst-concrete-defaults.cpp",
         src,
-        &["spec-miss  31:30 spec=HasValue@34:34"],
+        &["spec-miss  31:30 spec=HasValue@34:34 frame=discarded-no-key"],
         &[],
     );
     let refs = &ast.written_refs;
@@ -3879,12 +3879,15 @@ static_assert(!BadDefaultProbe<Base>);
 /// [basic.lookup.qual], [temp.mem] (WP-4767 F2). The direct-enumerator
 /// no-route exemption in `replay_member_enclosing_rows` applies ONLY to
 /// qualified enumeration-member lookups (`how == Qualified`, non-`None`
-/// qualifier). An unqualified enumerator binding with `naming_class == None`
-/// and `found == None` (for instance, an unqualified `V` inside nested
-/// `O<Base>::N<OtherE>`) must NOT be exempted and must fail closed with a
-/// key-scoped miss (`unaccounted=1`, `subst_misses=1`).
+/// qualifier); an unqualified enumerator binding with `naming_class == None`
+/// and `found == None` must NOT be exempted and fails closed with a
+/// key-scoped miss. [temp.dep.general]/4 (WP-4773): the unqualified `V`
+/// inside nested `O<Base>::N<OtherE>` now binds the enclosing class's
+/// `using T::V;` (the `UsingShadow` in `O<Base>`), not `OtherE::V`, so both
+/// keys complete through the enclosing member route (`unaccounted=0`, no
+/// miss) instead of failing closed.
 #[test]
-fn member_alias_and_default_unqualified_unshadowed_enumerator_fails_closed() {
+fn member_alias_and_default_unqualified_enclosing_using_enumerator_completes() {
     use kiln_ast::written_refs::{RefLookup, SubstKind};
 
     const SRC: &str = "\
@@ -3919,9 +3922,14 @@ O<Base>::N<OtherE>::D<int> y;
                 assert_eq!(sm.span_text(refs.get(row.entry).range), Some("V"));
                 assert_eq!(row.how, RefLookup::Unqualified, "compat={compat}");
                 assert_eq!(row.naming_class, None, "compat={compat}");
-                assert_eq!(row.found, None, "compat={compat}");
-                assert_eq!(key.unaccounted(), Some(1), "must fail closed, compat={compat}");
-                assert_eq!(refs.subst_misses(id), 1, "expected key-scoped miss, compat={compat}");
+                let found = row.found.expect("binds the enclosing using-declaration");
+                assert_eq!(
+                    ast.decls.get(found).kind(),
+                    kiln_ast::decl::DeclKind::UsingShadow,
+                    "compat={compat}"
+                );
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}");
+                assert_eq!(refs.subst_misses(id), 0, "compat={compat}");
             }
             assert_eq!((aliases, defaults), (1, 1), "compat={compat}");
         });
@@ -9486,10 +9494,18 @@ fn verifier_cross_checks_only_identifiable_partial_match_misses() {
         let partial = key.template;
         assert_eq!(key.unaccounted(), Some(0));
         let miss = if match_miss {
-            SpecMiss { spec: partial, at: ast.decls.get(partial).loc() }
+            SpecMiss {
+                spec: partial,
+                at: ast.decls.get(partial).loc(),
+                frame: kiln_ast::written_refs::SpecMissFrame::KeylessFrame,
+            }
         } else {
             let entry = refs.subst_rows(id)[0].entry;
-            SpecMiss { spec: ast.tu, at: refs.get(entry).range.lo }
+            SpecMiss {
+                spec: ast.tu,
+                at: refs.get(entry).range.lo,
+                frame: kiln_ast::written_refs::SpecMissFrame::Unknown,
+            }
         };
         refs.note_spec_miss(miss);
         if gap {
@@ -11696,8 +11712,9 @@ fn friend_trailing_return_rows_across_namespace_openings() {
         let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
         let definition_line =
             src.lines().position(|line| line.contains("auto peek(const T &t)")).unwrap() + 1;
-        let expected =
-            format!("spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35");
+        let expected = format!(
+            "spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35 frame=discarded-no-key"
+        );
         let (ast, sm, dump) =
             parse_written_refs_keys_parity_with_distinct_misses(name, &src, &[&expected], &[]);
         let t = &ast.written_refs;
@@ -11999,7 +12016,10 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
     let (ast, sm, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "wp4432_wp4433.cpp",
         src,
-        &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
+        &[
+            "spec-miss  21:51 spec=WAliasFalse@21:66 frame=discarded-no-key",
+            "spec-miss  6:67 spec=WAliasFalse@21:66 frame=discarded-no-key",
+        ],
         &[],
     );
     let wr = &ast.written_refs;
@@ -12229,10 +12249,10 @@ fn partial_ttp_params_keyed_and_keys_parity() {
                 &[][..]
             } else {
                 &[
-                    "spec-miss  13:42 spec=PP@14:8",
-                    "spec-miss  13:62 spec=PP@14:8",
-                    "spec-miss  17:42 spec=var_pp@18:15",
-                    "spec-miss  17:62 spec=var_pp@18:15",
+                    "spec-miss  13:42 spec=PP@14:8 frame=discarded-no-key",
+                    "spec-miss  13:62 spec=PP@14:8 frame=discarded-no-key",
+                    "spec-miss  17:42 spec=var_pp@18:15 frame=discarded-no-key",
+                    "spec-miss  17:62 spec=var_pp@18:15 frame=discarded-no-key",
                 ][..]
             };
             assert_eq!(misses, expected, "compat={compat} keys={keys}\n{dump}");
@@ -12362,7 +12382,7 @@ fn dependent_designator_keyed_and_keys_parity() {
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_misses(
         "wp4256.cpp",
         WP4256_DESIG_SRC,
-        &["spec-miss  18:57 spec=PDepAgg@18:27"],
+        &["spec-miss  18:57 spec=PDepAgg@18:27 frame=discarded-no-key"],
     );
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
@@ -18260,6 +18280,208 @@ S<int> s;
     }
 }
 
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5: every `SpecMiss` carries a
+/// `SpecMissFrame` classifying why the miss happened, printed as `frame=<class>`
+/// in the dump (`DiscardedNoKey`, `CommittedRepeat`, `KeylessFrame`,
+/// `Instantiation`).
+#[test]
+fn wp4788_spec_miss_frame_classes() {
+    use kiln_ast::written_refs::SpecMissFrame;
+
+    let parse = |name: &str, src: &str, keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0, "{name}: unexpected errors: {:?}", sink.diagnostics());
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        (tu.ast, dump)
+    };
+
+    // 1. DiscardedNoKey: rejected SFINAE deduction without keys.
+    let (ast_dnk, dump_dnk) = parse(
+        "wp4788_dnk.cpp",
+        "template <class T> auto len(T t) -> decltype(t.size()) { return t.size(); }\n\
+         int len(...) { return 0; }\n\
+         int r = len(1);\n",
+        false,
+    );
+    assert_eq!(ast_dnk.written_refs.spec_misses().len(), 1, "{dump_dnk}");
+    assert_eq!(ast_dnk.written_refs.spec_misses()[0].frame, SpecMissFrame::DiscardedNoKey);
+    assert!(
+        dump_dnk.contains("spec-miss  1:48 spec=len@1:25 frame=discarded-no-key"),
+        "{dump_dnk}"
+    );
+
+    // 2. CommittedRepeat: WP-4665 repeat of a committed Deduction key that
+    //    diverges under later ADL.
+    let (ast_rep, dump_rep) = parse(
+        "wp4788_rep.cpp",
+        "namespace ns { struct Tag {}; }\n\
+         template <class T>\n\
+         auto probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }\n\
+         int probe(...) { return 0; }\n\
+         int a = probe(ns::Tag{});\n\
+         namespace ns { int first_fn(Tag); }\n\
+         int b = probe(ns::Tag{});\n",
+        true,
+    );
+    assert_eq!(ast_rep.written_refs.spec_misses().len(), 1, "{dump_rep}");
+    assert_eq!(ast_rep.written_refs.spec_misses()[0].frame, SpecMissFrame::CommittedRepeat);
+    assert!(
+        dump_rep.contains("spec-miss  3:42 spec=probe@3:6 frame=committed-repeat"),
+        "{dump_rep}"
+    );
+
+    // 3. KeylessFrame: implicit deduction guide pre-key substitution.
+    let (ast_kl, dump_kl) = parse(
+        "wp4788_kl.cpp",
+        "template <class T> struct Outer {\n\
+           template <class U> struct Inner {\n\
+             Inner(U, typename T::X = {});\n\
+           };\n\
+         };\n\
+         struct S { using X = int; };\n\
+         Outer<S>::Inner x(1);\n",
+        true,
+    );
+    assert_eq!(ast_kl.written_refs.spec_misses().len(), 1, "{dump_kl}");
+    assert_eq!(ast_kl.written_refs.spec_misses()[0].frame, SpecMissFrame::KeylessFrame);
+    assert!(
+        dump_kl.contains("spec-miss  3:22 spec=Outer::Inner@2:27 frame=keyless-frame"),
+        "{dump_kl}"
+    );
+
+    // 4. Instantiation: requires-expression parameter type inside a lambda
+    //    instantiated in a function template specialization body.
+    let (ast_inst, dump_inst) = parse(
+        "wp4788_inst.cpp",
+        "struct S { struct X { int m; }; };\n\
+         template<class T> int body(T) {\n\
+           auto l = [] { return requires(typename T::X p) { p.m; }; };\n\
+           typename T::X o{};\n\
+           return l() + o.m;\n\
+         }\n\
+         int r = body(S{});\n",
+        true,
+    );
+    assert_eq!(ast_inst.written_refs.spec_misses().len(), 1, "{dump_inst}");
+    assert_eq!(ast_inst.written_refs.spec_misses()[0].frame, SpecMissFrame::Instantiation);
+    assert!(dump_inst.contains("spec=body<S>@2:23 frame=instantiation"), "{dump_inst}");
+
+    // 5. Keyed explicit-argument deduction frame: a miss while a live
+    //    non-repeat Deduction key scope is active must classify as
+    //    `Instantiation`, never `KeylessFrame`.
+    let (ast_kded, dump_kded) = parse(
+        "wp4788_keyed_deduction.cpp",
+        "struct S { struct X { int m; }; };\n\
+         template<class T> int k(decltype([] { return requires(typename T::X p) { p.m; }; }()) = {}) {\n\
+           typename T::X o{};\n\
+           return o.m;\n\
+         }\n\
+         int r = k<S>();\n",
+        true,
+    );
+    assert!(!ast_kded.written_refs.spec_misses().is_empty(), "{dump_kded}");
+    assert!(
+        ast_kded.written_refs.spec_misses().iter().all(|m| m.frame == SpecMissFrame::Instantiation),
+        "live keyed deduction frame must not classify as KeylessFrame:\n{dump_kded}"
+    );
+    assert!(!dump_kded.contains("frame=keyless-frame"), "{dump_kded}");
+}
+
+/// WP-4788, spec/ast.md §18.9.4: `SpecMiss` layout, `Unknown` fail-closed dump,
+/// and `(spec, at)` dedup keeping the strongest severity (`Instantiation <
+/// Unknown < KeylessFrame < CommittedRepeat < DiscardedNoKey`).
+///
+/// `SpecMissFrame::Unknown` is a defensive empty-stack fallback with no known
+/// natural source reproducer, so this test exercises it via direct
+/// `WrittenRefs::note_spec_miss` injection.
+#[test]
+fn wp4788_spec_miss_frame_unknown_and_dedup() {
+    use kiln_ast::written_refs::{SpecMiss, SpecMissFrame};
+
+    assert_eq!(size_of::<SpecMiss>(), 12);
+    for (i, &frame) in SpecMissFrame::ALL.iter().enumerate() {
+        assert_eq!(frame as usize, i);
+        assert_eq!(SpecMissFrame::from_u8(frame as u8), Some(frame));
+    }
+    assert_eq!(SpecMissFrame::from_u8(SpecMissFrame::ALL.len() as u8), None);
+
+    let sm = SourceManager::new();
+    let file = sm
+        .add_virtual(
+            "wp4788_dedup.cpp",
+            "struct S { struct X { int m; }; };\n\
+             template<class T> int body(T) {\n\
+               auto l = [] { return requires(typename T::X p) { p.m; }; };\n\
+               typename T::X o{};\n\
+               return l() + o.m;\n\
+             }\n\
+             int r = body(S{});\n"
+                .to_owned(),
+        )
+        .expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        ..ParseOptions::default()
+    };
+    let mut tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    drop(engine);
+
+    let inst_miss = tu.ast.written_refs.spec_misses()[0];
+    assert_eq!(inst_miss.frame, SpecMissFrame::Instantiation);
+    for weaker in [
+        SpecMissFrame::Unknown,
+        SpecMissFrame::KeylessFrame,
+        SpecMissFrame::CommittedRepeat,
+        SpecMissFrame::DiscardedNoKey,
+    ] {
+        tu.ast.written_refs.note_spec_miss(SpecMiss { frame: weaker, ..inst_miss });
+    }
+    assert_eq!(tu.ast.written_refs.spec_misses().len(), 1);
+    assert_eq!(tu.ast.written_refs.spec_misses()[0].frame, SpecMissFrame::Instantiation);
+
+    let other_loc = tu.ast.decls.get(tu.ast.tu).loc();
+    for frame in [
+        SpecMissFrame::DiscardedNoKey,
+        SpecMissFrame::CommittedRepeat,
+        SpecMissFrame::KeylessFrame,
+        SpecMissFrame::Unknown,
+        SpecMissFrame::DiscardedNoKey,
+    ] {
+        tu.ast.written_refs.note_spec_miss(SpecMiss { spec: tu.ast.tu, at: other_loc, frame });
+    }
+    assert_eq!(tu.ast.written_refs.spec_misses().len(), 2);
+    assert_eq!(tu.ast.written_refs.spec_misses()[1].frame, SpecMissFrame::Unknown);
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(dump.contains("spec=(translation unit) frame=unknown"), "{dump}");
+}
+
 fn parse_wp4659(
     name: &str,
     src: &str,
@@ -19691,5 +19913,903 @@ void call_fn_attr() {
             // a(2) + fp(3) + g,h(5) + gnu_a(2) + ann_a(2) + fn_attr(3) = 17.
             assert_eq!(dep_x, 17, "keys={keys}: expected 17 dependent X entries");
         });
+    }
+}
+
+const WP4789_OK_SRC: &str = "\
+namespace N {
+  int f(int);
+  struct Tag { friend int h(Tag) { return 1; } };
+}
+using N::f;
+struct M {
+  int f(char);
+  int f(short);
+  template<class U> int mt(U);
+  void t() { f((char)0); f((short)0); mt(0); mt<int>(0); }
+};
+struct Base { int u(char); int u(short); };
+template<class T> struct MT : Base {
+  using Base::u;
+  int f(char);
+  int f(short);
+  static int s(char);
+  static int s(short);
+  template<class U> int mt(U);
+  void t(T* p, N::Tag tag) {
+    f((char)0);
+    f((short)0);
+    u((char)0);
+    mt(0);
+    mt<int>(0);
+    this->f((char)0);
+    MT::f((char)0);
+    int (*fp)(char) = &s;
+    (void)fp;
+    h(tag);
+    { using N::f; f(0); }
+    [this] { f((char)0); }();
+    [this](auto x) { f(x); }((short)0);
+  }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); (void)req_ok((short)0); }
+};
+template struct MT<int>;
+";
+
+/// spec/ast.md §18.16.1 (WP-4789): successful unqualified implicit-`this`
+/// member calls carry empty `Complete` route sets (`routes=none`) across
+/// non-template entry rows (including second overloads and deduced member
+/// templates), class-template specialization rows, member function templates,
+/// lambdas capturing `this`, and `Satisfaction` key rows, while non-member
+/// calls keep their ordinary/ADL routes and explicit/qualified/non-call member
+/// uses stay `NotInScope` at both clang-compat 19 and 22.
+#[test]
+fn wp4789_successful_implicit_this_member_calls_carry_routes() {
+    use kiln_ast::written_refs::{RouteState, SubstKind, SubstOutcome};
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(WP4789_OK_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            // Non-template entry rows (all 4 calls in M::t).
+            for col in [14, 26, 39, 46] {
+                let id = entry_at(refs, sm, (10, col));
+                assert_eq!(refs.route_state(id), RouteState::Complete, "M::t col={col}");
+                assert!(refs.routes(id).is_empty(), "M::t col={col}");
+            }
+            // Class-template spec rows for implicit-this calls -> Complete, routes=none.
+            for (line, col) in
+                [(21, 5), (22, 5), (23, 5), (24, 5), (25, 5), (32, 14), (33, 22), (35, 57)]
+            {
+                let pat = entry_at(refs, sm, (line, col));
+                let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+                assert!(!specs.is_empty(), "compat={clang_compat} {line}:{col}: missing spec row");
+                for s in specs {
+                    assert!(s.entity.is_some());
+                    assert_eq!(
+                        refs.spec_route_state(&s),
+                        RouteState::Complete,
+                        "compat={clang_compat} {line}:{col}"
+                    );
+                    assert!(refs.spec_routes(&s).is_empty(), "compat={clang_compat} {line}:{col}");
+                }
+            }
+            // Non-member hidden friend `h(tag)` and block-scope `using N::f; f(0);`
+            // keep their non-empty ADL / Ordinary routes.
+            let h_id = entry_at(refs, sm, (30, 5));
+            assert_eq!(refs.route_state(h_id), RouteState::Complete);
+            assert!(!refs.routes(h_id).is_empty());
+            let nf_id = entry_at(refs, sm, (31, 19));
+            assert_eq!(refs.route_state(nf_id), RouteState::Complete);
+            assert!(!refs.routes(nf_id).is_empty());
+            // Explicit `this->f`, qualified `MT::f`, and non-call `&s` stay NotInScope.
+            for (line, col) in [(26, 11), (27, 9), (28, 24)] {
+                let pat = entry_at(refs, sm, (line, col));
+                for (_, s) in refs.specs_of(pat) {
+                    assert_eq!(
+                        refs.spec_route_state(s),
+                        RouteState::NotInScope,
+                        "compat={clang_compat} {line}:{col} must stay NotInScope"
+                    );
+                }
+            }
+            // Satisfaction key rows for `requires { f(x); }` -> Complete, routes=none.
+            let sat_rows = refs
+                .subst_keys()
+                .filter(|(_, k)| {
+                    k.kind == SubstKind::Satisfaction && k.outcome == SubstOutcome::Substituted
+                })
+                .flat_map(|(kid, _)| refs.subst_rows(kid))
+                .filter(|row| sm.span_text(refs.get(row.entry).range) == Some("f"))
+                .inspect(|row| {
+                    assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                    assert!(refs.subst_routes(row).is_empty());
+                })
+                .count();
+            assert_eq!(sat_rows, 2, "compat={clang_compat}: expected 2 satisfied sat rows");
+        });
+    }
+}
+
+/// spec/ast.md §18.16.1, C5 (WP-4789): unqualified implicit-`this` member calls
+/// that depend on a dependent base (`D : Base, T` or `using T::f;`) MUST fail
+/// closed as `RouteState::Incomplete` (never `Complete`), while a class
+/// declaring `f` itself hides `T::f` per `[class.member.lookup]/2` and stays
+/// `Complete`.
+#[test]
+fn wp4789_implicit_this_member_calls_dependent_bases_fail_closed() {
+    use kiln_ast::written_refs::RouteState;
+
+    const SRC: &str = "\
+struct Empty {};
+struct Base {
+  int f(char);
+  int f(short);
+  int g(int);
+  static int s(char);
+  static int s(short);
+};
+template<class T> struct DOvl : Base, T {
+  void m() { f((char)0); g(0); }
+  struct Inner { void sm() { s((char)0); } };
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  using T::g;
+  using T::s;
+  void m() { f((char)0); g(0); s((char)0); }
+};
+template<class T> struct DDeclares : T {
+  int f(char);
+  int f(short);
+  void m() { f((char)0); }
+};
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+template struct DDeclares<Base>;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            // Dependent-base spec rows -> MUST be Incomplete (never Complete).
+            for (line, col) in [(10, 14), (17, 14), (17, 26), (17, 32)] {
+                let pat = entry_at(refs, sm, (line, col));
+                let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+                assert_eq!(specs.len(), 1, "compat={clang_compat} {line}:{col}");
+                assert_eq!(
+                    refs.spec_route_state(&specs[0]),
+                    RouteState::Incomplete,
+                    "compat={clang_compat} {line}:{col} must be Incomplete"
+                );
+            }
+            // Dependent-base entry rows (single `g(0)` in DOvl, inherited static `s` in Inner)
+            // -> MUST be Incomplete (never Complete).
+            for (line, col) in [(10, 26), (11, 30)] {
+                let id = entry_at(refs, sm, (line, col));
+                assert_eq!(
+                    refs.route_state(id),
+                    RouteState::Incomplete,
+                    "compat={clang_compat} {line}:{col} must be Incomplete"
+                );
+            }
+            // DDeclares declares `f` itself (hides T::f) -> Complete, routes=none.
+            let dec_pat = entry_at(refs, sm, (22, 14));
+            let dec_specs: Vec<_> = refs.specs_of(dec_pat).map(|(_, s)| *s).collect();
+            assert_eq!(dec_specs.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.spec_route_state(&dec_specs[0]), RouteState::Complete);
+            assert!(refs.spec_routes(&dec_specs[0]).is_empty());
+        });
+    }
+
+    // Failed implicit-this call in `D : Base, T` also fails closed to Incomplete.
+    let fail_dep_src = "\
+struct Empty {};
+struct Base { int f(char); int f(short); };
+template<class T> struct DFail : Base, T { void m(int* p) { f(p); } };
+template struct DFail<Empty>;
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(fail_dep_src, &opts, 1, |ast, sm| {
+            let refs = &ast.written_refs;
+            let pat = entry_at(refs, sm, (3, 61));
+            let specs: Vec<_> = refs.specs_of(pat).map(|(_, s)| *s).collect();
+            assert_eq!(specs.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.spec_route_state(&specs[0]), RouteState::Incomplete);
+        });
+    }
+}
+
+fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        let sm = SourceManager::new();
+        let file =
+            sm.add_virtual(&format!("{label}_{clang_compat}.cpp"), src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(
+            &sm,
+            &DiagOptions { clang_compat, ..DiagOptions::default() },
+            sink.clone(),
+        );
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let errs: Vec<_> = sink
+            .diagnostics()
+            .iter()
+            .filter(|d| {
+                d.level >= kiln_diag::Level::Error
+                    || d.id == Some(kiln_diag::DiagId::drv_verify_written_refs)
+            })
+            .map(|d| format!("{:?}: {}", d.id, d.message))
+            .collect();
+        assert!(
+            errs.is_empty(),
+            "{label} compat={clang_compat}: unexpected errors/verifier faults:\n{}",
+            errs.join("\n")
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.spec_misses().is_empty(),
+            "{label} compat={clang_compat}: unexpected spec-misses: {:?}",
+            refs.spec_misses()
+        );
+        let mut failed_deductions = 0usize;
+        let mut matched_alias = false;
+        for (kid, k) in refs.subst_keys() {
+            if k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed {
+                failed_deductions += 1;
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "{label} compat={clang_compat}: Deduction key must be complete, got {:?}",
+                    k.unaccounted()
+                );
+            }
+            if k.kind == SubstKind::Alias
+                && k.outcome == SubstOutcome::Substituted
+                && refs.subst_rows(kid).len() == expect_alias_rows
+                && k.unaccounted() == Some(0)
+            {
+                matched_alias = true;
+            }
+        }
+        assert!(
+            failed_deductions >= 1,
+            "{label} compat={clang_compat}: expected at least one Failed Deduction key"
+        );
+        assert!(
+            matched_alias,
+            "{label} compat={clang_compat}: expected complete Alias key with {expect_alias_rows} row(s)"
+        );
+    }
+}
+
+/// WP-4757: canonical-root replay (`Sema::replay_alias_key_root`) under
+/// `-fclang-compat=22` re-substitutes an alias template with canonical
+/// arguments while `written_refs` is temporarily turned off. It must not leak
+/// nested alias lookups or bound-lookup counts into an enclosing failed
+/// `Deduction` attempt. Covers:
+/// (a) `std::optional` converting-ctor shape (`not_self<U>` -> `rem_cvref_t<U>`
+///     with sugared class-template-specialization reference arg `Opt<int>&`),
+/// (b) `std::from_chars<long double>` shape (`is_std_int<T>` ->
+///     `is_signed_int<T>` -> `rem_cv_t<T>` with sugared `SubstTemplateTypeParm`
+///     arg), and
+/// (c) a still-dependent carry expression inside a failing deduction whose
+///     nested alias triggers canonical-root replay.
+#[test]
+fn wp4757_alias_root_replay_does_not_leak_attempt_misses() {
+    let opt_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+template<class T> struct rem_ref { using type = T; };
+template<class T> struct rem_ref<T&> { using type = T; };
+template<class T> using rem_ref_t = typename rem_ref<T>::type;
+template<class T> using rem_cvref_t = typename rem_cv<typename rem_ref<T>::type>::type;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T, class U> struct is_same { static constexpr bool value = false; };
+template<class T> struct is_same<T, T> { static constexpr bool value = true; };
+
+template<class T>
+struct Opt {
+    Opt() = default;
+    template<class U> using not_self = is_same<Opt, rem_cvref_t<U>>;
+    template<class U, en_if_t<!not_self<U>::value && is_same<T, U>::value, bool> = true>
+    Opt(U&&) {}
+    template<class U> Opt(const Opt<U>&) {}
+};
+
+void test() {
+    Opt<int> x;
+    Opt<long> cold(x);
+    Opt<long> warm(x);
+    (void)cold;
+    (void)warm;
+}
+";
+
+    let from_chars_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T, class U> struct is_same { static constexpr bool value = false; };
+template<class T> struct is_same<T, T> { static constexpr bool value = true; };
+
+template<class... Bs> struct or_ { static constexpr bool value = false; };
+template<class B, class... Bs> struct or_<B, Bs...> {
+    static constexpr bool value = B::value || or_<Bs...>::value;
+};
+
+template<class T, class... Ts> using is_one_of = or_<is_same<T, Ts>...>;
+template<class T> using is_signed_int = is_one_of<rem_cv_t<T>, int, long>;
+template<class T> using is_std_int = or_<is_signed_int<T>>;
+
+template<class T, en_if_t<or_<is_std_int<T>, is_same<char, rem_cv_t<T>>>::value, int> = 0>
+void fc(T&) {}
+void fc(const long double&) {}
+
+void test() {
+    long double ld = 0.0L;
+    fc(ld);
+    fc(ld);
+}
+";
+
+    let carry_src = "\
+template<class T> struct rem_cv { using type = T; };
+template<class T> struct rem_cv<const T> { using type = T; };
+template<class T> using rem_cv_t = typename rem_cv<T>::type;
+template<class T> struct tag_of { using type = rem_cv_t<T>; static constexpr bool ok = false; };
+template<class T> using wrap_t = tag_of<rem_cv_t<T>>;
+
+template<bool B, class T = void> struct en_if {};
+template<class T> struct en_if<true, T> { using type = T; };
+template<bool B, class T = void> using en_if_t = typename en_if<B, T>::type;
+
+template<class T> struct Box {};
+template<class T, class U, en_if_t<wrap_t<T>::ok && (sizeof(U) > 0), int> = 0>
+void g(T&, U) {}
+void g(const Box<int>&, int) {}
+
+void test() {
+    Box<int> b;
+    g(b, 1);
+    g(b, 2);
+}
+";
+
+    for (label, src, expect_alias_rows) in [
+        ("optional_converting_ctor", opt_src, 2usize),
+        ("from_chars_long_double", from_chars_src, 1usize),
+        ("carry_expr_with_alias_replay", carry_src, 1usize),
+    ] {
+        assert_wp4757_case(label, src, expect_alias_rows);
+    }
+}
+
+const WP4669_CASES: &[(&str, &str)] = &[
+    (
+        "basic",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+Zip<int*, int*> z(1);
+",
+    ),
+    (
+        "template_ctor_and_alias_and_ns",
+        "\
+namespace adt {
+template<class... Xs> struct tuple {
+  tuple() = default;
+  template<class... Us> tuple(Us&&...) {}
+};
+template<class T> T& declval();
+template<class... T>
+struct ZipTupleType {
+  using type = tuple<decltype(*declval<T>())...>;
+};
+template<class DerivedT, class ValueT>
+struct iterator_facade_base {};
+template<class DerivedT, class ValueT, class... Iters>
+struct zip_common : iterator_facade_base<DerivedT, ValueT> {
+  tuple<Iters...> iterators;
+  zip_common(tuple<Iters...> &&ts) : iterators(ts) {}
+  template<class... Args> zip_common(int, Args&&...) {}
+};
+template<class... Iters>
+struct zip_shortest
+    : zip_common<zip_shortest<Iters...>, typename ZipTupleType<Iters...>::type, Iters...> {
+  using zip_common<zip_shortest, typename ZipTupleType<Iters...>::type, Iters...>::zip_common;
+};
+}
+void f() {
+  adt::zip_shortest<int*, int*> z1(adt::tuple<int*, int*>{});
+  adt::zip_shortest<int*, int*> z2(1, 2, 3);
+  (void)z1;
+  (void)z2;
+}
+",
+    ),
+    (
+        "alias_and_pack_base_and_nested_typename",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> using TypesAlias = Tuple<decltype(*value<T>())...>;
+template<class... T> struct Types {
+  struct Inner { using type = Tuple<decltype(*value<T>())...>; };
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base() = default;
+  template<class U> Base(U = 0) {}
+};
+template<class... T>
+struct ZipAlias : Base<ZipAlias<T...>, TypesAlias<T...>, T...> {
+  using Base<ZipAlias, TypesAlias<T...>, T...>::Base;
+};
+template<class... T>
+struct ZipNested : Base<ZipNested<T...>, typename Types<T...>::Inner::type, T...> {
+  using Base<ZipNested, typename Types<T...>::Inner::type, T...>::Base;
+};
+template<class... Bs>
+struct Multi : Bs... {
+  using Bs::Bs...;
+};
+struct B1 { B1() = default; B1(int) {} };
+struct B2 { B2() = default; B2(double) {} };
+ZipAlias<int*, int*> za(1);
+ZipNested<int*, int*> zn(1);
+Multi<B1, B2> m1(1);
+Multi<B1, B2> m2(2.0);
+",
+    ),
+    (
+        "direct_decltype_and_adl_in_using_base",
+        "\
+namespace adl {
+struct Iter { int x; };
+int& operator*(Iter& i) { return i.x; }
+}
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, Tuple<decltype(*value<T>())...>, T...> {
+  using Base<Zip, Tuple<decltype(*value<T>())...>, T...>::Base;
+};
+template<class... T>
+struct ZipAdl : Base<ZipAdl<T...>, typename Types<T...>::type, T...> {
+  using Base<ZipAdl, typename Types<T...>::type, T...>::Base;
+};
+Zip<int*, adl::Iter> z1(1);
+ZipAdl<int*, adl::Iter> z2(1);
+",
+    ),
+    (
+        "dependent_member_base_partial_typedef_and_two_level",
+        "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class Derived, class Tup, class... T>
+struct Mid : Base<Derived, Tup, T...> {
+  using Base<Derived, Tup, T...>::Base;
+};
+struct Holder {
+  template<class Tup> struct DepBase {
+    DepBase(int) {}
+  };
+};
+template<class H, class... T>
+struct DepZip : H::template DepBase<typename Types<T...>::type> {
+  using H::template DepBase<typename Types<T...>::type>::DepBase;
+};
+template<class... T>
+struct AliasZip : Base<AliasZip<T...>, typename Types<T...>::type, T...> {
+  using Super = Base<AliasZip, typename Types<T...>::type, T...>;
+  using Super::Super;
+};
+template<class T> struct PartZip;
+template<class... T>
+struct PartZip<Tuple<T...>> : Base<PartZip<Tuple<T...>>, typename Types<T...>::type, T...> {
+  using Base<PartZip, typename Types<T...>::type, T...>::Base;
+};
+template<class... T>
+struct TwoLevel : Mid<TwoLevel<T...>, typename Types<T...>::type, T...> {
+  using Mid<TwoLevel, typename Types<T...>::type, T...>::Mid;
+};
+DepZip<Holder, int*, double*> dz(1);
+AliasZip<int*, double*> az(1);
+PartZip<Tuple<int*, double*>> pz(1);
+TwoLevel<int*, int*> tl(1);
+",
+    ),
+    (
+        "macro_empty_pack_qualified_multi_sfinae_and_pack_expansion",
+        "\
+namespace ns {
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base() = default;
+  Base(int) {}
+};
+template<class Tup>
+struct Base2 {
+  Base2() = default;
+  Base2(double) {}
+};
+template<class Derived, class Tup, class... T>
+using BaseAlias = Base<Derived, Tup, T...>;
+template<class T, class R = typename Types<T>::type>
+using DefAlias = R;
+}
+#define INHERIT_BASE(D, ... ) using ns::Base<D, typename ns::Types<__VA_ARGS__>::type, __VA_ARGS__>::Base
+template<class... T>
+struct ZipMacro : ns::Base<ZipMacro<T...>, typename ns::Types<T...>::type, T...> {
+  INHERIT_BASE(ZipMacro, T...);
+};
+template<class... T>
+struct ZipEmpty : ns::Base<ZipEmpty<T...>, typename ns::Types<T...>::type, T...> {
+  using ns::Base<ZipEmpty, typename ns::Types<T...>::type, T...>::Base;
+};
+template<class... T>
+struct ZipMulti
+    : ::ns::Base<ZipMulti<T...>, typename ::ns::Types<T...>::type, T...>,
+      ::ns::Base2<typename ::ns::Types<T...>::type> {
+  using ::ns::Base<ZipMulti, typename ::ns::Types<T...>::type, T...>::Base,
+        ::ns::Base2<typename ::ns::Types<T...>::type>::Base2;
+};
+template<class... T>
+struct ZipAlias : ns::BaseAlias<ZipAlias<T...>, typename ns::Types<T...>::type, T...> {
+  using ns::BaseAlias<ZipAlias, typename ns::Types<T...>::type, T...>::BaseAlias;
+};
+template<class... T>
+struct PackCtor : ns::Base<PackCtor<T...>, typename ns::Types<T>::type, T>... {
+  using ns::Base<PackCtor, typename ns::Types<T>::type, T>::Base...;
+};
+template<class... T>
+struct DefAliasZip : ns::Base<DefAliasZip<T...>, ns::DefAlias<T>..., T...> {
+  using ns::Base<DefAliasZip, ns::DefAlias<T>..., T...>::Base;
+};
+template<class OuterT>
+struct Outer {
+  template<class... T>
+  struct NestedZip : ns::Base<NestedZip<T...>, typename ns::Types<OuterT, T...>::type, T...> {
+    using ns::Base<NestedZip, typename ns::Types<OuterT, T...>::type, T...>::Base;
+  };
+};
+template<class... T>
+auto make_zip(int n) -> decltype(ZipEmpty<T...>(n)) { return ZipEmpty<T...>(n); }
+ZipMacro<int*, int*> zmac(1);
+ZipEmpty<> ze(1);
+ZipMulti<int*, int*> zm1(1);
+ZipMulti<int*, int*> zm2(2.0);
+ZipAlias<int*, int*> za(1);
+PackCtor<int*, double*> pc;
+PackCtor<> pc0;
+DefAliasZip<int*> daz(1);
+Outer<char*>::NestedZip<int*> nz(1);
+auto zs = make_zip<int*, int*>(1);
+",
+    ),
+];
+
+fn check_wp4669_case(name: &str, src: &str, std: kiln_lex::Std, compat: u32, keys: bool) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("zip.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: keys,
+        clang_compat: compat,
+        ..ParseOptions::default()
+    };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let errs: Vec<String> = sink
+        .diagnostics()
+        .iter()
+        .map(|d| {
+            let lc = sm.line_col(d.span.lo).map_or((0, 0), |l| (l.line, l.col));
+            format!("{}:{} {:?} {}", lc.0, lc.1, d.level, d.message)
+        })
+        .collect();
+    assert_eq!(
+        engine.error_count(),
+        0,
+        "case={name} std={std:?} compat={compat} keys={keys} diags:\n{}",
+        errs.join("\n")
+    );
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        tu.ast.written_refs.spec_misses().is_empty(),
+        "case={name} std={std:?} compat={compat} keys={keys} unexpected spec_misses:\n{dump}"
+    );
+    if keys {
+        for (kid, key) in tu.ast.written_refs.subst_keys() {
+            assert_eq!(
+                key.unaccounted(),
+                Some(0),
+                "case={name} std={std:?} compat={compat}: key {kid:?} non-zero unaccounted:\n{dump}"
+            );
+            assert!(
+                !tu.ast.written_refs.subst_diverged(kid),
+                "case={name} std={std:?} compat={compat}: key {kid:?} diverged:\n{dump}"
+            );
+        }
+    }
+    let refs = &tu.ast.written_refs;
+    for (wid, r) in refs.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        let Some(lc) = sm.line_col(sm.spelling_loc(r.range.lo)) else { continue };
+        let line_text = src.lines().nth((lc.line - 1) as usize).unwrap_or("");
+        if !line_text.trim_start().starts_with("using ") || line_text.contains(" = ") {
+            continue;
+        }
+        let has_spec = refs.specs().any(|(_, s)| {
+            s.entry == wid
+                && (s.entity.is_some() || s.flags & kiln_ast::written_refs::SPEC_BUILTIN != 0)
+        });
+        assert!(
+            has_spec,
+            "case={name} std={std:?} compat={compat} keys={keys}: \
+             dependent entry at {}:{} ({line_text:?}) has NO concrete spec= row!\n{dump}",
+            lc.line, lc.col
+        );
+    }
+    if name == "basic" {
+        for expected in [
+            "11:52-11:56  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:41-12:45  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@8:3 spec=Zip<int *, int *>@11:8",
+        ] {
+            assert!(
+                dump.lines().any(|l| l == expected),
+                "basic std={std:?} compat={compat} keys={keys}: missing `{expected}`:\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_no_spec_miss() {
+    for (name, src) in WP4669_CASES {
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20] {
+            for compat in [19, 22] {
+                for keys in [false, true] {
+                    check_wp4669_case(name, src, std, compat, keys);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_concept_and_explicit_inst() {
+    let concept_src = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+template<class... T>
+concept ZipConstructible = requires(int n) { Zip<T...>(n); };
+template<class Arg, class... T>
+concept ZipFrom = requires(Arg a) { Zip<T...>(a); };
+static_assert(ZipConstructible<int*, int*>);
+static_assert(ZipFrom<int, int*, int*>);
+static_assert(!ZipFrom<const char*, int*, int*>);
+template struct Zip<double*, double*>;
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("concept_zip.cpp", concept_src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "compat={compat} unexpected spec_misses:\n{dump}"
+        );
+        let keys: Vec<_> = tu.ast.written_refs.subst_keys().collect();
+        assert!(!keys.is_empty(), "compat={compat}: expected Satisfaction key\n{dump}");
+        for (kid, key) in keys {
+            assert_eq!(
+                key.unaccounted(),
+                Some(0),
+                "compat={compat} key {kid:?} non-zero unaccounted:\n{dump}"
+            );
+            assert!(!tu.ast.written_refs.subst_diverged(kid), "compat={compat}:\n{dump}");
+        }
+        for needle in [
+            "11:52-11:56  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:41-12:45  type  'type' -> Types<int *, int *>::type@4:9 spec=Zip<int *, int *>@11:8",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@8:3 spec=Zip<int *, int *>@11:8",
+            "11:52-11:56  type  'type' -> Types<double *, double *>::type@4:9 spec=Zip<double *, double *>@21:17",
+            "12:41-12:45  type  'type' -> Types<double *, double *>::type@4:9 spec=Zip<double *, double *>@21:17",
+            "12:54-12:58  using-decl  'Base' -> Base<Zip<double *, double *>, Tuple<double &, double &>, double *, double *>::Base@8:3 spec=Zip<double *, double *>@21:17",
+        ] {
+            assert!(
+                dump.lines().any(|l| l == needle),
+                "compat={compat}: missing `{needle}`:\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_cold_warm_parity() {
+    let base_src = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+";
+    let cold_src = format!("{base_src}Zip<int*, int*> z(1);\n");
+    let warm_src = format!(
+        "{base_src}using Warm = typename Types<int*, int*>::type;\nZip<int*, int*> z(1);\n"
+    );
+    for compat in [19, 22] {
+        let zip_rows = |src: &str| -> Vec<String> {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("parity.cpp", src.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "compat={compat} diags: {:?}", sink.diagnostics());
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(tu.ast.written_refs.spec_misses().is_empty(), "compat={compat}:\n{dump}");
+            dump.lines()
+                .filter(|l| l.contains("spec=Zip<int *, int *>"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let cold = zip_rows(&cold_src);
+        let warm = zip_rows(&warm_src);
+        assert_eq!(cold.len(), 3, "compat={compat}: cold={cold:#?}");
+        assert_eq!(cold, warm, "compat={compat}: cold vs warm Zip<int*, int*> rows diverged");
     }
 }

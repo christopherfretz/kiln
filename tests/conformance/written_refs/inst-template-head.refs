@@ -1,5 +1,5 @@
-spec-miss  61:32 spec=sf_np@61:58
-spec-miss  65:48 spec=<deduction guide for SF>@65:62
+spec-miss  61:32 spec=sf_np@61:58 frame=discarded-no-key
+spec-miss  65:48 spec=<deduction guide for SF>@65:62 frame=discarded-no-key
 17:26-17:30  base  'Base' -> Base@16:8 in=n::S@17:22
 18:48-18:49  type  'U' -> U@18:26 in=C@18:37
 19:31-19:32  nns  'T' -> T@19:17 in=ctf@19:50
