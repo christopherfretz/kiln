@@ -4864,13 +4864,21 @@ instantiation unless stated.
     deprecated context, discarded with a dropped access delay point
     (specialization class-head arguments), and otherwise join the
     enclosing point. Delay applies outside instantiation and inside pure
-    translation-unit / namespace-scope alias-template frames at a
-    non-function declaration delay point (`DeclKind::TranslationUnit |
-    DeclKind::Namespace`, matching clang `DeclContext::isFileContext`;
-    member `using` alias-declarations, member alias templates, and alias
-    templates directly inside `LinkageSpec` (`extern "C++" { ... }`) or
-    `Export` (`export ...` / `export { ... }`) blocks are not delayed,
-    matching clang; WP-4835). Warnings emitted inside an
+    translation-unit / namespace-scope alias-template frames
+    (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang
+    `DeclContext::isFileContext`; member `using` alias-declarations,
+    member alias templates, and alias templates directly inside
+    `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+    `export { ... }`) blocks are not delayed, matching clang; WP-4835)
+    and variable-template declaration instantiations
+    (`VarTemplateInstantiation`, matching clang
+    `BuildVariableInstantiation`; WP-4850) at an active declaration delay
+    point: non-function decl-specifiers/declarators, keyword-started
+    block-scope declarations, and in-place variable initializers
+    (`enter_var_initializer` / `exit_var_initializer`, including static
+    member initializers parsed in place and lambda expressions nested
+    within an initializer while resetting across non-lambda local
+    classes; WP-4850). Warnings emitted inside an
     alias-template frame are marked `allow_duplicate` so repeated uses at
     the alias's `using` location each warn (while `availability_checked`
     keeps the alias uncached), and availability warnings are skipped

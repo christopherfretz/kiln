@@ -1670,9 +1670,15 @@ impl Sema<'_, '_> {
     /// to ([class.access]/7, spec/sema-class.md §2.4). For the parser,
     /// around a member declaration's decl-specifiers and declarator.
     pub fn begin_delayed_access(&mut self) {
+        self.begin_delayed_access_with_fn_depr(false);
+    }
+
+    /// Like [`Sema::begin_delayed_access`], controlling whether the paired
+    /// deprecation delay point also delays when `self.ctx` is a function.
+    pub fn begin_delayed_access_with_fn_depr(&mut self, delay_in_fn: bool) {
         let exempt = std::mem::take(&mut self.exempt_next_delay);
         self.delayed_access_depth.push((self.delayed_access.len(), self.ctx, exempt));
-        self.begin_delayed_deprecation();
+        self.begin_delayed_deprecation_with(delay_in_fn);
     }
 
     /// Makes the next delay point drop its checks instead of running

@@ -6099,7 +6099,30 @@ impl Parser<'_, '_> {
             Some(l) => l,
             None => self.s.delayed_access_level(),
         };
-        self.s.begin_delayed_access();
+        let delay_in_fn = matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
+            && matches!(
+                self.kw(),
+                Some(
+                    Kw::Const
+                        | Kw::Volatile
+                        | Kw::Restrict
+                        | Kw::Static
+                        | Kw::Extern
+                        | Kw::ThreadLocal
+                        | Kw::Register
+                        | Kw::Mutable
+                        | Kw::Inline
+                        | Kw::Constexpr
+                        | Kw::Constinit
+                        | Kw::Typedef
+                        | Kw::Signed
+                        | Kw::Unsigned
+                        | Kw::Short
+                        | Kw::Long
+                        | Kw::Extension
+                )
+            );
+        self.s.begin_delayed_access_with_fn_depr(delay_in_fn);
         let decls = self.parse_simple_declaration_delayed(ctx, allow_fn_def, level);
         self.s.end_delayed_access_to(level, None);
         decls
