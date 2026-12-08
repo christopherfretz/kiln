@@ -111,25 +111,21 @@ impl Sema<'_, '_> {
         let r = self.analyze_top(&mut cx);
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         self.special.cmp.exclude = saved;
-        let mut linked = false;
+        let mut places = Vec::new();
         if !r.deleted && !diagnose && self.records_written_refs() {
             for row in cx.recorded {
-                if let Some(tl_id) = self.ast.written_refs.push_token_less(row)
-                    && !attempts.is_empty()
-                {
-                    self.ast.written_refs.link_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                        &attempts,
-                    );
-                    linked = true;
+                if let Some(tl_id) = self.ast.written_refs.push_token_less(row) {
+                    places.push(kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id));
                 }
             }
         }
         if !attempts.is_empty() {
-            if linked {
-                self.recycle_attempt_vec(attempts);
+            if !places.is_empty() {
+                self.attach_selection_attempts_to_places(&places, attempts);
+            } else if let Some(place) = self.decl_type_place(f) {
+                self.attach_selection_attempts(place, attempts);
             } else {
-                self.attach_or_stash_loc_attempts(floc, attempts);
+                self.propagate_selection_attempts(attempts);
             }
         }
         (r, cx.notes)

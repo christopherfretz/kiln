@@ -255,7 +255,7 @@ impl Sema<'_, '_> {
                 }
             }
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-            self.attach_or_stash_loc_attempts(d.loc, attempts);
+            self.propagate_selection_attempts(attempts);
         } else if !clause
             && matches!(kind, DeclKind::ClassTemplate | DeclKind::VarTemplate)
             && let Ok(Some(args)) =

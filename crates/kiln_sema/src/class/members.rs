@@ -688,7 +688,7 @@ impl Sema<'_, '_> {
     /// `AttachBaseSpecifiers`). False when a specifier was dropped (an
     /// instantiated class is then invalid, clang `SubstBaseSpecifiers`).
     pub(crate) fn attach_bases(&mut self, r: DeclId, specs: &[BaseSpecInfo]) -> bool {
-        self.attach_bases_annotated(r, specs, &[])
+        self.attach_bases_annotated(r, specs, &[], &[])
     }
 
     /// The class template pattern whose injected-class-name type `ty`
@@ -737,25 +737,6 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn base_selection_place(
-        &self,
-        owner: DeclId,
-        base: DeclId,
-        loc: Loc,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        self.base_type_place(owner, base).or_else(|| {
-            self.recent_written_ref_at_loc(loc, |_, wr| {
-                matches!(
-                    wr.role,
-                    kiln_ast::written_refs::RefRole::Base
-                        | kiln_ast::written_refs::RefRole::Type
-                        | kiln_ast::written_refs::RefRole::Template
-                )
-            })
-            .map(kiln_ast::written_refs::SelectionPlace::Written)
-        })
-    }
-
     /// [`Sema::attach_bases`]; `inst[i]` are annotations of `specs[i]`
     /// already made (an instantiated base-specifier's, substituted from
     /// its pattern's), after those its own attributes give
@@ -765,6 +746,7 @@ impl Sema<'_, '_> {
         r: DeclId,
         specs: &[BaseSpecInfo],
         inst: &[Vec<kiln_ast::AnnId>],
+        places: &[Option<kiln_ast::written_refs::SelectionPlace>],
     ) -> bool {
         if specs.is_empty() {
             return true;
@@ -818,7 +800,12 @@ impl Sema<'_, '_> {
                 dropped = true;
                 continue;
             }
-            let base_place = self.base_selection_place(r, b, s.loc);
+            let base_place = places
+                .get(si)
+                .copied()
+                .flatten()
+                .or_else(|| self.base_place(r, s.loc))
+                .or_else(|| self.base_type_place(r, b));
             // clang `CheckBaseSpecifier`'s `RequireCompleteType`: a base
             // whose instantiation fails here is dropped, quietly; lookup
             // in the derived class does not find its members.

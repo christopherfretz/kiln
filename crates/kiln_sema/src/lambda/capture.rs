@@ -512,7 +512,8 @@ impl Sema<'_, '_> {
         // `RequireCompleteSizedType`: an SVE vector has no size (a closure
         // member of it would be a sizeless field).
         let sizeless = self.ast.types.is_sizeless(cap);
-        if sizeless || !self.require_complete(cap, loc) {
+        let cap_place = self.decl_type_place(d);
+        if sizeless || !self.with_selection_place(cap_place, |s| s.require_complete(cap, loc)) {
             let msg = self
                 .diag(DiagId::sema_capture_of_incomplete_or_sizeless_type, loc)
                 .arg(self.decl_arg(d))
@@ -2088,10 +2089,7 @@ impl Sema<'_, '_> {
                 CaptureKind::VlaBound => bounds.next(),
                 _ if c.init => c.var.and_then(|v| self.ast.decls.var(v).and_then(|x| x.init)),
                 _ => c.var.and_then(|v| {
-                    let cap_place = self
-                        .recent_written_ref_at_loc(c.loc, |_, _| true)
-                        .map(kiln_ast::written_refs::SelectionPlace::Written)
-                        .or_else(|| self.decl_type_place(v));
+                    let cap_place = self.decl_type_place(v);
                     let r = self.build_decl_ref_extra(v, at, None);
                     self.with_selection_place(cap_place, |s| {
                         s.init_subobject_from(ty, r, InitEntity::Field(field), at).ok()

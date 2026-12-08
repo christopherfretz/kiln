@@ -1332,6 +1332,7 @@ impl Sema<'_, '_> {
             }
             s.reject_self_typed_var_specs();
             s.report_no_builtin_declarations();
+            s.flush_dangling_expr_attempts_at_eof();
         });
     }
 

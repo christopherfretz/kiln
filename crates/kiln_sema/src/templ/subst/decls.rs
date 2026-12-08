@@ -241,7 +241,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.var_align_attrs(v, d);
         }
-        self.var_init(d, v)?;
+        self.var_init_with_place(d, v, var_place)?;
         self.sema.diagnose_unused_inst_var(d, v);
         Ok(v)
     }
@@ -456,6 +456,15 @@ impl Substituter<'_, '_, '_> {
 
     /// Initializes `v` as pattern variable `d` is.
     pub(crate) fn var_init(&mut self, d: DeclId, v: DeclId) -> SubstResult<()> {
+        self.var_init_with_place(d, v, None)
+    }
+
+    fn var_init_with_place(
+        &mut self,
+        d: DeclId,
+        v: DeclId,
+        place_hint: Option<kiln_ast::written_refs::SelectionPlace>,
+    ) -> SubstResult<()> {
         let Some(data) = self.sema.ast.decls.var(d).copied() else { return Ok(()) };
         if self.sema.kind_of(v) != DeclKind::Var {
             return Ok(());
@@ -469,7 +478,10 @@ impl Substituter<'_, '_, '_> {
         if let Some(&l) = self.sema.templ.ctad_var_type_locs.get(&d) {
             let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
         }
-        let var_place = self.sema.decl_type_place(v).or_else(|| self.sema.decl_type_place(d));
+        let var_place = place_hint
+            .or_else(|| self.sema.decl_type_place(v))
+            .or_else(|| self.sema.decl_type_place(d))
+            .or_else(|| data.init.and_then(|init| self.sema.expr_type_place(init)));
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());

@@ -1918,6 +1918,7 @@ impl Parser<'_, '_> {
             self.record_stmt_end(s, semi);
             return Some(s);
         }
+        let mut ret_place = None;
         if !self.at(Punct::Semi) {
             // clang 19's `ActOnReturnStmt` corrects the delayed typos of
             // the operand first, before the `;` and the return's own
@@ -1925,6 +1926,7 @@ impl Parser<'_, '_> {
             // "did you mean '::val'?", then "cannot initialize return
             // object", WP-399).
             let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
+            let rmark = self.s.written_place_mark();
             let parsed = self.parse_expression();
             if let Some(m) = typos {
                 self.s.end_delayed_typos(m);
@@ -1934,6 +1936,7 @@ impl Parser<'_, '_> {
                 self.eat(Punct::Semi);
                 return None;
             };
+            ret_place = self.s.written_operand_place_since(rmark);
             // An uncorrected speculation leaves clang an `ExprError`
             // operand: no return checks.
             value = Some(if self.s.holds_uncorrected_typo(e) {
@@ -1942,7 +1945,7 @@ impl Parser<'_, '_> {
                 e
             });
         }
-        let s = self.s.act_on_return(value, loc);
+        let s = self.s.with_selection_place(ret_place, |s| s.act_on_return(value, loc));
         let semi = self.expect_semi_after_stmt("return");
         self.record_stmt_end(s, semi);
         Some(s)

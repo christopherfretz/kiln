@@ -766,7 +766,7 @@ impl Substituter<'_, '_, '_> {
             TypeView::Using { underlying, .. } => self.ty(underlying, loc),
             TypeView::Elaborated { keyword, nns, named } => {
                 let nns = match nns {
-                    Some(n) => Some(self.nns(n, loc)?),
+                    Some(n) => Some(self.with_type_nns_entry(q, loc, |s| s.nns(n, loc))?),
                     None => None,
                 };
                 let named = self.ty(named, loc)?;
@@ -882,7 +882,7 @@ impl Substituter<'_, '_, '_> {
             TypeView::DependentName { keyword, nns, name } => {
                 let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = self.take_failed_nns();
-                let n = match self.nns(nns, loc) {
+                let n = match self.with_type_nns_entry(q, loc, |s| s.nns(nns, loc)) {
                     Ok(n) => {
                         self.failed_nns = saved_nns;
                         n
@@ -919,15 +919,19 @@ impl Substituter<'_, '_, '_> {
                     self.rebuilt_still_dependent(q, loc, r, carry_mark);
                     return Ok(r);
                 }
-                let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
+                let nns_loc = self.written(WrittenKey::Nns(nns), loc);
+                let type_loc = self.written(WrittenKey::Type(q), loc);
+                let nns_place = self.sema.pattern_qualifier_place(
+                    kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                );
+                let Ok(ctx) = self.nns_context_with_place(n, nns_loc, nns_place) else {
                     if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
-                        let loc = self.written(WrittenKey::Type(q), loc);
-                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                        self.note_spec_type(q, type_loc, None, None, Some(n), None);
                     }
                     return Err(SubstFail);
                 };
                 // Diagnosed at the name as written (§5.8).
-                let loc = self.written(WrittenKey::Type(q), loc);
+                let loc = type_loc;
                 if matches!(
                     keyword,
                     kiln_ast::types::TagKeyword::Struct
@@ -1031,7 +1035,18 @@ impl Substituter<'_, '_, '_> {
                 if keyword == kiln_ast::types::TagKeyword::Typename
                     && self.sema.kind_of(d) == DeclKind::CXXRecord
                 {
+                    let saved_nns_entry = self.nns_qual_entry;
+                    if let Some(w) = self.sema.ast.written_refs.pattern_entry(
+                        kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                    ) {
+                        self.nns_qual_entry =
+                            match self.sema.ast.written_refs.get(w).qualifier.link() {
+                                kiln_ast::written_refs::QualLink::Entry(e) => Some(e),
+                                _ => Some(w),
+                            };
+                    }
                     self.ctor_name_despite_keyword(n, name, false, loc);
+                    self.nns_qual_entry = saved_nns_entry;
                 }
                 let failed = self.sema.sfinae_errors() > trapped;
                 // What the name resolved to in this specialization
@@ -1257,7 +1272,9 @@ impl Substituter<'_, '_, '_> {
                 };
                 let carry_mark = self.sema.attempt_carry_mark();
                 let saved_nns = if as_nns { None } else { self.take_failed_nns() };
-                let n = match rebuilt_prefix.map_or_else(|| self.nns(nns, loc), Ok) {
+                let n = match rebuilt_prefix
+                    .map_or_else(|| self.with_type_nns_entry(q, loc, |s| s.nns(nns, loc)), Ok)
+                {
                     Ok(n) => {
                         if !as_nns {
                             self.failed_nns = saved_nns;
@@ -1336,21 +1353,36 @@ impl Substituter<'_, '_, '_> {
                 // `T::template X<args>` ([temp.names]/5): the member
                 // template of the substituted class, diagnosed at `X`.
                 // A non-class qualifier is diagnosed at the `T` (§5.8).
-                let Ok(ctx) = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc)) else {
+                let nns_loc = self.written(WrittenKey::Nns(nns), loc);
+                let type_loc = self.written(WrittenKey::Type(q), loc);
+                let nns_place = self.sema.pattern_qualifier_place(
+                    kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                );
+                let Ok(ctx) = self.nns_context_with_place(n, nns_loc, nns_place) else {
                     if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
-                        let loc = self.written(WrittenKey::Type(q), loc);
-                        if !as_nns || self.has_spec_type_node(q, loc) {
-                            self.note_spec_type(q, loc, None, None, Some(n), None);
+                        if !as_nns || self.has_spec_type_node(q, type_loc) {
+                            self.note_spec_type(q, type_loc, None, None, Some(n), None);
                         } else {
-                            self.note_failed_nns(loc, Some(n));
+                            self.note_failed_nns(type_loc, Some(n));
                         }
                     }
                     return Err(SubstFail);
                 };
-                let loc = self.written(WrittenKey::Type(q), loc);
+                let loc = type_loc;
                 self.dtor_template_name = no_kw;
                 let trapped = self.sema.sfinae_errors();
-                let d = match self.member_template_named_found(n, name, loc) {
+                let saved_nns_entry = self.nns_qual_entry;
+                if let Some(w) = self.sema.ast.written_refs.pattern_entry(
+                    kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                ) {
+                    self.nns_qual_entry = match self.sema.ast.written_refs.get(w).qualifier.link() {
+                        kiln_ast::written_refs::QualLink::Entry(e) => Some(e),
+                        _ => Some(w),
+                    };
+                }
+                let d_res = self.member_template_named_found(n, name, loc);
+                self.nns_qual_entry = saved_nns_entry;
+                let d = match d_res {
                     Ok(d) => d,
                     Err(found_decl) => {
                         if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
@@ -1365,7 +1397,18 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 if !as_nns {
+                    let saved_nns_entry = self.nns_qual_entry;
+                    if let Some(w) = self.sema.ast.written_refs.pattern_entry(
+                        kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                    ) {
+                        self.nns_qual_entry =
+                            match self.sema.ast.written_refs.get(w).qualifier.link() {
+                                kiln_ast::written_refs::QualLink::Entry(e) => Some(e),
+                                _ => Some(w),
+                            };
+                    }
                     self.ctor_name_despite_keyword(n, name, true, loc);
+                    self.nns_qual_entry = saved_nns_entry;
                 }
                 let failed = self.sema.sfinae_errors() > trapped;
                 let shadow = self.sema.written_template_shadow(name, Some(ctx), d);

@@ -720,7 +720,7 @@ impl Parser<'_, '_> {
         let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
             base_colon = self.loc();
-            self.parse_base_clause(&mut bases, record_clauses.then_some(&mut base_items));
+            self.parse_base_clause(r, &mut bases, record_clauses.then_some(&mut base_items));
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
@@ -1141,6 +1141,7 @@ impl Parser<'_, '_> {
                             });
                             pushed_item = true;
                         }
+                        self.s.note_mem_init_place(f, info.loc, mi_place);
                         self.s
                             .with_selection_place(mi_place, |s| s.act_on_mem_initializer(f, &info));
                     }
@@ -2165,7 +2166,11 @@ impl Parser<'_, '_> {
                 && ds_place.is_some()
                 && matches!(
                     self.s.ast.decls.get(fd).kind(),
-                    DeclKind::Field | DeclKind::Function | DeclKind::Var
+                    DeclKind::Field
+                        | DeclKind::Function
+                        | DeclKind::CXXMethod
+                        | DeclKind::CXXConversion
+                        | DeclKind::Var
                 )
             {
                 self.s.note_decl_type_place(fd, ds_place);
@@ -2291,7 +2296,9 @@ impl Parser<'_, '_> {
         if friend {
             self.s.act_function_def_next(true);
         }
+        let pushed = self.s.push_selection_place(ds_place);
         let (decl, target) = self.act_on_member(ds, base, d);
+        self.s.pop_selection_place(pushed);
         if ds_place.is_some() {
             if let Some(fd) = target {
                 self.s.note_decl_type_place(fd, ds_place);
@@ -3199,6 +3206,7 @@ impl Parser<'_, '_> {
     /// base-clause ([class.derived.general]), at `:`.
     fn parse_base_clause(
         &mut self,
+        owner: DeclId,
         bases: &mut Vec<BaseSpecInfo>,
         mut clause_items: Option<&mut Vec<(kiln_ast::clause_extents::BaseItemExtent, u32, u32)>>,
     ) {
@@ -3210,13 +3218,7 @@ impl Parser<'_, '_> {
             match self.parse_base_specifier() {
                 Some(mut b) => {
                     let bplace = self.s.written_type_place_since(bmark);
-                    if let Some(owner) = self.current_class_record() {
-                        if let Some(base_rec) = self.s.ast.types.as_record(b.ty) {
-                            self.s.note_base_type_place(owner, base_rec, bplace);
-                        } else if self.s.is_dependent_type(b.ty) || b.pack_expansion {
-                            self.s.note_base_loc_place(owner, b.loc, bplace);
-                        }
-                    }
+                    self.s.note_base_place(owner, b.loc, bplace);
                     let last = self.prev_lo();
                     let amark_end = self.s.ast.clause_extents.attr_mark();
                     // The `...` of a pack expansion is the last token.

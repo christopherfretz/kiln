@@ -220,12 +220,15 @@ impl Sema<'_, '_> {
             let e = self.act_on_full_expr(e);
             return self.builder().return_stmt(Some(e), None, loc);
         }
-        let e = self.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
-        // clang `checkExprLifetime` for a return: a returned
-        // `std::initializer_list`'s backing array is a local temporary
-        // ([dcl.init.list]/6).
-        self.check_return_lifetime(e, ret);
-        let e = self.act_on_full_expr(e);
+        let ret_place = self.decl_type_place(fdecl);
+        let e = self.with_selection_place(ret_place, |s| {
+            let e = s.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
+            // clang `checkExprLifetime` for a return: a returned
+            // `std::initializer_list`'s backing array is a local temporary
+            // ([dcl.init.list]/6).
+            s.check_return_lifetime(e, ret);
+            s.act_on_full_expr(e)
+        });
         self.builder().return_stmt(Some(e), None, loc)
     }
 

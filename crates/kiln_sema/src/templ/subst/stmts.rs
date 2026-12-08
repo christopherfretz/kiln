@@ -416,10 +416,22 @@ impl Substituter<'_, '_, '_> {
                 // backing array).
                 if let Some(b) = v.and_then(|v| self.braced_source(v)) {
                     let l = self.braced_list(b)?;
-                    return Ok(self.sema.act_on_return_list(&l, loc));
+                    let fn_ret_place =
+                        self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl));
+                    return Ok(self
+                        .sema
+                        .with_selection_place(fn_ret_place, |s| s.act_on_return_list(&l, loc)));
                 }
-                let ret_place = v.and_then(|pat_v| self.sema.expr_type_place(pat_v));
+                let pat_v = v;
+                let spec_mark = self.sema.written_spec_len();
                 let v = self.opt_expr(v)?;
+                let ret_place = self
+                    .sema
+                    .written_spec_place_since(spec_mark)
+                    .or_else(|| pat_v.and_then(|pv| self.sema.expr_type_place(pv)))
+                    .or_else(|| {
+                        self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl))
+                    });
                 Ok(self.sema.with_selection_place(ret_place, |s| s.act_on_return(v, loc)))
             }
             StmtKind::IfStmt => self.if_stmt(s),
@@ -1015,7 +1027,9 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(Some(x));
         }
-        let ctx = self.nns_context(nns, qloc)?;
+        let nns_place =
+            self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Decl(d));
+        let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
         // A using-declaration whose lookup finds nothing survives in the
         // pattern only with `using_if_exists` (the qualifier is not
         // dependent, so the lookup is the definition's). A dependent one

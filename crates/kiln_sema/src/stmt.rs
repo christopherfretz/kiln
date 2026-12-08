@@ -2045,16 +2045,30 @@ impl Sema<'_, '_> {
                     // ill-formed copy-initialization ([stmt.return]/2,
                     // [dcl.init.general]/16), as in clang.
 
-                    candidate = self.copy_elision_candidate(e, ret);
                     let operand_place = self.return_operand_place(e);
                     let ret_place = operand_place.or_else(|| self.decl_type_place(fdecl));
+                    candidate =
+                        self.with_selection_place(ret_place, |s| s.copy_elision_candidate(e, ret));
+                    let collecting = self.push_attempt_collector();
                     let e = self
                         .with_selection_place(ret_place, |s| s.return_operand(e, ret, fdecl, loc));
+                    let probe_attempts =
+                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let tl_mark = self.written_token_less_len();
                     let c = self.with_selection_place(ret_place, |s| {
                         s.convert_for_init(e, ret, ConvCtx::Return)
                     });
+                    if !probe_attempts.is_empty() {
+                        if let Some(place) =
+                            self.written_udc_token_less_place_since(tl_mark).or(ret_place)
+                        {
+                            self.attach_selection_attempts(place, probe_attempts);
+                        } else {
+                            self.propagate_selection_attempts(probe_attempts);
+                        }
+                    }
                     if !self.is_err_expr(c) {
-                        self.check_return_lifetime(c, ret);
+                        self.with_selection_place(ret_place, |s| s.check_return_lifetime(c, ret));
                     }
                     // When the return type is dependent (e.g. a generic
                     // lambda's deduced `auto`), `convert_for_init` skips
@@ -2065,7 +2079,9 @@ impl Sema<'_, '_> {
                     // as odr-uses yet ([basic.def.odr]/5, WP-4011).
                     let declared_ret = auto_ret.unwrap_or(ret);
                     let deferred_ret_l2r = ret_dep && !self.ast.types.is_reference(declared_ret);
-                    let final_e = self.act_on_full_expr_in(c, loc, deferred_ret_l2r);
+                    let final_e = self.with_selection_place(ret_place, |s| {
+                        s.act_on_full_expr_in(c, loc, deferred_ret_l2r)
+                    });
                     if self.in_template() {
                         self.note_expr_type_place(final_e, operand_place);
                     }
@@ -2093,28 +2109,12 @@ impl Sema<'_, '_> {
     /// function's declared return-type ref during same-class copy-init
     /// (WP-4790).
     fn return_operand_place(&self, e: ExprId) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        use kiln_ast::written_refs::SelectionPlace;
         if !self.ast.written_refs.subst_keys_on() {
             return None;
         }
-        let eloc = self.expr_loc(e);
-        let bloc = self.begin_loc(e);
-        if self.written_spec_key().is_some()
-            && let Some(sid) = self
-                .recent_spec_ref_at_loc(eloc)
-                .or_else(|| (bloc != eloc).then(|| self.recent_spec_ref_at_loc(bloc)).flatten())
-        {
-            return Some(SelectionPlace::Spec(sid));
-        }
-        if let Some(p) = self.current_selection_place() {
-            return Some(p);
-        }
-        self.recent_written_ref_at_loc(eloc, |_, _| true)
-            .or_else(|| {
-                (bloc != eloc).then(|| self.recent_written_ref_at_loc(bloc, |_, _| true)).flatten()
-            })
-            .or_else(|| self.recent_written_ref_in_span(self.expr_range(e)))
-            .map(SelectionPlace::Written)
+        self.current_selection_place()
+            .or_else(|| self.expr_type_place(e))
+            .or_else(|| self.func.as_ref().and_then(|f| self.decl_type_place(f.decl)))
     }
 
     /// Whether a local whose semantic context is `ctx` is declared in the
@@ -2151,10 +2151,16 @@ impl Sema<'_, '_> {
         if self.ast.types.is_dependent(ret) || self.expr_is_type_dependent(e) {
             return moved;
         }
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, f, None, loc, |s| {
+        let _ = f;
+        let tu = self.ast.tu;
+        let tl_mark = self.token_less_rollback_mark();
+        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             !s.is_err_expr(c)
         });
+        self.rollback_token_less(tl_mark);
         match r {
             Some((true, Ok(()))) => moved,
             Some((_, Err(Some(d))))

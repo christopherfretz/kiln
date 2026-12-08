@@ -112,15 +112,15 @@ impl Sema<'_, '_> {
         }
         let after = self.ast.written_refs.len();
         if before < after {
-            for i in before..after {
-                if let Some((id, _)) = self.ast.written_refs.entry_id_at(i) {
-                    self.ast.written_refs.link_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(id),
-                        &attempts,
-                    );
-                }
-            }
-            self.recycle_attempt_vec(attempts);
+            let places: Vec<_> = (before..after)
+                .filter_map(|i| {
+                    self.ast
+                        .written_refs
+                        .entry_id_at(i)
+                        .map(|(id, _)| kiln_ast::written_refs::SelectionPlace::Written(id))
+                })
+                .collect();
+            self.attach_selection_attempts_to_places(&places, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
@@ -148,28 +148,15 @@ impl Sema<'_, '_> {
             return;
         }
         let after = self.ast.written_refs.spec_len_raw();
-        let mut linked = false;
-        for i in before..after {
-            if let Some((sid, _)) = self.ast.written_refs.spec_id_at(i) {
-                self.ast.written_refs.link_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Spec(sid),
-                    &attempts,
-                );
-                if let Some(scope) = self.key_scopes.scopes.last_mut() {
-                    for &k in &attempts {
-                        if !scope.sfinae_attempt_keys.contains(&k) {
-                            scope.sfinae_attempt_keys.push(k);
-                        }
-                    }
-                }
-                linked = true;
-            }
-        }
-        if linked {
-            self.recycle_attempt_vec(attempts);
-        } else {
-            self.propagate_selection_attempts(attempts);
-        }
+        let places: Vec<_> = (before..after)
+            .filter_map(|i| {
+                self.ast
+                    .written_refs
+                    .spec_id_at(i)
+                    .map(|(sid, _)| kiln_ast::written_refs::SelectionPlace::Spec(sid))
+            })
+            .collect();
+        self.attach_selection_attempts_to_places(&places, attempts);
     }
 
     pub fn note_written_operator(

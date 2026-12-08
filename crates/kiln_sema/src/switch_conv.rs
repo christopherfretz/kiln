@@ -134,7 +134,7 @@ impl Sema<'_, '_> {
             viable.push((found, m));
         }
         let collecting = self.push_attempt_collector();
-        let saved_tl = self.key_scopes.last_udc_token_less.take();
+        let tl_mark = self.written_token_less_len();
         let mut out = None;
         if let Some(t) = target {
             if !unique {
@@ -160,19 +160,14 @@ impl Sema<'_, '_> {
             let call = self.call_conversion_function(cond, f, found, loc);
             out = Some(self.contextual_finish_conversion(call, to));
         }
-        let tl = self.key_scopes.last_udc_token_less.take();
-        if self.key_scopes.last_udc_token_less.is_none() {
-            self.key_scopes.last_udc_token_less = tl.or(saved_tl);
-        }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(tl_id) = tl {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                    attempts,
-                );
+            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                self.attach_selection_attempts(place, attempts);
+            } else if let Some(place) = self.expr_type_place(cond) {
+                self.attach_selection_attempts(place, attempts);
             } else {
-                self.attach_direct_selection_attempts(self.expr_loc(cond), attempts);
+                self.propagate_selection_attempts(attempts);
             }
         }
         out
@@ -366,7 +361,7 @@ impl Sema<'_, '_> {
         let at = self.begin_loc(e);
         let pty = conv::strip_cv(self, to);
         let collecting = self.push_attempt_collector();
-        let saved_tl = self.key_scopes.last_udc_token_less.take();
+        let tl_mark = self.written_token_less_len();
         let info = self.arg_info(e);
         let out = match self.try_implicit_conversion(&info, pty, IcsOptions::NONE) {
             Ics::Ambiguous { .. } => {
@@ -403,19 +398,14 @@ impl Sema<'_, '_> {
             }
             Ics::Ellipsis => None,
         };
-        let tl = self.key_scopes.last_udc_token_less.take();
-        if self.key_scopes.last_udc_token_less.is_none() {
-            self.key_scopes.last_udc_token_less = tl.or(saved_tl);
-        }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(tl_id) = tl {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                    attempts,
-                );
+            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                self.attach_selection_attempts(place, attempts);
+            } else if let Some(place) = self.expr_type_place(e) {
+                self.attach_selection_attempts(place, attempts);
             } else {
-                self.attach_direct_selection_attempts(at, attempts);
+                self.propagate_selection_attempts(attempts);
             }
         }
         out

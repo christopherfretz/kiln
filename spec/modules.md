@@ -5152,23 +5152,27 @@ record) and `owner` must be a non-parameter, non-scope declaration record
 (never `LEX_TU`, `Namespace`, or `Export`), guaranteeing neither scope
 owners nor prototype-to-prototype chains or cycles on import.
 
-Since WP-4790 (`IMAGE_VERSION = 183`), `place_attempts` follows `known_divergences`
-when substitution keys are on (`keys_on == true`). Each record is a
-`(place_kind:u8, place_idx:u32, key_idx:u32)` triple linking a live selection
-place (`0 = Written(entry)`, `1 = Spec(spec_row)`, `2 = TokenLess(tl_row)`,
-`3 = Subst(subst_key)`) to a carried `Deduction` or `PartialMatch` key
-(spec/ast.md §18.14.12). The reader validates bounds, non-empty `keys_on`,
-strictly increasing sorted order with no duplicates, attempt key kind
-(`Deduction`/`PartialMatch`), and absence of self-links (`place_kind == 3 &&
-place_idx == key_idx`), and remaps indices (merging into any already-committed
-key in the importer).
+Since WP-4790 (`IMAGE_VERSION = 183`), `nodes` also carries pattern-place tags
+`5 = DeclType(decl)`, `6 = Base(owner, loc)`, `7 = MemInit(ctor, loc)`, and
+`8 = ExprType(expr)` (remapped on import), and `place_attempts` plus
+`place_incomplete` follow `known_divergences` when substitution keys are on
+(`keys_on == true`). Each `place_attempts` record links a live selection place
+(`0 = Written(entry)`, `1 = Spec(spec_row)`, `2 = TokenLess(tl_row)`,
+`3 = Subst(subst_key)`, or `4 = SpecEntry { spec: decl_word, entry }`) to a
+carried `Deduction` or `PartialMatch` key (spec/ast.md §18.14.12). Each
+`place_incomplete` record is a `(key_idx:u32, reason:u8)` pair (`0 = Unplaced`,
+`1 = ConstEval`, `2 = DeductionGuide`). The reader validates bounds, non-empty
+`keys_on`, strictly increasing sorted order with no duplicates, attempt key kind
+(`Deduction`/`PartialMatch`), valid `place_incomplete` reasons, and absence of
+self-links (`place_kind == 3 && place_idx == key_idx`), and remaps indices
+(merging into any already-committed key in the importer).
 
 ```
 refs := len:u32 payload?                                  after extents; len 0: the table was off
 payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            entries:n (lo hi entity found enclosing qual udir adl: u32*8, role:u8 flags:u8 how:u8)*
            specs:n (entry spec entity found adl: u32*5, flags:u8 how:u8)*
-           nodes:n (0 entry:u32 expr:u32 | 1 entry:u32 ty:qref loc:u32 | 2 entry:u32 decl:u32)*
+           nodes:n (0 entry:u32 expr:u32 | 1 entry:u32 ty:qref loc:u32 | 2 entry:u32 decl:u32 | ... | 5 entry:u32 decl:u32 | 6 entry:u32 owner:u32 loc:u32 | 7 entry:u32 ctor:u32 loc:u32 | 8 entry:u32 expr:u32)*
            udirs:n (entry decl udir: u32*3)*
            leads:n (entry colon tilde spec close langle rangle expr spec_namespace: u32*9)*   tokens and namespace NONE when absent
            (found sets and rows, WP-2472)
@@ -5181,7 +5185,8 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            declared:n (entry:u32 declaration:u32)*
            proto_params:n (ctx owner loc name: u32*4, ty:qref, index:u16 flags:u16)*  since WP-4702 (IMAGE_VERSION 170)
            (dtor_companions, stmt_ord_routes, stmt_udirs, stmt_pattern_origins, known_divergences)
-           place_attempts:n (place_kind:u8, place_idx:u32, key_idx:u32)*  since WP-4790 (IMAGE_VERSION 183)
+           place_attempts:n (place_kind:u8, place_idx:u32, [spec:u32 if kind==4], key_idx:u32)*  since WP-4790 (IMAGE_VERSION 183)
+           place_incomplete:n (key_idx:u32, reason:u8)*         since WP-4790 (IMAGE_VERSION 183)
 path :=    0:u8 | 1:u8 directive:u32 | 2:u8 chain:u32
 ```
 
@@ -5998,7 +6003,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 182 (WP-4786) carries
+**Versioning and the fingerprint.** Version 183 (WP-4790) carries
+bidirectional selection-place attempt links (`place_attempts`, including
+`SpecEntry { spec, entry }`), `place_incomplete` flags, and pattern-place nodes
+(`DeclType`, `Base`, `MemInit`, `ExprType`) in `refs` (spec/ast.md §18.14.12).
+Version 182 (WP-4786) carries
 dependent range-for definition-context ordinary routes (`stmt_ord_routes`),
 using-directives (`stmt_udirs`), still-dependent pattern origins
 (`stmt_pattern_origins`), `TOKEN_LESS_DEPENDENT` flags, and unit-level

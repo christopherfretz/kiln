@@ -286,6 +286,12 @@ impl Sema<'_, '_> {
                 kiln_ast::written_refs::SelectionPlace::Written(w),
                 attempts,
             );
+            if let Some((built_callee, _)) = r {
+                self.note_expr_type_place(
+                    built_callee,
+                    Some(kiln_ast::written_refs::SelectionPlace::Written(w)),
+                );
+            }
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {

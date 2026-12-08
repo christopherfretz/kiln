@@ -915,7 +915,7 @@ impl Sema<'_, '_> {
             }
         }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        self.attach_or_stash_loc_attempts(loc, attempts);
+        self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
         }
@@ -988,7 +988,7 @@ impl Sema<'_, '_> {
             }
         }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        self.attach_or_stash_loc_attempts(loc, attempts);
+        self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
         }

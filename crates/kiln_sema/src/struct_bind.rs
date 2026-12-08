@@ -540,14 +540,14 @@ impl Sema<'_, '_> {
             let ts_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             match tl {
                 TupleLike::Error => {
-                    self.attach_direct_selection_attempts(loc, ts_attempts);
+                    self.propagate_selection_attempts(ts_attempts);
                     false
                 }
                 TupleLike::Yes(n, ts_class) => {
                     self.decompose_tuple(v, vty, dty, (n, ts_class), &bindings, ts_attempts)
                 }
                 TupleLike::No => {
-                    self.attach_direct_selection_attempts(loc, ts_attempts);
+                    self.propagate_selection_attempts(ts_attempts);
                     match self.ast.types.as_record(dty) {
                         Some(r) if !self.is_union(r) => {
                             self.decompose_members(v, dty, r, &bindings)
@@ -914,22 +914,36 @@ impl Sema<'_, '_> {
             self.wrong_number_of_bindings(v, dty, bindings.len(), n);
             return false;
         }
+        let vloc = self.ast.decls.get(v).loc();
+        let mut ts_attempts = ts_attempts;
+        let mut ts_place = None;
         if self.records_written_refs() {
-            let saved_tl = self.key_scopes.last_token_less.take();
+            let tl_mark = self.written_token_less_len();
             self.note_token_less_tuple_size(v, ts_class);
-            let tl = self.key_scopes.last_token_less.take();
-            if self.key_scopes.last_token_less.is_none() {
-                self.key_scopes.last_token_less = saved_tl;
-            }
+            ts_place = self.written_any_token_less_place_since(tl_mark).or_else(|| {
+                self.existing_token_less_place(
+                    vloc,
+                    kiln_ast::written_refs::TokenLessRole::TupleSize,
+                )
+            });
             if !ts_attempts.is_empty() {
-                if let Some(tl_id) = tl {
-                    self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                        ts_attempts,
-                    );
+                if let Some(place) = ts_place {
+                    self.attach_selection_attempts(place, ts_attempts);
                 } else {
-                    self.propagate_selection_attempts(ts_attempts);
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleSize,
+                        &mut ts_attempts,
+                    );
+                    if ts_attempts.is_empty() {
+                        self.recycle_attempt_vec(ts_attempts);
+                    } else {
+                        self.propagate_selection_attempts(ts_attempts);
+                    }
                 }
+            }
+            if ts_place.is_some() {
+                self.link_completion(ts_class, ts_place);
             }
         } else if !ts_attempts.is_empty() {
             self.propagate_selection_attempts(ts_attempts);
@@ -937,12 +951,11 @@ impl Sema<'_, '_> {
         if bindings.is_empty() {
             return true;
         }
-        let vloc = self.ast.decls.get(v).loc();
         let get = self.intern("get");
         // The member `get` is used if lookup in E finds a function
         // template whose first template parameter is a non-type one.
         let mut member_get = false;
-        if self.require_complete_silent(dty, vloc)
+        if self.with_selection_place(ts_place, |s| s.require_complete_silent(dty, vloc))
             && let Some(r) = self.ast.types.as_record(dty)
             && let Some(def) = self.ast.definition(r)
         {
@@ -1021,7 +1034,13 @@ impl Sema<'_, '_> {
                 return None;
             }
             let m = self.act_on_member_template_args(m, targs);
-            self.act_on_call(m, &[], loc, loc)
+            let collecting = self.push_attempt_collector();
+            let call = self.act_on_call(m, &[], loc, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(call, attempts);
+            }
+            call
         } else {
             let mut found = Vec::new();
             self.adl_lookup_dn(DeclName::ident(get), &[e], loc, &mut found);
@@ -1054,56 +1073,87 @@ impl Sema<'_, '_> {
             call
         };
         if self.is_err_expr(call) && !recoverable {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
             return None;
         }
         let collecting = self.push_attempt_collector();
         let te_res = self.tuple_element_type(loc, i as u64, dty);
         let te_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let Some((t, te_class)) = te_res else {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
             self.propagate_selection_attempts(te_attempts);
             return None;
         };
+        let vloc = self.ast.decls.get(v).loc();
+        let mut te_attempts = te_attempts;
         if self.records_written_refs() {
-            let saved_tl = self.key_scopes.last_token_less.take();
+            let tl_mark = self.written_token_less_len();
             self.note_token_less_tuple_element(v, i as u32, te_class);
-            let tl = self.key_scopes.last_token_less.take();
-            if self.key_scopes.last_token_less.is_none() {
-                self.key_scopes.last_token_less = saved_tl;
-            }
+            let te_place = self.written_any_token_less_place_since(tl_mark).or_else(|| {
+                self.existing_token_less_place(
+                    vloc,
+                    kiln_ast::written_refs::TokenLessRole::TupleElement,
+                )
+            });
             if !te_attempts.is_empty() {
-                if let Some(tl_id) = tl {
-                    self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                        te_attempts,
-                    );
+                if let Some(place) = te_place {
+                    self.attach_selection_attempts(place, te_attempts);
                 } else {
-                    self.propagate_selection_attempts(te_attempts);
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleElement,
+                        &mut te_attempts,
+                    );
+                    if te_attempts.is_empty() {
+                        self.recycle_attempt_vec(te_attempts);
+                    } else {
+                        self.propagate_selection_attempts(te_attempts);
+                    }
                 }
+            }
+            if te_place.is_some() {
+                self.link_completion(te_class, te_place);
             }
         } else if !te_attempts.is_empty() {
             self.propagate_selection_attempts(te_attempts);
         }
         if self.is_err_expr(call) {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
             return Some(false);
         }
         if self.records_written_refs() {
-            let saved_tl = self.key_scopes.last_token_less.take();
+            let tl_mark = self.written_token_less_len();
             self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
-            let tl = self.key_scopes.last_token_less.take();
-            if self.key_scopes.last_token_less.is_none() {
-                self.key_scopes.last_token_less = saved_tl;
-            }
-            let attempts = self.take_expr_attempts(call);
+            let mut attempts = self.take_expr_attempts(call);
             if !attempts.is_empty() {
-                if let Some(tl_id) = tl {
-                    self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                        attempts,
-                    );
+                if let Some(place) =
+                    self.written_any_token_less_place_since(tl_mark).or_else(|| {
+                        self.existing_token_less_place(
+                            vloc,
+                            kiln_ast::written_refs::TokenLessRole::Get,
+                        )
+                    })
+                {
+                    self.attach_selection_attempts(place, attempts);
                 } else {
-                    self.propagate_selection_attempts(attempts);
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::Get,
+                        &mut attempts,
+                    );
+                    if attempts.is_empty() {
+                        self.recycle_attempt_vec(attempts);
+                    } else {
+                        self.propagate_selection_attempts(attempts);
+                    }
                 }
             }
+        } else {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
         }
         let is_lvalue = self.ast.exprs.get(call).value_category() == ValueCategory::LValue;
         let ref_ty = if is_lvalue {

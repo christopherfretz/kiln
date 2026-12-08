@@ -180,25 +180,7 @@ impl Sema<'_, '_> {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
         }
         if !attempts.is_empty() {
-            if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty()
-            {
-                self.propagate_selection_attempts(attempts);
-            } else {
-                let mut place = self.current_selection_place();
-                if place.is_none() {
-                    for &(_, arg_loc) in args {
-                        if let Some(id) = self.recent_written_ref_at_loc(arg_loc, |_, _| true) {
-                            place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-                            break;
-                        }
-                    }
-                }
-                if let Some(p) = place {
-                    self.attach_selection_attempts(p, attempts);
-                } else {
-                    self.propagate_selection_attempts(attempts);
-                }
-            }
+            self.propagate_selection_attempts(attempts);
         }
         if self.ast.decl_extents.is_on() {
             let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
@@ -558,11 +540,13 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.enter_unevaluated();
             let l = operand(s, a.0);
             let r = operand(s, b.0);
             let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
             s.exit_unevaluated();
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             !s.is_err_expr(e) && s.init_check_holds(check, e)
         });
         self.ctx = saved;
@@ -623,6 +607,7 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.enter_unevaluated();
             let ops: Vec<ExprId> =
                 args[1..].iter().map(|&(q, at)| s.declval_operand(q, at)).collect();
@@ -638,6 +623,7 @@ impl Sema<'_, '_> {
             // for the nothrow form.
             let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
             s.exit_unevaluated();
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             !s.is_err_expr(e) && s.init_check_holds(check, e)
         });
         self.ctx = saved;
@@ -780,10 +766,12 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.enter_unevaluated();
             let op = s.builder().opaque_value_of(fty, vc, from.1);
             let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
             s.exit_unevaluated();
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
         });
         self.ctx = saved;
@@ -844,6 +832,7 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.enter_unevaluated();
             let op = s.builder().opaque_value_of(fty, vc, from.1);
             let init = if t == TypeTrait::ReferenceConvertsFromTemporary {
@@ -853,6 +842,7 @@ impl Sema<'_, '_> {
             };
             let e = s.perform_init(to.0, init, loc, false);
             s.exit_unevaluated();
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
         });
         self.ctx = saved;

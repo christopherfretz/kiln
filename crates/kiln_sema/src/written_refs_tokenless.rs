@@ -353,7 +353,7 @@ impl Sema<'_, '_> {
     ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let found = found.map(|f| self.ast.first(f)).filter(|&f| Some(f) != entity);
         let holder = Some(self.token_less_holder(cause, spec));
-        let id = self.ast.written_refs.push_token_less(TokenLessSelection {
+        self.ast.written_refs.push_token_less(TokenLessSelection {
             cause,
             loc,
             holder,
@@ -367,11 +367,7 @@ impl Sema<'_, '_> {
             role,
             how,
             flags,
-        });
-        if let Some(tl_id) = id {
-            self.key_scopes.last_token_less = Some(tl_id);
-        }
-        id
+        })
     }
 
     /// Pushes one token-less selection row after applying template/pattern
@@ -988,7 +984,7 @@ impl Sema<'_, '_> {
         ord_set: Option<OperSetId>,
         pattern_stmt: Option<StmtId>,
     ) {
-        let saved_tl = self.key_scopes.last_token_less.take();
+        let tl_mark = self.written_token_less_len();
         let mut attempts = self.take_expr_attempts(e);
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
@@ -1002,7 +998,6 @@ impl Sema<'_, '_> {
         }
         let n = *self.ast.exprs.get(x);
         if n.is_type_dependent() || self.is_err_expr(x) {
-            self.key_scopes.last_token_less = saved_tl;
             self.propagate_selection_attempts(attempts);
             return;
         }
@@ -1064,7 +1059,6 @@ impl Sema<'_, '_> {
             ExprKind::BinaryOperator => {
                 let bop = self.ast.exprs.binary_op(x);
                 if matches!(bop, BinaryOp::PtrMemD | BinaryOp::Assign) {
-                    self.key_scopes.last_token_less = saved_tl;
                     self.propagate_selection_attempts(attempts);
                     return;
                 }
@@ -1160,20 +1154,121 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let tl = self.key_scopes.last_token_less.take();
-        if self.key_scopes.last_token_less.is_none() {
-            self.key_scopes.last_token_less = saved_tl;
-        }
         if !attempts.is_empty() {
-            if let Some(tl_id) = tl {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                    attempts,
-                );
+            if let Some(place) = self
+                .written_token_less_place_since(tl_mark, |r| r == role)
+                .or_else(|| self.existing_token_less_place(loc, role))
+            {
+                self.attach_selection_attempts(place, attempts);
             } else {
-                self.propagate_selection_attempts(attempts);
+                self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
+                if attempts.is_empty() {
+                    self.recycle_attempt_vec(attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
             }
         }
+    }
+
+    /// True if `candidate` is an enclosing specialization of `spec` (matching
+    /// [`Self::has_enclosing_token_less`]).
+    fn is_enclosing_token_less_spec(&self, spec: DeclId, candidate: DeclId) -> bool {
+        let mut cur = self
+            .ast
+            .decls
+            .cold
+            .closure_owner
+            .get(spec)
+            .copied()
+            .or_else(|| self.ast.decls.get(spec).ctx());
+        for _ in 0..16 {
+            let Some(c) = cur else { break };
+            let first = self.ast.first(c);
+            if first != spec && first == candidate {
+                return true;
+            }
+            cur = self
+                .ast
+                .decls
+                .cold
+                .closure_owner
+                .get(c)
+                .copied()
+                .or_else(|| self.ast.decls.get(c).ctx());
+        }
+        false
+    }
+
+    /// Drops attempt keys that are already linked to an existing pattern-level
+    /// or enclosing `TokenLess` row at `(loc, role)` when
+    /// `resolve_token_less_spec` skipped emitting a duplicate per-spec row for
+    /// a non-dependent construct inside a template body.
+    pub(crate) fn retain_unlinked_for_enclosing_token_less(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        attempts: &mut Vec<kiln_ast::written_refs::SubstKeyId>,
+    ) {
+        if attempts.is_empty() || !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let Some(spec) = self.written_spec_key() else {
+            return;
+        };
+        let len = self.ast.written_refs.token_less_len_raw();
+        let mut enclosing_places = Vec::new();
+        for i in (0..len).rev() {
+            let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
+            if tl.loc != loc || tl.role != role {
+                continue;
+            }
+            let is_enclosing = tl.spec.is_none()
+                || self.is_enclosing_token_less_spec(spec, self.ast.first(tl.spec.unwrap()));
+            if is_enclosing {
+                enclosing_places.push(kiln_ast::written_refs::SelectionPlace::TokenLess(id));
+            }
+        }
+        if enclosing_places.is_empty() {
+            return;
+        }
+        attempts.retain(|&k| {
+            let places = self.ast.written_refs.subst_attempt_places(k);
+            !enclosing_places.iter().any(|p| places.contains(p))
+        });
+    }
+
+    /// Finds an existing live `TokenLess` row at `(loc, role)` belonging to the
+    /// current home (used when `resolve_token_less_spec` skipped a duplicate row).
+    pub(crate) fn existing_token_less_place(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let home = self.selection_home();
+        let len = self.ast.written_refs.token_less_len_raw();
+        for i in (0..len).rev() {
+            let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
+            if tl.loc != loc || tl.role != role {
+                continue;
+            }
+            let home_ok = match home {
+                crate::written_keys::SelectionHome::Unit => tl.spec.is_none(),
+                crate::written_keys::SelectionHome::Entity { entity, synth_class } => {
+                    tl.spec.is_some_and(|s| self.ast.first(s) == entity)
+                        || (synth_class.is_some() && tl.spec.is_none())
+                }
+                crate::written_keys::SelectionHome::Key(_) => true,
+                crate::written_keys::SelectionHome::Exempt(_) => false,
+            };
+            if home_ok {
+                return Some(kiln_ast::written_refs::SelectionPlace::TokenLess(id));
+            }
+        }
+        None
     }
 
     // -- 1. Range-for (§18.15.2) ---------------------------------------------
@@ -1593,7 +1688,7 @@ impl Sema<'_, '_> {
         } else {
             self.ast.spec_info(f).map(|(_, i)| self.ast.first(i.template)).filter(|&t| t != entity)
         };
-        let id = self.push_token_less_row(
+        self.push_token_less_row(
             TokenLessCause::Expr(cast),
             loc,
             TokenLessRole::ConversionFunction,
@@ -1605,11 +1700,7 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        );
-        if id.is_some() {
-            self.key_scopes.last_udc_token_less = id;
-        }
-        id
+        )
     }
 
     /// Records an implicit converting constructor call (`cause` is either the
@@ -1626,7 +1717,7 @@ impl Sema<'_, '_> {
         let ctor = self.ast.exprs.constructor(ctor_expr);
         let loc = self.ast.exprs.get(cause_expr).loc();
         let (entity, found) = self.written_fn_found(ctor);
-        let id = self.push_token_less_row(
+        self.push_token_less_row(
             TokenLessCause::Expr(cause_expr),
             loc,
             TokenLessRole::ConvertingCtor,
@@ -1638,11 +1729,7 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        );
-        if id.is_some() {
-            self.key_scopes.last_udc_token_less = id;
-        }
-        id
+        )
     }
 
     /// Records a built-in implicit standard conversion `cast` at `loc`.

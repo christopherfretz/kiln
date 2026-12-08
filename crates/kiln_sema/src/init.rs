@@ -470,9 +470,8 @@ impl Sema<'_, '_> {
                 kiln_ast::written_refs::SelectionPlace::TokenLess(id),
                 attempts,
             );
-        } else if let Some(at) = direct_at {
-            self.attach_direct_selection_attempts(at, attempts);
         } else {
+            let _ = direct_at;
             self.propagate_selection_attempts(attempts);
         }
     }
@@ -808,7 +807,7 @@ impl Sema<'_, '_> {
             self.ovl.lists.pop();
             if collecting {
                 let attempts = self.pop_attempt_collector();
-                self.attach_direct_selection_attempts(at, attempts);
+                self.propagate_selection_attempts(attempts);
             }
             return None;
         }
@@ -817,7 +816,7 @@ impl Sema<'_, '_> {
         self.ovl.lists.pop();
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_direct_selection_attempts(at, attempts);
+            self.propagate_selection_attempts(attempts);
         }
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
@@ -2762,10 +2761,7 @@ impl Sema<'_, '_> {
                                     let bad = self.try_implicit_conversion(&a, ty, opts).is_bad();
                                     if collecting {
                                         let attempts = self.pop_attempt_collector();
-                                        self.attach_direct_selection_attempts(
-                                            self.begin_loc(e),
-                                            attempts,
-                                        );
+                                        self.propagate_selection_attempts(attempts);
                                     }
                                     bad
                                 }

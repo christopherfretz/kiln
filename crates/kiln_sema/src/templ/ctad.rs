@@ -2187,7 +2187,7 @@ impl Sema<'_, '_> {
             declared, args, braced, how, init, loc, name_loc, name, tmpl, &guides,
         );
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        self.attach_or_stash_loc_attempts(name_loc, attempts);
+        self.propagate_selection_attempts(attempts);
         out
     }
 

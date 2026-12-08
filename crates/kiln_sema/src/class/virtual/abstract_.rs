@@ -139,7 +139,10 @@ impl Sema<'_, '_> {
         let fty = n.ty().unwrap_or(QualType::ERROR);
         if let Some(p) = self.ast.types.proto(fty) {
             let ret = p.ret();
-            self.require_non_abstract(n.loc(), ret, AbstractUse::Return);
+            let ret_place = self.decl_type_place(f);
+            self.with_selection_place(ret_place, |s| {
+                s.require_non_abstract(n.loc(), ret, AbstractUse::Return);
+            });
         }
         let params: Vec<DeclId> = self
             .ast
@@ -154,7 +157,10 @@ impl Sema<'_, '_> {
             }
             let loc = self.ast.decls.cold.begin_loc.get(p).copied().unwrap_or(pn.loc());
             let pty = pn.ty().unwrap_or(QualType::ERROR);
-            self.require_non_abstract(loc, pty, AbstractUse::Param);
+            let param_place = self.decl_type_place(p);
+            self.with_selection_place(param_place, |s| {
+                s.require_non_abstract(loc, pty, AbstractUse::Param);
+            });
         }
     }
 

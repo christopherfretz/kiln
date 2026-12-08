@@ -165,6 +165,10 @@ impl Sema<'_, '_> {
     /// Records the expression or member name written at `range`, which
     /// built `e` (`None`: nothing was built), with qualifier `q`; `member`
     /// when it was written after `.` or `->`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "records written name reference and drains stashed attempts"
+    )]
     pub fn note_written_name(
         &mut self,
         e: Option<ExprId>,
@@ -282,6 +286,15 @@ impl Sema<'_, '_> {
             range.lo,
         );
         self.note_template_name_place(id, e, peeled_expr);
+        if let Some(ex) = e {
+            let attempts = self.take_expr_attempts(ex);
+            if !attempts.is_empty() {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Written(id),
+                    attempts,
+                );
+            }
+        }
         Some(id)
     }
 
@@ -291,8 +304,7 @@ impl Sema<'_, '_> {
         e: Option<ExprId>,
         peeled_expr: Option<ExprId>,
     ) {
-        if self.in_template()
-            && self.ast.written_refs.subst_keys_on()
+        if self.ast.written_refs.subst_keys_on()
             && let Some(ex) = e
         {
             let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
@@ -2000,6 +2012,73 @@ impl Sema<'_, '_> {
             }
         }
 
+        for &(place, key, owner) in wr.rejected_attempt_links() {
+            let at = sm.spelling_loc(
+                wr.subst_keys()
+                    .nth(key.index())
+                    .map_or(Loc::INVALID, |(_, k)| self.ast.decls.get(k.template).loc()),
+            );
+            emit_err(
+                at,
+                format!(
+                    "selection attempt link ({place:?}, key {}) rejected by sink for owner {owner:?}",
+                    key.index()
+                ),
+            );
+        }
+
+        for &(loc, key) in wr.dangling_handovers() {
+            emit_err(
+                sm.spelling_loc(loc),
+                format!(
+                    "dangling expression attempt hand-over for key {} left at end of home",
+                    key.index()
+                ),
+            );
+        }
+        for (_, loc, keys) in self.key_scopes.expr_attempts.values() {
+            for &key in keys {
+                emit_err(
+                    sm.spelling_loc(*loc),
+                    format!(
+                        "dangling expression attempt hand-over for key {} left at end of TU",
+                        key.index()
+                    ),
+                );
+            }
+        }
+
+        for &(place, key, range) in wr.verify_link_ranges() {
+            if !wr.is_selection_place_live(place) || !wr.subst_attempts_at(place).contains(&key) {
+                continue;
+            }
+            let place_loc = match place {
+                kiln_ast::written_refs::SelectionPlace::Written(id) => wr.get(id).range.lo,
+                kiln_ast::written_refs::SelectionPlace::Spec(id) => {
+                    wr.get(wr.spec(id).entry).range.lo
+                }
+                kiln_ast::written_refs::SelectionPlace::SpecEntry { entry, .. } => {
+                    wr.get(entry).range.lo
+                }
+                kiln_ast::written_refs::SelectionPlace::TokenLess(id) => wr.token_less(id).loc,
+                kiln_ast::written_refs::SelectionPlace::Subst(_) => continue,
+            };
+            if let (Some((pf, po)), Some((lf, lo)), Some((hf, hi))) = (
+                sm.offset_of(sm.expansion_loc(place_loc)),
+                sm.offset_of(sm.expansion_loc(range.lo)),
+                sm.offset_of(sm.expansion_loc(range.hi)),
+            ) && (pf != lf || pf != hf || po < lo || po > hi)
+            {
+                emit_err(
+                    sm.spelling_loc(place_loc),
+                    format!(
+                        "selection attempt link ({place:?}, key {}) lies outside attaching construct range",
+                        key.index()
+                    ),
+                );
+            }
+        }
+
         for (place, key) in wr.selection_attempt_links() {
             let at = sm.spelling_loc(
                 wr.subst_keys()
@@ -2011,6 +2090,18 @@ impl Sema<'_, '_> {
                     at,
                     format!(
                         "selection attempt forward link from dead/out-of-range place {:?} to key {}",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+            if let kiln_ast::written_refs::SelectionPlace::SpecEntry { spec, .. } = place
+                && self.ast.first(spec) != spec
+            {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt SpecEntry place {:?} for key {} uses non-canonical spec decl",
                         place,
                         key.index()
                     ),
@@ -2137,7 +2228,23 @@ impl Sema<'_, '_> {
                         );
                     }
                 }
-                if attempt_places.is_empty() && wr.subst_keys_complete() {
+                if let Some(reason) = wr.subst_place_incomplete(id)
+                    && !reason.is_exempt()
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} ({:?}, {:?}) is marked PLACE_INCOMPLETE (unplaced)",
+                            id.index(),
+                            k.kind,
+                            k.outcome
+                        ),
+                    );
+                }
+                if attempt_places.is_empty()
+                    && wr.subst_place_incomplete(id).is_none()
+                    && wr.subst_keys_complete()
+                {
                     emit_err(
                         at,
                         format!(
@@ -2148,16 +2255,28 @@ impl Sema<'_, '_> {
                         ),
                     );
                 }
-            } else if !attempt_places.is_empty() {
-                emit_err(
-                    at,
-                    format!(
-                        "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
-                        id.index(),
-                        k.kind,
-                        attempt_places.len()
-                    ),
-                );
+            } else {
+                if !attempt_places.is_empty() {
+                    emit_err(
+                        at,
+                        format!(
+                            "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
+                            id.index(),
+                            k.kind,
+                            attempt_places.len()
+                        ),
+                    );
+                }
+                if wr.subst_place_incomplete(id).is_some() {
+                    emit_err(
+                        at,
+                        format!(
+                            "non-attempt key {} ({:?}) unexpectedly carries PLACE_INCOMPLETE",
+                            id.index(),
+                            k.kind
+                        ),
+                    );
+                }
             }
 
             let Some(stored) = k.unaccounted() else {
@@ -5251,22 +5370,6 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
         self.note_specifier_member_routes(id, qualifier, None);
-        if !self.key_scopes.loc_attempts.is_empty() {
-            if let Some(attempts) = self.key_scopes.loc_attempts.remove(&written_lo) {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(id),
-                    attempts,
-                );
-            }
-            if range.lo != written_lo
-                && let Some(attempts) = self.key_scopes.loc_attempts.remove(&range.lo)
-            {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(id),
-                    attempts,
-                );
-            }
-        }
         Some(id)
     }
 

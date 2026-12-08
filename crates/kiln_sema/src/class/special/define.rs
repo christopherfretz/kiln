@@ -354,6 +354,7 @@ impl Sema<'_, '_> {
             self.synth_noted.set(0);
         }
         self.synth.pop();
+        self.check_dangling_expr_attempts_on_home_exit();
         self.ctx = saved.ctx;
         self.func = saved.func;
         self.cleanup = saved.cleanup;
@@ -1160,10 +1161,17 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let field_place = if self.current_selection_place().is_none()
-            && let InitEntity::Field(f) = entity
-        {
-            self.decl_type_place(f)
+        let field_place = if self.current_selection_place().is_none() {
+            match entity {
+                InitEntity::Field(f) => self.decl_type_place(f),
+                InitEntity::Base { .. } => self
+                    .synth
+                    .last()
+                    .and_then(|s| self.ast.decls.get(s.member).ctx())
+                    .or_else(|| self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx()))
+                    .and_then(|owner| self.base_type_place(owner, class)),
+                InitEntity::Var => None,
+            }
         } else {
             None
         };

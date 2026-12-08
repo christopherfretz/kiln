@@ -167,7 +167,7 @@ impl Sema<'_, '_> {
         }
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_direct_selection_attempts(Loc::INVALID, attempts);
+            self.propagate_selection_attempts(attempts);
         }
         r
     }

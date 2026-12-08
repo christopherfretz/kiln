@@ -12923,19 +12923,63 @@ there — including failed, rejected, SFINAE-discarded, overloaded-operator,
 ADL-only, constructor-template (copy-, direct-, and list-initialization),
 special-member, type-trait, and partial-specialization match attempts:
 
-- **Place identity (`SelectionPlace`):** one of `Written(WrittenRefId)` (a
-  written call, operator, conversion, type, mem-initializer, or template-id
-  reference), `Spec(SpecRefId)` (a per-specialization row of a dependent call,
-  operator, type, mem-initializer, or template-id), `TokenLess(TokenLessId)` (a
-  compiler-initiated selection row such as a converting constructor, conversion
-  function, range-for hook, structured-binding hook, allocator, coroutine hook,
-  or defaulted comparison member, §18.15), or `Subst(SubstKeyId)` (an enclosing
-  substitution key whose own substitution tried the candidate, such as a
-  concept satisfaction, alias, default argument, NTTP type, partial match, or
-  outer deduction).
+- **Place identity (`SelectionPlace`):** one of:
+  - `Written(WrittenRefId)` — a written call, operator, conversion, type,
+    mem-initializer, base specifier, or template-id reference in top-level /
+    non-template code (or a field/base entry of a non-template class inside its
+    synthesized special member);
+  - `Spec(SpecRefId)` — a per-specialization row of a dependent call, operator,
+    type, or template-id resolved inside a template specialization;
+  - `SpecEntry { spec: DeclId, entry: WrittenRefId }` — a per-specialization
+    place for a dependent construct inside specialization `spec` that has no
+    `SpecRef` row of its own (such as direct-initialization `T x(42)`, functional
+    cast `T(43)`, mem-initializer, field, base specifier, or dependent NNS
+    component), avoiding both row-set churn and cross-specialization sharing;
+  - `TokenLess(TokenLessId)` — a compiler-initiated selection row such as a
+    converting constructor, conversion function, range-for hook, structured-binding
+    hook, allocator, coroutine hook, or defaulted comparison member (§18.15);
+  - `Subst(SubstKeyId)` — an enclosing substitution key whose own substitution
+    tried the candidate (concept satisfaction, alias, default argument, NTTP
+    type, partial match, or outer deduction).
+- **Home derivation (`selection_home`) and checked sink (`link_attempt`):**
+  every attempt belongs to a single home derived purely from the active
+  instantiation frame stack (`inst.stack.frames`), synthesized special-member
+  stack (`synth`), and constant-evaluation re-entry stamps (`lend_oven`):
+  `Exempt(ConstEval)` (constant evaluation outside any instantiation/synth
+  frame), `Exempt(DeductionGuide)` (implicit deduction-guide building),
+  `Key(scope)` (innermost recording key scope), `Entity { entity, synth_class }`
+  (innermost entity instantiation or synthesized member body), or `Unit`
+  (top-level parsing/checking). A single checked sink
+  `Ast::link_attempt(place, key, owner, range)` rejects any place whose owning
+  entity does not match the attempt's home (recording the mismatch and marking
+  the key `PLACE_INCOMPLETE`), so attempts inside a cached specialization or
+  synthesized member can never leak outward to the caller, requester, or an
+  enclosing scope.
+- **Routing rules (R1–R5):**
+  - *R1 (direct note):* attempts noted in `Exempt(r)` mark `PLACE_INCOMPLETE(r)`;
+    attempts in `Key(s)` go to the innermost collector in `s` or `s.attempt_keys`;
+    attempts in `Unit`/`Entity` go to the innermost collector or declared place
+    opened without crossing a home boundary, else mark `PLACE_INCOMPLETE(Unplaced)`.
+  - *R2 (explicit collectors):* selection sites push an explicit collector and
+    attach its attempts to the construct's own place; if a key scope closes
+    without committing a key, its attempts return to the collector open when
+    the scope opened (or the enclosing home).
+  - *R3 (completions):* every site requiring a class or variable specialization
+    `C` complete links `C`'s `PartialMatch` keys at that site's declared place
+    inside the site's own home, regardless of whether `C` was newly instantiated
+    or reused from cache.
+  - *R4 (carried pattern places):* dependent declarations, bases,
+    mem-initializers, and expressions record their pattern `WrittenRefId` in
+    `PatternNode::{DeclType, Base, MemInit, ExprType}` (carried through PCH
+    snapshots and BMI images) so specializations resolve `SpecEntry` places
+    deterministically across textual includes, PCH, and module images.
+  - *R5 (boundary stamps):* collectors, declared places, and `expr_attempts`
+    hand-overs are stamped with `(frames, synth, keys)` depths so they never
+    cross a home boundary, and any `expr_attempts` hand-over that survives home
+    exit or end-of-TU is flagged as a dangling hand-over by the verifier.
 - **Per-construct place rule:** every attempt links to the exact real
-  `SelectionPlace` of the selection site — never to an unrelated earlier
-  declaration or heuristic scan:
+  `SelectionPlace` of the selection site inside its own home — never to an
+  unrelated earlier declaration, requester, or caller:
   - *Ordinary, ADL, member, qualified, and overloaded-operator calls:*
     `Written(WrittenRefId)` in non-dependent code, or `Spec(SpecRefId)` for a
     dependent call or operator resolved during template instantiation.
@@ -12951,62 +12995,64 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Same-class copy-initialization* (which has no `ConvertingCtor` token-less
     row per §18.15.2, e.g., when a templated constructor `M(T&&)` is tried
     alongside `M(const M&)`):
-    - `return e;`: its own per-return site place — the `Spec(SpecRefId)` or
-      `Written(WrittenRefId)` of the return operand `e` at that `return`
-      statement (so multiple `return` statements in one function never share
-      the function's declared return-type ref; falling back to the declared
-      return-type ref only when `e` contains no written reference, such as
-      `return *this;`).
-    - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` of
-      the declarator's type specifier `M`.
+    - `return e;`: its own per-return site place — the `Spec(SpecRefId)`,
+      `SpecEntry`, or `Written(WrittenRefId)` of the return operand `e` at that
+      `return` statement (falling back to the declared return-type ref only when
+      `e` contains no written reference, such as `return *this;` or `return { ... };`).
+    - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` (or
+      `SpecEntry` inside a specialization) of the declarator's type specifier `M`.
     - call-argument copy-initialization `take(r)`: the call site's
-      `Written(WrittenRefId)` (or `Spec(SpecRefId)` inside an instantiation).
+      `Written(WrittenRefId)` (or `Spec(SpecRefId)` / `SpecEntry` inside an instantiation).
   - *Other compiler-initiated selections* (range-for hooks, structured-binding
     hooks, `new`/`delete` allocators, coroutine hooks, and defaulted comparison
     members): `TokenLess(TokenLessId)` of that hook's row (§18.15).
   - *Direct-initialization, direct-list-initialization, default/value
     initialization, explicit/functional casts, `new T(...)`, `sizeof(T)`,
     mem-initializers, and implicit special-member subobject operations:* the
-    exact `Written(WrittenRefId)` of the constructed type specifier, cast
+    exact `Written(WrittenRefId)` in non-template code (or inside a non-template
+    class's synthesized special member) of the constructed type specifier, cast
     target type, allocated type, `sizeof` operand type, mem-initializer target,
     field type, or base specifier at that site. Inside template instantiations,
-    dependent direct-initialization, casts, `new`, and `sizeof` expressions
-    (such as `T(42)`, `Box<T> b(t)`, `new T(...)`, and `sizeof(SP<T, ...>)`)
-    link to the template pattern's `Written(WrittenRefId)` ref at that
-    construct (or `Spec(SpecRefId)` when a per-specialization row exists, such
-    as a dependent NNS or member call).
+    these constructs link to `SpecEntry { spec, entry }` (or `Spec(SpecRefId)`
+    when a per-specialization row exists).
   - *Class and variable template partial-specialization selection
     (`PartialMatch`):* the exact completing or selecting site where partial
     specialization matching or cached reuse of the completed specialization
-    occurred (`Written(WrittenRefId)` or `Spec(SpecRefId)` at a completing NNS
-    `S<T>::m`, `sizeof(S<T>)`, member access `p->m`, base specifier,
-    object/field/parameter/return completion, explicit instantiation, or
-    variable template specialization `V<T>`). Incomplete class mentions such as
-    `S<int *> *p;` that do not complete the specialization are not linked.
+    occurred (`Written(WrittenRefId)`, `Spec(SpecRefId)`, or `SpecEntry` at a
+    completing NNS `S<T>::m`, `sizeof(S<T>)`, member access `p->m`, base
+    specifier, object/field/parameter/return completion, explicit instantiation,
+    or variable template specialization `V<T>`). Incomplete class mentions such
+    as `S<int *> *p;` that do not complete the specialization are not linked.
   - *Nested attempts inside another keyed substitution:* `Subst(outer_key)` of
     the innermost active `KeyScope` (`Satisfaction`, `Alias`, `DefaultArg`,
-    `NttpType`, `PartialMatch`, or outer `Deduction`). For downstream
-    comparison, "the selection at `Subst(outer_key)`" means the committed
-    result of `outer_key` itself (its `SubstOutcome`, its failure point when
-    `Failed`, its root/result for `Alias`/`DefaultArg`/`Satisfaction`, and —
-    when `outer_key` is itself a `Deduction` or `PartialMatch` key —
-    recursively the selections at all of `outer_key`'s own linked places).
-- **All-places comparison rule:** when a `Deduction` or `PartialMatch` key has
-  multiple linked places in `subst_attempt_places(key)` (from repeated calls,
-  repeated conversions, or cached specialization reuse across sites), a
-  downstream consumer accepting a difference in that attempt key (such as an
-  added, dropped, or differently-failing candidate) **must** verify that the
-  selection compares equal at **all** linked places — never at only one place.
-- **Bidirectional O(1) lookup and storage:** links are stored inside
-  `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace` and `SubstKeyId`
-  using inline-one `SmallIds` payloads), keeping `WrittenRef` (28 bytes),
+    `NttpType`, `PartialMatch`, or outer `Deduction`). For comparison, "the
+    selection at `Subst(outer_key)`" means the committed result of `outer_key`
+    itself (its `SubstOutcome`, its failure point when `Failed`, its root/result
+    for `Alias`/`DefaultArg`/`Satisfaction`, and — when `outer_key` is itself a
+    `Deduction` or `PartialMatch` key — recursively the selections at all of
+    `outer_key`'s own linked places).
+- **Completeness and `PLACE_INCOMPLETE` rule:** every `Deduction` or
+  `PartialMatch` key that carries `PLACE_INCOMPLETE` (whether `Unplaced`,
+  `ConstEval` for constant evaluation outside any frame, or `DeductionGuide` for
+  implicit deduction-guide building), or that has no linked place, **proves
+  nothing** — any difference in such a key must be treated as a real change.
+  When a `Deduction` or `PartialMatch` key has no `PLACE_INCOMPLETE` flag and
+  multiple linked places in `subst_attempt_places(key)`, a consumer accepting a
+  difference in that attempt key **must** verify that the selection compares
+  equal at **all** linked places — never at only one place.
+- **Bidirectional O(1) lookup and storage:** links and `place_incomplete` flags
+  are stored inside `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace`
+  and `SubstKeyId` using inline-one `SmallIds` payloads, plus a sparse
+  `FxHashMap<SubstKeyId, PlaceIncomplete>`), keeping `WrittenRef` (28 bytes),
   `SpecRef` (36 bytes), `TokenLessSelection` (48 bytes), and `SubstKey` (24
-  bytes) unchanged and allocating nothing when `-fkiln-written-ref-keys` is
-  off. `Ast::subst_attempts_at(place)` / `WrittenRefs::subst_attempts_at(place)`
+  bytes) unchanged and allocating nothing when `-fkiln-written-ref-keys` is off.
+  `Ast::subst_attempts_at(place)` / `WrittenRefs::subst_attempts_at(place)`
   returns the `Deduction`/`PartialMatch` keys tried at `place`;
   `Ast::subst_attempt_places(key)` / `WrittenRefs::subst_attempt_places(key)`
   returns every live `SelectionPlace` that tried or reused `key`;
-  `Ast::selection_attempt_links()` enumerates every live `(place, key)` pair.
+  `WrittenRefs::subst_place_incomplete(key)` returns the key's
+  `Option<PlaceIncomplete>` reason; `Ast::selection_attempt_links()` enumerates
+  every live `(place, key)` pair.
 - **Repeats of committed keys:** when a later selection place reuses an
   already-committed `Deduction` or `PartialMatch` key (`KeyMode::Skip`,
   memoized signature failure, or cached class/variable specialization reuse),
@@ -13024,18 +13070,27 @@ special-member, type-trait, and partial-specialization match attempts:
 - **Dump:** under `-fkiln-dump-written-refs -fkiln-written-ref-keys`, each
   key block prints one `keys  key=<header> place=<place>` line per linked
   place, sorted deterministically by place (`written:<role>@<pos>[(exp=<exp>)]`,
-  `spec:<role>@<pos> in=<spec>`, `tokenless:<role>[#<index>]@<pos>[ in=<spec>]`,
-  or `subst:<header>`). Non-keys dumps (`-fkiln-dump-written-refs` without
-  `-fkiln-written-ref-keys`) are unchanged.
-- **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`):** verifies bidirectional
+  `spec:<role>@<pos> in=<spec>`, `spec-entry:<role>@<pos> in=<spec>`,
+  `tokenless:<role>[#<index>]@<pos>[ in=<spec>]`, or `subst:<header>`), plus
+  `place=unplaced` / `place=unplaced reason=const-eval` /
+  `place=unplaced reason=deduction-guide` when `PLACE_INCOMPLETE` is set.
+  Non-keys dumps (`-fkiln-dump-written-refs` without `-fkiln-written-ref-keys`)
+  are unchanged.
+- **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`):** verifies (1) bidirectional
   consistency between `subst_attempts_at` and `subst_attempt_places`, live and
-  in-bounds places, `Deduction`/`PartialMatch` key kind restriction, absence of
-  self-links (`SelectionPlace::Subst(k) -> k`), and completeness (every
-  committed `Deduction` and `PartialMatch` key has at least one linked
-  selection place when `subst_keys_complete()`).
-- **Carriage:** PCH snapshots (`FORMAT_VERSION = 276`, `subst_place_attempts`)
-  and native module declaration images (`IMAGE_VERSION = 183`,
-  `place_attempts`) carry, remap, and validate all live links.
+  in-bounds places, `Deduction`/`PartialMatch` key kind restriction, and
+  absence of self-links (`SelectionPlace::Subst(k) -> k`); (2) owner agreement
+  (zero rejected links from `link_attempt`); (3) construct-range containment
+  when a construct range was supplied; (4) zero dangling `expr_attempts`
+  hand-overs at home exit or end-of-TU; and (5) completeness (every committed
+  `Deduction` and `PartialMatch` key has either at least one linked selection
+  place with no `Unplaced` flag, or an explicit `ConstEval`/`DeductionGuide`
+  exemption when `subst_keys_complete()`).
+- **Carriage:** PCH snapshots (`FORMAT_VERSION = 276`, `subst_place_attempts`,
+  `subst_place_incomplete`, and `PatternNode::{DeclType, Base, MemInit, ExprType}`)
+  and native module declaration images (`IMAGE_VERSION = 183`, `place_attempts`,
+  `place_incomplete`, and `nodes` tags `5`–`8`) carry, remap, and validate all
+  live links and incomplete flags.
 
 ### 18.15 Token-less selections (WP-3706)
 

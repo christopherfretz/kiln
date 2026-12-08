@@ -4796,10 +4796,17 @@ impl Sema<'_, '_> {
         self.check_null_indirection(l);
         let lt = self.ety(l);
         let to = conv::strip_cv(self, lt);
-        let conv = match conv::atomic_class_assign(self, to, r) {
-            Some(x) => Ok(x),
-            None => conv::implicit_convert(self, r, to, ConvCtx::Assignment),
+        let assign_place = if self.current_selection_place().is_none() {
+            self.expr_type_place(l).or_else(|| self.expr_type_place(r))
+        } else {
+            None
         };
+        let conv = self.with_selection_place(assign_place, |s| {
+            match conv::atomic_class_assign(s, to, r) {
+                Some(x) => Ok(x),
+                None => conv::implicit_convert(s, r, to, ConvCtx::Assignment),
+            }
+        });
         let r2 = match conv {
             Ok(x) => x,
             Err(err) => {
@@ -5617,29 +5624,86 @@ impl Sema<'_, '_> {
     fn unify_class_arms(&mut self, o: CondOps) -> Result<(ExprId, ExprId), ExprId> {
         let CondOps { c, t, f, loc, .. } = o;
         let (tt, ft) = (self.ety(t), self.ety(f));
+        let collecting = self.push_attempt_collector();
         let l2r = self.try_class_unification(t, f);
         let r2l = self.try_class_unification(f, t);
+        let try_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let (t, f) = match (l2r, r2l) {
-            (Err(()), _) | (_, Err(())) => return Err(self.recover_err(&[c, t, f], loc)),
+            (Err(()), _) | (_, Err(())) => {
+                self.propagate_selection_attempts(try_attempts);
+                return Err(self.recover_err(&[c, t, f], loc));
+            }
             (Ok(Some(_)), Ok(Some(_))) => {
+                self.propagate_selection_attempts(try_attempts);
                 let msg =
                     self.diag(DiagId::sema_conditional_ambiguous, loc).diff_args(self, tt, ft);
                 self.emit(msg);
                 return Err(self.recover_err(&[c, t, f], loc));
             }
             (Ok(Some(ty)), Ok(None)) => {
-                match conv::implicit_convert(self, t, ty, ConvCtx::Initialization) {
+                let arm_place = self
+                    .expr_type_place(t)
+                    .or_else(|| self.expr_type_place(f))
+                    .or_else(|| {
+                        let pt = self.ignore_paren_casts(t);
+                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pt))
+                    })
+                    .or_else(|| {
+                        let pf = self.ignore_paren_casts(f);
+                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pf))
+                    });
+                let tl_mark = self.written_token_less_len();
+                let res = self.with_selection_place(arm_place, |s| {
+                    conv::implicit_convert(s, t, ty, ConvCtx::Initialization)
+                });
+                if !try_attempts.is_empty() {
+                    if let Some(place) =
+                        self.written_udc_token_less_place_since(tl_mark).or(arm_place)
+                    {
+                        self.attach_selection_attempts(place, try_attempts);
+                    } else {
+                        self.propagate_selection_attempts(try_attempts);
+                    }
+                }
+                match res {
                     Ok(x) => (self.unified_class_prvalue(x, ty), f),
                     Err(err) => return Err(self.conv_failed(&err, t, f, loc)),
                 }
             }
             (Ok(None), Ok(Some(ty))) => {
-                match conv::implicit_convert(self, f, ty, ConvCtx::Initialization) {
+                let arm_place = self
+                    .expr_type_place(f)
+                    .or_else(|| self.expr_type_place(t))
+                    .or_else(|| {
+                        let pf = self.ignore_paren_casts(f);
+                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pf))
+                    })
+                    .or_else(|| {
+                        let pt = self.ignore_paren_casts(t);
+                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pt))
+                    });
+                let tl_mark = self.written_token_less_len();
+                let res = self.with_selection_place(arm_place, |s| {
+                    conv::implicit_convert(s, f, ty, ConvCtx::Initialization)
+                });
+                if !try_attempts.is_empty() {
+                    if let Some(place) =
+                        self.written_udc_token_less_place_since(tl_mark).or(arm_place)
+                    {
+                        self.attach_selection_attempts(place, try_attempts);
+                    } else {
+                        self.propagate_selection_attempts(try_attempts);
+                    }
+                }
+                match res {
                     Ok(x) => (t, self.unified_class_prvalue(x, ty)),
                     Err(err) => return Err(self.conv_failed(&err, t, f, loc)),
                 }
             }
-            (Ok(None), Ok(None)) => (t, f),
+            (Ok(None), Ok(None)) => {
+                self.propagate_selection_attempts(try_attempts);
+                (t, f)
+            }
         };
         if self.is_err_expr(t) || self.is_err_expr(f) {
             return Err(self.recover_err(&[c, t, f], loc));
@@ -6457,7 +6521,14 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        if let Some(e) = self.try_member_call(callee, args, &mut braced, loc, rparen) {
+        let call_place = if self.current_selection_place().is_none() {
+            self.expr_type_place(callee)
+        } else {
+            None
+        };
+        if let Some(e) = self.with_selection_place(call_place, |s| {
+            s.try_member_call(callee, args, &mut braced, loc, rparen)
+        }) {
             return e;
         }
         // The function the callee names, if any (calls through pointers
@@ -6630,7 +6701,8 @@ impl Sema<'_, '_> {
             return self.recover_err(&kids, loc);
         }
         let at = self.begin_loc(callee);
-        let (ty, vk) = self.call_result_of(proto.ret(), loc, named, at);
+        let (ty, vk) = self
+            .with_selection_place(call_place, |s| s.call_result_of(proto.ret(), loc, named, at));
         // `__builtin_assume(e)` never evaluates `e`: with possible side
         // effects the assumption is dropped (clang `-Wassume`).
         let mut flags = ExprFlags::NONE;
@@ -6825,23 +6897,10 @@ impl Sema<'_, '_> {
                         }
                         if bad {
                             if !probe_attempts.is_empty() {
-                                if !self.key_scopes.attempt_collectors.is_empty()
-                                    || !self.key_scopes.scopes.is_empty()
-                                {
+                                if self.has_local_attempt_sink() {
                                     self.propagate_selection_attempts(probe_attempts);
-                                } else if let Some(id) = self
-                                    .recent_written_ref_at_loc(self.expr_loc(callee), |_, _| true)
-                                    .or_else(|| {
-                                        self.recent_written_ref_at_loc(
-                                            self.begin_loc(callee),
-                                            |_, _| true,
-                                        )
-                                    })
-                                {
-                                    self.attach_selection_attempts(
-                                        kiln_ast::written_refs::SelectionPlace::Written(id),
-                                        probe_attempts,
-                                    );
+                                } else if let Some(p) = self.expr_type_place(callee) {
+                                    self.attach_selection_attempts(p, probe_attempts);
                                 } else {
                                     self.propagate_selection_attempts(probe_attempts);
                                 }
@@ -6855,20 +6914,12 @@ impl Sema<'_, '_> {
                         None => crate::class::DeletedAs::Call,
                     };
                     let at = self.begin_loc(a);
-                    let saved_udc_tl = self.key_scopes.last_udc_token_less.take();
+                    let tl_mark = self.written_token_less_len();
                     let callee_place = self
-                        .recent_spec_ref_at_loc(self.expr_loc(callee))
-                        .or_else(|| self.recent_spec_ref_at_loc(self.begin_loc(callee)))
-                        .map(kiln_ast::written_refs::SelectionPlace::Spec)
+                        .expr_type_place(callee)
                         .or_else(|| {
-                            self.recent_written_ref_at_loc(self.expr_loc(callee), |_, _| true)
-                                .or_else(|| {
-                                    self.recent_written_ref_at_loc(
-                                        self.begin_loc(callee),
-                                        |_, _| true,
-                                    )
-                                })
-                                .map(kiln_ast::written_refs::SelectionPlace::Written)
+                            let c = self.ignore_paren_casts(callee);
+                            self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
                         })
                         .or_else(|| self.current_selection_place())
                         .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)));
@@ -6877,22 +6928,15 @@ impl Sema<'_, '_> {
                             s.construct_from_class(a, to, ConvCtx::Argument, at, note)
                         })
                     } else {
-                        self.convert_to_class(a, to, ConvCtx::Argument, at, note)
+                        self.with_selection_place(callee_place, |s| {
+                            s.convert_to_class(a, to, ConvCtx::Argument, at, note)
+                        })
                     };
-                    let udc_tl = self.key_scopes.last_udc_token_less.take();
-                    if self.key_scopes.last_udc_token_less.is_none() {
-                        self.key_scopes.last_udc_token_less = udc_tl.or(saved_udc_tl);
-                    }
                     if let Some(x) = built {
                         if !probe_attempts.is_empty() {
-                            if let Some(tl_id) = udc_tl {
-                                self.attach_selection_attempts(
-                                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                                    probe_attempts,
-                                );
-                            } else if !self.key_scopes.attempt_collectors.is_empty()
-                                || !self.key_scopes.scopes.is_empty()
-                            {
+                            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                                self.attach_selection_attempts(place, probe_attempts);
+                            } else if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
                             } else if let Some(p) = callee_place {
                                 self.attach_selection_attempts(p, probe_attempts);
@@ -6928,23 +6972,10 @@ impl Sema<'_, '_> {
                     }
                     if bad && let Some(c) = named {
                         if !probe_attempts.is_empty() {
-                            if !self.key_scopes.attempt_collectors.is_empty()
-                                || !self.key_scopes.scopes.is_empty()
-                            {
+                            if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
-                            } else if let Some(id) = self
-                                .recent_written_ref_at_loc(self.expr_loc(callee), |_, _| true)
-                                .or_else(|| {
-                                    self.recent_written_ref_at_loc(
-                                        self.begin_loc(callee),
-                                        |_, _| true,
-                                    )
-                                })
-                            {
-                                self.attach_selection_attempts(
-                                    kiln_ast::written_refs::SelectionPlace::Written(id),
-                                    probe_attempts,
-                                );
+                            } else if let Some(p) = self.expr_type_place(callee) {
+                                self.attach_selection_attempts(p, probe_attempts);
                             } else {
                                 self.propagate_selection_attempts(probe_attempts);
                             }
@@ -6958,31 +6989,25 @@ impl Sema<'_, '_> {
                 if named.is_some_and(|c| c.overloadable) {
                     self.rerun_template_id_resolution(a, to);
                 }
-                let saved_udc_tl = self.key_scopes.last_udc_token_less.take();
-                let conv_res = conv::implicit_convert(self, a, to, ConvCtx::Argument);
-                let udc_tl = self.key_scopes.last_udc_token_less.take();
-                if self.key_scopes.last_udc_token_less.is_none() {
-                    self.key_scopes.last_udc_token_less = udc_tl.or(saved_udc_tl);
-                }
+                let tl_mark = self.written_token_less_len();
+                let arg_place = self
+                    .expr_type_place(callee)
+                    .or_else(|| {
+                        let c = self.ignore_paren_casts(callee);
+                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
+                    })
+                    .or_else(|| self.current_selection_place())
+                    .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)));
+                let conv_res = self.with_selection_place(arg_place, |s| {
+                    conv::implicit_convert(s, a, to, ConvCtx::Argument)
+                });
                 if !probe_attempts.is_empty() {
-                    if let Some(tl_id) = udc_tl {
-                        self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                            probe_attempts,
-                        );
-                    } else if !self.key_scopes.attempt_collectors.is_empty()
-                        || !self.key_scopes.scopes.is_empty()
-                    {
+                    if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                        self.attach_selection_attempts(place, probe_attempts);
+                    } else if self.has_local_attempt_sink() {
                         self.propagate_selection_attempts(probe_attempts);
-                    } else if let Some(id) =
-                        self.recent_written_ref_at_loc(self.expr_loc(callee), |_, _| true).or_else(
-                            || self.recent_written_ref_at_loc(self.begin_loc(callee), |_, _| true),
-                        )
-                    {
-                        self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::Written(id),
-                            probe_attempts,
-                        );
+                    } else if let Some(p) = arg_place {
+                        self.attach_selection_attempts(p, probe_attempts);
                     } else {
                         self.propagate_selection_attempts(probe_attempts);
                     }
@@ -7550,7 +7575,7 @@ impl Sema<'_, '_> {
         if self.instantiation_fails(obj_ty, op_loc) {
             if collecting {
                 let attempts = self.pop_attempt_collector();
-                self.attach_or_stash_loc_attempts(loc, attempts);
+                self.propagate_selection_attempts(attempts);
             }
             return Err(self.recover_err(&[base], loc));
         }
@@ -7574,12 +7599,12 @@ impl Sema<'_, '_> {
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {
-                if !self.key_scopes.scopes.is_empty()
-                    || !self.key_scopes.attempt_collectors.is_empty()
-                {
+                if self.has_local_attempt_sink() {
                     self.propagate_selection_attempts(attempts);
+                } else if let Some(p) = self.expr_type_place(base) {
+                    self.attach_selection_attempts(p, attempts);
                 } else {
-                    self.attach_or_stash_loc_attempts(loc, attempts);
+                    self.propagate_selection_attempts(attempts);
                 }
             }
         }
@@ -8657,20 +8682,13 @@ impl Sema<'_, '_> {
         let cast_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let id = match ics {
             Ics::UserDefined(u) if !u.func.is_some_and(|f| self.ovl_deleted(f)) => {
-                let saved_udc_tl = self.key_scopes.last_udc_token_less.take();
+                let tl_mark = self.written_token_less_len();
                 let res = self.user_convert(e, to, ConvCtx::Cast, loc);
-                let udc_tl = self.key_scopes.last_udc_token_less.take();
-                if self.key_scopes.last_udc_token_less.is_none() {
-                    self.key_scopes.last_udc_token_less = udc_tl.or(saved_udc_tl);
-                }
                 if !cast_attempts.is_empty() {
-                    if let Some(tl_id) = udc_tl {
-                        self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                            cast_attempts,
-                        );
+                    if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                        self.attach_selection_attempts(place, cast_attempts);
                     } else {
-                        self.attach_direct_selection_attempts(loc, cast_attempts);
+                        self.propagate_selection_attempts(cast_attempts);
                     }
                 }
                 return match res {
@@ -8689,17 +8707,17 @@ impl Sema<'_, '_> {
                 };
             }
             Ics::UserDefined(_) => {
-                self.attach_direct_selection_attempts(loc, cast_attempts);
+                self.propagate_selection_attempts(cast_attempts);
                 DiagId::sema_ovl_deleted_conversion_in_cast
             }
             Ics::Ambiguous { .. } => {
-                self.attach_direct_selection_attempts(loc, cast_attempts);
+                self.propagate_selection_attempts(cast_attempts);
                 DiagId::sema_ovl_ambiguous_conversion_in_cast
             }
             // clang's `TryStaticPointerDowncast` / `TryStaticMemberPointerUpcast`
             // diagnose a class operand of a cast to a pointer first.
             _ if self.ast.types.is_pointer(to) || self.is_member_pointer(to) => {
-                self.attach_direct_selection_attempts(loc, cast_attempts);
+                self.propagate_selection_attempts(cast_attempts);
                 let id = if self.ast.types.is_pointer(to) {
                     DiagId::sema_bad_static_cast_pointer_nonpointer
                 } else {
@@ -8710,11 +8728,11 @@ impl Sema<'_, '_> {
                 return self.recover(ty, &[e], loc);
             }
             _ if conv::has_conversion_functions(self, from) => {
-                self.attach_direct_selection_attempts(loc, cast_attempts);
+                self.propagate_selection_attempts(cast_attempts);
                 DiagId::sema_ovl_no_conversion_in_cast
             }
             _ => {
-                self.attach_direct_selection_attempts(loc, cast_attempts);
+                self.propagate_selection_attempts(cast_attempts);
                 let msg = self
                     .diag(DiagId::sema_nonviable_condition_no_candidates, loc)
                     .arg(self.ty_arg(from))

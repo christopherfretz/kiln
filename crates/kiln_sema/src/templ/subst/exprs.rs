@@ -169,38 +169,18 @@ impl Substituter<'_, '_, '_> {
                 let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
                 let leftover = self.sema.take_expr_attempts(r);
                 if !leftover.is_empty() {
-                    if !self.sema.key_scopes.scopes.is_empty()
-                        || !self.sema.key_scopes.attempt_collectors.is_empty()
-                    {
+                    if self.sema.has_local_attempt_sink() {
                         self.sema.propagate_selection_attempts(leftover);
+                    } else if let Some(place) = self.sema.expr_type_place(e).or_else(|| {
+                        self.sema
+                            .ast
+                            .written_refs
+                            .pattern_entry(kiln_ast::written_refs::PatternNode::Oper(e, 0))
+                            .and_then(|entry| self.sema.place_for_pattern_entry(entry))
+                    }) {
+                        self.sema.attach_selection_attempts(place, leftover);
                     } else {
-                        let eloc = self.sema.ast.exprs.get(e).loc();
-                        if let Some(place) = self.sema.expr_type_place(e).or_else(|| {
-                            self.sema
-                                .ast
-                                .written_refs
-                                .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
-                                .or_else(|| {
-                                    self.sema.ast.written_refs.pattern_entry(
-                                        kiln_ast::written_refs::PatternNode::Oper(e, 0),
-                                    )
-                                })
-                                .or_else(|| {
-                                    self.sema.recent_written_ref_at_loc(eloc, |_, w| {
-                                        matches!(
-                                            w.role,
-                                            kiln_ast::written_refs::RefRole::Operator
-                                                | kiln_ast::written_refs::RefRole::Expr
-                                                | kiln_ast::written_refs::RefRole::Member
-                                        )
-                                    })
-                                })
-                                .map(kiln_ast::written_refs::SelectionPlace::Written)
-                        }) {
-                            self.sema.attach_selection_attempts(place, leftover);
-                        } else {
-                            self.sema.propagate_selection_attempts(leftover);
-                        }
+                        self.sema.propagate_selection_attempts(leftover);
                     }
                 }
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
@@ -556,16 +536,15 @@ impl Substituter<'_, '_, '_> {
         ty: QualType,
         loc: Loc,
         end: Loc,
+        cast_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) -> SubstResult<ExprId> {
         let begin = self.sema.ast.templates.expr_begin.get(p).copied();
         let open = begin.unwrap_or(Loc::INVALID);
         let args = self.paren_list_args(p)?;
-        let r = match args.as_slice() {
-            [a] if !self.sema.is_braced_arg(*a) => {
-                self.sema.act_on_cast(CastStyle::Functional, ty, *a, loc, end)
-            }
-            _ => self.sema.act_on_paren_list_cast(ty, &args, loc, open, end),
-        };
+        let r = self.sema.with_selection_place(cast_place, |s| match args.as_slice() {
+            [a] if !s.is_braced_arg(*a) => s.act_on_cast(CastStyle::Functional, ty, *a, loc, end),
+            _ => s.act_on_paren_list_cast(ty, &args, loc, open, end),
+        });
         Ok(match begin {
             Some(b) => self.sema.keep_paren_list_begin(r, b),
             None => r,
@@ -637,13 +616,26 @@ impl Substituter<'_, '_, '_> {
                         }
                         _ => false,
                     };
+                let pat_o = o;
+                let spec_mark = self.sema.written_spec_len();
                 let saved = std::mem::replace(&mut self.sema.address_operand, addr);
                 let o = self.expr(o);
                 self.sema.address_operand = saved;
                 let o = o?;
+                let place = self
+                    .sema
+                    .written_spec_place_since(spec_mark)
+                    .or_else(|| {
+                        self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(e))
+                    })
+                    .or_else(|| {
+                        self.sema
+                            .pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pat_o))
+                    })
+                    .or_else(|| self.sema.expr_type_place(pat_o));
                 self.sema.oper_override = self.oper_rebuild_set(e);
                 let trapped = self.sema.sfinae_errors();
-                let r = self.sema.act_on_unary(op, o, loc);
+                let r = self.sema.with_selection_place(place, |s| s.act_on_unary(op, o, loc));
                 self.sema.oper_override = None;
                 if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
                     self.sema.note_written_oper_attempt_failure(e);
@@ -724,26 +716,13 @@ impl Substituter<'_, '_, '_> {
                 let args = ex(self).call_args(e);
                 let callee_spec_mark = self.sema.written_spec_len();
                 let callee = self.callee(pat_callee)?;
-                let callee_place = {
-                    let spec_len = self.sema.written_spec_len();
-                    let mut found = None;
-                    for i in (callee_spec_mark..spec_len).rev() {
-                        if let Some((sid, _)) = self.sema.ast.written_refs.spec_id_at(i) {
-                            found = Some(kiln_ast::written_refs::SelectionPlace::Spec(sid));
-                            break;
-                        }
-                    }
-                    found.or_else(|| {
+                let callee_place =
+                    self.sema.written_spec_place_since(callee_spec_mark).or_else(|| {
                         let p = self.sema.ignore_parens(pat_callee);
                         self.sema
-                            .ast
-                            .written_refs
-                            .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(p))
-                            .map(kiln_ast::written_refs::SelectionPlace::Written)
-                            .or_else(|| self.sema.expr_type_place(p))
+                            .expr_type_place(p)
                             .or_else(|| self.sema.expr_type_place(pat_callee))
-                    })
-                };
+                    });
                 let args = self.call_arg_list(args)?;
                 // A call of an explicit object member function (`o.f(x)`
                 // built as `f(o, x)`, P0847) is rebuilt as one.
@@ -924,10 +903,7 @@ impl Substituter<'_, '_, '_> {
                         p = ex(self).operand(p);
                     }
                     if ex(self).get(p).kind() == ExprKind::CXXParenListInitExpr {
-                        let pushed = self.sema.push_selection_place(cast_place);
-                        let res = self.paren_list_init(p, ty, loc, end);
-                        self.sema.pop_selection_place(pushed);
-                        return res;
+                        return self.paren_list_init(p, ty, loc, end, cast_place);
                     }
                 }
                 // `T{...}` of an aggregate with a non-trivial destructor
@@ -1081,10 +1057,14 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .with_selection_place(place, |s| s.rebuild_trait_type(kind, t, loc, end)))
                 } else {
-                    let o = ExprId::new(n.a());
+                    let pat_o = ExprId::new(n.a());
                     let spec_mark = self.sema.written_spec_len();
-                    let o = self.unevaluated_operand(o)?;
-                    let place = self.sema.written_spec_type_place_since(spec_mark);
+                    let o = self.unevaluated_operand(pat_o)?;
+                    let place = self
+                        .sema
+                        .written_spec_type_place_since(spec_mark)
+                        .or_else(|| self.sema.expr_type_place(e))
+                        .or_else(|| self.sema.expr_type_place(pat_o));
                     Ok(self.sema.with_selection_place(place, |s| s.act_on_trait_expr(kind, o, loc)))
                 }
             }
@@ -1094,7 +1074,9 @@ impl Substituter<'_, '_, '_> {
             // potentially evaluated, if it turns out to be a glvalue of
             // polymorphic class type (/3).
             ExprKind::CXXTypeidExpr => {
-                let operand = match ex(self).typeid_operand(e) {
+                let spec_mark = self.sema.written_spec_len();
+                let pat_op = ex(self).typeid_operand(e);
+                let operand = match pat_op {
                     TypeidOperand::Type(t) => Err(self.written_expr_ty(t, e, loc)?),
                     TypeidOperand::Expr(o) => {
                         self.sema.enter_typeid_operand();
@@ -1110,7 +1092,15 @@ impl Substituter<'_, '_, '_> {
                         }
                     }
                 };
-                Ok(self.sema.act_on_typeid(operand, loc, end))
+                let place = self
+                    .sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.expr_type_place(e))
+                    .or_else(|| match pat_op {
+                        TypeidOperand::Expr(o) => self.sema.expr_type_place(o),
+                        TypeidOperand::Type(_) => None,
+                    });
+                Ok(self.sema.with_selection_place(place, |s| s.act_on_typeid(operand, loc, end)))
             }
             // spec/sema-templates.md §9.1, §9.4: rebuilt through the
             // parser's builder, which warns about a deprecated spelling again
@@ -1339,8 +1329,13 @@ impl Substituter<'_, '_, '_> {
             ExprKind::RecoveryExpr => self.recovery_expr(e, loc),
             ExprKind::CXXExpansionSelectExpr => self.expansion_select(e),
             ExprKind::CXXParenListInitExpr => {
+                let spec_mark = self.sema.written_spec_len();
                 let ty = self.ty(n.ty(), loc)?;
-                self.paren_list_init(e, ty, loc, end)
+                let place = self
+                    .sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.expr_type_place(e));
+                self.paren_list_init(e, ty, loc, end, place)
             }
             // `std::initializer_list<E>` over its backing array
             // ([dcl.init.list]/5): the list initializes the (substituted)
@@ -1776,20 +1771,31 @@ impl Substituter<'_, '_, '_> {
             } else {
                 None
             };
+        let base_inner = self.sema.ignore_paren_casts(orig_base);
+        let mem_place = self
+            .sema
+            .pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(e))
+            .or_else(|| self.sema.expr_type_place(e))
+            .or_else(|| {
+                self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(base_inner))
+            })
+            .or_else(|| self.sema.expr_type_place(base_inner));
         let r = if let Some(owner) = ovl_bound_owner {
             let owner = self.find_instantiated_decl(owner, loc)?;
             let owner = self.sema.ast.definition(owner).unwrap_or(owner);
             self.sema.pattern_member_access = true;
-            let r = self.sema.act_on_template_member_bound(
-                base,
-                Some(owner),
-                name,
-                targs,
-                false,
-                loc,
-                op,
-                arrow,
-            );
+            let r = self.sema.with_selection_place(mem_place, |s| {
+                s.act_on_template_member_bound(
+                    base,
+                    Some(owner),
+                    name,
+                    targs,
+                    false,
+                    loc,
+                    op,
+                    arrow,
+                )
+            });
             self.sema.pattern_member_access = false;
             r
         } else if let Some(owner) = single_bound_owner {
@@ -1802,23 +1808,26 @@ impl Substituter<'_, '_, '_> {
                 let owner = self.find_instantiated_decl(owner, loc)?;
                 let owner = self.sema.ast.definition(owner).unwrap_or(owner);
                 self.sema.pattern_member_access = true;
-                let r = self.sema.act_on_template_member_bound(
-                    base,
-                    Some(owner),
-                    name,
-                    targs,
-                    false,
-                    loc,
-                    op,
-                    arrow,
-                );
+                let r = self.sema.with_selection_place(mem_place, |s| {
+                    s.act_on_template_member_bound(
+                        base,
+                        Some(owner),
+                        name,
+                        targs,
+                        false,
+                        loc,
+                        op,
+                        arrow,
+                    )
+                });
                 self.sema.pattern_member_access = false;
                 r
             }
         } else {
             self.sema.pattern_member_access = true;
-            let r =
-                self.sema.act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow);
+            let r = self.sema.with_selection_place(mem_place, |s| {
+                s.act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow)
+            });
             self.sema.pattern_member_access = false;
             r
         };
@@ -1939,21 +1948,15 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let mem_place = self.sema.expr_type_place(e);
         let trapped = self.sema.sfinae_errors();
-        let r = if bound_owner.is_some() {
-            self.sema.act_on_template_member_bound(
-                base,
-                bound_owner,
-                name,
-                targs,
-                kw,
-                loc,
-                op,
-                arrow,
-            )
-        } else {
-            self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
-        };
+        let r = self.sema.with_selection_place(mem_place, |s| {
+            if bound_owner.is_some() {
+                s.act_on_template_member_bound(base, bound_owner, name, targs, kw, loc, op, arrow)
+            } else {
+                s.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
+            }
+        });
         if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
             self.sema.note_written_expr_attempt_failure(e);
         }
@@ -2006,7 +2009,9 @@ impl Substituter<'_, '_, '_> {
         // written occurrences are the ones from `begin` to its end
         // (spec/sema.md §18.9.4).
         let saved_nns = self.take_failed_nns();
-        let nns = match self.written_expr_scope(e, begin, |s| s.nns(nns, begin)) {
+        let nns = match self.with_nns_entry(kiln_ast::written_refs::PatternNode::Expr(e), |s| {
+            s.written_expr_scope(e, begin, |s| s.nns(nns, begin))
+        }) {
             Ok(nns) => {
                 self.failed_nns = saved_nns;
                 nns
@@ -2067,7 +2072,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
             // An operator function template-id too (`T::template
             // operator-<double>`, [temp.names]/1).
-            let t = match self.member_template_named_dn_found(nns, name, loc) {
+            let t = match self.with_nns_entry(kiln_ast::written_refs::PatternNode::Expr(e), |s| {
+                s.member_template_named_dn_found(nns, name, loc)
+            }) {
                 Ok(t) => t,
                 Err(found_decl) => {
                     if self.pack.found.is_none() {
@@ -2082,7 +2089,9 @@ impl Substituter<'_, '_, '_> {
             if self.sema.kind_of(t) == DeclKind::VarTemplate
                 && let Some(id) = name.as_ident()
             {
-                let Ok(ctx) = self.nns_context(nns, begin) else {
+                let nns_place =
+                    self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Expr(e));
+                let Ok(ctx) = self.nns_context_with_place(nns, begin, nns_place) else {
                     if self.pack.found.is_none() {
                         self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
                     }
@@ -2112,7 +2121,11 @@ impl Substituter<'_, '_, '_> {
             };
             let args = self.sema.ast.types.args(l).to_vec();
             let tn = self.sema.template_name_for(t);
-            return match self.sema.act_template_id(tn, &args, loc, loc) {
+            let tid_place = self.sema.expr_type_place(e);
+            return match self
+                .sema
+                .with_selection_place(tid_place, |s| s.act_template_id(tn, &args, loc, loc))
+            {
                 Ok(crate::templ::actions::TemplateIdRef::Value(x)) => {
                     if let Some((id, ctx)) = var_ctx {
                         self.sema.note_var_template_id_shadow(x, id, Some(ctx), t);
@@ -2131,7 +2144,10 @@ impl Substituter<'_, '_, '_> {
                 Ok(crate::templ::actions::TemplateIdRef::Overload(x)) => {
                     // With the other overloads of the name and its
                     // qualifier, as the parser forms `C::f<A>`.
-                    let ctx = self.nns_context(nns, begin)?;
+                    let nns_place = self
+                        .sema
+                        .pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Expr(e));
+                    let ctx = self.nns_context_with_place(nns, begin, nns_place)?;
                     let x = self.sema.widen_function_template_id_dn(x, name, Some(ctx));
                     self.sema.set_template_id_begin(x, begin, loc);
                     self.sema.set_template_id_qualifier(x, nns);
@@ -2154,7 +2170,9 @@ impl Substituter<'_, '_, '_> {
                 }
             };
         }
-        let Ok(ctx) = self.nns_context(nns, begin) else {
+        let nns_place =
+            self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Expr(e));
+        let Ok(ctx) = self.nns_context_with_place(nns, begin, nns_place) else {
             if self.pack.found.is_none() {
                 self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
             }
@@ -2206,18 +2224,16 @@ impl Substituter<'_, '_, '_> {
         let construct_place = self
             .sema
             .written_spec_type_place_since(spec_mark)
-            .or_else(|| self.sema.expr_type_place(e))
-            .or_else(|| {
-                self.sema
-                    .ast
-                    .written_refs
-                    .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
-                    .map(kiln_ast::written_refs::SelectionPlace::Written)
-            });
+            .or_else(|| self.sema.expr_type_place(e));
         let open = self.sema.ast.exprs.unresolved_construct_open_loc(e).unwrap_or(Loc::INVALID);
         let l = kiln_ast::ids::ListId::new(n.a());
-        if n.aux() != 0 && self.invalid_class_braced_cast(ty, loc) {
-            return Err(SubstFail);
+        if n.aux() != 0 {
+            let pushed = self.sema.push_selection_place(construct_place);
+            let bad = self.invalid_class_braced_cast(ty, loc);
+            self.sema.pop_selection_place(pushed);
+            if bad {
+                return Err(SubstFail);
+            }
         }
         if n.aux() != 0 {
             let items: Vec<ExprId> = self.sema.ast.lists.iter::<ExprId>(l).collect();
@@ -3258,7 +3274,10 @@ impl Substituter<'_, '_, '_> {
                 arrow,
             ));
         }
-        Ok(self.sema.rebuild_member_destructor(base, destroyed, qualified, loc, op, arrow))
+        let dtor_place = self.sema.expr_type_place(e);
+        Ok(self.sema.with_selection_place(dtor_place, |s| {
+            s.rebuild_member_destructor(base, destroyed, qualified, loc, op, arrow)
+        }))
     }
 
     fn pseudo_destructor_late_expr(
@@ -3587,6 +3606,7 @@ impl Substituter<'_, '_, '_> {
 
     /// A non-ADL callee (`N::g`, `S::f<T>`): the decls were found in a
     /// non-dependent scope; the reference is rebuilt as written.
+    #[allow(clippy::too_many_lines, reason = "resolves qualified callee with selection place")]
     fn qualified_callee(
         &mut self,
         c: ExprId,
@@ -3629,8 +3649,11 @@ impl Substituter<'_, '_, '_> {
                 let l = self.args(targs, n.loc())?;
                 let args = self.sema.ast.types.args(l).to_vec();
                 let name = self.sema.template_name_for(d);
+                let tid_place = self.sema.expr_type_place(c);
                 let Ok(crate::templ::actions::TemplateIdRef::Value(e)) =
-                    self.sema.act_template_id(name, &args, n.loc(), n.loc())
+                    self.sema.with_selection_place(tid_place, |s| {
+                        s.act_template_id(name, &args, n.loc(), n.loc())
+                    })
                 else {
                     return Err(SubstFail);
                 };
@@ -4568,11 +4591,25 @@ impl Substituter<'_, '_, '_> {
         r: ExprId,
         loc: Loc,
     ) -> SubstResult<ExprId> {
+        let pat_l = l;
+        let pat_r = r;
+        let spec_mark = self.sema.written_spec_len();
         let l = self.expr(l)?;
         if op.is_assignment() && self.sema.ast.exprs.get(r).kind() == ExprKind::InitListExpr {
             let il = self.init_list(r)?;
+            let place = self
+                .sema
+                .written_spec_place_since(spec_mark)
+                .or_else(|| {
+                    self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(e))
+                })
+                .or_else(|| {
+                    self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pat_l))
+                })
+                .or_else(|| self.sema.expr_type_place(pat_l));
             let trapped = self.sema.sfinae_errors();
-            let x = self.sema.act_on_assign_list(op, l, &il, loc);
+            let x =
+                self.sema.with_selection_place(place, |s| s.act_on_assign_list(op, l, &il, loc));
             if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(x) {
                 self.sema.note_written_oper_attempt_failure(e);
             }
@@ -4580,9 +4617,21 @@ impl Substituter<'_, '_, '_> {
             return Ok(x);
         }
         let r = self.expr(r)?;
+        let place = self
+            .sema
+            .written_spec_place_since(spec_mark)
+            .or_else(|| self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(e)))
+            .or_else(|| {
+                self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pat_l))
+            })
+            .or_else(|| {
+                self.sema.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(pat_r))
+            })
+            .or_else(|| self.sema.expr_type_place(pat_r))
+            .or_else(|| self.sema.expr_type_place(pat_l));
         self.sema.oper_override = self.oper_rebuild_set(e);
         let trapped = self.sema.sfinae_errors();
-        let x = self.sema.act_on_binary(op, l, r, loc);
+        let x = self.sema.with_selection_place(place, |s| s.act_on_binary(op, l, r, loc));
         self.sema.oper_override = None;
         if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(x) {
             self.sema.note_written_oper_attempt_failure(e);
@@ -4752,7 +4801,10 @@ impl Substituter<'_, '_, '_> {
             }
             let spec_mark = self.sema.written_spec_len();
             if let Ok(v) = self.mem_initializer(info) {
-                let mi_place = self.sema.written_spec_type_place_since(spec_mark);
+                let mi_place = self
+                    .sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.mem_init_place(f, info.loc));
                 if v.len() != 1 {
                     differs = true;
                 }

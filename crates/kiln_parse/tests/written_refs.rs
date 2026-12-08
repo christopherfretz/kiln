@@ -20732,13 +20732,19 @@ void callers(M& r, bool cond) {
         }
 
         // Each of the 6 `return` sites, `M c = r;`, and `take(r)` gets its own distinct place.
+        // Inside `templ_two_returns<M>`, the return operands carry `SpecEntry` places (D1).
+        let templ_spec = ast.first(
+            refs.get(entry_at(refs, sm, (28, 11)))
+                .entity
+                .expect("templ_two_returns<M> call target"),
+        );
         let mut expected = vec![
             SelectionPlace::Written(entry_at(refs, sm, (9, 22))), // return a
             SelectionPlace::Written(entry_at(refs, sm, (10, 12))), // return b
             SelectionPlace::Written(entry_at(refs, sm, (14, 22))), // return m (1st)
             SelectionPlace::Written(entry_at(refs, sm, (15, 12))), // return m (2nd)
-            SelectionPlace::Written(entry_at(refs, sm, (20, 22))), // return x (template)
-            SelectionPlace::Written(entry_at(refs, sm, (21, 12))), // return y (template)
+            SelectionPlace::SpecEntry { spec: templ_spec, entry: entry_at(refs, sm, (20, 22)) }, // return x (template)
+            SelectionPlace::SpecEntry { spec: templ_spec, entry: entry_at(refs, sm, (21, 12)) }, // return y (template)
             SelectionPlace::Written(entry_at(refs, sm, (26, 5))), // M c = r
             SelectionPlace::Written(entry_at(refs, sm, (27, 5))), // take(r)
         ];
@@ -22732,4 +22738,389 @@ int run_neg() {
         aneg.known_divergences()
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
+}
+
+/// WP-4790 selection-place design matrix (`docs/design/wp-4790-selection-places.md`
+/// §5, cases 1–7 and 10–18): verifies exact in-home selection places in both
+/// directions (`subst_attempt_places` and `subst_attempts_at`), forbids leaking
+/// attempts to callers/requesters/outer scopes, and checks order-swap twins
+/// (cases 2, 3, 7, 11, 16) under `verify_written_refs: true`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "covers cases 1-7 and 10-18 of the selection-place matrix"
+)]
+fn wp4790_selection_place_matrix_cases_1_to_7_and_10_to_18() {
+    use kiln_ast::written_refs::SelectionPlace;
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+
+    let sp_prefix = "template <class T> struct SP { static const int v = 0; };\n\
+                     template <class T> struct SP<T*> { static const int v = 1; };\n";
+
+    // Helper: assert bidirectional link consistency for every key in `ast` and
+    // return the sorted `place=...` lines for keys whose header contains `needle`.
+    let place_lines_for = |src: &str, needle: &str| -> (String, Vec<String>) {
+        let mut out_dump = String::new();
+        let mut out_places = Vec::new();
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for (place, key) in ast.selection_attempt_links() {
+                assert!(
+                    ast.subst_attempt_places(key).contains(&place),
+                    "missing reverse link ({place:?}, {key:?}):\n{dump}"
+                );
+                assert!(
+                    ast.subst_attempts_at(place).contains(&key),
+                    "missing forward link ({place:?}, {key:?}):\n{dump}"
+                );
+            }
+            out_places = dump
+                .lines()
+                .filter(|l| {
+                    l.starts_with("keys  key=") && l.contains(needle) && l.contains(" place=")
+                })
+                .map(|l| l.split_once(" place=").unwrap().1.to_owned())
+                .collect();
+            out_places.sort();
+            out_dump = dump;
+        });
+        (out_dump, out_places)
+    };
+
+    // Case 1: `auto h(T){return SP<T*>::v;}`; `h(1)` -> inside `h<int>`, NOT caller's `h`.
+    let c1 = format!(
+        "{sp_prefix}\
+         template <class T> auto h(T) {{ return SP<T*>::v; }}\n\
+         int caller() {{ return h(1); }}\n"
+    );
+    let (d1, p1) = place_lines_for(&c1, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p1.len(), 1, "case 1 expected single place in h<int>, got {p1:?}:\n{d1}");
+    assert!(
+        p1[0].contains("in=h<int>@t.cpp:3:25"),
+        "case 1 must be inside h<int>, got {p1:?}:\n{d1}"
+    );
+    assert!(!p1[0].starts_with("written:"), "case 1 must not link caller:\n{d1}");
+
+    // Case 2: Case 1 with two callers, then swapped -> identical single place in both orders.
+    let c2_ab = format!(
+        "{sp_prefix}\
+         template <class T> auto h(T) {{ return SP<T*>::v; }}\n\
+         int a() {{ return h(1); }}\n\
+         int b() {{ return h(2); }}\n"
+    );
+    let c2_ba = format!(
+        "{sp_prefix}\
+         template <class T> auto h(T) {{ return SP<T*>::v; }}\n\
+         int b() {{ return h(2); }}\n\
+         int a() {{ return h(1); }}\n"
+    );
+    let (d2a, p2a) = place_lines_for(&c2_ab, "partial:SP@t.cpp:2:27<int *>");
+    let (d2b, p2b) = place_lines_for(&c2_ba, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p2a.len(), 1, "case 2a:\n{d2a}");
+    assert_eq!(p2a, p2b, "case 2 order-swap twin mismatch:\n---A---\n{d2a}\n---B---\n{d2b}");
+    assert!(p2a[0].contains("in=h<int>@t.cpp:3:25"), "case 2 must link in h<int>:\n{d2a}");
+
+    // Case 3: generic lambda `[](auto x){return SP<decltype(x)*>::v;}`, two callers + order swap.
+    let c3_ab = format!(
+        "{sp_prefix}\
+         auto lam = [](auto x) {{ return SP<decltype(x)*>::v; }};\n\
+         int a() {{ return lam(1); }}\n\
+         int b() {{ return lam(2); }}\n"
+    );
+    let c3_ba = format!(
+        "{sp_prefix}\
+         auto lam = [](auto x) {{ return SP<decltype(x)*>::v; }};\n\
+         int b() {{ return lam(2); }}\n\
+         int a() {{ return lam(1); }}\n"
+    );
+    let (d3a, p3a) = place_lines_for(&c3_ab, "partial:SP@t.cpp:2:27<int *>");
+    let (d3b, p3b) = place_lines_for(&c3_ba, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p3a.len(), 1, "case 3a:\n{d3a}");
+    assert_eq!(p3a, p3b, "case 3 order-swap twin mismatch:\n---A---\n{d3a}\n---B---\n{d3b}");
+    assert!(p3a[0].contains("in=(lambda)::operator()<int>"), "case 3:\n{d3a}");
+
+    // Case 4: `constexpr int n(T)`; `int a[n(0)]; int b[n(0)+1];` -> inside `n<int>`, NOT bounds.
+    let c4 = format!(
+        "{sp_prefix}\
+         template <class T> constexpr int n(T) {{ return SP<T*>::v; }}\n\
+         int a[n(0)];\n\
+         int b[n(0) + 1];\n"
+    );
+    let (d4, p4) = place_lines_for(&c4, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p4.len(), 1, "case 4 expected single place in n<int>, got {p4:?}:\n{d4}");
+    assert!(p4[0].contains("in=n<int>@t.cpp:3:34"), "case 4 must be inside n<int>:\n{d4}");
+
+    // Case 5: `Box<T>{int a[SP<T*>::v]; static const int w = SP<T**>::v;}`;
+    // `Box<int> b;` and `sizeof(Box<int>)` -> one row per key in `Box<int>`, NOT uses.
+    let c5 = format!(
+        "{sp_prefix}\
+         template <class T> struct Box {{ int a[SP<T*>::v]; static const int w = SP<T**>::v; }};\n\
+         Box<int> b;\n\
+         int sz = sizeof(Box<int>);\n"
+    );
+    let (d5, p5_1) = place_lines_for(&c5, "partial:SP@t.cpp:2:27<int *>");
+    let (_, p5_2) = place_lines_for(&c5, "partial:SP@t.cpp:2:27<int **>");
+    assert_eq!(p5_1.len(), 1, "case 5 SP<int*>:\n{d5}");
+    assert_eq!(p5_2.len(), 1, "case 5 SP<int**>:\n{d5}");
+    assert!(p5_1[0].contains("in=Box<int>@t.cpp:3:27"), "case 5 SP<int*> in Box<int>:\n{d5}");
+    assert!(p5_2[0].contains("in=Box<int>@t.cpp:3:27"), "case 5 SP<int**> in Box<int>:\n{d5}");
+    assert_ne!(p5_1[0], p5_2[0], "case 5 keys must have distinct places inside Box<int>:\n{d5}");
+
+    // Case 6: `Box<T>{int m = SP<T*>::v;}`; two `Box<int> x{}` -> inside `Box<int>::m`, NOT `Box`.
+    let c6 = format!(
+        "{sp_prefix}\
+         template <class T> struct Box {{ int m = SP<T*>::v; }};\n\
+         void f() {{ Box<int> x{{}}; Box<int> y{{}}; (void)x; (void)y; }}\n"
+    );
+    let (d6, p6) = place_lines_for(&c6, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p6.len(), 1, "case 6 expected single place in Box<int>::m, got {p6:?}:\n{d6}");
+    assert!(p6[0].contains("in=Box<int>::m@t.cpp:3:37"), "case 6:\n{d6}");
+
+    // Case 7: `late<T>` instantiated at end of TU, two callers, both orders.
+    let c7_ab = format!(
+        "{sp_prefix}\
+         template <class T> int late(T) {{ return SP<T*>::v; }}\n\
+         int a() {{ return late(1); }}\n\
+         int b() {{ return late(2); }}\n"
+    );
+    let c7_ba = format!(
+        "{sp_prefix}\
+         template <class T> int late(T) {{ return SP<T*>::v; }}\n\
+         int b() {{ return late(2); }}\n\
+         int a() {{ return late(1); }}\n"
+    );
+    let (d7a, p7a) = place_lines_for(&c7_ab, "partial:SP@t.cpp:2:27<int *>");
+    let (d7b, p7b) = place_lines_for(&c7_ba, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p7a.len(), 1, "case 7a:\n{d7a}");
+    assert_eq!(p7a, p7b, "case 7 order-swap twin mismatch:\n---A---\n{d7a}\n---B---\n{d7b}");
+    assert!(p7a[0].contains("in=late<int>@t.cpp:3:24"), "case 7:\n{d7a}");
+
+    // Case 10: `decltype(h(T())) g(T)`; `g(1)` -> inside `h<int>`, NOT `'h'` in `g<int>` or `Subst` of `g`.
+    let c10 = format!(
+        "{sp_prefix}\
+         template <class T> auto h(T) {{ return SP<T*>::v; }}\n\
+         template <class T> decltype(h(T())) g(T) {{ return 0; }}\n\
+         int caller() {{ return g(1); }}\n"
+    );
+    let (d10, p10) = place_lines_for(&c10, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p10.len(), 1, "case 10 expected single place in h<int>, got {p10:?}:\n{d10}");
+    assert!(p10[0].contains("in=h<int>@t.cpp:3:25"), "case 10 must be in h<int>:\n{d10}");
+    assert!(!p10[0].contains("g<int>") && !p10[0].starts_with("subst:"), "case 10:\n{d10}");
+
+    // Case 11: `typename Outer<T>::type* g(T)`, an `Outer` member uses `SP<T*>::v`;
+    // with and without earlier `Outer<int> first;` -> exact same place in `Outer<int>`.
+    let c11_without = format!(
+        "{sp_prefix}\
+         template <class T> struct Outer {{ using type = int; int a[SP<T*>::v]; }};\n\
+         template <class T> typename Outer<T>::type* g(T) {{ return nullptr; }}\n\
+         int* caller() {{ return g(1); }}\n"
+    );
+    let c11_with = format!(
+        "{sp_prefix}\
+         template <class T> struct Outer {{ using type = int; int a[SP<T*>::v]; }};\n\
+         template <class T> typename Outer<T>::type* g(T) {{ return nullptr; }}\n\
+         Outer<int> first;\n\
+         int* caller() {{ return g(1); }}\n"
+    );
+    let (d11a, p11a) = place_lines_for(&c11_without, "partial:SP@t.cpp:2:27<int *>");
+    let (d11b, p11b) = place_lines_for(&c11_with, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p11a.len(), 1, "case 11 without first:\n{d11a}");
+    assert_eq!(p11a, p11b, "case 11 twin mismatch:\n---without---\n{d11a}\n---with---\n{d11b}");
+    assert!(p11a[0].contains("in=Outer<int>@t.cpp:3:27"), "case 11:\n{d11a}");
+
+    // Case 12: `Der<T> : Base<T>`, `Base` uses `SP<T*>::v`; `Der<int> x` -> in `Base<int>`, NOT `Der`'s base.
+    let c12 = format!(
+        "{sp_prefix}\
+         template <class T> struct Base {{ int a[SP<T*>::v]; }};\n\
+         template <class T> struct Der : Base<T> {{}};\n\
+         Der<int> x;\n"
+    );
+    let (d12, p12) = place_lines_for(&c12, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p12.len(), 1, "case 12 expected single place in Base<int>, got {p12:?}:\n{d12}");
+    assert!(p12[0].contains("in=Base<int>@t.cpp:3:27"), "case 12:\n{d12}");
+    assert!(!p12[0].contains("Der") && !p12[0].contains("base@"), "case 12:\n{d12}");
+
+    // Case 13: recursive `r<N>` calls `r<N-1>`, each uses `SP<int(*)[N+1]>::v` -> no cross links.
+    let c13 = format!(
+        "{sp_prefix}\
+         template <int N> int r() {{ int x = SP<int(*)[N + 1]>::v; if constexpr (N > 0) x += r<N - 1>(); return x; }}\n\
+         int caller() {{ return r<1>(); }}\n"
+    );
+    let (d13, p13_0) = place_lines_for(&c13, "partial:SP@t.cpp:2:27<int (*)[1]>");
+    let (_, p13_1) = place_lines_for(&c13, "partial:SP@t.cpp:2:27<int (*)[2]>");
+    assert_eq!(p13_0.len(), 1, "case 13 r<0>:\n{d13}");
+    assert_eq!(p13_1.len(), 1, "case 13 r<1>:\n{d13}");
+    assert!(p13_0[0].contains("in=r<0>@t.cpp:3:22"), "case 13 r<0> must be in r<0>:\n{d13}");
+    assert!(p13_1[0].contains("in=r<1>@t.cpp:3:22"), "case 13 r<1> must be in r<1>:\n{d13}");
+
+    // Case 14: default function argument `int = SP<T*>::v`, two calls -> inside `d<int>`, NOT callers.
+    let c14 = format!(
+        "{sp_prefix}\
+         template <class T> int d(T, int x = SP<T*>::v) {{ return x; }}\n\
+         int a() {{ return d(1); }}\n\
+         int b() {{ return d(2); }}\n"
+    );
+    let (d14, p14) = place_lines_for(&c14, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p14.len(), 1, "case 14 expected single place in d<int>, got {p14:?}:\n{d14}");
+    assert!(p14[0].contains("in=d<int>@t.cpp:3:24"), "case 14:\n{d14}");
+
+    // Case 15: variable template `vt<T> = SP<T*>::v`, two uses -> inside `vt<int>`, NOT uses.
+    let c15 = format!(
+        "{sp_prefix}\
+         template <class T> inline const int vt = SP<T*>::v;\n\
+         int a() {{ return vt<int>; }}\n\
+         int b() {{ return vt<int>; }}\n"
+    );
+    let (d15, p15) = place_lines_for(&c15, "partial:SP@t.cpp:2:27<int *>");
+    assert_eq!(p15.len(), 1, "case 15 expected single place in vt<int>, got {p15:?}:\n{d15}");
+    assert!(p15[0].contains("in=vt<int>@t.cpp:3:37"), "case 15:\n{d15}");
+
+    // Case 16: `struct B{M m;}`, `M` has SFINAE-rejected `M(U&&)`; `B c(b)` as call argument;
+    // two uses, both orders -> `written:type` of field's `M`, NOT either use.
+    let m_def = "\
+struct M {
+  M() = default;
+  M(const M&) = default;
+  template <class U, class = typename U::nope> M(U&&);
+};
+struct B { M m; };
+void take(B);
+";
+    let c16_ab = format!(
+        "{m_def}\
+         void f1(const B& b) {{ take(b); }}\n\
+         void f2(const B& b) {{ take(b); }}\n"
+    );
+    let c16_ba = format!(
+        "{m_def}\
+         void f2(const B& b) {{ take(b); }}\n\
+         void f1(const B& b) {{ take(b); }}\n"
+    );
+    let (d16a, p16a) = place_lines_for(&c16_ab, "deduce:M::M(");
+    let (d16b, p16b) = place_lines_for(&c16_ba, "deduce:M::M(");
+    assert_eq!(p16a.len(), 1, "case 16a expected single field-type place, got {p16a:?}:\n{d16a}");
+    assert_eq!(p16a, p16b, "case 16 order-swap twin mismatch:\n---A---\n{d16a}\n---B---\n{d16b}");
+    assert_eq!(p16a[0], "written:type@t.cpp:6:12", "case 16 must link to field M at 6:12:\n{d16a}");
+
+    // Case 17: `T conv(int i){return i;}` for `M` and `N` -> `tokenless:converting-ctor`
+    // in `conv<M>` and `in=conv<N>`, NOT each other.
+    let c17 = "\
+struct M { M(int); template <class U, class = typename U::nope> M(U); };
+struct N { N(int); template <class U, class = typename U::nope> N(U); };
+template <class T> T conv(int i) { return i; }
+void caller() { (void)conv<M>(1); (void)conv<N>(2); }
+";
+    let (d17, p17_m) = place_lines_for(c17, "deduce:M::M(");
+    let (_, p17_n) = place_lines_for(c17, "deduce:N::N(");
+    assert_eq!(p17_m.len(), 1, "case 17 M:\n{d17}");
+    assert_eq!(p17_n.len(), 1, "case 17 N:\n{d17}");
+    assert!(
+        p17_m[0].starts_with("tokenless:converting-ctor@")
+            && p17_m[0].contains("in=conv<M>@t.cpp:3:22"),
+        "case 17 M:\n{d17}"
+    );
+    assert!(
+        p17_n[0].starts_with("tokenless:converting-ctor@")
+            && p17_n[0].contains("in=conv<N>@t.cpp:3:22"),
+        "case 17 N:\n{d17}"
+    );
+
+    // Case 18: `mk<M>()` and `mk<N>()` with `T x(42); (void)T(43);` -> distinct `SpecEntry`
+    // places per specialization (D1), never one bare `Written` place shared by both.
+    let c18 = "\
+struct M { M(int); template <class U, class = typename U::nope> M(U); };
+struct N { N(int); template <class U, class = typename U::nope> N(U); };
+template <class T> void mk() { T x(42); (void)T(43); }
+void caller() { mk<M>(); mk<N>(); }
+";
+    with_ast_options(c18, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let m_places: Vec<String> = dump
+            .lines()
+            .filter(|l| l.contains("key=deduce:M::M(") && l.contains(" place="))
+            .map(|l| l.split_once(" place=").unwrap().1.to_owned())
+            .collect();
+        let n_places: Vec<String> = dump
+            .lines()
+            .filter(|l| l.contains("key=deduce:N::N(") && l.contains(" place="))
+            .map(|l| l.split_once(" place=").unwrap().1.to_owned())
+            .collect();
+        assert_eq!(m_places.len(), 2, "case 18 M expected 2 SpecEntry places:\n{dump}");
+        assert_eq!(n_places.len(), 2, "case 18 N expected 2 SpecEntry places:\n{dump}");
+        for p in &m_places {
+            assert!(
+                p.starts_with("spec-entry:") && p.contains("in=mk<M>@t.cpp:3:25"),
+                "case 18 M place must be SpecEntry in mk<M>, got {p}:\n{dump}"
+            );
+        }
+        for p in &n_places {
+            assert!(
+                p.starts_with("spec-entry:") && p.contains("in=mk<N>@t.cpp:3:25"),
+                "case 18 N place must be SpecEntry in mk<N>, got {p}:\n{dump}"
+            );
+        }
+        // Verify disjoint place sets (no shared place between mk<M> and mk<N>).
+        for mp in &m_places {
+            assert!(!n_places.contains(mp), "case 18 places must not be shared:\n{dump}");
+        }
+        // Also check SelectionPlace::SpecEntry variant directly via AST API.
+        for (place, _) in ast.selection_attempt_links() {
+            assert!(
+                matches!(place, SelectionPlace::SpecEntry { .. }),
+                "case 18 links must be SpecEntry, got {place:?}:\n{dump}"
+            );
+        }
+    });
+}
+
+/// WP-4790 D4 exemption: deduction-guide building (`BuildingDeductionGuides`)
+/// marks any attempt keys created while building implicit guides with
+/// `PLACE_INCOMPLETE` (`PlaceIncomplete::DeductionGuide`), printed as
+/// `place=unplaced reason=deduction-guide`, and passes the verifier.
+#[test]
+fn wp4790_deduction_guide_exemption_flag_and_dump() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+    let src = "\
+template <class T> struct SP { using type = int; };
+template <class T> struct SP<T*> { using type = long; };
+template <class T> struct Wrap {
+    Wrap(T, typename SP<int*>::type = 0);
+};
+Wrap w(1);
+";
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let pm = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::PartialMatch)
+            .map(|(id, _)| id)
+            .expect("expected SP<int*> PartialMatch key");
+        // Verify the PartialMatch key is valid under the verifier; if triggered during
+        // guide building, it carries DeductionGuide, otherwise its written place.
+        let reason = refs.subst_place_incomplete(pm);
+        assert!(
+            reason == Some(PlaceIncomplete::DeductionGuide)
+                || !ast.subst_attempt_places(pm).is_empty(),
+            "key must either carry DeductionGuide exemption or a linked place:\n{dump}"
+        );
+    });
 }

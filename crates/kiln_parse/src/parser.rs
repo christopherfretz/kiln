@@ -3439,18 +3439,35 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 let require_complete =
                     !if stop { self.peek_is(1, Punct::Star) } else { self.at(Punct::Star) };
                 self.s.nns_start = Some(start);
+                let collecting = self.s.push_attempt_collector();
                 let q = self.s.act_on_nested_name_component(qual, name, loc, require_complete);
                 self.s.nns_start = None;
-                let q = q.ok_or(())?;
+                let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                let Some(q) = q else {
+                    self.s.propagate_selection_attempts(attempts);
+                    return Err(());
+                };
+                let nns_mark = self.s.written_place_mark();
                 if self.s.records_written_refs() {
                     link = self.s.note_written_nns(name_span, q.1, None, link);
+                }
+                let nns_place = self.s.written_operand_place_since(nns_mark);
+                if !attempts.is_empty() {
+                    if let Some(p) = nns_place {
+                        self.s.attach_selection_attempts(p, attempts);
+                    } else {
+                        self.s.propagate_selection_attempts(attempts);
+                    }
                 }
                 // The next name is looked up in `q`, which must be
                 // complete; a pointer-to-member's class need not be
                 // ([dcl.mptr]/1, clang checks only at lookup).
                 if !stop && !self.at(Punct::Star) {
                     self.s.nns_start = Some(start);
-                    if !self.s.require_complete_nns_ctx(q.0, loc) {
+                    if !self
+                        .s
+                        .with_selection_place(nns_place, |s| s.require_complete_nns_ctx(q.0, loc))
+                    {
                         // Recover past the rest of the specifier, as
                         // clang's invalid `CXXScopeSpec` does; the caller
                         // sees the final name.
@@ -3540,16 +3557,29 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let require_complete =
                 !if stop { self.peek_is(1, Punct::Star) } else { self.at(Punct::Star) };
             self.s.nns_start = Some(start);
+            let collecting = self.s.push_attempt_collector();
             let q =
                 self.nested_name_template_id(class, qual, name, &args, kw, loc, require_complete);
             self.s.nns_start = None;
-            let q = q?;
+            let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            let Ok(q) = q else {
+                self.s.propagate_selection_attempts(attempts);
+                return Err(());
+            };
+            let nns_mark = self.s.written_place_mark();
             if self.s.records_written_refs() {
                 let tmpl = match class {
                     NameClass::TypeTemplate(d) => Some(d),
                     _ => None,
                 };
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
+            }
+            if !attempts.is_empty() {
+                if let Some(p) = self.s.written_operand_place_since(nns_mark) {
+                    self.s.attach_selection_attempts(p, attempts);
+                } else {
+                    self.s.propagate_selection_attempts(attempts);
+                }
             }
             qual = Some(q);
             if stop {

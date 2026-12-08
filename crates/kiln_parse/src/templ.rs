@@ -1846,7 +1846,17 @@ impl Parser<'_, '_> {
             return Err(());
         };
         let tn = self.s.template_name_for(d);
-        self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs)
+        let collecting = self.s.push_attempt_collector();
+        let res =
+            self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs);
+        let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            match res {
+                Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
+                _ => self.s.propagate_selection_attempts(attempts),
+            }
+        }
+        res
     }
 
     /// At `typename name ;` or `typename name<args> ;` in a

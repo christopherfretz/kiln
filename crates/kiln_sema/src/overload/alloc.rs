@@ -263,7 +263,7 @@ impl Sema<'_, '_> {
             let collecting = self.push_attempt_collector();
             let res = self.deduce_decl(found, None, expected, loc);
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-            self.attach_or_stash_loc_attempts(loc, attempts);
+            self.propagate_selection_attempts(attempts);
             res.ok()?
         } else {
             found

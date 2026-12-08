@@ -267,6 +267,9 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        let var_place =
+            if self.current_selection_place().is_none() { self.decl_type_place(v) } else { None };
+        let pushed_place = self.push_selection_place(var_place);
         let mut ok = true;
         {
             let e = if let Selected::Missing =
@@ -279,7 +282,7 @@ impl Sema<'_, '_> {
                 let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
                 let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
                 if !attempts.is_empty() {
-                    self.attach_direct_selection_attempts(loc, attempts);
+                    self.propagate_selection_attempts(attempts);
                 }
                 let call = CtorCall::new(&[]);
                 let sites = DiagSites { access: loc, deleted: loc, deleted_as: DeletedAs::Call };
@@ -329,6 +332,7 @@ impl Sema<'_, '_> {
                 ok = false;
             }
         }
+        self.pop_selection_place(pushed_place);
         if ok
             && self.ast.types.effective_quals(ty).is_const()
             && !self.defn_bits(class).contains(DefinitionBits::CAN_CONST_DEFAULT_INIT)

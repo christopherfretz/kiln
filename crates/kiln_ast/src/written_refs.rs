@@ -1870,6 +1870,22 @@ struct SubstTable {
     /// every selection place that tried or reused it (§18.14.12, WP-4790).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
+    /// (§18.14.12, WP-4790 D2–D4). Sparse: empty when all keys are placed.
+    key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
+    /// Links rejected by [`WrittenRefs::link_attempt`] due to home-owner
+    /// mismatch (transient, never carried; verified under
+    /// `KILN_VERIFY_WRITTEN_REFS=1`).
+    rejected_attempt_links: Vec<(SelectionPlace, SubstKeyId, AttemptOwner)>,
+    /// When true (verify mode), [`WrittenRefs::link_attempt`] records the
+    /// attaching construct's source range for containment checking.
+    verify_attempt_ranges: bool,
+    /// Construct source ranges recorded in verify mode for accepted links
+    /// (transient, never carried).
+    verify_link_ranges: Vec<(SelectionPlace, SubstKeyId, Span)>,
+    /// Unconsumed hand-over attempt keys left when a home ended (transient,
+    /// never carried; verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    dangling_handovers: Vec<(Loc, SubstKeyId)>,
 }
 
 /// A key scope of the substituter (spec/ast.md §18.14.3) as the
@@ -1984,6 +2000,18 @@ pub enum PatternNode {
     /// default) with its name at the location (spec/ast.md §18.9.4,
     /// WP-3919).
     Template(TemplateNameId, Loc),
+    /// The declarator type entry of a declaration (`Var`, `Field`, `ParmVar`,
+    /// `Function`, etc.; §18.14.12, WP-4790).
+    DeclType(DeclId),
+    /// The written type entry of an expression construct (`T(...)`, `T{...}`,
+    /// cast, `new`, `sizeof`/`alignof`; §18.14.12, WP-4790).
+    ExprType(ExprId),
+    /// The base-specifier entry of class (or class template pattern) `DeclId`
+    /// at its base-specifier location (§18.14.12, WP-4790).
+    Base(DeclId, Loc),
+    /// The mem-initializer entry of constructor `DeclId` at its
+    /// mem-initializer location (§18.14.12, WP-4790).
+    MemInit(DeclId, Loc),
 }
 
 /// The id of a per-specialization entry (index + 1).
@@ -2288,6 +2316,99 @@ pub enum SelectionPlace {
     /// inside an alias expansion, satisfaction check, default template
     /// argument, or nested deduction/partial match).
     Subst(SubstKeyId),
+    /// A dependent construct with no per-specialization row of its own in
+    /// specialization `spec` (direct-init `T x(42)`, `T(43)`, mem-initializer,
+    /// field, base; §18.14.12, WP-4790 D1): pairs canonical first declaration
+    /// `spec` with the pattern's written entry `entry`.
+    SpecEntry {
+        /// The specialization (canonical first declaration).
+        spec: DeclId,
+        /// The pattern's written-reference entry.
+        entry: WrittenRefId,
+    },
+}
+
+/// Why a `Deduction` or `PartialMatch` key carries `PLACE_INCOMPLETE`
+/// (spec/ast.md §18.14.12, WP-4790 D2–D4).
+///
+/// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
+/// and a difference in it is a real change. Ordered from strongest to weakest
+/// severity (`Unplaced < ConstEval < DeductionGuide`) so an exemption never
+/// masks a non-exempt missing or rejected link.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum PlaceIncomplete {
+    /// Non-exempt: a link was rejected by the sink owner check or reached no
+    /// selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+    Unplaced = 0,
+    /// D3 exemption: attempt made during constant evaluation outside any
+    /// instantiation or synthesis frame.
+    ConstEval = 1,
+    /// D4 exemption: attempt made while synthesizing deduction guides
+    /// (`BuildingDeductionGuides`).
+    DeductionGuide = 2,
+}
+
+impl PlaceIncomplete {
+    /// Decodes a wire discriminant from a module image.
+    #[must_use]
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Unplaced),
+            1 => Some(Self::ConstEval),
+            2 => Some(Self::DeductionGuide),
+            _ => None,
+        }
+    }
+
+    /// True when this reason is one of the stated D3–D4 exemptions rather than
+    /// a non-exempt placement failure.
+    #[inline]
+    #[must_use]
+    pub const fn is_exempt(self) -> bool {
+        !matches!(self, Self::Unplaced)
+    }
+
+    /// Optional dump `reason=<...>` suffix (`None` for non-exempt `Unplaced`).
+    #[must_use]
+    pub const fn reason_spelling(self) -> Option<&'static str> {
+        match self {
+            Self::Unplaced => None,
+            Self::ConstEval => Some("const-eval"),
+            Self::DeductionGuide => Some("deduction-guide"),
+        }
+    }
+}
+
+/// The home owner checked by [`WrittenRefs::link_attempt`] (§18.14.12, WP-4790).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptOwner {
+    /// Top-level / non-instantiation unit scope: accepts `Written(w)` and
+    /// `TokenLess(t)` with `t.spec == None`.
+    Unit,
+    /// Cached entity `entity` (canonical first declaration): accepts
+    /// `Spec(sid)` with `first(specs[sid].spec) == entity`, `TokenLess(t)`
+    /// with `t.spec.map(first) == Some(entity)`, `SpecEntry { spec, .. }` with
+    /// `first(spec) == entity`, and (when `synth_class == Some(cls)` for a
+    /// synthesized member of a non-template class) `Written(w)` whose
+    /// `enclosing` chain reaches `cls`.
+    Entity {
+        /// Canonical first declaration of the cached entity being produced.
+        entity: DeclId,
+        /// For a synthesized special/comparison/inheriting member of a
+        /// non-template class, that class's canonical first declaration.
+        synth_class: Option<DeclId>,
+    },
+    /// Active recording key scope: accepts `Subst(k)` matching `key`, or a
+    /// `Spec` / `TokenLess` row created at or after `spec_mark` / `tl_mark`.
+    Key {
+        /// The committed key id when closing the scope (`None` while open).
+        key: Option<SubstKeyId>,
+        /// `WrittenRefs::spec_len_raw()` captured when the key scope opened.
+        spec_mark: usize,
+        /// `WrittenRefs::token_less_len_raw()` captured when the key scope opened.
+        tl_mark: usize,
+    },
 }
 
 /// The kind of substitution a key names (spec/ast.md §18.14.1).
@@ -5297,6 +5418,20 @@ impl WrittenRefs {
         self.token_less_seen.len()
     }
 
+    /// The total number of token-less rows pushed so far (including dropped
+    /// rows), for mark-bounded lookups and `AttemptOwner::Key` marks.
+    #[inline]
+    pub fn token_less_len_raw(&self) -> usize {
+        self.token_less.len()
+    }
+
+    /// Returns the live token-less row at raw `index`, if in bounds and not dead.
+    #[inline]
+    pub fn token_less_id_at(&self, index: usize) -> Option<(TokenLessId, &TokenLessSelection)> {
+        let r = self.token_less.get(index)?;
+        (r.flags & TOKEN_LESS_DEAD == 0).then_some((TokenLessId::from_index(index), r))
+    }
+
     /// Live token-less selections caused by `cause`, in recording order.
     pub fn token_less_for(
         &self,
@@ -6729,6 +6864,17 @@ impl crate::Ast {
     /// key `key`, in O(1) (spec/ast.md §18.14.12, WP-4790).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
+    }
+
+    /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any
+    /// (spec/ast.md §18.14.12, WP-4790 D2–D4).
+    pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
+        self.written_refs.subst_place_incomplete(key)
+    }
+
+    /// True when `key` carries `PLACE_INCOMPLETE` (§18.14.12, WP-4790 D2–D4).
+    pub fn is_subst_place_incomplete(&self, key: SubstKeyId) -> bool {
+        self.written_refs.is_subst_place_incomplete(key)
     }
 
     /// Every `(SelectionPlace, SubstKeyId)` candidate-attempt link in the

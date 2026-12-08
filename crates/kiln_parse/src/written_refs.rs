@@ -41,15 +41,32 @@ impl Parser<'_, '_> {
     ) -> PExpr {
         let outer = self.wname.take();
         let outer_role = self.wname_role.take();
+        let collecting = role == RefRole::Member && self.s.push_attempt_collector();
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
+        let mut recorded_id = None;
         if let Some((range, q, tilde)) = self.wname.take()
             && let Some(id) = self.s.note_written_name(r, range, role, q, member)
-            && tilde.is_valid()
         {
-            self.s.ast.written_refs.set_tilde(id, tilde);
-            self.s.note_written_dtor_type(r, id, range, q, tilde);
+            recorded_id = Some(id);
+            if tilde.is_valid() {
+                self.s.ast.written_refs.set_tilde(id, tilde);
+                self.s.note_written_dtor_type(r, id, range, q, tilde);
+            }
+        }
+        if collecting {
+            let attempts = self.s.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(id) = recorded_id {
+                    self.s.attach_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                        attempts,
+                    );
+                } else {
+                    self.s.propagate_selection_attempts(attempts);
+                }
+            }
         }
         self.wname = outer;
         self.wname_role = outer_role;

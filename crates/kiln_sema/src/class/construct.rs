@@ -145,7 +145,7 @@ impl Sema<'_, '_> {
         let loc = if direct { entity_at } else { at };
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_direct_selection_attempts(loc, attempts);
+            self.propagate_selection_attempts(attempts);
         }
         let call = CtorCall {
             info: ConstructInfo { kind: ck, ..ConstructInfo::COMPLETE },
@@ -205,7 +205,7 @@ impl Sema<'_, '_> {
             // [dcl.init.general]/16.6.2.2 (C++20, P0960): no constructor
             // is viable, so the aggregate is initialized from the
             // parenthesized list.
-            self.attach_direct_selection_attempts(loc, attempts);
+            self.propagate_selection_attempts(attempts);
             let rparen = site.rparen.or(site.temp_end).or(site.agg_end).unwrap_or(loc);
             if !matches!(site.sites.deleted_as, DeletedAs::Cast(..)) || args.len() != 1 {
                 return Some(self.paren_aggregate_init(ty, args, loc, rparen));
@@ -250,25 +250,18 @@ impl Sema<'_, '_> {
             && self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
         {
             // CWG2327: the conversion function initializes the object.
-            let saved_udc_tl = self.key_scopes.last_udc_token_less.take();
+            let tl_mark = self.written_token_less_len();
             let res = self.call_conversion_function(*arg, f, f, site.sites.access);
-            let udc_tl = self.key_scopes.last_udc_token_less.take();
-            if self.key_scopes.last_udc_token_less.is_none() {
-                self.key_scopes.last_udc_token_less = udc_tl.or(saved_udc_tl);
-            }
             if !attempts.is_empty() {
-                if let Some(tl_id) = udc_tl {
-                    self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                        attempts,
-                    );
+                if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                    self.attach_selection_attempts(place, attempts);
                 } else {
-                    self.attach_direct_selection_attempts(loc, attempts);
+                    self.propagate_selection_attempts(attempts);
                 }
             }
             return Some(res);
         }
-        self.attach_direct_selection_attempts(loc, attempts);
+        self.propagate_selection_attempts(attempts);
         let call = CtorCall {
             info: ConstructInfo { kind: ck, list: style.is_list(), ..ConstructInfo::COMPLETE },
             value_init: style.is_list() && args.is_empty(),
@@ -334,7 +327,7 @@ impl Sema<'_, '_> {
         let loc = if direct { entity_at } else { at };
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_direct_selection_attempts(loc, attempts);
+            self.propagate_selection_attempts(attempts);
         }
         let temp_copy = second_step.then_some(match ctx {
             ConvCtx::Argument => 1,
@@ -374,7 +367,7 @@ impl Sema<'_, '_> {
         let sel = self.resolve_ctor(class, &[], InitStyle::Direct);
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.attach_direct_selection_attempts(loc, attempts);
+            self.propagate_selection_attempts(attempts);
         }
         let call = CtorCall {
             value_init: true,
@@ -410,14 +403,10 @@ impl Sema<'_, '_> {
         } else {
             DeletedAs::Call
         };
-        let saved_udc_tl = self.key_scopes.last_udc_token_less.take();
+        let tl_mark = self.written_token_less_len();
         let x = self.construct_converted(e, to, ctx, at, deleted_as);
-        let udc_tl = self.key_scopes.last_udc_token_less;
-        if udc_tl.is_none() {
-            self.key_scopes.last_udc_token_less = saved_udc_tl;
-        }
+        let place = self.written_udc_token_less_place_since(tl_mark);
         let x = x?;
-        let place = udc_tl.map(kiln_ast::written_refs::SelectionPlace::TokenLess);
         Some(
             self.with_selection_place(place, |s| s.check_temp_copy(x, to, ctx, at, copy_as))
                 .unwrap_or(x),

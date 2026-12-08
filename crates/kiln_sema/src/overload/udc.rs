@@ -67,7 +67,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let collecting = self.push_attempt_collector();
-        let saved_tl = self.key_scopes.last_udc_token_less.take();
+        let tl_mark = self.written_token_less_len();
         let a = self.arg_info(e);
         let out = match self.try_implicit_conversion(&a, to, opts) {
             // An aggregate's [over.ics.list]/8 conversion is a list
@@ -82,19 +82,12 @@ impl Sema<'_, '_> {
             Ics::Ambiguous { .. } => Some(Err(self.ambiguous_conversion(&a, to, opts))),
             _ => None,
         };
-        let tl = self.key_scopes.last_udc_token_less.take();
-        if self.key_scopes.last_udc_token_less.is_none() {
-            self.key_scopes.last_udc_token_less = tl.or(saved_tl);
-        }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(tl_id) = tl {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
-                    attempts,
-                );
+            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                self.attach_selection_attempts(place, attempts);
             } else {
-                self.attach_direct_selection_attempts(at, attempts);
+                self.propagate_selection_attempts(attempts);
             }
         }
         out

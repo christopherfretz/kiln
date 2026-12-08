@@ -1754,6 +1754,74 @@ impl Ast {
         }
     }
 
+    /// Checked sink wrapper for [`WrittenRefs::link_attempt`] using split field
+    /// borrows of `self.decls` / `self.redecls` / `self.templates` (§18.14.12,
+    /// WP-4790 §2.3).
+    pub fn link_attempt(
+        &mut self,
+        place: crate::written_refs::SelectionPlace,
+        key: crate::written_refs::SubstKeyId,
+        owner: crate::written_refs::AttemptOwner,
+        construct_range: Option<kiln_source::Span>,
+    ) -> bool {
+        let decls = &self.decls;
+        let redecls = &self.redecls;
+        let templates = &self.templates;
+        let first = |d: DeclId| {
+            if decls.get(d).misc().is_first() {
+                return d;
+            }
+            if let Some(r) = decls.redecl(d) {
+                return redecls.get(r.group).first;
+            }
+            let n = decls.get(d);
+            let Some(pattern) = matches!(
+                n.kind(),
+                DeclKind::FunctionTemplate
+                    | DeclKind::ClassTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::BuiltinTemplate
+            )
+            .then(|| templates.info(n.data()).and_then(|t| t.pattern))
+            .flatten() else {
+                return d;
+            };
+            let Some(link) = decls.redecl(pattern) else { return d };
+            let target = redecls.get(link.group).first;
+            let tlink = match decls.get(target).kind().payload() {
+                crate::decl::PayloadClass::Function => decls.function(target).map(|x| x.templ),
+                crate::decl::PayloadClass::Var => decls.var(target).map(|x| x.templ),
+                crate::decl::PayloadClass::Record => decls.record(target).map(|x| x.templ),
+                crate::decl::PayloadClass::Enum => decls.enumeration(target).map(|x| x.templ),
+                crate::decl::PayloadClass::Typedef => decls.typedef(target).map(|x| x.templ),
+                _ => None,
+            }
+            .unwrap_or_default();
+            match tlink.get() {
+                Some((crate::decl::TemplLinkKind::Pattern, i)) => {
+                    templates.info(i).map_or(d, |t| t.decl)
+                }
+                _ => d,
+            }
+        };
+        let parent_ctx = |d: DeclId| decls.get(d).ctx();
+        self.written_refs.link_attempt(place, key, owner, construct_range, first, parent_ctx)
+    }
+
+    /// Batch wrapper around [`Self::link_attempt`].
+    pub fn link_attempts(
+        &mut self,
+        place: crate::written_refs::SelectionPlace,
+        keys: &[crate::written_refs::SubstKeyId],
+        owner: crate::written_refs::AttemptOwner,
+        construct_range: Option<kiln_source::Span>,
+    ) {
+        for &key in keys {
+            let _ = self.link_attempt(place, key, owner, construct_range);
+        }
+    }
+
     /// The function contract assertions of function `f`
     /// ([dcl.contract.func]/1, spec/contracts.md §4): the sequence on
     /// `f` itself, else the one on its first declaration (a later

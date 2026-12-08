@@ -8548,3 +8548,130 @@ Bad<S> x;
         out.stdout
     );
 }
+
+/// WP-4790 selection-place design matrix (`docs/design/wp-4790-selection-places.md`
+/// §5, Case 8 PCH twin & Case 9 module BMI image twin):
+/// - Prefix/module holds `Box<T>{T m; Box():m(7){}}`, `mk<T>(){T x(42);}`,
+///   and `Agg{M m;}`; also pre-instantiates `Box<M>` and `mk<M>()` in a helper
+///   while the consumer instantiates `Box<M>`, `mk<M>()`, `Box<N>`, `mk<N>()`,
+///   and copies `Agg`.
+/// - PCH snapshot (`-include-pch`) must match textual `-include` line for line
+///   and must NEVER link a main-file entry for attempts of the prefix's bodies.
+/// - Native BMI image (`-fkiln-bmi-image`) must match module replay line for line.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers both Case 8 PCH and Case 9 BMI twin dumps")]
+fn wp4790_matrix_case_8_pch_and_case_9_bmi_twins() {
+    let dir = scratch("wp4790-matrix-case-8-9-twins");
+    let shared_decls = "\
+struct M {
+  M() = default;
+  M(int);
+  M(const M&) = default;
+  template <class U, class = typename U::nope> M(U&&);
+};
+struct N {
+  N() = default;
+  N(int);
+  N(const N&) = default;
+  template <class U, class = typename U::nope> N(U&&);
+};
+template <class T> struct Box {
+  T m;
+  Box() : m(7) {}
+};
+template <class T> void mk() {
+  T x(42);
+  (void)T(43);
+}
+struct Agg {
+  M m;
+};
+inline void prefix_preuse() {
+  Box<M> b;
+  mk<M>();
+  (void)b;
+}
+";
+    let main_body = "\
+void consumer(const Agg& a) {
+  Box<M> bm;
+  mk<M>();
+  Box<N> bn;
+  mk<N>();
+  Agg copy(a);
+  (void)bm;
+  (void)bn;
+  (void)copy;
+}
+";
+    std::fs::write(dir.join("h.h"), format!("\n\n{shared_decls}")).unwrap();
+    std::fs::write(
+        dir.join("m9.cppm"),
+        format!("export module m9;\nexport {{\n{shared_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("\n{main_body}")).unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import m9;\n{main_body}")).unwrap();
+
+    let run = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+
+    // Case 8: PCH twin vs textual include, line for line.
+    let textual =
+        run(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "h.h", "main.cpp"]);
+    run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        run(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include-pch", "h.pch", "main.cpp"]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(
+        pch.stdout, textual.stdout,
+        "Case 8: PCH dump must equal textual-include twin line for line"
+    );
+    // Must not link any main.cpp entry for attempts of the prefix's bodies.
+    for line in pch.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" place=")) {
+        assert!(
+            !line.contains("@main.cpp:"),
+            "Case 8: main-file entry leaked as selection place for prefix body attempt:\n{line}"
+        );
+    }
+    // Must use distinct SpecEntry places for Box<M> vs Box<N> and mk<M> vs mk<N>,
+    // and written:type of Agg::m for Agg copy.
+    assert!(pch.stdout.contains("place=spec-entry:mem-init@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("in=Box<M>::Box@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("in=Box<N>::Box@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("in=mk<M>@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("in=mk<N>@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("place=written:type@h.h:24:3"), "{}", pch.stdout);
+
+    // Case 9: native BMI image twin vs module replay, line for line.
+    run(&["--precompile", "-x", "c++-module", "m9.cppm", "-o", "m9_replay.pcm"]);
+    let replay = run(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=m9=m9_replay.pcm",
+        "imp.cpp",
+    ]);
+    run(&["-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m9.cppm", "-o", "m9_img.pcm"]);
+    let bmi = run(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=m9=m9_img.pcm",
+        "imp.cpp",
+    ]);
+    assert!(bmi.stderr.contains("imported 'm9' from its declaration image"), "{}", bmi.stderr);
+    assert_eq!(
+        bmi.stdout, replay.stdout,
+        "Case 9: native BMI image dump must equal module replay twin line for line"
+    );
+    for line in bmi.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" place=")) {
+        assert!(
+            !line.contains("@imp.cpp:"),
+            "Case 9: importer entry leaked as selection place for module body attempt:\n{line}"
+        );
+    }
+}

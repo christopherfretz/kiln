@@ -5355,7 +5355,7 @@ impl Parser<'_, '_> {
             p.range = (start, self.prev_end());
             self.s.claim_written_refs(wmark, p.decl);
             if let (Some(decl), Some(m)) = (p.decl, wmark)
-                && self.s.ast.types.as_record(p.ty).is_some()
+                && (self.s.ast.types.as_record(p.ty).is_some() || self.s.is_dependent_type(p.ty))
             {
                 let place = self.s.written_type_place_since(m.entries as usize);
                 self.s.note_decl_type_place(decl, place);
@@ -6375,7 +6375,8 @@ impl Parser<'_, '_> {
             let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
             if let Some(vd) = v
                 && ds_place.is_some()
-                && (self.s.ast.decls.get(vd).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                && (self.s.in_template()
+                    || self.s.ast.decls.get(vd).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
                     || matches!(
                         self.s.ast.decls.get(vd).kind(),
                         kiln_ast::decl::DeclKind::Function

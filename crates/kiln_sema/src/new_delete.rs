@@ -1982,7 +1982,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                self.attach_or_stash_loc_attempts(new_loc, attempts);
+                self.propagate_selection_attempts(attempts);
                 selected.sort_by_key(|s| s.0);
             }
             if selected.len() > 1 {
