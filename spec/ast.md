@@ -16936,30 +16936,41 @@ specifiers, initializer, attributes and contexts.
 `kiln_ast::assoc::associated_entities(ast, t) -> AssocSet` (and
 `associated_entities_with_bringers(ast, t) -> AssocSet` with per-namespace
 bringer tracking enabled): the associated namespaces (primary contexts;
-inline namespaces and their enclosing namespace per /3), classes and
-enumerations (first declarations) in discovery order: a class, the class it
-is a member of, its direct and indirect bases, a specialization's own
-template arguments (not a base's or the enclosing class's); an enumeration
-and its class (/3.3); through pointers, references, arrays (constant,
-incomplete, variable, and dependent-sized), `_Atomic`, address-space
-qualifiers, function types and member pointers; a template template
-argument's namespace and class; `std::meta::info` associates `std::meta`
-and `std::meta::operators` (/3.1, P2996R13).
+inline namespaces and their enclosing namespace chains per /3 and
+`[namespace.def]/7`, walking past transparent `extern "C++"` and module
+`export` blocks), classes and enumerations (first declarations) in discovery
+order: a class, the class it is a member of, its direct and indirect bases, a
+specialization's own template arguments (not a base's or the enclosing
+class's); an enumeration and its class (/3.3); through pointers, references,
+arrays (constant, incomplete, variable, and dependent-sized), `_Atomic`,
+address-space qualifiers, function types and member pointers; a class
+template passed as a template template argument (its namespace, and its class
+if a member; alias templates are not class templates and do not associate per
+/3.2); `std::meta::info` associates `std::meta` and `std::meta::operators`
+(/3.1, P2996R13).
 
-For dependent types (WP-4808), `associated_entities`,
+For dependent types (WP-4808, WP-4851), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
 - A dependent specialization of a known class template (`const ErrorOr<T>&`,
-  including through alias templates that expand to it and injected class
-  names; [basic.lookup.argdep]/3.2) adds the class template's innermost
-  enclosing namespace (with inline-namespace transparency and the class
-  template as bringer), its direct concrete non-templated enclosing class if
-  any (skipping class template patterns, class template partial
-  specializations, and member classes nested inside them), and guaranteed
-  contributions from its template arguments (non-pack concrete or dependent
-  template-id type arguments and concrete template template arguments; pack
-  expansions are skipped because an empty pack contributes nothing).
+  `const v1::Box<T>&`, including through alias templates that expand to it
+  and injected class names; [basic.lookup.argdep]/3.2) adds the class
+  template's innermost enclosing namespace (walking up inline-namespace
+  chains past `extern "C++"`/`export` wrappers with the class template as
+  bringer), its direct concrete non-templated enclosing class if any
+  (skipping class template patterns, class template partial specializations,
+  and member classes nested inside them), and guaranteed contributions from
+  its template arguments: non-pack concrete or dependent template-id type
+  arguments, class-template template template arguments, and guaranteed
+  dependent member class template arguments (`Outer<T>::template Nested`,
+  checked against visible conflicting specializations); alias templates
+  passed as template template arguments and unexpanded type or template
+  template pack expansions contribute nothing.
+- An unexpanded alias template specialization (`underlying: None`) walks its
+  pattern's aliased type for entities guaranteed across every specialization
+  (never adding the alias template's own namespace or its un-substituted
+  arguments).
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the
@@ -16975,8 +16986,7 @@ contributions guaranteed across every specialization:
   arguments.
 - Bare template parameters (`T`), dependent names on unknown types
   (`typename T::Inner`), template template parameter specializations
-  (`TT<T>`), unexpanded alias templates, and pack expansions contribute
-  nothing.
+  (`TT<T>`), and pack expansions contribute nothing.
 
 The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
 `add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
