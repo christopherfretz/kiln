@@ -1813,6 +1813,13 @@ Diagnosed at definition, as clang does:
   identifier 'x'". This includes members of dependent bases, which are
   not searched ([temp.dep.general]/4). The exception is an unqualified
   call with a type-dependent argument, where ADL may still find it.
+  Likewise, when unqualified lookup inside a nested class or member class
+  template with a dependent base skips that base and finds an enclosing
+  class's dependent `using`-declaration (`UnresolvedUsingValue`), the
+  implicit `CXXDependentScopeMemberExpr` records the enclosing owner
+  (`TemplateTables::dependent_using_owner`, spec/ast.md §8.9, WP-4773) so
+  instantiation looks the name up in the enclosing class's specialization
+  instead of re-searching the nested class's newly-concrete base.
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class

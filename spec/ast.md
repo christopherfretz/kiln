@@ -1393,7 +1393,50 @@ pub enum MacroState { Undefined, Defined(u32) }
     grown since they stood together; another added using-declaration
     counts by its set recomputed there, and always when the declaration
     checked is a using-declaration too or two using-declarations of the
-    name are added there), or a friend an added class carries there. Two
+    name are added there), or a friend an added class carries there. In
+    addition, for every function, template (`ClassTemplate`, `VarTemplate`,
+    `FunctionTemplate`, `TypeAliasTemplate`), or class carrying member or friend
+    declarations of those kinds touched by `add` or `remove` (including
+    reorders, moves, copies, and removals within or out of its own home scope),
+    `check_added_conflicts` (and `added_entries`) verifies
+    `[dcl.fct.default]/4` function-parameter defaults and
+    `[temp.param]/12,14` template-parameter defaults across
+    all kept and added redeclarations of that entity in each affected scope
+    using each redeclaration's own written default arguments (WP-4775,
+    WP-4776): no parameter may have its default argument written on two
+    redeclarations; every redeclaration in edited translation-unit order of a
+    function (function parameters) or a class, variable, or alias template
+    (template parameters) must have a trailing suffix of accumulated default
+    arguments (ignoring parameter packs); a function template may carry written
+    function-parameter default arguments only on its first declaration (while
+    its template-parameter defaults do not require a trailing suffix and may
+    accumulate across redeclarations); a friend declaration carrying a written
+    function-parameter or template-parameter default argument must be the sole
+    declaration of its entity; and when relative placement order is unknown
+    (unplaced views, same paste offset, imported declarations, or layout edits),
+    kept declarations remain in their original translation-unit order while
+    only added declarations have unknown insertion positions, so any
+    duplicate default, invalid kept prefix, non-suffix added written default
+    (for suffix-requiring rules), or multi-declaration unplaced add on a
+    function template with written function-parameter defaults is refused,
+    whereas unplaced moves of defaultless redeclarations certify whenever the
+    kept declarations' accumulated defaults remain valid (subject to the
+    reachability check that follows). `check_added_conflicts` also checks
+    translation-unit-wide default-argument reachability to surviving call and
+    template-id use sites
+    (`[dcl.fct.default]/4`, `[over.match.viable]`, `[temp.param]/14`, WP-4777):
+    whenever an edit removes or moves a redeclaration supplying a written
+    default function argument or default template argument (or moves a
+    declaration containing a call or template-id), every surviving call
+    (qualified, unqualified, ADL, `using`-declaration snapshot, member,
+    operator, constructor, `new`, friend, or template body) and template-id
+    (class, variable, alias, or function template-id, explicit specialization,
+    or CTAD) that relies on a default parameter must still have a declaration
+    supplying that parameter's default in the entity's surviving scope
+    strictly before the use site (or sharing the same syntactic declaration
+    anchor), failing closed when relative order is unknown while keeping calls
+    and template-ids that supply, deduce, or inherit their defaults from a
+    kept earlier declaration certified. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
@@ -5500,6 +5543,21 @@ Tests: `crates/kiln_parse/tests/unresolved_found.rs` (qualified and
 unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
+
+### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+When unqualified lookup inside a template finds an `UnresolvedUsingValue`
+member (alone, beside the class's own overloads, or beside its member
+function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
+(`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
+declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
+ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
+that name) via `Ast::note_dependent_using_owner`. At instantiation,
+substitution resolves that owner to its specialization and looks the name up
+there while keeping the result unqualified (`nns == None`), so a nested
+class template's newly-concrete dependent base cannot shadow the enclosing
+class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
+automatically; native module declaration images carry it per node via
+`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
 
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
