@@ -4832,12 +4832,20 @@ instantiation unless stated.
     `BuildMemberReferenceExpr`, WP-203). Unlike clang, a non-dependent
     use in a template is not diagnosed again at instantiation (nor is
     a non-dependent discarded nodiscard call).
-    Type names warn too (WP-297, `deprecated.rs`): a class, enumeration,
-    typedef or alias named as a type (`check_type_name_access`), an
+    Type names warn too (WP-297, WP-4855, `deprecated.rs`): a class,
+    enumeration, typedef or alias named as a type (`check_type_name_access`),
+    a `using enum` declarator's enumeration or alias (`act_on_using_enum`,
+    `act_on_using_enum_type`, at namespace, class, and block scope, before
+    enum/completeness checks; `class.rs` closes a member declaration's
+    deprecation delay point before `parse_using`), an
     elaborated-type-specifier that refers to a class, and a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
-    instantiation notes). The deprecation is the decl's own attribute
+    instantiation notes). A non-dependent `typename NNS::id`
+    (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
+    access-checked and diagnoses deprecation/availability only at
+    `-fclang-compat>=22` (matching clang 19 vs clang 22's
+    `CheckTypenameType`). The deprecation is the decl's own attribute
     (on any redeclaration), else an undeclared specialization's
     pattern's (an explicit or partial specialization has its own class-head
     attributes); a typedef/alias looks through to its class or enum and
@@ -4858,19 +4866,22 @@ instantiation unless stated.
     template-head, decl-specifiers and first declarator
     (`begin_delayed_deprecation`, reused across the templated member
     declaration so template-head uses are checked against the declared
-    member, and `enter_member_depr_init` wraps in-place static member
-    initializers without making class members module-exposure owners;
-    WP-4854); they are dropped when the declared entity is deprecated or
-    in a deprecated context, discarded with a dropped access delay point
-    (specialization class-head arguments) or a dropped deprecation delay
-    point (alias templates, matching clang's uncompleted
-    `ParsingTemplateParams` pool while namespace-scope alias templates
-    still run their delayed access checks per `[class.access]/1`, `/4`),
-    and otherwise join the enclosing point. Delay applies only
-    outside instantiation. `warn_alias_template_availability` checks
-    `[[deprecated]]` and `__attribute__((unavailable))` on alias template
-    patterns on all targets (not only targets with an availability
-    platform).
+    member), while `enter_member_depr_init` wraps in-place static member
+    initializers without making class members module-exposure owners
+    (WP-4854); they are dropped when the declared entity is deprecated or in a deprecated
+    context, discarded with a dropped access delay point (specialization
+    class-head arguments), or discarded when a template head belongs to
+    an alias template (`drop_delayed_deprecations_to` /
+    `end_delayed_access_drop_deprecation_to`, matching clang's
+    `ParseDeclarationStartingWithTemplate` never completing its
+    `ParsingDeclRAIIObject` for alias templates while still running
+    delayed access checks per `[class.access]/1`, `/4`,
+    `[class.access.general]/4`; dependent deprecated uses in an alias
+    template still diagnose at instantiation), and otherwise join the
+    enclosing point. Delay applies only outside instantiation.
+    `warn_alias_template_availability` checks `[[deprecated]]` and
+    `__attribute__((unavailable))` on alias template patterns on all
+    targets (not only targets with an availability platform).
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that

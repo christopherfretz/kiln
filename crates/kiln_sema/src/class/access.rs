@@ -772,6 +772,24 @@ impl Sema<'_, '_> {
         self.diagnose_type_name_use(d, loc);
     }
 
+    /// [`Sema::check_type_name_access`] for a non-dependent
+    /// `typename nested-name-specifier id` (`TagKeyword::Typename`, clang's
+    /// `CheckTypenameType`): always access-checked, and diagnosed for
+    /// deprecation/availability only at `-fclang-compat>=22` (clang 19 did
+    /// not call `DiagnoseUseOfDecl` on a `typename`-qualified type).
+    pub fn check_typename_type_name_access(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        d: DeclId,
+        loc: Loc,
+    ) {
+        self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
+        if self.clang_compat >= 22 {
+            self.diagnose_type_name_use(d, loc);
+        }
+    }
+
     /// The access check of a qualified variable template name `C::v`
     /// before its `<args>` ([class.access]/4: the template name, not the
     /// specialization the template-id names), at `loc`.

@@ -540,13 +540,14 @@ impl Sema<'_, '_> {
         self.module_drop_declarator_uses(level);
     }
 
-    /// Closes the deprecation delay points opened above `level`, discarding
-    /// their held warnings without emitting them (clang's
-    /// `ParsingDeclRAIIObject::abort`).
-    pub fn drop_delayed_deprecation_to(&mut self, level: usize) {
-        let n = self.depr_points.len().saturating_sub(level);
-        if n > 0 {
-            self.pop_delayed_deprecations(n, true);
+    /// Closes and discards deprecation delay points opened above `level`
+    /// (clang's `ParsingDeclRAIIObject::abort()`, e.g. when a template
+    /// head belongs to an alias template whose declaration never
+    /// completes the template-head delay pool).
+    pub fn drop_delayed_deprecations_to(&mut self, level: usize) {
+        let popped = self.depr_points.len().saturating_sub(level);
+        if popped > 0 {
+            self.pop_delayed_deprecations(popped, true);
         }
     }
 
