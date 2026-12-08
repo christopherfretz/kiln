@@ -32,6 +32,9 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        if self.check_builtin_fn_use(e) {
+            return self.recover(ty, &[e], loc);
+        }
         let lref = matches!(self.ast.types.canonical_view(ty), TypeView::LValueRef(_));
         let r = self.non_reference(ty);
         let vk = if lref || self.ast.types.is_function(r) {

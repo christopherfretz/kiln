@@ -263,10 +263,19 @@ written refs, or image code.
   evaluates before M4 gives a wrong "undefined function" in a constant
   evaluation. M2 covers every Oven entry; the M4 trace finds the rest. Watch
   mem-initializers, default arguments, NSDMIs, attribute arguments.
-- O1 in a caller that discards an `Ok` result as a trial would over-commit.
-  The 66 callers of `implicit_convert` read as performs (the `.ok()?` ones at
-  expr.rs ~5069-5148 are operand conversions, after O2); the implementer
-  re-checks, and `t2` guards it.
+- O1 in a caller that discards an `Ok` result as a trial would over-commit,
+  and an unevaluated verify-only trial on caller operands (such as C++20
+  `verify_paren_aggregate_init`, which calls `paren_aggregate_init` ->
+  `conv::implicit_convert` inside `enter_unevaluated()`) would otherwise pop
+  the caller's `PendingTidUse` and no-op `mark_function_referenced`. Every
+  discarded speculative trial (`verify_paren_aggregate_init`, `enable_if`
+  trial conversion, type-trait / builtin-template / `requires`-expression
+  trials, empty pack sweeps, and speculative conversion/lookup probes) runs
+  under `discarding_pending_uses` (snapshot + restore discarding inner
+  entries), and mid-expression `act_on_full_expr` sites isolate outer uses
+  with `setting_aside_uses_outside`. Real unevaluated operands (`sizeof`,
+  `decltype`, `noexcept`, `typeid`) never queue entries and do not
+  instantiate.
 - Leftover entries merge outward at every restore. A drop matches by `ule`,
   so a stale entry cannot be dropped by another use, only committed late.
 - Outside this package, each a row of its own:
@@ -275,8 +284,11 @@ written refs, or image code.
      instantiation marks it is not checked (`recheck_shared_ref`,
      consteval.rs:833, runs before the mark). Accepts-invalid on base.
   2. `e1-e4`: clang instantiates a constexpr specialization named in a
-     template *definition* ([expr.const]/21); kiln waits. Conforming either
-     way ([temp.res.general]/6); diagnostics differ.
+     template *definition* ([expr.const]/21) and eagerly diagnoses `&c<int>`
+     of a `consteval` template inside an uninstantiated template definition;
+     kiln defers until instantiation. Conforming either way
+     ([temp.res.general]/6); diagnostics differ (pinned in
+     `template-id-consteval-uninstantiated-template-kiln.cpp`).
   3. `i3` line 8: `(&a<int>)(n)` is "call to immediate function" in clang,
      "cannot take address" in kiln. Wording only.
 - No refusal case: every form in scope is handled by the rule.

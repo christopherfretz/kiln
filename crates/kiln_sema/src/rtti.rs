@@ -67,6 +67,13 @@ impl Sema<'_, '_> {
         if operand.is_ok_and(|e| self.is_err_expr(e) || self.check_overload_use(e)) {
             return self.recover_err(&kids, loc);
         }
+        if let Ok(e) = operand {
+            let skip_std_tid = self.ovl.template_id_refs.contains_key(&self.ignore_parens(e))
+                && self.is_non_addressable_std_fn_ref(e);
+            if !skip_std_tid && self.check_builtin_fn_use(e) {
+                return self.recover_err(&kids, loc);
+            }
+        }
         let written = match operand {
             Ok(e) => self.ety(e),
             Err(t) => self.non_reference(t),
