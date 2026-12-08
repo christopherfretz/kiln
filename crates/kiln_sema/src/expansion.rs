@@ -299,17 +299,8 @@ impl Sema<'_, '_> {
         for _ in 0..h.depth {
             args.push(ArgListId::EMPTY, self.ctx, LevelMode::Substitute);
         }
-        // Locals created by parse-time expansion copy their pattern's
-        // `local_index` via `copy_local_index`; restore `next_local_index` so
-        // the expanded copies do not shift locals declared after the
-        // `template for` in a non-template function (spec/ast.md §4.2, WP-4833).
-        let saved_local_index = self.func.as_ref().map(|f| f.next_local_index);
         let mut sub = Substituter::new(self, &args);
-        let out = sub.expand_expansion(h.init, src, &data, h.depth, h.loc).ok();
-        if let (Some(f), Some(saved)) = (self.func.as_mut(), saved_local_index) {
-            f.next_local_index = saved;
-        }
-        out
+        sub.expand_expansion(h.init, src, &data, h.depth, h.loc).ok()
     }
 
     /// An implicit `constexpr` variable of an iterating expansion
@@ -1099,7 +1090,7 @@ impl Sema<'_, '_> {
         d.init_style = Some(InitStyle::C);
         let auto = self.type_from_declspec_at(&ds, colon);
         let ty = self.ast.types.rvalue_ref_to(auto);
-        let v = self.declare_implicit_decomposition(&ds, ty, &d, &dc);
+        let v = self.declare_decomposition(&ds, ty, &d, &dc, false);
         // `e` was parsed (or substituted) long before this declaration,
         // whose full-expression it ends: its temporaries are this
         // initializer's cleanups, as for a shared subexpression.

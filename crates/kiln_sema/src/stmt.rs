@@ -276,9 +276,16 @@ impl FnState {
 
 impl Sema<'_, '_> {
     /// Assigns the next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833)
-    /// to block-scope variable `v` when `v`'s semantic context is the open
-    /// function or lambda body in `self.func`.
-    pub(crate) fn assign_local_index(&mut self, v: DeclId) {
+    /// to a newly declared block-scope variable `v` iff:
+    /// 1. `ds.from_parser` is `true` (its decl-specifier-seq came from the
+    ///    parser, never from sema synthesis or `Substituter`),
+    /// 2. `v` is a new entity (caller checked `!ext && prev_ok.is_none()`), and
+    /// 3. `v`'s semantic context is the open function or lambda call operator
+    ///    in `self.func`.
+    pub(crate) fn assign_local_index(&mut self, v: DeclId, ds: &crate::declspec::DeclSpec) {
+        if !ds.from_parser {
+            return;
+        }
         let Some(ctx) = self.ast.decls.get(v).ctx() else { return };
         if !self.kind_of(ctx).is_function() {
             return;

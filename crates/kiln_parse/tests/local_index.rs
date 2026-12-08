@@ -45,6 +45,8 @@ fn parse_cpp_std(
     drop(engine);
     let diags: Vec<String> =
         sink.take().iter().filter(|d| d.level >= Level::Error).map(|d| d.message.clone()).collect();
+    assert_local_index_invariants(&tu.ast);
+    assert_t5_completeness(&tu.ast);
     (tu.ast, sm, file, diags)
 }
 
@@ -848,28 +850,78 @@ int call_scan() { return scan(CondPair{1, 2}); }
     }
 }
 
-/// Checks that within every function in `ast`:
-/// 1. Every compiler-synthesized (`DeclFlags::IMPLICIT`) `Var` that is not a
-///    block-scope anonymous union object has `local_index == None`.
-/// 2. No two user locals with different identities share the same `local_index`
-///    (expansion copies of one pattern local share a name/binding list and are
-///    grouped by identity; distinct locals such as `z` vs `[decomp __u]` or
-///    `e` vs `inner` must never collide).
+/// Returns `true` if `d` is the compiler-synthesized `auto&& [__u...]`
+/// decomposition variable created by destructuring `template for`
+/// (`[stmt.expand]/5.3`), identified by its binding name (`__u`, or empty
+/// binding list when destructuring a 0-field struct).
+fn is_synth_expansion_decomp(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.decomp_bindings(d).is_some_and(|l| {
+        let mut it = ast.lists.iter::<DeclId>(l);
+        match it.next() {
+            None => true,
+            Some(b) => decl_name(ast, b) == "__u",
+        }
+    })
+}
+
+/// Returns `true` if `d` is the unnamed `Var` object of a block-scope anonymous
+/// union (`[class.union.anon]`).
+fn is_anon_union_obj(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    n.has(DeclFlags::IMPLICIT)
+        && n.ty().and_then(|t| ast.types.as_record(t)).is_some_and(|r| {
+            ast.decls.record(r).is_some_and(|rd| {
+                rd.tag == kiln_ast::decl::TagKind::Union
+                    && ast.decls.get(r).name() == kiln_ast::names::DeclName::EMPTY
+            })
+        })
+}
+
+/// Returns `true` if `f` is a non-instantiated user-written function or lambda
+/// call operator (neither a template specialization nor an instantiated member
+/// of a class template specialization nor an implicit special member).
+fn is_non_instantiated_fn(ast: &Ast, f: DeclId) -> bool {
+    if ast.spec_info(f).is_some() || ast.decls.get(f).has(DeclFlags::IMPLICIT) {
+        return false;
+    }
+    let mut cur = ast.decls.get(f).ctx();
+    while let Some(c) = cur {
+        if ast.spec_info(c).is_some() {
+            return false;
+        }
+        cur = ast.decls.get(c).ctx();
+    }
+    true
+}
+
+/// Collects all lambda init-capture `Var` `DeclId`s in `ast`.
+fn all_init_capture_vars(ast: &Ast) -> std::collections::HashSet<DeclId> {
+    let mut out = std::collections::HashSet::new();
+    for i in 1..=ast.exprs.lambdas.len() {
+        let id = kiln_ast::ids::LambdaId::new(i as u32);
+        for cap in &ast.exprs.lambdas.get(id).captures {
+            if cap.init
+                && let Some(v) = cap.var
+            {
+                out.insert(v);
+            }
+        }
+    }
+    out
+}
+
+/// T1 (`[basic.scope.block]`, `[stmt.expand]`): for every function in `ast`,
+/// maps `local_index -> declaration loc`; two variables sharing an index must
+/// have the exact same declaration locus. Also asserts every non-anon-union
+/// `IMPLICIT` var and every `[__u...]` expansion decomposition has `None`.
 fn assert_local_index_invariants(ast: &Ast) {
     use std::collections::HashMap;
 
     for f in ast.decls.ids().filter(|&d| ast.decls.get(d).kind().is_function()) {
-        let mut by_idx: HashMap<u32, (String, bool, Vec<String>)> = HashMap::new();
+        let mut by_idx: HashMap<u32, kiln_source::Loc> = HashMap::new();
         for (name, d, idx) in fn_vars(ast, f) {
             let n = ast.decls.get(d);
-            let is_anon_union_obj = n.has(DeclFlags::IMPLICIT)
-                && n.ty().and_then(|t| ast.types.as_record(t)).is_some_and(|r| {
-                    ast.decls.record(r).is_some_and(|rd| {
-                        rd.tag == kiln_ast::decl::TagKind::Union
-                            && ast.decls.get(r).name() == kiln_ast::names::DeclName::EMPTY
-                    })
-                });
-            if n.has(DeclFlags::IMPLICIT) && !is_anon_union_obj {
+            if n.has(DeclFlags::IMPLICIT) && !is_anon_union_obj(ast, d) {
                 assert_eq!(
                     idx,
                     None,
@@ -878,26 +930,69 @@ fn assert_local_index_invariants(ast: &Ast) {
                 );
                 continue;
             }
-            let Some(i) = idx else { continue };
-            let is_decomp = ast.decls.is_decomposition(d);
-            let bnames: Vec<String> = if is_decomp {
-                ast.decls
-                    .decomp_bindings(d)
-                    .map(|l| ast.lists.iter::<DeclId>(l).map(|b| decl_name(ast, b)).collect())
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let key = (name, is_decomp, bnames);
-            if let Some(prev) = by_idx.get(&i) {
+            if is_synth_expansion_decomp(ast, d) {
+                assert!(
+                    !n.has(DeclFlags::IMPLICIT),
+                    "fn {}: [__u...] expansion decomp ({d:?}) must not carry DeclFlags::IMPLICIT",
+                    decl_name(ast, f)
+                );
                 assert_eq!(
-                    prev,
-                    &key,
-                    "fn {}: duplicate local_index {i} between {prev:?} and {key:?}",
+                    idx,
+                    None,
+                    "fn {}: [__u...] expansion decomp ({d:?}) must have local_index == None",
+                    decl_name(ast, f)
+                );
+                continue;
+            }
+            let Some(i) = idx else { continue };
+            let loc = n.loc();
+            if let Some(&prev_loc) = by_idx.get(&i) {
+                assert_eq!(
+                    prev_loc,
+                    loc,
+                    "fn {}: duplicate local_index {i} at distinct loci {prev_loc:?} and {loc:?} (var '{name}')",
                     decl_name(ast, f)
                 );
             } else {
-                by_idx.insert(i, key);
+                by_idx.insert(i, loc);
+            }
+        }
+    }
+}
+
+/// T5 (`[basic.scope.block]`, `[dcl.struct.bind]`, `[except.handle]`,
+/// `[class.union.anon]`): in every non-instantiated function of `ast`, every
+/// user-written non-`extern` `Var` (named local, user decomposition whose first
+/// binding is not `__u`, catch-handler variable, or block-scope anonymous union
+/// object) has `Some(local_index)`.
+fn assert_t5_completeness(ast: &Ast) {
+    let init_caps = all_init_capture_vars(ast);
+    for f in ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind().is_function() && is_non_instantiated_fn(ast, d))
+    {
+        for (name, d, idx) in fn_vars(ast, f) {
+            let n = ast.decls.get(d);
+            let is_extern = ast
+                .decls
+                .var(d)
+                .is_some_and(|v| v.spec.storage() == kiln_ast::decl::VarStorage::Extern);
+            if is_extern || init_caps.contains(&d) || is_synth_expansion_decomp(ast, d) {
+                continue;
+            }
+            if n.has(DeclFlags::IMPLICIT) && !is_anon_union_obj(ast, d) {
+                continue;
+            }
+            let is_handler = ast.decls.var(d).is_some_and(|v| v.spec.is_exception_var());
+            let is_user_decomp = ast.decls.is_decomposition(d);
+            let is_named = !name.is_empty();
+            if is_named || is_user_decomp || is_handler || is_anon_union_obj(ast, d) {
+                assert!(
+                    idx.is_some(),
+                    "T5 completeness: fn {} user-written var '{name}' ({d:?}) missing local_index",
+                    decl_name(ast, f)
+                );
             }
         }
     }
@@ -980,6 +1075,7 @@ fn destructuring_template_for_implicit_decomp_returns_none_with_no_collisions() 
         parse_cpp_std(DESTRUCTURING_TEMPLATE_FOR_SRC, kiln_lex::Std::Cxx26, false);
     assert!(diags.is_empty(), "diags: {diags:?}");
     assert_local_index_invariants(&ast);
+    assert_t5_completeness(&ast);
 
     let check_plain = |fn_id: DeclId, label: &str, expected_e: usize, expect_synth: usize| {
         let mut a0 = Vec::new();
@@ -989,12 +1085,12 @@ fn destructuring_template_for_implicit_decomp_returns_none_with_no_collisions() 
         let mut z = Vec::new();
         let mut synth_decomp = 0usize;
         for (name, d, idx) in fn_vars(&ast, fn_id) {
-            if ast.decls.is_decomposition(d) {
+            if is_synth_expansion_decomp(&ast, d) {
                 assert!(
-                    ast.decls.get(d).has(DeclFlags::IMPLICIT),
-                    "{label}: destructuring template-for decomp must be IMPLICIT"
+                    !ast.decls.get(d).has(DeclFlags::IMPLICIT),
+                    "{label}: destructuring template-for [__u...] decomp must not be IMPLICIT"
                 );
-                assert_eq!(idx, None, "{label}: implicit [decomp __u] must have None");
+                assert_eq!(idx, None, "{label}: synthesized [__u...] decomp must have None");
                 synth_decomp += 1;
                 continue;
             }
@@ -1024,8 +1120,12 @@ fn destructuring_template_for_implicit_decomp_returns_none_with_no_collisions() 
         let mut synth_decomp = 0usize;
         for (name, d, idx) in fn_vars(&ast, fn_id) {
             if ast.decls.is_decomposition(d) {
-                if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
-                    assert_eq!(idx, None, "{label}: implicit [decomp __u] must have None");
+                if is_synth_expansion_decomp(&ast, d) {
+                    assert!(
+                        !ast.decls.get(d).has(DeclFlags::IMPLICIT),
+                        "{label}: [__u...] decomp must not be IMPLICIT"
+                    );
+                    assert_eq!(idx, None, "{label}: synthesized [__u...] decomp must have None");
                     synth_decomp += 1;
                 } else {
                     user_decomp.push(idx);
@@ -1120,6 +1220,7 @@ int check_all(int arg) {
   int arr[2] = {1, 2};
   int sum = 0;
   for (int x : arr) { sum += x; }
+  extern int block_ext;
   Tup t{3, 4};
   auto& [ta, tb] = t;
   sum += ta + tb;
@@ -1129,27 +1230,31 @@ int check_all(int arg) {
   template for (constexpr auto ce : ir) { sum += ce; }
   Plain pl{7, 8};
   template for (auto de : pl) { sum += de; }
-  return sum;
+  int after_all = sum;
+  return after_all;
 }
 
 Task check_coro(int p) {
-  int v = p + 1;
-  co_return v;
+  int v0 = p + 1;
+  int v1 = v0 + 1;
+  co_return v1;
 }
 ";
 
-/// `[stmt.ranged]`, `[dcl.struct.bind]`, `[dcl.fct.def.coroutine]`,
-/// `[expr.prim.lambda.capture]`, `[stmt.expand]`: every category of
-/// compiler-synthesized local variable (range-for `__range`/`__begin`/`__end`,
-/// tuple-like per-binding holding vars, coroutine `__promise`/param copies,
-/// lambda captures/init-captures, and iterating/destructuring `template for`
-/// implicit variables) is created in the AST and returns `local_index == None`,
-/// with zero duplicate user indices in any function.
+/// T4 (`[stmt.ranged]/1`, `[stmt.expand]/5`, `[dcl.struct.bind]/4`,
+/// `[dcl.fct.def.coroutine]/13`, `[expr.prim.lambda.capture]/6`,
+/// `[basic.link]`): every category of compiler-synthesized local variable
+/// (`__range`/`__begin`/`__end`, iterating/destructuring `template for`
+/// implicit variables including `[__u...]`, tuple-like per-binding holding
+/// variables, coroutine `__promise`/param moves, lambda init-captures, and
+/// block-scope `extern`) returns `local_index == None` and does not shift the
+/// user locals around them.
 #[test]
 fn all_compiler_synthesized_locals_exist_and_return_none() {
     let (ast, _, _, diags) = parse_cpp_std(ALL_SYNTHESIZED_LOCALS_SRC, kiln_lex::Std::Cxx26, false);
     assert!(diags.is_empty(), "diags: {diags:?}");
     assert_local_index_invariants(&ast);
+    assert_t5_completeness(&ast);
 
     let f = find_fns(&ast, "check_all")[0];
     let mut saw_rf_range = 0usize;
@@ -1158,6 +1263,8 @@ fn all_compiler_synthesized_locals_exist_and_return_none() {
     let mut saw_holding = 0usize;
     let mut saw_exp_iter = 0usize;
     let mut saw_exp_decomp = 0usize;
+    let mut saw_block_ext = 0usize;
+    let mut user_by_name: Vec<(String, Option<u32>)> = Vec::new();
     for (name, d, idx) in fn_vars(&ast, f) {
         if name.starts_with("__range") {
             assert_eq!(idx, None);
@@ -1171,12 +1278,20 @@ fn all_compiler_synthesized_locals_exist_and_return_none() {
         } else if name.starts_with("__iter") {
             assert_eq!(idx, None);
             saw_exp_iter += 1;
-        } else if ast.decls.is_decomposition(d) && ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+        } else if is_synth_expansion_decomp(&ast, d) {
+            assert!(!ast.decls.get(d).has(DeclFlags::IMPLICIT));
             assert_eq!(idx, None);
             saw_exp_decomp += 1;
         } else if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
             assert_eq!(idx, None);
             saw_holding += 1;
+        } else if name == "block_ext" {
+            assert_eq!(idx, None);
+            saw_block_ext += 1;
+        } else if ast.decls.is_decomposition(d) {
+            user_by_name.push(("<decomp:ta,tb>".to_owned(), idx));
+        } else {
+            user_by_name.push((name, idx));
         }
     }
     assert!(saw_rf_range >= 2, "expected implicit __range (range-for + iterating template-for)");
@@ -1184,7 +1299,29 @@ fn all_compiler_synthesized_locals_exist_and_return_none() {
     assert!(saw_rf_end >= 2, "expected implicit __end (range-for + iterating template-for)");
     assert!(saw_holding >= 2, "expected 2 tuple-like per-binding holding vars, got {saw_holding}");
     assert!(saw_exp_iter >= 2, "expected iterating expansion-statement __iter vars");
-    assert_eq!(saw_exp_decomp, 1, "expected destructuring expansion-statement implicit decomp");
+    assert_eq!(saw_exp_decomp, 1, "expected destructuring expansion-statement [__u...] decomp");
+    assert_eq!(saw_block_ext, 1, "expected block-scope extern");
+
+    // Verify user locals around all synthesized vars keep dense consecutive indices 0..=10
+    // (expanded copies of `ce` and `de` share their pattern index 7 and 9).
+    let expected_user: Vec<(String, Option<u32>)> = vec![
+        ("arr".to_owned(), Some(0)),
+        ("sum".to_owned(), Some(1)),
+        ("x".to_owned(), Some(2)),
+        ("t".to_owned(), Some(3)),
+        ("<decomp:ta,tb>".to_owned(), Some(4)),
+        ("lam".to_owned(), Some(5)),
+        ("ir".to_owned(), Some(6)),
+        ("ce".to_owned(), Some(7)),
+        ("ce".to_owned(), Some(7)),
+        ("ce".to_owned(), Some(7)),
+        ("pl".to_owned(), Some(8)),
+        ("de".to_owned(), Some(9)),
+        ("de".to_owned(), Some(9)),
+        ("de".to_owned(), Some(9)),
+        ("after_all".to_owned(), Some(10)),
+    ];
+    assert_eq!(user_by_name, expected_user, "synthesized vars shifted user local indices");
 
     // Verify init-capture var (`ic`) exists and returns None.
     let mut saw_init_cap = 0usize;
@@ -1196,14 +1333,401 @@ fn all_compiler_synthesized_locals_exist_and_return_none() {
     }
     assert_eq!(saw_init_cap, 1, "expected init-capture var ic");
 
-    // Verify coroutine implicit vars (__promise / param move) exist and return None.
+    // Verify coroutine implicit vars (__promise / param move) exist and return None,
+    // without shifting user locals v0=0, v1=1.
     let coro = find_fns(&ast, "check_coro")[0];
     let mut saw_coro_impl = 0usize;
-    for (_, d, idx) in fn_vars(&ast, coro) {
+    let mut coro_user = Vec::new();
+    for (name, d, idx) in fn_vars(&ast, coro) {
         if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
             assert_eq!(idx, None, "coroutine implicit var must return None");
             saw_coro_impl += 1;
+        } else {
+            coro_user.push((name, idx));
         }
     }
     assert!(saw_coro_impl >= 1, "expected coroutine implicit vars");
+    assert_eq!(coro_user, vec![("v0".to_owned(), Some(0)), ("v1".to_owned(), Some(1))]);
+}
+
+const T2_PATTERN_INST_SRC: &str = r"
+struct Pair { int a; int b; };
+
+template <class T, bool B>
+int ft_all(T v) {
+  int plain = int(v);
+  static int st = 1;
+  if (int i_init = 2; int i_cond = i_init) { (void)i_cond; }
+  T arr[2] = {v, v};
+  for (auto rf : arr) { plain += int(rf); }
+  Pair p{plain, st};
+  auto [sa, sb] = p;
+  try {
+    plain += sa + sb;
+  } catch (int ex) {
+    plain += ex;
+  } catch (double) {}
+  union { int ua; float ub; };
+  ua = 5;
+  if constexpr (B) {
+    int branch_t = ua;
+    plain += branch_t;
+  } else {
+    int branch_f = 9;
+    plain += branch_f;
+  }
+  auto glam = [](auto x) {
+    int g0 = int(x);
+    static int gs = 2;
+    if constexpr (sizeof(x) == sizeof(int)) {
+      int gt = g0;
+      g0 += gt;
+    } else {
+      int gf = gs;
+      g0 += gf;
+    }
+    int gtail = g0;
+    return gtail;
+  };
+  int tail = glam(1) + glam(1.0);
+  return tail + plain;
+}
+
+template <class T>
+struct Box {
+  int mem(T v) {
+    int m0 = int(v);
+    static int ms = 3;
+    if (int mi = 1; int mc = mi) { (void)mc; }
+    T arr[1] = {v};
+    for (auto mr : arr) { m0 += int(mr); }
+    Pair p{m0, ms};
+    auto [ma, mb] = p;
+    try { m0 += ma + mb; } catch (int mex) { m0 += mex; }
+    union { int mua; float mub; };
+    mua = 4;
+    if constexpr (sizeof(T) == 4) { int mt = mua; m0 += mt; } else { int mf = 1; m0 += mf; }
+    int mtail = m0;
+    return mtail;
+  }
+};
+
+int run_glam_standalone() {
+  auto top_glam = [](auto x) {
+    int l0 = int(x);
+    if constexpr (sizeof(x) == 4) { int lt = l0; l0 += lt; } else { int lf = 2; l0 += lf; }
+    int ltail = l0;
+    return ltail;
+  };
+  return top_glam(1) + top_glam(1LL);
+}
+
+int instantiate_all() {
+  Box<int> bi;
+  Box<long long> bl;
+  return ft_all<int, true>(1) + ft_all<int, false>(2) + bi.mem(1) + bl.mem(2) + run_glam_standalone();
+}
+";
+
+/// T2 (`[temp.inst]`, `[dcl.stc]`, `[stmt.pre]`, `[stmt.ranged]`,
+/// `[dcl.struct.bind]`, `[except.handle]`, `[class.union.anon]`, `[stmt.if]/2`):
+/// for function templates, class-template members, generic lambdas, and generic
+/// lambdas nested inside a function template, every variable in an instantiation
+/// has the exact same `Option<u32>` as the pattern variable at the same
+/// declaration `loc`.
+#[test]
+fn t2_pattern_equals_instantiation_by_loc() {
+    use std::collections::HashMap;
+
+    let (ast, _, _, diags) = parse_cpp(T2_PATTERN_INST_SRC, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    assert_local_index_invariants(&ast);
+    assert_t5_completeness(&ast);
+
+    // Build loc -> Option<u32> from all non-instantiated (pattern) functions.
+    let mut pat_by_loc: HashMap<kiln_source::Loc, Option<u32>> = HashMap::new();
+    let mut checked_inst_vars = 0usize;
+    for f in ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind().is_function() && is_non_instantiated_fn(&ast, d))
+    {
+        for (_, d, idx) in fn_vars(&ast, f) {
+            let loc = ast.decls.get(d).loc();
+            if loc.is_valid()
+                && (!ast.decls.get(d).has(DeclFlags::IMPLICIT) || is_anon_union_obj(&ast, d))
+            {
+                pat_by_loc.insert(loc, idx);
+            }
+        }
+    }
+    // Every variable in every instantiated function whose declaration loc exists in a pattern
+    // must carry the exact same Option<u32>.
+    for f in ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind().is_function() && !is_non_instantiated_fn(&ast, d))
+    {
+        for (name, d, idx) in fn_vars(&ast, f) {
+            if ast.decls.get(d).has(DeclFlags::IMPLICIT) && !is_anon_union_obj(&ast, d) {
+                assert_eq!(idx, None);
+                continue;
+            }
+            let loc = ast.decls.get(d).loc();
+            if let Some(&pat_idx) = pat_by_loc.get(&loc) {
+                assert_eq!(
+                    idx,
+                    pat_idx,
+                    "T2 loc mismatch in fn {} for var '{name}' at {loc:?}: inst={idx:?} vs pat={pat_idx:?}",
+                    decl_name(&ast, f)
+                );
+                checked_inst_vars += 1;
+            }
+        }
+    }
+    assert!(
+        checked_inst_vars >= 40,
+        "expected >= 40 instantiated vars checked against patterns, got {checked_inst_vars}"
+    );
+}
+
+const T3_EXPANSION_SRC: &str = r"
+struct Empty {};
+struct One { int x; };
+struct Three { int x; long y; short z; };
+
+template <int N>
+struct ConstRange {
+  int data[N == 0 ? 1 : N]{};
+  constexpr const int* begin() const { return data; }
+  constexpr const int* end() const { return data + N; }
+};
+
+// Enumerating [stmt.expand]/5.1: 0, 1, 3 elements (non-template).
+void enum_0() { int a = 0; template for (auto e : {}) { int t = e; (void)t; } int z = a; (void)z; }
+void enum_1() { int a = 0; template for (auto e : {1}) { int t = e; (void)t; } int z = a; (void)z; }
+void enum_3() { int a = 0; template for (auto e : {1, 2, 3}) { int t = e; (void)t; } int z = a; (void)z; }
+
+// Iterating [stmt.expand]/5.2: 0, 1, 3 elements (non-template).
+void iter_0() { int a = 0; constexpr ConstRange<0> r{}; template for (auto e : r) { int t = e; (void)t; } int z = a; (void)z; }
+void iter_1() { int a = 0; constexpr ConstRange<1> r{}; template for (auto e : r) { int t = e; (void)t; } int z = a; (void)z; }
+void iter_3() { int a = 0; constexpr ConstRange<3> r{}; template for (auto e : r) { int t = e; (void)t; } int z = a; (void)z; }
+
+// Destructuring [stmt.expand]/5.3: 0, 1, 3 elements (non-template).
+void dest_0() { int a = 0; Empty s{}; template for (auto e : s) { int t = e; (void)t; } int z = a; (void)z; }
+void dest_1() { int a = 0; One s{1}; template for (auto e : s) { int t = e; (void)t; } int z = a; (void)z; }
+void dest_3() { int a = 0; Three s{1, 2, 3}; template for (auto e : s) { int t = int(e); (void)t; } int z = a; (void)z; }
+
+// Function templates + instantiations for all three forms (0, 1, 3 elements).
+template <int... Ns>
+void t_enum() {
+  int a = 0;
+  template for (auto e : {Ns...}) { int t = e; (void)t; }
+  int z = a;
+  (void)z;
+}
+template void t_enum<>();
+template void t_enum<1>();
+template void t_enum<1, 2, 3>();
+
+template <int N>
+void t_iter() {
+  int a = 0;
+  constexpr ConstRange<N> r{};
+  template for (auto e : r) { int t = e; (void)t; }
+  int z = a;
+  (void)z;
+}
+template void t_iter<0>();
+template void t_iter<1>();
+template void t_iter<3>();
+
+template <class S>
+void t_dest() {
+  int a = 0;
+  S s{};
+  template for (auto e : s) { int t = int(e); (void)t; }
+  int z = a;
+  (void)z;
+}
+template void t_dest<Empty>();
+template void t_dest<One>();
+template void t_dest<Three>();
+
+// Nested template for (non-template).
+void nested_exp() {
+  int a = 0;
+  template for (auto o : {1, 2}) {
+    int mid = o;
+    template for (auto i : {10, 20, 30}) {
+      int leaf = mid + i;
+      (void)leaf;
+    }
+  }
+  int z = a;
+  (void)z;
+}
+";
+
+fn assert_t3_enum_shape(ast: &Ast, f: DeclId, label: &str, copies: usize) {
+    let (mut va, mut ve, mut vt, mut vz) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (name, d, idx) in fn_vars(ast, f) {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) || is_synth_expansion_decomp(ast, d) {
+            assert_eq!(idx, None);
+            continue;
+        }
+        match name.as_str() {
+            "a" => va.push(idx),
+            "e" => ve.push(idx),
+            "t" => vt.push(idx),
+            "z" => vz.push(idx),
+            other => panic!("{label}: unexpected local {other} ({idx:?})"),
+        }
+    }
+    assert_eq!(va, vec![Some(0)], "{label}: a");
+    assert_eq!(ve, vec![Some(1); copies], "{label}: e");
+    assert_eq!(vt, vec![Some(2); copies], "{label}: t");
+    assert_eq!(vz, vec![Some(3)], "{label}: z");
+}
+
+fn assert_t3_range_shape(ast: &Ast, f: DeclId, label: &str, range_name: &str, copies: usize) {
+    let (mut va, mut vr, mut ve, mut vt, mut vz) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (name, d, idx) in fn_vars(ast, f) {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) || is_synth_expansion_decomp(ast, d) {
+            assert_eq!(idx, None);
+            continue;
+        }
+        if name == range_name {
+            vr.push(idx);
+        } else {
+            match name.as_str() {
+                "a" => va.push(idx),
+                "e" => ve.push(idx),
+                "t" => vt.push(idx),
+                "z" => vz.push(idx),
+                other => panic!("{label}: unexpected local {other} ({idx:?})"),
+            }
+        }
+    }
+    assert_eq!(va, vec![Some(0)], "{label}: a");
+    assert_eq!(vr, vec![Some(1)], "{label}: {range_name}");
+    assert_eq!(ve, vec![Some(2); copies], "{label}: e");
+    assert_eq!(vt, vec![Some(3); copies], "{label}: t");
+    assert_eq!(vz, vec![Some(4)], "{label}: z");
+}
+
+/// T3 (`[stmt.expand]/5.1`, `/5.2`, `/5.3`, `[temp.inst]`): `int a; template for
+/// (auto e : ...) { int t; } int z;` with 0, 1, and 3 elements across all three
+/// forms (enumerating, iterating, destructuring), both in non-template functions
+/// and function templates + instantiations, plus nested `template for`: indices
+/// of `a`, `e`, `t`, `z` are dense (`0..=3`), identical across 0/1/3 variants,
+/// and every expanded copy of `e`/`t` shares its pattern's index.
+#[test]
+fn t3_expansion_zero_one_three_elements_all_forms_dense_no_shift() {
+    let (ast, _, _, diags) = parse_cpp_std(T3_EXPANSION_SRC, kiln_lex::Std::Cxx26, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    assert_local_index_invariants(&ast);
+    assert_t5_completeness(&ast);
+
+    // Non-template: pattern (1) + N expanded copies.
+    assert_t3_enum_shape(&ast, find_fns(&ast, "enum_0")[0], "enum_0", 1);
+    assert_t3_enum_shape(&ast, find_fns(&ast, "enum_1")[0], "enum_1", 2);
+    assert_t3_enum_shape(&ast, find_fns(&ast, "enum_3")[0], "enum_3", 4);
+
+    assert_t3_range_shape(&ast, find_fns(&ast, "iter_0")[0], "iter_0", "r", 1);
+    assert_t3_range_shape(&ast, find_fns(&ast, "iter_1")[0], "iter_1", "r", 2);
+    assert_t3_range_shape(&ast, find_fns(&ast, "iter_3")[0], "iter_3", "r", 4);
+
+    assert_t3_range_shape(&ast, find_fns(&ast, "dest_0")[0], "dest_0", "s", 1);
+    assert_t3_range_shape(&ast, find_fns(&ast, "dest_1")[0], "dest_1", "s", 2);
+    assert_t3_range_shape(&ast, find_fns(&ast, "dest_3")[0], "dest_3", "s", 4);
+
+    // Templates: pattern has 1 copy; instantiations have 0, 1, 3 copies (in order).
+    let te = find_fns(&ast, "t_enum");
+    assert_eq!(te.len(), 4);
+    assert_t3_enum_shape(&ast, te[0], "t_enum pattern", 1);
+    assert_t3_enum_shape(&ast, te[1], "t_enum<>", 0);
+    assert_t3_enum_shape(&ast, te[2], "t_enum<1>", 1);
+    assert_t3_enum_shape(&ast, te[3], "t_enum<1,2,3>", 3);
+
+    let ti = find_fns(&ast, "t_iter");
+    assert_eq!(ti.len(), 4);
+    assert_t3_range_shape(&ast, ti[0], "t_iter pattern", "r", 1);
+    assert_t3_range_shape(&ast, ti[1], "t_iter<0>", "r", 0);
+    assert_t3_range_shape(&ast, ti[2], "t_iter<1>", "r", 1);
+    assert_t3_range_shape(&ast, ti[3], "t_iter<3>", "r", 3);
+
+    let td = find_fns(&ast, "t_dest");
+    assert_eq!(td.len(), 4);
+    assert_t3_range_shape(&ast, td[0], "t_dest pattern", "s", 1);
+    assert_t3_range_shape(&ast, td[1], "t_dest<Empty>", "s", 0);
+    assert_t3_range_shape(&ast, td[2], "t_dest<One>", "s", 1);
+    assert_t3_range_shape(&ast, td[3], "t_dest<Three>", "s", 3);
+
+    // Nested template for: a=0, o=1 (pattern+2=3), mid=2 (3), i=3 (pattern+2*3=7), leaf=4 (7), z=5 (1).
+    let ne = find_fns(&ast, "nested_exp")[0];
+    let (mut va, mut vo, mut vmid, mut vi, mut vleaf, mut vz) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (name, d, idx) in fn_vars(&ast, ne) {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) || is_synth_expansion_decomp(&ast, d) {
+            assert_eq!(idx, None);
+            continue;
+        }
+        match name.as_str() {
+            "a" => va.push(idx),
+            "o" => vo.push(idx),
+            "mid" => vmid.push(idx),
+            "i" => vi.push(idx),
+            "leaf" => vleaf.push(idx),
+            "z" => vz.push(idx),
+            other => panic!("nested_exp: unexpected local {other} ({idx:?})"),
+        }
+    }
+    assert_eq!(va, vec![Some(0)]);
+    assert_eq!(vo, vec![Some(1); 3]);
+    assert_eq!(vmid, vec![Some(2); 3]);
+    assert_eq!(vi, vec![Some(3); 7]);
+    assert_eq!(vleaf, vec![Some(4); 7]);
+    assert_eq!(vz, vec![Some(5)]);
+}
+
+/// T1 + T5 (`[basic.scope.block]`, `[stmt.expand]`, `[stmt.ranged]`,
+/// `[dcl.struct.bind]`, `[except.handle]`, `[class.union.anon]`): every parser
+/// local-variable path (including the `for (x : r)` error-recovery form in
+/// `kiln_parse/src/stmt.rs`) sets `DeclSpec::from_parser`, producing `Some` in
+/// non-instantiated functions with zero duplicate locus collisions.
+#[test]
+fn t5_completeness_including_for_range_identifier_recovery() {
+    let src = r"
+void recover_for_range() {
+  int arr[2] = {1, 2};
+  for (x : arr) {
+    int inside = x;
+    (void)inside;
+  }
+  int after = arr[0];
+  (void)after;
+}
+";
+    let (ast, _, _, diags) = parse_cpp(src, false);
+    assert!(!diags.is_empty(), "expected recovery diagnostic for `for (x : arr)`");
+    assert_local_index_invariants(&ast);
+    assert_t5_completeness(&ast);
+
+    let f = find_fns(&ast, "recover_for_range")[0];
+    let user: Vec<(String, Option<u32>)> = fn_vars(&ast, f)
+        .into_iter()
+        .filter(|(_, d, _)| !ast.decls.get(*d).has(DeclFlags::IMPLICIT))
+        .map(|(n, _, i)| (n, i))
+        .collect();
+    assert_eq!(
+        user,
+        vec![
+            ("arr".to_owned(), Some(0)),
+            ("x".to_owned(), Some(1)),
+            ("inside".to_owned(), Some(2)),
+            ("after".to_owned(), Some(3)),
+        ]
+    );
 }

@@ -1244,6 +1244,7 @@ impl Parser<'_, '_> {
         friend_loc: Option<Loc>,
     ) -> DeclSpec {
         let mut ds = DeclSpec::new(self.name_begin());
+        ds.from_parser = true;
         let ds_amark = self.s.ast.clause_extents.attr_mark();
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
