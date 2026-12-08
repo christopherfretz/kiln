@@ -1677,6 +1677,7 @@ impl Substituter<'_, '_, '_> {
             Some(q) => Some(self.member_qualifier(q, base, arrow, loc)?),
             None => None,
         };
+        let orig_name = name;
         let (name, conv_written) = self.expr_member_name(e, name, loc)?;
         // A member template-id `x.f<args>` (§6.4): the arguments
         // as written, kept on the resolved access too (the pattern
@@ -1758,6 +1759,15 @@ impl Substituter<'_, '_, '_> {
                 r
             }
         } else {
+            if self.check_member_access_dep_base_lookup_changed(
+                (orig_base, q, orig_name),
+                (base, qual, name),
+                arrow,
+                loc,
+            ) {
+                self.note_deferred_this(None, this_at);
+                return Ok(self.sema.recover_err(&[base], loc));
+            }
             self.sema.pattern_member_access = true;
             let r =
                 self.sema.act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow);
@@ -1782,13 +1792,14 @@ impl Substituter<'_, '_, '_> {
         n: ExprNode,
         loc: Loc,
     ) -> SubstResult<ExprId> {
-        let Some(base) = ExprId::from_raw(n.a()) else {
+        let Some(orig_base) = ExprId::from_raw(n.a()) else {
             return self.implicit_dependent_member(e, loc);
         };
         let arrow = n.aux() & 1 != 0;
-        let relook = self.pattern_object_dependent(base, arrow);
-        let (base, this_at) = self.member_base_deferred(base)?;
-        let qual = match self.sema.ast.templates.expr_nns.get(e).copied() {
+        let relook = self.pattern_object_dependent(orig_base, arrow);
+        let (base, this_at) = self.member_base_deferred(orig_base)?;
+        let orig_q = self.sema.ast.templates.expr_nns.get(e).copied();
+        let qual = match orig_q {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 let saved_nns = self.take_failed_nns();
@@ -1825,8 +1836,8 @@ impl Substituter<'_, '_, '_> {
             }
             None => None,
         };
-        let name = self.sema.ast.dependent_member_name(e);
-        let (name, conv_written) = match self.expr_member_name(e, name, loc) {
+        let orig_name = self.sema.ast.dependent_member_name(e);
+        let (name, conv_written) = match self.expr_member_name(e, orig_name, loc) {
             Ok(v) => v,
             Err(err) => {
                 if let Some(q) = qual
@@ -1888,22 +1899,48 @@ impl Substituter<'_, '_, '_> {
             ExpandedMemberFound::EmptyPack => {
                 self.diagnose_empty_pack_using(Some(base), name, true, loc)
             }
-            ExpandedMemberFound::Found(found) => self.sema.act_on_template_member_found(
-                base,
-                qual,
-                bound_owner,
-                found,
-                name,
-                targs,
-                kw,
-                loc,
-                op,
-                arrow,
-            ),
-            ExpandedMemberFound::None if bound_owner.is_some() => self
-                .sema
-                .act_on_template_member_bound(base, bound_owner, name, targs, kw, loc, op, arrow),
+            ExpandedMemberFound::Found(found) => {
+                let prev = std::mem::replace(&mut self.sema.pattern_member_access, true);
+                let r = self.sema.act_on_template_member_found(
+                    base,
+                    qual,
+                    bound_owner,
+                    found,
+                    name,
+                    targs,
+                    kw,
+                    loc,
+                    op,
+                    arrow,
+                );
+                self.sema.pattern_member_access = prev;
+                r
+            }
+            ExpandedMemberFound::None if bound_owner.is_some() => {
+                let prev = std::mem::replace(&mut self.sema.pattern_member_access, true);
+                let r = self.sema.act_on_template_member_bound(
+                    base,
+                    bound_owner,
+                    name,
+                    targs,
+                    kw,
+                    loc,
+                    op,
+                    arrow,
+                );
+                self.sema.pattern_member_access = prev;
+                r
+            }
             ExpandedMemberFound::None => {
+                if self.check_member_access_dep_base_lookup_changed(
+                    (orig_base, orig_q, orig_name),
+                    (base, qual, name),
+                    arrow,
+                    loc,
+                ) {
+                    self.note_deferred_this(None, this_at);
+                    return Ok(self.sema.recover_err(&[base], loc));
+                }
                 self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow)
             }
         };
@@ -1930,10 +1967,12 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<ExprId> {
         let addr = std::mem::take(&mut self.sema.address_operand);
         let callee = std::mem::take(&mut self.as_callee);
-        let Some(nns) = NnsId::try_new(n.a()) else {
+        let Some(orig_nns) = NnsId::try_new(n.a()) else {
             return Err(SubstFail);
         };
-        let name = self.sema.ast.dependent_scope_ref_name(e);
+        let nns = orig_nns;
+        let orig_name = self.sema.ast.dependent_scope_ref_name(e);
+        let name = orig_name;
         let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
         if let Some(qual) = self.ci_rebuild {
             let (name, conv_written) = self.expr_member_name(e, name, loc)?;
@@ -2015,6 +2054,28 @@ impl Substituter<'_, '_, '_> {
                 self.sema.note_conv_written_type(r, w);
             }
             return Ok(r);
+        }
+        // Resolve the qualifier's context early only when the pattern can be
+        // a `[temp.dep.type]/6` case: completing any other qualifier here
+        // (`B<X>::f()` in a requirement, with `B<int>` failing its own
+        // instantiation) would report the failure, and a second attempt
+        // below would then find the invalid class and add a lookup error.
+        if self.dep_base_inherited_final_candidate(orig_nns, orig_name) {
+            let Ok(ctx) = self.nns_context(nns, begin) else {
+                if self.pack.found.is_none() {
+                    self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
+                }
+                return Err(SubstFail);
+            };
+            if let Some(pat_class) =
+                self.dep_base_inherited_final_class_for(orig_nns, orig_name, ctx)
+                && self.diagnose_dep_base_lookup_changed(pat_class, orig_name, ctx, name, loc)
+            {
+                if self.pack.found.is_none() {
+                    self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
+                }
+                return Err(SubstFail);
+            }
         }
         // `T::template x<args>` ([temp.names]/5, /6): the member
         // template the name finds after substitution.

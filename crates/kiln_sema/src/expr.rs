@@ -4067,9 +4067,19 @@ impl Sema<'_, '_> {
             },
             UnaryOp::Deref => {
                 // A type-dependent operand that is not of an overloadable
-                // type (`*a` for `T (&a)[N]`): the result type is dependent
-                // (clang's `CheckIndirectionOperand`).
+                // type (`*p` for `T*` or `X*`, `*a` for `T (&a)[N]`): when
+                // the operand is already a pointer to a dependent type (e.g.
+                // `*(X*)nullptr` or `*this`), the result has that pointee
+                // type (clang's `CheckIndirectionOperand`), so member access
+                // `(*(X*)nullptr).m` sees the current instantiation.
                 if self.ast.types.is_dependent(t0) {
+                    if self.ast.types.is_pointer(t0)
+                        && let Some(p) = self.pointee_sugared(t0)
+                        && self.ast.types.is_dependent(p)
+                    {
+                        let x = conv::decay_dependent(self, e);
+                        return self.builder().unary(op, x, p, loc, ExprFlags::CANNOT_OVERFLOW);
+                    }
                     return self.builder().dependent_unary(op, e, loc);
                 }
                 let x = conv::decay(self, e);
@@ -7497,9 +7507,13 @@ impl Sema<'_, '_> {
             return Err(self.recover_err(&[base], loc));
         }
         // A member access the pattern resolved into the current
-        // instantiation is formed again with the member it found, without
-        // a completeness check (clang `TreeTransform::RebuildMemberExpr`):
-        // a friend's trailing `decltype(l.base())` on the class being
+        // instantiation (either a `MemberExpr` or a
+        // `CXXDependentScopeMemberExpr` carrying its definition-time found
+        // set, WP-4869 / WP-4921) is formed again with the member(s) it
+        // found, without a completeness check (clang
+        // `TreeTransform::RebuildMemberExpr`): a friend's trailing
+        // `decltype(l.base())` or a member's declared
+        // `decltype(((X*)nullptr)->fn(1))` on the class being
         // instantiated. Also where the class's definition is set aside by
         // an instantiation it triggered ([expr.ref]/4: the access appears
         // in the definition of that class; a member template's trailing

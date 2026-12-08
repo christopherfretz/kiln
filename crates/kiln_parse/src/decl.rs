@@ -732,6 +732,7 @@ impl Parser<'_, '_> {
             // template) does not take them.
             self.lead_decl_attrs = outer;
         }
+        self.ext_locus(ls, loc);
         self.ext_finish_one(ls, begin);
         if let Some(ls) = ls {
             self.s.act_on_finish_linkage_spec(ls);
@@ -1099,6 +1100,7 @@ impl Parser<'_, '_> {
             if let Some(d) = d {
                 // Each using-declarator's own range (§19.5).
                 self.ext_name_span(d, q_lo, Span::new(nl, n_hi));
+                self.ext_locus(Some(d), self.prev_end());
                 let own = Span::new(dl, self.prev_end());
                 if let Some(e) = self.ext_row(d) {
                     e.own = own;
@@ -1244,6 +1246,7 @@ impl Parser<'_, '_> {
         friend_loc: Option<Loc>,
     ) -> DeclSpec {
         let mut ds = DeclSpec::new(self.name_begin());
+        ds.from_parser = true;
         let ds_amark = self.s.ast.clause_extents.attr_mark();
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
@@ -5304,6 +5307,7 @@ impl Parser<'_, '_> {
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).
             self.s.act_on_prototype_param(&mut p);
+            self.ext_locus(p.decl, self.prev_end());
             // An exception-declaration always declares an exception variable
             // (never a function), so parameters of a function-type catch
             // handler (`catch (R fn(P))` / `catch (R (P))`) are prototype
@@ -6299,6 +6303,7 @@ impl Parser<'_, '_> {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
             self.parse_declarator_in_group(&ds, &mut d);
+            let mut decl_locus = self.prev_end();
             let contracts = self.parse_requires_and_contract_specs(&mut d);
             self.set_declarator_end(&mut d);
             self.diagnose_virt_specifiers_outside_class(&d);
@@ -6322,7 +6327,11 @@ impl Parser<'_, '_> {
             // `isDeclarationAfterDeclarator`, `isStartOfFunctionDefinition`).
             if declarators == 0 && d.is_function_declarator() && d.asm_label.is_none() {
                 if allow_fn_def {
+                    let before_knr = self.pos();
                     self.parse_knr_definition_params(&mut d);
+                    if self.pos() > before_knr {
+                        decl_locus = self.prev_end();
+                    }
                 }
                 if allow_fn_def && self.at_function_definition_start() {
                     self.explicit_inst_with_definition(tmpl_kind, &d, true);
@@ -6333,6 +6342,7 @@ impl Parser<'_, '_> {
                     self.note_declarator_ref(decls.last().copied(), &d);
                     self.s.claim_written_refs(wmark, decls.last().copied());
                     if decls.len() > n {
+                        self.ext_locus(decls.last().copied(), decl_locus);
                         self.ext_declarator(decls.last().copied(), &d, specs_end);
                     }
                     let group = Self::ext_group(&ds, &decls);
@@ -6371,6 +6381,7 @@ impl Parser<'_, '_> {
                 self.explicit_inst_with_definition(tmpl_kind, &d, false);
             }
             let v = self.s.act_on_declarator(&ds, base, &d);
+            self.ext_locus_with_bindings(v, decl_locus);
             self.note_declarator_ref(v, &d);
             self.s.claim_written_refs(wmark, v);
             let inst_named =
@@ -6382,6 +6393,7 @@ impl Parser<'_, '_> {
             if let Some(x) = inst_named {
                 self.s.ast.clause_extents.bind_decl_template_args(x, d.spec_langle);
                 self.ext_redecl(x);
+                self.ext_locus(Some(x), decl_locus);
             }
             if v.is_none()
                 && tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation)
