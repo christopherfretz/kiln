@@ -8321,7 +8321,8 @@ classification for the supported patterns.
   transient verify-only pattern map alongside `instantiated_from`, and
   unowned function-prototype parameters attributed via
   `prototype_param_owner` (including `CXXMethod`-owned prototype parameters
-  inside lambda parameter types and trailing return types; WP-4819) — and
+  inside lambda parameter types and trailing return types, bounded before any
+  trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision

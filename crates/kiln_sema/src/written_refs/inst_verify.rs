@@ -8,7 +8,7 @@ use kiln_ast::expr::ExprDeps;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TypeFlags, TypeView};
 use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId};
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::{DeclId, ExprId, QualType, StmtId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -309,9 +309,9 @@ impl Sema<'_, '_> {
             if occ.unexpanded_pack && has_empty_pack {
                 continue;
             }
-            let in_scope = if let Some((arrow, body_start)) = lambda_ret_range {
+            let in_scope = if let Some((arrow, ret_end)) = lambda_ret_range {
                 let sm = self.diags.sm();
-                !token_cmp(sm, occ.at, arrow).is_lt() && token_cmp(sm, occ.at, body_start).is_lt()
+                !token_cmp(sm, occ.at, arrow).is_lt() && token_cmp(sm, occ.at, ret_end).is_lt()
             } else {
                 !is_fn
                     && self.entry_in_declared_type(pat, occ.at, param_begin, span_opt, init_start)
@@ -377,11 +377,34 @@ impl Sema<'_, '_> {
         call_op.and_then(|op| index.by_lambda_proto_owner.get(&op)).map_or(&[][..], Vec::as_slice)
     }
 
+    /// Source range `[arrow, end)` of a lambda call operator's trailing
+    /// return type, ending before any trailing `requires`-clause
+    /// ([temp.constr.decl]), contract specifier (`pre`/`post`), or body
+    /// (`[expr.prim.lambda.general]/1`). Those trailing clauses are not
+    /// substituted when the closure is formed, so prototype parameters written
+    /// inside them must not be verified as trailing-return occurrences.
     fn lambda_trailing_ret_range(&self, pat: DeclId) -> Option<(Loc, Loc)> {
         let arrow = *self.templ.trailing_arrow.get(&pat)?;
         let body = self.ast.decls.function(pat)?.body?;
-        let body_start = self.ast.stmts.get(body).loc();
-        (arrow.is_valid() && body_start.is_valid()).then_some((arrow, body_start))
+        let mut end = self.ast.stmts.get(body).loc();
+        if !arrow.is_valid() || !end.is_valid() {
+            return None;
+        }
+        let sm = self.diags.sm();
+        let mut clamp = |loc: Loc| {
+            if loc.is_valid() && token_cmp(sm, loc, end).is_lt() {
+                end = loc;
+            }
+        };
+        if let Some(&req) = self.ast.templates.trailing_requires.get(pat) {
+            clamp(self.ast.begin_loc(req));
+        }
+        if let Some(&contracts) = self.ast.decls.cold.contracts.get(pat) {
+            for stmt in self.ast.lists.iter::<StmtId>(contracts) {
+                clamp(self.ast.stmts.get(stmt).loc());
+            }
+        }
+        token_cmp(sm, arrow, end).is_lt().then_some((arrow, end))
     }
 
     fn is_unverified_spec(&self, s: DeclId) -> bool {

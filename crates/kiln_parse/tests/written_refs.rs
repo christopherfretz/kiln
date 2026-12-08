@@ -20659,3 +20659,242 @@ void u() { f<S1>(); f<S2>(); }
         assert_eq!(engine.error_count(), 0, "keys={keys} diags: {:?}", sink.diagnostics());
     }
 }
+
+fn check_wp4836_tu(name: &str, src: &str, std: kiln_lex::Std, contracts: Option<bool>) {
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions::default();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std,
+            contracts,
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            decl_extents: true,
+            ..ParseOptions::default()
+        };
+        let _tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{name} keys={keys} diags: {:?}", sink.diagnostics());
+    }
+}
+
+/// WP-4836 (`[expr.prim.lambda.closure]`, `[expr.prim.lambda.general]`,
+/// `[temp.constr.decl]`): `lambda_trailing_ret_range` must end before any
+/// trailing `requires`-clause or contract specifier (`pre`/`post`), not at the
+/// lambda body `{`. Prototype parameters inside an unsubstituted trailing
+/// `requires`-clause (or contract specifier) must not trigger false-positive
+/// `drv_verify_written_refs` faults.
+#[test]
+fn wp4836_lambda_trailing_requires_no_false_positive() {
+    use kiln_lex::Std;
+
+    let src = r"
+struct S1 { struct Y {}; struct Z {}; };
+struct S2 { struct Y {}; struct Z {}; };
+template <class X> struct Trait { static constexpr bool value = true; };
+template <class X> concept Always = true;
+
+template <class T>
+auto fn_trailing(int (*g)(typename T::Z)) -> int (*)(typename T::Y)
+    requires (true || sizeof(void (*)(typename T::Nope)) > 0)
+{ (void)g; return nullptr; }
+
+template <class T> void f() {
+  // Trailing return prototype + trailing requires-clause prototype.
+  auto l_ret_req = [](int) -> int (*)(typename T::Y)
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { return nullptr; };
+  (void)l_ret_req;
+
+  // Parameter prototype + dependent trailing return + trailing requires-clause.
+  auto l_param_dep_ret = [](int (*g)(typename T::Z)) -> typename T::Y
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { (void)g; return {}; };
+  (void)l_param_dep_ret;
+
+  // Parameter prototype + non-dependent / omitted trailing return + trailing requires.
+  auto l_param_int_ret = [](int (*g)(typename T::Z)) -> int
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { (void)g; return 0; };
+  auto l_no_ret = [](int (*g)(typename T::Z))
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { (void)g; return 0; };
+  (void)l_param_int_ret;
+  (void)l_no_ret;
+
+  // Generic lambda with both template-head requires and trailing requires (short-circuited).
+  auto gl = []<class U>
+      requires (true || sizeof(void (*)(typename T::Nope1)) > 0)
+      (U) -> int (*)(typename T::Y)
+      requires (true || sizeof(void (*)(typename T::Nope2)) > 0)
+      { return nullptr; };
+  (void)gl(1);
+
+  // Specifiers (`mutable`, `constexpr`, `noexcept`) before `->` and trailing requires.
+  auto l_specs = [](int) mutable constexpr noexcept(sizeof(void (*)(typename T::Y)) > 0)
+      -> int (*)(typename T::Y)
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { return nullptr; };
+  (void)l_specs;
+
+  // Unparenthesized qualified template-id, concept-id, and requires-expression.
+  auto l_trait = [](int) -> int (*)(typename T::Y)
+      requires Trait<void (*)(typename T::Nope)>::value
+      { return nullptr; };
+  auto l_concept = [](int) -> int (*)(typename T::Y)
+      requires Always<void (*)(typename T::Nope)>
+      { return nullptr; };
+  auto l_reqexpr = [](int) -> int (*)(typename T::Y)
+      requires requires { sizeof(void (*)(typename T::Nope)); }
+      { return nullptr; };
+  (void)l_trait;
+  (void)l_concept;
+  (void)l_reqexpr;
+
+  (void)fn_trailing<T>(nullptr);
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    check_wp4836_tu("wp4836_trailing_req.cpp", src, Std::Cxx20, None);
+
+    // C++26 contract specifiers (`pre`/`post`) between trailing return type and body.
+    let contract_src = r"
+struct S1 { struct Y {}; };
+struct S2 { struct Y {}; };
+template <class T> void f() {
+  auto l_pre = [](int) -> int (*)(typename T::Y)
+      pre (sizeof(void (*)(typename T::Nope)) > 0)
+      { return nullptr; };
+  auto l_post = [](int) -> int (*)(typename T::Y)
+      post (r : sizeof(void (*)(typename T::Nope)) > 0 && r == nullptr)
+      { return nullptr; };
+  (void)l_pre;
+  (void)l_post;
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    check_wp4836_tu("wp4836_trailing_contract.cpp", contract_src, Std::Cxx26, Some(true));
+}
+
+/// WP-4836 (`[expr.prim.lambda.closure]`, `[temp.constr.decl]`): clamping
+/// `lambda_trailing_ret_range` at the trailing `requires`-clause preserves
+/// verification of the real trailing return type (flagging silent drops there
+/// while exempting the `requires`-clause) and records specialization rows for
+/// both the trailing return type and a satisfied trailing `requires`-clause
+/// when the lambda is called.
+#[test]
+fn wp4836_lambda_trailing_requires_verifies_return_and_records_satisfied_constraint() {
+    use kiln_lex::Std;
+    use kiln_parse::parse_prefix;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let src = "\
+struct S1 { struct Y {}; struct Z {}; };
+struct S2 { struct Y {}; struct Z {}; };
+template <class T> void f() {
+  auto l_called = [](int) -> int (*)(typename T::Y)
+      requires (sizeof(void (*)(typename T::Z)) > 0)
+      { return nullptr; };
+  (void)l_called(1);
+  auto l_uncalled = [](int) -> int (*)(typename T::Y)
+      requires (sizeof(void (*)(typename T::Nope)) > 0)
+      { return nullptr; };
+  (void)l_uncalled;
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
+    let diag = DiagOptions::default();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let file = sm.add_virtual("wp4836_called.h", src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.parser_pragmas = true;
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let opts = ParseOptions {
+        std: Std::Cxx20,
+        written_refs: true,
+        verify_written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    prefix.sema.end_of_tu_instantiations();
+    prefix.sema.act_on_end_of_translation_unit();
+    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+    prefix.sema.report_written_ref_faults();
+    assert!(sink.take().is_empty(), "live rows must pass verification (no false positives)");
+
+    // Confirm both trailing-return `Y` entries (lines 4 and 8) and the
+    // satisfied trailing-requires `Z` entry (line 5) received live SpecRef
+    // rows resolving to both `S1` and `S2`.
+    let ast = &prefix.sema.ast;
+    for (line, name) in [(4u32, "Y"), (5u32, "Z"), (8u32, "Y")] {
+        let mut resolved = Vec::new();
+        for (wid, r) in ast.written_refs.iter() {
+            if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                continue;
+            }
+            let lc = sm.line_col(r.range.lo).unwrap();
+            if lc.line == line && sm.span_text(r.range).unwrap_or("") == name {
+                for (_, sr) in ast.written_refs.specs_of(wid) {
+                    if let Some(ent) = sr.entity {
+                        let parent = ast.decls.get(ent).ctx().unwrap();
+                        let pname = ast.decls.get(parent).name().as_ident().unwrap();
+                        resolved.push(interner.as_str(pname).to_owned());
+                    }
+                }
+            }
+        }
+        resolved.sort();
+        resolved.dedup();
+        assert_eq!(
+            resolved,
+            vec!["S1".to_owned(), "S2".to_owned()],
+            "line {line} '{name}' must resolve for both S1 and S2"
+        );
+    }
+
+    // Sabotage all specialization rows: trailing-return `Y` on lines 4 and 8
+    // must still be flagged, while `Z` (line 5) and `Nope` (line 9) in the
+    // trailing `requires`-clauses must not be flagged as trailing-return drops.
+    prefix.sema.ast.written_refs.drop_specs_since(0, |_| true);
+    prefix.sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .map(|d| (sm.line_col(d.span.lo).unwrap(), d.message))
+        .collect();
+    for line in [4u32, 8] {
+        assert!(
+            faults.iter().any(|(lc, m)| lc.line == line && m.contains("'Y'")),
+            "trailing-return 'Y' on line {line} must be flagged: {faults:?}"
+        );
+    }
+    assert!(
+        !faults.iter().any(|(_, m)| m.contains("'Nope'") || m.contains("'Z'")),
+        "trailing requires-clause prototypes must not be flagged: {faults:?}"
+    );
+}
