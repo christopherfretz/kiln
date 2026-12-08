@@ -704,31 +704,12 @@ impl Sema<'_, '_> {
         cur.is_some_and(|c| c != owner) && self.ast.decls.get(owner).has(DeclFlags::DEPENDENT_CTX)
     }
 
-    /// The variable template the unresolved name `x` names: an
-    /// `UnresolvedLookupExpr` whose lookup found one variable template
-    /// (with the using-shadow it was found through), which only its
-    /// dependent template arguments keep unresolved ([temp.names]/2,
-    /// [temp.dep.expr]/3). A function template-id stays an overload set.
+    /// The variable template the unresolved name `x` names: delegates to
+    /// [`Ast::unresolved_var_template_with_shadow`] (spec/ast.md §8.8, §18.5;
+    /// WP-4809) so written-refs and AST consumers share one rule.
     pub(crate) fn written_var_template(&self, x: ExprId) -> Option<Target> {
-        if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr {
-            return None;
-        }
-        let decls = self.ast.unresolved_decls(x);
-        let [d] = decls.as_slice() else { return None };
-        let t = self.ast.strip_shadow(*d);
-        if self.kind_of(t) != DeclKind::VarTemplate {
-            return None;
-        }
-        let found = self
-            .ovl
-            .ule_found
-            .get(&x)
-            .and_then(|f| f.found.first().copied())
-            .filter(|&f| f != *d)
-            .or_else(|| self.ast.unresolved_shadow(x, 0));
-        let found = found.filter(|&f| f != t && self.kind_of(f) == DeclKind::UsingShadow);
-        let found = found.or_else(|| (*d != t).then_some(*d));
-        Some(Target::Decl(self.ast.first(t), found))
+        let (t, found) = self.ast.unresolved_var_template_with_shadow(x)?;
+        Some(Target::Decl(t, found))
     }
 
     /// The member variable template the dependent member access `x`
