@@ -91,6 +91,12 @@ pub struct DeclExtent {
     pub specs_end: Loc,
     /// What the last token is.
     pub end: DeclEnd,
+    /// True when the declaration was parsed inside a declaration-order exempt
+    /// region (class body including delayed complete-class contexts, named
+    /// enumeration's enum-base, or function's trailing requires-clause;
+    /// spec/ast.md §4.6, WP-4760). Fits in trailing padding (struct stays 44
+    /// bytes).
+    pub order_exempt: bool,
 }
 
 impl DeclExtent {
