@@ -129,44 +129,70 @@ impl Sema<'_, '_> {
         self.special.pending_tid_warnings.push((e, d, ds));
     }
 
-    /// Defers marking the early-resolved function template-id `e`'s
-    /// specialization `d` referenced until the enclosing expression
-    /// finishes (or is evaluated), so retargeting to another overload
-    /// ([`Sema::retarget_template_id`]) never instantiates `d`'s
-    /// definition ([temp.inst]/5, WP-4832).
-    pub(crate) fn defer_template_id_use(&mut self, e: ExprId, d: DeclId, loc: Loc) {
-        self.special.pending_tid_uses.push((e, d, loc));
+    /// Records a provisional use of the early-resolved function template-id
+    /// whose `UnresolvedLookupExpr` is `ule`. Its use effects
+    /// (`mark_function_referenced`, then the immediate-function check on `at`
+    /// when `check_imm`) run once at its use point unless dropped by
+    /// retargeting or no-match ([temp.inst]/5, WP-4832).
+    pub(crate) fn defer_template_id_use(
+        &mut self,
+        ule: ExprId,
+        at: ExprId,
+        decl: DeclId,
+        loc: Loc,
+        check_imm: bool,
+    ) {
+        let imm = check_imm.then(|| self.immediate_exempt());
+        self.special.pending_tid_uses.push(super::PendingTidUse { ule, at, decl, loc, imm });
     }
 
-    /// Removes and returns the deferred odr-use entry for template-id `e`
-    /// (looking through enclosing parentheses and unary `&`).
-    fn take_pending_template_id_use(&mut self, e: ExprId) -> Option<(DeclId, Loc)> {
+    fn commit_one_tid_use(&mut self, u: super::PendingTidUse) {
+        self.mark_function_referenced(u.decl, u.loc);
+        if u.imm == Some(false) {
+            self.note_immediate_ref_if_fn(u.at, u.decl);
+        }
+    }
+
+    /// Commits all provisional use entries belonging to template-id `e`
+    /// (keyed by its `UnresolvedLookupExpr` via [`Sema::overload_set_of`]).
+    pub(crate) fn commit_template_id_use(&mut self, e: ExprId) {
         if self.special.pending_tid_uses.is_empty() {
-            return None;
+            return;
         }
-        let mut x = e;
-        for _ in 0..64 {
-            if let Some(i) = self.special.pending_tid_uses.iter().rposition(|u| u.0 == x) {
-                let (_, d, loc) = self.special.pending_tid_uses.remove(i);
-                return Some((d, loc));
+        let Some(ule) = self.overload_set_of(e) else { return };
+        let mut matched = Vec::new();
+        let mut i = 0;
+        while i < self.special.pending_tid_uses.len() {
+            if self.special.pending_tid_uses[i].ule == ule {
+                matched.push(self.special.pending_tid_uses.remove(i));
+            } else {
+                i += 1;
             }
-            let n = *self.ast.exprs.get(x);
-            x = match n.kind() {
-                ExprKind::ParenExpr => self.ast.exprs.operand(x),
-                ExprKind::UnaryOperator if self.ast.exprs.unary_op(x) == UnaryOp::AddrOf => {
-                    self.ast.exprs.operand(x)
-                }
-                _ => break,
-            };
         }
-        None
+        for u in matched {
+            self.commit_one_tid_use(u);
+        }
     }
 
-    /// The template-id `e` (possibly in parentheses and under `&`) was
-    /// retargeted to another specialization or failed to match the target:
-    /// its early specialization is not odr-used.
+    /// Commits every provisional template-id use currently pending.
+    pub(crate) fn commit_pending_template_id_uses(&mut self) {
+        if self.special.pending_tid_uses.is_empty() {
+            return;
+        }
+        let uses = std::mem::take(&mut self.special.pending_tid_uses);
+        for u in uses {
+            self.commit_one_tid_use(u);
+        }
+    }
+
+    /// Drops all provisional use entries belonging to template-id `e`
+    /// (retargeted to another specialization or failed to match the target).
     pub(crate) fn drop_template_id_use(&mut self, e: ExprId) {
-        let _ = self.take_pending_template_id_use(e);
+        if self.special.pending_tid_uses.is_empty() {
+            return;
+        }
+        let Some(ule) = self.overload_set_of(e) else { return };
+        self.special.pending_tid_uses.retain(|u| u.ule != ule);
     }
 
     /// The template-id `e` (possibly in parentheses and under `&`) is
@@ -217,9 +243,6 @@ impl Sema<'_, '_> {
         if let Some(w) = self.special.pending_tid_warnings.iter_mut().find(|w| w.0 == inner) {
             w.0 = outer;
         }
-        if let Some(u) = self.special.pending_tid_uses.iter_mut().rev().find(|u| u.0 == inner) {
-            u.0 = outer;
-        }
         let Some(i) =
             self.special.pending_deleted.iter().position(|p| p.template_id && p.expr == inner)
         else {
@@ -240,8 +263,8 @@ impl Sema<'_, '_> {
             let (_, _, ds) = self.special.pending_tid_warnings.remove(i);
             self.emit_held_warnings(ds);
         }
-        if !dependent && let Some((d, loc)) = self.take_pending_template_id_use(callee) {
-            self.mark_function_referenced(d, loc);
+        if !dependent {
+            self.commit_template_id_use(callee);
         }
         let Some(i) = self.special.pending_deleted.iter().position(|p| p.expr == callee) else {
             return;
@@ -293,10 +316,7 @@ impl Sema<'_, '_> {
         for p in pending {
             self.diagnose_deleted_use(p.decl, p.loc);
         }
-        let uses = std::mem::take(&mut self.special.pending_tid_uses);
-        for (_, d, loc) in uses {
-            self.mark_function_referenced(d, loc);
-        }
+        self.commit_pending_template_id_uses();
     }
 
     /// Default-initialization of variable `v` of (array of) class type

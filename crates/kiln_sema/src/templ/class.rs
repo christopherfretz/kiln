@@ -45,9 +45,9 @@ struct SavedState {
     prototype_params: Vec<crate::decl::PrototypeFrame>,
     requires_param_scopes: usize,
     deferring_call_ref: bool,
-    deferring_template_id_use: bool,
+    deferring_template_id_use: Option<kiln_ast::ExprId>,
     deferred_call_refs: Vec<(kiln_ast::ExprId, DeclId)>,
-    pending_tid_uses: Vec<(kiln_ast::ExprId, DeclId, Loc)>,
+    pending_tid_uses: Vec<crate::class::PendingTidUse>,
     cleanup: crate::class::CleanupState,
     extend_collector: Option<Vec<kiln_ast::ExprId>>,
     /// `nsdmi_this` and `this_watch` ([`Sema::take_this_state`]).

@@ -544,6 +544,7 @@ impl Sema<'_, '_> {
     fn discarded_value_checks(&mut self, e: ExprId) -> ExprId {
         let e = self.resolve_single_overload_candidate(e);
         if !self.check_builtin_fn_use(e) && !self.check_overload_use(e) {
+            self.commit_template_id_use(e);
             self.diagnose_unused(e);
         }
         self.discard_assignment_ref(e);

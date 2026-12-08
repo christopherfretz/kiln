@@ -243,8 +243,8 @@ pub(crate) struct Saved {
     nsdmi_this: Vec<(DeclId, QualType)>,
     contract_ctx: Vec<crate::contracts::ContractCtx>,
     deferring: bool,
-    deferring_tid_use: bool,
-    pending_tid_uses: Vec<(ExprId, DeclId, Loc)>,
+    deferring_tid_use: Option<ExprId>,
+    pending_tid_uses: Vec<super::PendingTidUse>,
     /// An alias template's use context does not reach into the member
     /// being defined: its own subobject accesses are checked from it.
     access_ctx: Option<DeclId>,

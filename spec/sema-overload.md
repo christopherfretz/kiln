@@ -1890,15 +1890,34 @@ Where the code differs from (or details) the design above:
     `template<int N> void wrap(void*)` the explicit arguments alone
     complete. Only when the target selects nothing is it
     `template_id_no_match`'s "address of overloaded function does not
-    match required type". To match clang's `[temp.inst]/5` behaviour
-    (never instantiating the early specialization's definition when
-    retargeted or rejected, including for `constexpr` functions and
-    shared non-dependent template expressions across single TU, PCH
-    snapshot, and BMI import; WP-4832), the early specialization's
-    odr-use (`mark_function_referenced`) is deferred in
-    `special.pending_tid_uses` until the enclosing expression is called,
-    evaluated, or completed, and dropped by `retarget_template_id` /
-    `template_id_no_match`.
+    match required type".
+  - [temp.inst]/5, /11, /15, [basic.def.odr]/3, /7, [expr.const]/18-21
+    (WP-4832, `docs/design/wp-4832-provisional-template-id-use.md`): an
+    early-resolved function template-id reference is *provisional*. Its
+    use effects (`mark_function_referenced` — odr-use, instantiation,
+    undefined-use record, exception-spec instantiation — followed by the
+    immediate-function check `note_immediate_ref_if_fn` on the recorded
+    reference node, with `immediate_exempt()` sampled at the build) are
+    stored in transient `SpecialState::pending_tid_uses` (`#[snap(skip)]`,
+    keyed by the template-id's `UnresolvedLookupExpr` via
+    `overload_set_of`) across `resolve_single_template_id`,
+    pointer-to-member `&C::m<...>`, and the retargetable root of a shared
+    non-dependent template expression (`mark_shared_expr_referenced`).
+    `retarget_template_id` and `template_id_no_match` drop all entries
+    for the template-id's `ule`, so an unselected early specialization is
+    never marked, never instantiated (including `constexpr` functions and
+    across PCH snapshot / BMI import), and never triggers
+    `-Wundefined-inline` (WP-4839). Otherwise the entries commit once
+    through `commit_template_id_use` / `commit_pending_template_id_uses`
+    at: (mandatory) the start of `act_on_full_expr_in` (and
+    `flush_pending_deleted`), `flush_pending_deleted_in` before constant
+    evaluation, `act_on_deleted_callee` for a non-dependent call through
+    it, and an end-of-TU backstop; and (ordering, matching clang) the
+    `Ok` exits of `conv::implicit_convert` / `bind_reference` and
+    explicit casts, plus the no-target operand sites in `builtin_unary`
+    (not `&`), `builtin_binary` (not assignment RHS),
+    `act_on_conditional`, `discarded_value_checks`, and cast to `void`.
+    Entries are isolated across nested evaluation/instantiation contexts.
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is
@@ -1910,10 +1929,9 @@ Where the code differs from (or details) the design above:
     (`retarget_template_id`, keeping the operand's parentheses and `&`,
     so `&S::m<int>` stays a pointer to member; test
     `temp.deduct.call/p6-template-id-set-resolved-after-deduction-run.cpp`).
-    The specialization resolved early is then not used: when that
-    resolution alone queued its definition, the definition is withdrawn
-    from the queue ([temp.inst]/5), so an ill-formed body of the
-    unselected `wrap<1>(void*)` is never instantiated (WP-802,
+    Because the early resolution's use effects are provisional and
+    dropped on retargeting ([temp.inst]/5), an ill-formed body of the
+    unselected `wrap<1>(void*)` is never instantiated (WP-802, WP-4832,
     `tests/conformance/over.over/template-id-retarget-unselected-not-instantiated-run.cpp`).
 
 ### 10.8 Landed (WP-106): the rest of the template candidates

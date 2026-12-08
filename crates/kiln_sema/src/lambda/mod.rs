@@ -222,7 +222,7 @@ pub(crate) struct LambdaScope {
     /// lambda can be reached through its written owner.
     declarator_lexical_ctx: Option<DeclId>,
     saved_pending_odr: Vec<ExprId>,
-    saved_pending_tid_uses: Vec<(ExprId, DeclId, Loc)>,
+    saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
     saved_unevaluated: u32,

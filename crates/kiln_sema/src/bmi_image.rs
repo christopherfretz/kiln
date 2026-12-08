@@ -6311,6 +6311,10 @@ impl Sema<'_, '_> {
         if !std::mem::take(&mut self.bmi.record_image) {
             return None;
         }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at BMI image write"
+        );
         let none = |why| Some(ModuleImage { bytes: Vec::new(), decls: 0, fallback: Some(why) });
         let sm = self.diags.sm();
         let Some((_, kw_loc, _)) = self.module_main_frame() else {

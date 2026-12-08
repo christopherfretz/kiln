@@ -29,7 +29,7 @@ use crate::lookup::LookupKind;
 #[derive(Debug)]
 pub struct StmtExprScope {
     odr: Vec<ExprId>,
-    tid_uses: Vec<(ExprId, DeclId, Loc)>,
+    tid_uses: Vec<crate::class::PendingTidUse>,
     imm: crate::consteval::SavedImm,
     cleanup: crate::class::CleanupState,
 }

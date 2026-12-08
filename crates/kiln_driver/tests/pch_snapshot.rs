@@ -2907,6 +2907,27 @@ int main() { return from_header() + rec<long>(); }
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    const WP4832_PCH_H: &str = "\
+consteval int ce(int x) { return x; }
+namespace A {
+  template<class T> constexpr int f(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> int rt_f(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> int g(T x) { return x + 10; }
+  template<class T> constexpr int a(T x) { return ce(x); }
+}
+namespace B {
+  template<class T, class U> constexpr int f(T, U) { return 2; }
+  template<class T, class U> int rt_f(T, U) { return 2; }
+  template<class T, class U> int g(T x, U y) { return x + int(y) + 20; }
+  template<class T, class U> constexpr int a(T, U) { return 2; }
+}
+using namespace A; using namespace B;
+template<class P> constexpr P use_f() { P p = &f<int>; return p; }
+template<class P> P use_rt_f() { P p = &rt_f<int>; return p; }
+template<class P> P use_g() { P p = &g<int>; return p; }
+template<class P> constexpr P use_a() { P p = &a<int>; return p; }
+";
+
     /// WP-4832: retargeting an early-resolved `&f<int>` restored from a PCH
     /// snapshot must not instantiate the early specialization's definition
     /// (constexpr or non-constexpr), while a non-retargeted `&g<int>` is still
@@ -2915,38 +2936,24 @@ int main() { return from_header() + rec<long>(); }
     fn pch_snapshot_retargeted_template_id_not_instantiated() {
         let d = scratch("wp4832-over-over-retarget-pch");
         let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
-        std::fs::write(
-            d.join("h.h"),
-            "namespace A {\n\
-               template<class T> constexpr int f(T) { static_assert(sizeof(T) == 0); return 1; }\n\
-               template<class T> int rt_f(T) { static_assert(sizeof(T) == 0); return 1; }\n\
-               template<class T> int g(T x) { return x + 10; }\n\
-             }\n\
-             namespace B {\n\
-               template<class T, class U> constexpr int f(T, U) { return 2; }\n\
-               template<class T, class U> int rt_f(T, U) { return 2; }\n\
-               template<class T, class U> int g(T x, U y) { return x + int(y) + 20; }\n\
-             }\n\
-             using namespace A; using namespace B;\n\
-             template<class P> constexpr P use_f() { P p = &f<int>; return p; }\n\
-             template<class P> P use_rt_f() { P p = &rt_f<int>; return p; }\n\
-             template<class P> P use_g() { P p = &g<int>; return p; }\n",
-        )
-        .unwrap();
+        std::fs::write(d.join("h.h"), WP4832_PCH_H).unwrap();
         std::fs::write(
             d.join("consumer.cpp"),
             "static_assert(use_f<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(use_a<int(*)(int, long)>()(1, 2L) == 2);\n\
              int main() {\n\
                if (use_f<int(*)(int, long)>()(1, 2L) != 2) return 1;\n\
                if (use_rt_f<int(*)(int, long)>()(1, 2L) != 2) return 2;\n\
                if (use_g<int(*)(int)>()(1) != 11) return 3;\n\
                if (use_g<int(*)(int, long)>()(1, 2L) != 23) return 4;\n\
+               if (use_a<int(*)(int, long)>()(1, 2L) != 2) return 5;\n\
                return 0;\n\
              }\n",
         )
         .unwrap();
         std::fs::write(d.join("neg.cpp"), "int main() { return use_f<int(*)(int)>()(1); }\n")
             .unwrap();
+        std::fs::write(d.join("neg_imm.cpp"), "auto p = &a<int>;\n").unwrap();
 
         let build = Command::new(&kilnpp)
             .args([
@@ -2991,26 +2998,30 @@ int main() { return from_header() + rec<long>(); }
         let run = Command::new(d.join("prog")).output().unwrap();
         assert!(run.status.success(), "PCH consumer binary exited with {:?}", run.status);
 
-        // Negative control: non-retargeted `&f<int>` MUST still instantiate A::f<int>.
-        let neg = Command::new(&kilnpp)
-            .args([
-                "-std=c++20",
-                "-fkiln-pch-snapshot",
-                "-include-pch",
-                "h.pch",
-                "-fsyntax-only",
-                "neg.cpp",
-            ])
-            .current_dir(&d)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let neg_err = String::from_utf8_lossy(&neg.stderr);
-        assert!(!neg.status.success(), "expected non-retargeted use_f<int(*)(int)> to fail");
-        assert!(
-            neg_err.contains("static assertion failed"),
-            "expected static_assert from A::f<int>:\n{neg_err}"
-        );
+        // Negative controls: non-retargeted `&f<int>` MUST still instantiate
+        // `A::f<int>`, and non-retargeted `&a<int>` escalates to immediate and
+        // diagnoses taking the address of an immediate function.
+        for (src, needle) in [
+            ("neg.cpp", "static assertion failed"),
+            ("neg_imm.cpp", "cannot take address of immediate function"),
+        ] {
+            let neg = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "-fkiln-pch-snapshot",
+                    "-include-pch",
+                    "h.pch",
+                    "-fsyntax-only",
+                    src,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let neg_err = String::from_utf8_lossy(&neg.stderr);
+            assert!(!neg.status.success(), "expected {src} to fail");
+            assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

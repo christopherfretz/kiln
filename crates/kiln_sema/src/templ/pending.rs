@@ -123,8 +123,15 @@ impl Sema<'_, '_> {
     pub fn end_of_tu_instantiations(&mut self) {
         self.with_tu_diagnostic_frame(|s| {
             s.inst.at_end_of_tu = true;
-            for (_, d, loc) in std::mem::take(&mut s.special.pending_tid_uses) {
-                s.mark_function_referenced(d, loc);
+            if !s.special.pending_tid_uses.is_empty() {
+                #[cfg(debug_assertions)]
+                if std::env::var_os("KILN_TRACE_TID_USES").is_some() {
+                    eprintln!(
+                        "end_of_tu_instantiations: committing {} leftover pending_tid_uses",
+                        s.special.pending_tid_uses.len()
+                    );
+                }
+                s.commit_pending_template_id_uses();
             }
             // clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
             // members, then the pending instantiations, until neither adds

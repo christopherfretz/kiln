@@ -757,6 +757,13 @@ impl Sema<'_, '_> {
         if let Some(why) = self.imm.not_at_rest() {
             return Err(format!("Sema.imm.{why}: not at rest"));
         }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at snapshot"
+        );
+        if !self.special.pending_tid_uses.is_empty() {
+            return Err("Sema.special.pending_tid_uses: not at rest".to_owned());
+        }
         Ok(())
     }
 

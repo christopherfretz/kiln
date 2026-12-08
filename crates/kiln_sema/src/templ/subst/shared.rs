@@ -26,11 +26,18 @@ use crate::Sema;
 impl Sema<'_, '_> {
     /// Marks the declaration a shared `DeclRefExpr` or `MemberExpr` `x`
     /// names: counted, referenced if a function, and odr-used if a
-    /// variable. When `defer_tid` is true, `x` is a retargetable early-
-    /// resolved function template-id at the root of the shared expression,
-    /// so its odr-use waits in `special.pending_tid_uses` in case the
-    /// enclosing conversion retargets it (WP-4832).
-    fn reference_shared_decl(&mut self, x: ExprId, kind: ExprKind, loc: Loc, defer_tid: bool) {
+    /// variable. When `defer_ule` is `Some(ule)`, `x` is a retargetable
+    /// early-resolved function template-id at the root of the shared
+    /// expression, so its provisional use effects wait in
+    /// `special.pending_tid_uses` in case the enclosing conversion retargets
+    /// it (WP-4832).
+    fn reference_shared_decl(
+        &mut self,
+        x: ExprId,
+        kind: ExprKind,
+        loc: Loc,
+        defer_ule: Option<ExprId>,
+    ) {
         let d = self.ast.exprs.decl(x);
         // clang `TransformDeclRefExpr` marks a kept node
         // referenced, which counts it for
@@ -46,8 +53,8 @@ impl Sema<'_, '_> {
         } else if self.ast.exprs.non_odr_use(x) == NonOdrUse::None
             && self.ast.decls.function(d).is_some()
         {
-            if defer_tid {
-                self.defer_template_id_use(x, d, loc);
+            if let Some(ule) = defer_ule {
+                self.defer_template_id_use(ule, x, d, loc, kind == ExprKind::DeclRefExpr);
             } else {
                 self.mark_function_referenced(d, loc);
             }
@@ -78,10 +85,10 @@ impl Sema<'_, '_> {
         x: ExprId,
         kind: ExprKind,
         loc: Loc,
-        defer_tid: bool,
+        defer_ule: Option<ExprId>,
         stack: &mut Vec<ExprId>,
     ) {
-        self.reference_shared_decl(x, kind, loc, defer_tid);
+        self.reference_shared_decl(x, kind, loc, defer_ule);
         let Some(l) = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args) else {
             return;
         };
@@ -99,13 +106,24 @@ impl Sema<'_, '_> {
                         if ik == ExprKind::DeclRefExpr {
                             self.recheck_shared_ref(inner);
                         }
-                        self.reference_shared_name(inner, ik, self.eloc(expr), false, stack);
+                        self.reference_shared_name(inner, ik, self.eloc(expr), None, stack);
                         continue;
                     }
                 }
                 stack.push(expr);
             }
         }
+    }
+
+    /// Only an early-resolved template-id at the root of `e` (possibly
+    /// parenthesized and under `&`) can be retargeted by an enclosing
+    /// conversion (`Sema::retarget_template_id`); returns `(root_ref, ule)`.
+    fn retargetable_root_template_id(&self, e: ExprId) -> Option<(ExprId, ExprId)> {
+        if self.ovl.template_id_refs.is_empty() {
+            return None;
+        }
+        let r = self.addr_operand(e);
+        self.ovl.template_id_refs.get(&r).map(|&u| (r, u))
     }
 
     /// Marks the functions that the shared expression `e` odr-uses
@@ -129,13 +147,7 @@ impl Sema<'_, '_> {
         let mut callees = Vec::new();
         let mut compares = Vec::new();
         let recompare = !self.null_compare_rewarn.is_empty();
-        // Only an early-resolved template-id at the root of `e` (possibly
-        // parenthesized and under `&`) can be retargeted by an enclosing
-        // conversion (`Sema::retarget_template_id`); defer its odr-use so
-        // retargeting never instantiates the early specialization (WP-4832).
-        let retargetable = (!self.ovl.template_id_refs.is_empty())
-            .then(|| self.addr_operand(e))
-            .filter(|r| self.ovl.template_id_refs.contains_key(r));
+        let retargetable = self.retargetable_root_template_id(e);
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
             let kind = self.ast.exprs.get(x).kind();
@@ -154,10 +166,12 @@ impl Sema<'_, '_> {
                 | ExprKind::ConceptSpecializationExpr
                 | ExprKind::LambdaExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    if kind == ExprKind::DeclRefExpr && !callees.contains(&x) {
+                    let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
+                    if kind == ExprKind::DeclRefExpr && !callees.contains(&x) && defer_ule.is_none()
+                    {
                         self.recheck_shared_ref(x);
                     }
-                    self.reference_shared_name(x, kind, loc, retargetable == Some(x), &mut stack);
+                    self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
                 }
                 ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                     let c = self.ast.exprs.constructor(x);

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 275)
+u32 FORMAT_VERSION                      little-endian (now 276)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -319,6 +319,10 @@ ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
 still-dependent pattern origins (`stmt_pattern_origins`),
 `TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
 in `WrittenRefsSection` (spec/ast.md §18.15).
+
+Version 276 (WP-4832) removes the dead `OverloadState::template_id_queued`
+field, replaced by transient provisional use deferral in
+`SpecialState::pending_tid_uses` (`#[snap(skip)]`, spec/sema-overload.md).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

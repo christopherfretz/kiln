@@ -720,14 +720,9 @@ impl Sema<'_, '_> {
         } else {
             self.take_suppressed_diags(d, loc)
         };
-        let fresh = !self.inst.queued.contains(&d)
-            && !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::USED);
-        let saved_defer = std::mem::replace(&mut self.deferring_template_id_use, true);
+        let saved_defer = self.deferring_template_id_use.replace(e);
         let r = self.finish_overload_ref(d, f, naming, loc, nns, e, false);
         self.deferring_template_id_use = saved_defer;
-        if fresh && self.inst.queued.contains(&d) {
-            let _ = self.ovl.template_id_queued.insert(r, d);
-        }
         if !held.is_empty() {
             if self.is_err_expr(r) {
                 self.emit_held_warnings(held);
@@ -1148,7 +1143,6 @@ impl Sema<'_, '_> {
         }
         self.drop_template_id_warnings(e);
         self.drop_template_id_use(e);
-        self.forget_immediate_ref(self.addr_operand(e));
         let loc = self.begin_loc(ule);
         let name = self.decl_name_str(self.ast.unresolved_name(ule));
         let cands = self.ule_candidates(ule);
@@ -1185,23 +1179,15 @@ impl Sema<'_, '_> {
         let r = self.taking_over_numbers(early, |s| {
             s.resolve_address_of_overloaded(ule, to, false, AddrCtx::Convert, at)
         })?;
+        // Drop the early specialization's provisional use BEFORE `rebuild_over`
+        // so rebuilding `&` around a retargeted member template-id does not
+        // have its own newly-deferred use wiped out under the same `ule`.
+        self.drop_template_id_use(e);
         // The operand's parentheses and `&` stay around the new
         // resolution: `&S::m<int>` is a pointer to member
         // ([expr.unary.op]/4), not the member function it names.
         let r = if early == ule || early == e { r } else { self.rebuild_over(e, early, r) };
         self.drop_template_id_warnings(e);
-        self.drop_template_id_use(e);
-        self.forget_immediate_ref(early);
-        // The specialization resolved early is not used: its definition
-        // is not instantiated ([temp.inst]/5), unless something else
-        // queued it (`wrap<&C::f>(void*)` beside `wrap<&C::f, T0>(void*,
-        // T0)`, its body ill-formed for a one-parameter `f`).
-        if let Some(d) = self.ovl.template_id_queued.remove(&early)
-            && self.referenced_decl_of_callee(r) != Some(d)
-        {
-            let _ = self.inst.queued.remove(&d);
-            self.inst.pending.retain(|p| p.decl != d);
-        }
         self.repoint_written_name(early, r);
         Some(r)
     }

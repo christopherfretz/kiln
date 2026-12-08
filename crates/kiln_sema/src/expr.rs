@@ -791,7 +791,7 @@ impl Sema<'_, '_> {
         self.special.pending_tid_warnings = mine;
         let (mine, uses): (Vec<_>, Vec<_>) = std::mem::take(&mut self.special.pending_tid_uses)
             .into_iter()
-            .partition(|u| within.contains(&u.0));
+            .partition(|u| within.contains(&u.at));
         self.special.pending_tid_uses = mine;
         let r = f(self);
         let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
@@ -863,6 +863,9 @@ impl Sema<'_, '_> {
         cc: Loc,
         deferred_ret_l2r: bool,
     ) -> ExprId {
+        if !self.special.pending_tid_uses.is_empty() {
+            self.commit_pending_template_id_uses();
+        }
         let orig_e = e;
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
@@ -3275,12 +3278,12 @@ impl Sema<'_, '_> {
             match n.kind() {
                 DeclKind::Function | DeclKind::CXXMethod => {
                     let at = self.eloc(e);
-                    if self.deferring_template_id_use {
-                        self.defer_template_id_use(e, d, at);
+                    if let Some(ule) = self.deferring_template_id_use {
+                        self.defer_template_id_use(ule, e, d, at, true);
                     } else {
                         self.mark_function_referenced(d, at);
+                        self.note_immediate_ref(e, d);
                     }
-                    self.note_immediate_ref(e, d);
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
                     self.queue_var_odr_use(e, d, ref_init_missing);
@@ -3290,7 +3293,9 @@ impl Sema<'_, '_> {
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
             self.exc_spec_needed(d, at);
-            self.note_immediate_ref(e, d);
+            if self.deferring_template_id_use.is_none() {
+                self.note_immediate_ref(e, d);
+            }
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
@@ -3930,8 +3935,11 @@ impl Sema<'_, '_> {
     pub(crate) fn builtin_unary(&mut self, op: UnaryOp, e: ExprId, loc: Loc) -> ExprId {
         let e = if op == UnaryOp::AddrOf { e } else { self.resolve_single_overload_candidate(e) };
         let t0 = self.ety(e);
-        if op != UnaryOp::AddrOf && self.check_overload_use(e) {
-            return self.recover_err(&[e], loc);
+        if op != UnaryOp::AddrOf {
+            if self.check_overload_use(e) {
+                return self.recover_err(&[e], loc);
+            }
+            self.commit_template_id_use(e);
         }
         let bad = |s: &mut Self, e: ExprId| {
             let msg = s.diag(DiagId::sema_invalid_unary_operand, loc).arg(s.ty_arg(t0));
@@ -4588,6 +4596,29 @@ impl Sema<'_, '_> {
         self.builder().binary(op, l2, r2, ty, loc)
     }
 
+    /// Resolves single-candidate overload operands and commits provisional
+    /// template-id uses for a built-in binary operator (`None` when an operand
+    /// is an unresolved overload set, which has been diagnosed).
+    fn prepare_binary_operands(
+        &mut self,
+        op: BinaryOp,
+        l: ExprId,
+        r: ExprId,
+    ) -> Option<(ExprId, ExprId)> {
+        // [over.over]/1: an overload set needs a target; only an
+        // assignment's right operand has one.
+        let l = self.resolve_single_overload_candidate(l);
+        let r = if op == BinaryOp::Assign { r } else { self.resolve_single_overload_candidate(r) };
+        if self.check_overload_use(l) || (op != BinaryOp::Assign && self.check_overload_use(r)) {
+            return None;
+        }
+        self.commit_template_id_use(l);
+        if op != BinaryOp::Assign {
+            self.commit_template_id_use(r);
+        }
+        Some((l, r))
+    }
+
     /// The built-in binary operator `op` ([expr.mul] .. [expr.comma]).
     pub(crate) fn builtin_binary(
         &mut self,
@@ -4596,13 +4627,9 @@ impl Sema<'_, '_> {
         r: ExprId,
         loc: Loc,
     ) -> ExprId {
-        // [over.over]/1: an overload set needs a target; only an
-        // assignment's right operand has one.
-        let l = self.resolve_single_overload_candidate(l);
-        let r = if op == BinaryOp::Assign { r } else { self.resolve_single_overload_candidate(r) };
-        if self.check_overload_use(l) || (op != BinaryOp::Assign && self.check_overload_use(r)) {
+        let Some((l, r)) = self.prepare_binary_operands(op, l, r) else {
             return self.recover_err(&[l, r], loc);
-        }
+        };
         self.check_type_support_operands([l, r], loc);
         // [expr.ref]/7.3.2: a bound member function operand can only be
         // called; clang's `CheckPlaceholderExpr` rejects the operator.
@@ -5526,6 +5553,8 @@ impl Sema<'_, '_> {
         if self.check_overload_use(t) || self.check_overload_use(f) {
             return self.recover_err(&[c, t, f], loc);
         }
+        self.commit_template_id_use(t);
+        self.commit_template_id_use(f);
         // The GNU element-wise conditional (clang `CXXCheckConditionalOperands`).
         if !self.expr_is_type_dependent(c) {
             let ct = self.ety(c);
@@ -7992,6 +8021,9 @@ impl Sema<'_, '_> {
             self.discard_misaligned_member_address(ty, e);
         }
         let r = self.build_explicit_cast(style, ty, e, loc, rparen);
+        if !self.is_err_expr(r) && !self.expr_is_type_dependent(r) {
+            self.commit_template_id_use(e);
+        }
         self.note_cast_written_type(r, ty);
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
@@ -8145,6 +8177,7 @@ impl Sema<'_, '_> {
                 if self.check_builtin_fn_use(e) {
                     return self.recover(ty, &[e], loc);
                 }
+                self.commit_template_id_use(e);
                 self.discard_assignment_ref(e);
                 // [expr.static.cast]/6: the operand is a discarded-value
                 // expression (clang `CastOperation::CheckToVoid`).

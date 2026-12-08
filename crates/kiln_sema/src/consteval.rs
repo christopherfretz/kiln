@@ -1008,9 +1008,10 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// A reference `e` to function `d`: recorded when `d` is immediate
-    /// and `e` is not exempt ([expr.const]/17).
-    pub(crate) fn note_immediate_ref(&mut self, e: ExprId, d: DeclId) {
+    /// The function-side check of [`Sema::note_immediate_ref`], used when a
+    /// provisional template-id use commits after `mark_function_referenced`
+    /// has instantiated (and potentially escalated) `d` (WP-4832).
+    pub(crate) fn note_immediate_ref_if_fn(&mut self, e: ExprId, d: DeclId) {
         // A function in a dependent context (a member of a class
         // template, a template pattern) is not recorded: its references
         // are checked when instantiated (clang `MarkDeclRefReferenced`,
@@ -1020,10 +1021,17 @@ impl Sema<'_, '_> {
         if self.is_immediate_fn(d)
             && !self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
             && self.ast.described_template(d).is_none()
-            && !self.immediate_exempt()
             && !self.imm.pending.refs.contains(&e)
         {
             self.imm.pending.refs.push(e);
+        }
+    }
+
+    /// A reference `e` to function `d`: recorded when `d` is immediate
+    /// and `e` is not exempt ([expr.const]/17).
+    pub(crate) fn note_immediate_ref(&mut self, e: ExprId, d: DeclId) {
+        if !self.immediate_exempt() {
+            self.note_immediate_ref_if_fn(e, d);
         }
     }
 
