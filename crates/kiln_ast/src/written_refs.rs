@@ -1754,6 +1754,18 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
+    /// Completed dependent runs withheld by the coverage policy across all
+    /// dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`; parse-local).
+    withheld_runs: u32,
+    /// Dependent runs that committed with no qualifying rows, delegations, or
+    /// misses (parse-local census counter, WP-4666 / WP-4787).
+    inert_key_commits: u32,
+    /// Dependent runs that committed with `SUBST_NO_ACCOUNT` (parse-local
+    /// census counter, WP-4666 / WP-4787).
+    dependent_no_account_commits: u32,
+    /// Non-committing failed/aborted runs that skipped re-marking at least one
+    /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
+    failed_run_no_remark: u32,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
