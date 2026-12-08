@@ -26,6 +26,7 @@ struct PatternOcc {
 
 struct InstVerifyIndex {
     by_pattern: FxHashMap<DeclId, Vec<PatternOcc>>,
+    by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>>,
     live_spec_rows: FxHashSet<(WrittenRefId, DeclId)>,
     keyed_entries: FxHashSet<WrittenRefId>,
     miss_locs: FxHashSet<Loc>,
@@ -49,7 +50,7 @@ impl Sema<'_, '_> {
         }
 
         let index = self.build_inst_verify_index();
-        if index.by_pattern.is_empty() {
+        if index.by_pattern.is_empty() && index.by_lambda_proto_owner.is_empty() {
             return;
         }
 
@@ -63,6 +64,7 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         let refs = &ast.written_refs;
         let mut by_pattern: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
+        let mut by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
         let mut seen_entry: FxHashSet<(DeclId, WrittenRefId)> = FxHashSet::default();
 
         for (node, wid) in refs.pattern_nodes() {
@@ -87,18 +89,22 @@ impl Sema<'_, '_> {
                 continue;
             }
             let Some(enclosing) = r.enclosing else { continue };
-            let owner = refs.prototype_param_owner(enclosing).unwrap_or(enclosing);
+            let proto_owner = refs.prototype_param_owner(enclosing);
+            let owner = proto_owner.unwrap_or(enclosing);
             let okind = ast.decls.get(owner).kind();
             if !Self::is_verified_decl_kind(okind) {
                 continue;
             }
             if seen_entry.insert((owner, wid)) {
-                by_pattern.entry(owner).or_default().push(PatternOcc {
-                    wid,
-                    at,
-                    unexpanded_pack,
-                    is_expr,
-                });
+                let occ = PatternOcc { wid, at, unexpanded_pack, is_expr };
+                if proto_owner.is_some()
+                    && okind == DeclKind::CXXMethod
+                    && self.lambda_of_call_op(owner).is_some()
+                {
+                    by_lambda_proto_owner.entry(owner).or_default().push(occ);
+                } else {
+                    by_pattern.entry(owner).or_default().push(occ);
+                }
             }
         }
 
@@ -127,7 +133,14 @@ impl Sema<'_, '_> {
             miss_by_spec.entry(ast.first(m.spec)).or_default().push(m.at);
         }
 
-        InstVerifyIndex { by_pattern, live_spec_rows, keyed_entries, miss_locs, miss_by_spec }
+        InstVerifyIndex {
+            by_pattern,
+            by_lambda_proto_owner,
+            live_spec_rows,
+            keyed_entries,
+            miss_locs,
+            miss_by_spec,
+        }
     }
 
     const fn is_verified_decl_kind(kind: DeclKind) -> bool {
@@ -163,16 +176,15 @@ impl Sema<'_, '_> {
         let Some((pat, recorded_specs)) = self.written_pattern_and_specs_for(inst) else {
             return;
         };
-        let Some(entries) = index.by_pattern.get(&pat) else { return };
+        let direct_entries = index.by_pattern.get(&pat).map_or(&[][..], Vec::as_slice);
+        let lambda_proto_entries = self.lambda_proto_entries_for(pat, index);
+        if direct_entries.is_empty() && lambda_proto_entries.is_empty() {
+            return;
+        }
         if ast.decls.get(pat).has(DeclFlags::INVALID) {
             return;
         }
-        let inst_ty = ast
-            .decls
-            .typedef(inst)
-            .map(|td| td.underlying)
-            .or_else(|| ast.decls.written_decl_type(inst))
-            .or_else(|| decl.ty());
+        let inst_ty = self.decl_type_for_verify(inst);
         if inst_ty.is_some_and(|t| self.is_dependent_type(t)) {
             return;
         }
@@ -193,16 +205,15 @@ impl Sema<'_, '_> {
             return;
         }
         let leading_locs = is_fn.then(|| self.templ.leading_type_locs.get(&pat)).flatten();
-        if is_fn && leading_locs.is_none() {
+        let lambda_ret_range = (pat_kind == DeclKind::CXXMethod
+            && !lambda_proto_entries.is_empty())
+        .then(|| self.lambda_trailing_ret_range(pat))
+        .flatten();
+        if is_fn && leading_locs.is_none() && lambda_ret_range.is_none() {
             return;
         }
 
-        let pat_ty_decl = ast
-            .decls
-            .typedef(pat)
-            .map(|td| td.underlying)
-            .or_else(|| ast.decls.written_decl_type(pat))
-            .or_else(|| ast.decls.get(pat).ty());
+        let pat_ty_decl = self.decl_type_for_verify(pat);
         let has_bit_width = ast.decls.field(pat).and_then(|f| f.bit_width).is_some();
         if !is_fn
             && !has_bit_width
@@ -216,40 +227,154 @@ impl Sema<'_, '_> {
             return;
         }
 
+        self.check_pattern_occs(
+            pat,
+            pat_kind,
+            is_fn,
+            leading_locs.map(Vec::as_slice),
+            lambda_ret_range,
+            has_empty_pack,
+            direct_entries,
+            lambda_proto_entries,
+            &specs,
+            spec,
+            index,
+            reported,
+        );
+    }
+
+    fn decl_type_for_verify(&self, decl: DeclId) -> Option<QualType> {
+        self.ast
+            .decls
+            .typedef(decl)
+            .map(|td| td.underlying)
+            .or_else(|| self.ast.decls.written_decl_type(decl))
+            .or_else(|| self.ast.decls.get(decl).ty())
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "occurrence scan split from decl filter")]
+    fn check_pattern_occs(
+        &self,
+        pat: DeclId,
+        pat_kind: DeclKind,
+        is_fn: bool,
+        leading_locs: Option<&[Loc]>,
+        lambda_ret_range: Option<(Loc, Loc)>,
+        has_empty_pack: bool,
+        direct_entries: &[PatternOcc],
+        lambda_proto_entries: &[PatternOcc],
+        specs: &[DeclId],
+        spec: DeclId,
+        index: &InstVerifyIndex,
+        reported: &mut FxHashSet<(WrittenRefId, DeclId)>,
+    ) {
         let init_start = self.decl_uninstantiated_tail_start(pat);
         let span_opt = self.templ.decl_type_spans.get(&pat).copied();
-        let begin_loc = ast.decls.cold.begin_loc.get(pat).copied();
-        let pat_loc = ast.decls.get(pat).loc();
+        let begin_loc = self.ast.decls.cold.begin_loc.get(pat).copied();
+        let pat_loc = self.ast.decls.get(pat).loc();
+        let param_begin = begin_loc
+            .or_else(|| (pat_kind == DeclKind::ParmVar && pat_loc.is_valid()).then_some(pat_loc));
         let pat_template = self.enclosing_template_decl(pat);
-        let refs = &ast.written_refs;
 
-        for &occ in entries {
+        for &occ in direct_entries {
             if occ.unexpanded_pack && has_empty_pack {
                 continue;
             }
-            if let Some(locs) = leading_locs {
-                if occ.is_expr || !locs.contains(&occ.at) {
-                    continue;
-                }
-            } else if !self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start) {
-                continue;
-            }
-            if specs.iter().any(|&s| index.live_spec_rows.contains(&(occ.wid, s)))
-                || index.keyed_entries.contains(&occ.wid)
-            {
-                continue;
-            }
-            let r = refs.get(occ.wid);
-            if index.miss_locs.contains(&r.range.lo)
-                || index.miss_locs.contains(&occ.at)
-                || self.miss_covers_decl(&index.miss_by_spec, &specs, pat_template, ast.tu, pat_loc)
-            {
-                continue;
-            }
-            if reported.insert((occ.wid, spec)) {
-                self.emit_missing_occ_fault(occ.wid, pat);
+            let in_scope = if let Some(locs) = leading_locs {
+                !occ.is_expr && locs.contains(&occ.at)
+            } else {
+                self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start)
+            };
+            if in_scope {
+                self.check_verified_occ(
+                    occ,
+                    pat,
+                    pat_loc,
+                    pat_template,
+                    specs,
+                    spec,
+                    index,
+                    reported,
+                );
             }
         }
+        for &occ in lambda_proto_entries {
+            if occ.unexpanded_pack && has_empty_pack {
+                continue;
+            }
+            let in_scope = if let Some((arrow, body_start)) = lambda_ret_range {
+                let sm = self.diags.sm();
+                !token_cmp(sm, occ.at, arrow).is_lt() && token_cmp(sm, occ.at, body_start).is_lt()
+            } else {
+                !is_fn
+                    && self.entry_in_declared_type(pat, occ.at, param_begin, span_opt, init_start)
+            };
+            if in_scope {
+                self.check_verified_occ(
+                    occ,
+                    pat,
+                    pat_loc,
+                    pat_template,
+                    specs,
+                    spec,
+                    index,
+                    reported,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "shared occurrence check helper")]
+    fn check_verified_occ(
+        &self,
+        occ: PatternOcc,
+        pat: DeclId,
+        pat_loc: Loc,
+        pat_template: Option<DeclId>,
+        specs: &[DeclId],
+        spec: DeclId,
+        index: &InstVerifyIndex,
+        reported: &mut FxHashSet<(WrittenRefId, DeclId)>,
+    ) {
+        if specs.iter().any(|&s| index.live_spec_rows.contains(&(occ.wid, s)))
+            || index.keyed_entries.contains(&occ.wid)
+        {
+            return;
+        }
+        let r = self.ast.written_refs.get(occ.wid);
+        if index.miss_locs.contains(&r.range.lo)
+            || index.miss_locs.contains(&occ.at)
+            || self.miss_covers_decl(&index.miss_by_spec, specs, pat_template, self.ast.tu, pat_loc)
+        {
+            return;
+        }
+        if reported.insert((occ.wid, spec)) {
+            self.emit_missing_occ_fault(occ.wid, pat);
+        }
+    }
+
+    fn lambda_proto_entries_for<'a>(
+        &self,
+        pat: DeclId,
+        index: &'a InstVerifyIndex,
+    ) -> &'a [PatternOcc] {
+        if index.by_lambda_proto_owner.is_empty() {
+            return &[];
+        }
+        let decl = self.ast.decls.get(pat);
+        let call_op = match decl.kind() {
+            DeclKind::ParmVar => decl.ctx(),
+            DeclKind::CXXMethod => Some(pat),
+            _ => None,
+        };
+        call_op.and_then(|op| index.by_lambda_proto_owner.get(&op)).map_or(&[][..], Vec::as_slice)
+    }
+
+    fn lambda_trailing_ret_range(&self, pat: DeclId) -> Option<(Loc, Loc)> {
+        let arrow = *self.templ.trailing_arrow.get(&pat)?;
+        let body = self.ast.decls.function(pat)?.body?;
+        let body_start = self.ast.stmts.get(body).loc();
+        (arrow.is_valid() && body_start.is_valid()).then_some((arrow, body_start))
     }
 
     fn is_unverified_spec(&self, s: DeclId) -> bool {
@@ -379,7 +504,9 @@ impl Sema<'_, '_> {
                 .then(|| ast.first(ctx));
                 return Some((ast.first(inst), enclosing_class));
             }
-            return Some((ast.first(ctx), Some(ast.first(inst))));
+            if !(kind == DeclKind::CXXMethod && self.lambda_of_call_op(inst).is_some()) {
+                return Some((ast.first(ctx), Some(ast.first(inst))));
+            }
         }
         if kind == DeclKind::ParmVar {
             if !ast.decls.get(ctx).kind().is_function() {
@@ -399,7 +526,11 @@ impl Sema<'_, '_> {
             let parent = ast.decls.get(ctx).ctx()?;
             return Some((ast.first(parent), Some(ast.first(ctx))));
         }
-        let mut cur = ctx;
+        let mut cur = if kind == DeclKind::CXXMethod && self.lambda_of_call_op(inst).is_some() {
+            inst
+        } else {
+            ctx
+        };
         let mut first_record = None;
         for _ in 0..32 {
             let ck = ast.decls.get(cur).kind();

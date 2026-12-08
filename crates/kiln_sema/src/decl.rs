@@ -8053,16 +8053,18 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_param_original_ty(pd, o);
             }
             self.ast.decls.set_param_static_array(pd, p.array_static);
-            if p.range.0.is_valid() && p.range.0 != p.loc {
-                let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+            if p.range.0.is_valid() {
+                if p.range.0 != p.loc {
+                    let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+                    if p.type_loc.is_valid()
+                        && p.type_loc != p.loc
+                        && self.is_instantiation_dependent_type(p.ty)
+                    {
+                        self.type_spec_locs.insert(pd, p.type_loc);
+                    }
+                }
                 if self.is_instantiation_dependent_type(p.ty) {
                     self.note_decl_type_span(pd, p.range.0, p.range.0, p.range.0, p.type_after);
-                }
-                if p.type_loc.is_valid()
-                    && p.type_loc != p.loc
-                    && self.is_instantiation_dependent_type(p.ty)
-                {
-                    self.type_spec_locs.insert(pd, p.type_loc);
                 }
             }
             // A block-scope function's, where the local-friend notes

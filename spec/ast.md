@@ -6820,8 +6820,10 @@ claims them; if no declaration claims them they are never published
   array-of-pointer-to-function, and undecayed function-type handlers),
   prototype parameters inside the exception-declaration are owned by the
   handler `Var` (whereas real parameters of a lambda nested inside an
-  exception-declaration are NOT prototype parameters; `prototype_param_owner`
-  returns `None` for them). For a late-parsed default argument of an
+  exception-declaration are NOT prototype parameters, so
+  `prototype_param_owner` returns `None` for them, and prototypes inside
+  such a nested lambda's parameter follow the **Lambdas** rule below and
+  are owned by the closure's call operator rather than the handler `Var`). For a late-parsed default argument of an
   adopted function or friend parameter, the owner is the owning function
   or friend.
 - **Lambdas.** For a prototype inside a lambda (parameters, return type,
@@ -8318,7 +8320,9 @@ classification for the supported patterns.
   functions, and lambda locals/parameters; WP-4755, WP-4805) tracked via a
   transient verify-only pattern map alongside `instantiated_from`, and
   unowned function-prototype parameters attributed via
-  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  `prototype_param_owner` (including `CXXMethod`-owned prototype parameters
+  inside lambda parameter types and trailing return types; WP-4819) — and
+  emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.

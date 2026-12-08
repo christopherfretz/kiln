@@ -20464,3 +20464,118 @@ void u() { f<S1>(); f<S2>(); }
         assert!(hit, "line 8 'Z' at col {col}: {faults:?}");
     }
 }
+
+/// WP-4819: `KILN_VERIFY_WRITTEN_REFS` checks `CXXMethod`-owned prototype
+/// parameters inside a lambda's real parameter type (named or unnamed,
+/// evaluated, unevaluated `decltype([]...)`, generic lambda, or nested inside
+/// a `catch` exception-declaration) and trailing return type, while not
+/// false-positiving on prototypes inside an uninstantiated unevaluated lambda
+/// body (`spec/ast.md` §18.3.2, §18.9.1).
+#[test]
+fn wp4819_verifier_flags_lambda_param_prototype_silent_drops() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_lex::Std;
+    use kiln_parse::parse_prefix;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let src = "\
+struct S1 { struct Y {}; struct Z {}; struct Unused {}; };
+struct S2 { struct Y {}; struct Z {}; struct Unused {}; };
+template<class T> void f() {
+  auto l = [](typename T::Y (*g)(typename T::Z)){ return 0; };
+  (void)l;
+  using A = decltype([](int (*g)(typename T::Z)){ return 0; }(nullptr));
+  A a{}; (void)a;
+  auto l_unnamed = [](int (*)(typename T::Z)){ return 0; };
+  (void)l_unnamed;
+  auto l_ret = []() -> int (*)(typename T::Z) { return nullptr; };
+  (void)l_ret;
+  try {} catch (int (*h)(decltype([](int (*g)(typename T::Z)){ return 0; }(nullptr)))) { (void)h; }
+  auto gl = [](auto x, int (*g)(typename T::Z)){ (void)x; return 0; };
+  gl(1, nullptr);
+  using U = decltype([](int (*g)(typename T::Z)) -> int { (void)sizeof(void(*)(typename T::Unused)); return 0; });
+  (void)sizeof(U);
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
+    let diag = DiagOptions::default();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let file = sm.add_virtual("lambda_proto.h", src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.parser_pragmas = true;
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let opts = ParseOptions {
+        std: Std::Cxx20,
+        written_refs: true,
+        verify_written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    prefix.sema.end_of_tu_instantiations();
+    prefix.sema.act_on_end_of_translation_unit();
+    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+    prefix.sema.report_written_ref_faults();
+    assert!(sink.take().is_empty(), "live rows must pass verification (no false positives)");
+
+    // Confirm every `Z` occurrence is owned by its lambda call operator (`CXXMethod`)
+    // via `prototype_param_owner` (including line 12 inside the catch handler, per §18.3.2).
+    let ast = &prefix.sema.ast;
+    let mut z_lines = Vec::new();
+    for (_, r) in ast.written_refs.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0
+            || sm.span_text(r.range).unwrap_or("") != "Z"
+        {
+            continue;
+        }
+        let lc = sm.line_col(r.range.lo).unwrap();
+        let enc = r.enclosing.expect("enclosing proto param");
+        let owner = ast.written_refs.prototype_param_owner(enc).expect("lambda call_op owner");
+        assert_eq!(
+            ast.decls.get(owner).kind(),
+            DeclKind::CXXMethod,
+            "line {}: lambda prototype param must be owned by CXXMethod",
+            lc.line
+        );
+        z_lines.push(lc.line);
+    }
+    z_lines.sort_unstable();
+    assert_eq!(z_lines, vec![4, 6, 8, 10, 12, 13, 15]);
+
+    // Sabotage every specialization row; `Y` on line 4 and every `Z` on lines
+    // 4, 6, 8, 10, 12, 13, 15 must be flagged, while `Unused` in the
+    // uninstantiated body on line 15 must NOT be flagged.
+    prefix.sema.ast.written_refs.drop_specs_since(0, |_| true);
+    prefix.sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .map(|d| (sm.line_col(d.span.lo).unwrap(), d.message))
+        .collect();
+    assert!(
+        faults.iter().any(|(lc, m)| lc.line == 4 && m.contains("'Y'")),
+        "missing 'Y' on line 4: {faults:?}"
+    );
+    for line in [4u32, 6, 8, 10, 12, 13, 15] {
+        assert!(
+            faults.iter().any(|(lc, m)| lc.line == line && m.contains("'Z'")),
+            "missing 'Z' on line {line}: {faults:?}"
+        );
+    }
+    assert!(
+        !faults.iter().any(|(_, m)| m.contains("'Unused'")),
+        "uninstantiated lambda body prototype must not be flagged: {faults:?}"
+    );
+}
