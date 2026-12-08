@@ -1,6 +1,6 @@
-files=371
-spec-misses=5
-spec-misses by frame:  instantiation 1  keyless-frame 2  committed-repeat 1  discarded-no-key 1
+files=372
+spec-misses=7
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 1  discarded-no-key 1
 kind=alias keys=102 complete=102 no-account=0 rows=109 unkeyed=8 failed=26 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0

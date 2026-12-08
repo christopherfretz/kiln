@@ -578,11 +578,18 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             && !still_missing.contains(line)
         {
             let (owner, frame) = rest.split_once(" frame=").unwrap_or((rest, ""));
-            // Turning keys on can turn an unkeyed repeat miss
-            // (`discarded-no-key`) into a repeat of a newly committed key
-            // (`committed-repeat`) at the same `(spec, at)`.
-            if frame == "discarded-no-key" {
-                let promoted = format!("spec-miss  {at} spec={owner} frame=committed-repeat");
+            // Turning keys on may promote a `SpecMiss`'s frame class in
+            // exactly two directions (spec/ast.md §18.9.4, §18.14.8, WP-4794):
+            // - `keyless-frame` -> `instantiation`
+            // - `discarded-no-key` -> `committed-repeat`
+            // Keys never demote a class or perform any other class change.
+            let promoted_frame = match frame {
+                "keyless-frame" => Some("instantiation"),
+                "discarded-no-key" => Some("committed-repeat"),
+                _ => None,
+            };
+            if let Some(new_frame) = promoted_frame {
+                let promoted = format!("spec-miss  {at} spec={owner} frame={new_frame}");
                 if still_missing.contains(promoted.as_str()) {
                     plain_off.push_str(&promoted);
                     plain_off.push('\n');
@@ -816,6 +823,47 @@ fn keys_can_cover_only_a_matching_miss() {
     ] {
         assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
     }
+}
+
+/// WP-4794 (spec/ast.md §18.9.4, §18.14.8): turning keys on may promote a
+/// `SpecMiss::frame` class in exactly two directions (`keyless-frame ->
+/// instantiation` and `discarded-no-key -> committed-repeat`) and must reject
+/// every demotion and every other cross-class change.
+#[test]
+fn keys_dump_allows_only_the_two_spec_miss_frame_promotions() {
+    const CLASSES: [&str; 5] =
+        ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+    let ordinary = "9:67-9:68  type  'X' -> (dependent) q=9:64 in=(lambda)::operator()@9:34\n";
+    let covering_row = "9:67-9:68  type  'X' -> S::X@8:19 key=partial:k@9:23<S>\n";
+    for off_frame in CLASSES {
+        let off = format!("spec-miss  9:67 spec=k@9:23 frame={off_frame}\n{ordinary}");
+        for on_frame in CLASSES {
+            let on = format!("spec-miss  9:67 spec=k@9:23 frame={on_frame}\n{ordinary}");
+            let allowed = off_frame == on_frame
+                || matches!(
+                    (off_frame, on_frame),
+                    ("keyless-frame", "instantiation") | ("discarded-no-key", "committed-repeat")
+                );
+            assert_eq!(
+                compare_keys_dump(&off, &on).is_ok(),
+                allowed,
+                "transition {off_frame} -> {on_frame}: expected allowed={allowed}"
+            );
+            // Even when a matching keyed row exists in `on`, a disallowed
+            // class change on a surviving `spec-miss` line must still fail.
+            if !allowed {
+                let on_with_key = format!("{on}{covering_row}");
+                assert!(
+                    compare_keys_dump(&off, &on_with_key).is_err(),
+                    "disallowed transition {off_frame} -> {on_frame} must fail even with keyed row"
+                );
+            }
+        }
+    }
+    // Same `(at)` with a different `spec` owner must not satisfy promotion.
+    let wrong_owner_off = format!("spec-miss  9:67 spec=k@9:23 frame=keyless-frame\n{ordinary}");
+    let wrong_owner_on = format!("spec-miss  9:67 spec=other@9:23 frame=instantiation\n{ordinary}");
+    assert!(compare_keys_dump(&wrong_owner_off, &wrong_owner_on).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\

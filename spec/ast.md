@@ -9172,6 +9172,15 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   continuing to treat `Instantiation` and `Unknown` fail-closed.
   Memoized replays (`written_memos`) carry `SpecMissFrame` verbatim so cached
   replays preserve the original frame class.
+  **Keys-on frame promotions (WP-4794):** turning substitution keys on
+  (`-fkiln-written-ref-keys`) may promote a `SpecMiss`'s frame class at the
+  same `(spec, at)` in **exactly two directions**:
+  - `keyless-frame` -> `instantiation` (a non-instantiation deduction or
+    substitution frame that carries a live key scope when keys are enabled), and
+  - `discarded-no-key` -> `committed-repeat` (an unkeyed repeat miss that
+    becomes a repeat of a newly committed substitution key).
+  These are the only allowed promotions: turning keys on never demotes a
+  `SpecMissFrame` class or performs any other class change.
   The sites: `note_written_spec_node` for a dependent type it resolved
   (`PatternNode::Type`) and for a dependent template name
   (`PatternNode::Template`) whose written locations were recorded (one
@@ -12057,6 +12066,11 @@ unchanged. A partial-specialization match with no ordinary row owner may
 replace its `SpecMiss` with a keyed row for the same resolution or a miss
 on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
 owner retains its `SpecMiss` even if a substitution key counts it.
+For a retained `SpecMiss` at the same `(spec, at)`, turning keys on may
+promote `SpecMiss::frame` in **exactly two directions** (§18.9.4, WP-4794):
+`keyless-frame` -> `instantiation` and `discarded-no-key` ->
+`committed-repeat`. These are the only allowed promotions; keys never
+demote a frame class or perform any other class change.
 
 With keys enabled, a bound row owned by a dependent alias expansion
 carries the `Alias` mark when the expansion has no key (WP-4658). A
