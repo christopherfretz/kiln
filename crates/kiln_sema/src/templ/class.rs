@@ -666,7 +666,9 @@ impl Sema<'_, '_> {
             {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if !self.is_errored_written_substitution(deleg) {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -752,6 +754,7 @@ impl Sema<'_, '_> {
             found.unwrap_or(loc)
         };
         let checks = self.access_checks;
+        let errors_before = self.diags.error_count();
         let trapped = self.sfinae_errors();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
@@ -885,7 +888,11 @@ impl Sema<'_, '_> {
             return Err(());
         };
         if !sfinae_trapped {
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if self.diags.error_count() == errors_before {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            } else {
+                self.note_errored_written_substitution(deleg);
+            }
         }
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
@@ -942,6 +949,10 @@ impl Sema<'_, '_> {
         let capture = self.open_capture(true);
         let failures = self.failures.get();
         let access_checks = self.access_checks;
+        let delayed_access = self.delayed_access.len();
+        let delayed_deprecations = self.delayed_deprecations.len();
+        let delayed_typos = self.delayed_typos.len();
+        let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
@@ -954,6 +965,12 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
+        if let (Some(avail), Some(f)) = (availability_checked, self.inst.stack.frames.last_mut()) {
+            f.availability_checked = avail;
+        }
+        self.delayed_typos.truncate(delayed_typos);
+        self.delayed_deprecations.truncate(delayed_deprecations);
+        self.delayed_access.truncate(delayed_access);
         self.access_checks = access_checks;
         self.failures.set(failures);
         let held = self.close_capture(capture);
@@ -3823,6 +3840,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             vec![one(self)?]
         };
+        let multi = declarators.len() > 1;
         let mut last = None;
         for (nns, name) in declarators {
             // What the declarator names in this specialization (stage 4,
@@ -3841,6 +3859,9 @@ impl Substituter<'_, '_, '_> {
                     decl_begin.unwrap_or(qloc),
                     inheriting,
                 );
+                if multi && let Some(u) = r {
+                    self.sema.ast.templates.set_instantiated_from(u, m);
+                }
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3859,6 +3880,9 @@ impl Substituter<'_, '_, '_> {
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
             let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
             self.sema.reverse_using_shadows = reverse;
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
+            }
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, r, Some((nns, ctx, name)), e);
             }
