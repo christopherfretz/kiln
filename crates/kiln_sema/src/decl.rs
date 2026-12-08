@@ -4785,12 +4785,14 @@ impl Sema<'_, '_> {
     ) -> Option<DeclId> {
         self.finish_invented_head();
         self.c_check_ellipsis_first(ds, d);
-        if ds.friend.is_none()
+        if !d.dropped
+            && ds.friend.is_none()
             && let Some(nloc) = d.name.map(|n| n.1).or(d.special.map(|s| s.1))
         {
             self.check_member_spec_header(d.qualifier, nloc, ds.loc);
         }
-        if self.templ.explicit_spec.is_some()
+        if !d.dropped
+            && self.templ.explicit_spec.is_some()
             && self.at_explicit_head()
             && self.spec_of_member_of_unspecialized(d.name_loc())
         {
@@ -4952,6 +4954,52 @@ impl Sema<'_, '_> {
             invalid |= d.function_params().is_some_and(|ps| ps.iter().any(|p| p.invalid));
             return self.act_on_special_member_declarator(ds, ty, d, invalid);
         }
+        // [over.oper.general]/6, [over.literal]/1, [dcl.meaning]: an operator
+        // or literal-operator name cannot name a typedef, variable, or data
+        // member. Check before `d.spec_id` so non-function template-id
+        // declarators such as `template <> int operator""_g<'4'>;` emit the
+        // variable-name error instead of routing into variable-template
+        // specialization; explicit instantiations still route to
+        // `act_on_explicit_var_inst` for the explicit-instantiation diagnostic.
+        let op_or_lit_name = d
+            .op_name
+            .map(|op| format!("operator{}", op.spelling()))
+            .or_else(|| d.lit_suffix.map(|s| format!("operator\"\"{}", sym_str(self, s))));
+        let explicit_inst = self.templ.explicit_inst.is_some() && self.at_explicit_head();
+        if let Some(ref op_name) = op_or_lit_name
+            && (ds.is_typedef() || !(self.ast.types.is_function(ty) || explicit_inst))
+        {
+            self.templ.cur = None;
+            if self.at_explicit_head() {
+                self.templ.explicit_spec = None;
+            }
+            if let Some(sid) = &d.spec_id {
+                self.discard_resolved_nttp_exprs(&sid.args);
+            }
+            if !invalid {
+                if ds.is_typedef() {
+                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
+                } else {
+                    let m = self
+                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
+                        .arg(op_name);
+                    self.emit(m);
+                }
+            }
+            return None;
+        }
+        // [temp.expl.spec], [over.literal]: a literal-operator function
+        // declarator with both a template parameter list and template
+        // arguments is a function template partial specialization.
+        if head.is_some()
+            && d.lit_suffix.is_some()
+            && d.spec_langle.is_valid()
+            && self.ast.types.is_function(ty)
+        {
+            self.templ.cur = None;
+            self.error(DiagId::sema_function_partial_spec, d.name_loc());
+            return None;
+        }
         let mut failed_spec = false;
         if head.is_none() && !ds.is_typedef() && self.is_function_spec_declarator(d, ty) {
             // The function type attributes (`template void f<1>()
@@ -5082,23 +5130,6 @@ impl Sema<'_, '_> {
                 b: 0,
             };
             attrs.push(self.ast.attrs.push(node));
-        }
-        if let Some(op) = d.op_name
-            && (ds.is_typedef() || !self.ast.types.is_function(ty))
-        {
-            // [over.oper.general]/6: an operator function is a function.
-            self.templ.cur = None;
-            if !invalid {
-                if ds.is_typedef() {
-                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
-                } else {
-                    let m = self
-                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
-                        .arg(format!("operator{}", op.spelling()));
-                    self.emit(m);
-                }
-            }
-            return None;
         }
         if ds.is_typedef() || !self.ast.types.is_function(ty) {
             // `explicit` was reported by `unsupported_declarator`.

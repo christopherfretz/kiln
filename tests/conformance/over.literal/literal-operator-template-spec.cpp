@@ -1,12 +1,12 @@
-// [over.literal], [temp.expl.spec], [temp.explicit], [temp.names]/5:
-// explicit specializations, explicit instantiations, friend declarations, and
-// negative diagnostic cases for literal operator templates.
+// [over.literal], [dcl.meaning], [temp.expl.spec], [temp.explicit],
+// [temp.names]/5: explicit specializations, explicit instantiations, friend
+// declarations, and negative diagnostic cases for literal operator templates.
 //@ verify
-//@ args: -std=c++20 -Wno-deprecated-literal-operator
+//@ args: -std=c++20 -Wno-deprecated-literal-operator -ferror-limit=0
 
 namespace N {
 template <char...>
-int operator""_x();
+int operator""_x(); // expected-note {{explicit instantiation refers here}}
 template <char...>
 int operator"" _y();
 } // namespace N
@@ -29,10 +29,18 @@ int N::template operator"" _y<'2'>() { // expected-warning {{'template' cannot b
 }
 
 template <char...>
-int operator""_g();
+int operator""_g(); // expected-note {{explicit instantiation refers here}}
 template <>
 int operator""_g<'3'>() {
   return 3;
+}
+template <>
+int (operator""_g<'6'>)() {
+  return 6;
+}
+template <>
+auto operator""_g<'7'>() -> int {
+  return 7;
 }
 template <>
 int ::operator""_g<'4'>() { // expected-warning {{extra qualification on member 'operator""_g'}}
@@ -172,4 +180,42 @@ int M2::operator""_m<'1'>() { // expected-error {{template specialization requir
 template <class T>
 int operator""_p<'1'>() { // expected-error {{function template partial specialization is not allowed}}
   return 1;
+}
+
+// [over.literal]/1, [dcl.meaning]: non-function declarators cannot use a
+// literal-operator-id (qualified or unqualified, with or without template
+// arguments or initializers).
+template <>
+int operator""_g<'4'>; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+template <>
+int operator""_g<'4'> = 1; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+int operator""_g<'4'>; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+int operator""_g; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+template <>
+int (*operator""_g<'4'>)(); // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+template <>
+int operator""_g<'4'>[2]; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+typedef int operator""_g<'4'>; // expected-error {{typedef name must be an identifier}}
+template <char C>
+int operator""_g<C>; // expected-error {{'operator""_g' cannot be the name of a variable or data member}}
+template <>
+int N::operator""_x<'4'>; // expected-error {{'operator""_x' cannot be the name of a variable or data member}}
+template <>
+int N::operator""_x<'4'> = 1; // expected-error {{'operator""_x' cannot be the name of a variable or data member}}
+template int operator""_g<'4'>; // expected-error {{explicit instantiation of 'operator""_g' does not refer to a function template, variable template, member function, member class, or static data member}}
+template int N::operator""_x<'4'>; // expected-error {{explicit instantiation of 'operator""_x' does not refer to a function template, variable template, member function, member class, or static data member}}
+
+// [over.literal]/2: non-namespace scope qualifiers cannot have a literal
+// operator member (function or non-function).
+struct C {};
+template <>
+int C::operator""_x<'4'>() { // expected-error-re {{non-namespace scope 'C{{(::)?}}' cannot have a literal operator member}}
+  return 4;
+}
+template <>
+int C::operator""_x<'4'>; // expected-error-re {{non-namespace scope 'C{{(::)?}}' cannot have a literal operator member}}
+enum En {};
+template <>
+int En::operator""_x<'4'>() { // expected-error-re {{non-namespace scope 'En{{(::)?}}' cannot have a literal operator member}}
+  return 4;
 }

@@ -1127,6 +1127,18 @@ impl Sema<'_, '_> {
             SpecKind::ExplicitInstantiationDefinition
         };
         if let Some(sid) = &d.spec_id {
+            if self.kind_of(sid.template) != DeclKind::VarTemplate {
+                self.discard_resolved_nttp_exprs(&sid.args);
+                let name = self.decl_name_str(self.ast.decls.get(sid.template).name());
+                let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
+                let note = self.diag(
+                    DiagId::note_explicit_instantiation_here,
+                    self.ast.decls.get(sid.template).loc(),
+                );
+                e = e.with_note(note);
+                self.emit(e);
+                return;
+            }
             let Ok(v) = self.get_var_spec(sid.template, &sid.args, &sid.arg_locs, sid.loc) else {
                 return;
             };
@@ -1204,6 +1216,14 @@ impl Sema<'_, '_> {
         // (GCC does); kiln follows clang.
         let found = d.name.and_then(|(n, _)| {
             let q = d.qualifier;
+            if d.lit_suffix.is_some() || d.op_name.is_some() {
+                let dname = d.fn_decl_name(n);
+                let cands = match q {
+                    None => self.current_scope_with_inline_dn(dname),
+                    Some(_) => self.prev_candidates_dn(dname, q),
+                };
+                return cands.into_iter().next();
+            }
             if q.is_some_and(|q| self.kind_of(q).payload() != kiln_ast::decl::PayloadClass::Record)
             {
                 return None;
@@ -1212,8 +1232,10 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .find(|&c| self.kind_of(c) == DeclKind::Var)
         });
-        let Some(m) = found.filter(|&c| self.ast.instantiated_from(c).is_some()) else {
-            let name = d.name.map_or(String::new(), |(n, _)| crate::decl::sym_str(self, n));
+        let Some(m) = found.filter(|&c| {
+            self.kind_of(c) == DeclKind::Var && self.ast.instantiated_from(c).is_some()
+        }) else {
+            let name = d.name.map_or(String::new(), |(n, _)| self.decl_name_str(d.fn_decl_name(n)));
             let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
             if let Some(c) = found {
                 let note = self

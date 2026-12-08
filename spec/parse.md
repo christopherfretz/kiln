@@ -2304,11 +2304,18 @@ for `^^`, §5 for splices).
   `operator delete`, `operator delete[]`, `operator co_await`, `operator->*`,
   and single-token operators; WP-4859), or a `literal-operator-id`
   `operator ""_x <...>` / `operator "" _x <...>` (WP-4904). In
-  `parse_special_declarator_id`, a `<` following a `literal-operator-id` in
-  a declarator (not `DeclaratorContext::TypeName`) is parsed by
+  `parse_special_declarator_id`, a `literal-operator-id` with a non-namespace
+  qualifier is rejected immediately with
+  `sema_literal_operator_id_outside_namespace` (`[over.literal]/2`), and a `<`
+  following a `literal-operator-id` in a declarator (not
+  `DeclaratorContext::TypeName`) is parsed by
   `parse_literal_operator_template_id` for explicit specializations, explicit
   instantiations, friend specializations, partial-specialization errors, and
-  missing-`template<>` recovery (`Declarator::missing_spec_header`, WP-4904).
+  missing-`template<>` recovery (`Declarator::missing_spec_header`, WP-4904);
+  non-function declarators with an operator or literal-operator name (including
+  template-ids) are diagnosed as `sema_operator_overload_variable` /
+  `sema_typedef_not_identifier` or `sema_explicit_inst_not_known` in sema
+  (`[over.literal]`, `[dcl.meaning]`).
   Sema diagnoses declarative uses of `template` under
   `-Wtemplate-in-declaration-name` (spec/sema.md).
 

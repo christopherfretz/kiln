@@ -269,6 +269,27 @@ impl Sema<'_, '_> {
     /// [over.literal]/2: a literal operator is a namespace member, so a
     /// class, enumeration or dependent qualifier never names one (clang
     /// `err_literal_operator_id_outside_namespace`, at any scope).
+    /// Reports it and returns true when `ctx` is not a namespace or
+    /// translation unit.
+    pub fn diagnose_literal_operator_non_namespace_qualifier(
+        &mut self,
+        ctx: DeclId,
+        nns: NnsId,
+        loc: Loc,
+    ) -> bool {
+        if matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return false;
+        }
+        let msg = self
+            .diag(DiagId::sema_literal_operator_id_outside_namespace, loc)
+            .arg(self.refers_into_str(nns));
+        self.emit(msg);
+        true
+    }
+
+    /// [over.literal]/2: a literal operator is a namespace member, so a
+    /// class, enumeration or dependent qualifier never names one (clang
+    /// `err_literal_operator_id_outside_namespace`, at any scope).
     /// Reports it and returns true for such a declarator.
     fn literal_operator_qualifier_error(
         &mut self,
@@ -276,16 +297,10 @@ impl Sema<'_, '_> {
         name: DeclName,
         name_loc: Loc,
     ) -> bool {
-        if name.kind() != DeclNameKind::LiteralOperator
-            || matches!(self.kind_of(q.ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
-        {
+        if name.kind() != DeclNameKind::LiteralOperator {
             return false;
         }
-        let msg = self
-            .diag(DiagId::sema_literal_operator_id_outside_namespace, name_loc)
-            .arg(self.refers_into_str(q.nns));
-        self.emit(msg);
-        true
+        self.diagnose_literal_operator_non_namespace_qualifier(q.ctx, q.nns, name_loc)
     }
 
     /// One using-declarator `using typename qual name;`
