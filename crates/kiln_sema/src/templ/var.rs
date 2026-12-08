@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
                 self.note_anon_request(s);
             }
             self.note_reused_partial_selection(s);
+            self.note_reused_spec_partial_keys(s, loc);
             let explicit_spec = self
                 .ast
                 .spec_info(s)
@@ -184,7 +185,9 @@ impl Sema<'_, '_> {
         written: usize,
         poi: Loc,
     ) -> Result<DeclId, ()> {
+        let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
+        let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         // A specialization of an instantiated member template is
         // instantiated from the member template's pattern ([temp.mem]);
         // it is listed with the instantiated one.
@@ -211,6 +214,13 @@ impl Sema<'_, '_> {
         };
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
+        if !partial_attempts.is_empty() {
+            for &k in &partial_attempts {
+                self.record_spec_partial_attempt(spec, k);
+            }
+            self.recycle_attempt_vec(partial_attempts);
+            self.note_reused_spec_partial_keys(spec, poi);
+        }
         let (print, defaulted) = self.suppress_default_args(tmpl, args, written, poi);
         let i = self.ast.spec_info(spec).map(|(i, _)| i);
         if let Some(i) = i {

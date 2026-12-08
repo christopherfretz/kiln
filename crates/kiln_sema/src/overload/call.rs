@@ -273,12 +273,18 @@ impl Sema<'_, '_> {
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
         }
+        let collecting = self.push_attempt_collector();
         let r = self.resolve_unresolved_call_inner(callee, args, braced, &mut facts, explain);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if let Some(w) = wref {
             if r.is_none() {
                 self.written_call_failed(w);
             }
             self.note_written_call_lookup(w, named, name, facts.as_ref());
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::Written(w),
+                attempts,
+            );
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {
@@ -286,10 +292,16 @@ impl Sema<'_, '_> {
                 // (`act_on_call`, §18.9.4).
                 Some(s) if grew && s.set == named => {
                     s.facts = facts;
+                    self.stash_expr_attempts(named, attempts);
                 }
-                _ => self.note_written_spec_call(named, name, facts.as_ref()),
+                _ => {
+                    self.stash_expr_attempts(named, attempts);
+                    self.note_written_spec_call(named, name, facts.as_ref());
+                }
             }
             self.ast.written_refs.unwatch_spec_last(named);
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         r
     }

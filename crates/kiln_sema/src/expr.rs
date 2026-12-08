@@ -3814,11 +3814,19 @@ impl Sema<'_, '_> {
         let x = if op == UnaryOp::AddrOf && self.member_refs.get(&e).is_some_and(|r| r.qualified) {
             self.builtin_unary(op, e, loc)
         } else {
-            match self.try_overloaded_operator(OperForm::Unary(op), &[e], &[], loc, Loc::INVALID) {
+            let collecting = self.push_attempt_collector();
+            let res =
+                self.try_overloaded_operator(OperForm::Unary(op), &[e], &[], loc, Loc::INVALID);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let out = match res {
                 OperResult::Done(x) => x,
                 OperResult::Converted(v) => self.builtin_unary(op, v[0], loc),
                 OperResult::Builtin | OperResult::BuiltinNotes(_) => self.builtin_unary(op, e, loc),
+            };
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(out, attempts);
             }
+            out
         };
         if op == UnaryOp::AddrOf && self.special.has_pending() {
             self.widen_pending_template_id(e, x);
@@ -4375,7 +4383,11 @@ impl Sema<'_, '_> {
             return self.binary_operator(op, l, r, braced, loc);
         }
         let br = [None, braced];
-        match self.try_overloaded_operator(OperForm::Binary(op), &[l, r], &br, loc, Loc::INVALID) {
+        let collecting = self.push_attempt_collector();
+        let res =
+            self.try_overloaded_operator(OperForm::Binary(op), &[l, r], &br, loc, Loc::INVALID);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let out = match res {
             OperResult::Done(e) => e,
             OperResult::Builtin => self.builtin_binary(op, l, r, loc),
             OperResult::Converted(v) => self.builtin_binary(op, v[0], v[1], loc),
@@ -4385,7 +4397,11 @@ impl Sema<'_, '_> {
                 self.trailing_notes.borrow_mut().clear();
                 e
             }
+        };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(out, attempts);
         }
+        out
     }
 
     /// `-Wconstant-logical-operand` ([expr.log.and], [expr.log.or]; clang
@@ -5963,25 +5979,43 @@ impl Sema<'_, '_> {
         }
         let mut br = vec![None];
         br.extend(braced.iter().cloned());
-        match self.try_overloaded_operator(OperForm::Subscript, &kids, &br, loc, end) {
-            OperResult::Done(e) => return e,
+        let collecting = self.push_attempt_collector();
+        let res = self.try_overloaded_operator(OperForm::Subscript, &kids, &br, loc, end);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        match res {
+            OperResult::Done(e) => {
+                if !attempts.is_empty() {
+                    self.stash_expr_attempts(e, attempts);
+                }
+                return e;
+            }
             OperResult::Converted(v) if v.len() == 2 => {
-                return self.builtin_subscript(v[0], v[1], loc);
+                let e = self.builtin_subscript(v[0], v[1], loc);
+                if !attempts.is_empty() {
+                    self.stash_expr_attempts(e, attempts);
+                }
+                return e;
             }
             OperResult::Builtin | OperResult::BuiltinNotes(_) | OperResult::Converted(_) => {}
         }
-        if let Some(idx) = single {
-            return self.act_on_subscript(base, idx, loc);
-        }
-        if args.len() == 1 {
-            // A braced index of a built-in subscript ([expr.sub]/2).
-            self.error(DiagId::sema_subscript_not_integer, self.begin_loc(args[0]));
+        let out = if let Some(idx) = single {
+            self.act_on_subscript(base, idx, loc)
         } else {
-            let msg =
-                self.diag(DiagId::sema_no_subscript_operator, loc).arg(self.ty_arg(self.ety(base)));
-            self.emit(msg);
+            if args.len() == 1 {
+                // A braced index of a built-in subscript ([expr.sub]/2).
+                self.error(DiagId::sema_subscript_not_integer, self.begin_loc(args[0]));
+            } else {
+                let msg = self
+                    .diag(DiagId::sema_no_subscript_operator, loc)
+                    .arg(self.ty_arg(self.ety(base)));
+                self.emit(msg);
+            }
+            self.recover_err(&kids, loc)
+        };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(out, attempts);
         }
-        self.recover_err(&kids, loc)
+        out
     }
 
     /// A built-in or overloaded comma operator expression, unparenthesized.
@@ -6069,13 +6103,11 @@ impl Sema<'_, '_> {
 
     /// `act_on_subscript` with a class base: the overloaded `operator[]`.
     fn act_on_subscript_args_resolved(&mut self, base: ExprId, idx: ExprId, loc: Loc) -> ExprId {
-        match self.try_overloaded_operator(
-            OperForm::Subscript,
-            &[base, idx],
-            &[],
-            loc,
-            Loc::INVALID,
-        ) {
+        let collecting = self.push_attempt_collector();
+        let res =
+            self.try_overloaded_operator(OperForm::Subscript, &[base, idx], &[], loc, Loc::INVALID);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let out = match res {
             OperResult::Done(e) => e,
             OperResult::Converted(v) => self.builtin_subscript(v[0], v[1], loc),
             OperResult::Builtin | OperResult::BuiltinNotes(_)
@@ -6090,7 +6122,11 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 self.recover_err(&[base, idx], loc)
             }
+        };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(out, attempts);
         }
+        out
     }
 
     /// Reports argument `a` (the `i`th, 0-based) of a call of `d` (a
@@ -6321,11 +6357,16 @@ impl Sema<'_, '_> {
             ops.extend_from_slice(args);
             let mut br = vec![None];
             br.append(&mut braced);
-            if let OperResult::Done(e) =
-                self.try_overloaded_operator(OperForm::Call, &ops, &br, loc, rparen)
-            {
+            let collecting = self.push_attempt_collector();
+            let res = self.try_overloaded_operator(OperForm::Call, &ops, &br, loc, rparen);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if let OperResult::Done(e) = res {
+                if !attempts.is_empty() {
+                    self.stash_expr_attempts(e, attempts);
+                }
                 return e;
             }
+            self.propagate_selection_attempts(attempts);
             braced = br.split_off(1);
         }
         if let Some(b) = self.builtin_callee(callee)
@@ -6711,9 +6752,40 @@ impl Sema<'_, '_> {
                     // ([over.match.viable]/4) where the direct path
                     // diagnoses the initialization.
                     if let Some(c) = named.filter(|c| c.overloadable) {
+                        let collecting = self.push_attempt_collector();
                         let info = self.arg_info(a);
                         let opts = crate::overload::IcsOptions::CANDIDATE_ARG;
-                        if self.try_implicit_conversion(&info, to, opts).is_bad() {
+                        let bad = self.try_implicit_conversion(&info, to, opts).is_bad();
+                        if collecting {
+                            let attempts = self.pop_attempt_collector();
+                            if !attempts.is_empty() {
+                                if !self.key_scopes.attempt_collectors.is_empty()
+                                    || !self.key_scopes.scopes.is_empty()
+                                {
+                                    self.propagate_selection_attempts(attempts);
+                                } else if let Some(id) = self
+                                    .written_ref_at_loc(self.expr_loc(callee), |_, _| true)
+                                    .or_else(|| {
+                                        self.written_ref_at_loc(self.begin_loc(callee), |_, _| true)
+                                    })
+                                {
+                                    self.attach_selection_attempts(
+                                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                                        attempts,
+                                    );
+                                } else if let Some(r) = self.ast.types.as_record(to) {
+                                    self.attach_class_ctor_attempts(
+                                        r,
+                                        self.begin_loc(a),
+                                        crate::class::InitEntity::Var,
+                                        attempts,
+                                    );
+                                } else {
+                                    self.propagate_selection_attempts(attempts);
+                                }
+                            }
+                        }
+                        if bad {
                             self.bad_argument(c.decl, callee, a, params[i], i);
                             return None;
                         }
@@ -8385,8 +8457,34 @@ impl Sema<'_, '_> {
         use crate::overload::{Ics, IcsOptions};
         let to = conv::strip_cv(self, ty);
         let from = self.ety(e);
+        let collecting = self.push_attempt_collector();
         let a = self.arg_info(e);
-        let id = match self.try_implicit_conversion(&a, to, IcsOptions::ALLOW_EXPLICIT) {
+        let ics = self.try_implicit_conversion(&a, to, IcsOptions::ALLOW_EXPLICIT);
+        let cast_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !cast_attempts.is_empty() {
+            if !self.key_scopes.attempt_collectors.is_empty() || !self.key_scopes.scopes.is_empty()
+            {
+                self.propagate_selection_attempts(cast_attempts);
+            } else if let Some(r) = self.ast.types.as_record(to) {
+                self.attach_class_ctor_attempts(
+                    r,
+                    loc,
+                    crate::class::InitEntity::Var,
+                    cast_attempts,
+                );
+            } else if let Some(id) = self
+                .written_ref_at_loc(loc, |_, _| true)
+                .or_else(|| self.written_ref_at_loc(self.begin_loc(e), |_, _| true))
+            {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Written(id),
+                    cast_attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(cast_attempts);
+            }
+        }
+        let id = match ics {
             Ics::UserDefined(u) if !u.func.is_some_and(|f| self.ovl_deleted(f)) => {
                 return match self.user_convert(e, to, ConvCtx::Cast, loc) {
                     Some(Ok(x)) if !self.is_err_expr(x) => {

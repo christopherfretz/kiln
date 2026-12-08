@@ -202,15 +202,23 @@ keys  key=default:WMemConv@failed-alias-default-special-ids.cpp:83:8<Missing>#1 
 keys  key=default:WQualConv@failed-alias-default-special-ids.cpp:87:74<Missing>#1 rows=3 unaccounted=0
 keys  key=default:WQualConv@failed-alias-default-special-ids.cpp:87:74<Missing>#1 root[0]=decltype(&Missing::operator int)
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void> rows=1 unaccounted=0
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void> place=subst:sat:CPDtor@failed-alias-default-special-ids.cpp:97:27<AmbBases>
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void> place=written:nns@failed-alias-default-special-ids.cpp:97:36
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void> root[0]=AmbBases
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void> root[1]=void_t<decltype((*(AmbBases *)0).~AmbBases())>
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void> rows=1 unaccounted=0
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void> place=subst:sat:CPDtor@failed-alias-default-special-ids.cpp:97:27<Missing>
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void> place=written:nns@failed-alias-default-special-ids.cpp:97:36
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void> root[0]=Missing
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void> root[1]=void_t<decltype((*(Missing *)0).~Missing())>
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void> rows=1 unaccounted=0
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void> place=subst:sat:CPDtor@failed-alias-default-special-ids.cpp:97:27<SameBases>
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void> place=written:nns@failed-alias-default-special-ids.cpp:97:36
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void> root[0]=SameBases
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void> root[1]=void_t<decltype((*(SameBases *)0).~SameBases())>
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<WrongType, void> rows=1 unaccounted=0
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<WrongType, void> place=subst:sat:CPDtor@failed-alias-default-special-ids.cpp:97:27<WrongType>
+keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<WrongType, void> place=written:nns@failed-alias-default-special-ids.cpp:97:36
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<WrongType, void> root[0]=WrongType
 keys  key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<WrongType, void> root[1]=void_t<decltype((*(WrongType *)0).~WrongType())>
 keys  key=sat:CADtor@failed-alias-default-special-ids.cpp:95:27<AmbBases> rows=0 unaccounted=0

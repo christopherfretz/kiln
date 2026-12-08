@@ -206,6 +206,12 @@ impl Sema<'_, '_> {
                 Lookup::Row { mut row, mark, search } => {
                     row.spec = spec;
                     let id = self.ast.written_refs.push_spec(row);
+                    if let Some(d) = row.entity {
+                        self.note_written_spec_place(
+                            d,
+                            kiln_ast::written_refs::SelectionPlace::Spec(id),
+                        );
+                    }
                     if self.ast.written_refs.spec_mark_of(id) == LookupMark::NoContext {
                         self.ast.written_refs.set_spec_mark(id, mark);
                     }

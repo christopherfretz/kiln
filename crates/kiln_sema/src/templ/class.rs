@@ -249,6 +249,7 @@ impl Sema<'_, '_> {
             if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
+            self.note_reused_spec_partial_keys(s, loc);
             return Ok(s);
         }
         let tag = self
@@ -272,6 +273,7 @@ impl Sema<'_, '_> {
         // in), only the written ones otherwise.
         let n = if self.subst_template_id { u32::MAX } else { written.len() as u32 };
         self.ast.templates.set_written_args(spec, n);
+        self.note_reused_spec_partial_keys(spec, loc);
         Ok(spec)
     }
 
@@ -626,6 +628,9 @@ impl Sema<'_, '_> {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
             self.note_completed_alias_substitution(deleg, dependent_args);
+            if let Some(spec) = self.ast.types.as_record(u) {
+                self.note_reused_spec_partial_keys(spec, loc);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -850,6 +855,9 @@ impl Sema<'_, '_> {
             } else {
                 self.written_memos.rhs.remove(&key);
             }
+        }
+        if let Some(spec) = self.ast.types.as_record(u) {
+            self.note_reused_spec_partial_keys(spec, loc);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
     }
@@ -1648,6 +1656,9 @@ impl Sema<'_, '_> {
         self.inst.selecting.push(spec);
         let matched = self.match_partial_specs(tmpl, spec, poi);
         self.inst.selecting.pop();
+        if !self.spec_partial_keys_linked(spec) {
+            self.note_reused_spec_partial_keys(spec, poi);
+        }
         matched
     }
 

@@ -23,6 +23,8 @@ keys  key=alias:PickResult@12:25<Empty> delegation=deduce:pick(type-parameter-0-
 keys  key=alias:PickResult@12:25<Empty> root[0]=decltype(pick(Empty{}))
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=9:31
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@12:47 in=PickResult@12:25
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@13:57 in=PicksInt@13:27
 keys  key=sat:PicksInt@13:27<Empty> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:PicksInt@13:27<Empty> delegation=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0
 keys  key=sat:PicksInt@13:27<Empty> root[0]=__is_same(decltype(pick(Empty{})), int)

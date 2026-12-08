@@ -20,14 +20,17 @@
 22:15-22:16  nns  'W' -> W@12:50 in=static_assert@22:1
 22:29-22:30  expr  'v' -> W<P, long *>::v@16:20 q=22:15 in=static_assert@22:1
 keys  key=partial:W@15:36<P, int *, void> rows=1 unaccounted=0
+keys  key=partial:W@15:36<P, int *, void> place=written:nns@21:15
 keys  key=partial:W@15:36<P, int *, void> root[0]=P
 keys  key=partial:W@15:36<P, int *, void> root[1]=int *
 keys  key=partial:W@15:36<P, int *, void> root[2]=decltype(touch(P()))
 keys  key=partial:W@15:36<P, long *, void> rows=1 unaccounted=0
+keys  key=partial:W@15:36<P, long *, void> place=written:nns@22:15
 keys  key=partial:W@15:36<P, long *, void> root[0]=P
 keys  key=partial:W@15:36<P, long *, void> root[1]=long *
 keys  key=partial:W@15:36<P, long *, void> root[2]=decltype(touch(P()))
 keys  key=partial:W@18:27<P, int *, void> rows=1 unaccounted=0
+keys  key=partial:W@18:27<P, int *, void> place=written:nns@21:15
 keys  key=partial:W@18:27<P, int *, void> root[0]=P
 keys  key=partial:W@18:27<P, int *, void> root[1]=int *
 keys  key=partial:W@18:27<P, int *, void> root[2]=decltype(touch(P()))

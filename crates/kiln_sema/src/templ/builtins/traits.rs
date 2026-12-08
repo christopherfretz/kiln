@@ -172,7 +172,43 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> Option<bool> {
+        let collecting = self.push_attempt_collector();
+        let expr_mark = self.ast.exprs.len();
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if collecting {
+            self.drain_expr_attempts_since(expr_mark, &mut attempts);
+        }
+        if !attempts.is_empty() {
+            if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty()
+            {
+                self.propagate_selection_attempts(attempts);
+            } else {
+                let mut place = None;
+                for &(arg_ty, arg_loc) in args {
+                    if let Some(rec) = self.ast.types.as_record(self.non_reference(arg_ty))
+                        && let Some(p) =
+                            self.find_direct_ctor_place(rec, arg_loc, crate::class::InitEntity::Var)
+                    {
+                        place = Some(p);
+                        break;
+                    }
+                }
+                if place.is_none() {
+                    for &(_, arg_loc) in args {
+                        if let Some(id) = self.written_ref_at_loc(arg_loc, |_, _| true) {
+                            place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+                            break;
+                        }
+                    }
+                }
+                if let Some(p) = place {
+                    self.attach_selection_attempts(p, attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+        }
         if self.ast.decl_extents.is_on() {
             let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
             self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);

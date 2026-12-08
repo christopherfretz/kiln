@@ -2138,11 +2138,16 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        let attempts = self.take_expr_attempts(x);
         if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
             && let Some(w) = scope.calls.remove(&x)
         {
             self.note_written_call_lookup(w, x, name, facts);
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::Written(w),
+                attempts,
+            );
             return;
         }
         let mut p = WrittenPush {
@@ -2154,12 +2159,24 @@ impl Sema<'_, '_> {
             // a substitution failure records nothing (§18.9.3).
             if self.inst.stack.is_sfinae() {
                 self.drop_written_spec_pending(x, name, facts);
+                self.propagate_selection_attempts(attempts);
                 return;
             }
-            let Some(q) = self.resolve_written_spec(x, None, None, None) else { return };
+            let Some(q) = self.resolve_written_spec(x, None, None, None) else {
+                self.propagate_selection_attempts(attempts);
+                return;
+            };
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
             p = q;
+        }
+        if let Some(id) = p.spec {
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::Spec(id),
+                attempts,
+            );
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         let (entry, entity, found, cur_how) = match (p.spec, p.key) {
             (Some(id), _) => {
@@ -2307,6 +2324,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         unqual_implicit: bool,
     ) {
+        let attempts = self.take_expr_attempts(x);
         if let Some(w) = self.pending_written_ref(x) {
             self.written_call_failed(w);
             if unqual_implicit && name != DeclName::EMPTY {
@@ -2317,18 +2335,32 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::Written(w),
+                attempts,
+            );
             return;
         }
         if !self.ast.written_refs.has_spec_pending() {
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if self.inst.stack.is_sfinae() {
             self.drop_written_spec_pending_with(x, name, None, unqual_implicit);
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if let Some(p) = self.resolve_written_spec(x, None, None, None) {
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
+            if let Some(id) = p.spec {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Spec(id),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
             if unqual_implicit && name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
@@ -2355,6 +2387,8 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
     }
 
@@ -2422,7 +2456,11 @@ impl Sema<'_, '_> {
         )
     }
 
-    #[allow(clippy::too_many_arguments, reason = "row fields")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "row fields plus provenance, routes, and attempt links"
+    )]
     pub(crate) fn push_written_spec_with_credit(
         &mut self,
         w: WrittenRefId,
@@ -2527,6 +2565,9 @@ impl Sema<'_, '_> {
                 row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
+            if let Some(d) = row.entity {
+                self.note_written_spec_place(d, kiln_ast::written_refs::SelectionPlace::Spec(id));
+            }
             if let Some(kind) = keys.template_kind
                 && row.unkeyed == 0
                 && (entity.is_some() || builtin)

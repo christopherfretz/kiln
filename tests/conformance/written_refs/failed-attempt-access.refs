@@ -69,27 +69,33 @@ keys  key=alias:PrivTypeOf@31:25<X> rows=1 unaccounted=0 failed
 keys  key=alias:PrivTypeOf@31:25<X> fail=sema_access_member at=31:50
 keys  key=partial:CanCallSecret@40:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:CanCallSecret@40:8<X, void> fail=sema_access_member at=40:44
+keys  key=partial:CanCallSecret@40:8<X, void> place=written:nns@67:16
 keys  key=partial:CanCallSecret@40:8<X, void> root[0]=X
 keys  key=partial:CanCallSecret@40:8<X, void> root[1]=void_t<decltype(X::secret())>
 keys  key=partial:CanConstructBox@61:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:CanConstructBox@61:8<X, void> fail=sema_access_ctor at=61:55
+keys  key=partial:CanConstructBox@61:8<X, void> place=written:nns@70:16
 keys  key=partial:CanConstructBox@61:8<X, void> root[0]=X
 keys  key=partial:CanConstructBox@61:8<X, void> root[1]=failed
 keys  key=partial:CanReadHidden@47:8<X, void> rows=2 unaccounted=0 failed
 keys  key=partial:CanReadHidden@47:8<X, void> fail=sema_access_member at=47:54
+keys  key=partial:CanReadHidden@47:8<X, void> place=written:nns@68:16
 keys  key=partial:CanReadHidden@47:8<X, void> root[0]=X
 keys  key=partial:CanReadHidden@47:8<X, void> root[1]=void_t<decltype(declval<X>().hidden)>
 keys  key=partial:HasPrivAlias@35:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasPrivAlias@35:8<X, void> fail=child child=alias:PrivTypeOf@31:25<X>
 keys  key=partial:HasPrivAlias@35:8<X, void> delegation=alias:PrivTypeOf@31:25<X>
+keys  key=partial:HasPrivAlias@35:8<X, void> place=written:nns@66:16
 keys  key=partial:HasPrivAlias@35:8<X, void> root[0]=X
 keys  key=partial:HasPrivAlias@35:8<X, void> root[1]=void_t<PrivTypeOf<X>>
 keys  key=partial:HasPrivQual@54:8<X, void> rows=2 unaccounted=0 failed
 keys  key=partial:HasPrivQual@54:8<X, void> fail=sema_access_member at=54:42
+keys  key=partial:HasPrivQual@54:8<X, void> place=written:nns@69:16
 keys  key=partial:HasPrivQual@54:8<X, void> root[0]=X
 keys  key=partial:HasPrivQual@54:8<X, void> root[1]=void_t<typename X::Priv::inner>
 keys  key=partial:HasPrivType@27:8<X, void, void> rows=2 unaccounted=0 failed
 keys  key=partial:HasPrivType@27:8<X, void, void> fail=sema_access_member at=27:42
+keys  key=partial:HasPrivType@27:8<X, void, void> place=written:nns@65:16
 keys  key=partial:HasPrivType@27:8<X, void, void> root[0]=X
 keys  key=partial:HasPrivType@27:8<X, void, void> root[1]=void_t<typename X::type>
 keys  key=partial:HasPrivType@27:8<X, void, void> root[2]=failed

@@ -170,12 +170,15 @@ keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 place=written:expr@91:15
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=alias:ProbeAlias@55:7<Bad>
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=alias:ProbeAlias@55:7<Bad>
+keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 place=written:expr@65:15
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=default:ProbeDefault@69:8<Bad>#1
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=default:ProbeDefault@69:8<Bad>#1
+keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 place=written:expr@79:15
 keys  key=default:ProbeDefault@69:8<Bad>#1 rows=0 unaccounted=0 failed
 keys  key=default:ProbeDefault@69:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=default:ProbeDefault@69:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
@@ -206,9 +209,11 @@ keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed
 keys  key=partial:ProbePartial@41:8<Bad, void> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=partial:ProbePartial@41:8<Bad, void> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=partial:ProbePartial@41:8<Bad, void> place=written:nns@45:15
 keys  key=partial:ProbePartial@41:8<Bad, void> root[0]=Bad
 keys  key=partial:ProbePartial@41:8<Bad, void> root[1]=failed
 keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0
+keys  key=partial:ProbePartial@41:8<n1::A, void> place=written:nns@44:15
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0

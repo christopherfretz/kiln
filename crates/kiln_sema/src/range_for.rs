@@ -945,6 +945,26 @@ impl Sema<'_, '_> {
         range: ExprId,
         colon: Loc,
     ) -> (Status, Option<ExprId>) {
+        let collecting = self.push_attempt_collector();
+        let res = self.begin_end_call_inner(bef, member, range, colon);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            if let (_, Some(call)) = res {
+                self.stash_expr_attempts(call, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
+        }
+        res
+    }
+
+    fn begin_end_call_inner(
+        &mut self,
+        bef: Bef,
+        member: bool,
+        range: ExprId,
+        colon: Loc,
+    ) -> (Status, Option<ExprId>) {
         let sym = self.intern(bef.name());
         if member {
             let m = self.act_on_member(range, sym, colon, colon, false);

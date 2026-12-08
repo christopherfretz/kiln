@@ -1972,6 +1972,7 @@ impl Sema<'_, '_> {
                 let info = FuncInfo::default();
                 let expected =
                     self.ast.types.function(QualType::VOID, &params, info, ExcSpec::None);
+                let collecting = self.push_attempt_collector();
                 for &ft in &found.templates {
                     if let Ok(f) = self.deduce_decl(ft, None, expected, loc)
                         && matches(self, f)
@@ -1980,6 +1981,8 @@ impl Sema<'_, '_> {
                         selected.push((ft, f));
                     }
                 }
+                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                self.attach_or_stash_loc_attempts(new_loc, attempts);
                 selected.sort_by_key(|s| s.0);
             }
             if selected.len() > 1 {

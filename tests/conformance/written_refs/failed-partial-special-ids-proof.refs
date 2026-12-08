@@ -197,42 +197,68 @@ failed-partial-special-ids.cpp:140:15-140:18  concept  'CTT' -> CTT@failed-parti
 failed-partial-special-ids.cpp:140:40-140:41  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:140:1
 failed-partial-special-ids.cpp:140:25-140:39  concept  'CMemberPartial' -> CMemberPartial@failed-partial-special-ids.cpp:135:27 in=static_assert@failed-partial-special-ids.cpp:140:1
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> rows=1 unaccounted=0
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> place=subst:sat:CMemberPartial@failed-partial-special-ids.cpp:135:27<X>
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> place=written:nns@failed-partial-special-ids.cpp:135:57
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[0]=X
 keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[1]=void_t<typename X::Y>
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> place=subst:sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X>
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> place=written:nns@failed-partial-special-ids.cpp:123:43
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[0]=X
 keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[1]=void_t<decltype(((X *)0)->~X())>
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> place=subst:sat:CDtorLate@failed-partial-special-ids.cpp:125:27<X>
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> place=written:nns@failed-partial-special-ids.cpp:125:39
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[0]=X
 keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[1]=void_t<decltype((*(X *)0).~X())>
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> place=subst:sat:CDtorLateTmpl@failed-partial-special-ids.cpp:127:27<X>
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> place=written:nns@failed-partial-special-ids.cpp:127:43
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[0]=X
 keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[1]=void_t<decltype((*(X *)0).~M())>
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> rows=2 unaccounted=0
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> place=subst:sat:CDtorQual@failed-partial-special-ids.cpp:126:27<X>
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> place=written:nns@failed-partial-special-ids.cpp:126:39
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[0]=X
 keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[1]=void_t<decltype(((int *)0)->~X::SF())>
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> place=subst:sat:CDtorWrap@failed-partial-special-ids.cpp:124:27<X>
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> place=written:nns@failed-partial-special-ids.cpp:124:39
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[0]=X
 keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[1]=void_t<decltype(((Wrap<X> *)0)->~Wrap())>
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> place=subst:sat:CMemOpTmpl@failed-partial-special-ids.cpp:133:27<X>
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> place=written:nns@failed-partial-special-ids.cpp:133:40
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[0]=X
 keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[1]=void_t<decltype((*(X *)0).operator-<int>())>
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> rows=1 unaccounted=0
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> place=subst:sat:COpBase@failed-partial-special-ids.cpp:131:27<X>
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> place=written:nns@failed-partial-special-ids.cpp:131:37
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[0]=X
 keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[1]=void_t<decltype((*(X *)0).operator+())>
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> rows=1 unaccounted=0
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> place=subst:sat:COpEq@failed-partial-special-ids.cpp:130:27<X>
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> place=written:nns@failed-partial-special-ids.cpp:130:35
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[0]=X
 keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[1]=void_t<decltype((*(X *)0).operator==(*(X *)0))>
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> place=subst:sat:COpNew@failed-partial-special-ids.cpp:129:27<X>
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> place=written:nns@failed-partial-special-ids.cpp:129:36
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[0]=X
 keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[1]=void_t<decltype(&X::operator new)>
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> place=subst:sat:COpPlus@failed-partial-special-ids.cpp:128:27<X>
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> place=written:nns@failed-partial-special-ids.cpp:128:37
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[0]=X
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[1]=void_t<decltype(&X::operator+)>
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> place=subst:sat:COpTmpl@failed-partial-special-ids.cpp:132:27<X>
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> place=written:nns@failed-partial-special-ids.cpp:132:37
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[0]=X
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=void_t<decltype(&X::operator-)>
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> place=subst:sat:CTT@failed-partial-special-ids.cpp:134:27<X>
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> place=written:nns@failed-partial-special-ids.cpp:134:33
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[0]=X
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template X::Box>>
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> rows=1 unaccounted=0

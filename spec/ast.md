@@ -12637,6 +12637,58 @@ committed-superset `Deduction` and `PartialMatch` delegations omitted due to
 cached class or variable specialization reuse are consistent) without altering
 `WrittenRefs` or failing valid code.
 
+**Selection-place attempt links (WP-4790).** Every selection place that tries
+one or more template-argument deduction or partial-specialization match
+candidates links to the committed `Deduction` and `PartialMatch` keys tried
+there — including failed, rejected, SFINAE-discarded, overloaded-operator,
+ADL-only, constructor-template (copy-, direct-, and list-initialization),
+special-member, type-trait, and partial-specialization match attempts:
+
+- **Place identity (`SelectionPlace`):** one of `Written(WrittenRefId)` (a
+  written call, operator, conversion, type, or template-id reference),
+  `Spec(SpecRefId)` (a per-specialization row of a dependent call, operator,
+  type, or template-id), `TokenLess(TokenLessId)` (a compiler-initiated
+  selection row such as a converting constructor, conversion function,
+  range-for hook, structured-binding hook, allocator, coroutine hook, or
+  defaulted comparison member, §18.15), or `Subst(SubstKeyId)` (an enclosing
+  substitution key whose own substitution tried the candidate, such as a
+  concept satisfaction, alias, default argument, NTTP type, or outer deduction).
+- **Bidirectional O(1) lookup and storage:** links are stored inside
+  `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace` and `SubstKeyId`
+  using inline-one `SmallIds` payloads), keeping `WrittenRef` (28 bytes),
+  `SpecRef` (36 bytes), `TokenLessSelection` (48 bytes), and `SubstKey` (24
+  bytes) unchanged and allocating nothing when `-fkiln-written-ref-keys` is
+  off. `Ast::subst_attempts_at(place)` / `WrittenRefs::subst_attempts_at(place)`
+  returns the `Deduction`/`PartialMatch` keys tried at `place`;
+  `Ast::subst_attempt_places(key)` / `WrittenRefs::subst_attempt_places(key)`
+  returns every live `SelectionPlace` that tried or reused `key`;
+  `Ast::selection_attempt_links()` enumerates every live `(place, key)` pair.
+- **Repeats of committed keys:** when a later selection place reuses an
+  already-committed `Deduction` or `PartialMatch` key (`KeyMode::Skip`,
+  memoized signature failure, or cached class/variable specialization reuse),
+  that key is linked to **every** selection place that tried or reused it.
+- **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
+  `pin_token_less_since`, `replace_token_less_cause_since`,
+  `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`
+  drop, merge, or remap affected links so dead rows never retain links and
+  rekeyed/deduplicated `SpecRefId`/`TokenLessId` rows preserve their linked
+  keys.
+- **Dump:** under `-fkiln-dump-written-refs -fkiln-written-ref-keys`, each
+  key block prints one `keys  key=<header> place=<place>` line per linked
+  place, sorted deterministically by place (`written:<role>@<pos>[(exp=<exp>)]`,
+  `spec:<role>@<pos> in=<spec>`, `tokenless:<role>[#<index>]@<pos>[ in=<spec>]`,
+  or `subst:<header>`). Non-keys dumps (`-fkiln-dump-written-refs` without
+  `-fkiln-written-ref-keys`) are unchanged.
+- **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`):** verifies bidirectional
+  consistency between `subst_attempts_at` and `subst_attempt_places`, live and
+  in-bounds places, `Deduction`/`PartialMatch` key kind restriction, absence of
+  self-links (`SelectionPlace::Subst(k) -> k`), and completeness (every
+  committed `Deduction` and `PartialMatch` key has at least one linked
+  selection place when `subst_keys_complete()`).
+- **Carriage:** PCH snapshots (`FORMAT_VERSION = 272`, `subst_place_attempts`)
+  and native module declaration images (`IMAGE_VERSION = 180`,
+  `place_attempts`) carry, remap, and validate all live links.
+
 ### 18.15 Token-less selections (WP-3706)
 
 The main written-reference table (§18.2–§18.13) is keyed by written
@@ -12661,7 +12713,10 @@ off, nothing is allocated and every recording site pays one branch on
 
 `Ast::token_less_selections()` (and `WrittenRefs::token_less_selections()`)
 yields the live rows (`TokenLessSelection`, 48 bytes, a `size_of` unit
-test) in recording order:
+test) in recording order; each row is stably addressed by a `TokenLessId`
+(`NonZeroU32`, 1-based index; WP-4790), accessible via `Ast::token_less(id)`
+and `Ast::token_less_entries()` (used by `SelectionPlace::TokenLess`,
+§18.14.12):
 
 | field | type | meaning |
 |---|---|---|

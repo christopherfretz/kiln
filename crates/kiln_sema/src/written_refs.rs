@@ -1955,6 +1955,43 @@ impl Sema<'_, '_> {
             }
         }
 
+        for (place, key) in wr.selection_attempt_links() {
+            let at = sm.spelling_loc(
+                wr.subst_keys()
+                    .nth(key.index())
+                    .map_or(Loc::INVALID, |(_, k)| self.ast.decls.get(k.template).loc()),
+            );
+            if !wr.is_selection_place_live(place) {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link from dead/out-of-range place {:?} to key {}",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+            if key.index() >= wr.subst_key_len() {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link from {:?} to out-of-range key {}",
+                        place,
+                        key.index()
+                    ),
+                );
+            } else if !wr.subst_attempt_places(key).contains(&place) {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link ({:?}, key {}) missing from reverse index",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+        }
+
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
@@ -2013,6 +2050,67 @@ impl Sema<'_, '_> {
                         k.kind,
                         k.outcome,
                         after_fail.len()
+                    ),
+                );
+            }
+
+            // Selection-place attempt links (§18.14.12, WP-4790): bidirectional
+            // consistency, liveness, kind restriction, and completeness.
+            let attempt_places = wr.subst_attempt_places(id);
+            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                for &place in attempt_places {
+                    if !wr.is_selection_place_live(place) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) links to dead or out-of-range selection place {:?}",
+                                id.index(),
+                                k.kind,
+                                place
+                            ),
+                        );
+                    }
+                    if place == kiln_ast::written_refs::SelectionPlace::Subst(id) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) links to itself as selection place",
+                                id.index(),
+                                k.kind
+                            ),
+                        );
+                    }
+                    if !wr.subst_attempts_at(place).contains(&id) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) reverse-links {:?} missing from forward index",
+                                id.index(),
+                                k.kind,
+                                place
+                            ),
+                        );
+                    }
+                }
+                if attempt_places.is_empty() && wr.subst_keys_complete() {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} ({:?}, {:?}) has no linked selection place",
+                            id.index(),
+                            k.kind,
+                            k.outcome
+                        ),
+                    );
+                }
+            } else if !attempt_places.is_empty() {
+                emit_err(
+                    at,
+                    format!(
+                        "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
+                        id.index(),
+                        k.kind,
+                        attempt_places.len()
                     ),
                 );
             }
@@ -4980,6 +5078,45 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
         self.note_specifier_member_routes(id, qualifier, None);
+        if let Some(d) = entity {
+            self.note_written_spec_place(d, kiln_ast::written_refs::SelectionPlace::Written(id));
+        }
+        if !self.key_scopes.loc_specs.is_empty() {
+            if let Some(specs) = self.key_scopes.loc_specs.remove(&written_lo) {
+                for spec in specs {
+                    self.note_written_spec_place(
+                        spec,
+                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                    );
+                }
+            }
+            if range.lo != written_lo
+                && let Some(specs) = self.key_scopes.loc_specs.remove(&range.lo)
+            {
+                for spec in specs {
+                    self.note_written_spec_place(
+                        spec,
+                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                    );
+                }
+            }
+        }
+        if !self.key_scopes.loc_attempts.is_empty() {
+            if let Some(attempts) = self.key_scopes.loc_attempts.remove(&written_lo) {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Written(id),
+                    attempts,
+                );
+            }
+            if range.lo != written_lo
+                && let Some(attempts) = self.key_scopes.loc_attempts.remove(&range.lo)
+            {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Written(id),
+                    attempts,
+                );
+            }
+        }
         Some(id)
     }
 

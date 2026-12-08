@@ -561,6 +561,9 @@ impl Sema<'_, '_> {
         self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let Some(k) = key {
+            self.note_selection_attempt_key(k);
+        }
         if r.is_err() {
             self.record_discarded_attempt(lookup, key, caller, memo_hit);
         }

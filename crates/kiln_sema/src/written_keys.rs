@@ -30,9 +30,9 @@ use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry, PatternNode,
     QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
+    SelectionPlace, SpecMiss, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -408,6 +408,12 @@ pub(crate) struct KeyScope {
     /// or canonical root observed during this repeat disagrees with the
     /// committed key (WP-4665).
     skip_binding_diverged: bool,
+    /// `Deduction`/`PartialMatch` keys tried directly inside this scope without
+    /// a concrete outer selection place (WP-4790).
+    attempt_keys: Vec<SubstKeyId>,
+    /// `Deduction`/`PartialMatch` keys linked to a `Spec`/`TokenLess` place
+    /// inside this scope, kept as fallback in case SFINAE drops that place.
+    pub(crate) sfinae_attempt_keys: Vec<SubstKeyId>,
 }
 
 impl KeyScope {
@@ -482,6 +488,44 @@ pub(crate) struct KeyScopes {
     deleg_pool: Vec<Vec<SubstDelegation>>,
     /// Cleared pending-expr buffers for the next scopes.
     pending_pool: Vec<Vec<ExprId>>,
+    /// Cleared attempt-key buffers for `KeyScope` and `attempt_collectors`
+    /// (zero allocation when `-fkiln-written-ref-keys` is off; WP-4790).
+    attempt_pool: Vec<Vec<SubstKeyId>>,
+    /// Active selection-place attempt collectors: `(key_scope_depth, keys)`
+    /// (WP-4790).
+    pub(crate) attempt_collectors: Vec<(usize, Vec<SubstKeyId>)>,
+    /// Attempt keys collected while building an expression (for example an
+    /// overloaded operator) before the caller attaches them to its
+    /// `WrittenRefId` or `SpecRefId` (WP-4790).
+    pub(crate) expr_attempts: FxHashMap<ExprId, Vec<SubstKeyId>>,
+    /// Attempt keys collected at a source location before the parser pushes
+    /// the corresponding `WrittenRef` (for example explicit specialization /
+    /// explicit instantiation / friend matching; WP-4790).
+    pub(crate) loc_attempts: FxHashMap<Loc, Vec<SubstKeyId>>,
+    /// Class/variable template specializations formed at a source location
+    /// before the parser pushes the corresponding `WrittenRef` (`Template` /
+    /// `Nns` / `Type` / `Expr`, whose `entity` is often the template decl
+    /// rather than the specialization decl; WP-4790).
+    pub(crate) loc_specs: FxHashMap<Loc, Vec<DeclId>>,
+    /// Selection places that named a class or variable template specialization,
+    /// so `PartialMatch` keys produced on later completion or reused from cache
+    /// link to every naming place (WP-4790).
+    pub(crate) spec_named_places: FxHashMap<DeclId, Vec<SelectionPlace>>,
+    /// Committed/reused `PartialMatch` keys tried for a class or variable
+    /// template specialization, for cached-reuse linking (WP-4790).
+    pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
+    /// Most recently pushed `TokenLessId` from `push_token_less_resolved`, for
+    /// callers that attach collected attempt keys to the resulting token-less
+    /// selection row (WP-4790).
+    pub(crate) last_token_less: Option<kiln_ast::written_refs::TokenLessId>,
+    /// Incremental index of all `WrittenRefs` entries keyed by `range.lo`
+    /// (first entry per location), populated lazily when keys are on so
+    /// template-id / direct-init sites resolve their `WrittenRefId` in O(1)
+    /// amortized time (WP-4790).
+    any_loc_indexed: usize,
+    any_loc_truncation_gen: u64,
+    any_entry_by_loc: FxHashMap<Loc, WrittenRefId>,
+    any_entry_by_loc_extra: FxHashMap<Loc, Vec<WrittenRefId>>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
     /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
@@ -869,6 +913,8 @@ impl Sema<'_, '_> {
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
+        let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
             kind,
             template,
@@ -895,6 +941,8 @@ impl Sema<'_, '_> {
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
+            attempt_keys,
+            sfinae_attempt_keys,
         });
         Some(KeyScopeId(id))
     }
@@ -930,6 +978,8 @@ impl Sema<'_, '_> {
         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
         let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
+        let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
             kind: SubstKind::Deduction,
             template,
@@ -956,6 +1006,8 @@ impl Sema<'_, '_> {
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
+            attempt_keys,
+            sfinae_attempt_keys,
         });
         Some(KeyScopeId(id))
     }
@@ -1147,6 +1199,14 @@ impl Sema<'_, '_> {
         {
             self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
+        let owner_key = key.or_else(|| {
+            matches!(close, CloseKind::Completed(_) | CloseKind::Failed { .. })
+                .then(|| self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra))
+                .flatten()
+        });
+        let attempt_keys = std::mem::take(&mut s.attempt_keys);
+        let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
+        self.finish_scope_attempt_keys(owner_key, attempt_keys, sfinae_attempt_keys);
         self.recycle_key_scope(s);
         (key, omit_parent_edge)
     }
@@ -1157,11 +1217,638 @@ impl Sema<'_, '_> {
         s.events.clear();
         s.delegations.clear();
         s.pending_exprs.clear();
+        s.attempt_keys.clear();
+        s.sfinae_attempt_keys.clear();
         self.key_scopes.pool.push(std::mem::take(&mut s.rows));
         self.key_scopes.root_pool.push(std::mem::take(&mut s.root));
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
+        self.key_scopes.attempt_pool.push(std::mem::take(&mut s.attempt_keys));
+        self.key_scopes.attempt_pool.push(std::mem::take(&mut s.sfinae_attempt_keys));
+    }
+
+    /// Pushes a selection-place attempt collector frame (WP-4790). Returns
+    /// `false` without allocating when `-fkiln-written-ref-keys` is off.
+    #[inline]
+    pub(crate) fn push_attempt_collector(&mut self) -> bool {
+        if !self.ast.written_refs.subst_keys_on() {
+            return false;
+        }
+        let buf = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let depth = self.key_scopes.scopes.len();
+        self.key_scopes.attempt_collectors.push((depth, buf));
+        true
+    }
+
+    /// Pops the innermost selection-place attempt collector frame (WP-4790).
+    #[inline]
+    pub(crate) fn pop_attempt_collector(&mut self) -> Vec<SubstKeyId> {
+        self.key_scopes.attempt_collectors.pop().map_or_else(Vec::new, |(_, v)| v)
+    }
+
+    /// Returns a cleared attempt buffer to the pool (WP-4790).
+    #[inline]
+    pub(crate) fn recycle_attempt_vec(&mut self, mut v: Vec<SubstKeyId>) {
+        if v.capacity() != 0 {
+            v.clear();
+            self.key_scopes.attempt_pool.push(v);
+        }
+    }
+
+    /// Records a `Deduction` or `PartialMatch` key into the innermost active
+    /// attempt collector or `KeyScope` (WP-4790).
+    pub(crate) fn note_selection_attempt_key(&mut self, key: SubstKeyId) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let cur_depth = self.key_scopes.scopes.len();
+        if let Some((depth, buf)) = self.key_scopes.attempt_collectors.last_mut()
+            && *depth == cur_depth
+        {
+            if !buf.contains(&key) {
+                buf.push(key);
+            }
+            return;
+        }
+        if let Some(scope) = self.key_scopes.scopes.last_mut() {
+            if !scope.attempt_keys.contains(&key) {
+                scope.attempt_keys.push(key);
+            }
+            return;
+        }
+        if let Some((_, buf)) = self.key_scopes.attempt_collectors.last_mut()
+            && !buf.contains(&key)
+        {
+            buf.push(key);
+        }
+    }
+
+    /// Links collected attempt keys to `place` and recycles the buffer (WP-4790).
+    /// When `place` is a `Spec` or `TokenLess` row created inside an active
+    /// `KeyScope`, also records a SFINAE fallback on that scope in case SFINAE
+    /// rollback drops `place`.
+    pub(crate) fn attach_selection_attempts(
+        &mut self,
+        place: SelectionPlace,
+        attempts: Vec<SubstKeyId>,
+    ) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if self.ast.written_refs.is_selection_place_live(place) {
+            self.ast.written_refs.link_selection_attempts(place, &attempts);
+            if matches!(place, SelectionPlace::Spec(_) | SelectionPlace::TokenLess(_))
+                && let Some(scope) = self.key_scopes.scopes.last_mut()
+            {
+                for &k in &attempts {
+                    if !scope.sfinae_attempt_keys.contains(&k) {
+                        scope.sfinae_attempt_keys.push(k);
+                    }
+                }
+            }
+        } else {
+            self.propagate_selection_attempts(attempts);
+            return;
+        }
+        self.recycle_attempt_vec(attempts);
+    }
+
+    /// Propagates unclaimed attempt keys to the enclosing collector or
+    /// `KeyScope` and recycles the buffer (WP-4790).
+    pub(crate) fn propagate_selection_attempts(&mut self, attempts: Vec<SubstKeyId>) {
+        for &k in &attempts {
+            self.note_selection_attempt_key(k);
+        }
+        self.recycle_attempt_vec(attempts);
+    }
+
+    /// Stashes collected attempt keys for expression `expr` until its
+    /// `WrittenRefId` or `SpecRefId` is created by the caller (WP-4790).
+    pub(crate) fn stash_expr_attempts(&mut self, expr: ExprId, attempts: Vec<SubstKeyId>) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        match self.key_scopes.expr_attempts.entry(expr) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(attempts);
+            }
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                let dst = e.get_mut();
+                for &k in &attempts {
+                    if !dst.contains(&k) {
+                        dst.push(k);
+                    }
+                }
+                self.recycle_attempt_vec(attempts);
+            }
+        }
+    }
+
+    /// Takes stashed attempt keys for `expr`, if any (WP-4790).
+    #[inline]
+    pub(crate) fn take_expr_attempts(&mut self, expr: ExprId) -> Vec<SubstKeyId> {
+        if self.key_scopes.expr_attempts.is_empty() {
+            return Vec::new();
+        }
+        self.key_scopes.expr_attempts.remove(&expr).unwrap_or_default()
+    }
+
+    /// Drains any stashed expression attempts for synthetic expressions built
+    /// since `expr_mark` (for example inside type-trait evaluation) into `out`
+    /// (WP-4790).
+    pub(crate) fn drain_expr_attempts_since(
+        &mut self,
+        expr_mark: usize,
+        out: &mut Vec<SubstKeyId>,
+    ) {
+        if self.key_scopes.expr_attempts.is_empty() {
+            return;
+        }
+        let matching: Vec<ExprId> = self
+            .key_scopes
+            .expr_attempts
+            .keys()
+            .copied()
+            .filter(|e| e.index() as usize >= expr_mark)
+            .collect();
+        for e in matching {
+            if let Some(v) = self.key_scopes.expr_attempts.remove(&e) {
+                for &k in &v {
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+                self.recycle_attempt_vec(v);
+            }
+        }
+    }
+
+    /// Attaches `attempts` to the `WrittenRefId` at `loc` if already recorded,
+    /// otherwise stashes them until `push_written_ref_row` records `loc`
+    /// (WP-4790).
+    pub(crate) fn attach_or_stash_loc_attempts(&mut self, loc: Loc, attempts: Vec<SubstKeyId>) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if !self.key_scopes.scopes.is_empty() {
+            self.propagate_selection_attempts(attempts);
+            return;
+        }
+        if let Some(id) = self.written_ref_at_loc(loc, |_, _| true) {
+            self.attach_selection_attempts(SelectionPlace::Written(id), attempts);
+            return;
+        }
+        if !loc.is_valid() {
+            self.propagate_selection_attempts(attempts);
+            return;
+        }
+        match self.key_scopes.loc_attempts.entry(loc) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(attempts);
+            }
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                let dst = e.get_mut();
+                for &k in &attempts {
+                    if !dst.contains(&k) {
+                        dst.push(k);
+                    }
+                }
+                self.recycle_attempt_vec(attempts);
+            }
+        }
+    }
+
+    fn finish_scope_attempt_keys(
+        &mut self,
+        owner_key: Option<SubstKeyId>,
+        attempt_keys: Vec<SubstKeyId>,
+        sfinae_attempt_keys: Vec<SubstKeyId>,
+    ) {
+        if let Some(owner) = owner_key {
+            let place = SelectionPlace::Subst(owner);
+            if !attempt_keys.is_empty() {
+                self.ast.written_refs.link_selection_attempts(place, &attempt_keys);
+            }
+            for &k in &sfinae_attempt_keys {
+                if self.ast.written_refs.subst_attempt_places(k).is_empty() {
+                    self.ast.written_refs.link_selection_attempt(place, k);
+                }
+            }
+            self.recycle_attempt_vec(attempt_keys);
+            self.recycle_attempt_vec(sfinae_attempt_keys);
+        } else {
+            self.propagate_selection_attempts(attempt_keys);
+            for &k in &sfinae_attempt_keys {
+                if self.ast.written_refs.subst_attempt_places(k).is_empty() {
+                    self.note_selection_attempt_key(k);
+                }
+            }
+            self.recycle_attempt_vec(sfinae_attempt_keys);
+        }
+    }
+
+    /// Collects committed `PartialMatch` keys for class/variable specialization
+    /// `spec` from `ast.written_refs` if not already cached in `spec_partial_keys`
+    /// (covers specializations restored from PCH or BMI; WP-4790).
+    fn ensure_spec_partial_keys_cached(&mut self, spec: DeclId) {
+        if self.key_scopes.spec_partial_keys.contains_key(&spec) {
+            return;
+        }
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        if info.kind == SpecKind::ExplicitSpecialization {
+            return;
+        }
+        let tmpl = info.template;
+        let canonical = self.ast.types.canonical_args(info.args);
+        let mut found = Vec::new();
+        for &pid in self.ast.templates.partials_of(tmpl) {
+            let Some(p) = self.ast.templates.partial(pid) else { continue };
+            let partial = self.ast.first(p.partial);
+            if let Some(k) =
+                self.ast.written_refs.subst_key_of(SubstKind::PartialMatch, partial, canonical, 0)
+                && !found.contains(&k)
+            {
+                found.push(k);
+            }
+        }
+        if !found.is_empty() {
+            self.key_scopes.spec_partial_keys.insert(spec, found);
+        }
+    }
+
+    /// Records that `place` names class/variable template specialization `spec`,
+    /// linking any already-known `PartialMatch` keys for `spec` onto `place`
+    /// (WP-4790).
+    pub(crate) fn note_written_spec_place(&mut self, spec: DeclId, place: SelectionPlace) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let spec = self.ast.first(spec);
+        if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
+            || self.ast.spec_info(spec).is_none()
+        {
+            return;
+        }
+        let places = self.key_scopes.spec_named_places.entry(spec).or_default();
+        if !places.contains(&place) {
+            places.push(place);
+        }
+        self.ensure_spec_partial_keys_cached(spec);
+        if let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec)
+            && !keys.is_empty()
+        {
+            let keys_copy = keys.clone();
+            self.attach_selection_attempts(place, keys_copy);
+        }
+    }
+
+    /// Records that `PartialMatch` key `key` was tried/reused while selecting
+    /// a partial specialization for `spec` (WP-4790).
+    pub(crate) fn record_spec_partial_attempt(&mut self, spec: DeclId, key: SubstKeyId) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let spec = self.ast.first(spec);
+        if self.ast.spec_info(spec).is_none() {
+            self.note_selection_attempt_key(key);
+            return;
+        }
+        let entry = self.key_scopes.spec_partial_keys.entry(spec).or_default();
+        if !entry.contains(&key) {
+            entry.push(key);
+        }
+        let mut linked_any = false;
+        if let Some(places) = self.key_scopes.spec_named_places.get(&spec) {
+            let live: Vec<SelectionPlace> = places
+                .iter()
+                .copied()
+                .filter(|&p| self.ast.written_refs.is_selection_place_live(p))
+                .collect();
+            for p in live {
+                self.ast.written_refs.link_selection_attempt(p, key);
+                linked_any = true;
+            }
+        }
+        if !self.key_scopes.scopes.is_empty() {
+            if let Some(scope) = self.key_scopes.scopes.last_mut()
+                && !scope.attempt_keys.contains(&key)
+            {
+                scope.attempt_keys.push(key);
+            }
+        } else if !linked_any {
+            self.note_selection_attempt_key(key);
+        }
+    }
+
+    /// Returns whether every recorded `PartialMatch` key for `spec` already has
+    /// at least one linked selection place (WP-4790).
+    pub(crate) fn spec_partial_keys_linked(&self, spec: DeclId) -> bool {
+        let spec = self.ast.first(spec);
+        let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec) else {
+            return true;
+        };
+        keys.iter().all(|&k| !self.ast.written_refs.subst_attempt_places(k).is_empty())
+    }
+
+    /// Links cached `PartialMatch` keys of reused specialization `spec` at
+    /// `loc` (for example `S<T>` instantiated inside a template body or inside
+    /// an active `KeyScope`; WP-4790).
+    pub(crate) fn note_reused_spec_partial_keys(&mut self, spec: DeclId, loc: Loc) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let spec = self.ast.first(spec);
+        if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
+            || self.ast.spec_info(spec).is_none()
+        {
+            return;
+        }
+        let tmpl = self.ast.spec_info(spec).map(|(_, info)| self.ast.first(info.template));
+        let mut tmpl_pat = tmpl;
+        for _ in 0..8 {
+            let Some(cur) = tmpl_pat else { break };
+            let Some(src) = self.ast.instantiated_from(cur) else { break };
+            let src = self.ast.first(src);
+            if src == cur {
+                break;
+            }
+            tmpl_pat = Some(src);
+        }
+        self.ensure_spec_partial_keys_cached(spec);
+        let place = if loc.is_valid() {
+            self.written_ref_matching_at_loc(loc, |ast, r| {
+                matches!(
+                    r.role,
+                    kiln_ast::written_refs::RefRole::Template
+                        | kiln_ast::written_refs::RefRole::Type
+                        | kiln_ast::written_refs::RefRole::Base
+                        | kiln_ast::written_refs::RefRole::Nns
+                        | kiln_ast::written_refs::RefRole::Expr
+                        | kiln_ast::written_refs::RefRole::Member
+                ) && (r.entity.is_some_and(|e| {
+                    let ef = ast.first(e);
+                    ef == spec
+                        || tmpl == Some(ef)
+                        || tmpl_pat == Some(ef)
+                        || ast.decls.get(ef).ty().is_some_and(|t| {
+                            ast.types.as_record(t).is_some_and(|d| ast.first(d) == spec)
+                        })
+                }) || (r.entity.is_none() && r.flags & REF_DEPENDENT != 0))
+            })
+            .map(SelectionPlace::Written)
+        } else {
+            None
+        };
+        if let Some(p) = place {
+            let places = self.key_scopes.spec_named_places.entry(spec).or_default();
+            if !places.contains(&p) {
+                places.push(p);
+            }
+        } else if loc.is_valid() {
+            let pending = self.key_scopes.loc_specs.entry(loc).or_default();
+            if !pending.contains(&spec) {
+                pending.push(spec);
+            }
+        }
+        if let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() {
+            if let Some(p) = place {
+                self.ast.written_refs.link_selection_attempts(p, &keys);
+            }
+            if !self.key_scopes.scopes.is_empty() {
+                if let Some(scope) = self.key_scopes.scopes.last_mut() {
+                    for &k in &keys {
+                        if !scope.attempt_keys.contains(&k) {
+                            scope.attempt_keys.push(k);
+                        }
+                    }
+                }
+            } else if place.is_none() {
+                for &k in &keys {
+                    self.note_selection_attempt_key(k);
+                }
+            }
+        }
+    }
+
+    /// Looks up a `WrittenRefId` whose `range.lo == loc` in O(1) amortized
+    /// time using an incremental index synced with `ast.written_refs` (WP-4790).
+    pub(crate) fn written_ref_at_loc(
+        &mut self,
+        loc: Loc,
+        prefer: impl Fn(&kiln_ast::Ast, &kiln_ast::written_refs::WrittenRef) -> bool,
+    ) -> Option<WrittenRefId> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let trunc_gen = self.ast.written_refs.entries_truncation_gen();
+        if self.key_scopes.any_loc_truncation_gen != trunc_gen
+            || self.key_scopes.any_loc_indexed > self.ast.written_refs.len()
+        {
+            self.key_scopes.any_entry_by_loc.clear();
+            self.key_scopes.any_entry_by_loc_extra.clear();
+            self.key_scopes.any_loc_indexed = 0;
+            self.key_scopes.any_loc_truncation_gen = trunc_gen;
+        }
+        let len = self.ast.written_refs.len();
+        if self.key_scopes.any_loc_indexed < len {
+            for (id, r) in self.ast.written_refs.iter_from(self.key_scopes.any_loc_indexed) {
+                let lo = r.range.lo;
+                if !lo.is_valid() {
+                    continue;
+                }
+                match self.key_scopes.any_entry_by_loc.entry(lo) {
+                    std::collections::hash_map::Entry::Vacant(v) => {
+                        v.insert(id);
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => {
+                        self.key_scopes.any_entry_by_loc_extra.entry(lo).or_default().push(id);
+                    }
+                }
+            }
+            self.key_scopes.any_loc_indexed = len;
+        }
+        let first = *self.key_scopes.any_entry_by_loc.get(&loc)?;
+        if prefer(&self.ast, self.ast.written_refs.get(first)) {
+            return Some(first);
+        }
+        if let Some(extra) = self.key_scopes.any_entry_by_loc_extra.get(&loc) {
+            for &id in extra.iter().rev() {
+                if prefer(&self.ast, self.ast.written_refs.get(id)) {
+                    return Some(id);
+                }
+            }
+            return extra.last().copied();
+        }
+        Some(first)
+    }
+
+    /// Like [`Self::written_ref_at_loc`], but returns `None` unless an entry
+    /// at `loc` satisfies `pred` (WP-4790).
+    pub(crate) fn written_ref_matching_at_loc(
+        &mut self,
+        loc: Loc,
+        pred: impl Fn(&kiln_ast::Ast, &kiln_ast::written_refs::WrittenRef) -> bool,
+    ) -> Option<WrittenRefId> {
+        // Ensure the incremental location index is up to date.
+        let _ = self.written_ref_at_loc(loc, |_, _| true)?;
+        let first = *self.key_scopes.any_entry_by_loc.get(&loc)?;
+        if pred(&self.ast, self.ast.written_refs.get(first)) {
+            return Some(first);
+        }
+        if let Some(extra) = self.key_scopes.any_entry_by_loc_extra.get(&loc) {
+            for &id in extra.iter().rev() {
+                if pred(&self.ast, self.ast.written_refs.get(id)) {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
+    /// Finds the selection place for a direct/default constructor call on
+    /// `class` at `site_loc` initializing `entity` (WP-4790).
+    pub(crate) fn find_direct_ctor_place(
+        &mut self,
+        class: DeclId,
+        site_loc: Loc,
+        entity: crate::class::InitEntity,
+    ) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::RefRole;
+        let class_first = self.ast.first(class);
+        let class_tmpl = self.ast.spec_info(class_first).map(|(_, i)| self.ast.first(i.template));
+        // Inside an instantiation, prefer a matching `SpecRef` for the active
+        // specialization if the constructed type came from a dependent type.
+        if let Some(active_spec) = self.written_spec_key() {
+            let active_spec = self.ast.first(active_spec);
+            let specs_len = self.ast.written_refs.spec_len_raw();
+            let scan_lo = specs_len.saturating_sub(64);
+            for offset in (scan_lo..specs_len).rev() {
+                let Some((sid, sr)) = self.ast.written_refs.spec_id_at(offset) else {
+                    continue;
+                };
+                if self.ast.first(sr.spec) != active_spec {
+                    continue;
+                }
+                let r = self.ast.written_refs.get(sr.entry);
+                let entity_matches = sr.entity.is_some_and(|e| {
+                    let ef = self.ast.first(e);
+                    ef == class_first
+                        || class_tmpl == Some(ef)
+                        || self.ast.decls.get(ef).ty().is_some_and(|t| {
+                            self.ast
+                                .types
+                                .as_record(t)
+                                .is_some_and(|d| self.ast.first(d) == class_first)
+                        })
+                });
+                if r.range.lo == site_loc
+                    || (entity_matches
+                        && matches!(
+                            r.role,
+                            RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
+                        ))
+                {
+                    return Some(SelectionPlace::Spec(sid));
+                }
+            }
+        }
+        // Exact match at `site_loc` (covers `T(x)`, `static_cast<T>(x)`,
+        // `: Base(x)`, `: member(x)`, `new T(x)`, CTAD `T(x)`).
+        if let Some(id) = self.written_ref_at_loc(site_loc, |_, r| {
+            matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit)
+        }) {
+            return Some(SelectionPlace::Written(id));
+        }
+        // Variable/member/base declaration `T v(args)` or `iterator_range<It> r(vec)`:
+        // scan backwards over the recent entries for a `Type`/`Template`/`Base`/`MemInit`
+        // naming `class` (or typedef to `class`, or template of `class`, or enclosed by `field`).
+        let target_decl = match entity {
+            crate::class::InitEntity::Field(d) => Some(d),
+            _ => None,
+        };
+        let len = self.ast.written_refs.len();
+        let scan_lo = len.saturating_sub(128);
+        let mut fallback = None;
+        for i in (scan_lo..len).rev() {
+            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
+            if !matches!(
+                r.role,
+                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
+            ) {
+                continue;
+            }
+            let names_class = r.entity.is_some_and(|e| {
+                let ef = self.ast.first(e);
+                ef == class_first
+                    || class_tmpl == Some(ef)
+                    || self.ast.decls.get(ef).ty().is_some_and(|t| {
+                        self.ast
+                            .types
+                            .as_record(t)
+                            .is_some_and(|d| self.ast.first(d) == class_first)
+                    })
+            });
+            if names_class {
+                return Some(SelectionPlace::Written(id));
+            }
+            if fallback.is_none() && target_decl.is_some() && r.enclosing == target_decl {
+                fallback = Some(SelectionPlace::Written(id));
+            }
+        }
+        if fallback.is_some() {
+            return fallback;
+        }
+        self.find_named_class_place(class_first)
+    }
+
+    /// Returns the most recent live selection place recorded for class
+    /// specialization `class_first` (O(1) lookup via `spec_named_places`),
+    /// falling back to a reverse scan over recent `WrittenRef`s for a
+    /// non-template class (WP-4790).
+    pub(crate) fn find_named_class_place(&self, class: DeclId) -> Option<SelectionPlace> {
+        let class_first = self.ast.first(class);
+        if let Some(places) = self.key_scopes.spec_named_places.get(&class_first) {
+            for &p in places.iter().rev() {
+                if self.ast.written_refs.is_selection_place_live(p) {
+                    return Some(p);
+                }
+            }
+        }
+        let len = self.ast.written_refs.len();
+        let scan_lo = len.saturating_sub(512);
+        for i in (scan_lo..len).rev() {
+            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
+            if r.entity.is_some_and(|e| self.ast.first(e) == class_first) {
+                return Some(SelectionPlace::Written(id));
+            }
+        }
+        None
+    }
+
+    /// Attaches constructor/special-member `attempts` for `class` at `loc`
+    /// to the active `KeyScope`, enclosing collector, or constructor place
+    /// (WP-4790).
+    pub(crate) fn attach_class_ctor_attempts(
+        &mut self,
+        class: DeclId,
+        loc: Loc,
+        entity: crate::class::InitEntity,
+        attempts: Vec<SubstKeyId>,
+    ) {
+        if attempts.is_empty() {
+            return;
+        }
+        if !self.key_scopes.scopes.is_empty() || !self.key_scopes.attempt_collectors.is_empty() {
+            self.propagate_selection_attempts(attempts);
+        } else if let Some(place) = self.find_direct_ctor_place(class, loc, entity) {
+            self.attach_selection_attempts(place, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
     }
 
     /// Closes a function template `Deduction` key scope (§18.14.12).
@@ -1241,6 +1928,9 @@ impl Sema<'_, '_> {
                 pending_left,
             ),
         };
+        let attempt_keys = std::mem::take(&mut s.attempt_keys);
+        let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
+        self.finish_scope_attempt_keys(key, attempt_keys, sfinae_attempt_keys);
         self.recycle_key_scope(s);
         key
     }
@@ -8083,6 +8773,9 @@ mod tests {
                     },
                 )
                 .unwrap();
+            s.ast
+                .written_refs
+                .link_selection_attempt(kiln_ast::written_refs::SelectionPlace::Written(w0), k);
 
             // Uncovered w1 without SpecMiss -> Check 2 fault.
             s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
@@ -8157,6 +8850,9 @@ mod tests {
                     SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
                 )
                 .unwrap();
+            s.ast
+                .written_refs
+                .link_selection_attempt(kiln_ast::written_refs::SelectionPlace::Written(w0), k_dep);
             s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
                 owner: tu,
                 key: Some(k_dep),
@@ -8208,6 +8904,9 @@ mod tests {
                     SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
                 )
                 .unwrap();
+            s.ast
+                .written_refs
+                .link_selection_attempt(kiln_ast::written_refs::SelectionPlace::Written(w0), k_dep);
             s.key_scopes.failed_attempts.as_mut().unwrap().push(super::FailedAttemptCheck {
                 owner: tu,
                 key: Some(k_dep),
@@ -8398,6 +9097,10 @@ mod tests {
                     },
                 )
                 .unwrap();
+            s.ast.written_refs.link_selection_attempt(
+                kiln_ast::written_refs::SelectionPlace::Written(w_tm),
+                k_dep,
+            );
             s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(3) });
             let checks = vec![
                 super::CarriedLookupCheck { entry: w_tm, node_id: 2, bound: 3, recorded: 1 },
@@ -8427,6 +9130,85 @@ mod tests {
             s.report_written_ref_faults();
             let diags = sink.take();
             assert!(diags.is_empty(), "verified child node must excuse parent: {diags:?}");
+        });
+    }
+
+    /// WP-4790: every committed `Deduction` or `PartialMatch` key must be linked
+    /// to at least one live selection place; an unlinked key faults under
+    /// `KILN_VERIFY_WRITTEN_REFS=1`, and linking it clears the fault.
+    #[test]
+    fn verifier_checks_selection_place_attempt_completeness() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, REF_DEPENDENT, RefLookup, RefQualifier, RefRole,
+            SelectionPlace, SubstAccountCommit, SubstOutcome, WrittenRef,
+        };
+        use kiln_source::Span;
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("place.cpp", "f(x)".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let w0 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(1)),
+                    entity: None,
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: REF_DEPENDENT,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let extra = DeductionExtra::new(DeductionStep::Signature, 0, 0).encode();
+            let k_ded = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    a_int,
+                    extra,
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .unwrap();
+            let k_pm = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::PartialMatch,
+                    SubstOutcome::Substituted,
+                    tu,
+                    a_int,
+                    0,
+                    &[],
+                    &[],
+                    SubstAccountCommit::default(),
+                )
+                .unwrap();
+
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "expected 2 unlinked-key faults: {diags:?}");
+            assert!(
+                diags.iter().all(|d| d.message.contains("has no linked selection place")),
+                "{diags:?}"
+            );
+
+            s.ast.written_refs.link_selection_attempt(SelectionPlace::Written(w0), k_ded);
+            s.ast.written_refs.link_selection_attempt(SelectionPlace::Written(w0), k_pm);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(diags.is_empty(), "linked keys must pass verifier: {diags:?}");
         });
     }
 

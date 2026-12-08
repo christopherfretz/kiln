@@ -18,10 +18,11 @@ use kiln_source::{FileId, Loc, SourceManager};
 use super::{
     AdlSet, DeductionExtra, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED,
     ROUTES_COMPLETE, RefMark, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState,
-    SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
-    dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+    SelectionPlace, SmallIds, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD,
+    Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position,
+    dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -754,6 +755,154 @@ impl WrittenRefs {
         self.subst.expanded_nodes.iter().copied()
     }
 
+    /// Links selection `place` to `Deduction` or `PartialMatch` key `key`
+    /// (§18.14.12, WP-4790). No-op when keys are off, `key` is out of range
+    /// or not `Deduction`/`PartialMatch`, or the link is already recorded.
+    pub fn link_selection_attempt(&mut self, place: SelectionPlace, key: SubstKeyId) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        if place == SelectionPlace::Subst(key) {
+            return;
+        }
+        self.insert_selection_attempt_unchecked(place, key);
+    }
+
+    /// Links selection `place` to every `Deduction` or `PartialMatch` key in
+    /// `keys` (§18.14.12, WP-4790).
+    pub fn link_selection_attempts(&mut self, place: SelectionPlace, keys: &[SubstKeyId]) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        for &key in keys {
+            self.link_selection_attempt(place, key);
+        }
+    }
+
+    /// Inserts `(place, key)` into both forward and reverse indices if not
+    /// already present (deduplicating against the shorter side in O(1)
+    /// amortized time).
+    pub(super) fn insert_selection_attempt_unchecked(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) {
+        let already = match (
+            self.subst.attempts_by_place.get(&place),
+            self.subst.places_by_attempt.get(&key),
+        ) {
+            (Some(by_place), Some(by_key)) => {
+                if by_place.len() <= by_key.len() {
+                    by_place.as_slice().contains(&key)
+                } else {
+                    by_key.as_slice().contains(&place)
+                }
+            }
+            _ => false,
+        };
+        if already {
+            return;
+        }
+        self.subst
+            .attempts_by_place
+            .entry(place)
+            .and_modify(|s| s.push_unchecked(key))
+            .or_insert(SmallIds::One(key));
+        self.subst
+            .places_by_attempt
+            .entry(key)
+            .and_modify(|s| s.push_unchecked(place))
+            .or_insert(SmallIds::One(place));
+    }
+
+    /// Removes all candidate-attempt links attached to dropped `place`.
+    pub(super) fn drop_selection_place(&mut self, place: SelectionPlace) {
+        let Some(keys) = self.subst.attempts_by_place.remove(&place) else {
+            return;
+        };
+        for &key in keys.as_slice() {
+            if let std::collections::hash_map::Entry::Occupied(mut e) =
+                self.subst.places_by_attempt.entry(key)
+                && e.get_mut().remove_item(place)
+            {
+                e.remove();
+            }
+        }
+    }
+
+    /// Moves all candidate-attempt links from deduplicated `from` onto the
+    /// surviving `to` place.
+    pub(super) fn rekey_selection_place(&mut self, from: SelectionPlace, to: SelectionPlace) {
+        if from == to {
+            return;
+        }
+        let Some(keys) = self.subst.attempts_by_place.remove(&from) else {
+            return;
+        };
+        for &key in keys.as_slice() {
+            if let std::collections::hash_map::Entry::Occupied(mut e) =
+                self.subst.places_by_attempt.entry(key)
+                && e.get_mut().remove_item(from)
+            {
+                e.remove();
+            }
+            self.insert_selection_attempt_unchecked(to, key);
+        }
+    }
+
+    /// The `Deduction` and `PartialMatch` keys of candidates tried at
+    /// `place`, in O(1) (§18.14.12, WP-4790).
+    #[inline]
+    pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
+        self.subst.attempts_by_place.get(&place).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
+    /// key `key`, in O(1) (§18.14.12, WP-4790).
+    #[inline]
+    pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
+        self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// Every `(SelectionPlace, SubstKeyId)` link in the table (unordered;
+    /// §18.14.12, WP-4790).
+    pub fn selection_attempt_links(
+        &self,
+    ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId)> + '_ {
+        self.subst
+            .attempts_by_place
+            .iter()
+            .flat_map(|(&place, keys)| keys.as_slice().iter().map(move |&key| (place, key)))
+    }
+
+    /// True when `place` is in bounds and refers to a live entry/row/key.
+    pub fn is_selection_place_live(&self, place: SelectionPlace) -> bool {
+        match place {
+            SelectionPlace::Written(id) => id.index() < self.entries.len(),
+            SelectionPlace::Spec(id) => {
+                self.specs.get(id.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0)
+            }
+            SelectionPlace::TokenLess(id) => {
+                self.token_less.get(id.index()).is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
+            }
+            SelectionPlace::Subst(id) => id.index() < self.subst.keys.len(),
+        }
+    }
+
+    /// All `(SelectionPlace, SubstKeyId)` links, sorted for deterministic
+    /// serialization (§18.14.12, WP-4790).
+    pub fn sorted_selection_attempt_links(&self) -> Vec<(SelectionPlace, SubstKeyId)> {
+        let mut links: Vec<_> = self.selection_attempt_links().collect();
+        links.sort_unstable();
+        links
+    }
+
     /// [`truncate`](Self::truncate)'s part (§18.14.5): a key with a row
     /// whose entry is dropped goes whole, the rows are compacted; an
     /// expanded node whose entry is dropped goes.
@@ -767,13 +916,15 @@ impl WrittenRefs {
         clippy::many_single_char_names,
         reason = "compacts all parallel keyed-table pools together"
     )]
-    pub(super) fn truncate_subst(&mut self, m: RefMark) {
+    pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
         let n = m.entries as usize;
+        let entries_truncated = n < self.entries.len();
         let t = &mut self.subst;
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
             && t.outer_bound.is_empty()
+            && t.attempts_by_place.is_empty()
         {
             return;
         }
@@ -857,8 +1008,10 @@ impl WrittenRefs {
             }
             false
         };
+        let mut key_remap: Option<Vec<Option<SubstKeyId>>> = None;
         if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
             let gone: Vec<_> = t.keys.iter().enumerate().map(|(i, k)| key_gone(i, k, t)).collect();
+            let mut remap = vec![None; t.keys.len()];
             let mut keys = Vec::with_capacity(t.keys.len());
             let mut rows = Vec::with_capacity(t.rows.len());
             let mut spans = Vec::with_capacity(t.root_spans.len());
@@ -882,6 +1035,7 @@ impl WrittenRefs {
                 }
                 let old_id = SubstKeyId::from_index(i);
                 let new_id = SubstKeyId::from_index(keys.len());
+                remap[i] = Some(new_id);
                 let r = k.rows.0 as usize;
                 let start = rows.len() as u32;
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
@@ -970,12 +1124,52 @@ impl WrittenRefs {
                     .count(),
             )
             .unwrap_or(u32::MAX);
+            key_remap = Some(remap);
         }
         // No key is committed inside a tentative parse that is then rolled
         // back past its template.
         debug_assert!(t.keys.iter().all(|k| k.template.index() <= m.decls));
         let nodes = &self.spec_nodes;
         t.expanded_nodes.retain(|x| nodes.get(x).is_some_and(|id| id.index() < n));
+        if !self.subst.attempts_by_place.is_empty()
+            && (key_remap.is_some() || entries_truncated || tl_truncated)
+        {
+            let old_by_place = std::mem::take(&mut self.subst.attempts_by_place);
+            self.subst.places_by_attempt.clear();
+            for (old_place, old_keys) in old_by_place {
+                let new_place = match old_place {
+                    SelectionPlace::Written(id) => (id.index() < n).then_some(old_place),
+                    SelectionPlace::Spec(id) => self
+                        .specs
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & SPEC_DEAD == 0 && r.entry.index() < n)
+                        .then_some(old_place),
+                    SelectionPlace::TokenLess(id) => self
+                        .token_less
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
+                        .then_some(old_place),
+                    SelectionPlace::Subst(old_k) => match key_remap.as_deref() {
+                        Some(map) => {
+                            map.get(old_k.index()).copied().flatten().map(SelectionPlace::Subst)
+                        }
+                        None => (old_k.index() < self.subst.keys.len()).then_some(old_place),
+                    },
+                };
+                let Some(place) = new_place else { continue };
+                for &old_key in old_keys.as_slice() {
+                    let new_key = match key_remap.as_deref() {
+                        Some(map) => map.get(old_key.index()).copied().flatten(),
+                        None => (old_key.index() < self.subst.keys.len()).then_some(old_key),
+                    };
+                    if let Some(key) = new_key
+                        && place != SelectionPlace::Subst(key)
+                    {
+                        self.insert_selection_attempt_unchecked(place, key);
+                    }
+                }
+            }
+        }
     }
 
     /// The bytes (live, reserved) of the region tables (§18.14, WP-4245).
@@ -1012,6 +1206,24 @@ impl WrittenRefs {
         let kfail = (size_of::<(SubstKeyId, SubstFail)>() as u64) * 2;
         let kafter = (size_of::<(SubstKeyId, u32)>() as u64) * 2;
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
+        let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
+        let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
+        let (place_many_live, place_many_res) =
+            t.attempts_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (
+                    l + v.len() as u64 * size_of::<SubstKeyId>() as u64,
+                    r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
+                ),
+            });
+        let (attempt_many_live, attempt_many_res) =
+            t.places_by_attempt.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (
+                    l + v.len() as u64 * size_of::<SelectionPlace>() as u64,
+                    r + v.capacity() as u64 * size_of::<SelectionPlace>() as u64,
+                ),
+            });
         let (rlive, rres) = self.regions_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
@@ -1032,6 +1244,10 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.attempts_by_place.len() as u64 * by_place_slot
+            + t.places_by_attempt.len() as u64 * by_attempt_slot
+            + place_many_live
+            + attempt_many_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -1052,6 +1268,10 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.attempts_by_place.capacity() as u64 * by_place_slot
+            + t.places_by_attempt.capacity() as u64 * by_attempt_slot
+            + place_many_res
+            + attempt_many_res
             + rres;
         (live, reserved)
     }
@@ -1377,7 +1597,7 @@ impl WrittenRefs {
                 l.push_str(k.outcome.suffix());
                 l.push('\n');
                 let mut body = String::new();
-                self.dump_attempt_lines(id, &key, ast, canon, pos, &mut body);
+                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
@@ -1455,17 +1675,21 @@ impl WrittenRefs {
     }
 
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
-    /// entries not reached after the failure, and its delegations to
-    /// failed or rejected keys (every delegation when `id` itself failed).
+    /// entries not reached after the failure, its delegations to failed or
+    /// rejected keys (every delegation when `id` itself failed), and the
+    /// selection places that tried or reused `id`.
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
     fn dump_attempt_lines(
         &self,
         id: SubstKeyId,
         key: &str,
         ast: &crate::Ast,
-        canon: &crate::diag_names::DiagNames<'_>,
+        sm: &SourceManager,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
         body: &mut String,
     ) {
+        let (canon, _) = keys;
         if let Some(failure) = self.subst_fail(id) {
             self.dump_failure_point(id, failure, key, ast, canon, pos, body);
         }
@@ -1484,6 +1708,60 @@ impl WrittenRefs {
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);
                 body.push('\n');
             }
+        }
+        let places = self.subst_attempt_places(id);
+        if !places.is_empty() {
+            let mut rendered: Vec<String> = places
+                .iter()
+                .map(|&place| self.format_selection_place(place, ast, sm, keys, pos))
+                .collect();
+            rendered.sort();
+            rendered.dedup();
+            for p in rendered {
+                let _ = writeln!(body, "keys  {key} place={p}");
+            }
+        }
+    }
+
+    fn format_selection_place(
+        &self,
+        place: SelectionPlace,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
+        pos: &dyn Fn(Loc) -> String,
+    ) -> String {
+        let (canon, headers) = keys;
+        match place {
+            SelectionPlace::Written(id) => {
+                let r = self.get(id);
+                let mut s = format!("written:{}@{}", r.role.spelling(), pos(r.range.lo));
+                if sm.is_macro_loc(r.range.lo) {
+                    let _ = write!(s, "(exp={})", pos(sm.expansion_loc(r.range.lo)));
+                }
+                s
+            }
+            SelectionPlace::Spec(id) => {
+                let sr = self.spec(id);
+                let r = self.get(sr.entry);
+                let mut s = format!("spec:{}@{} in=", r.role.spelling(), pos(r.range.lo));
+                Self::write_spec_decl(sr.spec, ast, canon, pos, &mut s);
+                s
+            }
+            SelectionPlace::TokenLess(id) => {
+                let tl = self.token_less(id);
+                let mut s = format!("tokenless:{}", tl.role.spelling());
+                if tl.role.is_indexed() {
+                    let _ = write!(s, "#{}", tl.index);
+                }
+                let _ = write!(s, "@{}", pos(tl.loc));
+                if let Some(spec) = tl.spec {
+                    s.push_str(" in=");
+                    Self::write_spec_decl(spec, ast, canon, pos, &mut s);
+                }
+                s
+            }
+            SelectionPlace::Subst(parent) => format!("subst:{}", headers[parent.index()]),
         }
     }
 
@@ -2436,5 +2714,194 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises bidirectional links, rekeying, drop, and truncation together"
+    )]
+    fn selection_attempt_links_bidirectional_rekey_drop_and_truncate() {
+        use super::super::{
+            DeductionStep, RefLookup, SelectionPlace, SpecRef, SubstAccountCommit, TokenLessCause,
+            TokenLessRole, TokenLessSelection,
+        };
+        use crate::ids::ExprId;
+
+        // Off: zero allocations and no links recorded.
+        let mut off = table(false);
+        let w_off = dep_entry(&mut off);
+        off.link_selection_attempt(SelectionPlace::Written(w_off), SubstKeyId::from_index(0));
+        assert!(off.subst_attempts_at(SelectionPlace::Written(w_off)).is_empty());
+        assert_eq!(off.subst_mem(), (0, 0));
+
+        // On: commit an Alias key (not linkable as target), a PartialMatch key,
+        // and two Deduction keys (k1 will be dropped on truncate, k2 survives and remaps).
+        let mut t = table(true);
+        let e0 = dep_entry(&mut t);
+        let w_place0 = SelectionPlace::Written(e0);
+        let alias = t
+            .commit_subst(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(1),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let pm = t
+            .commit_subst(
+                SubstKind::PartialMatch,
+                SubstOutcome::Substituted,
+                DeclId::new(2),
+                ArgListId::new(2),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let ded_extra = DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode();
+        let ded_acct = SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() };
+
+        // Mark before e1 + temporary keys/places.
+        let mark = t.mark(10);
+        let e1 = dep_entry(&mut t);
+        let ded_dropped = t
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                DeclId::new(3),
+                ArgListId::new(3),
+                ded_extra,
+                &[SubstRef {
+                    entry: e1,
+                    entity: None,
+                    found: None,
+                    adl: None,
+                    udir: None,
+                    naming_class: None,
+                    routes: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                }],
+                &[],
+                ded_acct,
+            )
+            .unwrap();
+        let ded_kept = t
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                DeclId::new(4),
+                ArgListId::new(4),
+                ded_extra,
+                &[],
+                &[],
+                ded_acct,
+            )
+            .unwrap();
+
+        // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
+        t.link_selection_attempt(w_place0, alias);
+        t.link_selection_attempt(SelectionPlace::Subst(ded_kept), ded_kept);
+        assert!(t.subst_attempts_at(w_place0).is_empty());
+
+        // Forward and reverse links, dedup, One -> Many.
+        t.link_selection_attempt(w_place0, pm);
+        t.link_selection_attempt(w_place0, pm);
+        t.link_selection_attempt(w_place0, ded_dropped);
+        t.link_selection_attempt(w_place0, ded_kept);
+        t.link_selection_attempt(SelectionPlace::Subst(alias), ded_kept);
+        t.link_selection_attempt(SelectionPlace::Written(e1), ded_kept);
+        assert_eq!(t.subst_attempts_at(w_place0), &[pm, ded_dropped, ded_kept]);
+        assert_eq!(
+            t.subst_attempt_places(ded_kept),
+            &[w_place0, SelectionPlace::Subst(alias), SelectionPlace::Written(e1)]
+        );
+
+        // Spec drop & merge rekeying.
+        let s1 = t.push_spec(SpecRef {
+            entry: e0,
+            spec: DeclId::new(5),
+            entity: Some(DeclId::new(6)),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        let s2 = t.push_spec(SpecRef {
+            entry: e0,
+            spec: DeclId::new(7),
+            entity: Some(DeclId::new(6)),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        t.link_selection_attempt(SelectionPlace::Spec(s2), pm);
+        // Merging s2 into s1 moves the link to s1.
+        let merged = t.update_spec(s2, |r| r.spec = DeclId::new(5));
+        assert_eq!(merged, s1);
+        assert!(t.subst_attempts_at(SelectionPlace::Spec(s2)).is_empty());
+        assert_eq!(t.subst_attempts_at(SelectionPlace::Spec(s1)), &[pm]);
+        // Dropping s1 drops its link cleanly.
+        t.drop_specs_since(0, |d| d == DeclId::new(5));
+        assert!(t.subst_attempts_at(SelectionPlace::Spec(s1)).is_empty());
+        assert_eq!(t.subst_attempt_places(pm), &[w_place0]);
+
+        // TokenLess rekey merge & drop.
+        let tl_row = TokenLessSelection {
+            cause: TokenLessCause::Expr(ExprId::new(1)),
+            loc: Loc::from_raw(10),
+            holder: None,
+            spec: None,
+            entity: Some(DeclId::new(8)),
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: 0,
+            role: TokenLessRole::ConvertingCtor,
+            how: RefLookup::Member,
+            flags: 0,
+        };
+        let tl1 = t.push_token_less(tl_row).unwrap();
+        let tl2 = t
+            .push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Expr(ExprId::new(2)),
+                ..tl_row
+            })
+            .unwrap();
+        t.link_selection_attempt(SelectionPlace::TokenLess(tl2), ded_kept);
+        t.replace_token_less_cause(
+            TokenLessCause::Expr(ExprId::new(2)),
+            TokenLessCause::Expr(ExprId::new(1)),
+        );
+        assert!(t.subst_attempts_at(SelectionPlace::TokenLess(tl2)).is_empty());
+        assert_eq!(t.subst_attempts_at(SelectionPlace::TokenLess(tl1)), &[ded_kept]);
+
+        // Truncate rolls back e1, tl1, and ded_dropped, and remaps ded_kept!
+        t.truncate(mark);
+        let ded_kept_remapped = t
+            .subst_key_of(SubstKind::Deduction, DeclId::new(4), ArgListId::new(4), ded_extra)
+            .expect("surviving deduction key remapped");
+        assert_ne!(ded_kept_remapped, ded_kept);
+        assert_eq!(t.subst_attempts_at(w_place0), &[pm, ded_kept_remapped]);
+        assert_eq!(t.subst_attempts_at(SelectionPlace::Subst(alias)), &[ded_kept_remapped]);
+        assert!(t.subst_attempts_at(SelectionPlace::Written(e1)).is_empty());
+        assert!(t.subst_attempts_at(SelectionPlace::TokenLess(tl1)).is_empty());
+        let mut places = t.subst_attempt_places(ded_kept_remapped).to_vec();
+        places.sort_unstable();
+        assert_eq!(places, vec![w_place0, SelectionPlace::Subst(alias)]);
     }
 }

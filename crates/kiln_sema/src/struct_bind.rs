@@ -950,6 +950,10 @@ impl Sema<'_, '_> {
     /// initializer. `Some(false)` when only the `get` call failed: clang
     /// recovers it (a `RecoveryExpr`) and goes on to the next binding;
     /// `None` stops the decomposition.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "decomposes one tuple structured binding with attempt linking"
+    )]
     fn decompose_tuple_binding(&mut self, tc: &TupleCtx, i: usize, b: DeclId) -> Option<bool> {
         let TupleCtx { v, dty, lref, member_get, get, ctx, lexical, vspec } = *tc;
         let loc = self.ast.decls.get(b).loc();
@@ -999,7 +1003,12 @@ impl Sema<'_, '_> {
                 loc,
             );
             let saved = self.ovl.binding_get.replace(ule);
+            let collecting = self.push_attempt_collector();
             let call = self.act_on_call(ule, &[e], loc, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(call, attempts);
+            }
             self.ovl.binding_get = saved;
             // The lookup is argument-dependent only ([dcl.struct.bind]/4),
             // so the function is clang's `IsADLCandidate` (dumped `adl`).
@@ -1023,7 +1032,23 @@ impl Sema<'_, '_> {
             return Some(false);
         }
         if self.records_written_refs() {
+            let saved_tl = self.key_scopes.last_token_less.take();
             self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
+            let tl = self.key_scopes.last_token_less.take();
+            if self.key_scopes.last_token_less.is_none() {
+                self.key_scopes.last_token_less = saved_tl;
+            }
+            let attempts = self.take_expr_attempts(call);
+            if !attempts.is_empty() {
+                if let Some(tl_id) = tl {
+                    self.attach_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl_id),
+                        attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
         }
         let is_lvalue = self.ast.exprs.get(call).value_category() == ValueCategory::LValue;
         let ref_ty = if is_lvalue {

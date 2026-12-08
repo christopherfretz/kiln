@@ -5,4 +5,5 @@
 16:15-16:16  nns  'P' -> P@9:27 in=static_assert@16:1
 16:24-16:25  expr  'v' -> P<char>::v@10:20 q=16:15 in=static_assert@16:1
 keys  key=partial:P@12:27<int *> rows=0 unaccounted=0
+keys  key=partial:P@12:27<int *> place=written:nns@15:15
 keys  key=partial:P@12:27<int *> root[0]=int *

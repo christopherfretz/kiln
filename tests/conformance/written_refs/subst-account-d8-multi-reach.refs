@@ -26,14 +26,18 @@
 25:15-25:16  nns  'P' -> P@16:41 in=static_assert@25:1
 25:27-25:28  expr  'v' -> P<L<A, A>>::v@20:24 q=25:15 in=static_assert@25:1
 keys  key=partial:P@19:31<L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:P@19:31<L<pack<>...>, void> place=written:nns@22:15
 keys  key=partial:P@19:31<L<pack<>...>, void> root[0]=L<>
 keys  key=partial:P@19:31<L<pack<>...>, void> root[1]=void_t<>
 keys  key=partial:P@19:31<L<pack<A, A>...>, void> rows=1 unaccounted=0
+keys  key=partial:P@19:31<L<pack<A, A>...>, void> place=written:nns@25:15
 keys  key=partial:P@19:31<L<pack<A, A>...>, void> root[0]=L<A, A>
 keys  key=partial:P@19:31<L<pack<A, A>...>, void> root[1]=void_t<typename A::X, typename A::X>
 keys  key=partial:P@19:31<L<pack<A, B>...>, void> rows=2 unaccounted=0
+keys  key=partial:P@19:31<L<pack<A, B>...>, void> place=written:nns@24:15
 keys  key=partial:P@19:31<L<pack<A, B>...>, void> root[0]=L<A, B>
 keys  key=partial:P@19:31<L<pack<A, B>...>, void> root[1]=void_t<typename A::X, typename B::X>
 keys  key=partial:P@19:31<L<pack<A>...>, void> rows=1 unaccounted=0
+keys  key=partial:P@19:31<L<pack<A>...>, void> place=written:nns@23:15
 keys  key=partial:P@19:31<L<pack<A>...>, void> root[0]=L<A>
 keys  key=partial:P@19:31<L<pack<A>...>, void> root[1]=void_t<typename A::X>

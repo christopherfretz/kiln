@@ -15,5 +15,6 @@
 28:28-28:29  expr  'v' -> N<int, int>::v@23:20 q=28:15 in=static_assert@28:1
 keys  key=partial:N@25:27<int, int> rows=1 unaccounted=0 failed
 keys  key=partial:N@25:27<int, int> fail=sema_nested_name_spec_non_tag at=25:44
+keys  key=partial:N@25:27<int, int> place=written:nns@28:15
 keys  key=partial:N@25:27<int, int> root[0]=int
 keys  key=partial:N@25:27<int, int> root[1]=failed

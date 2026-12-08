@@ -82,6 +82,10 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Substitutes into `e`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles shared fast path, FP scopes, and written-ref/attempt bookkeeping"
+    )]
     pub fn expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
         // A non-dependent overloaded member access (`M(1).f` called with
         // dependent arguments) is formed again too: resolving its call
@@ -163,6 +167,31 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
                 let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let leftover = self.sema.take_expr_attempts(r);
+                if !leftover.is_empty() {
+                    if !self.sema.key_scopes.scopes.is_empty()
+                        || !self.sema.key_scopes.attempt_collectors.is_empty()
+                    {
+                        self.sema.propagate_selection_attempts(leftover);
+                    } else {
+                        let eloc = self.sema.ast.exprs.get(e).loc();
+                        if let Some(id) = self.sema.written_ref_at_loc(eloc, |_, w| {
+                            matches!(
+                                w.role,
+                                kiln_ast::written_refs::RefRole::Operator
+                                    | kiln_ast::written_refs::RefRole::Expr
+                                    | kiln_ast::written_refs::RefRole::Member
+                            )
+                        }) {
+                            self.sema.attach_selection_attempts(
+                                kiln_ast::written_refs::SelectionPlace::Written(id),
+                                leftover,
+                            );
+                        } else {
+                            self.sema.propagate_selection_attempts(leftover);
+                        }
+                    }
+                }
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
             } else {
                 self.sema.note_written_spec_failed(e, errors);

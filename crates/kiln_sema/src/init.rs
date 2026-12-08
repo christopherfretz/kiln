@@ -432,13 +432,26 @@ impl Sema<'_, '_> {
         if let Some(n) = param_note {
             site.sites.deleted_as = DeletedAs::Param(n);
         }
+        let collecting = (style == InitStyle::CopyList) && self.push_attempt_collector();
         let res = self.construct_class(ty, &args, style, site);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut tl_id = None;
         if self.records_written_refs()
             && style == InitStyle::CopyList
             && let Some(c) = res
             && !self.is_err_expr(c)
         {
-            self.note_token_less_converting_ctor(c, c);
+            tl_id = self.note_token_less_converting_ctor(c, c);
+        }
+        if !attempts.is_empty() {
+            if let Some(id) = tl_id {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
         res
     }
@@ -760,6 +773,7 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
         let mut set = self.begin_set(SetKind::ListCtor { phase: 1 }, at);
@@ -771,11 +785,21 @@ impl Sema<'_, '_> {
         if set.viable().next().is_none() {
             self.end_set(set);
             self.ovl.lists.pop();
+            if collecting {
+                let attempts = self.pop_attempt_collector();
+                let entity = self.ctor_entity.map_or(crate::class::InitEntity::Var, |(x, _)| x);
+                self.attach_class_ctor_attempts(class, at, entity, attempts);
+            }
             return None;
         }
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            let entity = self.ctor_entity.map_or(crate::class::InitEntity::Var, |(x, _)| x);
+            self.attach_class_ctor_attempts(class, at, entity, attempts);
+        }
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
             // initializer-list constructors without a best one make the
@@ -2713,9 +2737,20 @@ impl Sema<'_, '_> {
                             self.ast.first(x) != self.ast.first(r)
                                 && !conv::is_derived_from(self, x, r)
                                 && {
+                                    let collecting = self.push_attempt_collector();
                                     let a = self.arg_info(e);
                                     let opts = crate::overload::IcsOptions::NONE;
-                                    self.try_implicit_conversion(&a, ty, opts).is_bad()
+                                    let bad = self.try_implicit_conversion(&a, ty, opts).is_bad();
+                                    if collecting {
+                                        let attempts = self.pop_attempt_collector();
+                                        self.attach_class_ctor_attempts(
+                                            r,
+                                            at,
+                                            crate::class::InitEntity::Var,
+                                            attempts,
+                                        );
+                                    }
+                                    bad
                                 }
                         })
                         && !self.is_error_type(ety)

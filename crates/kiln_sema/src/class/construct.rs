@@ -140,15 +140,18 @@ impl Sema<'_, '_> {
         // copy constructor for a derived-class source), and a failure
         // lists them.
         let style = if direct { InitStyle::Direct } else { InitStyle::Copy };
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, std::slice::from_ref(&e), style);
+        let loc = if direct { entity_at } else { at };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.attach_class_ctor_attempts(class, loc, entity, attempts);
+        }
         let call = CtorCall {
             info: ConstructInfo { kind: ck, ..ConstructInfo::COMPLETE },
             rparen,
             ..CtorCall::new(std::slice::from_ref(&e))
         };
-        // A direct-initialization is at the entity (the variable, the
-        // cast), as clang's construct location.
-        let loc = if direct { entity_at } else { at };
         let built = self.use_ctor(sel, to, class, k, call, loc, entity, sites);
         let Some(c) = built else {
             return Some(self.recover(to, &[e], at));
@@ -190,7 +193,12 @@ impl Sema<'_, '_> {
             (entity, ck),
             (InitEntity::Base { .. }, _) | (_, ConstructionKind::Delegating)
         );
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor_ex(class, args, style, actual);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.attach_class_ctor_attempts(class, loc, entity, attempts);
+        }
         if sel == Selected::Missing
             && style == InitStyle::Direct
             && !args.is_empty()
@@ -288,15 +296,20 @@ impl Sema<'_, '_> {
         // conversion direct-initializes ([dcl.init]/17.6.3 in C++14):
         // an explicit copy constructor is a candidate.
         let style = if direct || second_step { InitStyle::Direct } else { InitStyle::Copy };
+        let collecting = self.push_attempt_collector();
         let sel =
             self.resolve_ctor_opts(class, std::slice::from_ref(&e), style, false, second_step);
+        let loc = if direct { entity_at } else { at };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.attach_class_ctor_attempts(class, loc, entity, attempts);
+        }
         let temp_copy = second_step.then_some(match ctx {
             ConvCtx::Argument => 1,
             ConvCtx::Return => 3,
             _ => 0,
         });
         let call = CtorCall { temp_copy, ..CtorCall::new(std::slice::from_ref(&e)) };
-        let loc = if direct { entity_at } else { at };
         if let Selected::Found(c) | Selected::Deleted(c) = sel {
             let _ = self.elided_ctors.insert(e, c);
         }
@@ -325,7 +338,12 @@ impl Sema<'_, '_> {
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
         let (entity, kind) = self.take_ctor_entity();
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, &[], InitStyle::Direct);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.attach_class_ctor_attempts(class, loc, entity, attempts);
+        }
         let call = CtorCall {
             value_init: true,
             info: ConstructInfo { kind, ..ConstructInfo::COMPLETE },

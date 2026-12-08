@@ -89,6 +89,89 @@ impl Sema<'_, '_> {
     /// a class or enumeration operand an `UNRESOLVED` entry. A dependent
     /// operator in a template pattern that could select a function gets a
     /// `DEPENDENT` entry, its rows made by each instantiation (§18.13.6).
+    /// Attaches stashed expression attempts to every `WrittenRefId` pushed since
+    /// `before`, or propagates them if no entry was created (WP-4790).
+    fn finish_written_oper_attempts(
+        &mut self,
+        before: usize,
+        mut attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
+        extra: ExprId,
+    ) {
+        let more = self.take_expr_attempts(extra);
+        if !more.is_empty() {
+            for &k in &more {
+                if !attempts.contains(&k) {
+                    attempts.push(k);
+                }
+            }
+            self.recycle_attempt_vec(more);
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let after = self.ast.written_refs.len();
+        if before < after {
+            for i in before..after {
+                if let Some((id, _)) = self.ast.written_refs.entry_id_at(i) {
+                    self.ast.written_refs.link_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                        &attempts,
+                    );
+                }
+            }
+            self.recycle_attempt_vec(attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
+    /// Attaches stashed expression attempts to every live `SpecRefId` pushed
+    /// since `before`, or propagates them if no spec row was created (WP-4790).
+    fn finish_spec_oper_attempts(
+        &mut self,
+        before: usize,
+        mut attempts: Vec<kiln_ast::written_refs::SubstKeyId>,
+        extra: ExprId,
+    ) {
+        let more = self.take_expr_attempts(extra);
+        if !more.is_empty() {
+            for &k in &more {
+                if !attempts.contains(&k) {
+                    attempts.push(k);
+                }
+            }
+            self.recycle_attempt_vec(more);
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let after = self.ast.written_refs.spec_len_raw();
+        let mut linked = false;
+        for i in before..after {
+            if let Some((sid, _)) = self.ast.written_refs.spec_id_at(i) {
+                self.ast.written_refs.link_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Spec(sid),
+                    &attempts,
+                );
+                if let Some(scope) = self.key_scopes.scopes.last_mut() {
+                    for &k in &attempts {
+                        if !scope.sfinae_attempt_keys.contains(&k) {
+                            scope.sfinae_attempt_keys.push(k);
+                        }
+                    }
+                }
+                linked = true;
+            }
+        }
+        if linked {
+            self.recycle_attempt_vec(attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
     pub fn note_written_operator(
         &mut self,
         e: ExprId,
@@ -100,12 +183,15 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
         }
+        let attempts = self.take_expr_attempts(e);
+        let before = self.ast.written_refs.len();
         let x = self.written_oper_peel(e);
         let n = *self.ast.exprs.get(x);
         if n.is_type_dependent() && !self.is_err_expr(x) {
             if self.written_oper_may_select(x, close, operands) {
                 self.push_written_dependent_oper(x, 0, tok, close, None);
             }
+            self.finish_written_oper_attempts(before, attempts, x);
             return;
         }
         match n.kind() {
@@ -132,6 +218,7 @@ impl Sema<'_, '_> {
             _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, at, close, operands),
             _ => self.note_written_oper_builtin(x, tok, at, close, operands),
         }
+        self.finish_written_oper_attempts(before, attempts, x);
     }
 
     /// Records the `->` at `tok` of the class member access `e` whose
@@ -173,15 +260,21 @@ impl Sema<'_, '_> {
             cur = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next();
         }
         if chain.is_empty() {
+            let before = self.ast.written_refs.len();
             if let Some(id) = self.push_written_oper_unresolved(tok, Loc::INVALID) {
                 let rs = self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]);
                 self.ast.written_refs.set_routes(id, rs);
             }
+            let attempts = self.take_expr_attempts(base);
+            self.finish_written_oper_attempts(before, attempts, e);
             return;
         }
         // The outermost call is the last applied.
         for &c in chain.iter().rev() {
+            let before = self.ast.written_refs.len();
             self.push_written_oper_call(c, tok, Loc::INVALID, 0, OO::Arrow, &[]);
+            let attempts = self.take_expr_attempts(c);
+            self.finish_written_oper_attempts(before, attempts, base);
         }
     }
 
@@ -265,6 +358,7 @@ impl Sema<'_, '_> {
             };
             Some((rs, None))
         };
+        let before = self.ast.written_refs.len();
         for &range in suffixes {
             let r = self.push_written_ref(
                 range,
@@ -282,6 +376,8 @@ impl Sema<'_, '_> {
             }
             debug_assert!(r.is_some(), "recording is on");
         }
+        let attempts = self.take_expr_attempts(e);
+        self.finish_written_oper_attempts(before, attempts, x);
     }
 
     /// Records the keyword of the new- or delete-expression `e` the parser
@@ -302,10 +398,13 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
         }
+        let attempts = self.take_expr_attempts(e);
+        let before = self.ast.written_refs.len();
         let x = self.written_oper_peel(e);
         let mut kids = Vec::new();
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
         if kids.iter().any(|&k| self.contains_errors(k)) {
+            self.finish_written_oper_attempts(before, attempts, x);
             return;
         }
         let q = match colon {
@@ -314,6 +413,7 @@ impl Sema<'_, '_> {
         };
         if self.is_err_expr(x) {
             self.push_written_ref(tok, None, None, RefRole::Operator, q, REF_UNRESOLVED);
+            self.finish_written_oper_attempts(before, attempts, x);
             return;
         }
         match self.written_alloc_fn(x) {
@@ -335,6 +435,7 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        self.finish_written_oper_attempts(before, attempts, x);
     }
 
     /// Records the `co_await` keyword `tok` of the await-expression `e`
@@ -356,6 +457,8 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
         }
+        let attempts = self.take_expr_attempts(e);
+        let before = self.ast.written_refs.len();
         let x = self.written_oper_peel(e);
         let mut kids = Vec::new();
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
@@ -363,6 +466,7 @@ impl Sema<'_, '_> {
             ExprKind::DependentCoawaitExpr => {
                 let o = self.ast.exprs.coawait_operand(x, &self.ast.lists);
                 if self.contains_errors(o) {
+                    self.finish_written_oper_attempts(before, attempts, x);
                     return;
                 }
                 let Some(id) = self.push_written_ref(
@@ -373,6 +477,7 @@ impl Sema<'_, '_> {
                     RefQualifier::NONE,
                     REF_DEPENDENT,
                 ) else {
+                    self.finish_written_oper_attempts(before, attempts, x);
                     return;
                 };
                 self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
@@ -428,6 +533,7 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        self.finish_written_oper_attempts(before, attempts, x);
     }
 
     /// The `operator co_await` call of the resolved await-expression `x`
@@ -754,11 +860,15 @@ impl Sema<'_, '_> {
         } else {
             self.written_row_keys(w, node)
         };
+        let before = self.ast.written_refs.spec_len_raw();
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
             }
         }
+        let attempts = self.take_expr_attempts(rebuilt);
+        let extra = self.written_oper_peel(rebuilt);
+        self.finish_spec_oper_attempts(before, attempts, extra);
         if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
@@ -792,11 +902,15 @@ impl Sema<'_, '_> {
         } else {
             self.written_row_keys(w0, node)
         };
+        let before = self.ast.written_refs.spec_len_raw();
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(w, slot, keys, pattern, r, &picks);
             }
         }
+        let attempts = self.take_expr_attempts(r);
+        let extra = self.written_oper_peel(r);
+        self.finish_spec_oper_attempts(before, attempts, extra);
         if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 

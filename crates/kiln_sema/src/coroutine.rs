@@ -542,6 +542,7 @@ impl Sema<'_, '_> {
         if let Some(id) = ord {
             self.oper_override = Some((crate::overload::oper::OperCands::Set(id), true));
         }
+        let collecting = self.push_attempt_collector();
         let res = self.try_overloaded_operator(
             OperForm::Unary(UnaryOp::Coawait),
             &[e],
@@ -549,12 +550,17 @@ impl Sema<'_, '_> {
             loc,
             Loc::INVALID,
         );
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         self.oper_override = prev;
-        match res {
+        let out = match res {
             OperResult::Done(x) => x,
             OperResult::Converted(v) => v.first().copied().unwrap_or(e),
             OperResult::Builtin | OperResult::BuiltinNotes(_) => e,
+        };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(out, attempts);
         }
+        out
     }
 
     /// `std::coroutine_handle<P>::from_address(__builtin_coro_frame())`

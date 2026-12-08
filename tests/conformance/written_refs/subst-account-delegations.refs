@@ -81,24 +81,31 @@ keys  key=alias:AOuter@13:26<S> root[0]=A1<S>
 keys  key=default:DDep@19:52<S>#1 rows=1 unaccounted=0
 keys  key=default:DDep@19:52<S>#1 root[0]=typename S::X
 keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0
+keys  key=partial:PAlias@37:27<S, int> place=written:nns@77:15
 keys  key=partial:PAlias@37:27<S, int> root[0]=S
 keys  key=partial:PAlias@37:27<S, int> root[1]=A1<S>
 keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=0
+keys  key=partial:PConceptDep@58:27<S, true> place=written:nns@80:15
 keys  key=partial:PConceptDep@58:27<S, true> root[0]=S
 keys  key=partial:PConceptDep@58:27<S, true> root[1]=HasX<S>
 keys  key=partial:PConceptTriv@51:27<S, true> rows=0 unaccounted=0
+keys  key=partial:PConceptTriv@51:27<S, true> place=written:nns@79:15
 keys  key=partial:PConceptTriv@51:27<S, true> root[0]=S
 keys  key=partial:PConceptTriv@51:27<S, true> root[1]=TrueC<S>
 keys  key=partial:PDefDep@72:27<S, void> rows=1 unaccounted=0
+keys  key=partial:PDefDep@72:27<S, void> place=written:nns@82:15
 keys  key=partial:PDefDep@72:27<S, void> root[0]=S
 keys  key=partial:PDefDep@72:27<S, void> root[1]=void_t<typename DDep<S>::type>
 keys  key=partial:PDefTriv@65:27<S, void> rows=1 unaccounted=0
+keys  key=partial:PDefTriv@65:27<S, void> place=written:nns@81:15
 keys  key=partial:PDefTriv@65:27<S, void> root[0]=S
 keys  key=partial:PDefTriv@65:27<S, void> root[1]=void_t<typename DTriv<S>::type>
 keys  key=partial:PNestedAlias@44:27<S, int> rows=0 unaccounted=0
+keys  key=partial:PNestedAlias@44:27<S, int> place=written:nns@78:15
 keys  key=partial:PNestedAlias@44:27<S, int> root[0]=S
 keys  key=partial:PNestedAlias@44:27<S, int> root[1]=AOuter<S>
 keys  key=partial:PTriv@30:8<S, void> rows=1 unaccounted=0
+keys  key=partial:PTriv@30:8<S, void> place=written:nns@76:15
 keys  key=partial:PTriv@30:8<S, void> root[0]=S
 keys  key=partial:PTriv@30:8<S, void> root[1]=void_t<type_identity_t<typename S::X>>
 keys  key=sat:HasX@15:28<S> rows=1 unaccounted=0

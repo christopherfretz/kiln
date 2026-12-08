@@ -425,6 +425,10 @@ impl Sema<'_, '_> {
     /// Resolves the call of the overloaded member access `callee`
     /// (possibly parenthesized) with `args`: the member access naming the
     /// best viable function, or `None` after diagnosing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "resolves overloaded member calls and attaches candidate attempt links"
+    )]
     pub(crate) fn resolve_member_call(
         &mut self,
         callee: ExprId,
@@ -433,6 +437,9 @@ impl Sema<'_, '_> {
     ) -> Option<ExprId> {
         let x = self.member_overload(callee)?;
         let m = self.ovl.members.remove(&x)?;
+        let wref = self.pending_written_ref(x);
+        let wspec = wref.is_none() && self.pending_written_spec(x);
+        let collecting = self.push_attempt_collector();
         let loc = self.ast.exprs.get(x).loc();
         let name = m.name;
         let quals = self.ast.types.effective_quals(m.obj_ty);
@@ -505,12 +512,37 @@ impl Sema<'_, '_> {
             (c.func(), c.found)
         });
         self.end_set(set);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let Some((d, f)) = won else {
             self.discard_explicit_nttp_resolutions(m.targs);
+            self.stash_expr_attempts(x, attempts);
             self.fail_written_member_call(x, name, m.implicit && m.nns.is_none());
             return None;
         };
+        if wspec {
+            self.ast.written_refs.watch_spec_last(x);
+        }
         self.resolve_written_ref(x, d, Some(f), Some(m.naming));
+        if let Some(w) = wref {
+            self.attach_selection_attempts(
+                kiln_ast::written_refs::SelectionPlace::Written(w),
+                attempts,
+            );
+        } else if wspec {
+            let sid = self.ast.written_refs.take_spec_last(x);
+            let _ = self.ast.written_refs.take_subst_last(x);
+            self.ast.written_refs.unwatch_spec_last(x);
+            if let Some(id) = sid {
+                self.attach_selection_attempts(
+                    kiln_ast::written_refs::SelectionPlace::Spec(id),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
         let e = self.finish_member_winner(&m, d, f, loc);
         self.keep_template_id_end(x, e);
         self.ovl.resolved_member = Some(e);

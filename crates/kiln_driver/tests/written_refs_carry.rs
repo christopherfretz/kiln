@@ -1063,10 +1063,11 @@ static_assert(__is_same(P<S>::Result, int));\n";
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
-        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines.len(), 7, "{}", out.stdout);
         assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
+        assert!(lines[3].starts_with(&format!("keys  {key} place=")), "{}", lines[3]);
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
-            assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
+            assert_eq!(lines[4 + i], format!("keys  {key} root[{i}]={root}"));
         }
         lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
     };
@@ -7580,4 +7581,104 @@ void use_fp() {
         via_pch.stdout
     );
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+}
+
+/// WP-4790: selection-place attempt links (including repeated committed
+/// `Deduction` and `PartialMatch` keys tried in the producer and reused in the
+/// consumer) round-trip identically through PCH snapshots (`FORMAT_VERSION` 272)
+/// and native module declaration images (`IMAGE_VERSION` 180).
+#[test]
+fn wp4790_selection_place_attempts_round_trip_through_pch_and_module_image() {
+    let dir = scratch("wp4790-place-attempts-carry");
+    let body = "\
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+using CarryFail = EnableIf<false, int>;
+template <class T> struct Box { static constexpr int v = 0; };
+template <class T> struct Box<const T> { static constexpr int v = 1; };
+struct Stream { Stream &operator<<(int); };
+struct SubStream : Stream {};
+template <class S, class T, typename EnableIf<sizeof(T) == 999, int>::type = 0>
+S &operator<<(S &s, const T &);
+inline void prod_use(SubStream &s) {
+    s << 1;
+    (void)Box<const int>::v;
+}
+";
+    let consumer_body = "\
+void cons_use(SubStream &s) {
+    s << 2;
+    (void)Box<const int>::v;
+}
+";
+    std::fs::write(dir.join("prod.h"), format!("\n\n{body}")).unwrap();
+    std::fs::write(dir.join("prod.cppm"), format!("export module prod;\nexport {{\n{body}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("\n{consumer_body}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import prod;\n{consumer_body}")).unwrap();
+
+    let run = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let place_lines = |out: &Out, src_name: &str| -> Vec<String> {
+        let mut lines: Vec<String> = out
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+            .map(|l| l.replace(src_name, "prod.h").replace("import.cpp", "direct.cpp"))
+            .collect();
+        lines.sort();
+        lines
+    };
+
+    let direct =
+        run(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "prod.h", "direct.cpp"]);
+    let expected = place_lines(&direct, "prod.h");
+    // Must have >=2 places for the repeated `operator<<` Deduction key (producer + consumer)
+    // and >=2 places for the repeated `Box<const int>` PartialMatch key (producer + consumer).
+    assert!(
+        expected.iter().filter(|l| l.contains("key=deduce:")).count() >= 2,
+        "expected >=2 Deduction place= lines across producer and consumer:\n{}",
+        direct.stdout
+    );
+    assert!(
+        expected.iter().filter(|l| l.contains("key=partial:")).count() >= 2,
+        "expected >=2 PartialMatch place= lines across producer and consumer:\n{}",
+        direct.stdout
+    );
+
+    // PCH snapshot round-trip.
+    run(&["-x", "c++-header", "prod.h", "-o", "prod.pch"]);
+    let restored = run(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "prod.pch",
+        "direct.cpp",
+    ]);
+    assert!(
+        restored.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        restored.stderr
+    );
+    assert_eq!(place_lines(&restored, "prod.h"), expected, "PCH place= lines mismatch");
+
+    // Native BMI module image round-trip.
+    run(&["-fkiln-bmi-image", "--precompile", "-x", "c++-module", "prod.cppm", "-o", "prod.pcm"]);
+    let imported = run(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=prod=prod.pcm",
+        "import.cpp",
+    ]);
+    assert!(
+        imported.stderr.contains("imported 'prod' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(place_lines(&imported, "prod.cppm"), expected, "BMI place= lines mismatch");
 }

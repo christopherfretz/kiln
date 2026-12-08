@@ -260,7 +260,11 @@ impl Sema<'_, '_> {
             want.extend_from_slice(&ps[1..]);
             let info = FuncInfo::default();
             let expected = self.ast.types.function(QualType::VOID, &want, info, ExcSpec::None);
-            self.deduce_decl(found, None, expected, loc).ok()?
+            let collecting = self.push_attempt_collector();
+            let res = self.deduce_decl(found, None, expected, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            self.attach_or_stash_loc_attempts(loc, attempts);
+            res.ok()?
         } else {
             found
         };

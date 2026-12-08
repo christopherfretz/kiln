@@ -120,6 +120,7 @@ impl Sema<'_, '_> {
         // clang `LookupSpecialMember`: an argument of the class type (an
         // lvalue for copy, an xvalue for move) without user-defined
         // conversions, and for an assignment an lvalue object.
+        let collecting = self.push_attempt_collector();
         let cty = self.class_type(c);
         let mut set = self.begin_set(SetKind::Normal, Loc::INVALID);
         self.defer_templates(&mut set);
@@ -163,6 +164,15 @@ impl Sema<'_, '_> {
         // Special-member selection keeps no notes.
         if let Some(old) = self.ovl.failed.take() {
             self.end_set(old);
+        }
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.attach_class_ctor_attempts(
+                c,
+                Loc::INVALID,
+                crate::class::InitEntity::Var,
+                attempts,
+            );
         }
         r
     }

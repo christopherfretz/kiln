@@ -130,26 +130,33 @@ spec-miss  52:57 spec=PDepAgg@52:27
 keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=0
 keys  key=default:PReq@62:64<S>#1 root[0]=true
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0
+keys  key=partial:PDepAgg@52:27<Agg, void> place=written:nns@94:15
 keys  key=partial:PDepAgg@52:27<Agg, void> root[0]=Agg
 keys  key=partial:PDepAgg@52:27<Agg, void> root[1]=void_t<decltype(Agg{1, {...}, {...}})>
 keys  key=partial:PDesig@41:8<S, void> rows=13 unaccounted=0
+keys  key=partial:PDesig@41:8<S, void> place=written:nns@93:15
 keys  key=partial:PDesig@41:8<S, void> root[0]=S
 keys  key=partial:PDesig@41:8<S, void> root[1]=void_t<decltype(Agg{S::k, {S::k}, {S::k}}), decltype(Agg{..., {S::k}, {...}}), decltype(pick({S::k}, 1.))>
 keys  key=partial:PLambda@74:8<Agg, void> rows=2 unaccounted=0
+keys  key=partial:PLambda@74:8<Agg, void> place=written:nns@100:15
 keys  key=partial:PLambda@74:8<Agg, void> root[0]=Agg
 keys  key=partial:PLambda@74:8<Agg, void> root[1]=decltype(... , void())
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PPack@84:8<S, List<pack<>...>, void> place=written:nns@101:15
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[0]=S
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[1]=List<>
 keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[2]=void_t<>
 keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> rows=1 unaccounted=0
+keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> place=written:nns@102:15
 keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[0]=S
 keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[1]=List<int>
 keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[2]=void_t<decltype(Agg{int{}, {...}, {...}})>
 keys  key=partial:PReq@65:27<S, true> rows=0 unaccounted=0
+keys  key=partial:PReq@65:27<S, true> place=written:nns@99:15
 keys  key=partial:PReq@65:27<S, true> root[0]=S
 keys  key=partial:PReq@65:27<S, true> root[1]=true
 keys  key=partial:var_desig@59:15<S, void> rows=2 unaccounted=0
+keys  key=partial:var_desig@59:15<S, void> place=written:expr@98:15
 keys  key=partial:var_desig@59:15<S, void> root[0]=S
 keys  key=partial:var_desig@59:15<S, void> root[1]=void_t<decltype(Agg{S::k, {...}, {...}})>
 token-less  90:55  builtin-conversion -> (builtin) in=non_dep_fn@90:24 how=builtin

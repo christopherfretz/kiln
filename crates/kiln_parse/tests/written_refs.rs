@@ -19693,3 +19693,349 @@ void call_fn_attr() {
         });
     }
 }
+
+/// WP-4790: self-contained acceptance test for all three motivating shapes
+/// (rvalue-stream SFINAE `operator<<` + namespace-move control, multi-ctor
+/// converting-constructor overload set across copy/direct/list-init + ADL hook,
+/// and `iterator_range`-style constructor template), plus partial-spec
+/// `PartialMatch` (fresh, delayed-alias completion, and cached reuse),
+/// SFINAE-discarded concept candidates, repeated committed keys linked to
+/// multiple selection places, and zero-overhead non-keys parity.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all WP-4790 acceptance shapes, repeats, partial matches, and namespace-move control"
+)]
+fn wp4790_selection_place_attempt_links_acceptance() {
+    use kiln_ast::written_refs::{RefRole, SelectionPlace, SubstKind, SubstOutcome, TokenLessRole};
+
+    // 1. Rvalue-stream `operator<<` shape (reduced from raw_ostream) + repeats.
+    let stream_src = r#"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <bool B, class T = void> using EnableIfT = typename EnableIf<B, T>::type;
+template <class T> struct IsRef { static constexpr bool value = false; };
+template <class T> struct IsRef<T &> { static constexpr bool value = true; };
+template <class T> struct IsRef<T &&> { static constexpr bool value = true; };
+
+struct BaseStream {
+    BaseStream &operator<<(int);
+    BaseStream &operator<<(const char *);
+};
+struct StringStream : BaseStream {};
+
+template <class OStream, class T>
+EnableIfT<!IsRef<OStream>::value && __is_base_of(BaseStream, OStream), OStream &&>
+operator<<(OStream &&OS, const T &V) {
+    OS << V;
+    return static_cast<OStream &&>(OS);
+}
+
+void toString(int x) {
+    StringStream OS;
+    OS << x;
+    OS << x;
+    OS << "hi";
+}
+"#;
+    // Non-keys mode: zero place links and no `place=` lines in dump.
+    let off_opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: false,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+    with_ast_options(stream_src, &off_opts, 0, |ast, sm| {
+        assert!(ast.selection_attempt_links().next().is_none());
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(!dump.contains(" place="), "non-keys dump must not emit place= lines:\n{dump}");
+    });
+
+    // Keys mode: both `OS << x` places link to the SAME failed rvalue-stream Deduction key.
+    let on_opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx17,
+        ..ParseOptions::default()
+    };
+    with_ast_options(stream_src, &on_opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let shift_places: Vec<SelectionPlace> = refs
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Operator
+                    && sm.span_text(r.range) == Some("<<")
+                    && line_col(sm, r.range.lo).0 >= 22
+            })
+            .map(|(id, _)| SelectionPlace::Written(id))
+            .collect();
+        assert_eq!(shift_places.len(), 3, "expected 3 `<<` places in toString:\n{dump}");
+
+        // First two `OS << x` share the SAME committed failed Deduction key!
+        let k0 = ast.subst_attempts_at(shift_places[0]);
+        let k1 = ast.subst_attempts_at(shift_places[1]);
+        let k2 = ast.subst_attempts_at(shift_places[2]);
+        assert_eq!(k0.len(), 1, "first `OS << x` must link to rvalue operator<< key:\n{dump}");
+        assert_eq!(k1, k0, "second `OS << x` must reuse & link the same committed key:\n{dump}");
+        assert_eq!(k2.len(), 1, "`OS << \"hi\"` must link to its own Deduction key:\n{dump}");
+        assert_ne!(k2[0], k0[0]);
+        assert_eq!(refs.subst_key(k0[0]).kind, SubstKind::Deduction);
+        assert_eq!(refs.subst_key(k0[0]).outcome, SubstOutcome::Failed);
+        let places = ast.subst_attempt_places(k0[0]);
+        assert!(places.contains(&shift_places[0]), "reverse lookup missing place 0:\n{dump}");
+        assert!(places.contains(&shift_places[1]), "reverse lookup missing place 1:\n{dump}");
+        assert!(
+            dump.matches(" place=written:operator@").count() >= 3,
+            "dump must emit deterministic place= lines for all 3 `<<` sites:\n{dump}"
+        );
+    });
+
+    // 2. Namespace-move control: an ADL-only template candidate drops out after moving
+    // a namespace, while the winning `operator<<` selection at the place stays identical.
+    let ns_before = r"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+namespace dom {
+struct Payload {};
+template <class S, class T, typename EnableIf<sizeof(T) == 999, int>::type = 0>
+S &operator<<(S &, const T &);
+}
+struct SubPayload : dom::Payload {};
+struct Sink { Sink &operator<<(const dom::Payload &); };
+void emit(Sink &s, const SubPayload &p) { s << p; }
+";
+    let ns_after = r"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+namespace other {
+template <class S, class T, typename EnableIf<sizeof(T) == 999, int>::type = 0>
+S &operator<<(S &, const T &);
+}
+namespace dom {
+struct Payload {};
+}
+struct SubPayload : dom::Payload {};
+struct Sink { Sink &operator<<(const dom::Payload &); };
+void emit(Sink &s, const SubPayload &p) { s << p; }
+";
+    with_ast_options(ns_before, &on_opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let op_id = refs
+            .iter()
+            .find_map(|(id, r)| {
+                (r.role == RefRole::Operator && sm.span_text(r.range) == Some("<<")).then_some(id)
+            })
+            .expect("`<<` operator entry");
+        let place = SelectionPlace::Written(op_id);
+        let winner = refs.get(op_id).entity.expect("winning Sink::operator<<");
+        assert_eq!(
+            ast.decls.get(winner).name().as_operator(),
+            Some(kiln_ast::names::OverloadedOperator::LessLess)
+        );
+        let attempts = ast.subst_attempts_at(place);
+        assert_eq!(
+            attempts.len(),
+            1,
+            "before move: ADL template candidate must link to `<<`:\n{dump}"
+        );
+        assert_eq!(refs.subst_key(attempts[0]).kind, SubstKind::Deduction);
+        assert_eq!(refs.subst_key(attempts[0]).outcome, SubstOutcome::Failed);
+        assert_eq!(ast.subst_attempt_places(attempts[0]), &[place]);
+    });
+    with_ast_options(ns_after, &on_opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let op_id = refs
+            .iter()
+            .find_map(|(id, r)| {
+                (r.role == RefRole::Operator && sm.span_text(r.range) == Some("<<")).then_some(id)
+            })
+            .expect("`<<` operator entry");
+        let place = SelectionPlace::Written(op_id);
+        let winner = refs.get(op_id).entity.expect("winning Sink::operator<<");
+        assert_eq!(
+            ast.decls.get(winner).name().as_operator(),
+            Some(kiln_ast::names::OverloadedOperator::LessLess)
+        );
+        assert!(
+            ast.subst_attempts_at(place).is_empty(),
+            "after move: dropped ADL candidate leaves zero attempts at the same winning `<<`:\n{dump}"
+        );
+    });
+
+    // 3. Multi-converting-ctor shape (reduced from JSON Value) + ADL `toJson` across
+    // copy-init, direct-init, list-init, and argument copy-init (TokenLess ConvertingCtor).
+    let json_src = r"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <bool B, class T = void> using EnableIfT = typename EnableIf<B, T>::type;
+template <class A, class B> struct IsSame { static constexpr bool value = false; };
+template <class A> struct IsSame<A, A> { static constexpr bool value = true; };
+template <class T> struct IsInt { static constexpr bool value = false; };
+template <> struct IsInt<int> { static constexpr bool value = true; };
+template <class T> struct IsU64 { static constexpr bool value = false; };
+template <> struct IsU64<unsigned long long> { static constexpr bool value = true; };
+template <class T> struct IsFloat { static constexpr bool value = false; };
+template <> struct IsFloat<double> { static constexpr bool value = true; };
+
+struct Value {
+    Value() = default;
+    template <class T, class = EnableIfT<IsSame<T, bool>::value>, bool = false>
+    Value(T) {}
+    template <class T, class = EnableIfT<IsU64<T>::value>>
+    Value(T) {}
+    template <class T, class = EnableIfT<IsInt<T>::value>, class = EnableIfT<!IsSame<T, bool>::value>,
+              class = EnableIfT<!IsU64<T>::value>>
+    Value(T) {}
+    template <class T, class = EnableIfT<IsFloat<T>::value>, double * = nullptr>
+    Value(T) {}
+    template <class T, class = EnableIfT<IsSame<Value, decltype(toJson(*(const T *)nullptr))>::value>,
+              Value * = nullptr>
+    Value(const T &v) : Value(toJson(v)) {}
+};
+
+namespace user {
+struct Item { int k; };
+Value toJson(const Item &x) { return Value(x.k); }
+}
+
+void take(Value);
+void exercise(const user::Item &it) {
+    Value copy_i = 42;
+    Value copy_item = it;
+    Value direct_d(3.5);
+    Value list_b{true};
+    Value copy_list = {it};
+    take(42);
+    take(it);
+    (void)copy_i; (void)copy_item; (void)direct_d; (void)list_b; (void)copy_list;
+}
+";
+    with_ast_options(json_src, &on_opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        // Every Deduction key (all 5 converting ctors across int, double, bool, Item) must be linked.
+        let ded_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert!(ded_keys.len() >= 10, "expected >=10 ctor Deduction keys:\n{dump}");
+        for &(kid, _) in &ded_keys {
+            assert!(
+                !ast.subst_attempt_places(kid).is_empty(),
+                "every JSON Value ctor Deduction key must have >=1 linked place:\n{dump}"
+            );
+        }
+        // Argument copy-init `take(42)` and `take(it)` produce TokenLess(ConvertingCtor) places with linked attempts.
+        let tl_ctor_with_attempts = ast
+            .token_less_entries()
+            .filter(|&(id, r)| {
+                r.role == TokenLessRole::ConvertingCtor
+                    && !ast.subst_attempts_at(SelectionPlace::TokenLess(id)).is_empty()
+            })
+            .count();
+        assert!(
+            tl_ctor_with_attempts >= 2,
+            "expected >=2 TokenLess(ConvertingCtor) places with linked ctor attempts:\n{dump}"
+        );
+        // Repeating `42` in `Value copy_i = 42;` and `take(42);` links the same failed Deduction key to multiple places!
+        let multi_place_ded =
+            ded_keys.iter().any(|&(kid, _)| ast.subst_attempt_places(kid).len() >= 2);
+        assert!(
+            multi_place_ded,
+            "repeated converting-ctor Deduction keys must link to multiple places:\n{dump}"
+        );
+    });
+
+    // 4. `iterator_range`-style constructor template + PartialMatch (fresh, cached reuse,
+    // delayed alias-template completion) + SFINAE-discarded concept satisfaction.
+    let range_and_partial_src = r"
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+
+template <class T> struct RangeIter { using type = int *; };
+template <class T> struct RangeIter<const T> { using type = const int *; };
+template <class T> using RangeIterAlias = RangeIter<T>;
+
+struct Vec { int *begin(); int *end(); };
+struct NotARange {};
+struct BaseBox {};
+template <class T> struct BoxArg : BaseBox { using type = T; };
+
+template <class T> struct HasBegin { static constexpr bool value = false; };
+template <> struct HasBegin<Vec &> { static constexpr bool value = true; };
+
+template <class It>
+struct IterRange {
+    It b, e;
+    template <class Container, typename EnableIf<HasBegin<Container>::value>::type * = nullptr>
+    IterRange(Container &&c) : b(c.begin()), e(c.end()) {}
+    template <class U, class V = typename BoxArg<U>::type>
+    IterRange(BoxArg<U> &&) : b(nullptr), e(nullptr) {}
+    IterRange(const BaseBox &) : b(nullptr), e(nullptr) {}
+    IterRange(It b, It e) : b(b), e(e) {}
+    IterRange(const NotARange &) : b(nullptr), e(nullptr) {}
+};
+
+template <class T> concept IsRangeLike = requires(T &x) { IterRange<int *>(x); };
+static_assert(IsRangeLike<Vec>);
+static_assert(!IsRangeLike<int>);
+
+void use_ranges(Vec &v, int *p, int *q, const NotARange &nr, const BoxArg<int> &ba) {
+    IterRange<int *> r1(v);
+    IterRange<int *> r2(p, q);
+    IterRange<int *> r3(nr);
+    IterRange<int *> r4(static_cast<const BoxArg<int> &&>(ba));
+    // Fresh partial match + cached reuse + alias-template delayed completion.
+    constexpr unsigned sz1 = sizeof(RangeIter<const int>);
+    constexpr unsigned sz2 = sizeof(RangeIter<const int>);
+    constexpr unsigned sz3 = sizeof(RangeIterAlias<const double>);
+    (void)r1; (void)r2; (void)r3; (void)r4; (void)sz1; (void)sz2; (void)sz3;
+}
+";
+    let cxx20_opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+    with_ast_options(range_and_partial_src, &cxx20_opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        // Check PartialMatch for `RangeIter<const int>` is linked to BOTH `sizeof` places!
+        let partial_keys: Vec<_> =
+            refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::PartialMatch).collect();
+        assert!(partial_keys.len() >= 2, "expected >=2 PartialMatch keys:\n{dump}");
+        let reused_partial =
+            partial_keys.iter().any(|&(kid, _)| ast.subst_attempt_places(kid).len() >= 2);
+        assert!(
+            reused_partial,
+            "cached PartialMatch reuse must link to every reuse place:\n{dump}"
+        );
+        // Check `IterRange` rejected/failed Deduction keys (both 2-arg rejected and SFINAE failed).
+        let mut saw_failed = false;
+        let mut saw_rejected = false;
+        let mut saw_subst_place = false;
+        for (kid, k) in refs.subst_keys() {
+            if k.kind == SubstKind::Deduction {
+                if k.outcome == SubstOutcome::Failed {
+                    saw_failed = true;
+                }
+                if k.outcome == SubstOutcome::Rejected {
+                    saw_rejected = true;
+                }
+                let places = ast.subst_attempt_places(kid);
+                assert!(!places.is_empty(), "every Deduction key must be linked:\n{dump}");
+                if places.iter().any(|p| matches!(p, SelectionPlace::Subst(_))) {
+                    saw_subst_place = true;
+                }
+            }
+        }
+        assert!(saw_failed, "expected at least one Failed Deduction key:\n{dump}");
+        assert!(saw_rejected, "expected at least one Rejected Deduction key:\n{dump}");
+        assert!(saw_subst_place, "expected concept Satisfaction Subst place link:\n{dump}");
+    });
+}

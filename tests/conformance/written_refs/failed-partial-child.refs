@@ -23,6 +23,8 @@ keys  key=alias:En@8:24<false> fail=sema_typename_nested_not_found_enable_if at=
 keys  key=partial:S@17:26<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:S@17:26<X, void> fail=child child=alias:En@8:24<false>
 keys  key=partial:S@17:26<X, void> delegation=alias:En@8:24<false>
+keys  key=partial:S@17:26<X, void> place=subst:sat:Selects@19:27<X>
+keys  key=partial:S@17:26<X, void> place=written:nns@19:37
 keys  key=partial:S@17:26<X, void> root[0]=X
 keys  key=partial:S@17:26<X, void> root[1]=failed
 keys  key=sat:Selects@19:27<X> rows=1 unaccounted=0 unsatisfied
