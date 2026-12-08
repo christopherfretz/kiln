@@ -187,7 +187,7 @@ impl Sema<'_, '_> {
                 return None;
             }
         };
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_const(c, EvalContext::converted(at)) {
             Ok(v) => {
                 let rej = self.last_eval_rejected();

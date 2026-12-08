@@ -2436,7 +2436,7 @@ impl Sema<'_, '_> {
         } else {
             c
         };
-        Some(self.act_on_full_expr(c))
+        Some(self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c)))
     }
 
     fn pack_index_may_be_constant(&mut self, index: ExprId) -> bool {

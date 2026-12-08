@@ -751,6 +751,7 @@ impl Sema<'_, '_> {
             false
         } else {
             let prev_override = self.oper_override.take();
+            let saved_uses = self.take_pending_uses();
             let capture = self.open_capture(true);
             let failures = self.failures.get();
             let access_checks = self.access_checks;
@@ -792,6 +793,7 @@ impl Sema<'_, '_> {
             self.failures.set(failures);
             let held = self.close_capture(capture);
             self.refile_stash(held.serial, true);
+            self.restore_pending_uses_discarding(saved_uses);
             self.oper_override = prev_override;
             diff
         };

@@ -955,7 +955,7 @@ impl Sema<'_, '_> {
         let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
         let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
-        let result = substitute(self);
+        let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
         self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);

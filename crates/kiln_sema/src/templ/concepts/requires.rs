@@ -183,6 +183,7 @@ impl Substituter<'_, '_, '_> {
         let mut recs = Vec::new();
         // The requirements are unevaluated operands
         // ([expr.prim.req.general]/2), as in `act_on_requires_expr_start`.
+        let saved_uses = self.sema.take_pending_uses();
         self.sema.enter_unevaluated();
         // Checking a function's constraints from the function, the
         // requirements' source-location builtins are in the body
@@ -217,6 +218,7 @@ impl Substituter<'_, '_, '_> {
                 // `U::type` fails).
                 if !was && dependent && i + 1 < n && self.can_defer_requires(e) {
                     self.sema.exit_unevaluated();
+                    self.sema.restore_pending_uses_discarding(saved_uses);
                     self.sema.srcloc.satisfying = srcloc;
                     self.finish_leading_expr(at, rbrace);
                     return Ok(self.defer_requires(e, &rq, at, rbrace));
@@ -238,6 +240,7 @@ impl Substituter<'_, '_, '_> {
             }
         }
         self.sema.exit_unevaluated();
+        self.sema.restore_pending_uses_discarding(saved_uses);
         self.sema.srcloc.satisfying = srcloc;
         self.finish_leading_expr(at, rbrace);
         if ok && (dependent || pending) {

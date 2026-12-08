@@ -2115,8 +2115,10 @@ impl Sema<'_, '_> {
             return moved;
         }
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, f, None, loc, |s| {
-            let c = s.convert_for_init(moved, ret, ConvCtx::Return);
-            !s.is_err_expr(c)
+            s.discarding_pending_uses(|s| {
+                let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+                !s.is_err_expr(c)
+            })
         });
         match r {
             Some((true, Ok(()))) => moved,
