@@ -178,7 +178,7 @@ pub struct WrittenRefsSection {
 /// folds after the AST's.
 pub const CARRY_SCHEMA_HASH: u64 = <WrittenRefsSection as kiln_snap::Snap>::SCHEMA_HASH;
 
-fn sorted<K: Ord + Copy, V: Copy>(m: &HashMap<K, V>) -> Vec<(K, V)> {
+fn sorted<K: Ord + Copy, V: Copy, S>(m: &HashMap<K, V, S>) -> Vec<(K, V)> {
     let mut v: Vec<(K, V)> = m.iter().map(|(&k, &v)| (k, v)).collect();
     v.sort_unstable_by_key(|&(k, _)| k);
     v
@@ -254,7 +254,11 @@ impl WrittenRefs {
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
-            spec_nodes: sorted(&self.spec_nodes),
+            spec_nodes: {
+                let mut v: Vec<(PatternNode, WrittenRefId)> = self.pattern_nodes().collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
             spec_udirs: sorted(&self.spec_udirs),
             pattern_udir_paths: sorted(&self.pattern_udir_paths),
             spec_ord_routes: sorted(&self.spec_ord_routes),
@@ -581,6 +585,9 @@ impl WrittenRefs {
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),
             last: None,
+            decl_type_nodes: FxHashMap::default(),
+            expr_type_nodes: FxHashMap::default(),
+            expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
             key_place_incomplete,
@@ -643,7 +650,28 @@ impl WrittenRefs {
     /// entry, row and set id in range, every qualifier before the entry
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
-        let subst = Self::subst_from_section(&mut s)?;
+        let mut subst = Self::subst_from_section(&mut s)?;
+        let raw_spec_nodes = std::mem::take(&mut s.spec_nodes);
+        if !raw_spec_nodes.iter().all(|&(_, id)| id.index() < s.entries.len()) {
+            return Err("a written-reference map entry out of range");
+        }
+        let mut spec_nodes = FxHashMap::default();
+        for (node, id) in raw_spec_nodes {
+            match node {
+                PatternNode::DeclType(d) => {
+                    subst.decl_type_nodes.insert(d, id);
+                }
+                PatternNode::ExprType(e) => {
+                    subst.expr_type_nodes.insert(e, id);
+                }
+                PatternNode::ExprRow(e) => {
+                    subst.expr_row_nodes.insert(e, id);
+                }
+                other => {
+                    spec_nodes.insert(other, id);
+                }
+            }
+        }
         let marks = (
             s.marks_on,
             std::mem::take(&mut s.marks),
@@ -651,6 +679,7 @@ impl WrittenRefs {
             std::mem::take(&mut s.inst_decls),
         );
         let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
     }

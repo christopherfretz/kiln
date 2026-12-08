@@ -324,7 +324,8 @@ impl Sema<'_, '_> {
         let arith_or_enum = sets.iter().any(|s| s.arith_or_enum);
         let mut memo = std::mem::take(&mut self.ovl.builtin_memo);
         memo.clear();
-        let mut b = Builder { set, memo: &mut memo, vis, arith_or_enum, sets: &sets };
+        let mut b =
+            Builder { set, memo: &mut memo, vis, arith_or_enum, sets: &sets, arm_attempts: None };
         let n = types.len();
         let ar = self.arith_types(&sets);
         match op {
@@ -490,15 +491,23 @@ impl Sema<'_, '_> {
         &mut self,
         set: &mut OverloadCandidateSet,
         types: [QualType; 2],
+        mut arm_attempts: Option<&mut [crate::written_keys::AttemptBuf; 2]>,
     ) {
         let mut vis = Quals::CONST;
         for &t in &types {
             vis |= self.visible_vr(t);
         }
         let mut sets: Vec<TypeSet> = Vec::with_capacity(2);
-        for &t in &types {
+        for (i, &t) in types.iter().enumerate() {
             let mut s = TypeSet::default();
-            self.add_types_converted_from(&mut s, t, true, false, vis);
+            if let Some(arms) = arm_attempts.as_deref_mut() {
+                let collecting = self.push_attempt_collector();
+                self.add_types_converted_from(&mut s, t, true, false, vis);
+                let got = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                self.merge_attempts(&mut arms[i], got);
+            } else {
+                self.add_types_converted_from(&mut s, t, true, false, vis);
+            }
             sets.push(s);
         }
         if !sets.iter().any(|s| s.non_record) {
@@ -507,7 +516,7 @@ impl Sema<'_, '_> {
         let arith_or_enum = sets.iter().any(|s| s.arith_or_enum);
         let mut memo = std::mem::take(&mut self.ovl.builtin_memo);
         memo.clear();
-        let mut b = Builder { set, memo: &mut memo, vis, arith_or_enum, sets: &sets };
+        let mut b = Builder { set, memo: &mut memo, vis, arith_or_enum, sets: &sets, arm_attempts };
         let mut added: Vec<QualType> = Vec::new();
         for s in &sets {
             let mut tys: Vec<QualType> = s.ptrs.iter().chain(&s.mptrs).copied().collect();
@@ -799,7 +808,17 @@ impl Sema<'_, '_> {
             } else {
                 let a = if i == 0 { b.set.object } else { b.set.args.get(i - 1).copied() };
                 let Some(a) = a else { break };
-                let x = self.try_implicit_conversion(&a, to, opts);
+                let x = if let Some(arms) = b.arm_attempts.as_deref_mut()
+                    && i < 2
+                {
+                    let collecting = self.push_attempt_collector();
+                    let x = self.try_implicit_conversion(&a, to, opts);
+                    let got = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    self.merge_attempts(&mut arms[i], got);
+                    x
+                } else {
+                    self.try_implicit_conversion(&a, to, opts)
+                };
                 b.memo.insert(key, x);
                 x
             };
@@ -855,6 +874,56 @@ impl Sema<'_, '_> {
             }
         }
         Some(out)
+    }
+
+    /// Conditional-operator twin of [`Self::builtin_operand_conversions`]:
+    /// applies each arm's selected user-defined conversion separately, keeping
+    /// each arm's conversion token-less place and any attempts collected while
+    /// building that arm's conversion distinct (`[0]` = true arm, `[1]` = false
+    /// arm).
+    pub(crate) fn builtin_conditional_arm_conversions(
+        &mut self,
+        set: &OverloadCandidateSet,
+        b: u32,
+        ops: [ExprId; 2],
+        arm_attempts: &mut [crate::written_keys::AttemptBuf; 2],
+    ) -> (Option<[ExprId; 2]>, [Option<kiln_ast::written_refs::SelectionPlace>; 2]) {
+        let cand = set.cand(b);
+        let mut out = ops;
+        let mut places = [None, None];
+        let keys_on = self.ast.written_refs.subst_keys_on();
+        for (i, x) in set.ics_of(b).iter().enumerate().take(2) {
+            let e = ops[i];
+            match *x {
+                Ics::UserDefined(u) => {
+                    if let (Some(f), Some(found)) = (u.func, u.found)
+                        && u.via == super::ics::UdcVia::ConvFn
+                    {
+                        let tl_mark =
+                            if keys_on { self.ast.written_refs.token_less_len_raw() } else { 0 };
+                        let collecting = self.push_attempt_collector();
+                        out[i] = self.call_conversion_function(e, f, found, set.loc);
+                        let got =
+                            if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                        self.merge_attempts(&mut arm_attempts[i], got);
+                        if keys_on && self.ast.written_refs.token_less_len_raw() > tl_mark {
+                            places[i] = self
+                                .written_udc_token_less_place_since(tl_mark)
+                                .or_else(|| self.written_any_token_less_place_since(tl_mark));
+                        }
+                    }
+                }
+                Ics::Ambiguous { .. } => {
+                    let info = self.arg_info(e);
+                    let err = self.ambiguous_conversion(&info, cand.builtin[i], IcsOptions::NONE);
+                    let msg = err.diag_at(self, set.loc);
+                    self.emit(msg);
+                    return (None, places);
+                }
+                _ => {}
+            }
+        }
+        (Some(out), places)
     }
 
     /// The notes clang gives a viable built-in candidate `c` (clang
@@ -930,4 +999,5 @@ struct Builder<'b> {
     vis: Quals,
     arith_or_enum: bool,
     sets: &'b [TypeSet],
+    arm_attempts: Option<&'b mut [crate::written_keys::AttemptBuf; 2]>,
 }

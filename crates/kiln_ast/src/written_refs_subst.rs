@@ -1417,6 +1417,8 @@ impl WrittenRefs {
         let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
+        let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
+        let expr_node_slot = (size_of::<(crate::ids::ExprId, WrittenRefId)>() as u64) * 2;
         let (place_many_live, place_many_res) =
             t.attempts_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
                 SmallIds::One(_) => (l, r),
@@ -1456,6 +1458,8 @@ impl WrittenRefs {
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
+            + t.decl_type_nodes.len() as u64 * decl_node_slot
+            + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
             + place_many_live
             + attempt_many_live
             + rlive;
@@ -1481,6 +1485,8 @@ impl WrittenRefs {
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
+            + t.decl_type_nodes.capacity() as u64 * decl_node_slot
+            + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
             + place_many_res
             + attempt_many_res
             + rres;

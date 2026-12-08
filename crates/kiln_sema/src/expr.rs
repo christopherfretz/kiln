@@ -5564,13 +5564,11 @@ impl Sema<'_, '_> {
                 Err(res) => return res,
             }
         } else {
-            (t, f, Vec::new())
+            (t, f, [Vec::new(), Vec::new()])
         };
         let ops = CondOps { c, c2, t, f, loc };
         if let Some(res) = self.same_category_conditional(ops) {
-            if !unify_attempts.is_empty() {
-                self.propagate_selection_attempts(unify_attempts);
-            }
+            self.propagate_cond_arm_attempts(unify_attempts);
             return res;
         }
         // [expr.cond]/6: arms still of different types, one of class
@@ -5589,14 +5587,10 @@ impl Sema<'_, '_> {
             ops
         };
         if let Some(res) = self.arith_conditional(ops) {
-            if !unify_attempts.is_empty() {
-                self.propagate_selection_attempts(unify_attempts);
-            }
+            self.propagate_cond_arm_attempts(unify_attempts);
             return res;
         }
-        if !unify_attempts.is_empty() {
-            self.propagate_selection_attempts(unify_attempts);
-        }
+        self.propagate_cond_arm_attempts(unify_attempts);
         self.other_conditional(ops)
     }
 
@@ -5660,10 +5654,20 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Propagates any leftover per-arm conditional attempts to the enclosing
+    /// collector/scope.
+    fn propagate_cond_arm_attempts(&mut self, [mut a0, a1]: [crate::written_keys::AttemptBuf; 2]) {
+        self.merge_attempts(&mut a0, a1);
+        if !a0.is_empty() {
+            self.propagate_selection_attempts(a0);
+        }
+    }
+
     /// Records a `ConditionalArm` token-less row at `?` location `loc` when
-    /// arm `arm_index` (`0` = true, `1` = false) was converted without emitting
-    /// a UDC or built-in conversion row, and attaches `attempts` to that arm's
-    /// place.
+    /// `-fkiln-written-ref-keys` is enabled, arm `arm_index` (`0` = true,
+    /// `1` = false) was converted without emitting a UDC or built-in
+    /// conversion row, and at least one attempt will link to it; then attaches
+    /// `attempts` to that arm's place.
     #[allow(clippy::too_many_arguments, reason = "conditional-arm conversion place context")]
     fn finish_cond_arm_conversion(
         &mut self,
@@ -5676,6 +5680,10 @@ impl Sema<'_, '_> {
         always_cond_row: bool,
     ) {
         use kiln_ast::written_refs::{SelectionPlace, TokenLessRole};
+        if attempts.is_empty() || !self.ast.written_refs.subst_keys_on() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
         let is_ctor_expr = {
             let mut inner = conv_expr;
             while self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
@@ -5683,14 +5691,26 @@ impl Sema<'_, '_> {
             }
             self.ast.exprs.get(inner).kind() == ExprKind::CXXConstructExpr
         };
-        let has_new_tl =
-            self.records_written_refs() && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
+        let has_new_tl = self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
         let tl_place = if !always_cond_row && !is_ctor_expr && has_new_tl {
             self.written_udc_token_less_place_since(raw_tl_mark)
                 .or_else(|| self.written_any_token_less_place_since(raw_tl_mark))
         } else if !always_cond_row && !is_ctor_expr && self.is_udc_cast_expr(conv_expr) {
             None
-        } else if self.records_written_refs() {
+        } else {
+            // Drop attempts already linked to an enclosing pattern/spec
+            // `ConditionalArm` row before allocating a new row so no empty
+            // `ConditionalArm` row is ever emitted.
+            self.retain_unlinked_for_enclosing_token_less_indexed(
+                loc,
+                TokenLessRole::ConditionalArm,
+                arm_index,
+                &mut attempts,
+            );
+            if attempts.is_empty() {
+                self.recycle_attempt_vec(attempts);
+                return;
+            }
             self.note_token_less_conditional_arm(conv_expr, loc, arm_index)
                 .map(SelectionPlace::TokenLess)
                 .or_else(|| {
@@ -5700,13 +5720,7 @@ impl Sema<'_, '_> {
                         arm_index,
                     )
                 })
-        } else {
-            None
         };
-        if attempts.is_empty() {
-            self.recycle_attempt_vec(attempts);
-            return;
-        }
         if tl_place.is_none() {
             self.retain_unlinked_for_enclosing_token_less_indexed(
                 loc,
@@ -5752,7 +5766,7 @@ impl Sema<'_, '_> {
     ) -> Result<ExprId, ExprId> {
         let CondOps { t, f, loc, .. } = o;
         let arm_place = self.cond_arm_place(arm);
-        let raw_tl_mark = if self.records_written_refs() {
+        let raw_tl_mark = if self.ast.written_refs.subst_keys_on() {
             self.ast.written_refs.token_less_len_raw()
         } else {
             0
@@ -5790,40 +5804,88 @@ impl Sema<'_, '_> {
     /// [expr.cond]/4: the class-type arms converted to match each other
     /// (clang `TryClassUnification` both ways); `Err` carries the
     /// recovery expression after a diagnosed failure.
+    ///
+    /// Attempts are collected per source arm (`[0]` = `l2r` converting `t` to
+    /// `f`'s type, `[1]` = `r2l` converting `f` to `t`'s type) so that both
+    /// `[expr.cond]/4` unification and `[expr.cond]/6` overload fallback link
+    /// each direction's attempts to its source arm's conversion row (or
+    /// `ConditionalArm` row).
     fn unify_class_arms(
         &mut self,
         o: CondOps,
-    ) -> Result<(ExprId, ExprId, crate::written_keys::AttemptBuf), ExprId> {
+    ) -> Result<(ExprId, ExprId, [crate::written_keys::AttemptBuf; 2]), ExprId> {
         let CondOps { c, t, f, loc, .. } = o;
         let (tt, ft) = (self.ety(t), self.ety(f));
-        let collecting = self.push_attempt_collector();
+        let l2r_collecting = self.push_attempt_collector();
         let l2r = self.try_class_unification(t, f);
+        let l2r_attempts = if l2r_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let r2l_collecting = self.push_attempt_collector();
         let r2l = self.try_class_unification(f, t);
-        let try_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let r2l_attempts = if r2l_collecting { self.pop_attempt_collector() } else { Vec::new() };
         let (t, f, leftover) = match (l2r, r2l) {
             (Err(()), _) | (_, Err(())) => {
-                self.propagate_selection_attempts(try_attempts);
+                self.propagate_cond_arm_attempts([l2r_attempts, r2l_attempts]);
                 return Err(self.recover_err(&[c, t, f], loc));
             }
             (Ok(Some(_)), Ok(Some(_))) => {
-                self.propagate_selection_attempts(try_attempts);
+                self.propagate_cond_arm_attempts([l2r_attempts, r2l_attempts]);
                 let msg =
                     self.diag(DiagId::sema_conditional_ambiguous, loc).diff_args(self, tt, ft);
                 self.emit(msg);
                 return Err(self.recover_err(&[c, t, f], loc));
             }
             (Ok(Some(ty)), Ok(None)) => {
-                (self.unify_one_arm(t, ty, 0, o, try_attempts)?, f, Vec::new())
+                let t2 = match self.unify_one_arm(t, ty, 0, o, l2r_attempts) {
+                    Ok(x) => x,
+                    Err(err_expr) => {
+                        if !r2l_attempts.is_empty() {
+                            self.propagate_selection_attempts(r2l_attempts);
+                        }
+                        return Err(err_expr);
+                    }
+                };
+                if !r2l_attempts.is_empty() {
+                    let raw_tl_mark = self.ast.written_refs.token_less_len_raw();
+                    self.finish_cond_arm_conversion(
+                        f,
+                        loc,
+                        1,
+                        raw_tl_mark,
+                        None,
+                        r2l_attempts,
+                        true,
+                    );
+                }
+                (t2, f, [Vec::new(), Vec::new()])
             }
             (Ok(None), Ok(Some(ty))) => {
-                (t, self.unify_one_arm(f, ty, 1, o, try_attempts)?, Vec::new())
+                let f2 = match self.unify_one_arm(f, ty, 1, o, r2l_attempts) {
+                    Ok(x) => x,
+                    Err(err_expr) => {
+                        if !l2r_attempts.is_empty() {
+                            self.propagate_selection_attempts(l2r_attempts);
+                        }
+                        return Err(err_expr);
+                    }
+                };
+                if !l2r_attempts.is_empty() {
+                    let raw_tl_mark = self.ast.written_refs.token_less_len_raw();
+                    self.finish_cond_arm_conversion(
+                        t,
+                        loc,
+                        0,
+                        raw_tl_mark,
+                        None,
+                        l2r_attempts,
+                        true,
+                    );
+                }
+                (t, f2, [Vec::new(), Vec::new()])
             }
-            (Ok(None), Ok(None)) => (t, f, try_attempts),
+            (Ok(None), Ok(None)) => (t, f, [l2r_attempts, r2l_attempts]),
         };
         if self.is_err_expr(t) || self.is_err_expr(f) {
-            if !leftover.is_empty() {
-                self.propagate_selection_attempts(leftover);
-            }
+            self.propagate_cond_arm_attempts(leftover);
             return Err(self.recover_err(&[c, t, f], loc));
         }
         Ok((t, f, leftover))
@@ -5834,70 +5896,51 @@ impl Sema<'_, '_> {
     /// `FindConditionalOverload`). No viable candidate leaves the arms
     /// unchanged (the caller reports them incompatible); `Err` carries
     /// the recovery expression after a diagnosed failure.
+    ///
+    /// Each arm's attempts (`arm_attempts[0]` = true arm `t`, `arm_attempts[1]`
+    /// = false arm `f`) link to that source arm's own conversion token-less
+    /// row (or to `ConditionalArm#0`/`#1` when that arm has no conversion row
+    /// of its own, never falling back to `cond_arm_place` or the opposite arm).
     fn overload_class_arms(
         &mut self,
         o: CondOps,
-        mut carried_attempts: crate::written_keys::AttemptBuf,
+        mut arm_attempts: [crate::written_keys::AttemptBuf; 2],
     ) -> Result<(ExprId, ExprId), ExprId> {
         use crate::overload::{OvlOutcome, SetKind};
         let CondOps { c, t, f, loc, .. } = o;
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let mut set = self.begin_set(SetKind::Normal, loc);
         set.object = Some(self.arg_info(t));
         let mark = self.push_call_args(&mut set, &[f], &[]);
         let types = [self.ety(t), self.ety(f)];
-        self.add_conditional_builtin_candidates(&mut set, types);
+        self.add_conditional_builtin_candidates(
+            &mut set,
+            types,
+            collecting.then_some(&mut arm_attempts),
+        );
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(mark);
         let res = match out {
             OvlOutcome::Success(b) => {
                 let params = set.cand(b).builtin;
-                let conv = self.builtin_operand_conversions(&set, b, &[t, f]);
+                let (conv, udc_places) =
+                    self.builtin_conditional_arm_conversions(&set, b, [t, f], &mut arm_attempts);
                 self.end_set(set);
                 let Some(arms) = conv else {
                     let ovl_attempts =
                         if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                    self.merge_attempts(&mut carried_attempts, ovl_attempts);
-                    self.propagate_selection_attempts(carried_attempts);
+                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+                    self.propagate_cond_arm_attempts(arm_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
                 };
-                let mut out = [t, f];
-                for (i, &a) in arms.iter().enumerate().take(2) {
-                    match conv::implicit_convert(self, a, params[i], ConvCtx::Initialization) {
-                        Ok(x) if !self.is_err_expr(x) => out[i] = x,
-                        Ok(_) => {
-                            let ovl_attempts =
-                                if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                            self.merge_attempts(&mut carried_attempts, ovl_attempts);
-                            self.propagate_selection_attempts(carried_attempts);
-                            return Err(self.recover_err(&[c, t, f], loc));
-                        }
-                        Err(err) => {
-                            let ovl_attempts =
-                                if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                            self.merge_attempts(&mut carried_attempts, ovl_attempts);
-                            self.propagate_selection_attempts(carried_attempts);
-                            return Err(self.conv_failed(&err, t, f, loc));
-                        }
-                    }
-                }
-                let ovl_attempts =
-                    if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                self.merge_attempts(&mut carried_attempts, ovl_attempts);
-                if !carried_attempts.is_empty() {
-                    if let Some(place) = self
-                        .written_udc_token_less_place_since(tl_mark)
-                        .or_else(|| self.written_any_token_less_place_since(tl_mark))
-                        .or_else(|| self.cond_arm_place(t))
-                        .or_else(|| self.cond_arm_place(f))
-                    {
-                        self.attach_selection_attempts(place, carried_attempts);
-                    } else {
-                        self.propagate_selection_attempts(carried_attempts);
-                    }
-                }
-                return Ok((out[0], out[1]));
+                return self.finish_overload_class_arms(
+                    o,
+                    arms,
+                    params,
+                    udc_places,
+                    arm_attempts,
+                    collecting,
+                );
             }
             OvlOutcome::Ambiguous => {
                 let msg = self
@@ -5910,11 +5953,88 @@ impl Sema<'_, '_> {
         };
         self.end_set(set);
         let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        self.merge_attempts(&mut carried_attempts, ovl_attempts);
-        if !carried_attempts.is_empty() {
-            self.propagate_selection_attempts(carried_attempts);
-        }
+        self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+        self.propagate_cond_arm_attempts(arm_attempts);
         res
+    }
+
+    /// Converts the two `[expr.cond]/6` arms to `params` and attaches each
+    /// source arm's attempts to that arm's conversion row (or `ConditionalArm`
+    /// row when it has none).
+    fn finish_overload_class_arms(
+        &mut self,
+        o: CondOps,
+        arms: [ExprId; 2],
+        params: [QualType; 2],
+        mut arm_tl_places: [Option<kiln_ast::written_refs::SelectionPlace>; 2],
+        mut arm_attempts: [crate::written_keys::AttemptBuf; 2],
+        collecting: bool,
+    ) -> Result<(ExprId, ExprId), ExprId> {
+        let CondOps { c, t, f, loc, .. } = o;
+        let mut out = [t, f];
+        let mut arm_raw_marks = [0usize; 2];
+        let keys_on = self.ast.written_refs.subst_keys_on();
+        for i in 0..2 {
+            let conv_mark = if keys_on { self.ast.written_refs.token_less_len_raw() } else { 0 };
+            arm_raw_marks[i] = conv_mark;
+            let conv_collecting = self.push_attempt_collector();
+            let conv_res =
+                conv::implicit_convert(self, arms[i], params[i], ConvCtx::Initialization);
+            let conv_attempts =
+                if conv_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            self.merge_attempts(&mut arm_attempts[i], conv_attempts);
+            match conv_res {
+                Ok(x) if !self.is_err_expr(x) => {
+                    out[i] = x;
+                    if arm_tl_places[i].is_none()
+                        && keys_on
+                        && self.ast.written_refs.token_less_len_raw() > conv_mark
+                    {
+                        arm_tl_places[i] = self
+                            .written_udc_token_less_place_since(conv_mark)
+                            .or_else(|| self.written_any_token_less_place_since(conv_mark));
+                    }
+                }
+                Ok(_) => {
+                    let ovl_attempts =
+                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+                    self.propagate_cond_arm_attempts(arm_attempts);
+                    return Err(self.recover_err(&[c, t, f], loc));
+                }
+                Err(err) => {
+                    let ovl_attempts =
+                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+                    self.propagate_cond_arm_attempts(arm_attempts);
+                    return Err(self.conv_failed(&err, t, f, loc));
+                }
+            }
+        }
+        let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !ovl_attempts.is_empty() {
+            self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+        }
+        for (i, attempts) in arm_attempts.into_iter().enumerate() {
+            if attempts.is_empty() {
+                self.recycle_attempt_vec(attempts);
+                continue;
+            }
+            if let Some(place) = arm_tl_places[i] {
+                self.attach_selection_attempts(place, attempts);
+            } else {
+                self.finish_cond_arm_conversion(
+                    out[i],
+                    loc,
+                    i as u32,
+                    arm_raw_marks[i],
+                    None,
+                    attempts,
+                    false,
+                );
+            }
+        }
+        Ok((out[0], out[1]))
     }
 
     /// [expr.cond]/4.3: an arm converted to a class type `ty` (not a
@@ -6083,7 +6203,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 let arm_place = self.cond_arm_place(a);
-                let raw_tl_mark = if self.records_written_refs() {
+                let raw_tl_mark = if self.ast.written_refs.subst_keys_on() {
                     self.ast.written_refs.token_less_len_raw()
                 } else {
                     0

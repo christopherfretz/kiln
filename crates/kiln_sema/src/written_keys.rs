@@ -581,6 +581,13 @@ pub(crate) struct KeyScopes {
     /// `(frames.len(), synth.len())` stamps pushed by `lend_oven` for D3
     /// constant-evaluation-outside-frame exemption.
     const_eval_stamps: Vec<(usize, usize)>,
+    /// Transient non-template expression-row places (`!self.in_template()`),
+    /// cleared once the enclosing non-template function or instantiation finishes
+    /// so concrete expressions never bloat carried `WrittenRefs::spec_nodes`.
+    local_expr_rows: FxHashMap<ExprId, WrittenRefId>,
+    /// Transient non-template expression-type places (`!self.in_template()`),
+    /// cleared once the enclosing non-template function or instantiation finishes.
+    local_expr_types: FxHashMap<ExprId, WrittenRefId>,
     /// Attempt keys collected while building an expression before its caller
     /// attaches them inside the same full-expression (hand-over only, verified
     /// empty when its home ends; WP-4790 R4, §2.3 check 4).
@@ -1748,10 +1755,11 @@ impl Sema<'_, '_> {
         self.key_scopes.attempt_collectors.pop().map_or_else(Vec::new, |c| c.buf)
     }
 
-    /// Returns a cleared attempt buffer to the pool.
+    /// Returns a cleared attempt buffer to the pool (bounded so an outlier
+    /// burst cannot pin large scratch capacity across the whole TU).
     #[inline]
     pub(crate) fn recycle_attempt_vec(&mut self, mut v: AttemptBuf) {
-        if v.capacity() != 0 {
+        if v.capacity() != 0 && v.capacity() <= 64 && self.key_scopes.attempt_pool.len() < 32 {
             v.clear();
             self.key_scopes.attempt_pool.push(v);
         }
@@ -2027,9 +2035,36 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Clears transient non-template expression-place maps once no function,
+    /// template pattern, instantiation, synthesis, collector, or declared place
+    /// is open.
+    pub(crate) fn clear_local_expr_places_if_idle(&mut self) {
+        if (self.key_scopes.local_expr_rows.is_empty()
+            && self.key_scopes.local_expr_types.is_empty())
+            || self.in_template()
+            || self.func.is_some()
+            || !self.fn_saved.is_empty()
+            || !self.inst.stack.frames.is_empty()
+            || !self.synth.is_empty()
+            || !self.key_scopes.attempt_collectors.is_empty()
+            || !self.key_scopes.declared_places.is_empty()
+        {
+            return;
+        }
+        self.key_scopes.local_expr_rows.clear();
+        if self.key_scopes.local_expr_rows.capacity() > 4096 {
+            self.key_scopes.local_expr_rows.shrink_to(256);
+        }
+        self.key_scopes.local_expr_types.clear();
+        if self.key_scopes.local_expr_types.capacity() > 4096 {
+            self.key_scopes.local_expr_types.shrink_to(256);
+        }
+    }
+
     /// Checks whether any `expr_attempts` hand-over stash outlived the frame or
     /// synth context that created it (§2.3 check 4).
     pub(crate) fn check_dangling_expr_attempts_on_home_exit(&mut self) {
+        self.clear_local_expr_places_if_idle();
         if self.key_scopes.expr_attempts.is_empty() {
             return;
         }
@@ -2056,6 +2091,8 @@ impl Sema<'_, '_> {
     /// Drains any remaining `expr_attempts` hand-over stashes at end of TU as
     /// dangling hand-overs for verification (§2.3 check 4).
     pub(crate) fn flush_dangling_expr_attempts_at_eof(&mut self) {
+        self.key_scopes.local_expr_rows.clear();
+        self.key_scopes.local_expr_types.clear();
         if self.key_scopes.expr_attempts.is_empty() {
             return;
         }
@@ -2440,9 +2477,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the carried `PatternNode::ExprType` entry for expression `expr`
-    /// (type-naming constructs only: casts, `new`, `sizeof`/`alignof`, `typeid`;
-    /// WP-4790 D9, I4).
+    /// Records the `ExprType` entry for expression `expr` (type-naming
+    /// constructs only: casts, `new`, `sizeof`/`alignof`, `typeid`;
+    /// WP-4790 D9, I4). Carried in `WrittenRefs::spec_nodes` inside template
+    /// patterns (`self.in_template()`); kept in transient `local_expr_types`
+    /// for non-template / already-instantiated expressions.
     #[inline]
     pub fn note_expr_type_place(&mut self, expr: ExprId, place: Option<SelectionPlace>) {
         if !self.ast.written_refs.subst_keys_on() {
@@ -2456,17 +2495,28 @@ impl Sema<'_, '_> {
             _ => None,
         };
         if let Some(entry) = entry {
-            self.ast.written_refs.note_pattern_node(PatternNode::ExprType(expr), entry);
+            let in_template = self.in_template();
             let mut cur = expr;
-            while self.ast.exprs.get(cur).kind() == ExprKind::CXXBindTemporaryExpr {
+            loop {
+                if in_template {
+                    self.ast.written_refs.note_pattern_node(PatternNode::ExprType(cur), entry);
+                } else {
+                    self.key_scopes.local_expr_types.insert(cur, entry);
+                }
+                if self.ast.exprs.get(cur).kind() != ExprKind::CXXBindTemporaryExpr {
+                    break;
+                }
                 cur = self.ast.exprs.operand(cur);
-                self.ast.written_refs.note_pattern_node(PatternNode::ExprType(cur), entry);
             }
         }
     }
 
-    /// Records the carried `PatternNode::ExprRow` entry for expression `expr`
-    /// (operand/operator/callee/member rows; WP-4790 D9, I4).
+    /// Records the operand/operator/callee `ExprRow` entry for expression
+    /// `expr` (WP-4790 D9, I4). Carried in `WrittenRefs::spec_nodes` inside
+    /// template patterns (`self.in_template()`, omitting redundant entries
+    /// already present under `PatternNode::Expr` or `PatternNode::Oper`); kept
+    /// in transient `local_expr_rows` for non-template / already-instantiated
+    /// expressions.
     #[inline]
     pub fn note_expr_row_place(&mut self, expr: ExprId, place: Option<SelectionPlace>) {
         if !self.ast.written_refs.subst_keys_on() {
@@ -2480,11 +2530,23 @@ impl Sema<'_, '_> {
             _ => None,
         };
         if let Some(entry) = entry {
-            self.ast.written_refs.note_pattern_node(PatternNode::ExprRow(expr), entry);
+            let in_template = self.in_template();
             let mut cur = expr;
-            while self.ast.exprs.get(cur).kind() == ExprKind::CXXBindTemporaryExpr {
+            loop {
+                if in_template {
+                    if self.ast.written_refs.pattern_entry(PatternNode::Expr(cur)) != Some(entry)
+                        && self.ast.written_refs.pattern_entry(PatternNode::Oper(cur, 0))
+                            != Some(entry)
+                    {
+                        self.ast.written_refs.note_pattern_node(PatternNode::ExprRow(cur), entry);
+                    }
+                } else {
+                    self.key_scopes.local_expr_rows.insert(cur, entry);
+                }
+                if self.ast.exprs.get(cur).kind() != ExprKind::CXXBindTemporaryExpr {
+                    break;
+                }
                 cur = self.ast.exprs.operand(cur);
-                self.ast.written_refs.note_pattern_node(PatternNode::ExprRow(cur), entry);
             }
         }
     }
@@ -2654,29 +2716,39 @@ impl Sema<'_, '_> {
         self.place_for_pattern_entry(entry)
     }
 
-    /// Resolves the carried `PatternNode::ExprType` entry for a type-naming
-    /// expression `expr` into the current home's place (WP-4790 D9).
+    /// Resolves the `ExprType` entry for a type-naming expression `expr` into
+    /// the current home's place (WP-4790 D9).
     #[inline]
     pub(crate) fn expr_type_place(&self, expr: ExprId) -> Option<SelectionPlace> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
         }
-        let entry = self.ast.written_refs.pattern_entry(PatternNode::ExprType(expr))?;
+        let entry = self
+            .key_scopes
+            .local_expr_types
+            .get(&expr)
+            .copied()
+            .filter(|e| e.index() < self.ast.written_refs.len())
+            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::ExprType(expr)))?;
         self.place_for_pattern_entry(entry)
     }
 
-    /// Resolves the carried operand/operator/callee row for expression `expr`
-    /// (`PatternNode::ExprRow`, else `PatternNode::Expr`, else
-    /// `PatternNode::Oper(expr, 0)`) into the current home's place (WP-4790 D9).
+    /// Resolves the operand/operator/callee row for expression `expr`
+    /// (transient `local_expr_rows`, else `PatternNode::ExprRow`, else
+    /// `PatternNode::Expr`, else `PatternNode::Oper(expr, 0)`) into the
+    /// current home's place (WP-4790 D9).
     #[inline]
     pub(crate) fn expr_row_place(&self, expr: ExprId) -> Option<SelectionPlace> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
         }
         let entry = self
-            .ast
-            .written_refs
-            .pattern_entry(PatternNode::ExprRow(expr))
+            .key_scopes
+            .local_expr_rows
+            .get(&expr)
+            .copied()
+            .filter(|e| e.index() < self.ast.written_refs.len())
+            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::ExprRow(expr)))
             .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Expr(expr)))
             .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Oper(expr, 0)))?;
         self.place_for_pattern_entry(entry)
