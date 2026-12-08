@@ -3202,14 +3202,7 @@ impl Substituter<'_, '_, '_> {
                     Ok(self.sema.resolve_single_template_id(x))
                 }
             }
-            Ok(crate::templ::actions::TemplateIdRef::Value(x)) => {
-                if self.sema.kind_of(t) == DeclKind::VarTemplate
-                    && let Some(id) = name.as_ident()
-                {
-                    self.sema.note_var_template_id_shadow(x, id, owner, t);
-                }
-                Ok(x)
-            }
+            Ok(crate::templ::actions::TemplateIdRef::Value(x)) => Ok(x),
             Ok(crate::templ::actions::TemplateIdRef::Type(_)) | Err(()) => Err(SubstFail),
         }
     }

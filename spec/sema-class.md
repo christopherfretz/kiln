@@ -973,9 +973,12 @@ base is `sema_unsupported("virtual base classes")`.
 `lookup.rs` gains `lookup_in_class(c, name) -> MemberLookup { decls, naming:
 DeclId, paths, ambiguity }`: the declaration set of `c` itself (O(1) table hit)
 or, if empty, the merge of each direct base's result per
-[class.member.lookup]/5–7 (subobject sets; a static member, type or enumerator
-found in several subobjects of the same type is not ambiguous; a virtual base
-contributes one subobject; hiding by dominance). Ambiguity diagnostics: `member
+[class.member.lookup]/5–7 (subobject sets; a static member — including a
+member variable template (`DeclKind::VarTemplate`, `[temp.pre]`, WP-4809;
+`class.member.lookup/static-member-variable-template-diamond.cpp`) — type or
+enumerator found in several subobjects of the same type is not ambiguous; a
+virtual base contributes one subobject; hiding by dominance). Ambiguity
+diagnostics: `member
 'x' found in multiple base classes of different types` / `non-static member 'x'
 found in multiple base class subobjects of type 'B'` with clang's notes and
 path lines. Cost: O(classes in the hierarchy) on a miss; hits in `c` are O(1).
