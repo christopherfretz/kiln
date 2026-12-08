@@ -1573,6 +1573,7 @@ pub fn implicit_convert(
     if s.ast.types.is_reference(to) {
         let r = bind_reference(s, e, to, ctx)?;
         exc_spec_compat(s, e, from, to, ctx)?;
+        s.commit_template_id_use(e);
         return Ok(r);
     }
     // A function template-id resolved early to a specialization the
@@ -1644,7 +1645,7 @@ pub fn implicit_convert(
         {
             cxx98_zero_constant_warning(s, e, from, to);
         }
-        return apply_standard_conversion(s, e, &scs, to);
+        return apply_standard_conversion(s, e, &scs, to).inspect(|_| s.commit_template_id_use(e));
     }
     if !retargeted
         && let Some(x) = retarget_template_id(s, e, to, ctx)
@@ -1736,6 +1737,7 @@ pub fn usual_arithmetic_conversions(
 /// `sema_not_contextually_convertible_to_bool` if there is no such
 /// conversion.
 pub fn contextually_convert_to_bool(s: &mut Sema<'_, '_>, e: ExprId) -> Result<ExprId, ConvError> {
+    let e = s.resolve_single_overload_candidate(e);
     implicit_convert(s, e, QualType::BOOL, ConvCtx::Condition)
 }
 
