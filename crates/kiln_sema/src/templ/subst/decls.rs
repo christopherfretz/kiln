@@ -203,6 +203,18 @@ impl Substituter<'_, '_, '_> {
         s.type_spec_locs.get(&d).copied().unwrap_or_else(|| s.ast.decls.get(d).loc())
     }
 
+    /// Copies the pattern variable's `Ast::local_index` (spec/ast.md §4.2;
+    /// WP-4833) onto instantiated variable `inst` so instantiations always
+    /// carry the pattern's stable local index (unaffected by discarded
+    /// `if constexpr` branches or `template for` expansions).
+    pub(crate) fn copy_local_index(&mut self, inst: DeclId, pattern: DeclId) {
+        if self.sema.ast.decls.var(inst).is_some()
+            && let Some(pat) = self.sema.ast.decls.var(pattern)
+        {
+            self.sema.ast.decls.set_local_index(inst, pat.local_index);
+        }
+    }
+
     /// A variable of the pattern (local or static data member): declared
     /// with the substituted type, then initialized (§5.6).
     pub(crate) fn var_decl(&mut self, d: DeclId, ctx: DeclaratorContext) -> SubstResult<DeclId> {
@@ -224,6 +236,7 @@ impl Substituter<'_, '_, '_> {
             dr.init_style = Some(x.spec.init_style());
         }
         let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else { return Err(SubstFail) };
+        self.copy_local_index(v, d);
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
@@ -308,6 +321,7 @@ impl Substituter<'_, '_, '_> {
         dr.decomp = Some(dc.clone());
         let invalid = self.sema.is_error_type(ty);
         let v = self.sema.declare_decomposition(&ds, ty, &dr, &dc, invalid);
+        self.copy_local_index(v, d);
         for (&b, nb) in old.iter().zip(self.sema.decomp_binding_list(v)) {
             self.locals.insert(b, DeclOrPack::Decl(nb));
         }

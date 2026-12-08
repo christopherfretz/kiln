@@ -1535,6 +1535,7 @@ impl Parser<'_, '_> {
             let range = self.parse_for_range_initializer();
             self.s.error(DiagId::parse_for_range_identifier, nloc);
             let mut ds = DeclSpec::new(nloc);
+            ds.from_parser = true;
             let _ = ds.set_base(TypeSpecKind::Auto, None, nloc);
             let mut d = Declarator::new(ctx, nloc);
             d.name = Some((name, nloc));

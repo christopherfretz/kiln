@@ -732,20 +732,22 @@ impl Parser<'_, '_> {
         let outer_lead = self.ext_lead.take();
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
-            while !self.at(Punct::RBrace) && !self.at_eof() {
-                self.parse_member_declaration();
-                self.s.act_on_end_abbreviated();
-            }
-            self.take_fp_pragmas(FpAt::Class(self.class_key_name()));
-            self.reject_unused_pragmas_in_class();
-            // For an outermost class, defer pragmas appearing between `}` (or
-            // trailing GNU attributes) and `;` until after complete-class
-            // contexts finish replaying, matching Clang 19/22.
-            if !nested && self.at(Punct::RBrace) {
-                self.bump_deferring_events();
-            } else {
-                self.expect_closing(Punct::RBrace, Punct::LBrace, open);
-            }
+            self.with_decl_order_exempt(|p| {
+                while !p.at(Punct::RBrace) && !p.at_eof() {
+                    p.parse_member_declaration();
+                    p.s.act_on_end_abbreviated();
+                }
+                p.take_fp_pragmas(FpAt::Class(p.class_key_name()));
+                p.reject_unused_pragmas_in_class();
+                // For an outermost class, defer pragmas appearing between `}` (or
+                // trailing GNU attributes) and `;` until after complete-class
+                // contexts finish replaying, matching Clang 19/22.
+                if !nested && p.at(Punct::RBrace) {
+                    p.bump_deferring_events();
+                } else {
+                    p.expect_closing(Punct::RBrace, Punct::LBrace, open);
+                }
+            });
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
@@ -791,9 +793,11 @@ impl Parser<'_, '_> {
                     parent.items.push(LateItem::Nested(class));
                 }
             } else {
-                for ph in [Phase::Method, Phase::Nsdmi, Phase::Body] {
-                    self.replay_phase(&mut class, ph);
-                }
+                self.with_decl_order_exempt(|p| {
+                    for ph in [Phase::Method, Phase::Nsdmi, Phase::Body] {
+                        p.replay_phase(&mut class, ph);
+                    }
+                });
                 self.trace(|p| format!("finish_class_contexts({})", p.decl_name(r)));
                 self.s.act_on_finish_class_contexts(r);
                 self.handle_pending_events();

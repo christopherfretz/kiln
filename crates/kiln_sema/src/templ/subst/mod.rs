@@ -512,18 +512,31 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         // occurrences. Those proven to belong to the enclosing partial
         // head must also advance that head's cursor.
         let cmp = |a, b| crate::templ::written::token_cmp(self.sema.diags.sm(), a, b);
-        if self.in_partial_head
-            && matches!(
-                scope.side,
-                WrittenSide::After | WrittenSide::Expansion { .. } | WrittenSide::Extent { .. }
-            )
+        // Likewise an expression (its own bounded `Expansion` scope) nested in
+        // an enclosing `Expansion` scope, such as `VT<typename T::X>` in
+        // `Q<VT<typename T::X>, typename T::X>`: the occurrences it consumed
+        // come before the next one the enclosing scope substitutes.
+        let nested_expr = !self.in_partial_head
+            && matches!(scope.side, WrittenSide::Expansion { .. })
             && scope.limit.is_valid()
             && saved.is_some_and(|outer| {
                 matches!(outer.side, WrittenSide::Expansion { .. })
-                    && outer.limit.is_valid()
                     && !cmp(outer.bound, scope.bound).is_gt()
-                    && !cmp(scope.limit, outer.limit).is_gt()
-            })
+                    && (!outer.limit.is_valid() || !cmp(scope.limit, outer.limit).is_gt())
+            });
+        if nested_expr
+            || self.in_partial_head
+                && matches!(
+                    scope.side,
+                    WrittenSide::After | WrittenSide::Expansion { .. } | WrittenSide::Extent { .. }
+                )
+                && scope.limit.is_valid()
+                && saved.is_some_and(|outer| {
+                    matches!(outer.side, WrittenSide::Expansion { .. })
+                        && outer.limit.is_valid()
+                        && !cmp(outer.bound, scope.bound).is_gt()
+                        && !cmp(scope.limit, outer.limit).is_gt()
+                })
         {
             for (&key, &cursor) in &self.written_used.borrow().used {
                 let at = cursor.at;
@@ -2102,7 +2115,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
                         self.nns_template_ty(ty, loc, shared_prefix)
                     }
-                    _ => self.ty(ty, loc),
+                    _ => self.nns_ty(ty, loc),
                 };
                 let ty = match ty {
                     Ok(t) => t,

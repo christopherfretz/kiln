@@ -231,7 +231,7 @@ keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[0]=X
 keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[1]=void_t<decltype(&X::operator+)>
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> rows=2 unaccounted=0
 keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[0]=X
-keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=void_t<decltype(&X::operator-)>
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=void_t<decltype(&X::operator-<int>)>
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[0]=X
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template X::Box>>
