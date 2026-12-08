@@ -620,7 +620,9 @@ impl Parser<'_, '_> {
             Some(Kw::Using) => {
                 return self.parse_templated_using(ctx, &[], None);
             }
-            _ if self.at_attributed_using() => {
+            _ if (ctx != DeclaratorContext::Member && self.at_attributed_using_with_gnu())
+                || (ctx == DeclaratorContext::Member && self.at_attributed_using()) =>
+            {
                 return self.parse_attributed_templated_using(ctx);
             }
             Some(Kw::StaticAssert) => {
@@ -705,23 +707,47 @@ impl Parser<'_, '_> {
         false
     }
 
-    /// `template<...> [[...]] using ...`: parses the leading
-    /// attribute-specifier-seq, then dispatches to [`Self::parse_templated_using`].
-    /// Holds unknown-attribute diagnostics so they are discarded for alias
-    /// templates and templated using-declarations, and emitted after
-    /// `cannot template a using directive` for templated using-directives.
+    /// `template<...> [[...]] / __attribute__((...)) using ...`: parses the
+    /// leading attribute-specifier-seq, then dispatches to
+    /// [`Self::parse_templated_using`].
+    ///
+    /// At namespace scope, clang's `ParseSingleDeclarationAfterTemplate` parses
+    /// GNU `__attribute__((...))` specifiers into decl-specifier attributes
+    /// (which are not forwarded to `ParseUsingDirectiveOrDeclaration`, so they
+    /// are syntax/argument-checked and then dropped without unknown-attribute
+    /// or subject warnings, and a GNU-only prefix before an alias template is
+    /// accepted), while C++11 `[[...]]` / `alignas(...)` runs go into the
+    /// prefix attributes passed to the `using` declaration (with each new
+    /// C++11/`alignas` run after a GNU attribute updating the prefix-attribute
+    /// start location, matching clang's `MaybeParseCXX11Attributes`).
+    /// Holds unknown-attribute diagnostics for C++11/`alignas` runs so they are
+    /// discarded for alias templates and templated using-declarations, and
+    /// emitted after `cannot template a using directive` for templated
+    /// using-directives.
     fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
-        let at = self.loc();
         let held = self.s.hold_unknown_attrs();
         let mark = self.s.held_attr_diag_mark();
         let mut attrs = Vec::new();
-        self.parse_attributes(&mut attrs);
+        let mut cxx11_at: Option<Loc> = None;
+        let mut gnu_dropped = Vec::new();
+        loop {
+            if self.at_kw(Kw::Attribute) {
+                let gnu_mark = self.s.held_attr_diag_mark();
+                self.parse_gnu_attr_seq(&mut gnu_dropped);
+                self.s.discard_held_attr_diags_from(gnu_mark);
+            } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                cxx11_at = Some(self.loc());
+                self.parse_cxx11_attr_seq(&mut attrs);
+            } else {
+                break;
+            }
+        }
         let is_alias = self.at_using_alias();
         let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
         if is_alias || !is_directive {
             self.s.discard_held_attr_diags_from(mark);
             self.s.release_unknown_attrs(held);
-            return self.parse_templated_using(ctx, &attrs, Some(at));
+            return self.parse_templated_using(ctx, &attrs, cxx11_at);
         }
         let using_loc = self.loc();
         let d =
@@ -731,7 +757,7 @@ impl Parser<'_, '_> {
         if ctx == DeclaratorContext::Member {
             self.skip_to_semi();
         } else {
-            self.parse_using_leading(&attrs, Some(at));
+            self.parse_using_leading(&attrs, cxx11_at);
         }
         false
     }

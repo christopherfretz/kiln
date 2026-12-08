@@ -2799,14 +2799,29 @@ the name.
     (`Sema::act_on_decl_stmt_attrs`), while compat 19 keeps accepting
     GNU attributes before block-scope `using enum` without that error.
     After a template head (`parse_templated_using`,
-    `parse_attributed_templated_using`, [temp.pre]/2), only an
-    alias-declaration is accepted as an alias template; templated
-    using-directives emit `cannot template a using directive` at
-    `using`, and templated using-declarations and
-    using-enum-declarations emit `cannot template a using declaration`
-    at `using` (after any `-Wcxx-attribute-extension` warning on
-    leading C++11/`alignas` attributes) at both namespace and class
-    scope.
+    `parse_attributed_templated_using`, [temp.pre]/2, [temp.alias];
+    WP-4883, WP-4919), only an alias-declaration is accepted as an
+    alias template; templated using-directives emit
+    `cannot template a using directive` at `using`, and templated
+    using-declarations and using-enum-declarations emit
+    `cannot template a using declaration` at `using` (after any
+    `-Wcxx-attribute-extension` warning on leading C++11/`alignas`
+    attributes) at both namespace and class scope. At namespace scope
+    (`at_attributed_using_with_gnu`), leading GNU
+    `__attribute__((...))` specifiers after a template head and before
+    `using` are parsed for syntax and arguments and then dropped
+    without unknown-attribute or subject warnings (matching clang's
+    `ParseSingleDeclarationAfterTemplate`, which places them in
+    decl-specifier attributes rather than forwarding them to
+    `ParseUsingDirectiveOrDeclaration`), so a GNU-only prefix before a
+    namespace-scope alias template is accepted while any C++11 or
+    `alignas` run in the prefix is still passed to `using` (with each
+    new C++11/`alignas` run updating the prefix-attribute start
+    location). At class scope, only C++11/`alignas` prefixes
+    (`at_attributed_using`) enter `parse_attributed_templated_using`;
+    a leading GNU `__attribute__((...))` before a member `using` falls
+    through to member-declaration parsing, matching clang 19 and
+    clang 22.
   - before a declaration that declares only a tag (`[[x]] struct S
     { };`, `alignas(4) struct S;`, [dcl.pre]/5: the attributes would
     appertain to the declared entities, and there are none): at file
