@@ -3268,11 +3268,13 @@ errors.
      specialization also takes the `nodiscard`/`pure`/`const` of the
      template's other declarations (`function_spec_attrs`;
      spec/landed/sema/WP-491.md).
-   - A member typedef or alias-declaration gets the pattern's `aligned`
-     attributes, a dependent operand substituted (`var_align_attrs` in
-     `typedef_decl_in`; clang `InstantiateAttrs`; WP-335): libc++'s
-     `atomic_ref` names its object through `typedef _Tp _Aligned_Tp
-     __attribute__((aligned(required_alignment)))`.
+   - A member typedef or alias-declaration gets the pattern's attributes
+     (`class_attrs` in `typedef_decl_in`; clang
+     `TemplateDeclInstantiator::VisitTypedefNameDecl` → `InstantiateAttrs`;
+     WP-335, WP-4835): `aligned` (with a dependent operand substituted, as in
+     libc++'s `atomic_ref` `typedef _Tp _Aligned_Tp
+     __attribute__((aligned(required_alignment)))`), `[[deprecated]]`,
+     `availability`, `warn_unused_result`, etc.
    - **member declarations**. [temp.inst]/3 decides what happens to each
      kind of member:
 

@@ -354,14 +354,22 @@ impl Sema<'_, '_> {
             // prints (WP-4835).
             msg = msg.allow_duplicate();
         }
-        let only_alias_frames = self
-            .inst
-            .stack
-            .frames
-            .iter()
-            .all(|f| f.kind == crate::templ::stack::FrameKind::AliasTemplate);
+        // File-scope alias templates stay in the caller's declaration context
+        // (clang's `CheckTemplateIdType` enters a new `ContextRAII` only for
+        // non-file-context member alias templates), so only pure file-scope
+        // alias-template frames inherit an active non-function delay point.
+        let only_file_alias_frames = self.inst.stack.frames.iter().all(|f| {
+            f.kind == crate::templ::stack::FrameKind::AliasTemplate
+                && matches!(
+                    self.kind_of(self.ast.decls.get(f.template).ctx().unwrap_or(self.ast.tu)),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+        });
         if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
-            || (only_alias_frames && self.delay_alias_availability())
+            || (only_file_alias_frames && self.delay_alias_availability())
         {
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
