@@ -1656,6 +1656,9 @@ impl Sema<'_, '_> {
                 .decls
                 .function(d)
                 .is_some_and(|f| f.spec.storage() == kiln_ast::decl::FnStorage::Static),
+            DeclKind::FunctionTemplate => {
+                self.templated_function(d).is_some_and(|f| self.is_static_member_kind(f))
+            }
             _ => false,
         }
     }

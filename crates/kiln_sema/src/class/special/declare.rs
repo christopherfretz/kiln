@@ -421,15 +421,35 @@ impl Sema<'_, '_> {
         // Its `enable_if` conditions: differing ones declare an overload
         // (clang `Sema::IsOverload`; spec/sema-overload.md §4.3).
         let enable_if = self.new_fn_enable_if(&d.attrs);
-        let cands: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
+        let explicit_inst =
+            !in_class && self.at_explicit_head() && self.templ.explicit_inst.is_some();
+        let cands: Vec<DeclId> = if explicit_inst && matches!(shape, Shape::Conv(_)) {
+            // [temp.explicit]/4, [temp.explicit]/13, [class.member.lookup]:
+            // an explicit instantiation of a conversion function searches
+            // base classes without access checking and without unwrapping
+            // using-declarations (matching clang `ActOnExplicitInstantiation`).
+            let res = self.lookup_in_class_dn(class, name, LookupKind::Ordinary);
+            if self.diagnose_member_ambiguity(&res, name, sloc) {
+                self.templ.explicit_inst = None;
+                self.templ.cur = None;
+                return None;
+            }
+            res.found
+                .into_iter()
+                .filter(|&c| {
+                    self.kind_of(c) != DeclKind::UsingShadow
+                        && !self.ast.decls.get(c).has(DeclFlags::INVALID)
+                })
+                .collect()
+        } else {
+            self.ast.lookup_local(class, name).iter().collect()
+        };
         // [temp.expl.spec]/17: when the qualifier's implicit class
         // specializations took every `template<>` (`template<>
         // E<int *>::E(int *)`), the declaration is no function template
         // specialization, so it matches no specialization of a member
         // template the class declares (`template<> E(T);`, WP-3861) and
         // none is deduced below (clang: no matching declaration).
-        let explicit_inst =
-            !in_class && self.at_explicit_head() && self.templ.explicit_inst.is_some();
         let member_only = !in_class && self.templ.spec_own_header == Some(false);
         let mut matched = None;
         if !(explicit_inst && d.spec_id.is_some()) {
@@ -715,7 +735,7 @@ impl Sema<'_, '_> {
                     ty = self.merge_cc(ty, pty, p, sloc);
                     let is_explicit_inst = self.at_explicit_head()
                         && self.templ.explicit_inst.is_some()
-                        && self.ast.member_spec_info(p).is_some();
+                        && self.ast.member_spec_info(self.ast.first(p)).is_some();
                     if !is_explicit_inst {
                         // [except.spec]/5, the implicit specification of a
                         // destructor, [except.spec]/8; an unwritten one is
@@ -768,7 +788,7 @@ impl Sema<'_, '_> {
             && !in_class
             && self.at_explicit_head()
             && let Some((ext, template_loc)) = self.templ.explicit_inst
-            && self.ast.member_spec_info(p).is_some()
+            && self.ast.member_spec_info(self.ast.first(p)).is_some()
         {
             let inst_loc = ext.unwrap_or(template_loc);
             let first = self.ast.first(p);

@@ -3036,7 +3036,19 @@ noting the latest declaration), while an explicit template-argument-list
 the member function template specialization with the written arguments
 (WP-4858, tests `temp.explicit/member-not-an-instantiation.cpp`,
 `temp.explicit/member-explicit-args-instantiates-template.cpp`,
-`temp.explicit/member-template-vs-nontemplate-run.cpp`). An
+`temp.explicit/member-template-vs-nontemplate-run.cpp`). Qualified member lookup
+for an explicit instantiation naming a class member—static data member, ordinary
+or static member function, overloaded operator, conversion function, or member
+function template—searches the nominated class and its base classes per
+`[class.member.lookup]` without access checking (`[temp.explicit]/13`),
+diagnosing base-class ambiguities (`diagnose_member_ambiguity`), unwrapping
+`using`-declarations only for static data members (matching clang), and
+resolving instantiated base class-template members to the base specialization's
+symbol while diagnosing non-template base members with
+`sema_explicit_inst_not_instantiation` (WP-4871, tests
+`temp.explicit/derived-base-member-{ir,run,errors}.cpp`). Explicit
+specializations (`template<>`) continue to search only direct members of the
+nominated class. An
 explicit instantiation may not be `inline` ("explicit instantiation cannot
 be 'inline'"), nor `constexpr`/`consteval` when it names a function
 ("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
