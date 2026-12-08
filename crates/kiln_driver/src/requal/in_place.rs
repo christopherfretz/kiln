@@ -1157,32 +1157,16 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     fn check_all_written_refs(&mut self) -> Result<(), RequalReason> {
         let ast = self.session.ast;
         let refs = &ast.written_refs;
-        let mut nns_candidates: Vec<(WrittenRefId, DeclId)> = Vec::new();
-        let mut nns_consumed: HashSet<WrittenRefId> = HashSet::new();
         for (id, row) in refs.iter() {
             if row.flags & REF_BUILTIN != 0 {
                 continue;
             }
-            let side = self.scope_side(row.enclosing);
-            let row_moves_with_opening =
-                side == ScopeSide::Selected && self.uses_enclosing_old_root_lookup(id);
-            if let QualLink::Entry(q) = row.qualifier.link() {
-                nns_consumed.insert(q);
-                if !row_moves_with_opening
-                    && (is_dependent_or_uncertain(row)
-                        || row.entity.is_none()
-                        || refs.route_state(id) != RouteState::Complete)
-                {
-                    self.record_qual_chain_ns(id);
-                }
-            }
-            if !row_moves_with_opening {
+            let row_in_moved = row.enclosing.is_some_and(|e| self.decl_in_moved_opening(e));
+            if !row_in_moved {
                 self.check_row_uses_moved_using(id, row)?;
-                if let Some(ns) = self.non_moved_nns_target(row) {
-                    nns_candidates.push((id, ns));
-                }
+                self.record_non_moved_qual_ns(row);
             }
-            match side {
+            match self.scope_side(row.enclosing) {
                 ScopeSide::Retained => self.check_row_in_retained(id, row)?,
                 ScopeSide::Selected => self.check_row_in_selected(id, row)?,
                 ScopeSide::Both => {
@@ -1215,22 +1199,13 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 }
             }
         }
-        for (nns_id, primary_ns) in nns_candidates {
-            if !nns_consumed.contains(&nns_id) {
-                self.non_moved_qual_ns.insert(primary_ns);
-            }
-        }
         Ok(())
     }
 
     fn check_all_specs(&mut self) -> Result<(), RequalReason> {
         let refs = &self.session.ast.written_refs;
         for (_, spec) in refs.specs() {
-            let entry_row = refs.get(spec.entry);
-            let entry_side = self.scope_side(entry_row.enclosing);
-            if !(entry_side == ScopeSide::Selected
-                && self.uses_enclosing_old_root_lookup(spec.entry))
-            {
+            if !refs.get(spec.entry).enclosing.is_some_and(|e| self.decl_in_moved_opening(e)) {
                 self.check_spec_uses_moved_using(spec)?;
             }
             if let Some(adl) = refs.spec_adl_set(spec).filter(|s| adl_non_empty(s)) {
@@ -1241,7 +1216,8 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 };
                 self.check_adl_use(adl, spec.entity, routes)?;
             }
-            if matches!(entry_side, ScopeSide::Selected | ScopeSide::Both)
+            let entry_row = refs.get(spec.entry);
+            if matches!(self.scope_side(entry_row.enclosing), ScopeSide::Selected | ScopeSide::Both)
                 && !matches!(spec.how, RefLookup::Adl | RefLookup::Member | RefLookup::Injected)
                 && entry_row.flags & REF_MEMBER == 0
                 && self.uses_enclosing_old_root_lookup(spec.entry)
@@ -1257,8 +1233,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     fn check_all_token_less(&mut self) -> Result<(), RequalReason> {
         let refs = &self.session.ast.written_refs;
         for sel in refs.token_less_selections() {
-            let side = self.scope_side(sel.holder);
-            if side != ScopeSide::Selected
+            if !sel.holder.is_some_and(|e| self.decl_in_moved_opening(e))
                 && (sel.found.is_some_and(|f| self.is_moved_using_shadow(f))
                     || refs.token_less_routes(sel).iter().any(|r| self.route_uses_moved_using(r)))
             {
@@ -1268,6 +1243,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 let routes = refs.token_less_routes(sel);
                 self.check_adl_use(adl, sel.entity, Some(routes))?;
             }
+            let side = self.scope_side(sel.holder);
             if matches!(side, ScopeSide::Retained | ScopeSide::Both)
                 && sel.entity.is_some_and(|e| self.entity_moved_away(e))
             {
@@ -2622,7 +2598,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 {
                     continue;
                 }
-                if self.compute_scope_side(d) == ScopeSide::Selected {
+                if self.decl_in_moved_opening(d) {
                     continue;
                 }
                 // Out-of-line declaration whose lexical context is outside the
@@ -2633,6 +2609,10 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                     continue;
                 };
                 if !self.ns_under_old_root(sem_ns) {
+                    continue;
+                }
+                let (moved, retained) = self.decl_sides(d);
+                if moved && !retained {
                     continue;
                 }
                 if enclosing_lexical_namespace(ast, d).map(|l| ast.primary_context(l))
@@ -2714,35 +2694,22 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         Ok(())
     }
 
-    fn non_moved_nns_target(&self, row: &WrittenRef) -> Option<DeclId> {
+    fn record_non_moved_qual_ns(&mut self, row: &WrittenRef) {
         if row.role != RefRole::Nns {
-            return None;
+            return;
         }
         let ast = self.session.ast;
-        let entity = row.entity?;
+        let Some(entity) = row.entity else {
+            return;
+        };
         let ns = ast.resolve_alias(ast.strip_shadow(entity));
         if ast.decls.get(ns).kind() != DeclKind::Namespace {
-            return None;
+            return;
         }
         if self.is_moved_only_decl_qualifier(row) {
-            return None;
+            return;
         }
-        Some(ast.primary_context(ns))
-    }
-
-    fn record_qual_chain_ns(&mut self, mut id: WrittenRefId) {
-        let ast = self.session.ast;
-        let refs = &ast.written_refs;
-        while let QualLink::Entry(q) = refs.get(id).qualifier.link() {
-            if q.index() >= id.index() {
-                break;
-            }
-            let qrow = refs.get(q);
-            if let Some(ns) = self.non_moved_nns_target(qrow) {
-                self.non_moved_qual_ns.insert(ns);
-            }
-            id = q;
-        }
+        self.non_moved_qual_ns.insert(ast.primary_context(ns));
     }
 
     fn is_moved_only_decl_qualifier(&self, row: &WrittenRef) -> bool {

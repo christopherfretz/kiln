@@ -3298,17 +3298,15 @@ split ADL / overloaded-operator lookups across the translation unit
   in a moved opening, or when a namespace-scope `using`-declaration,
   `using enum`, or `using`-directive inside a moved opening can be observed by
   a later retained opening, a later retained out-of-line declaration, a
-  non-moved `using namespace` directive, or a dependent/uncertain/incomplete
-  old-path qualified use targeting that namespace (or any enclosing namespace
-  reached through `inline namespace` parents). Declarations whose entire target
-  set stays in retained openings (including a `using`-declaration placed before
-  a later moved overload, `[namespace.udecl]/11`), unrelated namespaces,
-  class/block-local declarations carried intact into the new namespace without
-  an explicit old-root qualifier, and namespace-scope moved-opening `using`
-  declarations whose only observers are same-side selected scopes (including
-  out-of-line bodies of moved-only entities) with no later retained
-  opening/out-of-line declaration, no non-moved `using namespace`, and no
-  dependent/uncertain/incomplete old-path qualified use of their namespace
+  non-moved `using namespace` directive, or a non-moved old-path qualified use
+  targeting that namespace (or any enclosing namespace reached through
+  `inline namespace` parents). Declarations whose entire target set stays in
+  retained openings (including a `using`-declaration placed before a later moved
+  overload, `[namespace.udecl]/11`), unrelated namespaces, class/block-local
+  declarations carried intact into the new namespace without an explicit
+  old-root qualifier, and namespace-scope moved-opening `using` declarations
+  with no later retained opening/out-of-line declaration, no non-moved
+  `using namespace`, and no non-moved old-path qualified use of their namespace
   continue to certify.
 - The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
