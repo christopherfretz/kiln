@@ -680,7 +680,7 @@ bit 25 of the function specifier bits (`IMAGE_VERSION` 83). Pinned by `crates/ki
 `exception_spec_computed_vs_written`.
 
 ```rust
-struct VarData {                    // 24 bytes
+struct VarData {                    // 28 bytes
     redecl: Redecl,
     init: Option<ExprId>,
     spec: VarSpec,                  // u32: storage(3) tls(2) init_style(2: c/call/list/paren-list) constexpr(1) constinit(1)
@@ -689,7 +689,24 @@ struct VarData {                    // 24 bytes
                                     //   static_init_fact(8, bits 16-23, §25.3; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
+    local_index: u32,               // 0-based local object index (WP-4833), or VarData::NO_LOCAL_INDEX (u32::MAX)
 }
+```
+
+**Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
+- **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
+- **Assignment rule.** A `DeclKind::Var` receives a fresh index from `FnState::next_local_index` (`Sema::assign_local_index`) iff:
+  1. its `DeclSpec` was produced by the parser (`DeclSpec::from_parser == true`, set only in `kiln_parse` and `false` for every sema-synthesized `DeclSpec`),
+  2. it is a new entity (not block-scope `extern` and with no previous declaration), and
+  3. its semantic context is the open function or lambda call operator (`ctx == func.decl`).
+  Every other variable has `None`, except that a `Substituter`-created local receives its pattern's `Option<u32>` value by copy (`Substituter::copy_local_index`). Nothing else writes the field (PCH/BMI load aside).
+- **Per-function scoping.** Each function body, member function body (including methods of local classes), and lambda call operator body maintains its own independent 0-based counter (`FnState::next_local_index`). Locals inside a lambda or local-class member function start at `0` for that call operator or method and do not advance the enclosing function's counter.
+- **Instantiation and expansion stability.** Within one function, index <-> pattern declaration is a bijection: two locals with different declaration loci never share an index. Instantiated block-scope variables copy `local_index` from their pattern variable (which may itself be `None`) without advancing the counter, so a variable has the same `local_index` in its pattern and in every specialization (including multi-level generic lambdas and nested templates), discarded `if constexpr` branches never shift following indices, and expanded copies of one pattern local across the elements of a `template for` expansion statement share the pattern's index by design without shifting following locals.
+- **Indexed forms (`Some(idx)`):** parser-declared block-scope variables (automatic, `static`, `thread_local`, `constexpr`, `constinit`), init-statement variables (`if`/`switch`/`for`/range-`for`), condition variables (`if`/`while`/`switch`/`for`), range-based `for` and `template for` user loop variables, structured-binding decomposition variables (`DeclArena::is_decomposition`, clang's `DecompositionDecl`), `catch`-handler exception variables (named and unnamed), and block-scope anonymous union unnamed objects — plus `Substituter` copies of any indexed pattern variable.
+- **Structured bindings.** `DeclKind::Binding` returns `None`; a structured binding `b` is identified stably as `(ast.local_index(ast.decls.binding_decomp(b)?), pos)` where `pos` is `b`'s 0-based position in `ast.decls.decomp_bindings(decomp)`.
+- **Unindexed (`None`; never advance the counter):** non-variables, parameters (`ParmVar` / `ImplicitParam`), `Binding` decls, namespace-scope/global variables, class fields and static data members, variable template specializations, block-scope `extern` declarations and redeclarations, and every sema-synthesized variable (because its `DeclSpec::from_parser` is `false` or it bypasses the parser leaves: range-for `__range`/`__begin`/`__end`, `template for` implicit iteration variables and destructuring `[__u...]` decompositions, tuple-like per-binding holding variables, coroutine frame/promise/parameter-move variables, lambda init-captures, and synthesized comparison or special-member loop counters).
+
+```rust
 struct RecordData { redecl: Redecl, members: Members /*first, last*/,
                     bases: ListId /*1-based indices into DeclArena::base_specs*/,
                     defn: DefinitionBits /*u64, clang's DefinitionData flags; bits 24–49
@@ -6377,7 +6394,7 @@ file.
 
 ## 14. Tests (`crates/kiln_ast/tests/`)
 - `layout.rs`: `size_of::<ExprNode>() == 20`, `StmtNode == 16`,
-  `DeclNode == 28`, `FunctionData == 24`, `VarData == 24`, `AttrNode == 16`,
+  `DeclNode == 28`, `FunctionData == 24`, `VarData == 28`, `AttrNode == 16`,
   `Option<ExprId> == 4`, and the types.md list.
 - `builder.rs`: dependence propagation per expression kind; value
   categories of the M2 kinds; redeclaration groups; lookup for overload
@@ -12171,7 +12188,12 @@ definition when available and choose a declaration by physical source
 position otherwise. A partial-specialization scope includes both its
 argument pattern and definition position. Template and function
 parameters display their depth and index, including references within
-expression arguments. A contract result uses the same name regardless
+expression arguments. A block-scope local variable referenced in a key
+argument displays its stable `Ast::local_index` (WP-4833) as
+`<name>[local=<index>]` (or `local#<index>` when unnamed), and a
+block-scope structured binding displays `<name>[local=<index>.<binding>]`
+using its holding decomposition variable's `local_index` and its 0-based
+position in `decomp_bindings`. A contract result uses the same name regardless
 of its spelling. Resolved names include their semantic scope. Function
 names include canonical parameter types and cv- and ref-qualifiers.
 A function template also includes its pattern's return type, template
@@ -16974,43 +16996,59 @@ specifiers, initializer, attributes and contexts.
 `kiln_ast::assoc::associated_entities(ast, t) -> AssocSet` (and
 `associated_entities_with_bringers(ast, t) -> AssocSet` with per-namespace
 bringer tracking enabled): the associated namespaces (primary contexts;
-inline namespaces and their enclosing namespace per /3), classes and
-enumerations (first declarations) in discovery order: a class, the class it
-is a member of, its direct and indirect bases, a specialization's own
-template arguments (not a base's or the enclosing class's); an enumeration
-and its class (/3.3); through pointers, references, arrays (constant,
-incomplete, variable, and dependent-sized), `_Atomic`, address-space
-qualifiers, function types and member pointers; a template template
-argument's namespace and class; `std::meta::info` associates `std::meta`
+inline namespaces and their enclosing namespace chains per /3 and
+`[namespace.def]/7`, walking past transparent `extern "C++"` and module
+`export` blocks), classes and enumerations (first declarations) in discovery
+order: a class, the class it is a member of, its direct and indirect bases, a
+specialization's own template arguments (not a base's or the enclosing
+class's); an enumeration and its class (/3.4, C++23 /3.3); through pointers,
+references, arrays (constant, incomplete, variable, and dependent-sized),
+`_Atomic`, address-space qualifiers, function types and member pointers;
+a type template passed as a type template template argument — per C++26
+`[basic.lookup.argdep]/3.3` (C++23 /3.2; P2841R7), "the templates used as
+type template template arguments; and the classes of which any member
+templates used as type template template arguments are members"
+(`[temp.arg.template]/1`: both class templates and alias templates — their
+innermost enclosing namespace and inline-namespace chain, and their enclosing
+class if a member), whereas "[Note 3: Constant template arguments, variable
+template template arguments, and concept template arguments do not contribute
+to the set of associated entities. — end note]" (known Clang divergence:
+clang 19 and 22 restrict template template argument ADL to class templates
+only and ignore alias templates); `std::meta::info` associates `std::meta`
 and `std::meta::operators` (/3.1, P2996R13).
 
-For dependent types (WP-4808), `associated_entities`,
+For dependent types (WP-4808, WP-4851), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
 - A dependent specialization of a known class template (`const ErrorOr<T>&`,
-  including through alias templates that expand to it and injected class
-  names; [basic.lookup.argdep]/3.2) adds the class template's innermost
-  enclosing namespace (with inline-namespace transparency and the class
-  template as bringer), its direct concrete non-templated enclosing class if
-  any (skipping class template patterns, class template partial
+  `const v1::Box<T>&`, including through alias templates that expand to it
+  and injected class names; `[basic.lookup.argdep]/3.3`, C++23 /3.2) adds
+  the class template's innermost enclosing namespace (walking up
+  inline-namespace chains past `extern "C++"`/`export` wrappers with the
+  class template as bringer), its direct concrete non-templated enclosing
+  class if any (skipping class template patterns, class template partial
   specializations, and member classes nested inside them), and guaranteed
-  contributions from its template arguments (non-pack concrete or dependent
-  template-id type arguments and concrete template template arguments; pack
-  expansions are skipped because an empty pack contributes nothing).
+  contributions from its template arguments: non-pack concrete or dependent
+  template-id type arguments, type template template arguments (class
+  templates and alias templates), and guaranteed dependent member type
+  template arguments (`Outer<T>::template Nested`, checked against visible
+  conflicting specializations); variable template template arguments, concept
+  template arguments, and unexpanded type or template template pack
+  expansions contribute nothing.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the
   nested member and its enclosing class/template as bringers, without
-  expanding `Outer`'s template arguments; [basic.lookup.argdep]/3.2–/3.3)
-  only when the primary path declares the leaf as a nested class or
-  enumeration (not a `typedef` or alias) and no partial specialization,
-  explicit specialization, explicit member-class specialization, or member
-  class template specialization visible in the unit redefines (or leaves
-  undefined/base-inherited) any segment along the path; similarly,
-  `typename Outer<T>::template Nested<U>` for a member class template adds
-  `Nested`'s namespace (bringer `Nested`) and `Nested`'s own template
-  arguments.
+  expanding `Outer`'s template arguments; `[basic.lookup.argdep]/3.3–/3.4`,
+  C++23 /3.2–/3.3) only when the primary path declares the leaf as a nested
+  class or enumeration (not a `typedef` or alias) and no partial
+  specialization, explicit specialization, explicit member-class
+  specialization, or member class template specialization visible in the unit
+  redefines (or leaves undefined/base-inherited) any segment along the path;
+  similarly, `typename Outer<T>::template Nested<U>` for a member class
+  template adds `Nested`'s namespace (bringer `Nested`) and `Nested`'s own
+  template arguments.
 - Bare template parameters (`T`), dependent names on unknown types
   (`typename T::Inner`), template template parameter specializations
   (`TT<T>`), unexpanded alias templates, and pack expansions contribute

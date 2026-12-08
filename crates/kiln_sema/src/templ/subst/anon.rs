@@ -136,6 +136,7 @@ impl Substituter<'_, '_, '_> {
             ds.storage = Some((StorageSpec::Static, n.loc()));
         }
         let obj = self.sema.act_on_decl_spec_only(&ds).ok_or(SubstFail)?;
+        self.copy_local_index(obj, v);
         self.locals.insert(v, super::DeclOrPack::Decl(obj));
         Ok(obj)
     }
