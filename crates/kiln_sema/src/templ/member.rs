@@ -109,7 +109,12 @@ impl Substituter<'_, '_, '_> {
         let Some(new_tmpl) = self.sema.template_of(new_pattern) else { return Err(SubstFail) };
         let loc = self.sema.ast.decls.get(m).loc();
         let t = self.decl_ty(m);
+        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(m, t, loc)?;
+        let var_place = self
+            .sema
+            .written_spec_type_place_since(spec_mark)
+            .or_else(|| self.sema.decl_type_place(m));
         let args = self.args(info.args, loc)?;
         let args = self.sema.ast.types.args(args).to_vec();
         let defer = self.defers_inline_member_init(m);
@@ -141,7 +146,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.inst.deferring_init
         };
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved_defer;
         if defer {
             // No initializer follows yet, so the variable is not a lambda
@@ -149,13 +154,18 @@ impl Substituter<'_, '_, '_> {
             self.sema.lambda_mangle.var = saved_var;
         }
         let Some(v) = v else { return Err(SubstFail) };
+        if var_place.is_some() {
+            self.sema.note_decl_type_place(v, var_place);
+        }
         self.copy_begin_loc(m, v, ty);
         self.locals.insert(m, DeclOrPack::Decl(v));
         let pattern = self.sema.ast.first(m);
         if let Some((i, _)) = self.sema.ast.spec_info(v) {
             self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
         }
+        let pushed = self.sema.push_selection_place(var_place);
         self.class_attrs(v, m);
+        self.sema.pop_selection_place(pushed);
         if defer {
             if self.sema.kind_of(v) == DeclKind::Var {
                 self.sema.inst.deferred_inits.insert(v);
@@ -650,9 +660,14 @@ impl Substituter<'_, '_, '_> {
     fn member_var_template_pattern(&mut self, p: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(p).loc();
         let t = self.decl_ty(p);
+        let spec_mark = self.sema.written_spec_len();
         // At its own written occurrence (§5.8).
         let scope = self.decl_written_scope(p, loc);
         let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
+        let var_place = self
+            .sema
+            .written_spec_type_place_since(spec_mark)
+            .or_else(|| self.sema.decl_type_place(p));
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(p, DeclaratorContext::Member)?;
@@ -660,9 +675,14 @@ impl Substituter<'_, '_, '_> {
         // No initializer follows, so the variable is not a lambda
         // numbering context for the members declared after it.
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.lambda_mangle.var = saved_var;
         self.sema.inst.deferring_init = saved;
+        if let Some(v) = v
+            && var_place.is_some()
+        {
+            self.sema.note_decl_type_place(v, var_place);
+        }
         v.ok_or(SubstFail)
     }
 

@@ -2968,7 +2968,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // clang's `RequireCompleteType` here marks the class required
             // (WP-1389); a class still being defined is not complete and
             // stays unmarked, as clang's `isBeingDefined` check skips it.
-            let _ = self.sema.require_complete_reported(ty, loc);
+            let place = self.nns_qual_entry.and_then(|e| self.sema.place_for_pattern_entry(e));
+            let _ = self.sema.with_selection_place(place, |s| s.require_complete_reported(ty, loc));
         } else {
             self.sema.require_member_enum(inst_parent, loc);
         }

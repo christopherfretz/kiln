@@ -2433,10 +2433,13 @@ impl Parser<'_, '_> {
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);
                 }
+                let collecting = self.s.push_attempt_collector();
                 let ty = match self.parse_template_id_rest(class, name, name_loc) {
                     Ok(TemplateIdRef::Type(t)) => Some(t),
                     _ => None,
                 };
+                let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                let mut place = None;
                 if self.s.records_written_refs() {
                     let tmpl = match class {
                         NameClass::TypeTemplate(d) => Some(d),
@@ -2451,6 +2454,14 @@ impl Parser<'_, '_> {
                         Some((name, None)),
                     ) {
                         self.last_tname = Some(id);
+                        place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+                    }
+                }
+                if !attempts.is_empty() {
+                    if let Some(p) = place {
+                        self.s.attach_selection_attempts(p, attempts);
+                    } else {
+                        self.s.propagate_selection_attempts(attempts);
                     }
                 }
                 ty

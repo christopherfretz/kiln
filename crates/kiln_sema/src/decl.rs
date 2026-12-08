@@ -9721,6 +9721,12 @@ impl Sema<'_, '_> {
         {
             init = Initializer::Expr(self.complete_expr_array_bound(e));
         }
+        let fallback_place = if self.current_selection_place().is_none() {
+            self.decl_type_place(v).or_else(|| self.init_selection_place(&init))
+        } else {
+            None
+        };
+        let pushed_place = self.push_selection_place(fallback_place);
         let deduces = self.ast.modules.active
             && self.ast.decls.get(v).ty().is_some_and(|t| self.contains_undeduced_auto(t));
         self.act_on_init_inner(v, init);
@@ -9746,6 +9752,7 @@ impl Sema<'_, '_> {
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.complete_decomposition(v);
         }
+        self.pop_selection_place(pushed_place);
     }
 
     /// Checks the expressions of an initializer that will not initialize

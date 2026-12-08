@@ -304,6 +304,7 @@ impl Substituter<'_, '_, '_> {
                         comma: Loc::INVALID,
                         ellipsis,
                         init: Some((style, x)),
+                        init_place: None,
                         var: Some(v),
                     });
                 }
@@ -360,6 +361,7 @@ impl Substituter<'_, '_, '_> {
                         comma: Loc::INVALID,
                         ellipsis: None,
                         init: None,
+                        init_place: None,
                         var: Some(v),
                     });
                 }
@@ -369,11 +371,12 @@ impl Substituter<'_, '_, '_> {
                 .var
                 .and_then(|v| self.sema.ast.decls.get(v).name().as_ident())
                 .map(|s| (s, c.loc));
-            let init = match c.var.filter(|_| c.init) {
+            let (init, init_place) = match c.var.filter(|_| c.init) {
                 Some(v) => {
                     let (i, style) = self.init_capture_init(v)?;
                     init_vars.push((v, None));
-                    match self.initializer(i, style)? {
+                    let spec_mark = self.sema.written_spec_len();
+                    let init = match self.initializer(i, style)? {
                         Some(x) => Some((style, x)),
                         // `initializer` is `None` only for a
                         // default-initialized variable (a construction with
@@ -383,9 +386,14 @@ impl Substituter<'_, '_, '_> {
                              from it ([expr.prim.lambda.capture]/6), and one without is invalid \
                              and has no `init`"
                         ),
-                    }
+                    };
+                    let place = self
+                        .sema
+                        .written_spec_place_since(spec_mark)
+                        .or_else(|| self.sema.expr_init_place(i));
+                    (init, place)
                 }
-                None => None,
+                None => (None, None),
             };
             // A simple capture names its variable again directly: the
             // name may not be in scope (a nested lambda instantiated with
@@ -408,6 +416,7 @@ impl Substituter<'_, '_, '_> {
                 comma: Loc::INVALID,
                 ellipsis: None,
                 init,
+                init_place,
                 var,
             });
         }
@@ -426,6 +435,7 @@ impl Substituter<'_, '_, '_> {
             comma: Loc::INVALID,
             ellipsis: Some(c.ellipsis),
             init: None,
+            init_place: None,
             var: Some(v),
         }
     }

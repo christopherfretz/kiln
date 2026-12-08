@@ -417,9 +417,25 @@ impl Sema<'_, '_> {
     /// and `__end` yet: `parts.range` is the initialized `__range`.
     fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
         let tl = self.token_less_rollback_mark();
+        let expr_mark = self.ast.exprs.len();
         let res = self.build_for_range_inner(parts);
         if res.is_none() {
             self.rollback_token_less(tl);
+            let mut drained = Vec::new();
+            self.drain_expr_attempts_since(expr_mark, &mut drained);
+            if !drained.is_empty() {
+                let range_place = self
+                    .ast
+                    .decls
+                    .var(parts.range)
+                    .and_then(|x| x.init)
+                    .and_then(|e| self.expr_init_place(e));
+                if let Some(p) = range_place {
+                    self.attach_selection_attempts(p, drained);
+                } else {
+                    self.propagate_selection_attempts(drained);
+                }
+            }
         }
         res
     }
@@ -479,7 +495,8 @@ impl Sema<'_, '_> {
         let end_range = self.build_decl_ref(range_var, colon);
         let range_init = self.ast.decls.var(range_var).and_then(|x| x.init)?;
         let range_ty = self.ety(range_init);
-        if !self.require_complete(range_ty, range_loc) {
+        let range_place = self.expr_init_place(range_init);
+        if !self.with_selection_place(range_place, |s| s.require_complete(range_ty, range_loc)) {
             let msg = self
                 .diag(DiagId::sema_for_range_incomplete_type, range_loc)
                 .arg(self.ty_arg(range_ty));

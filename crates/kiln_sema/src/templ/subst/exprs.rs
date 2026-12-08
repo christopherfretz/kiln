@@ -156,6 +156,38 @@ impl Substituter<'_, '_, '_> {
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
+            if r != e
+                && self.sema.ast.written_refs.subst_keys_on()
+                && self.sema.in_template()
+                && self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::ExprRow(r))
+                    .is_none()
+                && let Some(entry) = self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::ExprRow(e))
+                    .or_else(|| {
+                        self.sema
+                            .ast
+                            .written_refs
+                            .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
+                    })
+                    .or_else(|| {
+                        self.sema
+                            .ast
+                            .written_refs
+                            .pattern_entry(kiln_ast::written_refs::PatternNode::Oper(e, 0))
+                    })
+            {
+                self.sema
+                    .ast
+                    .written_refs
+                    .note_pattern_node(kiln_ast::written_refs::PatternNode::ExprRow(r), entry);
+            }
         }
         if scoped {
             self.sema.ast.exprs.round_scope = round;

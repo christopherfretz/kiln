@@ -902,6 +902,7 @@ impl Substituter<'_, '_, '_> {
             // pattern holds as a `std::initializer_list` over its backing
             // array once it is not type-dependent.
             // Its temporaries are `__range`'s own (WP-3271).
+            let range_spec_mark = self.sema.written_spec_len();
             let range = self.unsharing_temporaries(|s| {
                 if let Some(b) = s.braced_source(range_init) {
                     s.braced_list(b).map(crate::RangeInit::List)
@@ -911,18 +912,33 @@ impl Substituter<'_, '_, '_> {
             });
             let temps = self.sema.end_for_range_init(collect);
             let range = range?;
+            let range_place = self
+                .sema
+                .written_spec_place_since(range_spec_mark)
+                .or_else(|| self.sema.expr_init_place(range_init));
             let lv = d.loop_var;
             let (ds, v) = if self.sema.ast.decls.decomp_bindings(lv).is_some() {
                 self.decomp_declare(lv, DeclaratorContext::ForInit)?
             } else {
                 let vloc = self.sema.ast.decls.get(lv).loc();
                 let t = self.decl_ty(lv);
+                let spec_mark = self.sema.written_spec_len();
                 let ty = self.named_decl_ty(lv, t, vloc)?;
+                let var_place = self
+                    .sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.decl_type_place(lv));
                 let ds = self.pattern_declspec(lv, ty);
                 let dr = self.pattern_declarator(lv, DeclaratorContext::ForInit)?;
-                let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else {
+                let Some(v) = self
+                    .sema
+                    .with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr))
+                else {
                     return Err(SubstFail);
                 };
+                if var_place.is_some() {
+                    self.sema.note_decl_type_place(v, var_place);
+                }
                 self.copy_local_index(v, lv);
                 (ds, v)
             };
@@ -942,18 +958,20 @@ impl Substituter<'_, '_, '_> {
                 .begin
                 .is_none()
                 .then(|| self.sema.ast.written_refs.stmt_pattern_origin(s).unwrap_or(s));
-            let head = self.sema.instantiate_for_range(
-                init,
-                range_name,
-                range,
-                temps,
-                v,
-                d.colon,
-                loc,
-                depth,
-                oper_set,
-                pattern_stmt,
-            );
+            let head = self.sema.with_selection_place(range_place, |sema| {
+                sema.instantiate_for_range(
+                    init,
+                    range_name,
+                    range,
+                    temps,
+                    v,
+                    d.colon,
+                    loc,
+                    depth,
+                    oper_set,
+                    pattern_stmt,
+                )
+            });
             self.remap_binding_pack(lv);
             self.note_active_fn_local(v);
             self.sema.act_on_start_loop();

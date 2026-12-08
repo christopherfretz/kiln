@@ -6042,6 +6042,7 @@ impl Parser<'_, '_> {
         // is corrected to `::val`, `long (*q)(int) = val<int>;` is not,
         // WP-399).
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
+        let init_mark = self.s.written_place_mark();
         let outer_invalid = std::mem::replace(&mut self.expr_invalid, false);
         let init = self.parse_initializer(d.init_style, d.is_function_declarator());
         // clang's `ParseDeclarationAfterDeclaratorAndAttributes`: an
@@ -6065,7 +6066,14 @@ impl Parser<'_, '_> {
             }
             (t, _) => t,
         };
-        let r = self.finish_declarator_initializer(d, v, init, ds_place);
+        let init_place = ds_place.or_else(|| self.s.written_operand_place_since(init_mark));
+        if ds_place.is_none()
+            && let Some(vd) = v
+            && init_place.is_some()
+        {
+            self.s.note_decl_type_place(vd, init_place);
+        }
+        let r = self.finish_declarator_initializer(d, v, init, init_place);
         if let Some(m) = typos {
             self.s.end_delayed_typos(m);
         }
@@ -6395,7 +6403,12 @@ impl Parser<'_, '_> {
             if !self.at(Punct::Semi) {
                 self.explicit_inst_with_definition(tmpl_kind, &d, false);
             }
-            let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
+            let decl_place =
+                d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+            let collecting = decl_place.is_none() && self.s.push_attempt_collector();
+            let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
+            let decl_attempts =
+                if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
             if let Some(vd) = v
                 && ds_place.is_some()
                 && (self.s.in_template()
@@ -6415,7 +6428,18 @@ impl Parser<'_, '_> {
                 self.s.note_decl_type_place(vd, ds_place);
             }
             self.ext_locus_with_bindings(v, decl_locus);
+            let ref_mark = self.s.written_place_mark();
             self.note_declarator_ref(v, &d);
+            if !decl_attempts.is_empty() {
+                let place = self.s.written_operand_place_since(ref_mark).or_else(|| {
+                    wmark.and_then(|m| self.s.written_operand_place_since(m.entries as usize))
+                });
+                if let Some(p) = place {
+                    self.s.attach_selection_attempts(p, decl_attempts);
+                } else {
+                    self.s.propagate_selection_attempts(decl_attempts);
+                }
+            }
             self.s.claim_written_refs(wmark, v);
             let inst_named =
                 if v.is_none() && tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation) {
@@ -6740,7 +6764,8 @@ impl Parser<'_, '_> {
             self.s.warn_gnu_attrs_on_definition(&d.attrs);
         }
         self.s.act_function_def_next(true);
-        let f = self.s.act_on_declarator(ds, base, d);
+        let decl_place = d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+        let f = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(ds, base, d));
         self.s.act_function_def_next(false);
         self.s.end_delayed_access_to(level, f);
         // An invalid declarator sema did not make a function (an unknown

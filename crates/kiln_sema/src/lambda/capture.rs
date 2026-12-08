@@ -1381,7 +1381,16 @@ impl Sema<'_, '_> {
                 }
                 names.push((sym, true, c.var));
                 let by_ref = c.kind == CaptureKind::ByRef;
-                self.add_init_capture(id, sym, nloc, by_ref, c.ellipsis, *style, init.clone());
+                self.add_init_capture(
+                    id,
+                    sym,
+                    nloc,
+                    by_ref,
+                    c.ellipsis,
+                    *style,
+                    init.clone(),
+                    c.init_place,
+                );
                 continue;
             }
             let default = intro.default;
@@ -1647,6 +1656,7 @@ impl Sema<'_, '_> {
         ellipsis: Option<Loc>,
         style: InitStyle,
         init: Initializer,
+        init_place: Option<kiln_ast::written_refs::SelectionPlace>,
     ) {
         let auto = self.ast.types.auto_type(AutoKeyword::Auto, None, None, None, false);
         let declared = if by_ref { self.ast.types.lvalue_ref_to(auto) } else { auto };
@@ -1679,6 +1689,11 @@ impl Sema<'_, '_> {
         } else {
             let direct = style == InitStyle::List;
             self.note_var_placeholder(v, declared);
+            let init_place = init_place.or_else(|| self.init_selection_place(&init));
+            if init_place.is_some() {
+                self.note_decl_type_place(v, init_place);
+            }
+            let pushed = self.push_selection_place(init_place);
             // Deduced as `auto x <init>`, reported in clang's lambda-capture
             // wording (`deduce_var_auto` reads the entity).
             let ty = self
@@ -1700,6 +1715,7 @@ impl Sema<'_, '_> {
                     s.perform_init(ty, init, loc, direct)
                 }),
             };
+            self.pop_selection_place(pushed);
             (ty, conv)
         };
         self.ast.decls.set_ty(v, ty);
@@ -2060,6 +2076,11 @@ impl Sema<'_, '_> {
             let ty = cap_tys.get(i).copied().unwrap_or(QualType::ERROR);
             let h = DeclHead::new(closure, DeclName::EMPTY, c.loc).flags(DeclFlags::IMPLICIT);
             let field = self.builder().field(h, ty, None, 0);
+            if let Some(var) = c.var
+                && let Some(place) = self.decl_type_place(var)
+            {
+                self.note_decl_type_place(field, Some(place));
+            }
             self.ast.exprs.lambdas.get_mut(id).captures[i].field = Some(field);
             let at = if c.implicit { default_loc } else { c.loc };
             let init = match c.kind {

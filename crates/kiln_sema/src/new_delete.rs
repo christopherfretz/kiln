@@ -2597,8 +2597,25 @@ impl Sema<'_, '_> {
     /// ([expr.delete]); `loc` is its first token. `cxx26` selects the
     /// C++26 rule that deleting a pointer to an incomplete type is
     /// ill-formed (P3144).
-    #[allow(clippy::too_many_lines, reason = "clang's ActOnCXXDelete, step by step")]
     pub fn act_on_cxx_delete(
+        &mut self,
+        global: bool,
+        array_written: bool,
+        loc: Loc,
+        operand: ExprId,
+        cxx26: bool,
+    ) -> ExprId {
+        let collecting = self.push_attempt_collector();
+        let expr = self.act_on_cxx_delete_inner(global, array_written, loc, operand, cxx26);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(expr, attempts);
+        }
+        expr
+    }
+
+    #[allow(clippy::too_many_lines, reason = "clang's ActOnCXXDelete, step by step")]
+    fn act_on_cxx_delete_inner(
         &mut self,
         global: bool,
         array_written: bool,

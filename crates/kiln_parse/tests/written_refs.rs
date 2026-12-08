@@ -27100,3 +27100,204 @@ A<Priv> bad;
         }
     }
 }
+
+/// WP-4790 regression coverage for selection places across declarator/initializer
+/// paths (`auto`, structured bindings, `deferred_static_member`, explicit
+/// instantiations, member variable templates, lambda init-captures and closure
+/// special-member checks, `delete`, `decltype(...)::`, field attributes,
+/// `friend` member of specialization, range-for SFINAE/completion, `requires`
+/// failed calls, ambiguous variable/NNS partial specs, overloaded function
+/// template-id addresses, and non-template expansion statements).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4790_selection_places_cover_declarator_init_delete_expand_and_error_paths() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+    use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::{Arch, Target};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    let run = |name: &str, src: &str, std: kiln_lex::Std, allow_errors: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std,
+            clang_compat: 22,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(std));
+        pp.enter_main_file(file);
+        let (tu, _) = parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        assert!(
+            !diags.iter().any(|d| d.id == Some(DiagId::drv_verify_written_refs)),
+            "{name}: verifier fault: {diags:#?}"
+        );
+        if !allow_errors {
+            assert_eq!(engine.error_count(), 0, "{name}: unexpected errors: {diags:#?}");
+        }
+        drop(engine);
+        let refs = &tu.ast.written_refs;
+        let dump = refs.dump(&tu.ast, &sm, None);
+        for (kid, k) in refs.subst_keys() {
+            if matches!(k.kind, SubstKind::PartialMatch | SubstKind::Deduction) {
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "{name}: key {kid:?} incomplete:\n{dump}"
+                );
+                assert!(
+                    !tu.ast.subst_attempt_places(kid).is_empty(),
+                    "{name}: key {kid:?} has no attempt places:\n{dump}"
+                );
+            }
+        }
+        (tu, sm, dump)
+    };
+
+    // 1. Valid paths: auto var, structured binding (tuple_size partial match),
+    //    deferred static data member, explicit function template instantiation,
+    //    member variable template, delete on partial spec, decltype(e):: NNS,
+    //    field attribute, friend member of specialization, lambda init-capture
+    //    (deduction + closure special-member synthesis), range-for completion,
+    //    and non-template expansion statement with structured binding.
+    let valid_src = r"
+namespace std {
+template <class T> struct tuple_size;
+template <class T, class = decltype(tuple_size<T>::value)> using enable_ts = T;
+template <class T> struct tuple_size<const enable_ts<T>> { static constexpr int value = tuple_size<T>::value; };
+}
+template <class T> struct Box { int v = 0; };
+template <class T> struct Box<T*> { static constexpr int val = 8; int v = 1; constexpr ~Box() {} };
+struct Pair { int a; int b; };
+
+// auto var + structured binding (tests tuple_size<const Pair> partial match)
+Pair make_pair();
+Box<int*> make_box();
+void test_auto_and_sb() {
+  auto b = make_box();
+  const auto [x, y] = make_pair();
+  (void)b; (void)x; (void)y;
+}
+
+// delete on partial specialization pointer
+void test_delete(Box<long*>* p) { delete p; }
+
+// decltype(e):: NNS completion
+struct Holder { Box<short*> get(); };
+void test_decltype_nns(Holder h) { (void)decltype(h.get())::val; }
+
+// deferred static member + field attribute + friend member of specialization
+template <class T> struct B { static int f(Box<T>&); };
+template <class T> struct Host {
+  static constexpr Box<T*> deferred{};
+  alignas(Box<T*>::val) int aligned_field;
+  friend int B<T*>::f(Box<T*>&);
+  template <class U> static constexpr int mv = Box<U>::val;
+};
+template struct Host<char>;
+int use_mv = Host<char>::mv<char*>;
+
+// explicit instantiation of function template
+template <class T> void expl_fn(Box<T*>) {}
+template void expl_fn<double>(Box<double*>);
+
+// lambda init-capture (non-template + closure special-member check)
+struct MoveOnly {
+  MoveOnly() = default;
+  MoveOnly(MoveOnly&&) = default;
+  MoveOnly(const MoveOnly&) = delete;
+  MoveOnly& operator=(MoveOnly&&) = default;
+  template <class U, class = typename U::nope> MoveOnly(U&&);
+  template <class U, class = typename U::nope> MoveOnly& operator=(U&&);
+};
+MoveOnly&& my_move(MoveOnly& m) { return static_cast<MoveOnly&&>(m); }
+void test_init_capture() {
+  MoveOnly m;
+  auto lam = [p(my_move(m))] { (void)p; };
+  auto lam2 = static_cast<decltype(lam)&&>(lam);
+  (void)lam2;
+}
+
+// range-for in template completing partial specialization range
+template <class T> struct Range { T* begin(); T* end(); };
+template <class T> struct Range<T*> { T* begin(); T* end(); };
+template <class R> void test_range_for(R& r) { for (auto& e : r) { (void)e; } }
+template void test_range_for(Range<int*>&);
+
+// non-template expansion statement with structured binding
+constexpr Pair arr[] = {{1, 2}, {3, 4}};
+void test_expand_sb() {
+  template for (constexpr auto [a, b] : arr) { (void)a; (void)b; }
+}
+";
+    let (tu, _sm, dump) = run("wp4790_valid_places.cpp", valid_src, kiln_lex::Std::Cxx26, false);
+    let partial_count =
+        tu.ast.written_refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count();
+    let ded_count =
+        tu.ast.written_refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction).count();
+    assert!(partial_count >= 5, "expected partial matches in valid_src:\n{dump}");
+    assert!(ded_count >= 2, "expected deductions in valid_src:\n{dump}");
+
+    // 2. Error / SFINAE paths: ambiguous variable template-id, ambiguous NNS
+    //    partial spec, failed call inside requires-expr, range-for SFINAE
+    //    operator!= failure, and failed function template-id address.
+    let err_src = r"
+template <class T, class U> constexpr int V = 0;
+template <class T> constexpr int V<T, int> = 1;
+template <class U> constexpr int V<int, U> = 2;
+int bad_v = V<int, int>;
+
+template <class T, class U> struct Amb { static constexpr int x = 0; };
+template <class T> struct Amb<T, int> { static constexpr int x = 1; };
+template <class U> struct Amb<int, U> { static constexpr int x = 2; };
+int bad_nns = Amb<int, int>::x;
+
+template <class T, class = typename T::nope> void req_probe(T);
+template <class T> constexpr bool has_probe = requires(T t) { req_probe(t); };
+static_assert(!has_probe<int>);
+
+template <class T> struct It {};
+template <class P, class = typename P::nope> bool operator!=(It<P>, It<P>);
+struct BadRange { It<int> begin(); It<int> end(); };
+template <class T> void bad_rf(T& r) { for (auto& x : r) { (void)x; } }
+template void bad_rf(BadRange&);
+
+template <class T> void addr_fn(typename T::nope) {}
+void (*bad_addr)() = &addr_fn<int>;
+";
+    let (tu_err, sm_err, dump_err) =
+        run("wp4790_error_places.cpp", err_src, kiln_lex::Std::Cxx26, true);
+    // Verify the failed address-of-overload deduction attaches cleanly to Written(`addr_fn`).
+    let addr_key = tu_err
+        .ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| {
+            k.kind == SubstKind::Deduction
+                && line_col(&sm_err, tu_err.ast.decls.get(k.template).loc()).0 == 22
+        })
+        .map(|(id, _)| id)
+        .expect("addr_fn<int> deduction key");
+    let addr_places = tu_err.ast.subst_attempt_places(addr_key);
+    assert!(
+        addr_places.iter().all(|p| matches!(p, SelectionPlace::Written(_))),
+        "expected Written place for addr_fn<int>, got {addr_places:?}:\n{dump_err}"
+    );
+}

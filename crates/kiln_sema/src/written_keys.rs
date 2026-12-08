@@ -2754,6 +2754,71 @@ impl Sema<'_, '_> {
         self.place_for_pattern_entry(entry)
     }
 
+    /// Resolves a selection place for an initializer expression `expr`,
+    /// peeling wrappers (casts, temporaries, parens, subscripts, calls,
+    /// member accesses) to find the nearest carried `ExprRow`, `Expr`,
+    /// `Oper`, or `ExprType` place in the current home.
+    pub(crate) fn expr_init_place(&self, mut expr: ExprId) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        for _ in 0..16 {
+            if let Some(p) = self.expr_row_place(expr).or_else(|| self.expr_type_place(expr)) {
+                return Some(p);
+            }
+            let n = self.ast.exprs.get(expr);
+            expr = match n.kind() {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CXXReinterpretCastExpr
+                | ExprKind::CXXConstCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::ParenExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::MemberExpr
+                | ExprKind::UnaryOperator => self.ast.exprs.operand(expr),
+                ExprKind::ArraySubscriptExpr | ExprKind::BinaryOperator => {
+                    self.ast.exprs.operands(expr)[0]
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => self.ast.exprs.callee(expr),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    let args = self.ast.exprs.construct_args(expr);
+                    let mut it = self.ast.lists.iter::<ExprId>(args);
+                    it.next()?
+                }
+                _ => return None,
+            };
+        }
+        None
+    }
+
+    /// Resolves a selection place from an [`crate::init::Initializer`]'s
+    /// expression(s) when a declaration has no written type specifier
+    /// (for example `auto`, structured bindings, and lambda init-captures).
+    pub(crate) fn init_selection_place(
+        &self,
+        init: &crate::init::Initializer,
+    ) -> Option<SelectionPlace> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        match init {
+            crate::init::Initializer::Expr(e) => self.expr_init_place(*e),
+            crate::init::Initializer::Paren(es, ..) => {
+                es.iter().find_map(|&e| self.expr_init_place(e))
+            }
+            crate::init::Initializer::List(l) => {
+                Self::list_exprs(l).into_iter().find_map(|e| self.expr_init_place(e))
+            }
+        }
+    }
+
     /// Records that `PartialMatch` key `key` was tried/reused while selecting
     /// a partial specialization for `spec` (R3: ONLY populates
     /// `spec_partial_keys`; never notes into collectors or scopes directly).

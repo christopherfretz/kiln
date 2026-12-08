@@ -122,12 +122,15 @@ impl Sema<'_, '_> {
     }
 
     /// Attaches stashed expression attempts to every live `SpecRefId` pushed
-    /// since `before`, or propagates them if no spec row was created (WP-4790).
+    /// since `before`, falling back to `fallback_entry`'s `SpecEntry` place
+    /// when no spec row was created (for example a failed call inside a
+    /// `requires`-expression), or propagates them otherwise (WP-4790).
     fn finish_spec_oper_attempts(
         &mut self,
         before: usize,
         mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
+        fallback_entry: Option<WrittenRefId>,
     ) {
         let more = self.take_expr_attempts(extra);
         if !more.is_empty() {
@@ -146,6 +149,13 @@ impl Sema<'_, '_> {
                     .map(|(sid, _)| kiln_ast::written_refs::SelectionPlace::Spec(sid))
             })
             .collect();
+        if places.is_empty()
+            && !self.has_local_attempt_sink()
+            && let Some(p) = fallback_entry.and_then(|w| self.place_for_pattern_entry(w))
+        {
+            self.attach_selection_attempts(p, attempts);
+            return;
+        }
         self.attach_selection_attempts_to_places(&places, attempts);
     }
 
@@ -861,7 +871,7 @@ impl Sema<'_, '_> {
         }
         let attempts = self.take_expr_attempts(rebuilt);
         let extra = self.written_oper_peel(rebuilt);
-        self.finish_spec_oper_attempts(before, attempts, extra);
+        self.finish_spec_oper_attempts(before, attempts, extra, Some(w));
         if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
@@ -903,7 +913,7 @@ impl Sema<'_, '_> {
         }
         let attempts = self.take_expr_attempts(r);
         let extra = self.written_oper_peel(r);
-        self.finish_spec_oper_attempts(before, attempts, extra);
+        self.finish_spec_oper_attempts(before, attempts, extra, Some(w0));
         if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 

@@ -258,9 +258,13 @@ impl Substituter<'_, '_, '_> {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
             // `C<int>::x`; clang `InstantiateAttrs`).
+            let pushed = self.sema.push_selection_place(var_place);
             self.class_attrs(v, d);
+            self.sema.pop_selection_place(pushed);
         } else {
+            let pushed = self.sema.push_selection_place(var_place);
             self.var_align_attrs(v, d);
+            self.sema.pop_selection_place(pushed);
         }
         self.var_init_with_place(d, v, var_place)?;
         self.sema.diagnose_unused_inst_var(d, v);
@@ -402,18 +406,28 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn deferred_static_member(&mut self, d: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(d).loc();
         let t = self.decl_ty(d);
+        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(d, t, loc)?;
+        let var_place = self
+            .sema
+            .written_spec_type_place_since(spec_mark)
+            .or_else(|| self.sema.decl_type_place(d));
         self.var_function_type(ty, loc, DeclaratorContext::Member)?;
         let mut ds = self.pattern_declspec(d, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(d, DeclaratorContext::Member)?;
         let saved = std::mem::replace(&mut self.sema.inst.deferring_init, true);
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved;
         let Some(v) = v else { return Err(SubstFail) };
+        if var_place.is_some() {
+            self.sema.note_decl_type_place(v, var_place);
+        }
         self.copy_begin_loc(d, v, ty);
         self.locals.insert(d, DeclOrPack::Decl(v));
+        let pushed = self.sema.push_selection_place(var_place);
         self.class_attrs(v, d);
+        self.sema.pop_selection_place(pushed);
         if self.sema.kind_of(v) == DeclKind::Var {
             self.sema.inst.deferred_inits.insert(v);
             // A `constexpr` member before C++17 is not inline: its
@@ -1207,7 +1221,13 @@ impl Substituter<'_, '_, '_> {
                     dr.qualifier_nns = Some(n);
                     Some(self.sema.decltype_scope_marker())
                 } else {
-                    Some(self.nns_context(n, qloc)?)
+                    let nns_place = self
+                        .sema
+                        .pattern_qualifier_place(kiln_ast::written_refs::PatternNode::DeclType(
+                            self.sema.ast.first(d),
+                        ))
+                        .or_else(|| self.sema.decl_type_place(d));
+                    Some(self.nns_context_with_place(n, qloc, nns_place)?)
                 }
             } else {
                 // The namespace or class its qualifier names.
@@ -2282,7 +2302,9 @@ impl Substituter<'_, '_, '_> {
         }
         // Its attributes (`[[no_unique_address]]`, `alignas`, ...) as for
         // the class (clang `InstantiateAttrs`).
+        let pushed = self.sema.push_selection_place(field_place);
         self.class_attrs(f, d);
+        self.sema.pop_selection_place(pushed);
         // Where the declaration begins ("declared here" for its default
         // member initializer).
         if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(d) {
@@ -2800,7 +2822,13 @@ impl Substituter<'_, '_, '_> {
                 self.adopt_subst_friend_params(after, record, Some(fd));
                 return Ok(Some(fd));
             }
-            self.nns_context(n, loc)?
+            let nns_place = self
+                .sema
+                .pattern_qualifier_place(kiln_ast::written_refs::PatternNode::DeclType(
+                    self.sema.ast.first(d),
+                ))
+                .or_else(|| self.sema.decl_type_place(d));
+            self.nns_context_with_place(n, loc, nns_place)?
         } else {
             // A friend written with no qualifier names no special member;
             // its candidate's class is the one meant.

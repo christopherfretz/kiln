@@ -369,7 +369,11 @@ impl Sema<'_, '_> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let loc = self.ast.exprs.get(ule).loc();
         let cands = self.set_candidates(ule);
-        self.template_candidates(cands, explicit, loc, target)
+        let place = self
+            .pending_written_ref(ule)
+            .map(kiln_ast::written_refs::SelectionPlace::Written)
+            .or_else(|| self.expr_row_place(ule));
+        self.with_selection_place(place, |s| s.template_candidates(cands, explicit, loc, target))
     }
 
     /// Of `cands`, the specializations of the templates deduced from
@@ -783,20 +787,26 @@ impl Sema<'_, '_> {
             && self
                 .referenced_decl_of_callee(r)
                 .is_some_and(|d| !self.address_matches(d, (fnty, member)));
+        let rerun_place = self
+            .pending_written_ref(ule)
+            .map(kiln_ast::written_refs::SelectionPlace::Written)
+            .or_else(|| self.expr_row_place(ule));
         let run = |s: &mut Self| {
-            s.holding_pending_uses(|s| {
-                for (d, _) in s.ule_candidates(ule) {
-                    // `AddMatchingTemplateFunction` deduces only the
-                    // templates whose kind of member the target can point
-                    // to.
-                    if s.kind_of(d) != DeclKind::FunctionTemplate
-                        || s.is_implicit_object_member(s.templated_or_self(d)) != member
-                    {
-                        continue;
+            s.with_selection_place(rerun_place, |s| {
+                s.holding_pending_uses(|s| {
+                    for (d, _) in s.ule_candidates(ule) {
+                        // `AddMatchingTemplateFunction` deduces only the
+                        // templates whose kind of member the target can point
+                        // to.
+                        if s.kind_of(d) != DeclKind::FunctionTemplate
+                            || s.is_implicit_object_member(s.templated_or_self(d)) != member
+                        {
+                            continue;
+                        }
+                        let _ = s.deduce_funcaddr(d, Some(explicit), fnty, loc);
                     }
-                    let _ = s.deduce_funcaddr(d, Some(explicit), fnty, loc);
-                }
-                s.discard_explicit_nttp_resolutions(Some(explicit));
+                    s.discard_explicit_nttp_resolutions(Some(explicit));
+                });
             });
         };
         if mismatched {
@@ -1154,6 +1164,11 @@ impl Sema<'_, '_> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let mut failed: Vec<(Loc, Diag)> = Vec::new();
         if detailed {
+            let note_place = self
+                .pending_written_ref(ule)
+                .map(kiln_ast::written_refs::SelectionPlace::Written)
+                .or_else(|| self.expr_row_place(ule));
+            let pushed = self.push_selection_place(note_place);
             for &(d, _) in cands {
                 if self.kind_of(d) != DeclKind::FunctionTemplate {
                     continue;
@@ -1183,6 +1198,7 @@ impl Sema<'_, '_> {
                     Err(_) => {}
                 }
             }
+            self.pop_selection_place(pushed);
             self.discard_explicit_nttp_resolutions(explicit);
         }
         let mut notes: Vec<Diag> = Vec::with_capacity(cands.len());

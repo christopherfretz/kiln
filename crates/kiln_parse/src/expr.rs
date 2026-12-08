@@ -2731,10 +2731,15 @@ impl Parser<'_, '_> {
         if let (NameClass::VarTemplate(d), Some(q)) = (class, qual) {
             self.s.check_var_template_name_access(name, q.ctx, d, nl);
         }
+        let collecting = self.s.push_attempt_collector();
         let res = self.parse_template_id_rest(class, name, nl);
+        let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
         let r_angle = self.prev_lo();
         match res {
             Ok(TemplateIdRef::Overload(e)) => {
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(e, attempts);
+                }
                 let e = self.s.widen_function_template_id(e, name, qual.map(|q| q.ctx));
                 self.s.set_template_id_end(e, r_angle);
                 if let Some(q) = qual {
@@ -2744,7 +2749,13 @@ impl Parser<'_, '_> {
                 }
                 if !self.template_id_is_callee(begin) {
                     let addr = qual.is_some() && self.whole_addr_operand(start);
+                    let res_collecting = self.s.push_attempt_collector();
                     let r = self.s.resolve_single_template_id_in(e, addr);
+                    let res_attempts =
+                        if res_collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                    if !res_attempts.is_empty() {
+                        self.s.stash_expr_attempts(r, res_attempts);
+                    }
                     self.s.set_template_id_end(r, r_angle);
                     return r;
                 }
@@ -2754,6 +2765,9 @@ impl Parser<'_, '_> {
                 e
             }
             Ok(TemplateIdRef::Value(e)) => {
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(e, attempts);
+                }
                 if let NameClass::VarTemplate(d) = class {
                     self.s.note_var_template_id_shadow(e, name, qual.map(|q| q.ctx), d);
                 }
@@ -2769,9 +2783,19 @@ impl Parser<'_, '_> {
                 let t = self.s.ast.symbols().as_str(name).to_owned();
                 let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, nl).arg(t);
                 self.emit(d);
-                self.s.act_on_error_expr(&[], nl)
+                let err = self.s.act_on_error_expr(&[], nl);
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(err, attempts);
+                }
+                err
             }
-            Err(()) => self.s.act_on_error_expr(&[], nl),
+            Err(()) => {
+                let err = self.s.act_on_error_expr(&[], nl);
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(err, attempts);
+                }
+                err
+            }
         }
     }
 

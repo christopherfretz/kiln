@@ -6759,7 +6759,11 @@ impl Sema<'_, '_> {
                 self.diagnose_adl_only_template_id(c.loc());
             }
             self.note_implicit_this_of_dependent_call(callee);
-            return self.dependent_call(callee, &args, loc, rparen);
+            let callee_place =
+                (!self.has_local_attempt_sink()).then(|| self.expr_row_place(callee)).flatten();
+            return self.with_selection_place(callee_place, |s| {
+                s.dependent_call(callee, &args, loc, rparen)
+            });
         }
         // [over.call.object]: a call of an object of class type.
         if self.ast.types.as_record(self.ety(callee)).is_some()
@@ -6931,8 +6935,11 @@ impl Sema<'_, '_> {
         if !self.check_x86_interrupt_call(callee) {
             return self.recover_err(&kids, loc);
         }
-        let conv_args =
-            self.convert_call_args(callee_info, callee, args, &mut braced, &proto, loc, rparen);
+        let callee_place =
+            (!self.has_local_attempt_sink()).then(|| self.expr_row_place(callee)).flatten();
+        let conv_args = self.with_selection_place(callee_place, |s| {
+            s.convert_call_args(callee_info, callee, args, &mut braced, &proto, loc, rparen)
+        });
         if let Some(e) = single
             && !self.ovl.single_specs.is_empty()
         {

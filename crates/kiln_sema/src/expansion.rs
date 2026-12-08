@@ -1148,6 +1148,7 @@ impl Substituter<'_, '_, '_> {
             // declaration (or each element's) extends its own, which a
             // second specialization would otherwise take over
             // ([`Substituter::unsharing_temporaries`], WP-3291).
+            let range_spec_mark = self.sema.written_spec_len();
             let src = if let Some(e) = data.range_init {
                 // [class.temporary]/9: a lifetime-extending context, as
                 // when parsed.
@@ -1163,10 +1164,18 @@ impl Substituter<'_, '_, '_> {
                 let _ = self.sema.end_for_range_init(collect);
                 ExpansionSource::List(l?)
             };
+            let exp_place = self
+                .sema
+                .written_spec_place_since(range_spec_mark)
+                .or_else(|| data.range_init.and_then(|e| self.sema.expr_init_place(e)))
+                .or_else(|| exprs.iter().find_map(|&e| self.sema.expr_init_place(e)));
             // Its uses are decided per expansion, as when parsed.
             self.sema.act_on_expansion_initializer_captures(mark);
             if expand {
-                return self.expand_expansion(init, src, &data, depth, loc);
+                let pushed = self.sema.push_selection_place(exp_place);
+                let res = self.expand_expansion(init, src, &data, depth, loc);
+                self.sema.pop_selection_place(pushed);
+                return res;
             }
             let (exprs, range_init) = match src {
                 ExpansionSource::Expr(e) => (ListId::EMPTY, Some(e)),
@@ -1362,6 +1371,7 @@ impl Substituter<'_, '_, '_> {
         // the per-expansion resolutions to the enclosing function
         // (spec/ast.md §18.9.2, WP-4313).
         let inst_depth = self.sema.inst.stack.len() as u32;
+        let outer_place = self.sema.current_selection_place();
         let wkey = (self.sema.records_written_refs()
             && self.sema.ast.written_refs.spec_key().is_none()
             && self.sema.alias_guide_scope.is_none()
@@ -1377,6 +1387,14 @@ impl Substituter<'_, '_, '_> {
             let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
             self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
         });
+        let projected_place = if wkey.is_some()
+            && let Some(kiln_ast::written_refs::SelectionPlace::Written(w)) = outer_place
+        {
+            self.sema.place_for_pattern_entry(w)
+        } else {
+            None
+        };
+        let pushed_place = self.sema.push_selection_place(projected_place);
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);
@@ -1410,6 +1428,7 @@ impl Substituter<'_, '_, '_> {
         let failed_init_use = child.failed_init_use;
         let failed_locals = std::mem::take(&mut child.failed_locals);
         drop(child);
+        self.sema.pop_selection_place(pushed_place);
         if let Some(prev) = wkey {
             self.sema.ast.written_refs.set_spec_key(prev);
         }

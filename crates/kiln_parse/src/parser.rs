@@ -2725,6 +2725,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let loc = self.loc();
         if self.kw() == Some(Kw::Template) && self.peek_is(1, Punct::SpliceOpen) {
             // `template [: r :] < args > ::`: the specialization is the scope.
+            let decltype_mark = self.s.written_place_mark();
             self.bump();
             let open = self.loc();
             let (e, _) = self.parse_splice_specifier().unzip();
@@ -2738,8 +2739,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return false;
             }
             let require_complete = !self.peek_is(1, Punct::Star);
-            let qual =
-                ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
+            let qual_place = self.s.written_operand_place_since(decltype_mark);
+            let qual = ty.and_then(|t| {
+                self.s.with_selection_place(qual_place, |s| {
+                    s.act_on_nested_name_decltype(t, loc, require_complete)
+                })
+            });
             let link = self.s.ast.written_refs.specifier_link(loc);
             self.set_decltype_scope_link(qual, loc, link);
             return true;
@@ -2763,6 +2768,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.set_decltype_scope_link(qual, loc, link);
             return true;
         }
+        let decltype_mark = self.s.written_place_mark();
         let (ty, link) = if self.ident().is_some() {
             self.parse_pack_index_scope(loc)
         } else {
@@ -2773,7 +2779,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return false;
         }
         let require_complete = !self.peek_is(1, Punct::Star);
-        let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
+        let qual_place = self.s.written_operand_place_since(decltype_mark);
+        let qual = ty.and_then(|t| {
+            self.s.with_selection_place(qual_place, |s| {
+                s.act_on_nested_name_decltype(t, loc, require_complete)
+            })
+        });
         self.set_decltype_scope_link(qual, loc, link);
         true
     }
@@ -3563,7 +3574,19 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.s.nns_start = None;
             let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
             let Ok(q) = q else {
-                self.s.propagate_selection_attempts(attempts);
+                if !attempts.is_empty() {
+                    let nns_mark = self.s.written_place_mark();
+                    if self.s.records_written_refs()
+                        && let NameClass::TypeTemplate(d) = class
+                    {
+                        let _ = self.s.note_written_nns_decl(name_span, Some(d), link);
+                    }
+                    if let Some(p) = self.s.written_operand_place_since(nns_mark) {
+                        self.s.attach_selection_attempts(p, attempts);
+                    } else {
+                        self.s.propagate_selection_attempts(attempts);
+                    }
+                }
                 return Err(());
             };
             let nns_mark = self.s.written_place_mark();

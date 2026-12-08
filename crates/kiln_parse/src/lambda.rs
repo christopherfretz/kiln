@@ -323,6 +323,7 @@ impl Parser<'_, '_> {
                 comma: Loc::INVALID,
                 ellipsis: None,
                 init: None,
+                init_place: None,
                 var: None,
             };
             if self.at(Punct::Star) {
@@ -366,7 +367,11 @@ impl Parser<'_, '_> {
                 let lead = ellipsis;
                 ellipsis = ellipsis.or(self.eat(Punct::Ellipsis));
                 cap.ellipsis = ellipsis;
+                let init_mark = self.s.written_place_mark();
                 cap.init = self.parse_init_capture_initializer();
+                if cap.init.is_some() {
+                    cap.init_place = self.s.written_operand_place_since(init_mark);
+                }
                 // P0780R2: a pack init-capture (`...xs = e`) is C++20
                 // (clang `ext_init_capture_pack`).
                 if let (Some(at), Some(_)) = (lead, &cap.init)

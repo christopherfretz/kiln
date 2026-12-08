@@ -1784,6 +1784,7 @@ impl Parser<'_, '_> {
             }
             return;
         }
+        let init_mark = self.s.written_place_mark();
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1793,7 +1794,9 @@ impl Parser<'_, '_> {
             Some(i) => {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
-                    self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
+                    let init_place =
+                        ds_place.or_else(|| self.s.written_operand_place_since(init_mark));
+                    self.s.with_selection_place(init_place, |s| s.act_on_init(v, i));
                 }
             }
             None => {
@@ -2168,7 +2171,9 @@ impl Parser<'_, '_> {
             let (decl, target) = if width_failed {
                 (None, None)
             } else {
-                let pushed = self.s.push_selection_place(ds_place);
+                let decl_place =
+                    d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+                let pushed = self.s.push_selection_place(decl_place);
                 let res = self.act_on_member(&ds, base, &d);
                 self.s.pop_selection_place(pushed);
                 res
@@ -2315,7 +2320,8 @@ impl Parser<'_, '_> {
         if friend {
             self.s.act_function_def_next(true);
         }
-        let pushed = self.s.push_selection_place(ds_place);
+        let decl_place = d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+        let pushed = self.s.push_selection_place(decl_place);
         let (decl, target) = self.act_on_member(ds, base, d);
         self.s.pop_selection_place(pushed);
         if ds_place.is_some() {
@@ -2460,7 +2466,20 @@ impl Parser<'_, '_> {
                 decls.function(x).map(|_| x)
             }
         });
+        let ref_mark = self.s.written_place_mark();
         self.note_declarator_ref(decl, d);
+        if ds.friend.is_some()
+            && let Some(place) = self.s.written_operand_place_since(ref_mark)
+        {
+            if let Some(fd) = decl {
+                self.s.note_decl_type_place(fd, Some(place));
+            }
+            if let Some(td) = target
+                && target != decl
+            {
+                self.s.note_decl_type_place(td, Some(place));
+            }
+        }
         self.s.claim_written_refs(self.member_ref_mark, decl);
         // Thread-safety attribute arguments saved for this declarator.
         if let Some(c) = self.late.last_mut()
