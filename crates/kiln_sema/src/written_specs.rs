@@ -1069,12 +1069,9 @@ impl Sema<'_, '_> {
         }
         let partial_match = key == Some(SubstKind::PartialMatch);
         match self.written_spec_context() {
-            Some(WrittenSpecContext::Rows(spec, _)) => {
+            Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
                 let frame = self.classify_active_spec_miss_frame();
                 self.record_written_spec_miss(spec, at, frame);
-            }
-            Some(WrittenSpecContext::GuideMiss(spec)) => {
-                self.record_written_spec_miss(spec, at, SpecMissFrame::KeylessFrame);
             }
             None if partial_match => {}
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
@@ -1755,6 +1752,8 @@ impl Sema<'_, '_> {
         let at = self.ast.decls.get(partial).loc();
         let miss_frame = if self.is_active_committed_repeat_key() {
             SpecMissFrame::CommittedRepeat
+        } else if self.written_key_scope().is_some() || frame.key_scope != 0 {
+            SpecMissFrame::Instantiation
         } else {
             SpecMissFrame::KeylessFrame
         };
@@ -1765,15 +1764,17 @@ impl Sema<'_, '_> {
     ///
     /// - A repeat of an already-committed key (`KeyMode::Skip` with a
     ///   committed identity in `WrittenRefs`) is [`SpecMissFrame::CommittedRepeat`].
-    /// - A non-instantiation frame that records no key (`BuildingDeductionGuides`
-    ///   for class guides, `DefaultArgChecking`, `PartialSpecDeduction`,
-    ///   `DeducedArgSubstitution`, `ExplicitArgSubstitution`,
-    ///   `PartialOrderingTtp`, `MetaSubstitution`, builtin `TranslationUnit`
-    ///   constraint checks, or current-instantiation rebuilds) is
-    ///   [`SpecMissFrame::KeylessFrame`].
-    /// - A concrete specialization instantiation (or a live non-repeat keyed
-    ///   substitution whose pattern node was lost) is
+    /// - A current-instantiation rebuild is [`SpecMissFrame::KeylessFrame`].
+    /// - Any active non-repeat key scope (`written_key_scope()` or a frame with
+    ///   `f.key_scope != 0`) or concrete specialization instantiation is
+    ///   [`SpecMissFrame::Instantiation`]; when uncertain, fail closed to
     ///   [`SpecMissFrame::Instantiation`].
+    /// - A non-instantiation frame with no active key scope
+    ///   (`BuildingDeductionGuides` for class guides, `DefaultArgChecking`,
+    ///   `PartialSpecDeduction`, `DeducedArgSubstitution`,
+    ///   `ExplicitArgSubstitution`, `PartialOrderingTtp`, `MetaSubstitution`,
+    ///   or builtin `TranslationUnit` constraint checks) is
+    ///   [`SpecMissFrame::KeylessFrame`].
     /// - An empty stack with no active override is [`SpecMissFrame::Unknown`].
     fn classify_active_spec_miss_frame(&self) -> SpecMissFrame {
         if self.is_active_committed_repeat_key() {
@@ -1781,6 +1782,9 @@ impl Sema<'_, '_> {
         }
         if self.in_written_current_instantiation_rebuild() {
             return SpecMissFrame::KeylessFrame;
+        }
+        if self.written_key_scope().is_some() {
+            return SpecMissFrame::Instantiation;
         }
         let over = self.ast.written_refs.spec_key();
         let guide = self.alias_guide_scope;
@@ -1796,6 +1800,9 @@ impl Sema<'_, '_> {
             if let Some((depth, _)) = over
                 && i < depth as usize
             {
+                return SpecMissFrame::Instantiation;
+            }
+            if f.key_scope != 0 {
                 return SpecMissFrame::Instantiation;
             }
             match f.kind {
