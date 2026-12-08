@@ -704,7 +704,7 @@ struct VarData {                    // 28 bytes
   - tuple-like structured-binding per-binding holding variables (`DeclArena::binding_var` / `AstBuilder::holding_var`: created only once the decomposition initializer is non-dependent);
   - coroutine implicit variables (coroutine frame / `__promise` / parameter move copies: created only when the coroutine is non-dependent);
   - lambda captures (simple captures are closure `Field`s; init-capture variables created via `AstBuilder::init_capture_var` belong to the lambda-introducer's `LambdaData::captures` and may be pack-expanded);
-  - expansion-statement implicit iteration variables and synthesized defaulted-comparison or special-member helper variables.
+  - expansion-statement implicit iteration and destructuring decomposition variables and synthesized defaulted-comparison or special-member helper variables.
 
 ```rust
 struct RecordData { redecl: Redecl, members: Members /*first, last*/,

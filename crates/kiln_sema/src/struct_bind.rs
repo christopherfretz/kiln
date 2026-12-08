@@ -258,6 +258,32 @@ impl Sema<'_, '_> {
         dc: &crate::declspec::Decomposition,
         invalid: bool,
     ) -> DeclId {
+        self.declare_decomposition_in(ds, ty, d, dc, invalid, false)
+    }
+
+    /// Declares a compiler-synthesized decomposition variable (such as a
+    /// destructuring `template for`'s implicit `auto&& [__u...]`,
+    /// `[stmt.expand]/5.3`): marked `DeclFlags::IMPLICIT` and excluded from
+    /// `Ast::local_index` (`spec/ast.md` §4.2, WP-4833).
+    pub(crate) fn declare_implicit_decomposition(
+        &mut self,
+        ds: &DeclSpec,
+        ty: QualType,
+        d: &Declarator,
+        dc: &crate::declspec::Decomposition,
+    ) -> DeclId {
+        self.declare_decomposition_in(ds, ty, d, dc, false, true)
+    }
+
+    fn declare_decomposition_in(
+        &mut self,
+        ds: &DeclSpec,
+        ty: QualType,
+        d: &Declarator,
+        dc: &crate::declspec::Decomposition,
+        invalid: bool,
+        implicit: bool,
+    ) -> DeclId {
         let (ctx, lexical) = self.decl_contexts(d);
         // [basic.scope.scope]/5 (P2169): a structured binding `_` not at
         // namespace scope (of automatic storage duration, as clang) is
@@ -309,9 +335,14 @@ impl Sema<'_, '_> {
         };
         let mut h = DeclHead::new(ctx, DeclName::EMPTY, dc.lbracket);
         h.lexical = Some(lexical);
+        if implicit {
+            h.flags = h.flags.with(DeclFlags::IMPLICIT);
+        }
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, None);
-        self.assign_local_index(v);
+        if !implicit {
+            self.assign_local_index(v);
+        }
         let _ = self.builder().set_decomposition(v, &bindings);
         self.lambda_mangle.var = Some(v);
         // P2686R5: `constinit auto [a, b] = e;` requires constant

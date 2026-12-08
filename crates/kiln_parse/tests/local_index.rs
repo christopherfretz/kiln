@@ -847,3 +847,363 @@ int call_scan() { return scan(CondPair{1, 2}); }
         assert_eq!(user, expected, "{label} mismatch");
     }
 }
+
+/// Checks that within every function in `ast`:
+/// 1. Every compiler-synthesized (`DeclFlags::IMPLICIT`) `Var` that is not a
+///    block-scope anonymous union object has `local_index == None`.
+/// 2. No two user locals with different identities share the same `local_index`
+///    (expansion copies of one pattern local share a name/binding list and are
+///    grouped by identity; distinct locals such as `z` vs `[decomp __u]` or
+///    `e` vs `inner` must never collide).
+fn assert_local_index_invariants(ast: &Ast) {
+    use std::collections::HashMap;
+
+    for f in ast.decls.ids().filter(|&d| ast.decls.get(d).kind().is_function()) {
+        let mut by_idx: HashMap<u32, (String, bool, Vec<String>)> = HashMap::new();
+        for (name, d, idx) in fn_vars(ast, f) {
+            let n = ast.decls.get(d);
+            let is_anon_union_obj = n.has(DeclFlags::IMPLICIT)
+                && n.ty().and_then(|t| ast.types.as_record(t)).is_some_and(|r| {
+                    ast.decls.record(r).is_some_and(|rd| {
+                        rd.tag == kiln_ast::decl::TagKind::Union
+                            && ast.decls.get(r).name() == kiln_ast::names::DeclName::EMPTY
+                    })
+                });
+            if n.has(DeclFlags::IMPLICIT) && !is_anon_union_obj {
+                assert_eq!(
+                    idx,
+                    None,
+                    "fn {}: implicit var '{name}' ({d:?}) must have local_index == None",
+                    decl_name(ast, f)
+                );
+                continue;
+            }
+            let Some(i) = idx else { continue };
+            let is_decomp = ast.decls.is_decomposition(d);
+            let bnames: Vec<String> = if is_decomp {
+                ast.decls
+                    .decomp_bindings(d)
+                    .map(|l| ast.lists.iter::<DeclId>(l).map(|b| decl_name(ast, b)).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let key = (name, is_decomp, bnames);
+            if let Some(prev) = by_idx.get(&i) {
+                assert_eq!(
+                    prev,
+                    &key,
+                    "fn {}: duplicate local_index {i} between {prev:?} and {key:?}",
+                    decl_name(ast, f)
+                );
+            } else {
+                by_idx.insert(i, key);
+            }
+        }
+    }
+}
+
+const DESTRUCTURING_TEMPLATE_FOR_SRC: &str = r"
+struct P { int x; int y; };
+struct Pair { int a; int b; };
+struct TwoPairs { Pair first; Pair second; };
+
+void ds() {
+  int a0 = 0;
+  P p{1, 2};
+  template for (auto e : p) {
+    int inner = e;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+void ds_constexpr() {
+  int a0 = 0;
+  constexpr P p{1, 2};
+  template for (constexpr auto e : p) {
+    int inner = e;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+void ds_sb() {
+  int a0 = 0;
+  TwoPairs p{{1, 2}, {3, 4}};
+  template for (auto [m, n] : p) {
+    int inner = m + n;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+
+template <class T>
+void dt() {
+  int a0 = 0;
+  T p{1, 2};
+  template for (auto e : p) {
+    int inner = e;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+template void dt<P>();
+
+template <class T>
+void dt_sb() {
+  int a0 = 0;
+  T p{{1, 2}, {3, 4}};
+  template for (auto [m, n] : p) {
+    int inner = m + n;
+    (void)inner;
+  }
+  int z = a0;
+  (void)z;
+}
+template void dt_sb<TwoPairs>();
+";
+
+/// `[stmt.expand]`, `[dcl.struct.bind]`, `[basic.scope.block]`, `[temp.inst]`:
+/// destructuring `template for` (`[stmt.expand]/5.3`) synthesizes an implicit
+/// `auto&& [__u...]` decomposition variable which must return `local_index == None`
+/// and never advance `next_local_index` or collide with user locals across
+/// non-template and template instantiations, plain and structured-binding heads,
+/// and `constexpr` destructuring expansions.
+#[test]
+fn destructuring_template_for_implicit_decomp_returns_none_with_no_collisions() {
+    let (ast, _, _, diags) =
+        parse_cpp_std(DESTRUCTURING_TEMPLATE_FOR_SRC, kiln_lex::Std::Cxx26, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    assert_local_index_invariants(&ast);
+
+    let check_plain = |fn_id: DeclId, label: &str, expected_e: usize, expect_synth: usize| {
+        let mut a0 = Vec::new();
+        let mut p = Vec::new();
+        let mut e = Vec::new();
+        let mut inner = Vec::new();
+        let mut z = Vec::new();
+        let mut synth_decomp = 0usize;
+        for (name, d, idx) in fn_vars(&ast, fn_id) {
+            if ast.decls.is_decomposition(d) {
+                assert!(
+                    ast.decls.get(d).has(DeclFlags::IMPLICIT),
+                    "{label}: destructuring template-for decomp must be IMPLICIT"
+                );
+                assert_eq!(idx, None, "{label}: implicit [decomp __u] must have None");
+                synth_decomp += 1;
+                continue;
+            }
+            match name.as_str() {
+                "a0" => a0.push(idx),
+                "p" => p.push(idx),
+                "e" => e.push(idx),
+                "inner" => inner.push(idx),
+                "z" => z.push(idx),
+                other => panic!("{label}: unexpected local {other} ({idx:?})"),
+            }
+        }
+        assert_eq!(synth_decomp, expect_synth, "{label}: synth [decomp __u] count");
+        assert_eq!(a0, vec![Some(0)], "{label}: a0");
+        assert_eq!(p, vec![Some(1)], "{label}: p");
+        assert_eq!(e, vec![Some(2); expected_e], "{label}: e");
+        assert_eq!(inner, vec![Some(3); expected_e], "{label}: inner");
+        assert_eq!(z, vec![Some(4)], "{label}: z");
+    };
+
+    let check_sb = |fn_id: DeclId, label: &str, expected_head: usize, expect_synth: usize| {
+        let mut a0 = Vec::new();
+        let mut p = Vec::new();
+        let mut user_decomp = Vec::new();
+        let mut inner = Vec::new();
+        let mut z = Vec::new();
+        let mut synth_decomp = 0usize;
+        for (name, d, idx) in fn_vars(&ast, fn_id) {
+            if ast.decls.is_decomposition(d) {
+                if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+                    assert_eq!(idx, None, "{label}: implicit [decomp __u] must have None");
+                    synth_decomp += 1;
+                } else {
+                    user_decomp.push(idx);
+                }
+                continue;
+            }
+            match name.as_str() {
+                "a0" => a0.push(idx),
+                "p" => p.push(idx),
+                "inner" => inner.push(idx),
+                "z" => z.push(idx),
+                other => panic!("{label}: unexpected local {other} ({idx:?})"),
+            }
+        }
+        assert_eq!(synth_decomp, expect_synth, "{label}: synth [decomp __u] count");
+        assert_eq!(a0, vec![Some(0)], "{label}: a0");
+        assert_eq!(p, vec![Some(1)], "{label}: p");
+        assert_eq!(user_decomp, vec![Some(2); expected_head], "{label}: user [m, n] decomp");
+        assert_eq!(inner, vec![Some(3); expected_head], "{label}: inner");
+        assert_eq!(z, vec![Some(4)], "{label}: z");
+    };
+
+    // (a) Non-template plain head (`ds` and `ds_constexpr`): pattern + 2 expansions = 3 copies.
+    // `ds_constexpr` uses an automatic `constexpr` local, so `expansion_fallback` tries
+    // `static constexpr` then falls back to automatic `constexpr` (2 implicit decompositions,
+    // both returning `None`).
+    check_plain(find_fns(&ast, "ds")[0], "ds", 3, 1);
+    check_plain(find_fns(&ast, "ds_constexpr")[0], "ds_constexpr", 3, 2);
+
+    // (b) Non-template structured-binding head (`ds_sb`): pattern + 2 expansions = 3 copies.
+    check_sb(find_fns(&ast, "ds_sb")[0], "ds_sb", 3, 1);
+
+    // (c) Template plain head (`dt` pattern + `dt<P>` instantiation).
+    let dts = find_fns(&ast, "dt");
+    assert_eq!(dts.len(), 2, "expected pattern + instantiation of dt");
+    let dt_pat = dts.iter().copied().find(|&f| ast.spec_info(f).is_none()).unwrap();
+    let dt_inst = dts.iter().copied().find(|&f| ast.spec_info(f).is_some()).unwrap();
+    check_plain(dt_pat, "dt pattern", 1, 0);
+    check_plain(dt_inst, "dt<P>", 2, 1);
+
+    // (d) Template structured-binding head (`dt_sb` pattern + `dt_sb<TwoPairs>` instantiation).
+    let dt_sbs = find_fns(&ast, "dt_sb");
+    assert_eq!(dt_sbs.len(), 2, "expected pattern + instantiation of dt_sb");
+    let dt_sb_pat = dt_sbs.iter().copied().find(|&f| ast.spec_info(f).is_none()).unwrap();
+    let dt_sb_inst = dt_sbs.iter().copied().find(|&f| ast.spec_info(f).is_some()).unwrap();
+    check_sb(dt_sb_pat, "dt_sb pattern", 1, 0);
+    check_sb(dt_sb_inst, "dt_sb<TwoPairs>", 2, 1);
+}
+
+const ALL_SYNTHESIZED_LOCALS_SRC: &str = r"
+namespace std {
+  template <class T> struct tuple_size;
+  template <unsigned long I, class T> struct tuple_element;
+  template <class R, class...> struct coroutine_traits { using promise_type = typename R::promise_type; };
+  template <class P = void> struct coroutine_handle {
+    static coroutine_handle from_address(void*) noexcept { return {}; }
+    void* address() const noexcept { return nullptr; }
+    operator coroutine_handle<void>() const noexcept { return {}; }
+  };
+  struct suspend_never {
+    bool await_ready() const noexcept { return true; }
+    void await_suspend(coroutine_handle<>) const noexcept {}
+    void await_resume() const noexcept {}
+  };
+}
+struct Tup { int a; int b; };
+template <> struct std::tuple_size<Tup> { static constexpr unsigned long value = 2; };
+template <> struct std::tuple_element<0, Tup> { using type = int; };
+template <> struct std::tuple_element<1, Tup> { using type = int; };
+template <unsigned long I> int& get(Tup& t) {
+  if constexpr (I == 0) return t.a; else return t.b;
+}
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    std::suspend_never initial_suspend() { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void return_value(int) {}
+    void unhandled_exception() {}
+  };
+};
+struct Plain { int x; int y; };
+struct IterRange {
+private:
+  int data[2]{5, 6};
+public:
+  constexpr const int* begin() const { return data; }
+  constexpr const int* end() const { return data + 2; }
+};
+
+int check_all(int arg) {
+  int arr[2] = {1, 2};
+  int sum = 0;
+  for (int x : arr) { sum += x; }
+  Tup t{3, 4};
+  auto& [ta, tb] = t;
+  sum += ta + tb;
+  auto lam = [arg, ic = sum]() { return arg + ic; };
+  sum += lam();
+  constexpr IterRange ir{};
+  template for (constexpr auto ce : ir) { sum += ce; }
+  Plain pl{7, 8};
+  template for (auto de : pl) { sum += de; }
+  return sum;
+}
+
+Task check_coro(int p) {
+  int v = p + 1;
+  co_return v;
+}
+";
+
+/// `[stmt.ranged]`, `[dcl.struct.bind]`, `[dcl.fct.def.coroutine]`,
+/// `[expr.prim.lambda.capture]`, `[stmt.expand]`: every category of
+/// compiler-synthesized local variable (range-for `__range`/`__begin`/`__end`,
+/// tuple-like per-binding holding vars, coroutine `__promise`/param copies,
+/// lambda captures/init-captures, and iterating/destructuring `template for`
+/// implicit variables) is created in the AST and returns `local_index == None`,
+/// with zero duplicate user indices in any function.
+#[test]
+fn all_compiler_synthesized_locals_exist_and_return_none() {
+    let (ast, _, _, diags) = parse_cpp_std(ALL_SYNTHESIZED_LOCALS_SRC, kiln_lex::Std::Cxx26, false);
+    assert!(diags.is_empty(), "diags: {diags:?}");
+    assert_local_index_invariants(&ast);
+
+    let f = find_fns(&ast, "check_all")[0];
+    let mut saw_rf_range = 0usize;
+    let mut saw_rf_begin = 0usize;
+    let mut saw_rf_end = 0usize;
+    let mut saw_holding = 0usize;
+    let mut saw_exp_iter = 0usize;
+    let mut saw_exp_decomp = 0usize;
+    for (name, d, idx) in fn_vars(&ast, f) {
+        if name.starts_with("__range") {
+            assert_eq!(idx, None);
+            saw_rf_range += 1;
+        } else if name.starts_with("__begin") {
+            assert_eq!(idx, None);
+            saw_rf_begin += 1;
+        } else if name.starts_with("__end") {
+            assert_eq!(idx, None);
+            saw_rf_end += 1;
+        } else if name.starts_with("__iter") {
+            assert_eq!(idx, None);
+            saw_exp_iter += 1;
+        } else if ast.decls.is_decomposition(d) && ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            assert_eq!(idx, None);
+            saw_exp_decomp += 1;
+        } else if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            assert_eq!(idx, None);
+            saw_holding += 1;
+        }
+    }
+    assert!(saw_rf_range >= 2, "expected implicit __range (range-for + iterating template-for)");
+    assert!(saw_rf_begin >= 2, "expected implicit __begin (range-for + iterating template-for)");
+    assert!(saw_rf_end >= 2, "expected implicit __end (range-for + iterating template-for)");
+    assert!(saw_holding >= 2, "expected 2 tuple-like per-binding holding vars, got {saw_holding}");
+    assert!(saw_exp_iter >= 2, "expected iterating expansion-statement __iter vars");
+    assert_eq!(saw_exp_decomp, 1, "expected destructuring expansion-statement implicit decomp");
+
+    // Verify init-capture var (`ic`) exists and returns None.
+    let mut saw_init_cap = 0usize;
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() == DeclKind::Var && decl_name(&ast, d) == "ic" {
+            assert_eq!(ast.local_index(d), None, "init-capture var ic must return None");
+            saw_init_cap += 1;
+        }
+    }
+    assert_eq!(saw_init_cap, 1, "expected init-capture var ic");
+
+    // Verify coroutine implicit vars (__promise / param move) exist and return None.
+    let coro = find_fns(&ast, "check_coro")[0];
+    let mut saw_coro_impl = 0usize;
+    for (_, d, idx) in fn_vars(&ast, coro) {
+        if ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            assert_eq!(idx, None, "coroutine implicit var must return None");
+            saw_coro_impl += 1;
+        }
+    }
+    assert!(saw_coro_impl >= 1, "expected coroutine implicit vars");
+}

@@ -1099,7 +1099,7 @@ impl Sema<'_, '_> {
         d.init_style = Some(InitStyle::C);
         let auto = self.type_from_declspec_at(&ds, colon);
         let ty = self.ast.types.rvalue_ref_to(auto);
-        let v = self.declare_decomposition(&ds, ty, &d, &dc, false);
+        let v = self.declare_implicit_decomposition(&ds, ty, &d, &dc);
         // `e` was parsed (or substituted) long before this declaration,
         // whose full-expression it ends: its temporaries are this
         // initializer's cleanups, as for a shared subexpression.
