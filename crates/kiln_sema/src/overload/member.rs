@@ -120,6 +120,13 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether `e` is the recovery expression of an ambiguous member lookup
+    /// whose candidate set contained a member template (clears the transient
+    /// marker either way).
+    pub fn take_ambiguous_member_template(&mut self, e: ExprId) -> bool {
+        self.ovl.ambiguous_member_template.take() == Some(e)
+    }
+
     /// The one non-template member the member access `e` names (clang's
     /// `MemberExpr`, not an overload set or a dependent access), which a
     /// `<` after may have been meant to follow a template name

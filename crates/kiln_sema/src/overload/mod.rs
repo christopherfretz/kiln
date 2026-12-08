@@ -522,6 +522,13 @@ pub(crate) struct OverloadScratch {
     /// One built-in resolution's conversion sequences, by (operand,
     /// parameter type, [`IcsOptions`] bits).
     pub builtin_memo: kiln_source::fx::FxHashMap<(u8, QualType, u8), Ics>,
+    /// Not in a snapshot: transient, `None` at a snapshot point. Recovery
+    /// expression of an ambiguous member lookup whose candidate set contained
+    /// a member template, consumed by member access parsing to skip a
+    /// following template argument list (`[temp.names]/3`,
+    /// `[class.member.lookup]/6`).
+    #[snap(skip)]
+    pub ambiguous_member_template: Option<kiln_ast::ExprId>,
 }
 
 /// An overloaded member access `b.f` / `b->f` / implicit `this->f`

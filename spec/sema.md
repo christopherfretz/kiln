@@ -1100,7 +1100,10 @@ translation unit that fails costs about what it costs clang:
   calls `Sema::diagnose_ambiguous_name` / `Sema::diagnose_member_ambiguity`,
   consumes the template argument list, and recovers with an error
   expression so an ambiguous name never silently binds to the first
-  candidate. Qualified member class/alias template-ids (`D::S<...>`,
+  candidate. Member access template-ids (`d.m<...>`, `p->m<...>`) whose lookup
+  is ambiguous and contains a member template likewise consume the following
+  template argument list (`Sema::take_ambiguous_member_template`) without
+  cascading parse errors. Qualified member class/alias template-ids (`D::S<...>`,
   `D::S<...>::m`) likewise check member ambiguity while preserving
   `[temp.local]/4` (injected-class-names of specializations of one class
   template). Kiln diagnoses each ambiguous site once (whereas clang emits
@@ -1108,6 +1111,7 @@ translation unit that fails costs about what it costs clang:
   tests `temp.names/ambiguous-variable-template-id.cpp`,
   `temp.names/ambiguous-template-id-expr.cpp`,
   `class.member.lookup/static-member-variable-template-diamond.cpp`,
+  `class.member.lookup/explicit-object-member-template-diamond-ambiguous.cpp`,
   `class.member.lookup/qualified-fn-template-id-diamond-ambiguous.cpp`,
   `class.member.lookup/qualified-fn-template-id-diamond-valid-run.cpp`).
   Redeclaration lookup leaves out using-shadows

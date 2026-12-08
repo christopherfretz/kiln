@@ -603,6 +603,23 @@ impl Sema<'_, '_> {
         self.recover_member_lookup_found(base, loc, naming, None)
     }
 
+    fn recover_ambiguous_member(
+        &mut self,
+        base: ExprId,
+        loc: Loc,
+        naming: DeclId,
+        decls: &[DeclId],
+    ) -> ExprId {
+        let err = self.recover_member_lookup(base, loc, naming);
+        if decls
+            .iter()
+            .any(|&d| matches!(self.kind_of(d), DeclKind::FunctionTemplate | DeclKind::VarTemplate))
+        {
+            self.ovl.ambiguous_member_template = Some(err);
+        }
+        err
+    }
+
     fn recover_member_lookup_found(
         &mut self,
         base: ExprId,
@@ -691,7 +708,7 @@ impl Sema<'_, '_> {
         let mut found = self.member_lookup(qual, search_def, look, name, loc);
         self.drop_invalid_members(&mut found);
         if self.diagnose_member_ambiguity(&found, name, loc) {
-            return self.recover_member_lookup(base, loc, look);
+            return self.recover_ambiguous_member(base, loc, look, &found.decls);
         }
         let Some(&m) = found.decls.first() else {
             // The class is named without the object's cv-qualifiers

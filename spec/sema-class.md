@@ -994,8 +994,11 @@ is `static`, WP-4871/WP-4898;
 member class/alias templates (`DeclKind::ClassTemplate`,
 `DeclKind::TypeAliasTemplate`, WP-4901) — type or
 enumerator found in several subobjects of the same type is not ambiguous,
-whereas non-static member function templates and mixed static/non-static
-overload sets remain ambiguous across distinct base subobjects; a
+whereas non-static member function templates (including C++23 explicit-object
+member function templates,
+`class.member.lookup/explicit-object-member-template-diamond-ambiguous.cpp`)
+and mixed static/non-static overload sets remain ambiguous across distinct base
+subobjects; a
 virtual base contributes one subobject; hiding by dominance). Ambiguity
 diagnostics: `member
 'x' found in multiple base classes of different types` (one note per
