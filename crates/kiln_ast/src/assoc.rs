@@ -6,10 +6,10 @@
 
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::ids::{ArgListId, DeclId, NnsId, QualType};
+use crate::ids::{ArgListId, DeclId, NnsId, QualType, TemplateNameId};
 use crate::names::DeclName;
 use crate::templates::SpecKind;
-use crate::types::{ArgView, BuiltinType, Nns, TemplateName, TypeView};
+use crate::types::{ArgView, BuiltinType, Nns, TemplateName, TypeOfOperand, TypeView};
 use kiln_source::symbol::Symbol;
 
 /// The associated namespaces, classes and enumerations of one or more
@@ -101,14 +101,15 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 /// The associated namespaces, classes and enumerations of type `t` on the
 /// finished unit ([basic.lookup.argdep]/3).
 ///
-/// For dependent types whose associated entities are guaranteed across every
-/// specialization — such as a dependent class template specialization
-/// (`const ErrorOr<T>&`, [basic.lookup.argdep]/3.2) or a nested class/enum of
-/// a known class template (`typename Outer<T>::Inner`) — the guaranteed
-/// namespace(s) (with inline-namespace transparency and the class template or
-/// nested member as bringer) and any guaranteed template-argument entities are
-/// included, while bare template parameters (`T`) and dependent member names on
-/// unknown types (`typename T::Inner`) contribute nothing.
+/// For dependent types — such as a dependent class template specialization
+/// (`const ErrorOr<T>&`, [basic.lookup.argdep]/3.2), a nested class/enum of
+/// a known class template (`typename Outer<T>::Inner`), or a pack expansion
+/// (`const Box<Ts>&...`, `Outer<Box<Ts>...>`, whose associated entities are
+/// those of its pattern) — the pattern's namespace(s) (with inline-namespace
+/// transparency and the class template or nested member as bringer) and
+/// template-argument entities are included, while bare template parameters
+/// (`T`, `Ts...`) and dependent member names on unknown types
+/// (`typename T::Inner`) contribute nothing.
 ///
 /// What the finished unit cannot answer (spec/ast.md §29.2): an associated
 /// class template specialization that was never instantiated has no
@@ -327,6 +328,55 @@ impl Assoc<'_> {
         }
     }
 
+    fn add_template_arg(&self, n: TemplateNameId, out: &mut AssocSet, depth: u32) {
+        if depth > MAX_ASSOC_DEPTH {
+            return;
+        }
+        let ast = self.ast;
+        // [basic.lookup.argdep]/3.3 (C++23 /3.2; P2841R7) and
+        // [temp.arg.template]/1: "the templates used as type
+        // template template arguments; and the classes of which
+        // any member templates used as type template template
+        // arguments are members." Both class templates and alias
+        // templates are type templates; constant, variable
+        // template, and concept template arguments do not
+        // contribute ([basic.lookup.argdep]/3.3 Note 3).
+        // Known Clang divergence: clang 19 and 22 restrict
+        // template template argument ADL to class templates only
+        // (ignoring alias templates).
+        let cn = ast.types.canonical_template_name(n);
+        match ast.types.template_name_view(cn) {
+            TemplateName::Template(d)
+                if matches!(
+                    self.kind_of(d),
+                    DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate
+                ) =>
+            {
+                if let Some(p) = ast.decls.get(d).ctx()
+                    && is_class_kind(self.kind_of(p))
+                    && !self.is_templated_class(p)
+                {
+                    self.add_class_only(p, out);
+                }
+                self.add_entity_ns(d, ast.first(d), out);
+            }
+            TemplateName::DependentIdentifier { nns, name } if self.include_dependent => {
+                if let Some(member_tt) = self.resolve_guaranteed_member_template(
+                    nns,
+                    name,
+                    DepMemberKind::TypeTemplate,
+                    depth + 1,
+                ) {
+                    self.add_entity_ns(member_tt, ast.first(member_tt), out);
+                }
+            }
+            TemplateName::SubstTemplateTemplateParmPack { args, .. } if self.include_dependent => {
+                self.add_args(args, out, depth + 1);
+            }
+            _ => {}
+        }
+    }
+
     fn add_args(&self, l: ArgListId, out: &mut AssocSet, depth: u32) {
         if depth > MAX_ASSOC_DEPTH {
             return;
@@ -335,52 +385,11 @@ impl Assoc<'_> {
         for a in ast.types.args(l) {
             match a.view() {
                 ArgView::Type(t) => self.add_type(t, out, depth + 1),
-                ArgView::Template(n) => {
-                    // [basic.lookup.argdep]/3.3 (C++23 /3.2; P2841R7) and
-                    // [temp.arg.template]/1: "the templates used as type
-                    // template template arguments; and the classes of which
-                    // any member templates used as type template template
-                    // arguments are members." Both class templates and alias
-                    // templates are type templates; constant, variable
-                    // template, and concept template arguments do not
-                    // contribute ([basic.lookup.argdep]/3.3 Note 3).
-                    // Known Clang divergence: clang 19 and 22 restrict
-                    // template template argument ADL to class templates only
-                    // (ignoring alias templates).
-                    let cn = ast.types.canonical_template_name(n);
-                    match ast.types.template_name_view(cn) {
-                        TemplateName::Template(d)
-                            if matches!(
-                                self.kind_of(d),
-                                DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate
-                            ) =>
-                        {
-                            if let Some(p) = ast.decls.get(d).ctx()
-                                && is_class_kind(self.kind_of(p))
-                                && !self.is_templated_class(p)
-                            {
-                                self.add_class_only(p, out);
-                            }
-                            self.add_entity_ns(d, ast.first(d), out);
-                        }
-                        TemplateName::DependentIdentifier { nns, name }
-                            if self.include_dependent =>
-                        {
-                            if let Some(member_tt) = self.resolve_guaranteed_member_template(
-                                nns,
-                                name,
-                                DepMemberKind::TypeTemplate,
-                                depth + 1,
-                            ) {
-                                self.add_entity_ns(member_tt, ast.first(member_tt), out);
-                            }
-                        }
-                        _ => {}
-                    }
+                ArgView::Template(n) => self.add_template_arg(n, out, depth),
+                ArgView::TemplateExpansion { name, .. } if self.include_dependent => {
+                    self.add_template_arg(name, out, depth);
                 }
                 ArgView::Pack(p) => self.add_args(p, out, depth + 1),
-                // Non-type arguments and unexpanded template template pack
-                // expansions (`ArgView::TemplateExpansion`) contribute nothing.
                 _ => {}
             }
         }
@@ -745,6 +754,38 @@ impl Assoc<'_> {
         }
     }
 
+    /// [basic.lookup.argdep]/3.2 for a dependent specialization whose template
+    /// name is a partially-substituted template template parameter pack
+    /// (`TTs<Us>...` after `TTs` was bound to concrete templates): each class
+    /// template element contributes like [`Self::add_class_template`].
+    fn add_subst_template_pack_spec(
+        &self,
+        tt_pack: ArgListId,
+        args: ArgListId,
+        out: &mut AssocSet,
+        depth: u32,
+    ) {
+        if depth > MAX_ASSOC_DEPTH {
+            return;
+        }
+        let ast = self.ast;
+        for a in ast.types.args(tt_pack) {
+            match a.view() {
+                ArgView::Template(tn) => {
+                    if let Some(d) = ast.types.template_decl(tn)
+                        && self.kind_of(d) == DeclKind::ClassTemplate
+                    {
+                        self.add_class_template(d, args, out, depth);
+                    }
+                }
+                ArgView::Pack(inner) => {
+                    self.add_subst_template_pack_spec(inner, args, out, depth + 1);
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn add_type(&self, t: QualType, out: &mut AssocSet, depth: u32) {
         if depth > MAX_ASSOC_DEPTH {
             return;
@@ -759,6 +800,19 @@ impl Assoc<'_> {
             | TypeView::ExtQual { base: p, .. }
             | TypeView::DependentAddrSpace { pointee: p, .. } => {
                 self.add_type(p, out, depth + 1);
+            }
+            TypeView::PackExpansion { pattern, .. } | TypeView::PackIndexing { pattern, .. }
+                if self.include_dependent =>
+            {
+                self.add_type(pattern, out, depth + 1);
+            }
+            TypeView::SubstTemplateTypeParmPack { pack, .. } if self.include_dependent => {
+                self.add_args(pack, out, depth + 1);
+            }
+            TypeView::TypeOf { operand: TypeOfOperand::Type(inner), .. }
+                if self.include_dependent =>
+            {
+                self.add_type(inner, out, depth + 1);
             }
             TypeView::ConstantArray(a) => self.add_type(a.elem, out, depth + 1),
             TypeView::VariableArray { elem, .. } => self.add_type(elem, out, depth + 1),
@@ -793,10 +847,15 @@ impl Assoc<'_> {
             TypeView::TemplateSpecialization { name, args, alias: false, .. }
                 if self.include_dependent =>
             {
-                if let Some(d) = ast.types.template_decl(name)
-                    && self.kind_of(d) == DeclKind::ClassTemplate
-                {
-                    self.add_class_template(d, args, out, depth);
+                let cn = ast.types.canonical_template_name(name);
+                match ast.types.template_name_view(cn) {
+                    TemplateName::Template(d) if self.kind_of(d) == DeclKind::ClassTemplate => {
+                        self.add_class_template(d, args, out, depth);
+                    }
+                    TemplateName::SubstTemplateTemplateParmPack { args: tt_pack, .. } => {
+                        self.add_subst_template_pack_spec(tt_pack, args, out, depth + 1);
+                    }
+                    _ => {}
                 }
             }
             TypeView::DependentName { nns, name, .. } if self.include_dependent => {
@@ -826,5 +885,70 @@ impl Assoc<'_> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::TagKind;
+    use crate::types::{Quals, TargetTypes, TemplateArg, TypeContext};
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    #[test]
+    fn pack_expansion_unwraps_pattern_and_respects_concrete_mode_and_depth() {
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let name = |s: &str| DeclName::ident(interner.intern(s));
+
+        let ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("json"), Loc::INVALID),
+            false,
+            None,
+        );
+        let rec = AstBuilder::new(&mut ast).record(
+            DeclHead::new(ns, name("Tag"), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let rec_ty: QualType = ast.types.record_type(rec).into();
+        let const_rec = ast.types.qualify(rec_ty, Quals::CONST);
+        let lref_rec = ast.types.lvalue_ref_to(const_rec);
+        let pack_rec = ast.types.pack_expansion(lref_rec, None);
+
+        // Dependent mode unwraps `PackExpansion` -> `Tag` and `json`.
+        let s_dep = associated_entities_with_bringers(&ast, pack_rec);
+        assert_eq!(s_dep.namespaces, vec![ns]);
+        assert_eq!(s_dep.classes, vec![rec]);
+        assert_eq!(s_dep.bringers_by_namespace(), vec![vec![rec]]);
+
+        // Concrete mode skips `PackExpansion` completely.
+        let mut s_conc = AssocSet::with_bringers();
+        add_type_associated_concrete(&ast, pack_rec, &mut s_conc, 0, &|| None);
+        assert!(s_conc.namespaces.is_empty());
+        assert!(s_conc.classes.is_empty());
+
+        // `SubstTemplateTypeParmPack` unwraps its argument pack in dependent mode only.
+        let pack_args = ast.types.arg_list(&[TemplateArg::ty(rec_ty)]);
+        let subst_pack = ast.types.subst_template_type_parm_pack(tu, 0, pack_args);
+        let s_subst = associated_entities_with_bringers(&ast, subst_pack);
+        assert_eq!(s_subst.namespaces, vec![ns]);
+        assert_eq!(s_subst.classes, vec![rec]);
+        let mut s_subst_conc = AssocSet::with_bringers();
+        add_type_associated_concrete(&ast, subst_pack, &mut s_subst_conc, 0, &|| None);
+        assert!(s_subst_conc.namespaces.is_empty());
+
+        // Depth bound (`MAX_ASSOC_DEPTH`) stops recursion cleanly on nested `PackExpansion`.
+        let mut deep = rec_ty;
+        for _ in 0..=MAX_ASSOC_DEPTH {
+            deep = ast.types.pack_expansion(deep, None);
+        }
+        let bounded = associated_entities(&ast, deep);
+        assert!(bounded.namespaces.is_empty() && bounded.classes.is_empty());
     }
 }
