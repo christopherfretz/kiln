@@ -300,17 +300,25 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// `self.depr_init` when `self.ctx` is still inside that variable's
-    /// initializer (directly or inside nested lambdas), not inside a
-    /// non-lambda local class or member function defined within it.
+    /// The variable whose initializer is currently active when `self.ctx` is
+    /// still within that initializer (directly or inside nested lambdas), not
+    /// inside a non-lambda local class or member function defined within it.
+    /// Checks the innermost initializer delay point first (which also covers
+    /// in-place static member initializers without setting `self.depr_init`
+    /// for module exposure), falling back to `self.depr_init` when a variable
+    /// has no explicit initializer delay point.
     fn active_depr_init(&self) -> Option<DeclId> {
+        if let Some(&(point, _, v)) = self.depr_points.iter().rev().find(|&&(_, _, v)| v.is_some())
+        {
+            return self.ctx_in_depr_scope(point).then_some(v).flatten();
+        }
         let v = self.depr_init?;
         let vctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         self.ctx_in_depr_scope(vctx).then_some(v)
     }
 
     fn delay_alias_availability(&self) -> bool {
-        let Some(&(point, delay_in_fn)) = self.depr_points.last() else {
+        let Some(&(point, delay_in_fn, _)) = self.depr_points.last() else {
             return false;
         };
         if !self.ctx_in_depr_scope(point) {
@@ -592,11 +600,20 @@ impl Sema<'_, '_> {
     }
 
     /// Like [`Sema::begin_delayed_deprecation`], also delaying when `self.ctx`
-    /// is a function if `delay_in_fn` is true (variable initializers and
-    /// block-scope declarations starting with a keyword decl-specifier).
+    /// is a function if `delay_in_fn` is true (keyword-started block-scope
+    /// declarations).
     pub fn begin_delayed_deprecation_with(&mut self, delay_in_fn: bool) -> usize {
         let level = self.depr_points.len();
-        self.depr_points.push((self.ctx, delay_in_fn));
+        self.depr_points.push((self.ctx, delay_in_fn, None));
+        level
+    }
+
+    /// Opens a deprecation delay point for an in-place variable or static
+    /// member initializer belonging to `var`, delaying even in function scope
+    /// and inside nested lambdas without modifying `self.depr_init`.
+    pub fn begin_delayed_init_deprecation(&mut self, var: Option<DeclId>) -> usize {
+        let level = self.depr_points.len();
+        self.depr_points.push((self.ctx, true, var));
         level
     }
 
@@ -606,8 +623,9 @@ impl Sema<'_, '_> {
     pub fn end_delayed_deprecation_to(&mut self, level: usize, decl: Option<DeclId>) {
         while self.depr_points.len() > level {
             let l = self.depr_points.len();
-            self.depr_points.pop();
-            self.flush_delayed_deprecations(l, decl);
+            let popped = self.depr_points.pop();
+            let check_outer_init = popped.is_none_or(|(_, _, v)| v.is_none());
+            self.flush_delayed_deprecations(l, decl, check_outer_init);
         }
         self.module_drop_declarator_uses(level);
     }
@@ -625,7 +643,7 @@ impl Sema<'_, '_> {
             let keep = self.delayed_deprecations.iter().take_while(|&&(l, ..)| l <= level).count();
             self.delayed_deprecations.truncate(keep);
         } else if level == 0 {
-            self.flush_delayed_deprecations(1, None);
+            self.flush_delayed_deprecations(1, None, true);
         } else {
             for (l, ..) in &mut self.delayed_deprecations {
                 *l = (*l).min(level);
@@ -636,7 +654,12 @@ impl Sema<'_, '_> {
     /// Emits the deprecation warnings held at `level` and above for
     /// declaration `decl`, unless `decl` (or, with none, the current
     /// context) is deprecated or in a deprecated context.
-    fn flush_delayed_deprecations(&mut self, level: usize, decl: Option<DeclId>) {
+    fn flush_delayed_deprecations(
+        &mut self,
+        level: usize,
+        decl: Option<DeclId>,
+        check_outer_init: bool,
+    ) {
         let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
             return;
         };
@@ -645,7 +668,8 @@ impl Sema<'_, '_> {
         let at = decl.unwrap_or(self.ctx);
         for (d, unavail) in held {
             if self.in_avail_context(at, unavail)
-                || self.active_depr_init().is_some_and(|v| self.in_avail_context(v, unavail))
+                || (check_outer_init
+                    && self.active_depr_init().is_some_and(|v| self.in_avail_context(v, unavail)))
             {
                 continue;
             }

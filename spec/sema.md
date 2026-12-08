@@ -4874,9 +4874,9 @@ instantiation unless stated.
     (`VarTemplateInstantiation`, matching clang
     `BuildVariableInstantiation`; WP-4850) at an active declaration delay
     point: non-function decl-specifiers/declarators, keyword-started
-    block-scope declarations, and in-place variable initializers
-    (`enter_var_initializer` / `exit_var_initializer`, including static
-    member initializers parsed in place and lambda expressions nested
+    block-scope declarations, and in-place variable / static-member
+    initializers (`begin_delayed_init_deprecation` /
+    `end_delayed_deprecation_to`, including lambda expressions nested
     within an initializer while resetting across non-lambda local
     classes; WP-4850). Warnings emitted inside an
     alias-template frame are marked `allow_duplicate` so repeated uses at

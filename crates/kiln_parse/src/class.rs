@@ -1779,7 +1779,7 @@ impl Parser<'_, '_> {
             }
             return;
         }
-        let quiet = (!is_fn).then(|| self.s.enter_var_initializer(var, true));
+        let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1799,8 +1799,8 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
-        if let Some(q) = quiet {
-            self.s.exit_var_initializer(q);
+        if let Some(level) = depr_level {
+            self.s.end_delayed_deprecation_to(level, var);
         }
     }
 

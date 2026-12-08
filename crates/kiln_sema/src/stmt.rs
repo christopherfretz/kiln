@@ -1101,7 +1101,7 @@ impl Sema<'_, '_> {
             (quiet, std::mem::replace(&mut f.discarded, odr_keep))
         });
         let depr = std::mem::replace(&mut self.depr_init, v);
-        let depr_level = has_init.then(|| self.begin_delayed_deprecation_with(true));
+        let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
         (quiet, discarded, depr, depr_level)
     }
 

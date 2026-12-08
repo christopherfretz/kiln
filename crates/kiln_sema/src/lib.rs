@@ -1134,7 +1134,7 @@ pub struct Sema<'a, 'sm> {
     /// (spec/sema.md "Deprecation warnings").
     pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
     /// The open deprecation delay points: the context each was opened in.
-    pub(crate) depr_points: Vec<(DeclId, bool)>,
+    pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
     /// in that declaration's context for deprecation.
     pub(crate) depr_init: Option<DeclId>,
