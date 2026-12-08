@@ -2809,15 +2809,21 @@ the name.
     attributes) at both namespace and class scope. At namespace scope
     (`at_attributed_using_with_gnu`), leading GNU
     `__attribute__((...))` specifiers after a template head and before
-    `using` are parsed for syntax and arguments and then dropped
-    without unknown-attribute or subject warnings (matching clang's
+    `using` are parsed for syntax and parse-time arguments only
+    (`parse_gnu_attr_seq_dropped`) and then dropped without semantic
+    attribute handlers, argument-count checks, or unknown-attribute or
+    subject warnings (matching clang's
     `ParseSingleDeclarationAfterTemplate`, which places them in
     decl-specifier attributes rather than forwarding them to
-    `ParseUsingDirectiveOrDeclaration`), so a GNU-only prefix before a
-    namespace-scope alias template is accepted while any C++11 or
-    `alignas` run in the prefix is still passed to `using` (with each
-    new C++11/`alignas` run updating the prefix-attribute start
-    location). At class scope, only C++11/`alignas` prefixes
+    `ParseUsingDirectiveOrDeclaration` or `ProcessDeclAttributeList`),
+    so a GNU-only prefix before a namespace-scope alias template is
+    accepted while any C++11 or `alignas` run in the prefix is still
+    passed to `using` (with each new C++11/`alignas` run updating the
+    prefix-attribute start location; alias templates, non-template
+    alias-declarations, using-enum-declarations, and templated
+    using-declarations likewise skip semantic attribute handlers on
+    dropped leading attribute runs while keeping parse-time syntax and
+    argument checks). At class scope, only C++11/`alignas` prefixes
     (`at_attributed_using`) enter `parse_attributed_templated_using`;
     a leading GNU `__attribute__((...))` before a member `using` falls
     through to member-declaration parsing, matching clang 19 and

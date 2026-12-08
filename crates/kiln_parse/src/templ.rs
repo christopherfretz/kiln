@@ -713,41 +713,60 @@ impl Parser<'_, '_> {
     ///
     /// At namespace scope, clang's `ParseSingleDeclarationAfterTemplate` parses
     /// GNU `__attribute__((...))` specifiers into decl-specifier attributes
-    /// (which are not forwarded to `ParseUsingDirectiveOrDeclaration`, so they
-    /// are syntax/argument-checked and then dropped without unknown-attribute
-    /// or subject warnings, and a GNU-only prefix before an alias template is
-    /// accepted), while C++11 `[[...]]` / `alignas(...)` runs go into the
-    /// prefix attributes passed to the `using` declaration (with each new
-    /// C++11/`alignas` run after a GNU attribute updating the prefix-attribute
-    /// start location, matching clang's `MaybeParseCXX11Attributes`).
-    /// Holds unknown-attribute diagnostics for C++11/`alignas` runs so they are
-    /// discarded for alias templates and templated using-declarations, and
-    /// emitted after `cannot template a using directive` for templated
-    /// using-directives.
+    /// (which are never forwarded to `ParseUsingDirectiveOrDeclaration` or
+    /// `ProcessDeclAttributeList`, so they are parsed for syntax and
+    /// parse-time arguments only and dropped without semantic attribute checks
+    /// or unknown-attribute/subject warnings, and a GNU-only prefix before an
+    /// alias template is accepted), while C++11 `[[...]]` / `alignas(...)`
+    /// runs go into the prefix attributes passed to the `using` declaration
+    /// (with each new C++11/`alignas` run after a GNU attribute updating the
+    /// prefix-attribute start location, matching clang's
+    /// `MaybeParseCXX11Attributes`). For alias templates and templated
+    /// using-declarations/using-enum-declarations, C++11/`alignas` runs are
+    /// likewise parsed without semantic attribute checks (recording attribute
+    /// locations for placement warnings on non-alias using-declarations); only
+    /// namespace-scope templated using-directives run semantic checks on
+    /// C++11/`alignas` attributes after `cannot template a using directive`.
     fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
-        let held = self.s.hold_unknown_attrs();
-        let mark = self.s.held_attr_diag_mark();
+        let allow_gnu = ctx != DeclaratorContext::Member;
+        let keep_cxx11 = allow_gnu
+            && self
+                .using_after_attrs(true)
+                .is_some_and(|u| self.kw_of(self.tok_at(u + 1)) == Some(Kw::Namespace));
+        let held = keep_cxx11 && self.s.hold_unknown_attrs();
         let mut attrs = Vec::new();
+        let mut cxx11_locs = Vec::new();
         let mut cxx11_at: Option<Loc> = None;
-        let mut gnu_dropped = Vec::new();
         loop {
             if self.at_kw(Kw::Attribute) {
-                let gnu_mark = self.s.held_attr_diag_mark();
-                self.parse_gnu_attr_seq(&mut gnu_dropped);
-                self.s.discard_held_attr_diags_from(gnu_mark);
+                self.parse_gnu_attr_seq_dropped();
             } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
                 cxx11_at = Some(self.loc());
-                self.parse_cxx11_attr_seq(&mut attrs);
+                if keep_cxx11 {
+                    self.parse_cxx11_attr_seq(&mut attrs);
+                } else {
+                    self.parse_cxx11_attr_seq_dropped(Some(&mut cxx11_locs));
+                }
             } else {
                 break;
             }
         }
+        if !self.at_kw(Kw::Using) {
+            self.s.release_unknown_attrs(held);
+            return false;
+        }
         let is_alias = self.at_using_alias();
         let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
-        if is_alias || !is_directive {
-            self.s.discard_held_attr_diags_from(mark);
+        if is_alias {
             self.s.release_unknown_attrs(held);
             return self.parse_templated_using(ctx, &attrs, cxx11_at);
+        }
+        if !is_directive {
+            self.s.release_unknown_attrs(held);
+            for loc in cxx11_locs {
+                self.s.error(DiagId::parse_cxx11_attr_placement, loc);
+            }
+            return self.parse_templated_using(ctx, &[], cxx11_at);
         }
         let using_loc = self.loc();
         let d =

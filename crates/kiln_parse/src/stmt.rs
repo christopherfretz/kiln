@@ -197,22 +197,40 @@ impl Parser<'_, '_> {
         {
             let amark = self.s.ast.clause_extents.attr_mark();
             let mut start = self.loc();
-            let held = self.s.hold_unknown_attrs();
-            let mark = self.s.held_attr_diag_mark();
             let mut attrs = Vec::new();
-            if self.at_kw(Kw::Attribute) {
-                self.parse_gnu_attr_seq(&mut attrs);
-                if self.at_attributed_using() {
-                    start = self.loc();
+            let dropped_using_alias =
+                self.using_after_attrs(true).is_some_and(|u| self.at_using_alias_at(u));
+            if dropped_using_alias {
+                let first = self.loc();
+                let mut cxx11_at = None;
+                loop {
+                    if self.at_kw(Kw::Attribute) {
+                        self.parse_gnu_attr_seq_dropped();
+                    } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                        cxx11_at = Some(self.loc());
+                        self.parse_cxx11_attr_seq_dropped(None);
+                    } else {
+                        break;
+                    }
                 }
+                start = cxx11_at.unwrap_or(first);
+            } else {
+                let held = self.s.hold_unknown_attrs();
+                let mark = self.s.held_attr_diag_mark();
+                if self.at_kw(Kw::Attribute) {
+                    self.parse_gnu_attr_seq(&mut attrs);
+                    if self.at_attributed_using() {
+                        start = self.loc();
+                    }
+                }
+                self.parse_attributes(&mut attrs);
+                if self.at_using_alias() {
+                    self.s.discard_held_attr_diags_from(mark);
+                }
+                self.s.release_unknown_attrs(held);
             }
-            self.parse_attributes(&mut attrs);
             let amark_end = self.s.ast.clause_extents.attr_mark();
-            let using_alias = self.at_using_alias();
-            if using_alias {
-                self.s.discard_held_attr_diags_from(mark);
-            }
-            self.s.release_unknown_attrs(held);
+            let using_alias = dropped_using_alias || self.at_using_alias();
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
             // `[[likely]]`, `[[unlikely]]` and `[[fallthrough]]` are kept
