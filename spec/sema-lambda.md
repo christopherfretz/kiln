@@ -447,18 +447,23 @@ closure linkage, and module-prefix mangling, kiln unwraps transparent
 namespace's primary (first) declaration (`ast.first(ns)`, partitioned by
 `module_attachment` for non-anonymous namespaces in C++20 modules and seeded
 from imported BMI closures on declaration-image load so BMI image and replay
-agree). This matches `clang++-19` within a single namespace body and
+agree). This distinct numbering holds within a single translation unit and the
+BMIs it imports: it matches `clang++-19` within a single namespace body and
 deliberately avoids symbol collisions and miscompiles in `clang++-22` (which
 keys the numbering stream by the `LinkageSpec`/`Export` `DeclContext`) and in
-both `clang++-19` and `clang++-22` across reopened namespaces (ordinary,
-inline, nested, unnamed, PCH, and C++20 module reopenings, where both clangs
-restart numbering per reopening and collide at `_ZNK1NUlvE_clEv` /
-`_ZNK1NW1mUlvE_clEv`; `docs/status/deviations.md`,
+both `clang++-19` and `clang++-22` across reopened namespaces within a TU, PCH,
+or an imported C++20 module BMI (ordinary, inline, nested, unnamed, PCH, and
+module reopenings, where both clangs restart numbering per reopening and collide
+at `_ZNK1NUlvE_clEv` / `_ZNK1NW1mUlvE_clEv`; `docs/status/deviations.md`,
 `tests/conformance/expr.prim.lambda/alias-linkage-spec-namespace-collision-run.cpp`,
 `reopened-namespace-alias-linkage-spec-run.cpp`,
 `reopened-namespace-closure-numbering-run.cpp`,
 `reopened-namespace-export-module-run.cpp`,
-`reopened-namespace-pch-run.cpp`, WP-4861), and an alias template
+`reopened-namespace-pch-run.cpp`, WP-4861). By contrast, two separately compiled
+partitions or implementation units of the same module that each independently
+reopen namespace `N` and form a namespace-scope closure still both start at
+`_ZNK1NW1mUlvE_clEv` (inherent to per-TU Itanium ABI lambda numbering, matching
+`clang++-19`; WP-4924). An alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
