@@ -6005,7 +6005,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 188 (WP-4790) adds
+**Versioning and the fingerprint.** Version 189 (WP-4790) adds
+`TokenLessRole::{ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 32–35) for
+`return` / GNU statement-expression results, expression-operand `sizeof` /
+`alignof` / `typeid` and type-less type queries, `throw`, and placeholder
+`new` selection places (spec/ast.md §18.14.12, §18.15.2). Version 188 (WP-4790) adds
 `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}` (tags 29–31) for
 declarator-id, per-capture closure-field, and `decltype(e)::` / splice NNS
 selection places (spec/ast.md §18.14.12, §18.15.2). Version 187 (WP-4790) carries

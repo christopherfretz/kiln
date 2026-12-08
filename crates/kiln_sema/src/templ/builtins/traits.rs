@@ -89,7 +89,19 @@ impl Sema<'_, '_> {
             let d = self.diag(DiagId::sema_deprecated_builtin, loc).arg(t.spelling()).arg(rep);
             self.emit(d.per_instantiation());
         }
-        self.build_type_trait(t, args, loc, rparen)
+        let collecting = self.current_selection_place().is_none() && self.push_attempt_collector();
+        let res = self.build_type_trait(t, args, loc, rparen);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
+        }
+        res
     }
 
     /// The arguments a non-dependent trait is evaluated on: canonical

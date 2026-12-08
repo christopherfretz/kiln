@@ -507,7 +507,15 @@ impl Sema<'_, '_> {
         if self.is_err_expr(m) {
             return m;
         }
-        self.act_on_call(m, args, loc, loc)
+        let collecting = self.push_attempt_collector();
+        let call = self.act_on_call(m, args, loc, loc);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(call, attempts);
+            }
+        }
+        call
     }
 
     /// `__promise.NAME(args)` (clang `buildPromiseCall`).
@@ -1456,55 +1464,86 @@ impl Sema<'_, '_> {
         let gro_ty = self.ety(gro);
         let mut result_decl = None;
         let mut return_stmt = None;
-        let return_value;
-        if self.ast.types.is_void(ret) {
-            return_value = self.act_on_full_expr(gro);
-        } else if self.ast.types.is_void(gro_ty) {
-            let _ = self.convert_for_init(gro, ret, ConvCtx::Return);
-            self.note_gro_declared(gro);
-            return None;
-        } else if self.ast.types.same_type(gro_ty, ret) {
-            let v = self.convert_for_init(gro, ret, ConvCtx::Return);
-            if self.is_err_expr(v) {
+        let ret_place = self.decl_type_place(f);
+        let gro_collecting = self.push_attempt_collector();
+        let gro_tl_mark = self.written_token_less_len();
+        let gro_ok: Option<ExprId> = (|| {
+            if self.ast.types.is_void(ret) {
+                Some(self.act_on_full_expr(gro))
+            } else if self.ast.types.is_void(gro_ty) {
+                let _ = self.with_selection_place(ret_place, |s| {
+                    s.convert_for_init(gro, ret, ConvCtx::Return)
+                });
                 self.note_gro_declared(gro);
-                return None;
-            }
-            let v = self.act_on_full_expr(v);
-            return_value = v;
-            return_stmt = Some(self.builder().return_stmt(Some(v), None, floc));
-        } else {
-            let v = self.coro_var("__coro_gro", gro_ty, floc, InitStyle::C);
-            let ((), stash) = self.capturing(|s| s.act_on_init(v, Initializer::Expr(gro)));
-            let failed = stash.has_error();
-            self.release(stash, Vec::new());
-            if failed || self.ast.decls.get(v).has(DeclFlags::INVALID) {
-                return None;
-            }
-            // The `DeclStmt` marks the variable as a local of the body.
-            let _ = self.act_on_decl_stmt(&[v], floc);
-            let r = self.build_decl_ref(v, floc);
-            let r = self.implicit_move(r);
-            let (conv, stash) = self.capturing(|s| {
-                let c = s.convert_for_init(r, ret, ConvCtx::Return);
-                if s.is_err_expr(c) { None } else { Some(s.act_on_full_expr(c)) }
-            });
-            let Some(conv) = conv else {
-                let mut notes = Vec::new();
-                if let Some(m) = self.coro_callee(gro) {
-                    notes.push(
-                        self.diag(DiagId::note_member_declared_named, self.ast.decls.get(m).loc())
-                            .arg(self.decl_name(m)),
-                    );
+                None
+            } else if self.ast.types.same_type(gro_ty, ret) {
+                let v = self.with_selection_place(ret_place, |s| {
+                    s.convert_for_init(gro, ret, ConvCtx::Return)
+                });
+                if self.is_err_expr(v) {
+                    self.note_gro_declared(gro);
+                    return None;
                 }
-                notes.extend(self.note_coroutine_here());
-                self.release(stash, notes);
-                return None;
-            };
-            self.release(stash, Vec::new());
-            return_value = gro;
-            result_decl = Some(v);
-            return_stmt = Some(self.builder().return_stmt(Some(conv), None, floc));
+                let v = self.act_on_full_expr(v);
+                return_stmt = Some(self.builder().return_stmt(Some(v), None, floc));
+                Some(v)
+            } else {
+                let v = self.coro_var("__coro_gro", gro_ty, floc, InitStyle::C);
+                let ((), stash) = self.capturing(|s| {
+                    s.with_selection_place(ret_place, |s| {
+                        s.act_on_init(v, Initializer::Expr(gro));
+                    });
+                });
+                let failed = stash.has_error();
+                self.release(stash, Vec::new());
+                if failed || self.ast.decls.get(v).has(DeclFlags::INVALID) {
+                    return None;
+                }
+                // The `DeclStmt` marks the variable as a local of the body.
+                let _ = self.act_on_decl_stmt(&[v], floc);
+                let r = self.build_decl_ref(v, floc);
+                let r = self.implicit_move(r);
+                let (conv, stash) = self.capturing(|s| {
+                    let c = s.with_selection_place(ret_place, |s| {
+                        s.convert_for_init(r, ret, ConvCtx::Return)
+                    });
+                    if s.is_err_expr(c) { None } else { Some(s.act_on_full_expr(c)) }
+                });
+                let Some(conv) = conv else {
+                    let mut notes = Vec::new();
+                    if let Some(m) = self.coro_callee(gro) {
+                        notes.push(
+                            self.diag(
+                                DiagId::note_member_declared_named,
+                                self.ast.decls.get(m).loc(),
+                            )
+                            .arg(self.decl_name(m)),
+                        );
+                    }
+                    notes.extend(self.note_coroutine_here());
+                    self.release(stash, notes);
+                    return None;
+                };
+                self.release(stash, Vec::new());
+                result_decl = Some(v);
+                return_stmt = Some(self.builder().return_stmt(Some(conv), None, floc));
+                Some(gro)
+            }
+        })();
+        let gro_attempts = if gro_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !gro_attempts.is_empty() {
+            if let Some(place) = self.written_udc_token_less_place_since(gro_tl_mark).or(ret_place)
+            {
+                self.attach_selection_attempts(place, gro_attempts);
+            } else {
+                self.finish_token_less_site_attempts(
+                    floc,
+                    kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                    gro_attempts,
+                );
+            }
         }
+        let return_value = gro_ok?;
         // makeReturnOnAllocFailure.
         let alloc_fail =
             self.promise_has_member(promise, "get_return_object_on_allocation_failure");
@@ -1531,11 +1570,29 @@ impl Sema<'_, '_> {
             if self.is_err_expr(call) {
                 return None;
             }
+            let af_collecting = self.push_attempt_collector();
+            let af_tl_mark = self.written_token_less_len();
             let v = if self.ast.types.is_void(ret) {
                 call
             } else {
-                self.convert_for_init(call, ret, ConvCtx::Return)
+                self.with_selection_place(ret_place, |s| {
+                    s.convert_for_init(call, ret, ConvCtx::Return)
+                })
             };
+            let af_attempts = if af_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !af_attempts.is_empty() {
+                if let Some(place) =
+                    self.written_udc_token_less_place_since(af_tl_mark).or(ret_place)
+                {
+                    self.attach_selection_attempts(place, af_attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        floc,
+                        kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                        af_attempts,
+                    );
+                }
+            }
             if self.is_err_expr(v) {
                 return None;
             }

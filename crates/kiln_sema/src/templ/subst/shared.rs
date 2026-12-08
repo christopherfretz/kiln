@@ -185,7 +185,7 @@ impl Sema<'_, '_> {
             if let Some(at) = at {
                 if !self.vararg_recheck.is_empty() && kind != ExprKind::InitListExpr {
                     varargs.extend(
-                        kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (*k, c))),
+                        kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (x, *k, c))),
                     );
                 }
                 if !self.diagnose_if_recheck.is_empty() && kind != ExprKind::InitListExpr {
@@ -203,12 +203,27 @@ impl Sema<'_, '_> {
         if !compares.is_empty() {
             self.reissue_null_compares(&compares);
         }
-        for (a, kind) in varargs {
-            self.check_variadic_args(&[a], kind);
+        for (call_e, a, kind) in varargs {
+            let place = self.shared_vararg_call_place(call_e);
+            self.with_selection_place(place, |s| s.check_variadic_args(&[a], kind));
         }
         for a in diagnose_ifs {
             self.recheck_diagnose_if(a);
         }
+    }
+
+    fn shared_vararg_call_place(
+        &self,
+        call_e: ExprId,
+    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+        self.expr_row_place(call_e).or_else(|| {
+            matches!(
+                self.ast.exprs.get(call_e).kind(),
+                ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+            )
+            .then(|| self.expr_row_place(self.ast.exprs.callee(call_e)))
+            .flatten()
+        })
     }
 
     /// Replays defaults in an unevaluated operand and tells the reference

@@ -1232,6 +1232,27 @@ impl Sema<'_, '_> {
     }
 
     fn build_throw(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
+        let collecting = self.push_attempt_collector();
+        let tl_mark = self.written_token_less_len();
+        let res = self.with_selection_place(None, |s| s.build_throw_inner(operand, loc));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(udc) = self.written_udc_token_less_place_since(tl_mark) {
+                    self.attach_selection_attempts(udc, attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        loc,
+                        kiln_ast::written_refs::TokenLessRole::ThrowInit,
+                        attempts,
+                    );
+                }
+            }
+        }
+        res
+    }
+
+    fn build_throw_inner(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
         let Some(e) = operand else {
             return self.builder().throw_expr(None, QualType::VOID, loc);
         };

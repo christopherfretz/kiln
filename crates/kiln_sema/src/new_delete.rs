@@ -471,17 +471,12 @@ impl Sema<'_, '_> {
                 written_elem = Some(elem);
             }
             let ctad_collecting = self.push_attempt_collector();
+            let tl_mark = self.written_token_less_len();
             let ctad_res =
                 self.with_selection_place(ty_place, |s| s.new_ctad_elem(elem, &init, tid.loc));
             let ctad_attempts =
                 if ctad_collecting { self.pop_attempt_collector() } else { Vec::new() };
-            if !ctad_attempts.is_empty() {
-                if let Some(p) = ty_place {
-                    self.attach_selection_attempts(p, ctad_attempts);
-                } else {
-                    self.propagate_selection_attempts(ctad_attempts);
-                }
-            }
+            self.finish_new_type_attempts(ty_place, tl_mark, tid.loc, ctad_attempts);
             match ctad_res {
                 Some(t) => elem = t,
                 None => return self.recover_err(&kids, loc),
@@ -503,7 +498,14 @@ impl Sema<'_, '_> {
                 if written_elem.is_none() && self.ast.types.has_written_exprs(elem) {
                     written_elem = Some(elem);
                 }
-                match self.deduce_new_auto(elem, &init, loc) {
+                let auto_collecting = self.push_attempt_collector();
+                let tl_mark = self.written_token_less_len();
+                let deduced =
+                    self.with_selection_place(ty_place, |s| s.deduce_new_auto(elem, &init, loc));
+                let auto_attempts =
+                    if auto_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                self.finish_new_type_attempts(ty_place, tl_mark, tid.loc, auto_attempts);
+                match deduced {
                     Some(t) => elem = t,
                     None => return self.recover_err(&kids, loc),
                 }
@@ -568,7 +570,15 @@ impl Sema<'_, '_> {
             first = Some((None, tid.loc));
         }
         let array_form = first.is_some();
-        if !self.with_selection_place(ty_place, |s| s.check_allocated_type(elem, tid.loc)) {
+        let chk_collecting = ty_place.is_none() && self.push_attempt_collector();
+        let chk_tl_mark = self.written_token_less_len();
+        let alloc_ty_ok =
+            self.with_selection_place(ty_place, |s| s.check_allocated_type(elem, tid.loc));
+        if chk_collecting {
+            let chk_attempts = self.pop_attempt_collector();
+            self.finish_new_type_attempts(ty_place, chk_tl_mark, tid.loc, chk_attempts);
+        }
+        if !alloc_ty_ok {
             return self.recover_err(&kids, loc);
         }
         // The first bound: implicitly converted to `std::size_t`
@@ -916,18 +926,13 @@ impl Sema<'_, '_> {
                 return self.recover_err(&kids, loc);
             } else {
                 let init_collecting = self.push_attempt_collector();
+                let init_tl_mark = self.written_token_less_len();
                 let init_res = self.with_selection_place(ty_place, |s| {
                     s.new_initializer(elem, array_form, first, const_bound, init, tid.loc)
                 });
                 let init_attempts =
                     if init_collecting { self.pop_attempt_collector() } else { Vec::new() };
-                if !init_attempts.is_empty() {
-                    if let Some(p) = ty_place {
-                        self.attach_selection_attempts(p, init_attempts);
-                    } else {
-                        self.propagate_selection_attempts(init_attempts);
-                    }
-                }
+                self.finish_new_type_attempts(ty_place, init_tl_mark, tid.loc, init_attempts);
                 if let Ok((e, completed)) = init_res {
                     // [expr.new]/24 (spec/sema-class.md §5.6).
                     if let Some(x) = e {
@@ -965,7 +970,18 @@ impl Sema<'_, '_> {
             // an inaccessible one as for a temporary.
             let at = tid.loc;
             let access = DiagId::sema_temp_dtor_access;
-            if self.mark_element_dtor_referenced(elem, (at, access), at).is_none() {
+            let dtor_collecting = ty_place.is_none() && self.push_attempt_collector();
+            let dtor_tl_mark = self.written_token_less_len();
+            let dtor_ok = self
+                .with_selection_place(ty_place, |s| {
+                    s.mark_element_dtor_referenced(elem, (at, access), at)
+                })
+                .is_some();
+            if dtor_collecting {
+                let dtor_attempts = self.pop_attempt_collector();
+                self.finish_new_type_attempts(ty_place, dtor_tl_mark, tid.loc, dtor_attempts);
+            }
+            if !dtor_ok {
                 self.propagate_selection_attempts(alloc_attempts);
                 return self.recover_err(&kids, loc);
             }
@@ -1003,6 +1019,34 @@ impl Sema<'_, '_> {
             self.stash_expr_attempts(expr, alloc_attempts);
         }
         expr
+    }
+
+    /// Attaches deduction, completion, or object-initialization attempts of a
+    /// `new`-expression to its written type place `ty_place`, or (for
+    /// placeholder / type-less forms such as `new auto(e)`) to an emitted UDC
+    /// row or an on-demand `TokenLessRole::NewInit` row at `type_loc`.
+    fn finish_new_type_attempts(
+        &mut self,
+        ty_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        tl_mark: usize,
+        type_loc: Loc,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some(p) = ty_place {
+            self.attach_selection_attempts(p, attempts);
+        } else if let Some(udc) = self.written_udc_token_less_place_since(tl_mark) {
+            self.attach_selection_attempts(udc, attempts);
+        } else {
+            self.finish_token_less_site_attempts(
+                type_loc,
+                kiln_ast::written_refs::TokenLessRole::NewInit,
+                attempts,
+            );
+        }
     }
 
     /// True if `e` (or a braced-init-list placeholder behind it) is

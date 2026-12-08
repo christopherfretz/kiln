@@ -428,10 +428,21 @@ impl Sema<'_, '_> {
         }
         // [dcl.fct.default]/1, as `act_on_param_default_init`.
         let ploc = self.ast.decls.get(p).loc();
-        if eq.is_valid() && self.incomplete_class_rejected(pty, ploc) {
-            self.invalidate(p);
-            let _ = self.ast.decls.set_default_arg(p, e);
-            return;
+        if eq.is_valid() {
+            let param_place = self.decl_type_place(p);
+            let collecting = self.push_attempt_collector();
+            let tl_mark = self.written_token_less_len();
+            let bad =
+                self.with_selection_place(param_place, |s| s.incomplete_class_rejected(pty, ploc));
+            if collecting {
+                let attempts = self.pop_attempt_collector();
+                self.finish_param_default_attempts(Some(p), ploc, param_place, tl_mark, attempts);
+            }
+            if bad {
+                self.invalidate(p);
+                let _ = self.ast.decls.set_default_arg(p, e);
+                return;
+            }
         }
         self.attach_default_arg(p, e);
     }
@@ -484,11 +495,20 @@ impl Sema<'_, '_> {
         }
         let loc = self.ast.decls.get(p).loc();
         let note = Some(self.param_decl_note(p));
-        let e = self.defer_default_arg_uses(|s| {
-            let e = s.init_list_entity(pty, l, loc, crate::conv::ConvCtx::Argument, note);
-            s.note_default_init_full_expr();
-            s.act_on_full_expr(e)
+        let param_place = self.decl_type_place(p);
+        let collecting = self.push_attempt_collector();
+        let tl_mark = self.written_token_less_len();
+        let e = self.with_selection_place(param_place, |s| {
+            s.defer_default_arg_uses(|s| {
+                let e = s.init_list_entity(pty, l, loc, crate::conv::ConvCtx::Argument, note);
+                s.note_default_init_full_expr();
+                s.act_on_full_expr(e)
+            })
         });
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.finish_param_default_attempts(Some(p), loc, param_place, tl_mark, attempts);
+        }
         let _ = self.ast.decls.set_default_arg(p, e);
     }
 

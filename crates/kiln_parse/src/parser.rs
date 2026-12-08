@@ -3470,11 +3470,18 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     self.s.propagate_selection_attempts(attempts);
                     return Err(());
                 };
-                let nns_mark = self.s.written_place_mark();
+                let prev_link = link;
                 if self.s.records_written_refs() {
                     link = self.s.note_written_nns(name_span, q.1, None, link);
                 }
-                let nns_place = self.s.written_operand_place_since(nns_mark);
+                let nns_place = (link != prev_link)
+                    .then(|| match link.link() {
+                        kiln_ast::written_refs::QualLink::Entry(id) => {
+                            Some(kiln_ast::written_refs::SelectionPlace::Written(id))
+                        }
+                        _ => None,
+                    })
+                    .flatten();
                 if !attempts.is_empty() {
                     if let Some(p) = nns_place {
                         self.s.attach_selection_attempts(p, attempts);
@@ -3587,13 +3594,23 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
             let Ok(q) = q else {
                 if !attempts.is_empty() {
-                    let nns_mark = self.s.written_place_mark();
-                    if self.s.records_written_refs()
+                    let prev_link = link;
+                    let err_link = if self.s.records_written_refs()
                         && let NameClass::TypeTemplate(d) = class
                     {
-                        let _ = self.s.note_written_nns_decl(name_span, Some(d), link);
-                    }
-                    if let Some(p) = self.s.written_operand_place_since(nns_mark) {
+                        self.s.note_written_nns_decl(name_span, Some(d), link)
+                    } else {
+                        link
+                    };
+                    let nns_place = (err_link != prev_link)
+                        .then(|| match err_link.link() {
+                            kiln_ast::written_refs::QualLink::Entry(id) => {
+                                Some(kiln_ast::written_refs::SelectionPlace::Written(id))
+                            }
+                            _ => None,
+                        })
+                        .flatten();
+                    if let Some(p) = nns_place {
                         self.s.attach_selection_attempts(p, attempts);
                     } else {
                         self.s.propagate_selection_attempts(attempts);
@@ -3601,7 +3618,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 }
                 return Err(());
             };
-            let nns_mark = self.s.written_place_mark();
+            let prev_link = link;
             if self.s.records_written_refs() {
                 let tmpl = match class {
                     NameClass::TypeTemplate(d) => Some(d),
@@ -3610,7 +3627,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
             }
             if !attempts.is_empty() {
-                if let Some(p) = self.s.written_operand_place_since(nns_mark) {
+                let nns_place = (link != prev_link)
+                    .then(|| match link.link() {
+                        kiln_ast::written_refs::QualLink::Entry(id) => {
+                            Some(kiln_ast::written_refs::SelectionPlace::Written(id))
+                        }
+                        _ => None,
+                    })
+                    .flatten();
+                if let Some(p) = nns_place {
                     self.s.attach_selection_attempts(p, attempts);
                 } else {
                     self.s.propagate_selection_attempts(attempts);

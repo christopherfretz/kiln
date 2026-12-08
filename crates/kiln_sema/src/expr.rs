@@ -7291,7 +7291,11 @@ impl Sema<'_, '_> {
                         self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
                     })
                     .or_else(|| self.current_selection_place())
-                    .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)));
+                    .or_else(|| {
+                        (!self.has_local_attempt_sink())
+                            .then(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)))
+                            .flatten()
+                    });
                 let conv_res = self.with_selection_place(arg_place, |s| {
                     conv::implicit_convert(s, a, to, ConvCtx::Argument)
                 });
@@ -8183,12 +8187,25 @@ impl Sema<'_, '_> {
         rparen: Loc,
         range: Option<kiln_source::Span>,
     ) -> ExprId {
-        if !self.check_trait_operand(kind, ty, loc, range) {
-            return self.recover_err(&[], loc);
+        let collecting = self.current_selection_place().is_none() && self.push_attempt_collector();
+        let res = if self.check_trait_operand(kind, ty, loc, range) {
+            self.note_vla_type_use(ty);
+            let st = self.size_type();
+            self.builder().trait_of_type(kind, ty, st, loc, rparen)
+        } else {
+            self.recover_err(&[], loc)
+        };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
         }
-        self.note_vla_type_use(ty);
-        let st = self.size_type();
-        self.builder().trait_of_type(kind, ty, st, loc, rparen)
+        res
     }
 
     /// `sizeof e` (and the `alignof e` extension). The operand was parsed
@@ -8203,6 +8220,22 @@ impl Sema<'_, '_> {
     }
 
     pub fn act_on_trait_expr(&mut self, kind: TraitKind, e: ExprId, loc: Loc) -> ExprId {
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| s.build_trait_expr(kind, e, loc));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
+        }
+        res
+    }
+
+    fn build_trait_expr(&mut self, kind: TraitKind, e: ExprId, loc: Loc) -> ExprId {
         // clang's `CreateUnaryExprOrTypeTraitExpr` checks placeholders
         // first: a bound member function is recovered by calling it.
         let e = self.recover_bound_member(e);

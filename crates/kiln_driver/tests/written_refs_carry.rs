@@ -10646,3 +10646,223 @@ template <class T> void h_templ(T& r) {
         assert!(bmi.stdout.contains(needle), "BMI dump missing `{needle}`:\n{}", bmi.stdout);
     }
 }
+
+/// WP-4790 PCH and BMI declaration-image round-trips for
+/// `TokenLessRole::{ReturnInit, TypeQuery, ThrowInit, NewInit}` plus keys-off
+/// zero-row check, plus libstdc++ `<any>`/`<functional>` and `<coroutine>`
+/// verification under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4790_return_type_query_throw_new_auto_pch_bmi_and_stdlib() {
+    let dir = scratch("wp4790-ret-tq-throw-new-carry");
+
+    let hdr = "\
+namespace std { class type_info { public: virtual ~type_info(); }; }
+struct M { M() = default; template <class T, class = typename T::nope> M(T&&); M(const M&) = default; };
+M glob;
+M& pick(M& r, int);
+int other = 0;
+template <class T> struct Box { T x; };
+template <class T> struct Box<T*> { T x; };
+int g();
+Box<int*>& ref(int);
+inline M h_ret(M& r) { return pick(r, other); }
+inline void h_throw(M& r) { throw pick(r, other); }
+inline void h_newauto(M& r) { delete new auto(pick(r, other)); }
+inline unsigned long h_tq() { return sizeof(ref(g())) + sizeof(typeid(ref(g()))); }
+inline void h_def(M x = pick(glob, other)) { (void)x; }
+template <class T> T t_ret(T& r) { return pick(r, other); }
+template <class T> void t_throw(T& r) { throw pick(r, other); }
+template <class T> void t_newauto(T& r) { delete new auto(pick(r, other)); }
+template <class T> unsigned long t_tq(T& r) { return sizeof(r) + sizeof(typeid(r)); }
+";
+    let main_cpp = "\
+inline void run_all(M& m, Box<long*>& b) {
+  (void)h_ret(m);
+  h_throw(m);
+  h_newauto(m);
+  (void)h_tq();
+  h_def();
+  (void)t_ret(m);
+  t_throw(m);
+  t_newauto(m);
+  (void)t_tq(b);
+}
+";
+    std::fs::write(dir.join("sites.h"), hdr).unwrap();
+    std::fs::write(dir.join("sites_main.cpp"), main_cpp).unwrap();
+    std::fs::write(
+        dir.join("sites_mod.cppm"),
+        format!("export module sites_mod;\nexport {{\n{hdr}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("sites_imp.cpp"), format!("import sites_mod;\n{main_cpp}")).unwrap();
+
+    let run23 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++23", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let text = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "sites.h",
+        "sites_main.cpp",
+    ]);
+    run23(&["-x", "c++-header", "sites.h", "-o", "sites.pch"]);
+    let pch = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "sites.pch",
+        "sites_main.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "PCH dump must match textual include");
+    for needle in [
+        "place=tokenless:return-init@sites.h:10:24",
+        "place=tokenless:throw-init@sites.h:11:29",
+        "place=tokenless:new-init@sites.h:12:42",
+        "place=tokenless:type-query@sites.h:13:38",
+        "place=tokenless:type-query@sites.h:13:64",
+        "place=written:type@sites.h:14:19",
+        "place=tokenless:return-init@sites.h:15:36 in=t_ret<M>",
+        "place=tokenless:throw-init@sites.h:16:41 in=t_throw<M>",
+        "place=tokenless:new-init@sites.h:17:54 in=t_newauto<M>",
+        "place=tokenless:type-query@sites.h:18:54 in=t_tq<Box<long *>>",
+        "place=tokenless:type-query@sites.h:18:73 in=t_tq<Box<long *>>",
+    ] {
+        assert!(pch.stdout.contains(needle), "PCH dump missing `{needle}`:\n{}", pch.stdout);
+    }
+
+    // Keys-off must emit zero return-init / type-query / throw-init / new-init rows.
+    let off = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "sites.h",
+            "sites_main.cpp",
+        ],
+    );
+    assert_eq!(off.code, 0, "{}", off.stderr);
+    for forbidden in ["return-init", "type-query", "throw-init", "new-init"] {
+        assert!(
+            !off.stdout.contains(forbidden),
+            "keys-off unexpectedly emitted `{forbidden}`:\n{}",
+            off.stdout
+        );
+    }
+
+    // BMI declaration-image round-trip must match module replay.
+    run23(&["--precompile", "-x", "c++-module", "sites_mod.cppm", "-o", "sites_replay.pcm"]);
+    let replay = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=sites_mod=sites_replay.pcm",
+        "sites_imp.cpp",
+    ]);
+    run23(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "sites_mod.cppm",
+        "-o",
+        "sites_img.pcm",
+    ]);
+    let bmi = run23(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=sites_mod=sites_img.pcm",
+        "sites_imp.cpp",
+    ]);
+    assert!(
+        bmi.stderr.contains("imported 'sites_mod' from its declaration image"),
+        "{}",
+        bmi.stderr
+    );
+    let bmi_places: Vec<&str> =
+        bmi.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" place=")).collect();
+    let replay_places: Vec<&str> = replay
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  ") && l.contains(" place="))
+        .collect();
+    assert_eq!(
+        bmi_places, replay_places,
+        "BMI places must match module replay:\n---BMI---\n{}\n---REPLAY---\n{}",
+        bmi.stdout, replay.stdout
+    );
+
+    // Real libstdc++ `<any>`, `<functional>`, `<optional>`, `<variant>`, and `<coroutine>`
+    // under KILN_VERIFY_WRITTEN_REFS=1.
+    let stdlib_src = "\
+#include <any>
+#include <coroutine>
+#include <functional>
+#include <optional>
+#include <variant>
+std::any& ga();
+std::function<void()>& gf();
+std::optional<int>& go();
+std::variant<int, double>& gv();
+void t1() { throw ga(); }
+void t2(std::any x = ga());
+void t3() { auto* p = new auto(gf()); delete p; }
+std::any t4() { return ga(); }
+void t5() { throw go(); }
+void t6() { throw gv(); }
+struct M { M() = default; template <class T, class = typename T::nope> M(T&&); M(const M&) = default; };
+M& pick(M& r, int);
+int other = 0;
+struct Task {
+  Task() = default;
+  template <class T, class = typename T::nope> Task(T&&);
+  Task(const Task&) = default;
+  struct promise_type {
+    Task& get_return_object();
+    std::suspend_never initial_suspend() { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void unhandled_exception() {}
+    std::suspend_never yield_value(M) { return {}; }
+    void return_value(M) {}
+  };
+};
+Task coro1(M& r) {
+  co_yield pick(r, other);
+  co_return pick(r, other);
+}
+void use() { t2(); }
+";
+    std::fs::write(dir.join("stdlib_sites.cpp"), stdlib_src).unwrap();
+    let stdlib = run23(&["-fsyntax-only", "-fkiln-dump-written-refs", "stdlib_sites.cpp"]);
+    assert!(
+        !stdlib.stdout.contains("place_incomplete"),
+        "stdlib test produced place_incomplete:\n{}",
+        stdlib.stdout
+    );
+    for needle in [
+        "place=tokenless:throw-init@10:13",
+        "place=written:type@11:14",
+        "place=tokenless:new-init@12:27",
+        "place=tokenless:return-init@13:17",
+        "place=tokenless:throw-init@14:13",
+        "place=tokenless:throw-init@15:13",
+        "place=tokenless:promise-yield-value@33:3",
+        "place=tokenless:promise-return-value@34:3",
+        "place=written:type@32:1",
+    ] {
+        assert!(
+            stdlib.stdout.contains(needle),
+            "stdlib dump missing `{needle}`:\n{}",
+            stdlib.stdout
+        );
+    }
+}

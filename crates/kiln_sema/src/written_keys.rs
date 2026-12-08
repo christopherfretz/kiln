@@ -2300,22 +2300,31 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// Returns the last `WrittenRef` recorded since `mark` (bounded by the
-    /// construct just parsed; R4).
-    pub fn written_operand_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.len();
-        if mark >= len {
-            return None;
-        }
-        for i in (mark..len).rev() {
-            if let Some((id, _)) = self.ast.written_refs.entry_id_at(i) {
-                return Some(SelectionPlace::Written(id));
+    /// True when the outermost written base type of `ty` (unwrapping pointers,
+    /// references, arrays, parentheses, and attributes) is a `decltype(...)` or
+    /// `auto` / `decltype(auto)` placeholder, which carries no written type
+    /// name of its own (so any `RefRole::Type` recorded while parsing it came
+    /// from an inner operand or concept argument, not the outer type).
+    pub fn base_type_has_no_written_type_ref(&self, mut ty: QualType) -> bool {
+        use kiln_ast::types::TypeView;
+        for _ in 0..16 {
+            match self.ast.types.view(ty.ty()) {
+                TypeView::Decltype { .. }
+                | TypeView::DependentDecltype(_)
+                | TypeView::Auto { .. } => return true,
+                TypeView::ConstantArray(a) => ty = a.elem,
+                TypeView::Pointer(inner)
+                | TypeView::LValueRef(inner)
+                | TypeView::RValueRef(inner)
+                | TypeView::Paren(inner)
+                | TypeView::IncompleteArray(inner)
+                | TypeView::DependentSizedArray { elem: inner, .. }
+                | TypeView::VariableArray { elem: inner, .. }
+                | TypeView::Attributed { modified: inner, .. } => ty = inner,
+                _ => return false,
             }
         }
-        None
+        false
     }
 
     /// Returns the outermost type/template/base/mem-init `SpecRef` recorded

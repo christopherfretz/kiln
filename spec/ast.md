@@ -13187,11 +13187,49 @@ special-member, type-trait, and partial-specialization match attempts:
   - *Same-class copy-initialization* (which has no `ConvertingCtor` token-less
     row per §18.15.2, e.g., when a templated constructor `M(T&&)` is tried
     alongside `M(const M&)`):
-    - `return e;`: the conversion's `TokenLess` row
-      (`written_udc_token_less_place_since`), else `expr_row_place(e)` at that
-      `return` statement, else the declared return-type ref
-      (`decl_type_place(function)`). Inside instantiations, `e` is substituted
-      before the return's copy-init place is computed (R5).
+    - `return e;` and `return {...};` (plus GNU statement-expression result
+      copy-initialization `({ ...; e; })`): the conversion's UDC `TokenLess`
+      row (`written_udc_token_less_place_since`) when a user-defined conversion
+      occurs, else an on-demand `TokenLessRole::ReturnInit` row at the `return`
+      keyword (or at the result expression's start for GNU statement
+      expressions), emitted only when substitution keys are enabled and an
+      attempt occurs. Inside instantiations, `e` is substituted before the
+      return's copy-init runs (R5), so `return new T(x);` and `return new auto(x);`
+      keep their `new`-expression initialization on `new`'s type/`NewInit`
+      place and allocation on `new`'s operator place (D9).
+    - `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`,
+      and type-query / type-trait operands without a written type ref (such as
+      `sizeof(decltype(e))`, `typeid(decltype(e))`, or `__is_trivially_copyable(decltype(e))`):
+      an on-demand `TokenLessRole::TypeQuery` row at the `sizeof`/`alignof`/
+      `typeid`/trait keyword (never an unrelated operand ref inside `e`). Type
+      forms with a written type name (`sizeof(S)`, `typeid(S)`) continue to
+      link to their written type ref.
+    - `throw e;`: the conversion's UDC `TokenLess` row if one is emitted, else
+      an on-demand `TokenLessRole::ThrowInit` row at the `throw` keyword for
+      exception-object completion, destructor check, and copy-initialization.
+    - placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`,
+      `new C auto(e)`, `new decltype(e)(...)`): an on-demand
+      `TokenLessRole::NewInit` row at the allocated type specifier (`auto` /
+      `decltype`) for deduction, completion, array element destructor check,
+      and object initialization (keeping allocation/deallocation and placement
+      arguments on `new`'s operator place).
+    - parameter default arguments (`void f(M x = e);`, member delayed-parsed
+      defaults, and lazily instantiated template default arguments): the
+      conversion's UDC `TokenLess` row if one is emitted, else the parameter's
+      declared type ref (`decl_type_place(param)`, recorded before parsing the
+      default-argument expression so types inside `e` cannot shadow it), else
+      `TokenLessRole::DeclInit` at the parameter's declarator-id when the
+      parameter has no written type ref (e.g., `decltype(...)` or `auto`).
+    - exception-handler declarations (`catch (M e)`): the handler's written
+      type ref (`Written`/`Spec`/`SpecEntry`), else `TokenLessRole::DeclInit`
+      when the handler type has no written type ref.
+    - coroutine promise/awaiter hooks (`co_yield e`, `co_return e`,
+      `get_return_object()`, `get_return_object_on_allocation_failure()`):
+      argument conversions attach to the hook's `TokenLess` row
+      (`PromiseYieldValue`, `PromiseReturnValue`, etc.), and return-object
+      conversions attach to their UDC row, the coroutine's declared return-type
+      ref (`decl_type_place(f)`), or `TokenLessRole::ReturnInit` at the
+      coroutine function's location.
     - variable copy-initialization `M c = r;`: the `Written(WrittenRefId)` (or
       `SpecEntry` inside a specialization) of the declarator's type specifier `M`.
     - declarations without a written type specifier (`auto` / `decltype(auto)`
@@ -13507,6 +13545,10 @@ can query `Ast::token_less_for(cause)` directly:
 | `DeclInit` (`decl-init`) | `Decl(Var)` (or `None` for a declarator that built no declaration) | a declaration without a written type specifier (`auto` / `decltype(auto)` var or static member, condition decl, structured binding, range-for/expansion loop var, or failed range-for/expansion protocol) has no written type ref of its own; `loc` is the declarator-id (`[` for structured bindings, `:` for range-for/expansion head); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `LambdaCapture` (`lambda-capture`) | `Decl(Field)` (the closure's implicit capture field; retargeted from the init-capture `Var` when built) | each lambda capture owns its own capture initialization, completion, and closure special-member selections apart from any captured variable's earlier declaration; `loc` is the capture name (or capture-default for implicit captures); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`); `index` = 0-based capture ordinal |
 | `DecltypeScope` (`decltype-scope`) | `None` | a `decltype(e)::` or `template [: r :]<args>::` nested-name-specifier has no written class name of its own; `loc` is the `decltype` / `template` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `ReturnInit` (`return-init`) | `None` | a `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (or GNU statement-expression `({ ...; e; })` result copy-initialization) has no written type ref apart from its own statement; `loc` is the `return` keyword (or result expression start for GNU statement expressions); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 
 No other implicit call has a row: a copy or move constructor that
 initializes an object from one of its own class (or a derived one; a

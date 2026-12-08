@@ -65,7 +65,9 @@ impl Parser<'_, '_> {
                 self.bump();
                 let ty_mark = self.s.written_place_mark();
                 let tid = self.parse_paren_new_type_id(open)?;
-                ty_place = self.s.written_type_place_since(ty_mark);
+                if !self.s.base_type_has_no_written_type_ref(tid.base) {
+                    ty_place = self.s.written_type_place_since(ty_mark);
+                }
                 Some(tid)
             } else {
                 self.bump();
@@ -86,13 +88,17 @@ impl Parser<'_, '_> {
                 let open = self.bump().span.lo;
                 let ty_mark = self.s.written_place_mark();
                 let t = self.parse_paren_new_type_id(open)?;
-                ty_place = self.s.written_type_place_since(ty_mark);
+                if !self.s.base_type_has_no_written_type_ref(t.base) {
+                    ty_place = self.s.written_type_place_since(ty_mark);
+                }
                 t
             }
             None => {
                 let ty_mark = self.s.written_place_mark();
                 let t = self.parse_new_type_id()?;
-                ty_place = self.s.written_type_place_since(ty_mark);
+                if !self.s.base_type_has_no_written_type_ref(t.base) {
+                    ty_place = self.s.written_type_place_since(ty_mark);
+                }
                 t
             }
         };

@@ -20743,26 +20743,43 @@ void callers(M& r, bool cond) {
             );
         }
 
-        // Each of the 6 `return` sites, `M c = r;`, and `take(r)` gets its own distinct place.
-        // Inside `templ_two_returns<M>`, the return operands carry `SpecEntry` places (D1).
+        // Each of the 6 `return` sites links to its own on-demand `ReturnInit`
+        // token-less row at the `return` keyword (never to the operand or to
+        // the function's declared return-type ref), while `M c = r;` links to
+        // `M` and `take(r)` links to `take`.
         let templ_spec = ast.first(
             refs.get(entry_at(refs, sm, (28, 11)))
                 .entity
                 .expect("templ_two_returns<M> call target"),
         );
+        let ret_tl = |coord: (u32, u32), spec: Option<kiln_ast::DeclId>| -> SelectionPlace {
+            let id = ast
+                .token_less_entries()
+                .find_map(|(id, row)| {
+                    let lc = sm.line_col(row.loc)?;
+                    (row.role == kiln_ast::written_refs::TokenLessRole::ReturnInit
+                        && (lc.line, lc.col) == coord
+                        && row.spec == spec)
+                        .then_some(id)
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing ReturnInit at {coord:?} spec={spec:?}:\n{dump}")
+                });
+            SelectionPlace::TokenLess(id)
+        };
         let mut expected = vec![
-            SelectionPlace::Written(entry_at(refs, sm, (9, 22))), // return a
-            SelectionPlace::Written(entry_at(refs, sm, (10, 12))), // return b
-            SelectionPlace::Written(entry_at(refs, sm, (14, 22))), // return m (1st)
-            SelectionPlace::Written(entry_at(refs, sm, (15, 12))), // return m (2nd)
-            SelectionPlace::SpecEntry { spec: templ_spec, entry: entry_at(refs, sm, (20, 22)) }, // return x (template)
-            SelectionPlace::SpecEntry { spec: templ_spec, entry: entry_at(refs, sm, (21, 12)) }, // return y (template)
+            ret_tl((9, 15), None),                                // return a
+            ret_tl((10, 5), None),                                // return b
+            ret_tl((14, 15), None),                               // return m (1st)
+            ret_tl((15, 5), None),                                // return m (2nd)
+            ret_tl((20, 15), Some(templ_spec)),                   // return x (template)
+            ret_tl((21, 5), Some(templ_spec)),                    // return y (template)
             SelectionPlace::Written(entry_at(refs, sm, (26, 5))), // M c = r
             SelectionPlace::Written(entry_at(refs, sm, (27, 5))), // take(r)
         ];
         expected.sort_unstable();
         expected.dedup();
-        assert_eq!(expected.len(), 8, "all 8 sites must be distinct WrittenRef places");
+        assert_eq!(expected.len(), 8, "all 8 sites must be distinct SelectionPlace entries");
 
         let ded_keys: Vec<_> =
             refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Deduction).collect();
@@ -27698,5 +27715,370 @@ int f() { return decltype(pick_box(other))::val; }
             in_spec: false,
         }],
         &[(5, 36), (5, 27)],
+    );
+}
+
+/// WP-4790 whole-class exact-place decoy tests for `return`, `sizeof`/`alignof`/
+/// `typeid`, `new auto`, `throw`, default arguments, `catch`, GNU statement
+/// expressions, and variadic arguments (concrete and template instantiations),
+/// under `verify_written_refs: true`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp4790_return_type_query_throw_new_auto_defarg_and_audited_places() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind, TokenLessRole};
+    use kiln_parse::ParseOptions;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Expected {
+        TokenLess { role: TokenLessRole, line: u32, col: u32, in_spec: bool },
+        Written { line: u32, col: u32 },
+        SpecEntry { line: u32, col: u32 },
+    }
+
+    let check = |label: &str,
+                 src: &str,
+                 std: kiln_lex::Std,
+                 want_kind: SubstKind,
+                 expected: &[Expected],
+                 forbidden_written: &[(u32, u32)]| {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            std,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut got: Vec<Expected> = Vec::new();
+            for (kid, key) in refs.subst_keys() {
+                if key.kind != want_kind {
+                    continue;
+                }
+                assert!(
+                    refs.subst_place_incomplete(kid).is_none(),
+                    "[{label}] unexpected place_incomplete on {kid:?}:\n{dump}"
+                );
+                for &p in ast.subst_attempt_places(kid) {
+                    let e = match p {
+                        SelectionPlace::Written(id) => {
+                            let lc = sm.line_col(refs.get(id).range.lo).unwrap();
+                            let (line, col) = (lc.line, lc.col);
+                            assert!(
+                                !forbidden_written.contains(&(line, col)),
+                                "[{label}] attempt linked to forbidden decoy Written({line}:{col}):\n{dump}"
+                            );
+                            Expected::Written { line, col }
+                        }
+                        SelectionPlace::SpecEntry { entry, .. } => {
+                            let lc = sm.line_col(refs.get(entry).range.lo).unwrap();
+                            let (line, col) = (lc.line, lc.col);
+                            assert!(
+                                !forbidden_written.contains(&(line, col)),
+                                "[{label}] attempt linked to forbidden decoy SpecEntry({line}:{col}):\n{dump}"
+                            );
+                            Expected::SpecEntry { line, col }
+                        }
+                        SelectionPlace::TokenLess(tid) => {
+                            let row = refs.token_less(tid);
+                            let lc = sm.line_col(row.loc).unwrap();
+                            let (line, col) = (lc.line, lc.col);
+                            Expected::TokenLess {
+                                role: row.role,
+                                line,
+                                col,
+                                in_spec: row.spec.is_some(),
+                            }
+                        }
+                        other => panic!("[{label}] unexpected place {other:?}:\n{dump}"),
+                    };
+                    if !got.contains(&e) {
+                        got.push(e);
+                    }
+                }
+            }
+            for &exp in expected {
+                assert!(
+                    got.contains(&exp),
+                    "[{label}] missing expected place {exp:?}; got={got:?}\n{dump}"
+                );
+            }
+            assert_eq!(
+                got.len(),
+                expected.len(),
+                "[{label}] exact place set mismatch; got={got:?} expected={expected:?}\n{dump}"
+            );
+        });
+    };
+
+    let m_head = "\
+struct M { M() = default; template <class T, class = typename T::nope> M(T&&); M(const M&) = default; };
+M glob;
+M& pick(M& r, int);
+int other = 0;
+";
+
+    // 1. `return` forms (concrete, conditional, unary, template, braced, and D9 `return new M` / `return new auto`).
+    let ret_src = format!(
+        "{m_head}\
+M ret1(M& r) {{ return pick(r, other); }}
+M ret2(M& r, bool b) {{ return b ? pick(r, other) : r; }}
+M ret3(M& r) {{ return *&pick(r, other); }}
+template <class T> T ret_t(T& r) {{ return pick(r, other); }}
+M ret_list(M& r) {{ return {{pick(r, other)}}; }}
+M* ret_new(M& r) {{ return new M(pick(r, other)); }}
+M* ret_new_auto(M& r) {{ return new auto(pick(r, other)); }}
+void use(M& r) {{ (void)ret_t(r); }}
+"
+    );
+    check(
+        "return_forms",
+        &ret_src,
+        kiln_lex::Std::Cxx23,
+        SubstKind::Deduction,
+        &[
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 5,
+                col: 16,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 6,
+                col: 24,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 7,
+                col: 16,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 8,
+                col: 36,
+                in_spec: true,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ConvertingCtor,
+                line: 9,
+                col: 27,
+                in_spec: false,
+            },
+            Expected::Written { line: 10, col: 31 }, // new M(...) preserves D9!
+            Expected::TokenLess { role: TokenLessRole::NewInit, line: 11, col: 36, in_spec: false },
+        ],
+        &[(5, 31), (6, 43), (7, 33), (8, 51), (9, 36), (10, 42), (11, 50)],
+    );
+
+    // 2. `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `typeid(e)`, `decltype` forms, and template forms.
+    let tq_src = "\
+namespace std { class type_info { public: virtual ~type_info(); }; }
+template <class T, class = void> struct Box { T x; };
+template <class T> struct Box<T, typename T::nope> { T x; };
+int g();
+Box<int>& ref(int);
+Box<short> val2(int);
+template <class T> Box<T>& tref(int);
+unsigned long sz1 = sizeof(ref(g()));
+unsigned long al1 = alignof(ref(g()));
+unsigned long al2 = __alignof(ref(g()));
+const std::type_info& ty1 = typeid(ref(g()));
+unsigned long sz_dt = sizeof(decltype(ref(g())));
+const std::type_info& ty_dt = typeid(decltype(ref(g())));
+bool tr_dt = __is_trivially_copyable(decltype(val2(g())));
+template <class T> unsigned long tq() {
+  return sizeof(tref<T>(g())) + alignof(tref<T>(g())) + sizeof(typeid(tref<T>(g())));
+}
+unsigned long tq_use = tq<long>();
+";
+    check(
+        "type_query_forms",
+        tq_src,
+        kiln_lex::Std::Cxx23,
+        SubstKind::PartialMatch,
+        &[
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 8,
+                col: 21,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 9,
+                col: 21,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 10,
+                col: 21,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 11,
+                col: 29,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 12,
+                col: 23,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 13,
+                col: 31,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 14,
+                col: 14,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 16,
+                col: 10,
+                in_spec: true,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 16,
+                col: 33,
+                in_spec: true,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::TypeQuery,
+                line: 16,
+                col: 64,
+                in_spec: true,
+            },
+        ],
+        &[(8, 32), (9, 33), (10, 35), (11, 40), (12, 43), (13, 51), (14, 52)],
+    );
+
+    // 3. `new auto` (concrete paren/brace + template), `throw` (concrete + template),
+    //    and default arguments (free, member, template member, template fn, decltype param).
+    let ntd_src = format!(
+        "{m_head}\
+void f_newauto(M& r) {{
+  delete new auto(pick(r, other));
+  delete new auto{{pick(r, other)}};
+}}
+template <class T> void f_newauto_t(T& r) {{ delete new auto(pick(r, other)); }}
+void f_throw(M& r) {{ throw pick(r, other); }}
+template <class T> void f_throw_t(T& r) {{ throw pick(r, other); }}
+void f_def(M x = pick(glob, other));
+struct S {{ void mem(M x = pick(glob, other)); }};
+template <class T> struct TS {{ void mem(T x = pick(glob, other)); }};
+template <class T> void f_def_t(M x = pick(glob, other));
+void f_def_dt(decltype(M{{}}) x = pick(glob, other));
+void use(M& r) {{
+  f_newauto_t(r);
+  f_throw_t(r);
+  f_def();
+  S s; s.mem();
+  TS<M> ts; ts.mem();
+  f_def_t<int>();
+  f_def_dt();
+}}
+"
+    );
+    check(
+        "new_auto_throw_defarg",
+        &ntd_src,
+        kiln_lex::Std::Cxx23,
+        SubstKind::Deduction,
+        &[
+            Expected::TokenLess { role: TokenLessRole::NewInit, line: 6, col: 14, in_spec: false },
+            Expected::TokenLess { role: TokenLessRole::NewInit, line: 7, col: 14, in_spec: false },
+            Expected::TokenLess { role: TokenLessRole::NewInit, line: 9, col: 56, in_spec: true },
+            Expected::TokenLess {
+                role: TokenLessRole::ThrowInit,
+                line: 10,
+                col: 22,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ThrowInit,
+                line: 11,
+                col: 43,
+                in_spec: true,
+            },
+            Expected::Written { line: 12, col: 12 },
+            Expected::Written { line: 13, col: 21 },
+            Expected::SpecEntry { line: 14, col: 41 },
+            Expected::Written { line: 15, col: 33 },
+            Expected::TokenLess {
+                role: TokenLessRole::DeclInit,
+                line: 16,
+                col: 29,
+                in_spec: false,
+            },
+        ],
+        &[
+            (6, 27),
+            (7, 27),
+            (9, 70),
+            (10, 36),
+            (11, 57),
+            (12, 29),
+            (13, 38),
+            (14, 58),
+            (15, 50),
+            (16, 45),
+        ],
+    );
+
+    // 4. Audited `convert_for_init` / copy-init sites: `catch`, GNU statement expression,
+    //    and variadic arguments (concrete + shared template call).
+    let audited_src = format!(
+        "{m_head}\
+void f_catch() {{ try {{}} catch (M e) {{}} }}
+template <class T> void f_catch_t() {{ try {{}} catch (T e) {{}} }}
+void f_gnu(M& r) {{ ({{ pick(r, other); }}); }}
+template <class T> void f_gnu_t(T& r) {{ ({{ pick(r, other); }}); }}
+void vf(int, ...);
+void f_vararg(M& r) {{ vf(0, pick(r, other)); }}
+template <class T> void f_vararg_t(M& r) {{ vf(0, pick(r, other)); }}
+void use(M& r) {{
+  f_catch_t<M>();
+  f_gnu_t(r);
+  f_vararg_t<int>(r);
+}}
+"
+    );
+    check(
+        "audited_catch_gnu_vararg",
+        &audited_src,
+        kiln_lex::Std::Cxx23,
+        SubstKind::Deduction,
+        &[
+            Expected::Written { line: 5, col: 32 },
+            Expected::SpecEntry { line: 6, col: 53 },
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 7,
+                col: 23,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::ReturnInit,
+                line: 8,
+                col: 44,
+                in_spec: true,
+            },
+            Expected::Written { line: 10, col: 23 },
+            Expected::SpecEntry { line: 11, col: 44 },
+        ],
+        &[(7, 31), (8, 52), (10, 37), (11, 58)],
     );
 }

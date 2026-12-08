@@ -3537,13 +3537,18 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        let param_place = p.decl.and_then(|d| self.decl_type_place(d));
+        let def_collecting = self.push_attempt_collector();
+        let tl_mark = self.written_token_less_len();
         // [dcl.fct.default]/1, after the argument's checks (clang
         // `ConvertParamDefaultArgument`): the argument initializes the
         // parameter, whose class type must be complete.
+        let incomplete_bad = !p.invalid
+            && self.with_selection_place(param_place, |s| s.incomplete_class_rejected(p.ty, p.loc));
         if unexpanded
             || !list_refs_ok
             || !roots.into_iter().all(|e| self.check_default_arg_refs(e))
-            || !p.invalid && self.incomplete_class_rejected(p.ty, p.loc)
+            || incomplete_bad
         {
             p.invalid = true;
             if let Some(d) = p.decl {
@@ -3551,46 +3556,56 @@ impl Sema<'_, '_> {
             }
         }
         if p.invalid || self.is_error_type(p.ty) {
+            if def_collecting {
+                let attempts = self.pop_attempt_collector();
+                self.finish_param_default_attempts(p.decl, p.loc, param_place, tl_mark, attempts);
+            }
             if let Initializer::Expr(e) = init {
                 p.default_arg = DefaultArg::Parsed(e);
             }
             return;
         }
         let pi: &ParamInfo = p;
-        let e = self.defer_default_arg_uses(|s| {
-            let e = match init {
-                // Initialized at instantiation ([temp.dep.expr]), the
-                // list kept as written (WP-192: a designated list needs
-                // it).
-                Initializer::List(l)
-                    if s.ast.types.is_dependent(pi.ty) || s.init_list_type_dependent(&l) =>
-                {
-                    s.dependent_init_list(&l)
-                }
-                Initializer::List(mut l) => {
-                    let scalar = !s.ast.types.is_array(pi.ty)
-                        && s.ast.types.as_record(pi.ty).is_none()
-                        && !s.ast.types.is_reference(pi.ty);
-                    if scalar && l.items.len() > 1 {
-                        let d = s.diag(DiagId::sema_excess_initializers, pi.loc).arg("2");
-                        let d = s.with_param_note(d, pi);
-                        s.emit(d);
-                        l.items.truncate(1);
-                        s.init_from_list_at(pi.ty, &l, Some(pi.loc))
-                    } else {
-                        let note = Some(s.with_param_note_only(pi));
-                        s.init_list_entity(pi.ty, &l, pi.loc, ConvCtx::Argument, note)
+        let e = self.with_selection_place(param_place, |s| {
+            s.defer_default_arg_uses(|s| {
+                let e = match init {
+                    // Initialized at instantiation ([temp.dep.expr]), the
+                    // list kept as written (WP-192: a designated list needs
+                    // it).
+                    Initializer::List(l)
+                        if s.ast.types.is_dependent(pi.ty) || s.init_list_type_dependent(&l) =>
+                    {
+                        s.dependent_init_list(&l)
                     }
-                }
-                Initializer::Expr(e) => {
-                    let note = s.with_param_note_only(pi);
-                    s.convert_default_arg(e, pi.ty, pi.loc, note)
-                }
-                Initializer::Paren(v, l, _) => s.recover(pi.ty, &v, l),
-            };
-            s.note_default_init_full_expr();
-            s.act_on_full_expr(e)
+                    Initializer::List(mut l) => {
+                        let scalar = !s.ast.types.is_array(pi.ty)
+                            && s.ast.types.as_record(pi.ty).is_none()
+                            && !s.ast.types.is_reference(pi.ty);
+                        if scalar && l.items.len() > 1 {
+                            let d = s.diag(DiagId::sema_excess_initializers, pi.loc).arg("2");
+                            let d = s.with_param_note(d, pi);
+                            s.emit(d);
+                            l.items.truncate(1);
+                            s.init_from_list_at(pi.ty, &l, Some(pi.loc))
+                        } else {
+                            let note = Some(s.with_param_note_only(pi));
+                            s.init_list_entity(pi.ty, &l, pi.loc, ConvCtx::Argument, note)
+                        }
+                    }
+                    Initializer::Expr(e) => {
+                        let note = s.with_param_note_only(pi);
+                        s.convert_default_arg(e, pi.ty, pi.loc, note)
+                    }
+                    Initializer::Paren(v, l, _) => s.recover(pi.ty, &v, l),
+                };
+                s.note_default_init_full_expr();
+                s.act_on_full_expr(e)
+            })
         });
+        if def_collecting {
+            let attempts = self.pop_attempt_collector();
+            self.finish_param_default_attempts(p.decl, p.loc, param_place, tl_mark, attempts);
+        }
         if !self.check_default_arg_locals(e) {
             p.invalid = true;
             if let Some(d) = p.decl {
@@ -3841,6 +3856,29 @@ impl Sema<'_, '_> {
                 let loc = self.ast.exprs.get(e).loc();
                 self.recover(pty, &[e], loc)
             }
+        }
+    }
+
+    /// Attaches selection attempts raised during parameter default-argument
+    /// completion or copy-initialization to an emitted UDC row, else to the
+    /// parameter's declared type place (`decl_type_place`), else to an
+    /// on-demand `TokenLessRole::DeclInit` row at `ploc`.
+    pub(crate) fn finish_param_default_attempts(
+        &mut self,
+        decl: Option<DeclId>,
+        ploc: Loc,
+        param_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        tl_mark: usize,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some(place) = self.written_udc_token_less_place_since(tl_mark).or(param_place) {
+            self.attach_selection_attempts(place, attempts);
+        } else {
+            self.finish_decl_init_attempts(decl, ploc, attempts);
         }
     }
 

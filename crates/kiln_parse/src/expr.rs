@@ -1074,7 +1074,9 @@ impl Parser<'_, '_> {
         let op_mark = self.s.written_place_mark();
         match self.parse_trait_operand(true)? {
             TraitOperand::Type(ty, rparen) => {
-                let place = self.s.written_type_place_since(op_mark);
+                let place = (!self.s.base_type_has_no_written_type_ref(ty))
+                    .then(|| self.s.written_type_place_since(op_mark))
+                    .flatten();
                 let r = self
                     .s
                     .with_selection_place(place, |s| s.act_on_trait_type(kind, ty, loc, rparen));
@@ -1092,10 +1094,7 @@ impl Parser<'_, '_> {
                     self.emit(d);
                 }
                 let e = e?;
-                let place = self.s.written_operand_place_since(op_mark);
-                let r = self.s.with_selection_place(place, |s| s.act_on_trait_expr(kind, e, loc));
-                self.s.note_expr_type_place(r, place);
-                Some(r)
+                Some(self.s.act_on_trait_expr(kind, e, loc))
             }
         }
     }
@@ -1227,10 +1226,10 @@ impl Parser<'_, '_> {
                         break;
                     }
                 }
-                let place = self
-                    .s
-                    .written_type_place_since(mark)
-                    .or_else(|| self.s.written_operand_place_since(mark));
+                let place =
+                    (!args.iter().all(|(ty, _)| self.s.base_type_has_no_written_type_ref(*ty)))
+                        .then(|| self.s.written_type_place_since(mark))
+                        .flatten();
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
                 let r =
                     self.s.with_selection_place(place, |s| s.act_type_trait(t, &args, loc, rparen));
@@ -1276,34 +1275,26 @@ impl Parser<'_, '_> {
             // clang matches the `)` before looking at the type.
             let mark = self.s.written_place_mark();
             let ty = self.parse_type_id();
-            let place = self
-                .s
-                .written_type_place_since(mark)
-                .or_else(|| self.s.written_operand_place_since(mark));
             let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
             // An invalid type-id (`typeid(auto)`) ends it (clang
             // `ParseCXXTypeid`), before the `<typeinfo>` check.
             let ty = ty.filter(|&t| !self.s.is_error_type(t))?;
+            let place = (!self.s.base_type_has_no_written_type_ref(ty))
+                .then(|| self.s.written_type_place_since(mark))
+                .flatten();
             let r = self.s.with_selection_place(place, |s| s.act_on_typeid(Err(ty), loc, rparen));
             self.s.note_expr_type_place(r, place);
             return Some(r);
         }
         self.s.enter_typeid_operand();
-        let mark = self.s.written_place_mark();
         let e = self.parse_expression();
-        let place = self
-            .s
-            .written_operand_place_since(mark)
-            .or_else(|| self.s.written_type_place_since(mark));
         self.s.exit_typeid_operand();
         let Some(e) = e else {
             self.skip_until(&[Punct::RParen], true, true);
             return None;
         };
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        let r = self.s.with_selection_place(place, |s| s.act_on_typeid(Ok(e), loc, rparen));
-        self.s.note_expr_type_place(r, place);
-        Some(r)
+        Some(self.s.act_on_typeid(Ok(e), loc, rparen))
     }
 
     /// `__builtin_bit_cast ( type-id , expression )` (clang

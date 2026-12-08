@@ -162,12 +162,10 @@ new-type-id) and an **operator place** (the `new` keyword's operator entry or ro
   callers, one keeps `expr_type_place` only if it handles a type-naming construct; one
   that wants an operand's row (return operand, switch condition, conditional operands,
   callee, base, binary operands, templ/subst/exprs.rs:174) calls `expr_row_place`.
-- `return e;` ([stmt.return]): the place of the return's own copy-initialization is the
-  conversion's token-less row (`written_udc_token_less_place_since`), else
-  `expr_row_place(e)`, else `decl_type_place(function)`. In an instantiation
-  (templ/subst/stmts.rs:426-435) the operand is substituted before that place is computed
-  (R5), and `written_spec_place_since(spec_mark)` is no longer a source: it returns the
-  operand's last row, which for `new T(x)` is the allocation row.
+- `return e;` ([stmt.return]): see A8 (D15) — return copy-initialization, deduction, and
+  completion link to an emitted UDC row or an on-demand `TokenLessRole::ReturnInit` row at
+  the `return` keyword, while `return new T(x);` / `return new auto(x);` keep `new`'s
+  initialization on `new`'s type/`NewInit` place and allocation on `new`'s operator place.
 
 ## A4. Exemptions D3 and D4 stay; both are reachable
 
@@ -282,3 +280,65 @@ earlier `DeclType` entry attaches capture selections to the wrong construct.
   - All three new roles are omitted when keys are off or no attempts occur,
     preserving keys-off dumps and zero keys-off overhead. PCH `FORMAT_VERSION`
     moves to 280 and BMI `IMAGE_VERSION` moves to 188.
+
+## A8. Elimination of `written_operand_place_since` and `convert_for_init` caller sweep
+
+Scanning the last written ref parsed inside an arbitrary subexpression
+(`written_operand_place_since`) is unsound as a selection place for any construct
+whose operand can contain unrelated decoy references (`return pick(r, other);`,
+`sizeof(ref(g()))`, `alignof(ref(g()))`, `typeid(ref(g()))`). Likewise, copy-init
+and completion callers that push no selection place (`throw e;`, parameter default
+arguments, placeholder `new auto(e)`, `catch (M e)`, GNU statement-expression
+results `({ e; })`, coroutine return/promise hooks, and shared-template variadic
+arguments) would either leave attempts unplaced or leak them to an enclosing
+context.
+
+- **D15 (`ReturnInit` and deletion of `written_operand_place_since`).**
+  `Sema::written_operand_place_since` and `Sema::return_operand_place` are deleted.
+  Declarator-ref and NNS callers (`note_declarator_ref`, `note_written_nns`,
+  `note_written_nns_decl`) return their exact `WrittenRefId` / `QualLink::Entry`
+  directly. `act_on_return` and `act_on_return_list` (as well as GNU
+  `stmt_expr_result_value`) collect attempts directly and attach them to an emitted
+  UDC row (`written_udc_token_less_place_since`) or an on-demand
+  `TokenLessRole::ReturnInit` (tag 32, `return-init`) row at the `return` keyword
+  (or result expression start for GNU statement expressions). `return new T(x);` and
+  `return new auto(x);` keep D9 intact because the `new`-expression runs and attaches
+  before `act_on_return` begins.
+- **D16 (`TypeQuery`).** `act_on_trait_expr` (`sizeof(e)`, `alignof(e)`,
+  `__alignof(e)`, `__datasizeof(e)`), expression-operand `act_on_typeid`
+  (`typeid(e)`), and type-query / type-trait type forms lacking a written type ref
+  (e.g. `decltype(...)`) collect attempts directly and attach them to an on-demand
+  `TokenLessRole::TypeQuery` (tag 33, `type-query`) row at the operator or trait
+  keyword, never scanning refs inside the operand expression.
+- **D17 (`ThrowInit`, `NewInit`, and default arguments).**
+  - `act_on_throw` (`build_throw`) collects completion, destructor, and copy-init
+    attempts and attaches them to an emitted UDC row or an on-demand
+    `TokenLessRole::ThrowInit` (tag 34, `throw-init`) row at `throw`.
+  - `act_on_cxx_new` attaches deduction (`new_ctad_elem`, `deduce_new_auto`),
+    completion (`check_allocated_type`), object-initialization (`new_initializer`),
+    and array-element-destructor attempts to `ty_place` when a written type exists,
+    else to an emitted UDC row or an on-demand `TokenLessRole::NewInit` (tag 35,
+    `new-init`) row at the allocated type specifier (`tid.loc`).
+  - Parameter `decl_type_place` is recorded in `parse_param_list` before parsing
+    any default argument (and skipped for placeholder/`decltype` parameter types),
+    and `act_on_param_default_init`, `act_on_param_default_arg`,
+    `act_on_param_default_list`, and `attach_default_arg` collect and attach to an
+    emitted UDC row, else `decl_type_place(param)` (which resolves `SpecEntry` in
+    `DefaultFunctionArg` instantiations), else `DeclInit` at the parameter location.
+- **D18 (Other audited `convert_for_init` / copy-init callers).**
+  - `catch (M e)` (`parse_catch` and `subst::exception_decl`) pushes the handler's
+    written type place (else `DeclInit`) around `act_on_exception_decl`
+    (`require_complete` and `init_exception_var`).
+  - Coroutine `coro_member_call` collects call attempts onto the synthesized call
+    expression and `note_token_less_coro_member` drains them onto the hook's
+    `TokenLess` row (`PromiseYieldValue`, `PromiseReturnValue`, etc.);
+    `build_coroutine_stmts` collects return-object conversions onto their UDC row,
+    `decl_type_place(f)`, or `ReturnInit` at `floc`. `check_call` avoids falling
+    back to a callee parameter's `decl_type_place` when a local attempt collector
+    is open.
+  - Shared-template `check_variadic_args` (`templ/subst/shared.rs`) pushes the call
+    expression's row place around the variadic class-copy check.
+  - All four new roles (`ReturnInit`, `TypeQuery`, `ThrowInit`, `NewInit`) are
+    emitted only when `-fkiln-written-ref-keys` is enabled and an attempt occurs
+    (zero rows when keys are off). PCH `FORMAT_VERSION` moves to 281 and BMI
+    `IMAGE_VERSION` moves to 189.

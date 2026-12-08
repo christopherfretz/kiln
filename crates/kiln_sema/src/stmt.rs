@@ -2001,6 +2001,10 @@ impl Sema<'_, '_> {
     }
 
     /// `return e;` ([stmt.return]).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "return-statement checks, deduction, copy-init, and NRVO"
+    )]
     pub fn act_on_return(&mut self, value: Option<ExprId>, loc: Loc) -> StmtId {
         let value = match value {
             Some(e) if self.diagnose_unexpanded_written(e, "expression", None) => {
@@ -2026,7 +2030,16 @@ impl Sema<'_, '_> {
                 let value = value.map(|e| self.act_on_full_expr(e));
                 return self.builder().return_stmt(value, None, loc);
             }
-            ret = self.deduce_return(value, loc);
+            let collecting = self.push_attempt_collector();
+            ret = self.with_selection_place(None, |s| s.deduce_return(value, loc));
+            let ded_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !ded_attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                    ded_attempts,
+                );
+            }
         }
         // A `return` in a lambda whose call operator has a GNU
         // `noreturn` function type (spec/types.md §5.4; not
@@ -2071,46 +2084,44 @@ impl Sema<'_, '_> {
                     // A `void` operand of a non-void function is an
                     // ill-formed copy-initialization ([stmt.return]/2,
                     // [dcl.init.general]/16), as in clang.
-
-                    let operand_place = self.return_operand_place(e);
-                    let ret_place = operand_place.or_else(|| self.decl_type_place(fdecl));
-                    candidate =
-                        self.with_selection_place(ret_place, |s| s.copy_elision_candidate(e, ret));
-                    let collecting = self.push_attempt_collector();
-                    let e = self
-                        .with_selection_place(ret_place, |s| s.return_operand(e, ret, fdecl, loc));
-                    let probe_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    // Link return copy-init / conversion attempts to the
+                    // conversion's UDC row if one is emitted, else to an
+                    // on-demand `ReturnInit` row at the `return` keyword
+                    // (spec/ast.md §18.14.12, §18.15.2).
+                    let ret_collecting = self.push_attempt_collector();
                     let tl_mark = self.written_token_less_len();
-                    let c = self.with_selection_place(ret_place, |s| {
-                        s.convert_for_init(e, ret, ConvCtx::Return)
-                    });
-                    if !probe_attempts.is_empty() {
-                        if let Some(place) =
-                            self.written_udc_token_less_place_since(tl_mark).or(ret_place)
-                        {
-                            self.attach_selection_attempts(place, probe_attempts);
-                        } else {
-                            self.propagate_selection_attempts(probe_attempts);
+                    let (cand, final_e) = self.with_selection_place(None, |s| {
+                        let cand = s.copy_elision_candidate(e, ret);
+                        let e = s.return_operand(e, ret, fdecl, loc);
+                        let c = s.convert_for_init(e, ret, ConvCtx::Return);
+                        if !s.is_err_expr(c) {
+                            s.check_return_lifetime(c, ret);
                         }
-                    }
-                    if !self.is_err_expr(c) {
-                        self.with_selection_place(ret_place, |s| s.check_return_lifetime(c, ret));
-                    }
-                    // When the return type is dependent (e.g. a generic
-                    // lambda's deduced `auto`), `convert_for_init` skips
-                    // inserting `LValueToRValue` until instantiation; if
-                    // the declared return type is not already a reference,
-                    // potential results of `c` may undergo lvalue-to-rvalue
-                    // conversion at instantiation and must not be diagnosed
-                    // as odr-uses yet ([basic.def.odr]/5, WP-4011).
-                    let declared_ret = auto_ret.unwrap_or(ret);
-                    let deferred_ret_l2r = ret_dep && !self.ast.types.is_reference(declared_ret);
-                    let final_e = self.with_selection_place(ret_place, |s| {
-                        s.act_on_full_expr_in(c, loc, deferred_ret_l2r)
+                        // When the return type is dependent (e.g. a generic
+                        // lambda's deduced `auto`), `convert_for_init` skips
+                        // inserting `LValueToRValue` until instantiation; if
+                        // the declared return type is not already a reference,
+                        // potential results of `c` may undergo lvalue-to-rvalue
+                        // conversion at instantiation and must not be diagnosed
+                        // as odr-uses yet ([basic.def.odr]/5, WP-4011).
+                        let declared_ret = auto_ret.unwrap_or(ret);
+                        let deferred_ret_l2r = ret_dep && !s.ast.types.is_reference(declared_ret);
+                        let final_e = s.act_on_full_expr_in(c, loc, deferred_ret_l2r);
+                        (cand, final_e)
                     });
-                    if self.in_template() {
-                        self.note_expr_row_place(final_e, operand_place);
+                    candidate = cand;
+                    let ret_attempts =
+                        if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    if !ret_attempts.is_empty() {
+                        if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                            self.attach_selection_attempts(place, ret_attempts);
+                        } else {
+                            self.finish_token_less_site_attempts(
+                                loc,
+                                kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                                ret_attempts,
+                            );
+                        }
                     }
                     Some(final_e)
                 }
@@ -2129,19 +2140,6 @@ impl Sema<'_, '_> {
             f.returns.push(r);
         }
         r
-    }
-
-    /// Per-return-site `SelectionPlace` for the operand `e` of `return e;` so
-    /// multiple `return` statements in the same function never share the
-    /// function's declared return-type ref during same-class copy-init
-    /// (WP-4790).
-    fn return_operand_place(&self, e: ExprId) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        self.current_selection_place()
-            .or_else(|| self.expr_row_place(e))
-            .or_else(|| self.func.as_ref().and_then(|f| self.decl_type_place(f.decl)))
     }
 
     /// Whether a local whose semantic context is `ctx` is declared in the

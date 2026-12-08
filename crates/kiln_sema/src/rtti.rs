@@ -51,6 +51,28 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        let expr_form = operand.is_ok();
+        let collecting = (expr_form || self.current_selection_place().is_none())
+            && self.push_attempt_collector();
+        let res = if expr_form {
+            self.with_selection_place(None, |s| s.build_typeid(operand, loc, rparen))
+        } else {
+            self.build_typeid(operand, loc, rparen)
+        };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
+        }
+        res
+    }
+
+    fn build_typeid(&mut self, operand: Result<ExprId, QualType>, loc: Loc, rparen: Loc) -> ExprId {
         let kids: Vec<ExprId> = operand.ok().into_iter().collect();
         let Some((std, info)) = self.std_type_info() else {
             self.error(DiagId::sema_need_header_before_typeid, loc);

@@ -102,7 +102,26 @@ impl Sema<'_, '_> {
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
         let to = conv::strip_cv(self, ty);
-        self.convert_for_init(e, to, ConvCtx::Initialization)
+        let at = self.begin_loc(e);
+        let collecting = self.push_attempt_collector();
+        let tl_mark = self.written_token_less_len();
+        let res =
+            self.with_selection_place(None, |s| s.convert_for_init(e, to, ConvCtx::Initialization));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(udc) = self.written_udc_token_less_place_since(tl_mark) {
+                    self.attach_selection_attempts(udc, attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        at,
+                        kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                        attempts,
+                    );
+                }
+            }
+        }
+        res
     }
 
     /// `( compound-statement )` (a GNU statement expression; clang's

@@ -2463,11 +2463,11 @@ impl Parser<'_, '_> {
                 decls.function(x).map(|_| x)
             }
         });
-        let ref_mark = self.s.written_place_mark();
-        self.note_declarator_ref(decl, d);
+        let decl_ref = self.note_declarator_ref(decl, d);
         if ds.friend.is_some()
-            && let Some(place) = self.s.written_operand_place_since(ref_mark)
+            && let Some(id) = decl_ref
         {
+            let place = kiln_ast::written_refs::SelectionPlace::Written(id);
             if let Some(fd) = decl {
                 self.s.note_decl_type_place(fd, Some(place));
             }

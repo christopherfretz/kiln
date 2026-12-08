@@ -1969,12 +1969,14 @@ impl Sema<'_, '_> {
         )
     }
 
-    /// Attaches `attempts` raised while completing a `decltype(e)::` or
-    /// `template [: r :]<args>::` nested-name-specifier to a `DecltypeScope`
-    /// token-less row at `loc` (the `decltype` or `template` keyword).
-    pub fn finish_decltype_scope_attempts(
+    /// Attaches `attempts` to an on-demand `role` token-less row at `loc`
+    /// (creating the row only when `-fkiln-written-ref-keys` is enabled and
+    /// `attempts` is non-empty). Used for `DecltypeScope`, `ReturnInit`,
+    /// `TypeQuery`, `ThrowInit`, and `NewInit` (spec/ast.md §18.14.12, §18.15.2).
+    pub fn finish_token_less_site_attempts(
         &mut self,
         loc: Loc,
+        role: TokenLessRole,
         mut attempts: crate::written_keys::AttemptBuf,
     ) {
         use kiln_ast::written_refs::SelectionPlace;
@@ -1989,7 +1991,7 @@ impl Sema<'_, '_> {
             s.push_token_less_row(
                 TokenLessCause::None,
                 loc,
-                TokenLessRole::DecltypeScope,
+                role,
                 0,
                 None,
                 None,
@@ -2001,14 +2003,9 @@ impl Sema<'_, '_> {
             )
             .map(SelectionPlace::TokenLess)
         };
-        let tl_place = emit(self, None)
-            .or_else(|| self.existing_token_less_place(loc, TokenLessRole::DecltypeScope));
+        let tl_place = emit(self, None).or_else(|| self.existing_token_less_place(loc, role));
         if tl_place.is_none() {
-            self.retain_unlinked_for_enclosing_token_less(
-                loc,
-                TokenLessRole::DecltypeScope,
-                &mut attempts,
-            );
+            self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
         }
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
@@ -2023,6 +2020,17 @@ impl Sema<'_, '_> {
         } else {
             self.propagate_selection_attempts(attempts);
         }
+    }
+
+    /// Attaches `attempts` raised while completing a `decltype(e)::` or
+    /// `template [: r :]<args>::` nested-name-specifier to a `DecltypeScope`
+    /// token-less row at `loc` (the `decltype` or `template` keyword).
+    pub fn finish_decltype_scope_attempts(
+        &mut self,
+        loc: Loc,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        self.finish_token_less_site_attempts(loc, TokenLessRole::DecltypeScope, attempts);
     }
 
     // -- 4. new / delete (§18.15.2) ------------------------------------------
@@ -2167,15 +2175,24 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// Records a promise/awaiter member call for `cause`/`role`.
+    /// Records a promise/awaiter member call for `cause`/`role`, attaching any
+    /// stashed selection attempts from `call` to the recorded row.
     pub(crate) fn note_token_less_coro_member(
         &mut self,
         cause: TokenLessCause,
         loc: Loc,
         role: TokenLessRole,
         call: ExprId,
-    ) {
-        if let Some((d, found)) = self.coro_call_target(call) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        let mut attempts = self.take_expr_attempts(call);
+        let peeled = self.written_oper_peel(call);
+        if peeled != call {
+            let more = self.take_expr_attempts(peeled);
+            if !more.is_empty() {
+                self.merge_attempts(&mut attempts, more);
+            }
+        }
+        let id = if let Some((d, found)) = self.coro_call_target(call) {
             self.push_token_less_row(
                 cause,
                 loc,
@@ -2188,8 +2205,21 @@ impl Sema<'_, '_> {
                 None,
                 0,
                 None,
-            );
+            )
+        } else {
+            None
+        };
+        if !attempts.is_empty() {
+            let place = id
+                .map(kiln_ast::written_refs::SelectionPlace::TokenLess)
+                .or_else(|| self.existing_token_less_place(loc, role));
+            if let Some(place) = place {
+                self.attach_selection_attempts(place, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
+        id
     }
 
     /// Records `OperatorCoAwait` (or built-in when none applies) plus

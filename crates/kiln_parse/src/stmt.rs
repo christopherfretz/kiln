@@ -1146,6 +1146,7 @@ impl Parser<'_, '_> {
             self.next_tag_site = Some(kiln_sema::TagSite::TypeId);
             let begin = self.loc();
             let specs_pos = self.pos();
+            let ds_mark = self.s.written_place_mark();
             let mut ds = self.parse_decl_specifiers(ctx);
             let specs_end = self.ext_specs_end(specs_pos);
             // A type-specifier-seq: no storage class.
@@ -1158,7 +1159,19 @@ impl Parser<'_, '_> {
             self.in_exception_decl = false;
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
-            let v = self.s.act_on_exception_decl(&ds, base, &d);
+            let ds_place = (!self.s.base_type_has_no_written_type_ref(base))
+                .then(|| self.s.written_type_place_since(ds_mark))
+                .flatten();
+            let collecting = ds_place.is_none() && self.s.push_attempt_collector();
+            let v =
+                self.s.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, base, &d));
+            let exc_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            if let Some(vd) = v {
+                self.s.note_decl_type_place(vd, ds_place);
+            }
+            if !exc_attempts.is_empty() {
+                self.s.finish_decl_init_attempts(v, d.name_loc(), exc_attempts);
+            }
             self.s.claim_written_refs(wmark, v);
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
@@ -1954,7 +1967,6 @@ impl Parser<'_, '_> {
             self.record_stmt_end(s, semi);
             return Some(s);
         }
-        let mut ret_place = None;
         if !self.at(Punct::Semi) {
             // clang 19's `ActOnReturnStmt` corrects the delayed typos of
             // the operand first, before the `;` and the return's own
@@ -1962,7 +1974,6 @@ impl Parser<'_, '_> {
             // "did you mean '::val'?", then "cannot initialize return
             // object", WP-399).
             let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
-            let rmark = self.s.written_place_mark();
             let parsed = self.parse_expression();
             if let Some(m) = typos {
                 self.s.end_delayed_typos(m);
@@ -1972,7 +1983,6 @@ impl Parser<'_, '_> {
                 self.eat(Punct::Semi);
                 return None;
             };
-            ret_place = self.s.written_operand_place_since(rmark);
             // An uncorrected speculation leaves clang an `ExprError`
             // operand: no return checks.
             value = Some(if self.s.holds_uncorrected_typo(e) {
@@ -1981,7 +1991,7 @@ impl Parser<'_, '_> {
                 e
             });
         }
-        let s = self.s.with_selection_place(ret_place, |s| s.act_on_return(value, loc));
+        let s = self.s.act_on_return(value, loc);
         let semi = self.expect_semi_after_stmt("return");
         self.record_stmt_end(s, semi);
         Some(s)

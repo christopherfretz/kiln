@@ -5348,6 +5348,16 @@ impl Parser<'_, '_> {
                     d.param_type_refs_overflow = true;
                 }
             }
+            // Record the parameter's written type place BEFORE parsing any
+            // default argument so default-argument expressions can never
+            // shadow the parameter's type ref and default-arg conversion
+            // immediately resolves `decl_type_place(p.decl)`.
+            if let (Some(decl), Some(m)) = (p.decl, wmark)
+                && !self.s.base_type_has_no_written_type_ref(p.ty)
+            {
+                let place = self.s.written_type_place_since(m.entries as usize);
+                self.s.note_decl_type_place(decl, place);
+            }
             if self.at(Punct::Equal) {
                 if delay_args {
                     // Complete-class context ([class.mem.general]/7):
@@ -5371,12 +5381,6 @@ impl Parser<'_, '_> {
             }
             p.range = (start, self.prev_end());
             self.s.claim_written_refs(wmark, p.decl);
-            if let (Some(decl), Some(m)) = (p.decl, wmark)
-                && (self.s.ast.types.as_record(p.ty).is_some() || self.s.is_dependent_type(p.ty))
-            {
-                let place = self.s.written_type_place_since(m.entries as usize);
-                self.s.note_decl_type_place(decl, place);
-            }
             self.claim_promoted_wrefs_since(promoted_mark, p.decl);
             // A parameter's range ends before its `,` or `)` (spec/ast.md
             // §19.3); a default argument is part of it.
@@ -6420,11 +6424,13 @@ impl Parser<'_, '_> {
                 self.s.note_decl_type_place(vd, ds_place);
             }
             self.ext_locus_with_bindings(v, decl_locus);
-            let ref_mark = self.s.written_place_mark();
-            self.note_declarator_ref(v, &d);
+            let decl_ref = self.note_declarator_ref(v, &d);
             if !decl_attempts.is_empty() {
-                if let Some(p) = self.s.written_operand_place_since(ref_mark) {
-                    self.s.attach_selection_attempts(p, decl_attempts);
+                if let Some(id) = decl_ref {
+                    self.s.attach_selection_attempts(
+                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                        decl_attempts,
+                    );
                 } else {
                     self.s.finish_decl_init_attempts(v, d.name_loc(), decl_attempts);
                 }

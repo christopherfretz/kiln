@@ -1242,11 +1242,19 @@ pub enum TokenLessRole {
     LambdaCapture = 30,
     /// `decltype(e)::` or splice nested-name-specifier completion (at the `decltype`/`template` keyword).
     DecltypeScope = 31,
+    /// `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (at `return`), or GNU statement-expression result copy-initialization.
+    ReturnInit = 32,
+    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword).
+    TypeQuery = 33,
+    /// `throw e;` exception-object copy-initialization, completion, or destructor check (at `throw`).
+    ThrowInit = 34,
+    /// Placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) deduction, completion, or object initialization (at the allocated type specifier).
+    NewInit = 35,
 }
 
 impl TokenLessRole {
     /// Every role, in discriminant order.
-    pub const ALL: [TokenLessRole; 32] = [
+    pub const ALL: [TokenLessRole; 36] = [
         TokenLessRole::RangeBegin,
         TokenLessRole::RangeEnd,
         TokenLessRole::RangeNe,
@@ -1279,6 +1287,10 @@ impl TokenLessRole {
         TokenLessRole::DeclInit,
         TokenLessRole::LambdaCapture,
         TokenLessRole::DecltypeScope,
+        TokenLessRole::ReturnInit,
+        TokenLessRole::TypeQuery,
+        TokenLessRole::ThrowInit,
+        TokenLessRole::NewInit,
     ];
 
     /// The role whose `as u8` is `b`.
@@ -1323,6 +1335,10 @@ impl TokenLessRole {
             TokenLessRole::DeclInit => "decl-init",
             TokenLessRole::LambdaCapture => "lambda-capture",
             TokenLessRole::DecltypeScope => "decltype-scope",
+            TokenLessRole::ReturnInit => "return-init",
+            TokenLessRole::TypeQuery => "type-query",
+            TokenLessRole::ThrowInit => "throw-init",
+            TokenLessRole::NewInit => "new-init",
         }
     }
 

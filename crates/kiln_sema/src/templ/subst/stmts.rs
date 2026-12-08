@@ -416,18 +416,10 @@ impl Substituter<'_, '_, '_> {
                 // backing array).
                 if let Some(b) = v.and_then(|v| self.braced_source(v)) {
                     let l = self.braced_list(b)?;
-                    let fn_ret_place =
-                        self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl));
-                    return Ok(self
-                        .sema
-                        .with_selection_place(fn_ret_place, |s| s.act_on_return_list(&l, loc)));
+                    return Ok(self.sema.act_on_return_list(&l, loc));
                 }
-                let pat_v = v;
                 let v = self.opt_expr(v)?;
-                let ret_place = pat_v.and_then(|pv| self.sema.expr_row_place(pv)).or_else(|| {
-                    self.sema.func.as_ref().and_then(|f| self.sema.decl_type_place(f.decl))
-                });
-                Ok(self.sema.with_selection_place(ret_place, |s| s.act_on_return(v, loc)))
+                Ok(self.sema.act_on_return(v, loc))
             }
             StmtKind::IfStmt => self.if_stmt(s),
             StmtKind::WhileStmt => {
@@ -676,7 +668,15 @@ impl Substituter<'_, '_, '_> {
         }
         let loc = n.loc();
         let pat_ty = self.sema.ast.decls.written_decl_type(d).unwrap_or_else(|| self.decl_ty(d));
+        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(d, pat_ty, loc)?;
+        let ds_place = (!self.sema.base_type_has_no_written_type_ref(pat_ty))
+            .then(|| {
+                self.sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.decl_type_place(d))
+            })
+            .flatten();
         let type_loc = self.sema.handler_type_locs.get(&d).copied().unwrap_or(loc);
         let mut ds = DeclSpec::new(type_loc);
         ds.base = TypeSpecKind::Named;
@@ -688,7 +688,15 @@ impl Substituter<'_, '_, '_> {
         {
             dr.name = Some((name, loc));
         }
-        let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
+        let collecting = ds_place.is_none() && self.sema.push_attempt_collector();
+        let v = self.sema.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, ty, &dr));
+        let exc_attempts = if collecting { self.sema.pop_attempt_collector() } else { Vec::new() };
+        if let Some(vd) = v {
+            self.sema.note_decl_type_place(vd, ds_place);
+        }
+        if !exc_attempts.is_empty() {
+            self.sema.finish_decl_init_attempts(v, loc, exc_attempts);
+        }
         if let Some(v) = v {
             let span_ty = self.sema.ast.decls.written_decl_type(v).unwrap_or(ty);
             self.copy_begin_loc(d, v, span_ty);

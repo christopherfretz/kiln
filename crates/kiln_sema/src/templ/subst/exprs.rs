@@ -1098,24 +1098,21 @@ impl Substituter<'_, '_, '_> {
                 let kind = ex(self).trait_kind(e);
                 if let Some(t) = ex(self).trait_type_arg(e) {
                     let spec_mark = self.sema.written_spec_len();
-                    let t = self.written_expr_ty(t, e, loc)?;
-                    let place = self
-                        .sema
-                        .written_spec_type_place_since(spec_mark)
-                        .or_else(|| self.sema.expr_type_place(e));
-                    Ok(self
-                        .sema
-                        .with_selection_place(place, |s| s.rebuild_trait_type(kind, t, loc, end)))
+                    let t_sub = self.written_expr_ty(t, e, loc)?;
+                    let place = (!self.sema.base_type_has_no_written_type_ref(t))
+                        .then(|| {
+                            self.sema
+                                .written_spec_type_place_since(spec_mark)
+                                .or_else(|| self.sema.expr_type_place(e))
+                        })
+                        .flatten();
+                    Ok(self.sema.with_selection_place(place, |s| {
+                        s.rebuild_trait_type(kind, t_sub, loc, end)
+                    }))
                 } else {
                     let pat_o = ExprId::new(n.a());
-                    let spec_mark = self.sema.written_spec_len();
                     let o = self.unevaluated_operand(pat_o)?;
-                    let place = self
-                        .sema
-                        .written_spec_type_place_since(spec_mark)
-                        .or_else(|| self.sema.expr_type_place(e))
-                        .or_else(|| self.sema.expr_row_place(pat_o));
-                    Ok(self.sema.with_selection_place(place, |s| s.act_on_trait_expr(kind, o, loc)))
+                    Ok(self.sema.act_on_trait_expr(kind, o, loc))
                 }
             }
             // [expr.typeid]: rebuilt by the parser's action. As clang's
@@ -1126,31 +1123,35 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXTypeidExpr => {
                 let spec_mark = self.sema.written_spec_len();
                 let pat_op = ex(self).typeid_operand(e);
-                let operand = match pat_op {
-                    TypeidOperand::Type(t) => Err(self.written_expr_ty(t, e, loc)?),
+                match pat_op {
+                    TypeidOperand::Type(t) => {
+                        let t_sub = self.written_expr_ty(t, e, loc)?;
+                        let place = (!self.sema.base_type_has_no_written_type_ref(t))
+                            .then(|| {
+                                self.sema
+                                    .written_spec_type_place_since(spec_mark)
+                                    .or_else(|| self.sema.expr_type_place(e))
+                            })
+                            .flatten();
+                        Ok(self
+                            .sema
+                            .with_selection_place(place, |s| s.act_on_typeid(Err(t_sub), loc, end)))
+                    }
                     TypeidOperand::Expr(o) => {
                         self.sema.enter_typeid_operand();
                         let u = self.expr(o);
                         self.sema.exit_typeid_operand();
                         let u = u?;
-                        if self.sema.is_polymorphic_glvalue(u) {
+                        let operand = if self.sema.is_polymorphic_glvalue(u) {
                             // The unevaluated form is discarded.
                             self.sema.drop_typeid_invocations(u);
                             Ok(self.expr(o)?)
                         } else {
                             Ok(u)
-                        }
+                        };
+                        Ok(self.sema.act_on_typeid(operand, loc, end))
                     }
-                };
-                let place = self
-                    .sema
-                    .written_spec_type_place_since(spec_mark)
-                    .or_else(|| self.sema.expr_type_place(e))
-                    .or_else(|| match pat_op {
-                        TypeidOperand::Expr(o) => self.sema.expr_row_place(o),
-                        TypeidOperand::Type(_) => None,
-                    });
-                Ok(self.sema.with_selection_place(place, |s| s.act_on_typeid(operand, loc, end)))
+                }
             }
             // spec/sema-templates.md §9.1, §9.4: rebuilt through the
             // parser's builder, which warns about a deprecated spelling again
@@ -2469,10 +2470,13 @@ impl Substituter<'_, '_, '_> {
         };
         let spec_mark = self.sema.written_spec_len();
         let base = self.written_expr_ty(x.allocated_ty, e, x.type_loc)?;
-        let new_place = self
-            .sema
-            .written_spec_type_place_since(spec_mark)
-            .or_else(|| self.sema.expr_type_place(e));
+        let new_place = (!self.sema.base_type_has_no_written_type_ref(x.allocated_ty))
+            .then(|| {
+                self.sema
+                    .written_spec_type_place_since(spec_mark)
+                    .or_else(|| self.sema.expr_type_place(e))
+            })
+            .flatten();
         let mut declarator = Declarator::new(DeclaratorContext::TypeName, x.type_loc);
         declarator.site = crate::declspec::DeclSite::New;
         if n.has(ExprFlags::ARRAY_FORM) {

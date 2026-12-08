@@ -952,22 +952,31 @@ impl Sema<'_, '_> {
     /// initialized to the parameter type, its own full-expression.
     pub(crate) fn attach_default_arg(&mut self, p: DeclId, e: kiln_ast::ExprId) {
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        let c = self.defer_default_arg_uses(|s| {
-            let c = if s.is_dependent_class_param(pty) {
-                // Converted at instantiation, as for a variable of that
-                // type (`dependent_init_form`).
-                e
-            } else if s.is_error_type(pty) || s.ast.types.is_dependent(pty) {
-                let loc = s.ast.exprs.get(e).loc();
-                s.perform_init(pty, crate::init::Initializer::Expr(e), loc, false)
-            } else {
-                let note = s.param_decl_note(p);
-                let ploc = s.ast.decls.get(p).loc();
-                s.convert_default_arg(e, pty, ploc, note)
-            };
-            s.note_default_init_full_expr();
-            s.act_on_full_expr(c)
+        let ploc = self.ast.decls.get(p).loc();
+        let param_place = self.decl_type_place(p);
+        let collecting = self.push_attempt_collector();
+        let tl_mark = self.written_token_less_len();
+        let c = self.with_selection_place(param_place, |s| {
+            s.defer_default_arg_uses(|s| {
+                let c = if s.is_dependent_class_param(pty) {
+                    // Converted at instantiation, as for a variable of that
+                    // type (`dependent_init_form`).
+                    e
+                } else if s.is_error_type(pty) || s.ast.types.is_dependent(pty) {
+                    let loc = s.ast.exprs.get(e).loc();
+                    s.perform_init(pty, crate::init::Initializer::Expr(e), loc, false)
+                } else {
+                    let note = s.param_decl_note(p);
+                    s.convert_default_arg(e, pty, ploc, note)
+                };
+                s.note_default_init_full_expr();
+                s.act_on_full_expr(c)
+            })
         });
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.finish_param_default_attempts(Some(p), ploc, param_place, tl_mark, attempts);
+        }
         if !self.check_default_arg_locals(c) {
             self.invalidate(p);
         }

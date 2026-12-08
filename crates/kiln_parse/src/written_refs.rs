@@ -123,31 +123,41 @@ impl Parser<'_, '_> {
     /// (`spec-target`), the earlier declaration a friend function
     /// redeclares (`elaborated`) or another declarator-id redeclares
     /// (`redecl`). A first declaration's own name is not recorded. Callers
-    /// run it before the declaration claims its names.
-    pub(crate) fn note_declarator_ref(&mut self, decl: Option<DeclId>, d: &Declarator) {
+    /// run it before the declaration claims its names. Returns the recorded
+    /// `WrittenRefId`, if any.
+    pub(crate) fn note_declarator_ref(
+        &mut self,
+        decl: Option<DeclId>,
+        d: &Declarator,
+    ) -> Option<WrittenRefId> {
         if !self.s.records_written_refs() {
-            return;
+            return None;
         }
         // The entry takes the redeclaration lookup's mark (spec/ast.md
         // §18.17.1).
         self.s.begin_declarator_ref(d.name_loc());
-        self.note_declarator_ref_entry(decl, d);
+        let id = self.note_declarator_ref_entry(decl, d);
         self.s.end_declarator_ref();
+        id
     }
 
-    fn note_declarator_ref_entry(&mut self, decl: Option<DeclId>, d: &Declarator) {
+    fn note_declarator_ref_entry(
+        &mut self,
+        decl: Option<DeclId>,
+        d: &Declarator,
+    ) -> Option<WrittenRefId> {
         let instantiation = self.s.explicit_inst_named();
         if d.id_recorded {
             // A template-id's template name, recorded with lookup's first
             // template: an explicit specialization or instantiation names
             // the one it matched (a friend's is patched by sema, which
             // matches it).
-            let Some(id) = d.id_ref else { return };
+            let id = d.id_ref?;
             if let Some(declared) = decl.or(instantiation) {
                 self.s.ast.written_refs.set_declared(id, declared);
             }
             if d.friend {
-                return;
+                return Some(id);
             }
             let t = self.s.ast.written_refs.take_inst_target(d.name_loc()).or_else(|| {
                 let x = decl?;
@@ -156,29 +166,28 @@ impl Parser<'_, '_> {
             if let Some(t) = t {
                 self.s.note_written_spec_template(id, t);
             }
-            return;
+            return Some(id);
         }
         let range = match d.special {
             Some((SpecialName::DeductionGuide(t), l)) => {
                 let r = self.token_span_at(l);
-                self.s.note_written_decl_name(
+                return self.s.note_written_decl_name(
                     r,
                     Some(t),
                     RefRole::Template,
                     RefQualifier::NONE,
                     false,
                 );
-                return;
             }
             Some((SpecialName::Constructor(_), l)) => self.token_span_at(l),
             Some((SpecialName::Destructor(_), _)) if d.dtor_name.is_valid() => {
                 self.token_span_at(d.dtor_name)
             }
             Some(_) if d.id_span.lo.is_valid() => d.id_span,
-            Some(_) => return,
+            Some(_) => return None,
             None => match d.name {
                 Some((_, l)) => self.token_span_at(l),
-                None => return,
+                None => return None,
             },
         };
         // The `~` of a destructor's declarator-id (§18.11.2).
@@ -202,7 +211,7 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_declared(id, declared);
             }
             self.note_decl_tilde(id, tilde);
-            return;
+            return id;
         }
         let Some(decl) = decl else {
             // A qualified declarator-id that named nothing (diagnosed).
@@ -211,13 +220,16 @@ impl Parser<'_, '_> {
                 let id =
                     self.s.note_written_decl_name(range, None, RefRole::Redecl, d.id_link, dep);
                 self.note_decl_tilde(id, tilde);
+                return id;
             }
-            return;
+            return None;
         };
         let ast = &self.s.ast;
         let target = if ast.decls.get(decl).kind() == DeclKind::Friend {
-            let Some(t) = self.friend_declarator_target(decl, d, range, tilde) else { return };
-            t
+            match self.friend_declarator_target(decl, d, range, tilde) {
+                Ok(t) => t,
+                Err(id) => return id,
+            }
         } else {
             decl
         };
@@ -230,7 +242,7 @@ impl Parser<'_, '_> {
             let role = if friend { RefRole::Elaborated } else { RefRole::Redecl };
             (Some(first).filter(|&f| f != target), role)
         } else {
-            return;
+            return None;
         };
         let dep = entity.is_none() && d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
         let id = self.s.note_written_decl_name(range, entity, role, d.id_link, dep);
@@ -238,11 +250,12 @@ impl Parser<'_, '_> {
             self.s.ast.written_refs.set_declared(id, decl);
         }
         self.note_decl_tilde(id, tilde);
+        id
     }
 
     /// The declaration the declarator-id of friend `decl` (declarator
     /// `d`, written at `range`) redeclares, for `note_declarator_ref`;
-    /// `None` when its entry is recorded here (a friend matched per
+    /// `Err(id)` when its entry is recorded here (a friend matched per
     /// specialization or kept with its type only) or there is none.
     fn friend_declarator_target(
         &mut self,
@@ -250,7 +263,7 @@ impl Parser<'_, '_> {
         d: &Declarator,
         range: Span,
         tilde: Option<Loc>,
-    ) -> Option<DeclId> {
+    ) -> Result<DeclId, Option<WrittenRefId>> {
         let qualified = d.id_link != RefQualifier::NONE;
         let ast = &self.s.ast;
         // A friend matched per specialization names its row's candidate
@@ -262,14 +275,14 @@ impl Parser<'_, '_> {
             (r.entity, true)
         } else {
             match ast.decls.friend_target(decl) {
-                FriendTarget::Decl(t) => return Some(t),
+                FriendTarget::Decl(t) => return Ok(t),
                 // A qualified friend kept with its type only: a member of
                 // every specialization of a class template
                 // ([temp.friend]/5) or of a dependent class.
                 FriendTarget::Type { .. } if qualified => {
                     self.s.written_friend_type_target(decl, d)
                 }
-                FriendTarget::Type { .. } => return None,
+                FriendTarget::Type { .. } => return Err(None),
             }
         };
         let id = self.s.note_written_decl_name(range, entity, RefRole::Elaborated, d.id_link, dep);
@@ -277,7 +290,7 @@ impl Parser<'_, '_> {
             self.s.ast.written_refs.set_declared(id, decl);
         }
         self.note_decl_tilde(id, tilde);
-        None
+        Err(id)
     }
 
     fn note_decl_tilde(&mut self, id: Option<WrittenRefId>, tilde: Option<Loc>) {
