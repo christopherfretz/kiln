@@ -162,7 +162,7 @@ struct DeclNode {        // 28 bytes
                          //     HAS_LEXICAL_CTX DEPENDENT_CTX INJECTED
     misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) expl_inst_directive(1)
                          //      expl_inst_dump_kind(2) name_independent(1, P2169 `_`)
-                         //      linkage_cache(3) visibility_cache(2) first(1) definition(1)
+                         //      free(5) first(1) definition(1)
     name: DeclName,      // u32
     ctx: Option<DeclId>, // semantic DeclContext; None only for the TU
     next: Option<DeclId>,// next sibling in the *lexical* context's member list
@@ -182,10 +182,12 @@ struct DeclNode {        // 28 bytes
   a non-redeclarable declaration is its own definition. A template decl
   is first when its pattern is first and describes it; a concept always
   is; `Ast::set_definition(d)` sets `d`'s definition bit.
-- **`DeclMisc(u16)` bit layout** (all 16 bits occupied; WP-2477 removed
-  module ownership from bits `5..=7` — ownership lives in
-  `Ast::modules.owner(d)`, `spec/modules.md` — and WP-4738 assigned bits
-  `5..=7` to explicit instantiation directives; WP-4791):
+- **`DeclMisc(u16)` bit layout** (11 of 16 bits occupied; bits `9..=13` are
+  free/zero after WP-4798 removed the unused `linkage_cache` and
+  `visibility_cache` slots; WP-2477 removed module ownership from bits
+  `5..=7` — ownership lives in `Ast::modules.owner(d)`, `spec/modules.md` —
+  and WP-4738 assigned bits `5..=7` to explicit instantiation directives;
+  WP-4791, WP-4798):
 
   | bits | field | meaning | WP | PCH (`Snap`) | modules (BMI image) |
   |---|---|---|---|---|---|
@@ -195,8 +197,7 @@ struct DeclNode {        // 28 bytes
   | `5` | `expl_inst_directive` | per-directive explicit instantiation redeclaration kept in `members(opening)` for lexical/written namespace ownership, hidden from `-fdump-ast`, and never treated as a variable definition | WP-4738 | carried verbatim | not stored directly; reconstructed when explicit instantiation sections replay sema actions on import (`check_carried_explicit_spec` / `varspec` refuse unsupported forms and fall back to replay) |
   | `6..=7` | `expl_inst_dump_kind` | per-redeclaration `-fdump-ast` kind override for no-effect class explicit instantiations following an explicit specialization (`[temp.explicit]/8`: `0=None` follow `SpecInfo::kind`, `1=Some(true)` declaration, `2=Some(false)` definition) | WP-4738 | carried verbatim | not carried (`check_carried_explicit_spec` refuses `Some(_)`, falling back to replay) |
   | `8` | `name_independent` | P2169 `_` name-independent placeholder declaration (`[basic.scope.scope]/5`) | WP-041 | carried verbatim | refused if set (falls back to replay) |
-  | `9..=11` | `linkage_cache` | cached linkage slot (`0` = uncomputed; currently no writer, always `0` — sema computes linkage without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
-  | `12..=13` | `visibility_cache` | cached visibility slot (2 bits; currently no writer, always `0` — visibility is computed without this cache) | WP-041 | carried verbatim | not carried (always `0`) |
+  | `9..=13` | *(free)* | unused (always `0`; previously reserved for `linkage_cache` `9..=11` and `visibility_cache` `12..=13`, removed after profiling showed `Ast::formal_linkage` and `VisibilityQuery`'s per-unit memo are negligible) | WP-4798 | carried verbatim (always `0`) | not carried (always `0`) |
   | `14` | `first` (`is_first`) | arena-owned query cache: `Ast::first(d) == d` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` on import) |
   | `15` | `definition` (`is_definition`) | arena-owned query cache: `Ast::definition(d) == Some(d)` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` / `Ast::set_definition` on import) |
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
@@ -1436,20 +1437,56 @@ pub enum MacroState { Undefined, Defined(u32) }
     kept declarations' accumulated defaults remain valid (subject to the
     reachability check that follows). `check_added_conflicts` also checks
     translation-unit-wide default-argument reachability to surviving call and
-    template-id use sites
-    (`[dcl.fct.default]/4`, `[over.match.viable]`, `[temp.param]/14`, WP-4777):
+    template-id use sites (`[dcl.fct.default]/4`, `[over.match.viable]`,
+    `[temp.param]/14`, `[temp.arg]/4`, `[temp.deduct]/5`; WP-4777, WP-4782):
     whenever an edit removes or moves a redeclaration supplying a written
     default function argument or default template argument (or moves a
-    declaration containing a call or template-id), every surviving call
+    declaration containing a call or template-id, including implicit
+    instantiations triggered by that moved declaration), every surviving call
     (qualified, unqualified, ADL, `using`-declaration snapshot, member,
-    operator, constructor, `new`, friend, or template body) and template-id
-    (class, variable, alias, or function template-id, explicit specialization,
-    or CTAD) that relies on a default parameter must still have a declaration
-    supplying that parameter's default in the entity's surviving scope
-    strictly before the use site (or sharing the same syntactic declaration
-    anchor), failing closed when relative order is unknown while keeping calls
-    and template-ids that supply, deduce, or inherit their defaults from a
-    kept earlier declaration certified. Two
+    overloaded/dependent member, operator, constructor template, `new`,
+    friend, or template body) and template-id (class, variable, alias, or
+    function template-id, partial/explicit specialization, friend
+    specialization, out-of-line member template, or CTAD) that relies on a
+    default parameter must still have a declaration supplying that parameter's
+    default in the entity's surviving scope strictly before the use site (or
+    sharing the same syntactic declaration anchor), failing closed when
+    relative order is unknown. Explicit arguments cover only positions
+    `j < min(n_explicit, first_pack_index)` (`[temp.arg.explicit]/3-4`);
+    pack parameters have no default. Deduced template parameters are certified
+    by three scope-free rules (`docs/design/wp-4782-deduced-parameters.md`):
+    (R) for resolved function-template, constructor-template, allocation/
+    deallocation-function (`CXXNewExpr`/`CXXDeleteExpr`), and CTAD calls,
+    a non-pack, non-explicit parameter counts as deduced iff both proof O
+    (the recorded canonical `SpecInfo::args` entry differs from the unique
+    written simple concrete non-closure default type or earlier sibling
+    type parameter) and proof V (a bounded 256-node scan of argument subtrees,
+    exempting each nested call's unwrapped callee, finds no function-name use
+    unstable under rule N) hold; when V fails on a moved use, the view
+    always refuses regardless of O (an unstable function name may gain an
+    overload or lose one and silently select another specialization even when
+    the default is reachable), unresolved dependent `new`/`delete` checks
+    global and concrete-class candidates with the empty deduced set, and
+    non-winning candidates of an overloaded resolved member call get the
+    empty deduced set;
+    (N) a lazy unit-wide function-name census (`View::fn_name_census`) counts
+    each function under its redeclaration chain (`ast.first`, never collapsing
+    instantiations, with any `instantiated_from` function forcing `Many`) and
+    marks a `DeclRefExpr` (and, in rules S, an `UnresolvedLookupExpr`) stable
+    iff it carries no explicit template arguments and names the unique
+    non-template, non-instantiated `Function`/`CXXMethod` entity of that name
+    across all scopes of the unit (templates, specializations, and
+    instantiated friends/members are never stable);
+    (S) for unresolved dependent calls only (unconverted arguments), a
+    set-valued syntactic classifier peels parentheses/`&`, recurses per
+    element through non-empty non-designated braced lists for
+    `std::initializer_list<P'>` and `P'[N]` (deducing `N` from the length,
+    never `P'` from `{}`), certifies stable rule-N function names and
+    whitelisted typed expressions, and adds nothing on other list-like,
+    converted, dependent-name, or unrecognized nodes. Because classification
+    is context-free, implicit instantiations triggered by moved declarations
+    are memoized across moved declarations (visited in ascending placement
+    order for placed moves) so shared instantiation closures stay linear. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
@@ -1805,8 +1842,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     O(n), not O(n^2). The scaling tests count work units
     (`ns_lookup::view_steps`: each own set read, each add read there,
     each declaration the conflict test puts or compares, each written
-    name and type node the stability check reads) rather than wall
-    time. The elaborated-class checks read each lexical
+    name and type node the stability check reads, and requalification's
+    written-span index construction, stabbing queries over its implicit
+    max-`hi` segment tree, and linear template-head owner sweep, WP-4784)
+    rather than relying on wall time alone. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
@@ -3295,18 +3334,25 @@ split ADL / overloaded-operator lookups across the translation unit
   qualifier component moves away while the declaration itself is not carried
   intact into the renamed namespace, when any non-moved row, specialization row,
   or token-less selection resolves through a `UsingShadow` or `UsingDirective`
-  in a moved opening, or when a namespace-scope `using`-declaration,
+  in a moved opening (except unqualified or relative-qualified lookups inside
+  the out-of-line definition of a moved-only entity semantically owned under
+  the renamed root, `[namespace.memdef]/2`, WP-4800, provided every inline
+  namespace crossed by the lookup preserves its `inline` keyword on its
+  earliest selected opening, `[namespace.def]/8`), or when a namespace-scope
+  `using`-declaration,
   `using enum`, or `using`-directive inside a moved opening can be observed by
   a later retained opening, a later retained out-of-line declaration, a
-  non-moved `using namespace` directive, or a non-moved old-path qualified use
-  targeting that namespace (or any enclosing namespace reached through
-  `inline namespace` parents). Declarations whose entire target set stays in
-  retained openings (including a `using`-declaration placed before a later moved
-  overload, `[namespace.udecl]/11`), unrelated namespaces, class/block-local
-  declarations carried intact into the new namespace without an explicit
-  old-root qualifier, and namespace-scope moved-opening `using` declarations
-  with no later retained opening/out-of-line declaration, no non-moved
-  `using namespace`, and no non-moved old-path qualified use of their namespace
+  non-moved `using namespace` directive, or a dependent/uncertain/incomplete
+  old-path qualified use targeting that namespace (or any enclosing namespace
+  reached through `inline namespace` parents). Declarations whose entire target
+  set stays in retained openings (including a `using`-declaration placed before
+  a later moved overload, `[namespace.udecl]/11`), unrelated namespaces,
+  class/block-local declarations carried intact into the new namespace without
+  an explicit old-root qualifier, and namespace-scope moved-opening `using`
+  declarations whose only observers are same-side selected scopes (including
+  out-of-line bodies of moved-only entities) with no later retained
+  opening/out-of-line declaration, no non-moved `using namespace`, and no
+  dependent/uncertain/incomplete old-path qualified use of their namespace
   continue to certify.
 - The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
@@ -5637,20 +5683,28 @@ unqualified, an inline namespace, two shadows of one entity, a class
 using-declaration and its instantiation, a generic lambda substituted,
 totality, the PCH snapshot and module image round trips).
 
-### 8.9 Enclosing owner of an unqualified dependent using-declaration (`TemplateTables::dependent_using_owner`, WP-4773)
+### 8.9 Definition-time owner of an unqualified implicit dependent member (`TemplateTables::dependent_using_owner`, WP-4773, WP-4802)
 When unqualified lookup inside a template finds an `UnresolvedUsingValue`
 member (alone, beside the class's own overloads, or beside its member
 function templates), sema builds an implicit `CXXDependentScopeMemberExpr`
 (`base == None`, `expr_nns == None`) and records the `CXXRecord` pattern
 declaring that `UnresolvedUsingValue` in `templates.dependent_using_owner:
 ColdMap<ExprId, DeclId>` (map name `dependent_using_owner`, memory row of
-that name) via `Ast::note_dependent_using_owner`. At instantiation,
-substitution resolves that owner to its specialization and looks the name up
-there while keeping the result unqualified (`nns == None`), so a nested
-class template's newly-concrete dependent base cannot shadow the enclosing
-class's `using`-declaration ([temp.dep.general]/4). Snapshots carry the map
-automatically; native module declaration images carry it per node via
-`COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md §11.11).
+that name) via `Ast::note_dependent_using_owner`. Likewise, when unqualified
+lookup inside a member of a class template with a dependent base finds an
+overloaded member function or member function template in a single
+non-dependent base class (`Sema::implicit_member_overload`,
+`Sema::implicit_member_template_id`; `[temp.dep.type]`, WP-4802), sema builds
+an implicit `CXXDependentScopeMemberExpr` (`base == Some(implicit CXXThisExpr)`,
+`expr_nns == None`) and records that non-dependent base class in the same
+map. At instantiation, substitution resolves the recorded owner to its
+specialization (or keeps the non-dependent base as-is) and looks the name up
+there while keeping the result unqualified (`nns == None`), so a newly-concrete
+dependent base cannot shadow or conflict with the definition-time binding
+while virtual dispatch is preserved (`[temp.dep.general]/4`, `[temp.dep.type]`).
+Snapshots carry the map automatically; native module declaration images carry
+it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
+§11.11).
 
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
@@ -12608,7 +12662,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The census
-  also totals ordinary occurrence misses separately from key accounts.
+  also totals ordinary occurrence misses separately from key accounts
+  with a per-frame summary (`spec-misses by frame:`, §18.9.4, WP-4788),
+  groups `spec-misses` by `(template, frame)` with TU count using each
+  miss's `SpecMissFrame` class, lists report-only `unaccounted` / `no-account`
+  leaf families and per-template `diverged` keys, and emits report-only
+  parse-local counters for withheld dependent runs (`withheld-run`),
+  inert dependent key commits (`inert-key-commits`), dependent runs
+  committing with `SUBST_NO_ACCOUNT` (`dependent-no-account-commits`),
+  and non-committing failed runs that skipped re-marking ordinary `Twin`
+  rows (`failed-run-no-remark`) (WP-4666 / WP-4787).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
@@ -12618,12 +12681,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__unicode::operator==` link to four keys whose accounts include the
   skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
-  baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
-  `tests/written_refs_census/conformance-written-refs.txt` records
-  `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
-  `unaccounted by role: expr 1  nns 1  type 1` with `designator` at `0`,
-  `unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0`,
-  `not-reached by reason: empty-expansion 7`, `foreign: 0  expanded: 0`).
+  baselines in `tests/written_refs_census/` (including the opt-in
+  `--suite llvm-support` C++17 `-fclang-compat=19` baseline
+  `llvm-support-cxx17.txt`, which requires `KILN_LLVM19_SRC` and
+  `KILN_LLVM19_BUILD`, skips cleanly when absent unless
+  `KILN_REQUIRE_LLVM19_TREE=1` is set), and
+  `census --check` fails whenever any gated account cell, shadow-repeat
+  mismatch count, per-frame `spec-misses` count (`instantiation`, `unknown`),
+  or per-template `spec-misses` count rises above the committed
+  baseline in any suite, naming the regressing frame or template
+  (WP-4630 / WP-4787 / WP-4788).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

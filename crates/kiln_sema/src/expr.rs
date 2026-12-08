@@ -2877,16 +2877,17 @@ impl Sema<'_, '_> {
             // (`try_dependent_member_q`). Overloads that differ only in a
             // dependent `enable_if_t<…, int> = 0` cannot be told apart
             // before then (libc++ `__shared_ptr_emplace`).
+            // [temp.dep.type]: an unqualified name found in a non-dependent
+            // base class binds to that base at definition time and must not
+            // re-lookup into dependent bases at instantiation (WP-4802).
             let b = conv::decay_dependent(self, this);
-            return Some(self.builder().dependent_member(
-                Some(b),
-                true,
-                name,
-                false,
-                nns,
-                None,
-                loc,
-            ));
+            let e = self.builder().dependent_member(Some(b), true, name, false, nns, None, loc);
+            if nns.is_none()
+                && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            return Some(e);
         }
         let set = crate::overload::OvlMember {
             name,
@@ -7400,12 +7401,26 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
+        self.act_on_member_in(base, qual, None, name, loc, op_loc, arrow)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_member_in(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        name: DeclName,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
         if self.is_err_expr(base) {
             return self.recover_err(&[base], loc);
         }
         let base = self.resolve_single_overload_candidate(base);
         if let Some(call) = self.member_base_needs_call(base, arrow) {
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self.act_on_member_in(call, qual, bound_base, name, loc, op_loc, arrow);
         }
         // [expr.ref]/7.3.2: a bound member function base (`g.s.x` for a
         // member function `s`) is recovered by calling it, as clang's
@@ -7415,9 +7430,12 @@ impl Sema<'_, '_> {
             if self.is_err_expr(call) {
                 return self.recover_err(&[call], loc);
             }
-            return self.act_on_member_q(call, qual, name, loc, op_loc, arrow);
+            return self.act_on_member_in(call, qual, bound_base, name, loc, op_loc, arrow);
         }
         if let Some(e) = self.try_dependent_member_q(base, qual, name, None, false, loc, arrow) {
+            if let Some(owner) = bound_base {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
             }
@@ -7429,6 +7447,7 @@ impl Sema<'_, '_> {
         };
         // clang `LookupMemberExpr`: `v.xy` / `p->xy` on an ext vector.
         if qual.is_none()
+            && bound_base.is_none()
             && let Some(id) = name.as_ident()
             && let Some(vt) = self.ext_vector_base(base, arrow)
         {
@@ -7438,7 +7457,7 @@ impl Sema<'_, '_> {
             Ok(x) => x,
             Err(e) => return e,
         };
-        self.member_access(base, b, obj_ty, def, arrow, name, qual, loc)
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, bound_base, loc)
     }
 
     /// [over.ref]/1: `x->m` on a class `x` is `(x.operator->())->m`;
