@@ -1719,7 +1719,13 @@ Where the code differs from (or details) the design above:
   Class scope first (bases included) unless `::new`/`::delete` or the
   type is incomplete, else global. The usual deallocation function
   prefers the alignment-matching one; in class scope the unsized one,
-  globally the sized one for a complete type. Nothing suitable in a class
+  globally the sized one for a complete type. Multiple equally preferred
+  usual deallocation functions (typed or untyped, in class scope or the
+  global namespace) are diagnosed as ambiguous (`[expr.delete]/10`,
+  `[basic.stc.dynamic.deallocation]`, `[over.match.best]`,
+  `[temp.func.order]`; `sema_ambiguous_suitable_delete_member`, WP-4853;
+  skipping a duplicate error when base-class lookup already diagnosed
+  ambiguity). Nothing suitable in a class
   is `sema_no_suitable_delete_member` plus `note_member_declared_named`
   per function found; a deleted class `operator new` is `sema_call_deleted_function`. A member
   `operator delete` without an exception specification is implicitly
@@ -1732,11 +1738,13 @@ Where the code differs from (or details) the design above:
   no viable candidate the notes are the overload set's, template
   candidates included. Without templates, `find_operator_new` first
   takes an exact-match fast path: with no placement arguments the
-  candidate whose leading parameters are `size_t` (and `align_val_t`);
-  with placement arguments, a candidate every argument matches exactly
+  unique unconstrained candidate whose leading parameters are `size_t`
+  (and `align_val_t`); with placement arguments, a unique unconstrained
+  candidate every argument matches exactly
   (`placement_arg_match`: same type, array decay; `new (p) T` with
   `void *p`, `new (std::nothrow) T`) in the first alignment form tried.
-  Anything else (a conversion on some placement argument) goes through
+  Multiple exact matches, constrained candidates, or any conversion on a
+  placement argument go through
   the same overload resolution as the template case ([expr.new]/20,
   [over.match.best]): a null pointer constant converts to `void *`
   ([conv.ptr]/1; `new (0) X`, `new (0) X[3]`, a class's own `operator

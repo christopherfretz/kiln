@@ -6427,12 +6427,17 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        // [except.spec]/9: a class-specific deallocation function without
-        // an exception specification is non-throwing (C++11 on: C++03
-        // has no such rule, clang gates it on C++11 as well).
+        // [except.spec]/9: a deallocation function without an exception
+        // specification is non-throwing (C++11 on: C++03 has no such rule,
+        // clang gates it on C++11 as well). Global non-template forms also
+        // get this in `act_on_global_new_delete_decl`; global templates get it
+        // here before template redeclaration matching.
         let ty = match d.op_name {
             Some(OverloadedOperator::Delete | OverloadedOperator::ArrayDelete)
-                if method
+                if (method
+                    || (!friend
+                        && self.templ.cur.is_some()
+                        && self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace))
                     && self.std >= kiln_lex::Std::Cxx11
                     && self.written_exc_spec(ty) == ExcSpec::None =>
             {
@@ -6590,9 +6595,13 @@ impl Sema<'_, '_> {
             None => self.decl_name_str(dname),
         };
         // A replaceable global allocation or deallocation function
-        // redeclares the implicit one ([new.delete]/2).
+        // redeclares the implicit one ([new.delete]/2); a function template
+        // never redeclares those non-template implicit functions and uses
+        // normal template redeclaration lookup so forward declarations and
+        // definitions of global allocation/deallocation templates link up.
         let global_new_delete = !method
             && !friend
+            && self.templ.cur.is_none()
             && self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace
             && is_global_alloc_op(d.op_name);
         // A friend naming a global `operator new`/`delete` redeclares the

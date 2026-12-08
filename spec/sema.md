@@ -9719,7 +9719,27 @@ and aggregate element types.
     note. The lookup for an array of class type is in the element class.
     A delete-expression, a deleting destructor and a new-expression's
     cleanup choose among typed usual deallocation functions first
-    (`typed_usual_delete`). The cleanup must be typed exactly when the
+    (`typed_usual_delete`). In both class scope and the global namespace,
+    a tie among equally preferred usual deallocation functions (for
+    example, equally specialized or unordered-concept type-aware
+    `operator delete` / `operator delete[]` templates, or tied
+    constrained untyped class-scope `operator delete` functions) is
+    diagnosed as ambiguous (`sema_ambiguous_suitable_delete_member`,
+    suppressing a duplicate error when base-class lookup already
+    diagnosed `AllocFns::ambiguous`) and causes a defaulted virtual
+    destructor to be defined as deleted (`[expr.delete]/10`,
+    `[basic.stc.dynamic.deallocation]`, `[over.match.best]`,
+    `[temp.func.order]`, `[class.dtor]/7.3`; WP-4853). Redeclarations
+    of global allocation/deallocation function templates link through
+    normal template redeclaration lookup and are deduplicated by
+    canonical declaration so a forward declaration plus definition never
+    ties with itself. Deliberate divergence from clang 22: clang 22
+    diagnoses class-scope ties, `operator new` ties, and global
+    `new`-cleanup ties (`-Wambiguous-delete`), but silently selects the
+    last-declared template on a global `delete` / `delete[]` tie (even
+    for unrelated concepts or partial-ordering ties); kiln diagnoses
+    global ties as ill-formed per the standard. The cleanup must be typed
+    exactly when the
     `operator new` is, with the same placement form
     (`sema_mismatching_type_aware_cleanup_deallocator`). A global cleanup
     prefers the sized form, and the aligned form only for an over-aligned
