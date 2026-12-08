@@ -634,8 +634,13 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
-    /// Class member lookup through a type-valued qualifier
-    /// ([class.member.lookup]).
+    /// Class member lookup ([class.member.lookup]): through a type-valued
+    /// qualifier, a replayed enclosing-class qualified member lookup, or an
+    /// unqualified lookup through an enclosing class's dependent
+    /// `using`-declaration replayed onto a member `Alias` or `DefaultArg` key
+    /// (where `class` is the enclosing specialization owning the instantiated
+    /// `UsingShadow`, even when the lookup began inside a nested class;
+    /// WP-4537, WP-4657, WP-4659, WP-4767).
     Member {
         /// The class searched, by its first declaration.
         class: DeclId,
@@ -1592,6 +1597,10 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
+    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
+    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
+    /// verify-only; never carried in snapshots or module images.
+    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -3300,6 +3309,28 @@ impl WrittenRefs {
     #[inline]
     pub fn failed_unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
         &self.failed_unqual_member_calls
+    }
+
+    /// Records that entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call (spec/ast.md
+    /// §18.16.1, WP-4789).
+    #[inline]
+    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
+        self.unqual_member_calls.insert(id);
+    }
+
+    /// True if entry `id` (or template pattern entry `id`) resolved as a
+    /// successful unqualified implicit-`this` member call.
+    #[inline]
+    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
+        self.unqual_member_calls.contains(&id)
+    }
+
+    /// The entries recorded as successful unqualified implicit-`this` member
+    /// calls.
+    #[inline]
+    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
+        &self.unqual_member_calls
     }
 
     /// The row of entry `id`, inserted in order when it has none.
@@ -5085,6 +5116,7 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
+        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);

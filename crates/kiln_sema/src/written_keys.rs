@@ -3601,13 +3601,51 @@ impl Sema<'_, '_> {
     }
 
     /// Copies the dependent lookups already performed when the
-    /// enclosing class instantiated a member alias template's type-id.
-    /// An ordinary row for the exact enclosing specialization supplies
-    /// the target and naming class even when the alias no longer sees
-    /// the original dependent type.
+    /// enclosing class instantiated a member alias template's type-id
+    /// (WP-4657).
     pub(crate) fn replay_member_alias_type_rows(
         &mut self,
         id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::Alias,
+            RegionPart::AliasType,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Copies the dependent lookups already performed when the
+    /// enclosing class instantiated a member template's default template
+    /// argument (WP-4659).
+    pub(crate) fn replay_member_default_arg_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+        failed: bool,
+    ) {
+        self.replay_member_enclosing_rows(
+            id,
+            SubstKind::DefaultArg,
+            RegionPart::DefaultArg,
+            context_pairs,
+            failed,
+        );
+    }
+
+    /// Shared implementation for [`Self::replay_member_alias_type_rows`] and
+    /// [`Self::replay_member_default_arg_rows`]: copies uncovered region rows
+    /// from the exact enclosing class specialization(s) and computes member
+    /// routes for class-member bindings, charging key-scoped misses whenever a
+    /// required route is missing (fail-closed).
+    fn replay_member_enclosing_rows(
+        &mut self,
+        id: KeyScopeId,
+        kind: SubstKind,
+        part: RegionPart,
         context_pairs: &[(DeclId, DeclId)],
         failed: bool,
     ) {
@@ -3615,8 +3653,7 @@ impl Sema<'_, '_> {
             return;
         }
         let scope = &self.key_scopes.scopes[id.0 as usize];
-        let Some(region) = self.written_key_pattern_region(scope.region_decl, SubstKind::Alias)
-        else {
+        let Some(region) = self.written_key_pattern_region(scope.region_decl, kind) else {
             return;
         };
         let refs = &self.ast.written_refs;
@@ -3631,10 +3668,8 @@ impl Sema<'_, '_> {
             }))
             .collect();
         let mut entries: Vec<_> = refs
-            .subst_region_for(region, SubstKind::Alias)
-            .filter_map(|(entry, part, _)| {
-                (part == RegionPart::AliasType && !covered.contains(&entry)).then_some(entry)
-            })
+            .subst_region_for(region, kind)
+            .filter_map(|(entry, p, _)| (p == part && !covered.contains(&entry)).then_some(entry))
             .collect();
         if entries.is_empty() {
             return;
@@ -3642,9 +3677,9 @@ impl Sema<'_, '_> {
         entries.sort_unstable();
         entries.dedup();
         // An uncovered dependent type-member lookup needs a binding or a
-        // miss on a completed alias. On a failed alias, later unreached
-        // entries are accounted as after-failure, so only entries replayed
-        // from the enclosing class require complete routes.
+        // miss on a completed key. On a failed key, later unreached entries
+        // are accounted as after-failure, so only entries replayed from the
+        // enclosing class require complete routes.
         let mut needs_route: FxHashSet<_> = if failed {
             FxHashSet::default()
         } else {
@@ -3673,17 +3708,35 @@ impl Sema<'_, '_> {
         outer.sort_unstable_by_key(|&(id, _)| id);
         let mut routed = FxHashSet::default();
         for (_, mut row) in outer {
-            needs_route.insert(row.entry);
-            if row.routes.is_none()
-                && let Some(class) = row.naming_class
-            {
+            let is_direct_enum_const = row.how == kiln_ast::written_refs::RefLookup::Qualified
+                && self.ast.written_refs.get(row.entry).qualifier.link() != QualLink::None
+                && row.entity.is_some_and(|d| self.kind_of(d) == DeclKind::EnumConstant)
+                && row.naming_class.is_none()
+                && row.found.is_none();
+            let requires_route = !is_direct_enum_const && row.flags & SPEC_BUILTIN == 0;
+            if requires_route {
+                needs_route.insert(row.entry);
+            }
+            let using_owner = row.found.and_then(|found| {
+                (self.kind_of(found) == DeclKind::UsingShadow)
+                    .then(|| self.ast.decls.get(found).ctx())
+                    .flatten()
+                    .filter(|&ctx| {
+                        kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                            && context_pairs
+                                .iter()
+                                .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
+                    })
+            });
+            let needs_member_routes = row.routes.is_none()
+                || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
+            if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
                 let role = self.ast.written_refs.get(row.entry).role;
                 row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
             }
             let scope = self.key_scope_ref(id, row.entry, None);
             if self.key_scope_push(scope, row).is_some()
-                && (row.flags & SPEC_BUILTIN != 0
-                    || self.ast.written_refs.subst_routes_complete(&row))
+                && (!requires_route || self.ast.written_refs.subst_routes_complete(&row))
             {
                 routed.insert(row.entry);
             }
@@ -8754,6 +8807,64 @@ mod tests {
             assert_eq!(mm[0].kind, SubstKind::NttpType);
             assert!(mm[0].rows_differ);
             assert!(!mm[0].delegations_differ);
+        });
+    }
+
+    /// WP-4765 / WP-4767: a replayed enclosing enumerator row with
+    /// `naming_class == None` and `found == Some(UsingShadow)` whose shadow
+    /// does not belong to an enclosing class in `context_pairs` must NOT be
+    /// exempted as a direct enumerator and must fail closed with a key-scoped
+    /// miss (`unaccounted=1`, `subst_misses=1`).
+    #[test]
+    fn replay_member_enclosing_rows_fails_closed_when_using_shadow_unroutable() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::written_refs::{RefLookup, RegionPart, RegionSpan, SpecRef};
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let e_name = DeclName::ident(s.ast.symbols().intern("E"));
+            let v_name = DeclName::ident(s.ast.symbols().intern("V"));
+            let c_name = DeclName::ident(s.ast.symbols().intern("Enclosing"));
+            let enum_d =
+                s.builder().enumeration(DeclHead::new(tu, e_name, Loc::INVALID), 0, None, None);
+            let enum_const =
+                s.builder().enumerator(DeclHead::new(enum_d, v_name, Loc::INVALID), None);
+            // Shadow lives in `tu` (a namespace, NOT an enclosing class in `context_pairs`).
+            let shadow =
+                s.builder().using_shadow(DeclHead::new(tu, v_name, Loc::INVALID), enum_const, None);
+            let enclosing =
+                s.builder().record(DeclHead::new(tu, c_name, Loc::INVALID), TagKind::Struct, None);
+            let w = entry(s);
+            s.ast.written_refs.set_subst_region(
+                tu,
+                &[RegionSpan {
+                    lo: w.index() as u32,
+                    hi: (w.index() + 1) as u32,
+                    part: RegionPart::AliasType,
+                    index: 0,
+                }],
+            );
+            s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: enclosing,
+                entity: Some(enum_const),
+                found: Some(shadow),
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            let args = s.ast.types.arg_list(&[]);
+            let scope = s.key_scope_open(SubstKind::Alias, tu, args, 0, None).unwrap();
+            s.replay_member_alias_type_rows(scope, &[(enclosing, enclosing)], false);
+            let key = s.key_scope_close(scope, true).expect("alias key commits");
+            assert_eq!(s.ast.written_refs.subst_misses(key), 1);
+            assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
     }
 }

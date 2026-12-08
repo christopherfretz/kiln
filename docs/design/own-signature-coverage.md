@@ -226,8 +226,8 @@ names the row.
 
 - C-lite row ranges, then delete the interval and the union.
 - A differential harness: a generator over the matrix dimensions, with the edited re-run (or
-  clang) as oracle and the property "certified implies same entity". This turns the review
-  rounds into a test.
+  clang) as oracle and the property "certified implies same entity". Implemented in
+  `crates/kiln_driver/tests/requal_diff.rs` (WP-4744).
 - The same collection for `View`'s other two raw scans (section 4, F12).
 
 ## 4. What fails open next
@@ -261,4 +261,5 @@ names the row.
 - **Standing risk: the expression whitelist.** `check_sig_expr` certifies by node kind.
   Every admitted kind is an obligation about what its value can depend on; F10 is the first
   counterexample. Before admitting any further kind (calls, member access, construction),
-  require the differential harness.
+  extend and pass the differential harness in `crates/kiln_driver/tests/requal_diff.rs`
+  (WP-4744).

@@ -323,7 +323,7 @@ impl Substituter<'_, '_, '_> {
             };
             let scope = WrittenScope {
                 anchor: node.loc,
-                side: WrittenSide::Expansion { include_end: false },
+                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
                 bound: node.loc,
                 limit,
             };

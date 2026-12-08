@@ -339,6 +339,8 @@ pub struct DeclSpec {
     pub lead_cxx11: Option<Loc>,
     /// Where the declaration starts.
     pub loc: Loc,
+    /// First token after the decl-specifier-seq (invalid if unset; WP-4477).
+    pub after: Loc,
     /// An error was already reported.
     pub invalid: bool,
     /// The type specifier named no type and was reported ("unknown type
@@ -689,6 +691,9 @@ pub struct ParamInfo {
     pub range: (Loc, Loc),
     /// Where the first type-specifier was written (`T` of `const T x`).
     pub type_loc: Loc,
+    /// First token after the parameter's declarator, before any default
+    /// argument `=` (invalid if unset; WP-4477).
+    pub type_after: Loc,
     /// The outermost `&`/`&&` of the declarator when the declared type
     /// is a reference (invalid otherwise; [`crate::Sema::ref_locs`]).
     pub ref_loc: Loc,
@@ -849,6 +854,9 @@ pub struct Declarator {
     pub attrs: Vec<AttrId>,
     /// Where the declarator starts.
     pub loc: Loc,
+    /// First token after the declarator, before any initializer, default
+    /// argument, or bit-field width (invalid if unset; WP-4477).
+    pub after: Loc,
     /// The declarator-id's unqualified-id as written, `[first token,
     /// end of last token)` (`f`, `operator+`, `~T`, `S<int>`), and where
     /// its nested-name-specifier starts (invalid when unqualified): the
@@ -1179,6 +1187,7 @@ impl Declarator {
             bit_width: None,
             attrs: Vec::new(),
             loc,
+            after: Loc::INVALID,
             id_span: kiln_source::Span::INVALID,
             id_qual: Loc::INVALID,
             qual_last: Loc::INVALID,
