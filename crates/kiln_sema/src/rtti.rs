@@ -51,6 +51,10 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        let operand = match operand {
+            Ok(e) => Ok(self.resolve_single_overload_candidate(e)),
+            Err(t) => Err(t),
+        };
         let kids: Vec<ExprId> = operand.ok().into_iter().collect();
         let Some((std, info)) = self.std_type_info() else {
             self.error(DiagId::sema_need_header_before_typeid, loc);
@@ -60,8 +64,15 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_typeid_no_rtti, loc);
             return self.recover_err(&kids, loc);
         }
-        if operand.is_ok_and(|e| self.is_err_expr(e)) {
+        if operand.is_ok_and(|e| self.is_err_expr(e) || self.check_overload_use(e)) {
             return self.recover_err(&kids, loc);
+        }
+        if let Ok(e) = operand {
+            let skip_std_tid = self.ovl.template_id_refs.contains_key(&self.ignore_parens(e))
+                && self.is_non_addressable_std_fn_ref(e);
+            if !skip_std_tid && self.check_builtin_fn_use(e) {
+                return self.recover_err(&kids, loc);
+            }
         }
         let written = match operand {
             Ok(e) => self.ety(e),

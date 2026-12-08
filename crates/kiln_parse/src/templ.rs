@@ -866,6 +866,7 @@ impl Parser<'_, '_> {
         }
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
+        self.ext_locus(Some(c), name_span.hi);
         self.ext_finish(&[c], begin);
     }
 
@@ -2585,13 +2586,23 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
-        let mut lhs = self.parse_constraint_and()?;
-        while self.at(Punct::PipePipe) {
-            let l = self.bump().span.lo;
-            let rhs = self.parse_constraint_and()?;
-            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
-        }
-        self.s.act_on_requires_clause(lhs)
+        // A requires-clause's atomic constraints are manifestly
+        // constant-evaluated at satisfaction time ([temp.constr.atomic],
+        // [expr.const]/22): parse in a constant-evaluated context so immediate
+        // calls are neither wrapped/leaked into pending candidates nor missed
+        // by pattern-context tracking.
+        self.s.enter_constant_evaluated();
+        let res = (|| {
+            let mut lhs = self.parse_constraint_and()?;
+            while self.at(Punct::PipePipe) {
+                let l = self.bump().span.lo;
+                let rhs = self.parse_constraint_and()?;
+                lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
+            }
+            self.s.act_on_requires_clause(lhs)
+        })();
+        self.s.exit_constant_evaluated(None);
+        res
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {
@@ -2713,6 +2724,7 @@ impl Parser<'_, '_> {
                 // A parameter's row, as a function parameter's (spec/ast.md
                 // §19.1).
                 if self.ext_on() {
+                    self.ext_locus(Some(pid), self.prev_end());
                     self.ext_declarator(Some(pid), &d, specs_end);
                     self.ext_finish_inner(Some(pid), start);
                 }
@@ -2792,7 +2804,10 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Requires) {
             // nested-requirement ([expr.prim.req.nested]).
             self.bump();
-            Requirement::Nested(self.parse_constraint_expr()?)
+            self.s.enter_constant_evaluated();
+            let e = self.parse_constraint_expr();
+            self.s.exit_constant_evaluated(None);
+            Requirement::Nested(e?)
         } else {
             Requirement::Simple(self.parse_expression()?)
         };

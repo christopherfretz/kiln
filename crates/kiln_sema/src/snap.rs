@@ -256,7 +256,7 @@ macro_rules! sema_fields {
                 type_spec_locs, inline_fn_begin_locs, ref_locs, inner_chunk_locs,
                 pending_chunk_loc, constexpr_begin_locs, constinit_locs, empty_loop_bodies,
                 designator_rewarn, null_deref_rewarn, null_compare_rewarn, vararg_recheck,
-                diagnose_if_recheck, any_diagnose_if, null_deref_seen, access_failed,
+                diagnose_if_recheck, any_diagnose_if, null_deref_seen, std_non_addr_warned, access_failed,
                 synth_noted, undefined_used, undefined_used_seen, typo_exprs, dropped_typos,
                 cond_typo_at, pending_cond_typo, expr_errors, declarator_type_invalid,
                 declspec_restrict_error, post_param_diagnosed, post_param_pattern_locs,
@@ -279,7 +279,7 @@ macro_rules! sema_fields {
                 pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, ref_odr_at_build, potential_caps, misaligned,
-                deferred_call_refs, deferring_call_ref, classified_call_ref, extend_collector, agg_error_mark,
+                deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,
                 ctor_diag_ty, direct_list_entity, list_param_note, list_ctor_active, ref_temp_note, mem_inits,
@@ -756,6 +756,13 @@ impl Sema<'_, '_> {
         }
         if let Some(why) = self.imm.not_at_rest() {
             return Err(format!("Sema.imm.{why}: not at rest"));
+        }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at snapshot"
+        );
+        if !self.special.pending_tid_uses.is_empty() {
+            return Err("Sema.special.pending_tid_uses: not at rest".to_owned());
         }
         Ok(())
     }

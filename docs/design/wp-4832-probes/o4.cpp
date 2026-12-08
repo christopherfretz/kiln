@@ -1,0 +1,1 @@
+template<class T> constexpr int f(T){static_assert(sizeof(T)==0);return 1;} struct S{}; struct D{ D(); D(const D&)=delete; }; void take(D, int(*)(long)); void take2(int(*)(long), D); int und(int*); void o4(D d){ take2(&f<long>, d); }
