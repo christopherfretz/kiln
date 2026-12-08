@@ -2220,7 +2220,75 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        self.template_member_q(base, qual, name, targs, (template_kw, false), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_bound(
+        &mut self,
+        base: ExprId,
+        bound_base: Option<DeclId>,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            None,
+            bound_base,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    /// [`Sema::act_on_template_member_q`] using an already-instantiated
+    /// definition-time found set (`TemplateTables::dependent_member_found`;
+    /// WP-4869).
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_found(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        found: crate::lookup::Found,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            qual,
+            bound_base,
+            Some(found),
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// [`Sema::act_on_template_member_q`] for a member name the parser
@@ -2241,16 +2309,29 @@ impl Sema<'_, '_> {
         arrow: bool,
     ) -> ExprId {
         let no_args = targs.is_none();
-        self.template_member_q(base, qual, name, targs, (true, no_args), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            None,
+            name,
+            targs,
+            (true, no_args),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// `(template_kw, no_args)`: `no_args` diagnoses a missing template
     /// argument list ([`Sema::act_on_template_kw_member_q`]).
     #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
-    fn template_member_q(
+    fn template_member_in(
         &mut self,
         base: ExprId,
         qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         name: DeclName,
         targs: Option<ArgListId>,
         (template_kw, no_args): (bool, bool),
@@ -2258,9 +2339,22 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        if let Some(e) =
-            self.try_dependent_member_q(base, qual, name, targs, template_kw, loc, arrow)
-        {
+        if let Some(e) = self.try_dependent_member_q_in(
+            base,
+            qual,
+            name,
+            targs,
+            template_kw,
+            loc,
+            arrow,
+            pre_found.is_none(),
+        ) {
+            if let Some(owner) = bound_base {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            if let Some(ref pf) = pre_found {
+                self.note_dep_member_found_from(e, pf);
+            }
             if no_args {
                 self.diag_missing_template_arg_list(loc);
             }
@@ -2269,7 +2363,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let e = self.act_on_member_q(base, qual, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
         }
