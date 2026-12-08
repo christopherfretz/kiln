@@ -31,6 +31,7 @@ use crate::decl::{is_deduction_guide, is_untyped_special};
 use crate::fp_pragma::FpAt;
 use crate::keywords::Kw;
 use crate::parser::{Parser, quote};
+use crate::templ::TemplateDeclKind;
 
 /// Saved tokens, their deferred preprocessor events (keyed by local token
 /// index in `toks`), and the location of the `Eof` sentinel that ends their
@@ -2031,6 +2032,7 @@ impl Parser<'_, '_> {
         if !self.stack_ok() || self.parse_member_declaration_leader() {
             return;
         }
+        let ds_depr_mark = self.s.delayed_deprecation_mark();
         let begin = self.ext_begin();
         let specs_pos = self.pos();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
@@ -2049,6 +2051,9 @@ impl Parser<'_, '_> {
         }
         let mut tmpl_group = self.template_group(tmpl_kind);
         if self.at(Punct::Semi) {
+            if ds.tag.is_some() && tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                self.s.discard_delayed_deprecations_since(ds_depr_mark);
+            }
             self.prohibit_friend_lead_attrs(&mut ds);
             self.bump();
             let d = self.act_on_member_decl_spec_only(&ds);
@@ -2101,6 +2106,9 @@ impl Parser<'_, '_> {
                 let saved = self.member_ds_range.replace(ds_range);
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
+                if tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                    self.s.discard_delayed_deprecations_since(ds_depr_mark);
+                }
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }

@@ -4856,10 +4856,20 @@ instantiation unless stated.
     diagnostics): every access delay point is also a deprecation delay
     point, and the parser opens one alone around a member-declaration's
     decl-specifiers and first declarator (`begin_delayed_deprecation`);
-    they are dropped when the declared entity is deprecated or in a
-    deprecated context, discarded with a dropped access delay point
-    (specialization class-head arguments), and otherwise join the
-    enclosing point. Delay applies only outside instantiation.
+    delay matching unwinds active qualified declarator scopes
+    (`delay_context`) so out-of-line qualified declarators still delay
+    until their declaration is formed. Delayed diagnostics are dropped
+    when the declared entity is deprecated or in a deprecated context,
+    discarded with a dropped access delay point (specialization
+    class-head arguments), discarded across the declarator of an
+    explicit specialization (and both decl-specifiers and declarator of
+    an explicit instantiation or in-class explicit specialization,
+    matching clang's `SuppressAccessChecks`), and discarded for alias
+    template declarations (without discarding delayed `[class.access]`
+    checks); otherwise they join the enclosing point. Delay applies only
+    outside instantiation, and alias template-ids check the alias
+    declaration's `deprecated` and `unavailable` attributes even when no
+    platform availability target is set (WP-4866).
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that

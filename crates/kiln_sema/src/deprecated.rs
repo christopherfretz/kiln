@@ -250,9 +250,7 @@ impl Sema<'_, '_> {
         pattern: DeclId,
         loc: Loc,
     ) {
-        if self.ast.availability_target.is_none()
-            || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
-        {
+        if !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS) {
             return;
         }
         let verdict = self.availability_verdict(pattern);
@@ -272,8 +270,25 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The lexical context enclosing any active qualified declarator scopes
+    /// ([`Sema::act_on_enter_declarator_scope`]): a qualified declarator
+    /// (`void Y::f(Old*)`, `template<> void X<int>::f(Old*)`) temporarily
+    /// enters the qualifier for unqualified lookup while still parsing the
+    /// declaration whose delay point was opened in the enclosing context.
+    pub(crate) fn delay_context(&self) -> DeclId {
+        let mut ctx = self.ctx;
+        for rec in self.declarator_records.iter().rev() {
+            if rec.ctx == ctx {
+                ctx = rec.saved_ctx;
+            } else {
+                break;
+            }
+        }
+        ctx
+    }
+
     fn delay_alias_availability(&self) -> bool {
-        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+        self.func.is_none() && self.depr_points.last() == Some(&self.delay_context())
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -347,7 +362,7 @@ impl Sema<'_, '_> {
         }
         let alias_template =
             self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
-        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
+        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.delay_context()))
             || (alias_template && self.delay_alias_availability())
         {
             let level = self.depr_points.len();
@@ -529,6 +544,31 @@ impl Sema<'_, '_> {
         let level = self.depr_points.len();
         self.depr_points.push(self.ctx);
         level
+    }
+
+    /// Watermark into `delayed_deprecations` for
+    /// [`Sema::discard_delayed_deprecations_since`].
+    pub fn delayed_deprecation_mark(&self) -> usize {
+        self.delayed_deprecations.len()
+    }
+
+    /// Drops delayed availability diagnostics recorded since `mark` without
+    /// altering open delay points, delayed access checks, or module exposure
+    /// tracking (clang's `SuppressAccessChecks` around a declarator).
+    pub fn discard_delayed_deprecations_since(&mut self, mark: usize) {
+        self.delayed_deprecations.truncate(mark.min(self.delayed_deprecations.len()));
+    }
+
+    /// Drops delayed availability diagnostics held at the innermost open
+    /// deprecation delay point without altering delayed access checks or
+    /// module exposure tracking (clang's uncompleted `ParsingDeclRAIIObject`
+    /// for an alias template declaration).
+    pub fn discard_top_delayed_deprecations(&mut self) {
+        let Some(top) = self.depr_points.len().checked_sub(1) else {
+            return;
+        };
+        let keep = self.delayed_deprecations.iter().take_while(|&&(l, ..)| l <= top).count();
+        self.delayed_deprecations.truncate(keep);
     }
 
     /// Closes the deprecation delay points opened above `level` for
