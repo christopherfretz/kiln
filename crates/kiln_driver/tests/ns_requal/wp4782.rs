@@ -285,6 +285,59 @@ fn run_control_case(scratch: &Scratch, case: &ControlCase) {
     }
 }
 
+/// Known accepted over-refusal (R* in `docs/design/wp-4782-deduced-parameters.md`):
+/// clang 19/22 compiles and runs BOTH the original and the edited program, while
+/// kiln intentionally refuses the edit under rules O/V/N/S.
+struct OverRefusalCase {
+    label: &'static str,
+    source: &'static str,
+    edited: &'static str,
+    target_name: &'static str,
+    target_nth: usize,
+    add_to_ns: Option<&'static str>,
+}
+
+fn run_over_refusal_case(scratch: &Scratch, case: &OverRefusalCase) {
+    let file = scratch.write(&format!("wp4782-rstar-{}.cpp", case.label), case.source);
+    let orig_runnable = format!("{}int main() {{ return 0; }}\n", case.source);
+    let edited_runnable = format!("{}int main() {{ return 0; }}\n", case.edited);
+    for compat in [19, 22] {
+        clang_compile_and_run(
+            scratch,
+            &format!("rstar-orig-{}", case.label),
+            &orig_runnable,
+            compat,
+        );
+        clang_compile_and_run(
+            scratch,
+            &format!("rstar-edited-{}", case.label),
+            &edited_runnable,
+            compat,
+        );
+        parse_at_compat(&file, case.source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let n_decl = ns(ast, &["N"]);
+            let n_ns = NsRef::Real(n_decl);
+            let target = nth_lex_member(ast, n_decl, case.target_name, case.target_nth);
+            let def_id = row(fe, case.source.find("N::g()").unwrap() + 3, RefRole::Redecl);
+            let remove_arr = [(n_ns, target)];
+            let add_arr = case.add_to_ns.map(|dst| [(NsRef::Real(ns(ast, &[dst])), target)]);
+            let cf = NsCounterfactual {
+                remove: &remove_arr,
+                add: add_arr.as_ref().map_or(&[][..], |a| &a[..]),
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert_all_forms_refuse(
+                &session,
+                def_id,
+                n_ns,
+                &format!("{} rstar c{compat}", case.label),
+            );
+        });
+    }
+}
+
 // =========================================================================
 // 1. Variable templates ([temp.param]/14, [temp.arg]/4)
 // =========================================================================
@@ -1983,30 +2036,6 @@ const WP4782_CONTROLS: &[ControlCase] = &[
         target_nth: 0,
         add_to_ns: None,
     },
-    // 3i. Single function-template-id with all explicit template args (`N::tmpl_single<int>`)
-    //     uniquely names a single function and deduces `T = int`; removing the default certifies.
-    ControlCase {
-        label: "fn_tmpl_explicit_fn_template_id_arg_deduces",
-        source: "namespace N {\n\
-                     template<class T = double> int f(void (*)(T));\n\
-                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
-                     template<class U> void tmpl_single(U) {}\n\
-                     void g();\n\
-                     }\n\
-                     void N::g() {}\n\
-                     int r = N::f(N::tmpl_single<int>);\n",
-        edited_template: "namespace N {\n\
-                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
-                     template<class U> void tmpl_single(U) {}\n\
-                     void g();\n\
-                     }\n\
-                     /*G*/\n\
-                     int r = N::f(N::tmpl_single<int>);\n\
-                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
-        target_name: "f",
-        target_nth: 0,
-        add_to_ns: None,
-    },
 ];
 
 #[test]
@@ -2209,6 +2238,1179 @@ void N::g() {}
         assert!(
             respell_admissible(&s_valid, def_id, 1, n_ns, false).is_ok(),
             "memo_earliest both at p1 must certify"
+        );
+    });
+}
+
+// =========================================================================
+// 7. §6 Attack Table (docs/design/wp-4782-deduced-parameters.md):
+//    Rules R (O + V), N (fn_name_census), S (unresolved syntactic deduction),
+//    and context-free moved-instantiation walk.
+// =========================================================================
+
+const ATTACK_TABLE_REFUSE: &[RefuseCase] = &[
+    // A4: block-scope using-declarations make `h` an overload set inside `k()`.
+    RefuseCase {
+        label: "attack_a4_block_scope_using_overload",
+        source: "namespace M { void h(double) {} }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     int k() { using N::h; using M::h; return f(h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace M { void h(double) {} }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     int k() { using N::h; using M::h; return f(h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // A5: `x.template m<>(h)` in `use_m` with overloaded `h`, `r` moved earlier (placed & unplaced).
+    RefuseCase {
+        label: "attack_a5_moved_inst_overload_arg",
+        source: "namespace N {\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     template<class X> constexpr int use_m(X x) { return x.template m<>(h); }\n\
+                     struct S { template<class T> constexpr int m(void (*)(T)) const; };\n\
+                     /*P*/\n\
+                     template<class T = int> constexpr int S::m(void (*)(T)) const { return sizeof(T); }\n\
+                     constexpr int r = use_m(S{});\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     template<class X> constexpr int use_m(X x) { return x.template m<>(h); }\n\
+                     struct S { template<class T> constexpr int m(void (*)(T)) const; };\n\
+                     constexpr int r = use_m(S{});\n\
+                     template<class T = int> constexpr int S::m(void (*)(T)) const { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "r",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // A7: `P(S, const T (&)[2])`, `f({{}, {}})` — empty-list elements deduce nothing.
+    RefuseCase {
+        label: "attack_a7_array_of_empty_braced_lists",
+        source: "namespace N {\n\
+                     struct S {};\n\
+                     template<class T = S> int f(const T (&)[2]);\n\
+                     template<class T> int f(const T (&)[2]) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        edited: "namespace N {\n\
+                     struct S {};\n\
+                     template<class T> int f(const T (&)[2]) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // B1: `P(S, const T&)`, `S s;`, `f({s})` — braces lost in reference list-init.
+    RefuseCase {
+        label: "attack_b1_lost_braces_ref_binding",
+        source: "namespace N {\n\
+                     struct S { int a; };\n\
+                     S s{1};\n\
+                     template<class T = S> int f(const T&);\n\
+                     template<class T> int f(const T&) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::s});\n",
+        edited: "namespace N {\n\
+                     struct S { int a; };\n\
+                     S s{1};\n\
+                     template<class T> int f(const T&) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::s});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // B2: `struct S { int a; }; S mk();`, `P(S, T)`, `f({mk()})` — braces lost in prvalue list-init.
+    RefuseCase {
+        label: "attack_b2_lost_braces_prvalue",
+        source: "namespace N {\n\
+                     struct S { int a; };\n\
+                     inline S mk() { return S{1}; }\n\
+                     template<class T = S> int f(T);\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::mk()});\n",
+        edited: "namespace N {\n\
+                     struct S { int a; };\n\
+                     inline S mk() { return S{1}; }\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::mk()});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // P1: template parameter pack before defaulted parameter `U = int`; `<int, long>` all go to `Ts...`.
+    RefuseCase {
+        label: "attack_p1_pack_before_defaulted_param",
+        source: "namespace N {\n\
+                     template<class... Ts, class U = int> int f(Ts...);\n\
+                     template<class... Ts, class U> int f(Ts...) { return sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f<int, long>(1, 2L);\n",
+        edited: "namespace N {\n\
+                     template<class... Ts, class U> int f(Ts...) { return sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f<int, long>(1, 2L);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // C1: constructor template with default on out-of-line definition; `S s(1);` moved earlier.
+    RefuseCase {
+        label: "attack_c1_ctor_template_ool_default",
+        source: "namespace N {\n\
+                     struct S { template<class T> S(int); };\n\
+                     /*P*/\n\
+                     template<class T = int> S::S(int) {}\n\
+                     S s(1);\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     struct S { template<class T> S(int); };\n\
+                     S s(1);\n\
+                     template<class T = int> S::S(int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "s",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // C2: CTAD `B b({})` relies on class template default `T = int`.
+    RefuseCase {
+        label: "attack_c2_ctad_braced_empty_arg",
+        source: "namespace N {\n\
+                     template<class T = int> struct B;\n\
+                     template<class T> struct B { B(T) {} };\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     N::B b({});\n",
+        edited: "namespace N {\n\
+                     template<class T> struct B { B(T) {} };\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     N::B b({});\n",
+        target_name: "B",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // N4 (R part): bare function template `tf` passed to `P(int, void (*)(T))`.
+    RefuseCase {
+        label: "attack_n4_bare_fn_template_arg",
+        source: "namespace N {\n\
+                     template<class U> void tf(U) {}\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::tf);\n",
+        edited: "namespace N {\n\
+                     template<class U> void tf(U) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::tf);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // N8 (R part): `std::initializer_list<void (*)(T)>` with overloaded `h` elements `{h, h}`.
+    RefuseCase {
+        label: "attack_n8_init_list_overloaded_fn_elements",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     template<class T = int> int f(std::initializer_list<void (*)(T)>);\n\
+                     template<class T> int f(std::initializer_list<void (*)(T)>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::h, N::h});\n",
+        edited: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     template<class T> int f(std::initializer_list<void (*)(T)>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::h, N::h});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // L1 (R part): nested `std::initializer_list<std::initializer_list<T>>` with `{{}, {}}`.
+    RefuseCase {
+        label: "attack_l1_nested_init_list_empty_inner",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct S {};\n\
+                     template<class T = S> int f(std::initializer_list<std::initializer_list<T>>);\n\
+                     template<class T> int f(std::initializer_list<std::initializer_list<T>>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        edited: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct S {};\n\
+                     template<class T> int f(std::initializer_list<std::initializer_list<T>>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // L2: `const T (&)[N]` with `f({{}, {}})` — `N` deduced, `T` not deduced (relies on `T = S`).
+    RefuseCase {
+        label: "attack_l2_array_bound_deduced_elem_not",
+        source: "namespace N {\n\
+                     struct S {};\n\
+                     template<class T = S, unsigned long N> int f(const T (&)[N]);\n\
+                     template<class T, unsigned long N> int f(const T (&)[N]) { return int(N); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        edited: "namespace N {\n\
+                     struct S {};\n\
+                     template<class T, unsigned long N> int f(const T (&)[N]) { return int(N); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{}, {}});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // D1 (R part): `template<class T, class U = T> int f(T, U);` called as `f(1, {})`.
+    RefuseCase {
+        label: "attack_d1_sibling_default_braced_empty",
+        source: "namespace N {\n\
+                     template<class T, class U = T> int f(T, U);\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(1, {});\n",
+        edited: "namespace N {\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(1, {});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // M2: moved use `k()` meets pre-existing overload `h(double)`, defaults untouched (placed & unplaced, R4 "O and not V").
+    RefuseCase {
+        label: "attack_m2_moved_use_meets_preexisting_overload",
+        source: "namespace N {\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void h(int) {}\n\
+                     int k() { return f(h); }\n\
+                     void h(double) {}\n\
+                     /*P*/\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     int k() { return f(h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "k",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // S3: resolved member call `x.m({a})` on overloaded member template with out-of-line default (R5: rules R, not S).
+    RefuseCase {
+        label: "attack_s3_resolved_overloaded_member_lost_braces",
+        source: "namespace N {\n\
+                     struct A {};\n\
+                     struct S {\n\
+                       template<class T> int m(const T&) const;\n\
+                       int m(int, int) const { return 1; }\n\
+                     };\n\
+                     /*P*/\n\
+                     template<class T = A> int S::m(const T&) const { return 0; }\n\
+                     int k(S x, A a) { return x.m({a}); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     struct A {};\n\
+                     struct S {\n\
+                       template<class T> int m(const T&) const;\n\
+                       int m(int, int) const { return 1; }\n\
+                     };\n\
+                     int k(S x, A a) { return x.m({a}); }\n\
+                     template<class T = A> int S::m(const T&) const { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "k",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+];
+
+const ATTACK_TABLE_OVER_REFUSAL: &[OverRefusalCase] = &[
+    // B4: deduced type (`int`) equals the written default (`int`); O fails.
+    OverRefusalCase {
+        label: "attack_b4_deduced_equals_default",
+        source: "namespace N {\n\
+                     template<class T = int> int f(T);\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(0);\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(0);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N1: other `h` exists in `namespace M` (reachable by ADL only); census["h"] == Many.
+    OverRefusalCase {
+        label: "attack_n1_adl_only_other_overload",
+        source: "namespace M { struct X {}; void h(X) {} }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        edited: "namespace M { struct X {}; void h(X) {} }\n\
+                     namespace N {\n\
+                     void h(int) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N2: hidden friend `h(X)` in `struct X`; census["h"] == Many.
+    OverRefusalCase {
+        label: "attack_n2_hidden_friend_other_overload",
+        source: "namespace N {\n\
+                     struct X { friend void h(X) {} };\n\
+                     void h(int) {}\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        edited: "namespace N {\n\
+                     struct X { friend void h(X) {} };\n\
+                     void h(int) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N4 (R* part): specialization `tf<int>` is never stable by rule N.
+    OverRefusalCase {
+        label: "attack_n4_explicit_fn_template_id_arg",
+        source: "namespace N {\n\
+                     template<class U> void tf(U) {}\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::tf<int>);\n",
+        edited: "namespace N {\n\
+                     template<class U> void tf(U) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::tf<int>);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N5 (R* part): overloaded `&S::m` with `void (T::*)()`.
+    OverRefusalCase {
+        label: "attack_n5_overloaded_member_ptr",
+        source: "namespace N {\n\
+                     struct S { void m() {} void m(int) {} };\n\
+                     template<class T = S> int f(void (T::*)());\n\
+                     template<class T> int f(void (T::*)()) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::S::m);\n",
+        edited: "namespace N {\n\
+                     struct S { void m() {} void m(int) {} };\n\
+                     template<class T> int f(void (T::*)()) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::S::m);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // D1 (R* part): `template<class T, class U = T> int f(T, U);` called as `f(1, 2)` (`A[1] == A[0]`).
+    OverRefusalCase {
+        label: "attack_d1_sibling_default_equal_deduced",
+        source: "namespace N {\n\
+                     template<class T, class U = T> int f(T, U);\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(1, 2);\n",
+        edited: "namespace N {\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(1, 2);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // D2: closure-typed default `decltype([] {})` (O-a rejects closure types).
+    OverRefusalCase {
+        label: "attack_d2_closure_typed_default",
+        source: "namespace N {\n\
+                     template<class T = decltype([] {})> int f(T);\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(0);\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(0);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // S1: uninstantiated dependent call `f(X::h)` — dependent name adds nothing under S3.
+    OverRefusalCase {
+        label: "attack_s1_uninstantiated_dependent_name_arg",
+        source: "namespace N {\n\
+                     template<class T = int> int f(T);\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     template<class X> int gg() { return f(X::h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     template<class X> int gg() { return f(X::h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+];
+
+const ATTACK_TABLE_CONTROLS: &[ControlCase] = &[
+    // B3: `P(long, T)`, `f(0)` — O holds (`int != long`), V holds.
+    ControlCase {
+        label: "attack_b3_deduced_differs_from_default",
+        source: "namespace N {\n\
+                     template<class T = long> int f(T);\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(0);\n",
+        edited_template: "namespace N {\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f(0);\n\
+                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // C2 control: CTAD `B b(1)` deduces `int != long`.
+    ControlCase {
+        label: "attack_c2_ctad_deduced_differs_from_default",
+        source: "namespace N {\n\
+                     template<class T = long> struct B;\n\
+                     template<class T> struct B { T v; B(T x) : v(x) {} };\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     N::B b(1);\n",
+        edited_template: "namespace N {\n\
+                     template<class T> struct B { T v; B(T x) : v(x) {} };\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     N::B b(1);\n\
+                     int main() { return (sizeof(b.v) == sizeof(int) && b.v == 1) ? 0 : 1; }\n",
+        target_name: "B",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N3: unique non-template `only(int)` with both `f(only)` and `f(&only)`.
+    ControlCase {
+        label: "attack_n3_unique_fn_both_forms",
+        source: "namespace N {\n\
+                     void only(int) {}\n\
+                     template<class T = long> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r1 = N::f(N::only);\n\
+                     int r2 = N::f(&N::only);\n",
+        edited_template: "namespace N {\n\
+                     void only(int) {}\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r1 = N::f(N::only);\n\
+                     int r2 = N::f(&N::only);\n\
+                     int main() { return (r1 == sizeof(int) && r2 == sizeof(int)) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N5 control: single `S::m` across the TU with default `D = S2`.
+    ControlCase {
+        label: "attack_n5_single_member_ptr_ok",
+        source: "namespace N {\n\
+                     struct S { void only_m() {} };\n\
+                     struct S2 {};\n\
+                     template<class T = S2> int f(void (T::*)());\n\
+                     template<class T> int f(void (T::*)()) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::S::only_m);\n",
+        edited_template: "namespace N {\n\
+                     struct S { void only_m() {} };\n\
+                     struct S2 {};\n\
+                     template<class T> int f(void (T::*)()) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f(&N::S::only_m);\n\
+                     int main() { return r == sizeof(N::S) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N6: generic lambda `f([](auto x) { return x; })` with `P(int, T)`.
+    ControlCase {
+        label: "attack_n6_generic_lambda_arg",
+        source: "namespace N {\n\
+                     template<class T = int> int f(T);\n\
+                     template<class T> int f(T) { return 7; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f([](auto x) { return x; });\n",
+        edited_template: "namespace N {\n\
+                     template<class T> int f(T) { return 7; }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f([](auto x) { return x; });\n\
+                     int main() { return r == 7 ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N7: `using enum E; return f(h);` where `h` is an enumerator despite `void h(int)`.
+    ControlCase {
+        label: "attack_n7_enumerator_not_fn_name",
+        source: "namespace N {\n\
+                     enum class E { h };\n\
+                     void h(int) {}\n\
+                     template<class T = long> int f(T);\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     int k() { using enum E; return f(h); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n",
+        edited_template: "namespace N {\n\
+                     enum class E { h };\n\
+                     void h(int) {}\n\
+                     template<class T> int f(T) { return sizeof(T); }\n\
+                     int k() { using enum E; return f(h); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int main() { return N::k() == sizeof(N::E) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // N8 control: `std::initializer_list<void (*)(T)>` with unique `only` elements `{only, only}`.
+    ControlCase {
+        label: "attack_n8_init_list_unique_fn_elements",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     void only(int) {}\n\
+                     template<class T = long> int f(std::initializer_list<void (*)(T)>);\n\
+                     template<class T> int f(std::initializer_list<void (*)(T)>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({N::only, N::only});\n",
+        edited_template: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     void only(int) {}\n\
+                     template<class T> int f(std::initializer_list<void (*)(T)>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f({N::only, N::only});\n\
+                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // L1 control: nested `std::initializer_list<std::initializer_list<T>>` with `{{1, 2}, {3}}`.
+    ControlCase {
+        label: "attack_l1_nested_init_list_deduces",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct S {};\n\
+                     template<class T = S> int f(std::initializer_list<std::initializer_list<T>>);\n\
+                     template<class T> int f(std::initializer_list<std::initializer_list<T>>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({{1, 2}, {3}});\n",
+        edited_template: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct S {};\n\
+                     template<class T> int f(std::initializer_list<std::initializer_list<T>>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f({{1, 2}, {3}});\n\
+                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // D1 control: `template<class T, class U = T> int f(T, U);` called as `f(1, 2.5)` (O-b holds: `double != int`).
+    ControlCase {
+        label: "attack_d1_sibling_default_distinct_deduced",
+        source: "namespace N {\n\
+                     template<class T, class U = T> int f(T, U);\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(1, 2.5);\n",
+        edited_template: "namespace N {\n\
+                     template<class T, class U> int f(T, U) { return sizeof(T) + sizeof(U); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f(1, 2.5);\n\
+                     int main() { return r == sizeof(int) + sizeof(double) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+];
+
+#[test]
+fn wp4782_attack_table_refusals() {
+    let scratch = Scratch::new();
+    for case in ATTACK_TABLE_REFUSE {
+        run_refuse_case(&scratch, case);
+    }
+}
+
+#[test]
+fn wp4782_attack_table_known_over_refusals() {
+    let scratch = Scratch::new();
+    for case in ATTACK_TABLE_OVER_REFUSAL {
+        run_over_refusal_case(&scratch, case);
+    }
+}
+
+#[test]
+fn wp4782_attack_table_controls_certify_and_run() {
+    let scratch = Scratch::new();
+    for case in ATTACK_TABLE_CONTROLS {
+        run_control_case(&scratch, case);
+    }
+}
+
+/// §6 Attack A6: E1 removes default-bearing `f` AND moves a second `h(double)`
+/// from `M` into `N` (before `r = f(h)`). Even though O holds (`int != long`),
+/// V fails by rule N (`census["h"] == Many`), so kiln refuses (placed & unplaced)
+/// and clang 19/22 rejects the edited program.
+#[test]
+fn wp4782_attack_a6_moved_overload_into_n_refuses() {
+    let scratch = Scratch::new();
+    let src = "\
+namespace M { void h(double) {} }
+namespace N {
+void h(int) {}
+/*P*/
+template<class T = long> int f(void (*)(T));
+template<class T> int f(void (*)(T)) { return sizeof(T); }
+int r = f(h);
+void g();
+}
+void N::g() {}
+";
+    let orig_runnable = format!("{src}int main() {{ return N::r == sizeof(int) ? 0 : 1; }}\n");
+    let edited = "\
+namespace N {
+void h(int) {}
+void h(double) {}
+template<class T> int f(void (*)(T)) { return sizeof(T); }
+int r = f(h);
+void g();
+}
+void N::g() {}
+";
+    let file = scratch.write("wp4782-attack-a6.cpp", src);
+    for compat in [19, 22] {
+        clang_compile_and_run(&scratch, "attack-a6-orig", &orig_runnable, compat);
+        clang_must_reject(&scratch, "attack-a6-edited", edited, compat);
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let n_decl = ns(ast, &["N"]);
+            let m_decl = ns(ast, &["M"]);
+            let n_ns = NsRef::Real(n_decl);
+            let m_ns = NsRef::Real(m_decl);
+            let f0 = nth_lex_member(ast, n_decl, "f", 0);
+            let mh = nth_lex_member(ast, m_decl, "h", 0);
+            let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+            let remove = [(n_ns, f0), (m_ns, mh)];
+            let add = [(n_ns, mh)];
+            let cf = NsCounterfactual { remove: &remove, add: &add, ..NsCounterfactual::NONE };
+
+            let p = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P*/").unwrap()).unwrap());
+            let places = [(mh, p)];
+            let s_placed =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            assert_all_forms_refuse(
+                &s_placed,
+                def_id,
+                n_ns,
+                &format!("attack_a6 placed c{compat}"),
+            );
+
+            let s_unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert_all_forms_refuse(
+                &s_unplaced,
+                def_id,
+                n_ns,
+                &format!("attack_a6 unplaced c{compat}"),
+            );
+        });
+    }
+}
+
+/// §6 Attack M1: two moved users in different namespaces (`N1`, `N2`) sharing
+/// the same implicit specialization produce the identical verdict under both
+/// orders of `cf.add` (`[u1, u2]` vs `[u2, u1]`), confirming the moved-inst
+/// classification and memoization are context-free.
+#[test]
+fn wp4782_attack_m1_context_free_moved_inst_order_independent() {
+    let scratch = Scratch::new();
+    // Refuse pair: `use_f` calls `f(h)` where `h` has two overloads in the TU
+    // (`N1::h(int)` and `N2::h(double)`). Moving `u1` (in `N1`) and `u2` (in `N2`)
+    // must refuse regardless of `cf.add` order.
+    let src = "\
+namespace N {
+template<class T = long> int f(void (*)(T));
+template<class T> int f(void (*)(T)) { return sizeof(T); }
+void h(int) {}
+template<class X> int use_f(X) { return f(h); }
+void g();
+}
+void N::g() {}
+namespace N1 {
+/*P1*/
+int u1() { return N::use_f(0); }
+}
+namespace N2 {
+void h(double) {}
+/*P2*/
+int u2() { return N::use_f(0); }
+}
+";
+    let orig_runnable = format!(
+        "{src}int main() {{ return (N1::u1() == sizeof(int) && N2::u2() == sizeof(int)) ? 0 : 1; }}\n"
+    );
+    let file = scratch.write("wp4782-attack-m1.cpp", src);
+    for compat in [19, 22] {
+        clang_compile_and_run(&scratch, "attack-m1-orig", &orig_runnable, compat);
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let n_decl = ns(ast, &["N"]);
+            let first_decl = ns(ast, &["N1"]);
+            let second_decl = ns(ast, &["N2"]);
+            let n_ns = NsRef::Real(n_decl);
+            let first_ns = NsRef::Real(first_decl);
+            let second_ns = NsRef::Real(second_decl);
+            let u1 = nth_lex_member(ast, first_decl, "u1", 0);
+            let u2 = nth_lex_member(ast, second_decl, "u2", 0);
+            let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+            let p1 = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P1*/").unwrap()).unwrap());
+            let p2 = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P2*/").unwrap()).unwrap());
+
+            let remove = [(first_ns, u1), (second_ns, u2)];
+            let add_12 = [(first_ns, u1), (second_ns, u2)];
+            let add_21 = [(second_ns, u2), (first_ns, u1)];
+            let places_12 = [(u1, p1), (u2, p2)];
+            let places_21 = [(u2, p2), (u1, p1)];
+
+            let cf_12 =
+                NsCounterfactual { remove: &remove, add: &add_12, ..NsCounterfactual::NONE };
+            let cf_21 =
+                NsCounterfactual { remove: &remove, add: &add_21, ..NsCounterfactual::NONE };
+
+            let s12_pl = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &cf_12,
+                &places_12,
+            )
+            .unwrap();
+            let s21_pl = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &cf_21,
+                &places_21,
+            )
+            .unwrap();
+            let v12_pl = respell_admissible(&s12_pl, def_id, 1, n_ns, false).is_ok();
+            let v21_pl = respell_admissible(&s21_pl, def_id, 1, n_ns, false).is_ok();
+            assert_eq!(
+                v12_pl, v21_pl,
+                "M1 placed verdict must match in both add orders (c{compat})"
+            );
+            assert!(!v12_pl, "M1 placed must refuse (O and not V under ctx.moved, c{compat})");
+
+            let s12_un = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf_12);
+            let s21_un = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf_21);
+            let v12_un = respell_admissible(&s12_un, def_id, 1, n_ns, false).is_ok();
+            let v21_un = respell_admissible(&s21_un, def_id, 1, n_ns, false).is_ok();
+            assert_eq!(
+                v12_un, v21_un,
+                "M1 unplaced verdict must match in both add orders (c{compat})"
+            );
+            assert!(!v12_un, "M1 unplaced must refuse (O and not V under ctx.moved, c{compat})");
+        });
+    }
+}
+
+/// §6 Attack S2: `template<class X> int gg(X x) { return f({x}); }`, `gg(0)`.
+/// Asserts that in the template pattern `gg`, the unconverted argument to `f({x})`
+/// is represented as `ExprKind::InitListExpr`, and that removing `f`'s default
+/// `T = int` is rejected by clang 19/22 and refused by kiln.
+#[test]
+fn wp4782_attack_s2_dependent_braced_arg_is_init_list_and_refuses() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::ExprId;
+
+    let scratch = Scratch::new();
+    let src = "\
+namespace N {
+template<class T = int> int f(T);
+template<class T> int f(T) { return sizeof(T); }
+template<class X> int gg(X x) { return f({x}); }
+void g();
+}
+void N::g() {}
+int r = N::gg(0);
+";
+    let orig_runnable = format!("{src}int main() {{ return r == sizeof(int) ? 0 : 1; }}\n");
+    let edited = "\
+namespace N {
+template<class T> int f(T) { return sizeof(T); }
+template<class X> int gg(X x) { return f({x}); }
+void g();
+}
+void N::g() {}
+int r = N::gg(0);
+";
+    let file = scratch.write("wp4782-attack-s2.cpp", src);
+    for compat in [19, 22] {
+        clang_compile_and_run(&scratch, "attack-s2-orig", &orig_runnable, compat);
+        clang_must_reject(&scratch, "attack-s2-edited", edited, compat);
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let n_decl = ns(ast, &["N"]);
+            let n_ns = NsRef::Real(n_decl);
+            let f0 = nth_lex_member(ast, n_decl, "f", 0);
+            let gg_tmpl = nth_lex_member(ast, n_decl, "gg", 0);
+            let gg_pat = ast.template_info(gg_tmpl).and_then(|i| i.pattern).expect("gg pattern");
+            let gg_body = ast.decls.function(gg_pat).and_then(|f| f.body).expect("gg body");
+
+            // Pin the invariant of §4: inside the pattern `gg`, the call `f({x})`
+            // keeps `{x}` as an unconverted `ExprKind::InitListExpr`.
+            let mut saw_init_list_arg = false;
+            for s in ast.lists.iter::<kiln_ast::ids::StmtId>(ast.stmts.compound_body(gg_body)) {
+                if let Some(ret_expr) = ast.stmts.return_value(s)
+                    && ast.exprs.get(ret_expr).kind() == ExprKind::CallExpr
+                {
+                    let args: Vec<ExprId> =
+                        ast.lists.iter::<ExprId>(ast.exprs.call_args(ret_expr)).collect();
+                    assert_eq!(args.len(), 1, "expected 1 argument in pattern f({{x}})");
+                    assert_eq!(
+                        ast.exprs.get(args[0]).kind(),
+                        ExprKind::InitListExpr,
+                        "pattern argument {{x}} must remain InitListExpr"
+                    );
+                    saw_init_list_arg = true;
+                }
+            }
+            assert!(saw_init_list_arg, "did not find return f({{x}}) call in pattern gg");
+
+            let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+            let remove = [(n_ns, f0)];
+            let cf = NsCounterfactual { remove: &remove, ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert_all_forms_refuse(&session, def_id, n_ns, &format!("attack_s2 c{compat}"));
+        });
+    }
+}
+
+/// Rules S1 on uninstantiated dependent calls: `const T (&)[N]` with `{{}, {}}`
+/// deduces `N` (from the list length) but NOT `T` (from empty elements `{}`),
+/// while `std::initializer_list<std::initializer_list<T>>` with `{{x}}` deduces
+/// `T` recursively from the non-empty inner element `x`.
+#[test]
+fn wp4782_rules_s1_uninstantiated_list_and_array_deduction() {
+    let scratch = Scratch::new();
+    // Uninstantiated pattern: `f({{}, {}}, x)` deduces `N` and `U`, NOT `T = S` -> refuses.
+    let refuse_src = "\
+namespace N {
+struct S {};
+template<class T = S, unsigned long N, class U> int f(const T (&)[N], U);
+template<class T, unsigned long N, class U> int f(const T (&)[N], U) { return int(N); }
+template<class X> int gg(X x) { return f({{}, {}}, x); }
+void g();
+}
+void N::g() {}
+";
+    let file_r = scratch.write("wp4782-s1-array-refuse.cpp", refuse_src);
+    parse_at_compat(&file_r, refuse_src, 22, |fe, _, _| {
+        let ast = fe.ast;
+        let n_decl = ns(ast, &["N"]);
+        let n_ns = NsRef::Real(n_decl);
+        let f0 = nth_lex_member(ast, n_decl, "f", 0);
+        let def_id = row(fe, refuse_src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+        let remove = [(n_ns, f0)];
+        let cf = NsCounterfactual { remove: &remove, ..NsCounterfactual::NONE };
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_all_forms_refuse(&session, def_id, n_ns, "rules_s1_array_empty_elems");
+    });
+
+    // Uninstantiated pattern: `f({{}, {}}, x)` where default is on `N = 2` (NOT `T`):
+    // `N` IS deduced by the array length 2 under S1 -> certifies when `N = 2` is removed!
+    let ok_bound_src = "\
+namespace N {
+template<class T, unsigned long N = 2> int f(const T (&)[N]);
+template<class T, unsigned long N> int f(const T (&)[N]) { return int(N); }
+template<class X> int gg(X x) { return f({x, x}); }
+void g();
+}
+void N::g() {}
+";
+    let file_ok = scratch.write("wp4782-s1-array-bound-ok.cpp", ok_bound_src);
+    parse_at_compat(&file_ok, ok_bound_src, 22, |fe, _, _| {
+        let ast = fe.ast;
+        let n_decl = ns(ast, &["N"]);
+        let n_ns = NsRef::Real(n_decl);
+        let f0 = nth_lex_member(ast, n_decl, "f", 0);
+        let def_id = row(fe, ok_bound_src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+        let remove = [(n_ns, f0)];
+        let cf = NsCounterfactual { remove: &remove, ..NsCounterfactual::NONE };
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert!(
+            respell_admissible(&session, def_id, 1, n_ns, false).is_ok(),
+            "rules_s1 array length deduces N and elements deduce T"
         );
     });
 }

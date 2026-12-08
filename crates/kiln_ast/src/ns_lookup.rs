@@ -1290,6 +1290,10 @@ pub(crate) struct View<'a, 'c> {
     /// under each name, built lazily on first declaring elaborated-type-specifier
     /// check under `Friends::Detached` (WP-4086).
     ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+    /// Distinct function entities (`primary_fn_entity`) declared under each
+    /// non-empty name across all scopes of the unit, built lazily on first
+    /// deduced-parameter view proof (WP-4782, rule N).
+    fn_name_census: OnceCell<HashMap<DeclName, NsNamePresence>>,
     /// Added declarations (direct and carried by added classes) whose entity
     /// carries at least one written or inherited default argument, indexed
     /// once per view by `(scope, first_decl)` (WP-4776).
@@ -1299,10 +1303,10 @@ pub(crate) struct View<'a, 'c> {
     entity_has_default: RefCell<HashMap<DeclId, bool>>,
 }
 
-/// How many distinct canonical entities (`ast.first(d)`) appear under a name
-/// across all namespace-scope lookup tables of the unit (WP-4086).
+/// How many distinct canonical entities appear under a name (`One(entity)` or
+/// `Many`; WP-4086, WP-4782).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NsNamePresence {
+pub(super) enum NsNamePresence {
     /// Exactly one canonical entity appears under this name.
     One(DeclId),
     /// Two or more distinct canonical entities appear under this name.
@@ -1750,6 +1754,7 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
+            fn_name_census: OnceCell::new(),
             default_arg_adds: OnceCell::new(),
             entity_has_default: RefCell::default(),
         })
@@ -4955,6 +4960,38 @@ impl<'a, 'c> View<'a, 'c> {
                         })
                         .or_insert(NsNamePresence::One(first));
                 }
+            }
+            map
+        })
+    }
+
+    /// Lazy census of distinct function entities (`primary_fn_entity`) across
+    /// all scopes of the unit, by non-empty `DeclName` (WP-4782, rule N).
+    fn fn_name_census(&self) -> &HashMap<DeclName, NsNamePresence> {
+        let ast = self.ast;
+        self.fn_name_census.get_or_init(|| {
+            let mut map: HashMap<DeclName, NsNamePresence> = HashMap::new();
+            for d in ast.decls.ids() {
+                step(1);
+                let node = ast.decls.get(d);
+                let kind = node.kind();
+                if !kind.is_function() && kind != DeclKind::FunctionTemplate {
+                    continue;
+                }
+                let name = node.name();
+                if name.is_empty() {
+                    continue;
+                }
+                let ent = default_reach::primary_fn_entity(ast, d);
+                map.entry(name)
+                    .and_modify(|slot| {
+                        if let NsNamePresence::One(prev) = *slot
+                            && prev != ent
+                        {
+                            *slot = NsNamePresence::Many;
+                        }
+                    })
+                    .or_insert(NsNamePresence::One(ent));
             }
             map
         })

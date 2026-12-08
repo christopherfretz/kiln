@@ -1443,22 +1443,41 @@ pub enum MacroState { Undefined, Defined(u32) }
     declaration containing a call or template-id, including implicit
     instantiations triggered by that moved declaration), every surviving call
     (qualified, unqualified, ADL, `using`-declaration snapshot, member,
-    overloaded/dependent member, operator, constructor, `new`, friend, or
-    template body, respecting non-deduced braced-init-lists — including
-    `std::initializer_list`-constructor classes, `[temp.deduct.call]/1`,
-    `[temp.deduct.type]/5.7` — overload-set and function-template arguments,
-    `[temp.deduct.call]/6`, `[temp.deduct.type]/5.6`, and parameter packs) and
-    template-id (class, variable, alias, or function template-id,
-    partial/explicit specialization, friend specialization, out-of-line member
-    template, or CTAD) that relies on a default parameter must still have a
-    declaration supplying that parameter's default in the entity's surviving
-    scope strictly before the use site (or sharing the same syntactic
-    declaration anchor), failing closed when relative order is unknown while
-    keeping calls and template-ids that supply, deduce, or inherit their
-    defaults from a kept earlier declaration certified; implicit
-    instantiations triggered by moved declarations are memoized across moved
-    declarations (visited in ascending placement order for placed moves) so
-    shared instantiation closures stay linear. Two
+    overloaded/dependent member, operator, constructor template, `new`,
+    friend, or template body) and template-id (class, variable, alias, or
+    function template-id, partial/explicit specialization, friend
+    specialization, out-of-line member template, or CTAD) that relies on a
+    default parameter must still have a declaration supplying that parameter's
+    default in the entity's surviving scope strictly before the use site (or
+    sharing the same syntactic declaration anchor), failing closed when
+    relative order is unknown. Explicit arguments cover only positions
+    `j < min(n_explicit, first_pack_index)` (`[temp.arg.explicit]/3-4`);
+    pack parameters have no default. Deduced template parameters are certified
+    by three scope-free rules (`docs/design/wp-4782-deduced-parameters.md`):
+    (R) for resolved function-template, constructor-template, and CTAD calls,
+    a non-pack, non-explicit parameter counts as deduced iff both proof O
+    (the recorded canonical `SpecInfo::args` entry differs from the unique
+    written simple concrete non-closure default type or earlier sibling
+    type parameter) and proof V (a bounded 256-node scan of argument subtrees,
+    exempting each nested call's unwrapped callee, finds no function-name use
+    unstable under rule N) hold; when O holds and V fails on a moved use, the
+    view refuses even if a default is reachable, and non-winning candidates of
+    an overloaded resolved member call get the empty deduced set;
+    (N) a lazy unit-wide function-name census (`View::fn_name_census`) marks a
+    `DeclRefExpr` (and, in rules S, an `UnresolvedLookupExpr`) stable iff it
+    carries no explicit template arguments and names the unique non-template
+    `Function`/`CXXMethod` entity of that name across all scopes of the unit
+    (templates and specializations are never stable);
+    (S) for unresolved dependent calls only (unconverted arguments), a
+    set-valued syntactic classifier peels parentheses/`&`, recurses per
+    element through non-empty non-designated braced lists for
+    `std::initializer_list<P'>` and `P'[N]` (deducing `N` from the length,
+    never `P'` from `{}`), certifies stable rule-N function names and
+    whitelisted typed expressions, and adds nothing on other list-like,
+    converted, dependent-name, or unrecognized nodes. Because classification
+    is context-free, implicit instantiations triggered by moved declarations
+    are memoized across moved declarations (visited in ascending placement
+    order for placed moves) so shared instantiation closures stay linear. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
