@@ -8934,4 +8934,83 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
     }
+
+    /// WP-4829 (`[temp.alias]`, `spec/ast.md` §18.14.11): verifier-only
+    /// `shadow_dependent` replays closing via `CloseKind::Failed` (both unstable
+    /// `stable: false` and stable non-committing `stable: true` with a recorded
+    /// `Twin` event) must leave `subst_not_completed` and
+    /// `subst_failed_run_no_remark` equal to plain mode (`verify = false`).
+    #[test]
+    fn shadow_dependent_failed_and_unstable_close_skip_counters() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            FailReason, RegionPart, RegionSpan, SpecRef, SpecUnkeyedKind,
+        };
+
+        let run = |verify: bool| -> (u32, u32) {
+            let mut out = (0, 0);
+            with_sema(|s| {
+                s.set_verify_written_substitutions(verify);
+                let t = s.ast.tu;
+                let w = entry(s);
+                let lo = w.index() as u32;
+                s.ast.written_refs.set_subst_region(
+                    t,
+                    &[RegionSpan { lo, hi: lo + 1, part: RegionPart::AliasType, index: 0 }],
+                );
+                let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+                let args =
+                    s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+                let first = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+                let key = s.key_scope_close(first, true).expect("first substitution commits");
+                assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(0));
+
+                let twin_spec = s.ast.written_refs.push_spec(SpecRef {
+                    entry: w,
+                    spec: t,
+                    entity: Some(t),
+                    found: Some(t),
+                    adl: None,
+                    routes: None,
+                    udir: None,
+                    naming_class: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                    unkeyed: 0,
+                });
+
+                for stable in [false, true] {
+                    let repeat = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                    assert_eq!(s.key_scope_records(repeat), verify);
+                    s.key_scopes.scopes[repeat.0 as usize]
+                        .events
+                        .push(super::ScopeEvent::Twin(twin_spec, SpecUnkeyedKind::Alias));
+                    let closed = s.close_attempt_key(
+                        repeat,
+                        super::CloseKind::Failed {
+                            reason: FailReason::MISMATCH,
+                            reached: &[],
+                            stable,
+                        },
+                    );
+                    assert_eq!(closed, None);
+                }
+
+                out = (
+                    s.ast.written_refs.subst_not_completed(SubstKind::Alias),
+                    s.ast.written_refs.subst_failed_run_no_remark(),
+                );
+            });
+            out
+        };
+
+        let plain = run(false);
+        let verified = run(true);
+        assert_eq!(plain, (0, 0));
+        assert_eq!(
+            plain, verified,
+            "shadow_dependent Failed/unstable close must not bump not_completed or failed_run_no_remark"
+        );
+    }
 }

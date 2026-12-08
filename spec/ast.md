@@ -12385,10 +12385,15 @@ canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
 A concrete alias root likewise keeps types and expressions written in
-the alias's type-id. A definition-time alias root takes the canonical
-type of the ordinary result. Producing that root does not re-substitute
-dependent arguments such as a requires-expression. The ordinary alias
-specialization retains the argument sugar of its compatibility mode.
+the alias's type-id. A definition-time alias or non-type parameter type
+root canonicalizes use-site type sugar on the ordinary result while
+preserving non-type template argument expressions (`ArgView::Expr` with
+their profile, `TypeContext::canonical_keeping_arg_exprs`, WP-4824), so
+its canonical type still matches the ordinary result's canonical type
+without collapsing expression arguments to bare `ArgView::Profile`
+nodes. Producing that root does not re-substitute dependent arguments
+such as a requires-expression. The ordinary alias specialization retains
+the argument sugar of its compatibility mode.
 Canonical-root replay (`Sema::replay_alias_key_root`) and any other
 non-recording substitution with `written_refs` off run as resolution trials
 with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires
@@ -12707,8 +12712,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   rows (`failed-run-no-remark`) (WP-4666 / WP-4787). Verifier-only shadow
   re-substitutions (`KILN_VERIFY_WRITTEN_REFS=1`) of cached dependent
   alias expansions and repeated dependent keys do not commit new keys or
-  increment parse-local census counters, so plain `census` and
-  `census --verify` produce byte-identical census output (WP-4815).
+  increment parse-local census counters or `-fkiln-memory-report`
+  `written_refs.subst.*` counters (`withheld_defaults`, `not_completed`,
+  `attempt_limit`), so plain `census` and `census --verify` produce
+  byte-identical census output and mode-independent memory-report counts
+  (WP-4815, WP-4829).
   The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.

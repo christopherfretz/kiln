@@ -8475,9 +8475,11 @@ Bad<S> x;
     );
 }
 
-/// WP-4815 (`spec/ast.md` §18.14.11): verifier-only shadow re-substitutions of
-/// cached dependent alias expansions (`KILN_VERIFY_WRITTEN_REFS=1`) must not
-/// bump `withheld-run` or any other census counter relative to plain mode
+/// WP-4815 / WP-4829 (`[temp.alias]`, `[temp.param]`, `spec/ast.md` §18.14.11):
+/// verifier-only shadow re-substitutions of cached dependent alias expansions
+/// (`KILN_VERIFY_WRITTEN_REFS=1`) must not bump `withheld-run`, any other census
+/// counter, or any `-fkiln-memory-report` `written_refs.subst.*` row (including
+/// `written_refs.subst.withheld_defaults`) relative to plain mode
 /// (`KILN_VERIFY_WRITTEN_REFS=0`).
 #[test]
 fn wp4815_verify_shadow_alias_replay_matches_plain_census() {
@@ -8494,6 +8496,24 @@ template <class V> struct Use {
 ";
     std::fs::write(dir.join("shadow.cpp"), src).unwrap();
 
+    let parse_subst_mem_counts = |stderr: &str| -> Vec<(String, u64)> {
+        stderr
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                if parts.next()? != "memory:" {
+                    return None;
+                }
+                let name = parts.next()?;
+                if !name.starts_with("written_refs.subst") {
+                    return None;
+                }
+                let count = parts.next()?.strip_prefix("count=")?.parse::<u64>().ok()?;
+                Some((name.to_owned(), count))
+            })
+            .collect()
+    };
+
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let run = |verify: &str| {
             let o = Command::new(kilnpp())
@@ -8503,6 +8523,7 @@ template <class V> struct Use {
                     "-fsyntax-only",
                     "-fkiln-written-ref-keys",
                     "-fkiln-dump-written-ref-census",
+                    "-fkiln-memory-report",
                     "shadow.cpp",
                 ])
                 .current_dir(&dir)
@@ -8512,15 +8533,31 @@ template <class V> struct Use {
                 .unwrap();
             let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
             assert_eq!(o.status.code(), Some(0), "{compat} verify={verify}:\n{stderr}");
-            String::from_utf8_lossy(&o.stdout).into_owned()
+            let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+            (stdout, stderr)
         };
-        let plain = run("0");
-        let verify = run("1");
+        let (plain, plain_err) = run("0");
+        let (verify, verify_err) = run("1");
         assert!(plain.contains("census kind=alias rows=1 complete=1"), "{compat} plain:\n{plain}");
         assert!(plain.contains("census-withheld-run 2\n"), "{compat} plain:\n{plain}");
         assert_eq!(
             plain, verify,
             "{compat}: census output must be byte-for-byte identical with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+        let plain_mem = parse_subst_mem_counts(&plain_err);
+        let verify_mem = parse_subst_mem_counts(&verify_err);
+        assert!(
+            plain_mem.contains(&("written_refs.subst.withheld_defaults".to_owned(), 2)),
+            "{compat}: expected written_refs.subst.withheld_defaults=2, got {plain_mem:?}\n{plain_err}"
+        );
+        assert!(
+            plain_mem.iter().any(|(n, _)| n == "written_refs.subst.not_completed")
+                && plain_mem.iter().any(|(n, _)| n == "written_refs.subst.attempt_limit"),
+            "{compat}: expected written_refs.subst.* counter rows in memory report, got {plain_mem:?}"
+        );
+        assert_eq!(
+            plain_mem, verify_mem,
+            "{compat}: written_refs.subst.* memory-report rows must match with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
         );
     }
 }
