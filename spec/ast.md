@@ -3201,6 +3201,18 @@ scopes or split ADL / overloaded-operator lookups across the translation unit
   searched name or C++20 rewritten operator name matches a function or operator
   declared in any split ADL-associated namespace group under the renamed root,
   or when the written name cannot be recovered.
+- **TU-wide `using`-declarations and `using enum` declarations**
+  (`[namespace.udecl]`, `[over.match]`, `[enum.udecl]`, `[basic.lookup.qual]`;
+  WP-4781) at translation-unit, namespace, block, or class scope — including
+  namespace-alias, typedef-alias, chained, macro-spelled, inheriting-constructor,
+  and unresolved/dependent forms — refuse with `QualifierUnstable` whenever
+  their target set is split across moved and retained openings, or any target,
+  intermediate shadow, or qualifier component moves away while the declaration
+  itself is not carried intact into the renamed namespace. Declarations whose
+  entire target set stays in retained openings (including a `using`-declaration
+  placed before a later moved overload, `[namespace.udecl]/11`), unrelated
+  namespaces, and class/opening-local declarations carried intact into the new
+  namespace without an explicit old-root qualifier continue to certify.
 - The retained-use verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference
