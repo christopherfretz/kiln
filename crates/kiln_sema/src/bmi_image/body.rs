@@ -4624,20 +4624,35 @@ mod tests {
         let bytes = encode(&img);
         assert_eq!(decode(&bytes).as_ref(), Ok(&img));
 
+        let expect_err = |im: &super::super::Image, want: &str| {
+            assert_eq!(decode(&encode(im)).unwrap_err().0, format!("declaration image: {want}"));
+        };
+
         // Bad: COLD_EVAL_REJECTED flags invalid (0) while COLD_TEMPLATE_ID_REF is set.
         let mut bad_eval = img.clone();
         bad_eval.bodies.exprs[dref_idx as usize].words[4] = 0;
-        assert!(decode(&encode(&bad_eval)).is_err(), "bad eval-rejected bits must fail");
+        expect_err(&bad_eval, "bad eval-rejected flags");
 
         // Bad: target is not an UnresolvedLookupExpr (index 0 in sample is an IntegerLiteral).
         let mut bad_target = img.clone();
         bad_target.bodies.exprs[dref_idx as usize].words[5] = 0;
-        assert!(decode(&encode(&bad_target)).is_err(), "non-ULE target must fail");
+        expect_err(&bad_target, "bad template-id overload set");
 
-        // Bad: self reference (index == dref_idx).
+        // Bad: self reference (target == dref_idx) fails the post-order F::E operand check.
         let mut bad_self = img.clone();
         bad_self.bodies.exprs[dref_idx as usize].words[5] = dref_idx;
-        assert!(decode(&encode(&bad_self)).is_err(), "self reference must fail");
+        expect_err(&bad_self, "bad expression operand");
+
+        // Bad: forward reference to a valid UnresolvedLookupExpr placed AFTER the
+        // DeclRefExpr (target > dref_idx, in bounds and valid ULE kind) must be
+        // rejected specifically by the post-order F::E operand check (WP-4830).
+        let mut bad_forward = img.clone();
+        let later_ule = bad_forward.bodies.exprs[ule_idx as usize].clone();
+        let later_ule_idx = bad_forward.bodies.exprs.len() as u32;
+        assert!(later_ule_idx > dref_idx);
+        bad_forward.bodies.exprs.push(later_ule);
+        bad_forward.bodies.exprs[dref_idx as usize].words[5] = later_ule_idx;
+        expect_err(&bad_forward, "bad expression operand");
 
         // Bad: COLD_TEMPLATE_ID_REF on a disallowed expression kind (IntegerLiteral).
         let mut bad_kind = img.clone();
@@ -4651,11 +4666,11 @@ mod tests {
             loc: 0,
             words: vec![0, 0, ule_idx],
         });
-        assert!(decode(&encode(&bad_kind)).is_err(), "disallowed kind must fail");
+        expect_err(&bad_kind, "bad expression bits");
 
         // Bad: COLD_TEMPLATE_ID_REF on OVL_MEMBER.
         let mut bad_ovl = img.clone();
         bad_ovl.bodies.exprs[dref_idx as usize].kind = super::super::ovlmember::OVL_MEMBER;
-        assert!(decode(&encode(&bad_ovl)).is_err(), "OVL_MEMBER must fail");
+        expect_err(&bad_ovl, "bad expression bits");
     }
 }

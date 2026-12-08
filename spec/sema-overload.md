@@ -1874,7 +1874,11 @@ Where the code differs from (or details) the design above:
     by `(`) is recorded in `ovl.template_id_refs` (the `DeclRefExpr` to
     its `UnresolvedLookupExpr`); `overload_set_of` sees through it, so
     `o(&t<int>)` and `p = t<long>` read as overload sets in those two
-    diagnostics, as in clang.
+    diagnostics, as in clang. PCH snapshots carry `ovl.template_id_refs`
+    automatically; native module declaration images carry it per node via
+    `COLD_TEMPLATE_ID_REF` (bit 24, `F::E`, resolved `DeclRefExpr` /
+    `MemberExpr` only; `IMAGE_VERSION = 183`, spec/modules.md §11.11,
+    WP-4822).
   - [over.over]/1, /3 (WP-802): when that specialization does not
     convert in an initialization, direct-initialization, reference
     binding or `return` to a pointer or reference to function or a
