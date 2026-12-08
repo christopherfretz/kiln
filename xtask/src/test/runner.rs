@@ -410,6 +410,7 @@ pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {
         pch_src: None,
         pch_path: None,
         pch_consumer: PchConsumer::default(),
+        keys_sweep_plain: false,
     };
     let (status, reason, details) = t.evaluate();
     if t.dir.exists() {
@@ -457,6 +458,20 @@ struct Test<'a> {
     pch_path: Option<String>,
     /// How the PCH differential's copy is compiled while `pch_src` is set.
     pch_consumer: PchConsumer,
+    /// True during the keys-off diagnostic-comparison pass of
+    /// `--written-ref-keys-sweep` so producers (`build_header_units`,
+    /// `build_modules`, `build_pch`) and the consumer compile without keys
+    /// into `<dir>/keys-off/`.
+    keys_sweep_plain: bool,
+}
+
+/// Recorded output of one producer step (`header-unit:`, `module:`, or `pch:`)
+/// during `--written-ref-keys-sweep`, so keys-on and keys-off diagnostics and
+/// exit status are compared unit-for-unit.
+struct KeysSweepUnit {
+    label: String,
+    stderr: String,
+    ok: bool,
 }
 
 /// How the PCH differential's copy of the test file is compiled.
@@ -543,7 +558,7 @@ impl Test<'_> {
         if spec.expect == Expect::Run {
             return None;
         }
-        let p = self.build_modules(&self.cfg.compiler.clone(), spec, false).err()?;
+        let p = self.build_modules(&self.cfg.compiler.clone(), spec, false, None).err()?;
         Some(Self::verdict(p))
     }
 
@@ -563,7 +578,7 @@ impl Test<'_> {
     /// a build fails.
     fn prebuild_pch(&mut self, spec: &TestSpec) -> Option<(Status, Option<String>, String)> {
         spec.pch.as_ref()?;
-        if let Err(p) = self.build_pch(&self.cfg.compiler.clone(), spec) {
+        if let Err(p) = self.build_pch(&self.cfg.compiler.clone(), spec, None) {
             return Some(match p {
                 Problem::Fail(d) => (Status::Fail, None, d),
                 p => Self::verdict(p),
@@ -575,24 +590,55 @@ impl Test<'_> {
             return None;
         }
         let oracle = self.cfg.oracle.clone().filter(|_| self.cfg.oracle_kind.speaks_clang())?;
-        self.build_pch(&oracle, spec).err().map(Self::verdict)
+        self.build_pch(&oracle, spec, None).err().map(Self::verdict)
+    }
+
+    /// Subdirectory of `self.dir` holding prebuilt artifacts (`.pcm`, `.pch`,
+    /// `main-hu.pcm`) during `--written-ref-keys-sweep`, keeping keys-on and
+    /// keys-off outputs strictly separate so keys-off never reuses or
+    /// overwrites keys-on BMIs or PCHs.
+    fn keys_sweep_artifact_dir(&self) -> PathBuf {
+        self.dir.join(if self.keys_sweep_plain { "keys-off" } else { "keys-on" })
+    }
+
+    /// Directory where `program`'s prebuilt artifacts (`.pcm`, `.pch`,
+    /// `main-hu.pcm`) live.
+    fn artifact_dir(&self, oracle: bool) -> PathBuf {
+        if self.cfg.written_ref_keys_sweep && !oracle {
+            self.keys_sweep_artifact_dir()
+        } else {
+            self.dir.clone()
+        }
+    }
+
+    /// Ensures [`Self::artifact_dir`] exists before writing a `.pcm` or `.pch`.
+    fn artifact_scratch(&self, oracle: bool) -> Result<PathBuf, Problem> {
+        let dir = self.artifact_dir(oracle);
+        fs::create_dir_all(&dir)
+            .map_err(|e| Problem::Broken(format!("cannot create {}: {e}", dir.display())))?;
+        Ok(dir)
     }
 
     /// The precompiled header `program` builds from the `pch:` header
     /// (the oracle's apart).
     fn pch_file(&self, program: &Path) -> PathBuf {
         let oracle = program != self.cfg.compiler;
-        self.dir.join(if oracle { "oracle-test.pch" } else { "test.pch" })
+        self.artifact_dir(oracle).join(if oracle { "oracle-test.pch" } else { "test.pch" })
     }
 
     /// `<program> -std=<std> [-fclang-compat=N] <args...> -x c++-header
     /// <pch header> -o <pch file>`: the producer step of a `pch:` test
     /// (WP-1023); the test file's compile adds `-include-pch <pch file>`
     /// ([`Self::command`]).
-    fn build_pch(&mut self, program: &Path, spec: &TestSpec) -> Result<(), Problem> {
+    fn build_pch(
+        &mut self,
+        program: &Path,
+        spec: &TestSpec,
+        recorded: Option<&mut Vec<KeysSweepUnit>>,
+    ) -> Result<(), Problem> {
         let Some(header) = &spec.pch else { return Ok(()) };
-        self.scratch()?;
         let oracle = program != self.cfg.compiler;
+        self.artifact_scratch(oracle)?;
         let who = if oracle { "the oracle" } else { "the compiler" };
         let src = self.module_source(header);
         if !src.is_file() {
@@ -627,14 +673,20 @@ impl Test<'_> {
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
         let o = self.exec(who, &c, self.cfg.compile_timeout)?;
-        if o.success() && !o.stderr_str().contains("panicked at") {
+        let stderr = o.stderr_str();
+        let label = format!("precompiled header `{}`", header.display());
+        if let Some(rec) = recorded {
+            check_keys_sweep_health(&label, &o, !self.keys_sweep_plain)?;
+            rec.push(KeysSweepUnit { label, stderr: stderr.clone(), ok: o.success() });
+        }
+        if o.success() && !stderr.contains("panicked at") {
             return Ok(());
         }
         let msg = format!(
             "{who} could not build the precompiled header {} ({})\n{}",
             header.display(),
             o.describe_end(),
-            indent(&o.stderr_str())
+            indent(&stderr)
         );
         Err(if oracle { Problem::Broken(msg) } else { Problem::Fail(msg) })
     }
@@ -921,10 +973,10 @@ impl Test<'_> {
         } else if header_unit {
             // A scratch directory that cannot be made fails the compile's
             // write, which the test then reports.
-            let _ = self.scratch();
-            let name =
-                if program == self.cfg.compiler { "main-hu.pcm" } else { "oracle-main-hu.pcm" };
-            c.arg("-o").arg(self.dir.join(name));
+            let oracle = program != self.cfg.compiler;
+            let dir = self.artifact_scratch(oracle).unwrap_or_else(|_| self.artifact_dir(oracle));
+            let name = if oracle { "oracle-main-hu.pcm" } else { "main-hu.pcm" };
+            c.arg("-o").arg(dir.join(name));
         }
         if gcc && out.is_some() && gcc_links(&mode, &args) {
             c.arg(GCC_LINK_LIB);
@@ -1070,7 +1122,11 @@ impl Test<'_> {
 
     /// The module file of `header-unit:` line `i` (the oracle's apart).
     fn header_unit_bmi(&self, i: usize, oracle: bool) -> PathBuf {
-        self.dir.join(if oracle { format!("oracle-hu{i}.pcm") } else { format!("hu{i}.pcm") })
+        self.artifact_dir(oracle).join(if oracle {
+            format!("oracle-hu{i}.pcm")
+        } else {
+            format!("hu{i}.pcm")
+        })
     }
 
     /// Builds each `header-unit:` into a module file for a clang
@@ -1084,13 +1140,18 @@ impl Test<'_> {
     /// import (spec/modules.md §3; header-unit module files are §11.6). A
     /// header unit the compiler under test rejects fails the test; one the
     /// oracle rejects makes it broken.
-    fn build_header_units(&mut self, program: &Path, spec: &TestSpec) -> Result<(), Problem> {
+    fn build_header_units(
+        &mut self,
+        program: &Path,
+        spec: &TestSpec,
+        mut recorded: Option<&mut Vec<KeysSweepUnit>>,
+    ) -> Result<(), Problem> {
         let kiln = self.is_kiln(program);
         if spec.header_units.is_empty() || (kiln && !self.two_step(spec)) {
             return Ok(());
         }
-        self.scratch()?;
         let oracle = program != self.cfg.compiler;
+        self.artifact_scratch(oracle)?;
         let who = if oracle { "the oracle" } else { "the compiler" };
         for (i, hu) in spec.header_units.iter().enumerate() {
             let mut c = Command::new(program);
@@ -1129,13 +1190,22 @@ impl Test<'_> {
             }
             c.arg("-o").arg(self.header_unit_bmi(i, oracle));
             let o = self.exec(who, &c, self.keys_sweep_module_timeout())?;
+            let stderr = o.stderr_str();
+            let (open, close) = if hu.system { ('<', '>') } else { ('"', '"') };
+            let label = format!("header unit {open}{}{close}", hu.name);
+            if let Some(rec) = recorded.as_deref_mut() {
+                check_keys_sweep_health(&label, &o, !self.keys_sweep_plain)?;
+                rec.push(KeysSweepUnit {
+                    label: label.clone(),
+                    stderr: stderr.clone(),
+                    ok: o.success(),
+                });
+            }
             if !o.success() {
-                let (open, close) = if hu.system { ('<', '>') } else { ('"', '"') };
                 let msg = format!(
-                    "{who} could not build header unit {open}{}{close} ({})\n{}",
-                    hu.name,
+                    "{who} could not build {label} ({})\n{}",
                     o.describe_end(),
-                    indent(&o.stderr_str())
+                    indent(&stderr)
                 );
                 return Err(if oracle { Problem::Broken(msg) } else { Problem::Fail(msg) });
             }
@@ -1146,7 +1216,11 @@ impl Test<'_> {
     /// The module file of unit `name` (the oracle's apart).
     fn bmi(&self, name: &str, oracle: bool) -> PathBuf {
         let stem = name.replace(':', "-");
-        self.dir.join(if oracle { format!("oracle-{stem}.pcm") } else { format!("{stem}.pcm") })
+        self.artifact_dir(oracle).join(if oracle {
+            format!("oracle-{stem}.pcm")
+        } else {
+            format!("{stem}.pcm")
+        })
     }
 
     /// The object of module unit `name` or of `unit:` file `i`.
@@ -1167,13 +1241,17 @@ impl Test<'_> {
         program: &Path,
         spec: &TestSpec,
         objects: bool,
+        mut recorded: Option<&mut Vec<KeysSweepUnit>>,
     ) -> Result<Vec<PathBuf>, Problem> {
-        self.build_header_units(program, spec)?;
+        self.build_header_units(program, spec, recorded.as_deref_mut())?;
         if spec.modules.is_empty() || (self.is_kiln(program) && !self.two_step(spec)) {
             return Ok(Vec::new());
         }
-        self.scratch()?;
         let oracle = program != self.cfg.compiler;
+        self.artifact_scratch(oracle)?;
+        if objects {
+            self.scratch()?;
+        }
         let who = if oracle { "the oracle" } else { "the compiler" };
         let kiln = self.is_kiln(program);
         let mut out = Vec::new();
@@ -1225,14 +1303,24 @@ impl Test<'_> {
                     steps.push(c);
                 }
             }
+            let label = format!("module `{name}`");
             for c in &steps {
                 let o = self.exec(who, c, self.keys_sweep_module_timeout())?;
-                let crashed = o.stderr_str().contains("panicked at");
+                let stderr = o.stderr_str();
+                if let Some(rec) = recorded.as_deref_mut() {
+                    check_keys_sweep_health(&label, &o, !self.keys_sweep_plain)?;
+                    rec.push(KeysSweepUnit {
+                        label: label.clone(),
+                        stderr: stderr.clone(),
+                        ok: o.success(),
+                    });
+                }
+                let crashed = stderr.contains("panicked at");
                 if !o.success() || crashed {
                     let msg = format!(
-                        "{who} could not build module `{name}` ({})\n{}",
+                        "{who} could not build {label} ({})\n{}",
                         o.describe_end(),
-                        indent(&o.stderr_str())
+                        indent(&stderr)
                     );
                     return Err(if oracle { Problem::Broken(msg) } else { Problem::Fail(msg) });
                 }
@@ -1257,7 +1345,7 @@ impl Test<'_> {
     ) -> Result<Output, Problem> {
         let oracle = program != self.cfg.compiler;
         let who = if oracle { "the oracle" } else { "the compiler" };
-        let mut objects = self.build_modules(program, spec, true)?;
+        let mut objects = self.build_modules(program, spec, true, None)?;
         let test_obj = self.unit_object("test", oracle);
         let main = self.command(program, spec, &["-c"], Some(&test_obj));
         let main_out = self.exec(who, &main, self.cfg.compile_timeout)?;
@@ -1508,11 +1596,17 @@ impl Test<'_> {
     }
 
     /// Verify declarative rows in a written-reference test's source unit, or
-    /// in every prebuilt unit during `--written-ref-keys-sweep`.
+    /// in every prebuilt unit during the keys-on pass of
+    /// `--written-ref-keys-sweep` (removing the verifier env var during the
+    /// keys-off pass).
     fn verify_written_refs(&self, cmd: &mut Command, spec: &TestSpec) {
         if self.cfg.written_ref_keys_sweep {
-            cmd.args(["-fkiln-written-ref-keys", "-fkiln-decl-extents"])
-                .env("KILN_VERIFY_WRITTEN_REFS", "1");
+            if self.keys_sweep_plain {
+                cmd.env_remove("KILN_VERIFY_WRITTEN_REFS");
+            } else {
+                cmd.args(["-fkiln-written-ref-keys", "-fkiln-decl-extents"])
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1");
+            }
         } else if spec.written_refs.is_some() && self.cfg.pch_diff.is_none() {
             cmd.arg("-fkiln-decl-extents").env("KILN_VERIFY_WRITTEN_REFS", "1");
         }
@@ -1613,7 +1707,7 @@ impl Test<'_> {
         mode: &[&str],
         out: Option<&Path>,
     ) -> Result<Output, Problem> {
-        self.build_modules(oracle, spec, false)?;
+        self.build_modules(oracle, spec, false, None)?;
         let cmd = self.command(oracle, spec, mode, out);
         let o = self.exec("the oracle", &cmd, self.cfg.compile_timeout)?;
         if o.success() {
@@ -1816,10 +1910,13 @@ impl Test<'_> {
         Ok(())
     }
 
-    /// `--written-ref-keys-sweep`: compiles valid code with `-fsyntax-only`,
-    /// `-fkiln-written-ref-keys`, `-fkiln-decl-extents`, and
-    /// `KILN_VERIFY_WRITTEN_REFS=1` so any keys-on ICE, panic, or internal
-    /// verifier failure (such as duplicate substitution-key headers) fails.
+    /// `--written-ref-keys-sweep`: compiles every swept conformance test (and
+    /// its prebuilt header-unit, module, and PCH producers) with keys on
+    /// (`-fkiln-written-ref-keys -fkiln-decl-extents` and
+    /// `KILN_VERIFY_WRITTEN_REFS=1`) and again with keys off in a separate
+    /// scratch subdirectory (`keys-on/` vs `keys-off/`), failing on any crash,
+    /// hang, ICE, internal verifier failure, or exit-status / diagnostic drift
+    /// on any producer or consumer (WP-4804, WP-4812, WP-4827, WP-4834).
     fn written_ref_keys_sweep(
         &mut self,
         spec: &TestSpec,
@@ -1844,8 +1941,14 @@ impl Test<'_> {
         let expects_error =
             spec.expect == Expect::CompileFail || (spec.verify && verify_expects_error(source));
         let compiler = self.cfg.compiler.clone();
-        self.build_modules(&compiler, &swept, false)?;
-        self.build_pch(&compiler, &swept)?;
+        let timeout = self.keys_sweep_timeout(&swept, source);
+
+        // Pass 1: keys-on producers and consumer in `<dir>/keys-on/`.
+        self.keys_sweep_plain = false;
+        let keys_on_dir = self.keys_sweep_artifact_dir();
+        let mut keys_producers = Vec::new();
+        self.build_modules(&compiler, &swept, false, Some(&mut keys_producers))?;
+        self.build_pch(&compiler, &swept, Some(&mut keys_producers))?;
         let mode: &[&str] = if expects_error {
             &["-fsyntax-only", "-ferror-limit=0", "-fkiln-written-ref-keys", "-fkiln-decl-extents"]
         } else {
@@ -1853,28 +1956,25 @@ impl Test<'_> {
         };
         let mut cmd = self.command(&compiler, &swept, mode, None);
         cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
-        let o = self.exec("the compiler", &cmd, self.keys_sweep_timeout(&swept, source))?;
+        let o = self.exec("the compiler", &cmd, timeout)?;
+        check_keys_sweep_health(&self.case.name, &o, true)?;
         let stderr = o.stderr_str();
-        let crashed = o.code().is_none()
-            || o.code() == Some(70)
-            || stderr.contains("panicked at")
-            || stderr.contains("internal compiler error: ")
-            || stderr.contains("PLEASE submit a bug report");
-        if crashed {
-            let what = if o.timed_out() { "hung" } else { "crashed" };
-            return Err(Problem::Fail(format!(
-                "compiler {what} with -fkiln-written-ref-keys ({})\n{}",
-                o.describe_end(),
-                indent(&stderr)
-            )));
-        }
-        if stderr.contains("kiln internal check failed") {
-            return Err(Problem::Fail(format!(
-                "written-reference internal check failed with -fkiln-written-ref-keys ({})\n{}",
-                o.describe_end(),
-                indent(&stderr)
-            )));
-        }
+
+        // Pass 2: keys-off producers and consumer in `<dir>/keys-off/`,
+        // comparing every producer and the consumer against pass 1.
+        let plain_res = self.run_keys_sweep_plain(
+            &compiler,
+            &swept,
+            expects_error,
+            timeout,
+            &keys_on_dir,
+            &keys_producers,
+            &stderr,
+            o.success(),
+        );
+        self.keys_sweep_plain = false;
+        plain_res?;
+
         if expects_error || o.success() {
             return Ok(());
         }
@@ -1883,6 +1983,66 @@ impl Test<'_> {
             o.describe_end(),
             indent(&stderr)
         )))
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "keys-off pass compares against keys-on outputs")]
+    fn run_keys_sweep_plain(
+        &mut self,
+        compiler: &Path,
+        swept: &TestSpec,
+        expects_error: bool,
+        timeout: Duration,
+        keys_on_dir: &Path,
+        keys_producers: &[KeysSweepUnit],
+        keys_stderr: &str,
+        keys_ok: bool,
+    ) -> Result<(), Problem> {
+        self.keys_sweep_plain = true;
+        let keys_off_dir = self.keys_sweep_artifact_dir();
+        let mut plain_producers = Vec::new();
+        let prod_res = self
+            .build_modules(compiler, swept, false, Some(&mut plain_producers))
+            .and_then(|_| self.build_pch(compiler, swept, Some(&mut plain_producers)));
+
+        // Compare every keys-off producer against its keys-on counterpart
+        // before propagating a keys-off producer failure so drift reports a
+        // clear keys-off vs keys-on diff.
+        for (plain_u, keys_u) in plain_producers.iter().zip(keys_producers) {
+            if let Some(diff) = keys_sweep_unit_diag_diff(
+                Some(&keys_u.label),
+                &normalize_keys_sweep_stderr(&plain_u.stderr, &keys_off_dir),
+                &normalize_keys_sweep_stderr(&keys_u.stderr, keys_on_dir),
+                plain_u.ok,
+                keys_u.ok,
+            ) {
+                return Err(Problem::Fail(diff));
+            }
+        }
+        prod_res?;
+        if plain_producers.len() != keys_producers.len() {
+            return Err(Problem::Fail(format!(
+                "producer count drifted with -fkiln-written-ref-keys (keys-off {}, keys-on {})",
+                plain_producers.len(),
+                keys_producers.len()
+            )));
+        }
+
+        let plain_mode: &[&str] =
+            if expects_error { &["-fsyntax-only", "-ferror-limit=0"] } else { &["-fsyntax-only"] };
+        let mut plain_cmd = self.command(compiler, swept, plain_mode, None);
+        plain_cmd.env_remove("KILN_VERIFY_WRITTEN_REFS");
+        let plain = self.exec("the compiler", &plain_cmd, timeout)?;
+        check_keys_sweep_health(&self.case.name, &plain, false)?;
+        let plain_stderr = plain.stderr_str();
+        if let Some(diff) = keys_sweep_diag_diff(
+            &normalize_keys_sweep_stderr(&plain_stderr, &keys_off_dir),
+            &normalize_keys_sweep_stderr(keys_stderr, keys_on_dir),
+            plain.success(),
+            keys_ok,
+        ) {
+            return Err(Problem::Fail(diff));
+        }
+        Ok(())
     }
 
     /// The debug-info sweep of one test (`--debug-sweep`): the compiler
@@ -3363,9 +3523,100 @@ const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
     &["-fkiln-dump-fn-names"],
     &["-fkiln-dump-expr-extents"],
     &["-fkiln-dump-stmt-extents"],
+    &["-fkiln-written-refs"],
     &["-fkiln-written-ref-keys"],
     &["-fkiln-decl-extents"],
 ];
+
+/// Rejects crashes, hangs, ICEs, panics, and (under keys-on) internal verifier
+/// failures during `--written-ref-keys-sweep`.
+fn check_keys_sweep_health(what: &str, o: &Output, keys_on: bool) -> Result<(), Problem> {
+    let stderr = o.stderr_str();
+    let mode_desc = if keys_on { "with -fkiln-written-ref-keys" } else { "with keys off" };
+    let crashed = o.code().is_none()
+        || o.code() == Some(70)
+        || stderr.contains("panicked at")
+        || stderr.contains("internal compiler error: ")
+        || stderr.contains("PLEASE submit a bug report");
+    if crashed {
+        let how = if o.timed_out() { "hung" } else { "crashed" };
+        return Err(Problem::Fail(format!(
+            "compiler {how} on {what} {mode_desc} ({})\n{}",
+            o.describe_end(),
+            indent(&stderr)
+        )));
+    }
+    if keys_on && stderr.contains("kiln internal check failed") {
+        return Err(Problem::Fail(format!(
+            "written-reference internal check failed on {what} {mode_desc} ({})\n{}",
+            o.describe_end(),
+            indent(&stderr)
+        )));
+    }
+    Ok(())
+}
+
+/// Replaces the pass-specific scratch artifact directory (`keys-on/` or
+/// `keys-off/`) with a stable placeholder before comparing diagnostics so
+/// messages that name a `.pcm` or `.pch` file do not false-fail on directory
+/// separation.
+fn normalize_keys_sweep_stderr(stderr: &str, artifact_dir: &Path) -> String {
+    let prefix = artifact_dir.to_string_lossy();
+    if prefix.is_empty() {
+        stderr.to_owned()
+    } else {
+        stderr.replace(prefix.as_ref(), "<sweep-dir>")
+    }
+}
+
+/// Compares the parsed diagnostic sequence (including multiplicity and order)
+/// and exit status of a keys-off compile against a `-fkiln-written-ref-keys`
+/// compile (WP-4827, WP-4834). Returns `None` when they match.
+pub(super) fn keys_sweep_diag_diff(
+    plain_stderr: &str,
+    keys_stderr: &str,
+    plain_ok: bool,
+    keys_ok: bool,
+) -> Option<String> {
+    keys_sweep_unit_diag_diff(None, plain_stderr, keys_stderr, plain_ok, keys_ok)
+}
+
+/// Like [`keys_sweep_diag_diff`], optionally naming a producer unit
+/// (`header unit ...`, `module ...`, or `precompiled header ...`) in the
+/// failure header (WP-4834).
+fn keys_sweep_unit_diag_diff(
+    unit: Option<&str>,
+    plain_stderr: &str,
+    keys_stderr: &str,
+    plain_ok: bool,
+    keys_ok: bool,
+) -> Option<String> {
+    let plain_diags = diag_parse::parse(plain_stderr);
+    let keys_diags = diag_parse::parse(keys_stderr);
+    let same_diags = plain_diags.len() == keys_diags.len()
+        && plain_diags
+            .iter()
+            .zip(&keys_diags)
+            .all(|(a, b)| a.loc == b.loc && a.severity == b.severity && a.message == b.message);
+    if plain_ok == keys_ok && same_diags {
+        return None;
+    }
+    let fmt_list = |ds: &[Diagnostic]| -> String {
+        let mut s = String::new();
+        for d in ds {
+            let _ = writeln!(s, "{}", d.raw);
+        }
+        s
+    };
+    let diff = line_diff(&fmt_list(&plain_diags), &fmt_list(&keys_diags));
+    let where_str = unit.map_or_else(String::new, |u| format!(" in {u}"));
+    Some(format!(
+        "diagnostics drifted{where_str} with -fkiln-written-ref-keys (keys-off ok={plain_ok} diags={}, keys-on ok={keys_ok} diags={})\n{}",
+        plain_diags.len(),
+        keys_diags.len(),
+        indent(&diff)
+    ))
+}
 
 fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
     let mut out = spec.clone();

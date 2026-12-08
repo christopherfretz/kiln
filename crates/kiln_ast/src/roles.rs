@@ -1247,6 +1247,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("TemplateTables", "template_kw", E, L),
     cold("TemplateTables", "unresolved_found", E, DL),
     cold("TemplateTables", "dependent_using_owner", E, D),
+    cold("TemplateTables", "dependent_member_found", E, DL),
     cold("TemplateTables", "ttp_owner", D, D),
     cold("TemplateTables", "member_like_friend", D, D),
     cold("TemplateTables", "anon_window_tags", D, DL),

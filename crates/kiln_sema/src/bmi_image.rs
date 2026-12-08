@@ -186,7 +186,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
 /// overload set of an early-resolved function template-id).
 /// Version 184 (WP-4833) carries `VarData::local_index` (`NONE` for non-locals) on `Payload::Var`.
-pub(crate) const IMAGE_VERSION: u32 = 184;
+/// Version 185 (WP-3930) carries `DeclExtent::locus` as the 11th location in `extents`.
+/// Version 186 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
+/// `TemplateTables::dependent_member_found` (definition-time found declarations
+/// of a `CXXDependentScopeMemberExpr`).
+pub(crate) const IMAGE_VERSION: u32 = 186;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -8383,9 +8387,10 @@ mod tests {
             SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
             SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
         ];
-        let mut locs = [NONE; 10];
+        let mut locs = [NONE; 11];
         locs[0] = 10;
         locs[1] = 40;
+        locs[10] = 35;
         img.extents.entries = vec![
             (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
             (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),

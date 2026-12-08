@@ -4247,41 +4247,43 @@ declarations before the main file's, in their own order.
 **The verifier.** `DeclOrder::violations` (`Ast::decl_order_violations(sm)`)
 walks the §19 rows in `DeclId` order using the exact same membership
 predicate as `contains` (checking each declaration's first row when
-`contains` holds). From each row it bounds where the declaration's locus
-can be, in token expansion order (`tu_position` refined by the
-root-to-leaf macro expansion path, so misorders both across files /
-separate macro invocations and inside a single collapsed macro expansion
-are caught; WP-4760):
+`contains` holds). Each parsed row records its exact point of declaration
+in `DeclExtent::locus` (§19.2; WP-3930), projected into token expansion
+order (`tu_position`, placing `<built-in>` / `<command line>` prefix
+inclusions before the main file, refined by the root-to-leaf macro
+expansion path, so misorders both across files / separate macro invocations
+and inside a single collapsed macro expansion are caught; WP-4760,
+WP-3930):
 
-- exactly, for the kinds whose locus is a token: a class, enumeration,
-  namespace or concept at the end of its name; a template parameter,
-  enumerator, alias-declaration, namespace alias, using-directive,
-  `static_assert` or consteval block at the end of its row; a linkage
-  specification or `export` block at its start;
-- between its name (its first token when unnamed) and the start of its
-  initializer (a variable), of its trailing requires-clause or body (a
-  function), or the end of its row (any other declarator, a
-  using-declaration);
-- a structured binding, and a variable whose row ends with neither a
-  `;` nor a `}` (`DeclEnd::Other`: a for-range-declaration's, a
-  condition's), at or after its name only: the row does not bound a
-  for-range variable's locus.
+- every declaration with a valid `DeclExtent::locus` (all parser-recorded
+  rows, including declarators before their initializer / default argument /
+  trailing requires-clause / body, tags / namespaces / concepts at the end
+  of their name, linkage specifications and `export` blocks at their start,
+  aliases / enumerators / template parameters / using-directives /
+  `static_assert` / consteval blocks at their end, for-range and
+  expansion-statement variables and their bindings at the end of the
+  range-initializer, and condition declarations at the end of their
+  declarator) is bounded **exactly** at `locus` (`lo == hi == locus`), in
+  both `violations()` and Tier (ii) of `locus_order` (except `Label`, which
+  a prior `goto` may have declared earlier);
+- rows constructed without a `locus` (`Loc::INVALID`) fall back to the
+  structural interval bounds derived from `full`, `own`, `name`, `body`,
+  and initializer/requires-clause start locations.
 
 It reports each declaration whose latest possible locus is before the
-earliest possible locus of a declaration with a smaller `DeclId`. Its
-limits: a declarator made early or late within its bounds
-(a parameter made after its default argument, a variable after its
-initializer's first token) is not caught; structured bindings,
-for-range and condition variables are checked only against the
-declarations after them.
+earliest possible locus of a declaration with a smaller `DeclId`.
 `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s environment turns the table on
 and reports each violation as the error `kiln internal check failed
 (KILN_DECL_ORDER_VERIFY): ...` (`drv_verify_decl_order`), so
 `KILN_DECL_ORDER_VERIFY=1 cargo xtask test tests/conformance` checks
-every unit of the corpus (WP-3900: no violation over its 8,850 tests).
-Tests: `crates/kiln_parse/tests/decl_order.rs` (the repro, the
-suspects, each nested locus above and each exemption by `DeclId`, the
-class-body exemption, and the checker over corpus directories in CI),
+every unit of the corpus (WP-3930: 0 violations over the conformance
+corpus). Tests: `crates/kiln_parse/tests/decl_order.rs` (the repro, the
+suspects, each nested locus above, each exemption by `DeclId`, the
+class-body exemption, same-expansion macro / range-for / structured
+binding / condition exact-locus checks and seeded misorders, and the
+checker over corpus directories in CI),
+`crates/kiln_driver/tests/front_end.rs` (`decl_extent_locus_pch_round_trip`,
+`decl_extent_locus_bmi_round_trip`),
 `tests/conformance/decl_extents/order-using-directive.cpp` (the dump
 prints rows in `DeclId` order).
 
@@ -5738,6 +5740,47 @@ Snapshots carry the map automatically; native module declaration images carry
 it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
 §11.11).
 
+### 8.10 Definition-time found set of a dependent member reference (`TemplateTables::dependent_member_found`, WP-4869)
+When definition-time lookup for a `CXXDependentScopeMemberExpr` finds one or
+more `UnresolvedUsingValue` declarations (alone, beside the class's own
+members or member function templates, or through a current-instantiation
+qualifier or explicit `this->`), or finds direct members of a class currently
+being defined (a non-complete-class context per `[basic.scope.class]/2`,
+`[class.mem.general]/7`, `[temp.dep.expr]`), sema records the found
+declarations (`found.found`: the `UsingShadow` when found through a
+using-declaration, else the declaration itself) in
+`templates.dependent_member_found: ColdMap<ExprId, ListId>` (map name
+`dependent_member_found`, memory row of that name) via
+`Ast::note_dependent_member_found`.
+
+- **Query** (total): `Ast::dependent_member_found(e) -> Vec<DeclId>` returns
+  the recorded definition-time found declarations for `e`, or an empty vector
+  for any other expression kind or unrecorded node.
+- **Instantiation**: substitution expands each recorded declaration in its
+  owning specialization (mapping each `UnresolvedUsingValue` to its
+  instantiated `Using` declaration's unhidden shadows — including all
+  declarators of a pack expansion — and each direct member or shadow to its
+  instantiated counterpart, or preserving the pattern declaration unchanged
+  when substituting an inner template while the owner itself remains a
+  pattern) and builds the expression directly from that instantiated set
+  instead of re-looking up the name in the complete class. Thus
+  non-complete-class contexts (static data member initializers, nested type
+  aliases, member template default arguments, trailing return types) see only
+  declarations visible before them, while complete-class contexts (member
+  function bodies, default member initializers, default arguments, exception
+  specifications — replayed after `}`) record and see the full class's set.
+- **Written references & equivalence**: `Sema::note_pattern_found` exposes
+  `dependent_member_found` as the entry's `FoundSet` (`found_at_definition`,
+  §18.12), and `exact_map_equiv` compares it order-insensitively with
+  `same_entity_set_bijection` so moving a declaration past a non-complete-class
+  use invalidates signature equivalence while leaving complete-class uses
+  unaffected.
+- **Snapshots and images**: PCH snapshots carry the map automatically
+  (`FORMAT_VERSION = 276`, spec/pch.md). Native module declaration images
+  carry it per node via `COLD_DEP_MEMBER_FOUND` (bit 25, `F::DL(Dc::Lookup)`,
+  `CXXDependentScopeMemberExpr` only, `IMAGE_VERSION = 184`, spec/modules.md
+  §11.11); `Dc::Lookup` accepts `Payload::DepUsing { typename: false, .. }`.
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**
@@ -7057,8 +7100,10 @@ claims them; if no declaration claims them they are never published
   array-of-pointer-to-function, and undecayed function-type handlers),
   prototype parameters inside the exception-declaration are owned by the
   handler `Var` (whereas real parameters of a lambda nested inside an
-  exception-declaration are NOT prototype parameters; `prototype_param_owner`
-  returns `None` for them). For a late-parsed default argument of an
+  exception-declaration are NOT prototype parameters, so
+  `prototype_param_owner` returns `None` for them, and prototypes inside
+  such a nested lambda's parameter follow the **Lambdas** rule below and
+  are owned by the closure's call operator rather than the handler `Var`). For a late-parsed default argument of an
   adopted function or friend parameter, the owner is the owning function
   or friend.
 - **Lambdas.** For a prototype inside a lambda (parameters, return type,
@@ -8557,7 +8602,10 @@ classification for the supported patterns.
   functions, and lambda locals/parameters; WP-4755, WP-4805) tracked via a
   transient verify-only pattern map alongside `instantiated_from`, and
   unowned function-prototype parameters attributed via
-  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  `prototype_param_owner` (including `CXXMethod`-owned prototype parameters
+  inside lambda parameter types and trailing return types, bounded before any
+  trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
+  emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
@@ -9110,6 +9158,25 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   links that qualifier's `Nns` entry to the class type's pattern node.
   Substitution of the class type records the lookup through that entry,
   including in a key scope or as a miss under the ordinary failure rules.
+  An `UnresolvedUsing` type (`using typename T::In;`) appearing as a
+  qualifier component (`In::k`, `typename In::type`,
+  `In::template Rebind<U>::m`) is substituted with qualifier use rather
+  than as a standalone type occurrence—so it neither records a spurious
+  `spec-miss` for a missing `PatternNode::Type` nor hijacks an unrelated
+  standalone `type 'In'` occurrence—and its unqualified qualifier row
+  carries the enclosing class specialization's `UsingShadow` in `found`
+  (WP-4825, WP-4837). The shadow is recovered by tri-state local lookup
+  (`Found` / `BlockedByLocalDecl` / `NotDeclared`) along enclosing class
+  specializations from innermost outward starting at the row's
+  specialization owner `spec`, falling back through active instantiation
+  frames (`f.entity` then `f.template`, innermost first) only when `spec`
+  is absent (such as `note_written_spec_still_dependent_nns`) or its
+  enclosing chain declares no local member of that name; encountering any
+  class that declares the name locally stops the search immediately—
+  returning the matching `UsingShadow`, or `None` without consulting
+  outer frames when the local declaration is a non-shadow or targets
+  another entity—so direct, PCH, and BMI replays agree without transient
+  side maps.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch
@@ -10491,11 +10558,14 @@ with recording off has no entries at all, so there is no "entries
 without sets" state (§18.10.3). PCH `FORMAT_VERSION` 154,
 `IMAGE_VERSION` 82.
 
-Not done: the [temp.dep.type]/6 rule that a member of the current
-instantiation whose lookup in the instantiation differs from the
-definition's is ill-formed is not diagnosed (kiln looks the name up
-again in the instantiated class and does not compare); folding the
-per-candidate using-directives of §18.9.1 into the elements.
+Done (WP-4801): the `[temp.dep.type]/6` lookup-difference check is diagnosed as
+ambiguous for qualified-ids (`Small::...`, `Small<T>::...`, `Small::Sub::...`)
+and explicit class member accesses (`this->...`, `this->Small::...`) naming
+inherited members of a current instantiation with a dependent base, while
+standalone qualified type lookups (`typename VD::VT`) remain bound at
+definition time (`[temp.dep.type]/5.4`, WP-4384).
+
+Not done: folding the per-candidate using-directives of §18.9.1 into the elements.
 
 #### 18.12.7 Tests
 
@@ -11732,7 +11802,11 @@ there is recorded, including for both single and overloaded member
 functions)—requires a complete route and adds a key-scoped miss
 (`unaccounted += 1`) when none is recorded; an uncovered dependent
 type-member lookup with no outer binding likewise adds a key-scoped miss
-(WP-4659, WP-4765, WP-4767).
+(WP-4659, WP-4765, WP-4767). Unqualified dependent `using typename T::In;`
+qualifier components (`In::k`, `In::Sub::s`, `E::ek`) likewise carry the
+enclosing class specialization's `UsingShadow` in `found` on their
+qualifier rows, so replayed `DefaultArg` and `Alias` keys record the
+`RouteKind::Member` route and complete with `unaccounted = 0` (WP-4825).
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key
@@ -12450,7 +12524,12 @@ non-recording substitution with `written_refs` off run as resolution trials
 with pattern-node lookup disabled (`WrittenRefs::has_pattern_nodes` requires
 `on`), so they neither leak nested alias occurrences, carry marks, or
 `SpecMiss` records into enclosing substitution attempts nor inflate attempt
-bound-lookup counters (WP-4757).
+bound-lookup counters (WP-4757). Canonical-root replay
+(`Sema::replay_alias_key_root`) also discards any delayed access checks
+(`delayed_access`), delayed deprecations (`delayed_deprecations`), and delayed
+typos (`delayed_typos`) queued during replay, and restores the top
+instantiation frame's `availability_checked`, so replay cannot leak delayed
+diagnostics into an enclosing declaration (WP-4827).
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -14460,7 +14539,7 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   which add no rows), so the table holds no spare capacity (WP-2092,
   §19.8).
 
-### 19.2 The row (44 bytes, a `size_of` unit test)
+### 19.2 The row (48 bytes, a `size_of` unit test)
 
 Every `Span` is `[start of its first token, end of its last token)` in
 kiln token locations (§19.6). An absent part is `Span::INVALID` /
@@ -14474,10 +14553,11 @@ kiln token locations (§19.6). An absent part is `Span::INVALID` /
 | `qual` | `Loc` (4) | the start of the nested-name-specifier before `name` (a leading `::` included; for a nested namespace definition, §19.4); invalid when unqualified |
 | `body` | `Span` (8) | a function body with its ctor-initializer and a function-try-block's handlers; the braces of a class, enumeration, namespace, linkage specification, `export` block or consteval block; `= default`, `= delete` (with its reason) or `= 0` |
 | `specs_end` | `Loc` (4) | the end of the decl-specifier-seq (§19.5); invalid when there is none (a constructor, a namespace) |
+| `locus` | `Loc` (4) | exact point-of-declaration token location (`[basic.scope.pdecl]`, §4.6; WP-3930): end of declarator before initializer / default argument / trailing requires-clause / body, end of name for tags / namespaces / concepts, end of range-initializer for range-for and expansion-statement variables and their bindings, start of `extern` / `export`, end of declaration for aliases / enumerators / template parameters / using-directives / `static_assert` / consteval blocks; carried in PCH snapshots (`FORMAT_VERSION` 277) and BMI declaration images (`IMAGE_VERSION` 185) |
 | `end` | `DeclEnd` (1) | the last token: `Semi` (`;`, `semi()` gives its span), `Brace` (the `}` that ends the body, `full.hi == body.hi`) or `Other` (§19.3) |
 | `order_exempt` | `bool` (1) | true when parsed inside a declaration-order exempt region: class body (including delayed complete-class replay), named enumeration's enum-base, or function's trailing requires-clause (§4.6, WP-4760) |
 
-Two padding bytes remain. 44 bytes for the row plus 4 bytes of index
+Two padding bytes remain. 48 bytes for the row plus 4 bytes of index
 per declaration up to the last one with a row, and 8 more per later row
 of a declaration written more than once under one `DeclId` (§19.1).
 
@@ -17017,7 +17097,7 @@ clang 19 and 22 restrict template template argument ADL to class templates
 only and ignore alias templates); `std::meta::info` associates `std::meta`
 and `std::meta::operators` (/3.1, P2996R13).
 
-For dependent types (WP-4808, WP-4851, WP-4926), `associated_entities`,
+For dependent types (WP-4808, WP-4851, WP-4862, WP-4889, WP-4926), `associated_entities`,
 `associated_entities_with_bringers`, and `add_type_associated` also record
 contributions guaranteed across every specialization:
 
@@ -17063,6 +17143,30 @@ contributions guaranteed across every specialization:
   substituted elements (class templates only when used as the template name of
   a specialization `TTs<Us>...`, class and alias templates when used as a type
   template template argument).
+- A templated pattern record or enumeration reached directly through
+  `TypeView::Record` or `TypeView::Enum` (WP-4862, WP-4889) — a class
+  template pattern, a class template partial specialization, a nested member
+  class or enumeration of one (current-instantiation member types such as
+  `const Inner&` or `E` inside `template<class T> struct Outer`), a local
+  class or enumeration inside a function template, or a closure type or
+  local class/enumeration inside a lambda in a template context (variable-
+  template and variable-template partial-specialization initializers,
+  function-template and abbreviated-function-template default arguments,
+  generic lambdas, template-parameter default arguments, alias templates,
+  requires-clauses, concepts, class-template NSDMIs and static data member
+  initializers, and arbitrarily nested lambdas inside them) — never adds the
+  pattern record or enumeration, any templated enclosing class, or any base
+  classes to `classes` or `enums` (each specialization has its own distinct
+  class/enum, and explicit specializations can replace bases and friends).
+  Instead, it contributes only its guaranteed innermost enclosing namespace
+  (walking transparent `extern "C++"`/`export` wrappers and applying
+  inline-namespace transparency per `[namespace.def]/7`) with the member and
+  its enclosing class/template as bringers (plus the direct concrete
+  non-templated enclosing class and any partial-specialization template
+  arguments when the record itself is a template pattern or partial
+  specialization). Concrete specializations, explicit specializations,
+  never-dependent substituted closures, and non-template lambdas are
+  unaffected.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
   is a known class template adds the innermost enclosing namespace (with the

@@ -1021,7 +1021,9 @@ impl Parser<'_, '_> {
                 return None;
             }
         };
+        let decl_locus = self.prev_end();
         let v = self.s.act_on_declarator(&ds, base, &d);
+        self.ext_locus_with_bindings(v, decl_locus);
         // clang 19 corrects a condition declaration's delayed typos in
         // `AddInitializerToDecl`, with the initialization as the filter,
         // as for any other initializer (WP-408).
@@ -1153,6 +1155,7 @@ impl Parser<'_, '_> {
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
             if self.ext_on() {
+                self.ext_locus(v, self.prev_end());
                 self.ext_declarator(v, &d, specs_end);
                 self.ext_finish_inner(v, begin);
             }

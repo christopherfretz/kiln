@@ -461,6 +461,15 @@ pub struct TemplateTables {
     /// context, so a nested template's newly-concrete dependent base cannot
     /// shadow the enclosing class's `using`-declaration.
     pub dependent_using_owner: ColdMap<ExprId, DeclId>,
+    /// Definition-time found declarations (`found.found`: the `UsingShadow`
+    /// when found through a using-declaration, else the declaration itself,
+    /// including `UnresolvedUsingValue` declarations and the class's own
+    /// members) for a `CXXDependentScopeMemberExpr` whose definition-time
+    /// lookup found declarations in the current instantiation or an enclosing
+    /// class template ([basic.scope.class]/2, [class.mem.general]/7,
+    /// [temp.dep.expr], spec/ast.md §8.10; WP-4869).
+    /// Read with [`Ast::dependent_member_found`].
+    pub dependent_member_found: ColdMap<ExprId, ListId>,
     /// The templated declaration (pattern) whose template-head declares
     /// a concept template parameter: its semantic parent for mangling a
     /// type-constraint that names it (clang 22's `N <owner> <name> E`,
@@ -646,6 +655,7 @@ impl Default for TemplateTables {
             template_kw: ColdMap::new("template_kw"),
             unresolved_found: ColdMap::new("unresolved_found"),
             dependent_using_owner: ColdMap::new("dependent_using_owner"),
+            dependent_member_found: ColdMap::new("dependent_member_found"),
             ttp_owner: ColdMap::new("ttp_owner"),
             member_like_friend: ColdMap::new("member_like_friend"),
             anon_window_tags: ColdMap::new("anon_window_tags"),
@@ -1113,6 +1123,7 @@ impl HeapSize for TemplateTables {
         r.push(self.template_kw.mem_row());
         r.push(self.unresolved_found.mem_row());
         r.push(self.dependent_using_owner.mem_row());
+        r.push(self.dependent_member_found.mem_row());
         r.push(self.anon_window_tags.mem_row());
         r.push(self.expr_nns.mem_row());
         self.oper_lookups.mem_rows(&mut r);
@@ -1855,6 +1866,41 @@ impl Ast {
         {
             let _ = self.templates.dependent_using_owner.insert(e, owner);
         }
+    }
+
+    /// Definition-time found declarations (`UsingShadow` when found through a
+    /// using-declaration, else the declaration itself) of dependent member
+    /// reference `e` ([basic.scope.class]/2, [class.mem.general]/7,
+    /// [temp.dep.expr], spec/ast.md §8.10; WP-4869).
+    /// Total: returns an empty vector when `e` is not a
+    /// `CXXDependentScopeMemberExpr` or has no recorded found set.
+    #[must_use]
+    pub fn dependent_member_found(&self, e: ExprId) -> Vec<DeclId> {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::CXXDependentScopeMemberExpr {
+            return Vec::new();
+        }
+        match self.templates.dependent_member_found.get(e).copied() {
+            Some(l) => self.lists.iter::<DeclId>(l).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Records the definition-time found declarations (`found.found`) for
+    /// `CXXDependentScopeMemberExpr` `e` (spec/ast.md §8.10; WP-4869).
+    /// Returns `false` without storing when `e` is not a
+    /// `CXXDependentScopeMemberExpr`, `found` is empty, or `e` already has a
+    /// recorded set.
+    pub fn note_dependent_member_found(&mut self, e: ExprId, found: &[DeclId]) -> bool {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::CXXDependentScopeMemberExpr
+            || found.is_empty()
+            || self.templates.dependent_member_found.contains(e)
+        {
+            return false;
+        }
+        let l = self.lists.push(found);
+        self.templates.dependent_member_found.insert(e, l).is_ok()
     }
 
     /// The requires-expression record of `RequiresExpr` `e`.
@@ -3863,5 +3909,54 @@ mod tests {
             ast.unresolved_var_template_with_shadow(ule_direct_shadow),
             Some((vt1, Some(shadow)))
         );
+    }
+
+    #[test]
+    fn dependent_member_found_query_totality_and_first_write_wins() {
+        use std::sync::Arc;
+
+        use kiln_source::symbol::Interner;
+
+        use crate::builder::DeclHead;
+        use crate::decl::{DeclKind, FnSpec};
+        use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+        let interner = Arc::new(Interner::new());
+        let (f_sym, g_sym) = (interner.intern("f"), interner.intern("g"));
+        let mut ast = Ast::new(interner, TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let loc = Loc::from_raw(10);
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let d1 = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let d2 = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(g_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let lit = ast.builder().bool_literal(QualType::BOOL, true, loc);
+        let dm = ast.builder().dependent_member(
+            None,
+            true,
+            DeclName::ident(f_sym),
+            false,
+            None,
+            None,
+            loc,
+        );
+        assert!(ast.dependent_member_found(lit).is_empty());
+        assert!(!ast.note_dependent_member_found(lit, &[d1]));
+        assert!(ast.dependent_member_found(dm).is_empty());
+        assert!(!ast.note_dependent_member_found(dm, &[]));
+        assert!(ast.note_dependent_member_found(dm, &[d1, d2]));
+        assert!(!ast.note_dependent_member_found(dm, &[d2]));
+        assert_eq!(ast.dependent_member_found(dm), vec![d1, d2]);
     }
 }

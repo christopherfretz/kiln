@@ -2097,10 +2097,12 @@ impl Parser<'_, '_> {
                 self.skip_to_semi();
                 return;
             }
+            let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
+                decl_locus = self.prev_end();
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }
@@ -2110,6 +2112,9 @@ impl Parser<'_, '_> {
             let is_fn = d.is_function_declarator();
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
+            if !d.has_name() && has_width {
+                decl_locus = self.prev_end();
+            }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             // [dcl.contract.func]/1: after the virt-specifiers; a
             // complete-class context ([class.mem.general]/7).
@@ -2127,7 +2132,13 @@ impl Parser<'_, '_> {
             }
             if first && is_fn && self.at_function_definition() {
                 d.defaulted = self.at_eq_default();
-                self.parse_member_function_definition(&ds, base, &d, parts, (begin, specs_end));
+                self.parse_member_function_definition(
+                    &ds,
+                    base,
+                    &d,
+                    parts,
+                    (begin, specs_end, decl_locus),
+                );
                 return;
             }
             if first {
@@ -2159,6 +2170,10 @@ impl Parser<'_, '_> {
             if self.ext_on() {
                 if let Some(pure) = pure {
                     self.ext_set_body(target, pure);
+                }
+                self.ext_locus(decl, decl_locus);
+                if target != decl {
+                    self.ext_locus(target, decl_locus);
                 }
                 self.ext_member(decl, target, &d, specs_end, &mut ext_decls);
             }
@@ -2254,7 +2269,7 @@ impl Parser<'_, '_> {
         base: QualType,
         d: &Declarator,
         parts: LateFnParts,
-        (begin, specs_end): (Loc, Loc),
+        (begin, specs_end, decl_locus): (Loc, Loc, Loc),
     ) {
         // A friend definition: sema checks where it may be defined
         // ([class.friend]/6).
@@ -2263,6 +2278,10 @@ impl Parser<'_, '_> {
             self.s.act_function_def_next(true);
         }
         let (decl, target) = self.act_on_member(ds, base, d);
+        self.ext_locus(decl, decl_locus);
+        if target != decl {
+            self.ext_locus(target, decl_locus);
+        }
         if friend {
             self.s.act_function_def_next(false);
             self.check_friend_without_contracts(true, ds, &parts, target, d);
