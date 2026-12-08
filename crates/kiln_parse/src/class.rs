@@ -1542,6 +1542,8 @@ impl Parser<'_, '_> {
                 true
             }
             (_, Some(Kw::Using)) => {
+                // Non-template member `using` declarations are not delayed in
+                // clang's `ParseCXXClassMemberDeclaration`.
                 if let Some(level) = self.member_depr.take() {
                     self.s.end_delayed_deprecation_to(level, None);
                 }
@@ -1785,6 +1787,7 @@ impl Parser<'_, '_> {
             }
             return;
         }
+        let saved_depr = self.s.enter_member_depr_init(var);
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1804,6 +1807,7 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
+        self.s.exit_member_depr_init(saved_depr);
     }
 
     /// The type named by a member declaration's decl-specifiers, formed
@@ -1993,12 +1997,24 @@ impl Parser<'_, '_> {
     /// member-declaration ([class.mem]; clang's
     /// `ParseCXXClassMemberDeclaration`).
     pub(crate) fn parse_member_declaration(&mut self) {
-        // Deprecation warnings in the decl-specifiers and first declarator
-        // wait for the member they declare (clang's `ParsingDeclRAIIObject`),
-        // together with those of a member template head.
-        let level =
-            self.template_depr_level.take().unwrap_or_else(|| self.s.begin_delayed_deprecation());
+        // Deprecation warnings in the template-head, decl-specifiers and
+        // first declarator wait for the member they declare (clang's
+        // `ParsingDeclRAIIObject`).
+        let level = self.s.begin_delayed_deprecation();
         let saved = self.member_depr.replace(level);
+        self.parse_member_declaration_body();
+        self.member_depr = saved;
+        self.s.end_delayed_deprecation_to(level, None);
+    }
+
+    /// Member declaration after an already-opened template head, reusing the
+    /// enclosing `member_depr` delay point so template-head warnings wait for
+    /// the declared member.
+    pub(crate) fn parse_member_declaration_after_template(&mut self) {
+        self.parse_member_declaration_body();
+    }
+
+    fn parse_member_declaration_body(&mut self) {
         // The member's declarators claim its written names (spec/ast.md
         // §18.3).
         let wmark = self.member_ref_mark;
@@ -2010,8 +2026,6 @@ impl Parser<'_, '_> {
         self.ext_drop_lead();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
-        self.member_depr = saved;
-        self.s.end_delayed_deprecation_to(level, None);
     }
 
     /// After empty decl-specifiers: no declarator that may omit them
@@ -2105,10 +2119,12 @@ impl Parser<'_, '_> {
                 self.skip_to_semi();
                 return;
             }
+            let mut decl_locus = self.prev_end();
             if !self.at(Punct::Colon) {
                 let saved = self.member_ds_range.replace(ds_range);
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
+                decl_locus = self.prev_end();
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }
@@ -2118,6 +2134,9 @@ impl Parser<'_, '_> {
             let is_fn = d.is_function_declarator();
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
+            if !d.has_name() && has_width {
+                decl_locus = self.prev_end();
+            }
             d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             // [dcl.contract.func]/1: after the virt-specifiers; a
             // complete-class context ([class.mem.general]/7).
@@ -2135,7 +2154,13 @@ impl Parser<'_, '_> {
             }
             if first && is_fn && self.at_function_definition() {
                 d.defaulted = self.at_eq_default();
-                self.parse_member_function_definition(&ds, base, &d, parts, (begin, specs_end));
+                self.parse_member_function_definition(
+                    &ds,
+                    base,
+                    &d,
+                    parts,
+                    (begin, specs_end, decl_locus),
+                );
                 return;
             }
             if first {
@@ -2167,6 +2192,10 @@ impl Parser<'_, '_> {
             if self.ext_on() {
                 if let Some(pure) = pure {
                     self.ext_set_body(target, pure);
+                }
+                self.ext_locus(decl, decl_locus);
+                if target != decl {
+                    self.ext_locus(target, decl_locus);
                 }
                 self.ext_member(decl, target, &d, specs_end, &mut ext_decls);
             }
@@ -2262,7 +2291,7 @@ impl Parser<'_, '_> {
         base: QualType,
         d: &Declarator,
         parts: LateFnParts,
-        (begin, specs_end): (Loc, Loc),
+        (begin, specs_end, decl_locus): (Loc, Loc, Loc),
     ) {
         // A friend definition: sema checks where it may be defined
         // ([class.friend]/6).
@@ -2271,6 +2300,10 @@ impl Parser<'_, '_> {
             self.s.act_function_def_next(true);
         }
         let (decl, target) = self.act_on_member(ds, base, d);
+        self.ext_locus(decl, decl_locus);
+        if target != decl {
+            self.ext_locus(target, decl_locus);
+        }
         if friend {
             self.s.act_function_def_next(false);
             self.check_friend_without_contracts(true, ds, &parts, target, d);
@@ -2381,9 +2414,6 @@ impl Parser<'_, '_> {
             self.trace(|p| format!("declarator({})", p.declarator_name(d)));
             self.s.act_on_declarator(ds, base, d)
         };
-        if let Some(level) = self.member_depr.take() {
-            self.s.end_delayed_deprecation_to(level, decl);
-        }
         let target = decl.and_then(|x| {
             let decls = &self.s.ast.decls;
             if decls.get(x).kind() == DeclKind::Friend {
@@ -2399,6 +2429,9 @@ impl Parser<'_, '_> {
                 decls.function(x).map(|_| x)
             }
         });
+        if let Some(level) = self.member_depr.take() {
+            self.s.end_delayed_deprecation_to(level, target.or(decl));
+        }
         self.note_declarator_ref(decl, d);
         self.s.claim_written_refs(self.member_ref_mark, decl);
         // Thread-safety attribute arguments saved for this declarator.
