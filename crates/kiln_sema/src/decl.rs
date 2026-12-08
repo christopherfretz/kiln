@@ -56,12 +56,17 @@ pub(crate) enum CiNns {
     /// member alias of a dependent type, an unentered dependent member class,
     /// or a dependent member template-id).
     Dependent(kiln_ast::ids::NnsId),
+    /// Rebuilding a component failed with a diagnostic (for example an
+    /// ambiguous dependent `using typename` member of the current
+    /// instantiation).
+    Error,
 }
 
 impl CiNns {
-    pub(crate) const fn nns(self) -> kiln_ast::ids::NnsId {
+    pub(crate) const fn nns(self) -> Option<kiln_ast::ids::NnsId> {
         match self {
-            Self::Lookup(_, n) | Self::Dependent(n) => n,
+            Self::Lookup(_, n) | Self::Dependent(n) => Some(n),
+            Self::Error => None,
         }
     }
 }
@@ -75,6 +80,8 @@ enum CiMemberTemplate {
     Resolved(QualType, kiln_ast::ids::NnsId),
     /// `Q::template M<A...>` stayed dependent, with rebuilt `Q` and/or `A...`.
     Dependent(QualType, kiln_ast::ids::NnsId),
+    /// Rebuilding `Q`, `M`, or `A...` failed with a diagnostic.
+    Error,
 }
 
 /// A function parameter's default after merging its redeclarations.
@@ -1137,6 +1144,9 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         if let TypeView::Elaborated { keyword, nns, named } = view {
             let r = self.rebuild_ci_type(named, qual, loc, depth + 1);
+            if self.is_error_type(r) {
+                return Some(QualType::ERROR);
+            }
             if r == named {
                 return Some(base);
             }
@@ -1150,6 +1160,9 @@ impl Sema<'_, '_> {
             return None;
         };
         let r = self.rebuild_ci_type(p, qual, loc, depth + 1);
+        if self.is_error_type(r) {
+            return Some(QualType::ERROR);
+        }
         if r == p {
             return Some(base);
         }
@@ -1180,6 +1193,9 @@ impl Sema<'_, '_> {
                 let params = self.ast.types.params(&f).to_vec();
                 let out: Vec<QualType> =
                     params.iter().map(|&p| self.rebuild_ci_type(p, qual, loc, depth + 1)).collect();
+                if self.is_error_type(ret) || out.iter().any(|&p| self.is_error_type(p)) {
+                    return Some(QualType::ERROR);
+                }
                 // `void() noexcept(C<X>::B)`: the operand rebuilt
                 // ([except.spec]/3, [temp.over.link]/5; WP-1154).
                 let exc = self.ast.types.exc_spec(&f);
@@ -1202,6 +1218,9 @@ impl Sema<'_, '_> {
             }
             TypeView::MemberPointer { pointee, class } => {
                 let r = self.rebuild_ci_type(pointee, qual, loc, depth + 1);
+                if self.is_error_type(r) {
+                    return Some(QualType::ERROR);
+                }
                 if r == pointee {
                     return Some(base);
                 }
@@ -1209,6 +1228,9 @@ impl Sema<'_, '_> {
             }
             TypeView::ConstantArray(a) => {
                 let r = self.rebuild_ci_type(a.elem, qual, loc, depth + 1);
+                if self.is_error_type(r) {
+                    return Some(QualType::ERROR);
+                }
                 if r == a.elem {
                     return Some(base);
                 }
@@ -1216,6 +1238,9 @@ impl Sema<'_, '_> {
             }
             TypeView::IncompleteArray(e) => {
                 let r = self.rebuild_ci_type(e, qual, loc, depth + 1);
+                if self.is_error_type(r) {
+                    return Some(QualType::ERROR);
+                }
                 if r == e {
                     return Some(base);
                 }
@@ -1223,6 +1248,9 @@ impl Sema<'_, '_> {
             }
             TypeView::Paren(i) => {
                 let r = self.rebuild_ci_type(i, qual, loc, depth + 1);
+                if self.is_error_type(r) {
+                    return Some(QualType::ERROR);
+                }
                 if r == i {
                     return Some(base);
                 }
@@ -1260,6 +1288,11 @@ impl Sema<'_, '_> {
         }
         if let TypeView::TemplateSpecialization { name, args, alias, .. } = view {
             let (out, changed) = self.rebuild_ci_template_args(args, qual, loc, depth + 1);
+            if out.iter().any(
+                |a| matches!(a.view(), kiln_ast::types::ArgView::Type(t) if self.is_error_type(t)),
+            ) {
+                return QualType::ERROR;
+            }
             if !changed {
                 // `DequeIterator<V, 1>` before the declarator-id
                 // `DequeIterator<V, 1>::operator+` of a member of that partial
@@ -1288,6 +1321,7 @@ impl Sema<'_, '_> {
                     self.ast.types.qualify(t, base.quals())
                 }
                 Some(CiMemberTemplate::Dependent(t, _)) => t,
+                Some(CiMemberTemplate::Error) => QualType::ERROR,
                 None => base,
             };
         }
@@ -1304,8 +1338,22 @@ impl Sema<'_, '_> {
                 let _ = self.relink_ci_type(base, t);
                 return self.ast.types.qualify(t, base.quals());
             }
+            CiNns::Error => return QualType::ERROR,
         };
         let found = self.lookup_qualified(pat, name, LookupKind::Ordinary);
+        if self.is_ambiguous_lookup(&found) {
+            let at = self
+                .templ
+                .written_locs
+                .get(&WrittenKey::Type(base.without_quals()))
+                .and_then(|v| v.last())
+                .copied()
+                .unwrap_or(loc);
+            if !self.diagnose_member_ambiguity(&found, DeclName::ident(name), at) {
+                self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, false, at);
+            }
+            return QualType::ERROR;
+        }
         let Some(&m) = found.decls.first() else { return base };
         if self.kind_of(m) == DeclKind::UnresolvedUsingTypename
             && matches!(keyword, TagKeyword::None | TagKeyword::Typename)
@@ -1500,9 +1548,6 @@ impl Sema<'_, '_> {
         allow_enum: bool,
         depth: u32,
     ) -> Option<CiNns> {
-        let rebuild_prefix = |s: &mut Self, p: Option<kiln_ast::ids::NnsId>| {
-            p.map(|p| s.rebuild_ci_nns_info(p, qual, loc, false, depth + 1).map_or(p, CiNns::nns))
-        };
         match self.ast.types.view(ty.ty()) {
             TypeView::TemplateSpecialization { name: tn, .. } => {
                 if let Some(tmpl) = self.ast.types.template_decl(tn) {
@@ -1513,23 +1558,9 @@ impl Sema<'_, '_> {
                         return Some(CiNns::Lookup(pat, nns));
                     }
                 }
-                let rp = rebuild_prefix(self, prefix);
-                let r = self.rebuild_ci_type(ty, qual, loc, depth + 1);
-                if r == ty && rp == prefix {
-                    return None;
-                }
-                let n = self.ast.types.nns(kiln_ast::types::Nns::Type {
-                    prefix: rp,
-                    ty: r,
-                    template_kw,
-                });
-                Some(match self.ci_nondependent_nns_ctx(n, loc, allow_enum) {
-                    Some(ctx) => CiNns::Lookup(ctx, n),
-                    None => CiNns::Dependent(n),
-                })
             }
             TypeView::DependentTemplateSpecialization { .. } => {
-                match self.rebuild_ci_member_template_id(ty, qual, loc, true, depth + 1)? {
+                return match self.rebuild_ci_member_template_id(ty, qual, loc, true, depth + 1)? {
                     CiMemberTemplate::Resolved(r, inner_nns) => {
                         let n = self.ast.types.nns(kiln_ast::types::Nns::Type {
                             prefix: Some(inner_nns),
@@ -1568,25 +1599,31 @@ impl Sema<'_, '_> {
                         }
                         Some(CiNns::Dependent(n))
                     }
-                }
+                    CiMemberTemplate::Error => Some(CiNns::Error),
+                };
             }
-            _ => {
-                let rp = rebuild_prefix(self, prefix);
-                let r = self.rebuild_ci_type(ty, qual, loc, depth + 1);
-                if r == ty && rp == prefix {
-                    return None;
-                }
-                let n = self.ast.types.nns(kiln_ast::types::Nns::Type {
-                    prefix: rp,
-                    ty: r,
-                    template_kw,
-                });
-                Some(match self.ci_nondependent_nns_ctx(n, loc, allow_enum) {
-                    Some(ctx) => CiNns::Lookup(ctx, n),
-                    None => CiNns::Dependent(n),
-                })
-            }
+            _ => {}
         }
+        let rp = match prefix {
+            None => None,
+            Some(p) => match self.rebuild_ci_nns_info(p, qual, loc, false, depth + 1) {
+                Some(CiNns::Lookup(_, n) | CiNns::Dependent(n)) => Some(n),
+                Some(CiNns::Error) => return Some(CiNns::Error),
+                None => Some(p),
+            },
+        };
+        let r = self.rebuild_ci_type(ty, qual, loc, depth + 1);
+        if self.is_error_type(r) {
+            return Some(CiNns::Error);
+        }
+        if r == ty && rp == prefix {
+            return None;
+        }
+        let n = self.ast.types.nns(kiln_ast::types::Nns::Type { prefix: rp, ty: r, template_kw });
+        Some(match self.ci_nondependent_nns_ctx(n, loc, allow_enum) {
+            Some(ctx) => CiNns::Lookup(ctx, n),
+            None => CiNns::Dependent(n),
+        })
     }
 
     #[allow(clippy::too_many_arguments, reason = "Nns::Identifier fields plus CI rebuild context")]
@@ -1610,8 +1647,19 @@ impl Sema<'_, '_> {
                             .nns(kiln_ast::types::Nns::Identifier { prefix: Some(p), name }),
                     ));
                 }
+                CiNns::Error => return Some(CiNns::Error),
             };
         let found = self.lookup_qualified(outer, name, LookupKind::Nested);
+        let at = self
+            .templ
+            .written_locs
+            .get(&WrittenKey::Nns(nns))
+            .and_then(|v| v.last())
+            .copied()
+            .unwrap_or(loc);
+        if self.diagnose_nested_name_ambiguity(&found, name, false, at) {
+            return Some(CiNns::Error);
+        }
         let &[m] = found.decls.as_slice() else { return None };
         match self.kind_of(m) {
             DeclKind::CXXRecord => {
@@ -1710,9 +1758,36 @@ impl Sema<'_, '_> {
             return None;
         };
         let ci = self.rebuild_ci_nns_info(nns, qual, loc, false, depth + 1);
+        if matches!(ci, Some(CiNns::Error)) {
+            return Some(CiMemberTemplate::Error);
+        }
         let (list, args_changed) = self.rebuild_ci_template_args(args, qual, loc, depth + 1);
+        if list
+            .iter()
+            .any(|a| matches!(a.view(), kiln_ast::types::ArgView::Type(t) if self.is_error_type(t)))
+        {
+            return Some(CiMemberTemplate::Error);
+        }
         if let Some(CiNns::Lookup(pat, rebuilt_nns)) = ci {
             let found = self.lookup_qualified(pat, name, LookupKind::Ordinary);
+            if self.is_ambiguous_lookup(&found) {
+                let at = self
+                    .templ
+                    .written_locs
+                    .get(&WrittenKey::Type(ty.without_quals()))
+                    .and_then(|v| v.last())
+                    .copied()
+                    .unwrap_or(loc);
+                if !self.diagnose_member_ambiguity(&found, DeclName::ident(name), at) {
+                    self.diagnose_ambiguous_reference(
+                        DeclName::ident(name),
+                        &found.decls,
+                        false,
+                        at,
+                    );
+                }
+                return Some(CiMemberTemplate::Error);
+            }
             if let &[m] = found.decls.as_slice()
                 && let Some(alias) = match self.kind_of(m) {
                     DeclKind::ClassTemplate => Some(false),
@@ -1734,7 +1809,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let rebuilt_nns = ci.map_or(nns, CiNns::nns);
+        let rebuilt_nns = ci.and_then(CiNns::nns).unwrap_or(nns);
         if rebuilt_nns == nns && !args_changed {
             return None;
         }
@@ -17912,9 +17987,11 @@ impl Sema<'_, '_> {
     }
 
     /// True if `found`, the result of an ordinary lookup, is ambiguous
-    /// ([basic.lookup.general]/1, [namespace.udir]/6, [class.member.lookup]/6):
-    /// distinct entities that are not one overload set. A set with a
-    /// dependent using-declarator is resolved at instantiation.
+    /// ([basic.lookup.general]/1, [namespace.udir]/6, [namespace.udecl],
+    /// [class.member.lookup]/6): distinct entities that are not one overload
+    /// set (`UnresolvedUsingValue` is overloadable with functions and other
+    /// `UnresolvedUsingValue` declarations, whereas `UnresolvedUsingTypename`
+    /// is not).
     pub(crate) fn is_ambiguous_lookup(&self, found: &crate::lookup::Found) -> bool {
         found.ambiguity.is_some() || self.ast.is_ambiguous_ordinary_lookup(&found.decls)
     }
@@ -18267,11 +18344,13 @@ impl Sema<'_, '_> {
     }
 
     /// Reports an ambiguous nested-name-specifier lookup: `In` found in
-    /// two bases names no class ([class.member.lookup]/6), and `N::` whose
+    /// two bases names no class ([class.member.lookup]/6), `N::` whose
     /// lookup finds two namespaces or types of namespace scope (`::N` and
     /// `::I::N` with `I` inline, or two using-directives';
-    /// [basic.lookup.general]/1, [namespace.def.general]/7, WP-3856), as
-    /// clang's `BuildCXXNestedNameSpecifier` does.
+    /// [basic.lookup.general]/1, [namespace.def.general]/7, WP-3856), and
+    /// ambiguous dependent `using typename` members of the same class
+    /// ([namespace.udecl], [class.member.lookup]), as clang's
+    /// `BuildCXXNestedNameSpecifier` does.
     fn diagnose_nested_name_ambiguity(
         &mut self,
         found: &crate::lookup::Found,
@@ -18282,11 +18361,30 @@ impl Sema<'_, '_> {
         if self.diagnose_member_ambiguity(found, DeclName::ident(name), loc) {
             return true;
         }
-        if !self.is_ambiguous_namespace_scope_lookup(found) {
+        if !self.is_ambiguous_nested_lookup(found) {
             return false;
         }
         self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, unqualified, loc);
         true
+    }
+
+    fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
+        if found.decls.len() < 2 || found.ambiguity.is_some() {
+            return false;
+        }
+        if self.is_ambiguous_namespace_scope_lookup(found) {
+            return true;
+        }
+        let all_ns = found.decls.iter().all(|&x| {
+            let d = self.ast.strip_shadow(x);
+            self.ast.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    self.kind_of(self.ast.redecl_context(c)),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            })
+        });
+        !all_ns && self.ast.is_ambiguous_ordinary_lookup(&found.decls)
     }
 
     /// [`Sema::nested_name_from_found`] after a prefix given with its

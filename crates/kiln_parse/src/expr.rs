@@ -2648,9 +2648,11 @@ impl Parser<'_, '_> {
                         Some(Punct::LParen | Punct::LBrace)
                     ))
             {
-                let text = self.s.ast.symbols().as_str(name).to_owned();
-                let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, loc).arg(text);
-                self.emit(d);
+                if !self.s.diagnose_ambiguous_name(name, None, loc) {
+                    let text = self.s.ast.symbols().as_str(name).to_owned();
+                    let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, loc).arg(text);
+                    self.emit(d);
+                }
                 self.bump();
                 return Some(self.s.act_on_error_expr(&[], loc));
             }

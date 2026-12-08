@@ -766,11 +766,21 @@ translation unit that fails costs about what it costs clang:
     designate the same type (two typedefs of `int`, a typedef and the
     class it names), are one result (`is_ambiguous_lookup` compares
     `designated_type`, canonical, then first declarations; clang's
-    `resolveKind` UniqueTypes). A set that is all functions is an
-    overload set, and an `UnresolvedUsing*` candidate defers the check
-    to instantiation. Member lookup's subobject merge (`class_hit`)
+    `resolveKind` UniqueTypes). A set whose valid candidates are all
+    overloadable (functions, function templates, or `UnresolvedUsingValue`)
+    is an overload set, and an `UnresolvedUsingIfExists` candidate defers
+    to use; `UnresolvedUsingTypename` is not overloadable, so multiple
+    `UnresolvedUsingTypename` members (or `UnresolvedUsingTypename` mixed
+    with `UnresolvedUsingValue`) in the same class template are ambiguous
+    at definition time (`[namespace.udecl]`, `[class.member.lookup]`,
+    WP-4915; `diagnose_nested_name_ambiguity` applies the same class-scope
+    check to `LookupKind::Nested`, and `lexically_within` checks
+    `declarator_records.first()` so out-of-line parameter notes stay in
+    declaration order). Member lookup's subobject merge (`class_hit`)
     keys declarations the same way, and its candidate note names a
-    record by its canonical type.
+    record by its canonical type. Tests:
+    `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
+    `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`.
   - **Ambiguity through inline namespace sets** ([namespace.def.general]/7,
     [basic.lookup.general]/1, [basic.lookup.qual]/1; WP-3856). A name
     declared in a namespace and in an element of its inline namespace set

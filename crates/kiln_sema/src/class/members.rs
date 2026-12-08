@@ -266,9 +266,12 @@ impl Sema<'_, '_> {
                     invalid = true;
                 }
                 // A declaration with no type (`S::m;`, after "a type
-                // specifier is required") is invalid and merged with
-                // nothing (clang's `MergeVarDecl`; WP-411).
-                Some(_) if ds.type_error || !ds.has_type_specifier() => invalid = true,
+                // specifier is required") or an error type (e.g. from an
+                // ambiguous current-instantiation rebuild) is invalid and
+                // merged with nothing (clang's `MergeVarDecl`; WP-411).
+                Some(_) if ds.type_error || !ds.has_type_specifier() || self.is_error_type(ty) => {
+                    invalid = true;
+                }
                 Some(p) if self.kind_of(p) == DeclKind::Var => {
                     let p = self.ast.latest(p);
                     let first_p = self.ast.first(p);

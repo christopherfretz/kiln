@@ -2062,10 +2062,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// names the instantiated context.
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
         if let Some(qual) = self.ci_rebuild {
-            return Ok(self
-                .sema
-                .rebuild_ci_nns_info(n, qual, loc, true, 0)
-                .map_or(n, crate::decl::CiNns::nns));
+            return match self.sema.rebuild_ci_nns_info(n, qual, loc, true, 0) {
+                Some(crate::decl::CiNns::Lookup(_, r) | crate::decl::CiNns::Dependent(r)) => Ok(r),
+                Some(crate::decl::CiNns::Error) => Err(SubstFail),
+                None => Ok(n),
+            };
         }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {

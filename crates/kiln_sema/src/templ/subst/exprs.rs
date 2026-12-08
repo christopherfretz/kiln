@@ -262,6 +262,7 @@ impl Substituter<'_, '_, '_> {
                 self.keep_template_kw(e, r);
                 Ok(Some(r))
             }
+            crate::decl::CiNns::Error => Err(SubstFail),
         }
     }
 
