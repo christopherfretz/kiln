@@ -304,6 +304,8 @@ sema_ctor_parm_shadows_field = WarningOff [ShadowFieldInConstructor] (3) "constr
 sema_ctor_return_type = Error (0) "constructor cannot have a return type";
 sema_cxx17_compat_adl_only_template_id = WarningOff [CxxPre20Compat] (0) "use of function template name with no prior declaration in function call with explicit template arguments is incompatible with C++ standards before C++20";
 sema_cxx17_compat_adl_only_template_id_19 = WarningOff [CxxPre20Compat] (0) "use of function template name with no prior function template declaration in function call with explicit template arguments is incompatible with C++ standards before C++20";
+// [namespace.std]/6: clang `warn_cxx20_compat_address_of_function_in_std` (pre-C++20).
+sema_cxx20_compat_address_of_non_addressable_std_fn = Warning [Cxx20Compat] (0) "taking address of non-addressable standard library function is incompatible with C++20";
 sema_cxx_ms_struct = WarningError [IncompatibleMsStruct] (0) "ms_struct may not produce Microsoft-compatible layouts for classes with base classes or virtual functions";
 sema_dangling_field_param = Warning [DanglingField] (3) "binding reference member {0} to stack allocated {2:variable|parameter} {1}";
 sema_dangling_field_param_addr = Warning [DanglingField] (3) "initializing pointer member {0} with the stack address of {2:variable|parameter} {1}";

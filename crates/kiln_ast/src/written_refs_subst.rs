@@ -641,6 +641,20 @@ impl WrittenRefs {
         self.subst.index.get(&SubstIdentity::new(kind, template, args, extra)).copied()
     }
 
+    /// Removes the lookup-index entry for a committed key identity (for
+    /// integration tests checking that missing-key verification fires on
+    /// completed substitutions).
+    #[doc(hidden)]
+    pub fn drop_subst_key_index(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        self.subst.index.remove(&SubstIdentity::new(kind, template, args, extra)).is_some()
+    }
+
     /// The rows of key `id`, in the order its substitution reached the
     /// names (§18.14.4).
     pub fn subst_rows(&self, id: SubstKeyId) -> &[SubstRef] {

@@ -20,6 +20,8 @@ sema_addr_ovl_ambiguous = Error (1) "address of overloaded function '{0}' is amb
 sema_addr_ovl_cast = Error (3) "address of overloaded function '{0}' cannot be {1:cast|static_cast} to type {2}";
 sema_addr_ovl_no_match = Error (2) "address of overloaded function '{0}' does not match required type {1}";
 sema_addr_ovl_reinterpret = Error (2) "reinterpret_cast cannot resolve overloaded function '{0}' to type {1}";
+// [namespace.std]/6: clang `err_address_of_function_in_std` (C++20+).
+sema_address_of_non_addressable_std_fn = Error (0) "taking address of non-addressable standard library function";
 sema_address_of_packed_member = Warning [AddressOfPackedMember] (2) "taking address of packed member {0} of class or structure {1} may result in an unaligned pointer value";
 sema_address_of_reference_bool_conversion = Warning [UndefinedBoolConversion] (0) "reference cannot be bound to dereferenced null pointer in well-defined C++ code; pointer may be assumed to always convert to true";
 // WP-411: clang `DiagnoseAlwaysNonNullPointer` (comparison forms).
