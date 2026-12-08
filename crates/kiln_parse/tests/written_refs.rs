@@ -22400,6 +22400,7 @@ template <class T, class U = typename Wrap<typename T::X>::type> struct CleanDef
 template <class T, typename Wrap<typename T::X>::type N> struct CleanNttp {};
 template <class T> using CleanAlias = typename Wrap<typename T::X>::type;
 template <class T> using ErroredAlias = typename Box<T::value>::type;
+template <class T> using TrivialAlias = T;
 
 void f() {
   // Error-recovered controls (including cached replay of an errored alias).
@@ -22409,15 +22410,100 @@ void f() {
   ErroredAlias<Narrow> bad_cached_1;
   ErroredAlias<Narrow> bad_cached_2;
 
-  // Clean completions after earlier errors.
+  // Clean completions after earlier errors (including a trivial alias that
+  // completes without a committed key).
   CleanDef<Pub> ok_def;
   CleanNttp<Pub, 1> ok_nttp;
   CleanAlias<Pub> ok_alias;
+  TrivialAlias<Pub> ok_trivial;
   (void)bad_def; (void)bad_nttp; (void)bad_alias;
   (void)bad_cached_1; (void)bad_cached_2;
-  (void)ok_def; (void)ok_nttp; (void)ok_alias;
+  (void)ok_def; (void)ok_nttp; (void)ok_alias; (void)ok_trivial;
 }
 ";
+
+/// Returns completed substitutions in `completed` matching `(kind, tmpl<arg, ...>)`
+/// by top-level declaration name (WP-4838).
+fn wp4826_matching_completed(
+    ast: &kiln_ast::Ast,
+    interner: &Interner,
+    completed: &kiln_source::fx::FxHashSet<kiln_ast::written_refs::SubstDelegation>,
+    kind: kiln_ast::written_refs::SubstKind,
+    tmpl: &str,
+    arg: &str,
+) -> Vec<kiln_ast::written_refs::SubstDelegation> {
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::ArgView;
+
+    let find = |name: &str| {
+        let sym = interner.intern(name);
+        let id = ast
+            .decls
+            .members(ast.tu)
+            .find(|&id| ast.decls.get(id).name() == DeclName::ident(sym))
+            .unwrap_or_else(|| panic!("missing top-level decl {name}"));
+        ast.first(id)
+    };
+    let (tmpl_id, arg_id) = (find(tmpl), find(arg));
+    completed
+        .iter()
+        .copied()
+        .filter(|&d| {
+            d.kind == kind
+                && ast.first(d.template) == tmpl_id
+                && ast.types.args(d.args).first().is_some_and(|a| {
+                    matches!(
+                        a.view(),
+                        ArgView::Type(q) if ast.types.as_record(q).map(|r| ast.first(r)) == Some(arg_id)
+                    )
+                })
+        })
+        .collect()
+}
+
+fn wp4826_assert_controls(
+    ast: &kiln_ast::Ast,
+    interner: &Interner,
+    completed: &kiln_source::fx::FxHashSet<kiln_ast::written_refs::SubstDelegation>,
+    cases: &[(kiln_ast::written_refs::SubstDelegation, &str, &str)],
+) {
+    use kiln_ast::written_refs::SubstKind;
+
+    for &(d, tmpl, _) in cases {
+        assert_eq!(
+            wp4826_matching_completed(ast, interner, completed, d.kind, tmpl, "Pub"),
+            vec![d],
+            "expected clean {tmpl}<Pub> ({:?}) in completed_written_substitutions",
+            d.kind,
+        );
+    }
+    // Clean trivial alias completes without a committed key and must be allowed.
+    let trivial = wp4826_matching_completed(
+        ast,
+        interner,
+        completed,
+        SubstKind::Alias,
+        "TrivialAlias",
+        "Pub",
+    );
+    assert_eq!(trivial.len(), 1, "trivial alias must reach completed_written_substitutions");
+    assert!(ast.written_refs.is_delegation_trivial(ast, trivial[0]));
+    assert!(ast.written_refs.subst_delegation_key(trivial[0]).is_none());
+
+    // Specific error-recovered control identities must be absent from completed.
+    for (kind, tmpl, arg) in [
+        (SubstKind::DefaultArg, "CleanDef", "Priv"),
+        (SubstKind::NttpType, "CleanNttp", "Priv"),
+        (SubstKind::Alias, "CleanAlias", "Priv"),
+        (SubstKind::Alias, "ErroredAlias", "Narrow"),
+    ] {
+        let leaked = wp4826_matching_completed(ast, interner, completed, kind, tmpl, arg);
+        assert!(
+            leaked.is_empty(),
+            "error-recovered control {tmpl}<{arg}> ({kind:?}) leaked into completed_written_substitutions: {leaked:?}"
+        );
+    }
+}
 
 #[test]
 fn wp4826_clean_completions_after_earlier_error_reach_verifier() {
@@ -22495,21 +22581,14 @@ fn wp4826_clean_completions_after_earlier_error_reach_verifier() {
         matches[0]
     };
     let cases = [
-        (find_clean(SubstKind::DefaultArg, "DefaultArg"), "has no DefaultArg key"),
-        (find_clean(SubstKind::NttpType, "NttpType"), "has no NttpType key"),
-        (find_clean(SubstKind::Alias, "Alias"), "has no Alias key"),
+        (find_clean(SubstKind::DefaultArg, "DefaultArg"), "CleanDef", "has no DefaultArg key"),
+        (find_clean(SubstKind::NttpType, "NttpType"), "CleanNttp", "has no NttpType key"),
+        (find_clean(SubstKind::Alias, "Alias"), "CleanAlias", "has no Alias key"),
     ];
-    for &d in &completed {
-        if matches!(d.kind, SubstKind::DefaultArg | SubstKind::NttpType | SubstKind::Alias) {
-            assert!(
-                sema.ast.written_refs.subst_delegation_key(d).is_some(),
-                "error-recovered {d:?} leaked into completed_written_substitutions"
-            );
-        }
-    }
+    wp4826_assert_controls(&sema.ast, &interner, &completed, &cases);
 
     // 3. Dropping each clean key's index entry fires its exact missing-key fault.
-    for (d, expected_msg) in cases {
+    for (d, _, expected_msg) in cases {
         assert!(sema.ast.written_refs.drop_subst_key_index(d.kind, d.template, d.args, d.extra));
         let mark = sink.diagnostics().len();
         sema.report_written_ref_faults();
