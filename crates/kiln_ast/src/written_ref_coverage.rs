@@ -354,9 +354,11 @@ impl WrittenRefCoverage {
         d: DeclId,
         full: Span,
     ) -> Option<Vec<(Loc, WrittenRefId)>> {
+        let self_ids = decl_self_ids(ast, d);
+        let d_anc = decl_ancestors_from(ast, d, &self_ids);
         if !self.dropped.is_empty() {
             for &dropped_id in &self.dropped {
-                if !row_proved_other_decl(ast, d, dropped_id) {
+                if !row_proved_other_decl_with(ast, d, &self_ids, &d_anc, dropped_id) {
                     return None;
                 }
             }
@@ -372,7 +374,7 @@ impl WrittenRefCoverage {
         let mut seen: FxHashSet<WrittenRefId> = FxHashSet::default();
 
         for &(at, id) in &self.by_exp[start..end] {
-            if row_proved_other_decl(ast, d, id) {
+            if row_proved_other_decl_with(ast, d, &self_ids, &d_anc, id) {
                 continue;
             }
             if seen.insert(id) {
@@ -381,7 +383,7 @@ impl WrittenRefCoverage {
         }
 
         let refs = &ast.written_refs;
-        for target in decl_self_ids(ast, d) {
+        for &target in &self_ids {
             if let Some(held) = self.by_holder.get(&target) {
                 for &id in held {
                     if !seen.insert(id) {
@@ -411,6 +413,8 @@ impl WrittenRefCoverage {
         full: Span,
     ) -> Option<Vec<WrittenRefId>> {
         let (exp_lo, exp_hi) = expansion_bounds(loc_src, full)?;
+        let self_ids = decl_self_ids(ast, d);
+        let d_anc = decl_ancestors_from(ast, d, &self_ids);
         let start = self.by_exp.partition_point(|&(at, _)| loc_src.cmp_in_tu(at, exp_lo).is_lt());
         let end = start
             + self.by_exp[start..]
@@ -418,7 +422,7 @@ impl WrittenRefCoverage {
         let mut out: Vec<WrittenRefId> = self.by_exp[start..end]
             .iter()
             .map(|&(_, id)| id)
-            .filter(|&id| !row_proved_other_decl(ast, d, id))
+            .filter(|&id| !row_proved_other_decl_with(ast, d, &self_ids, &d_anc, id))
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -459,27 +463,57 @@ pub fn expansion_bounds(loc_src: LocSource<'_>, full: Span) -> Option<(Loc, Loc)
     Some((exp_lo, exp_hi))
 }
 
-/// Returns `d` together with its template/pattern twin (if any), so a function
-/// template pattern and its `FunctionTemplate` declaration share coverage.
+fn push_template_param_ids(
+    ast: &Ast,
+    list: crate::ids::TemplateParamListId,
+    depth: usize,
+    out: &mut Vec<DeclId>,
+) {
+    if depth >= CHAIN_BOUND {
+        return;
+    }
+    let pl = ast.templates.param_list(list);
+    for p in ast.lists.iter::<DeclId>(pl.params) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+        if ast.decls.get(p).kind() == DeclKind::TemplateTemplateParm
+            && let Some(inner) = ast.template_parm(p).and_then(|i| i.params)
+        {
+            push_template_param_ids(ast, inner, depth + 1, out);
+        }
+    }
+}
+
+/// Returns `d` together with its template/pattern twin and own template
+/// parameters (if any), so a template declaration, its pattern, and its
+/// template-head parameters share coverage.
 fn decl_self_ids(ast: &Ast, d: DeclId) -> Vec<DeclId> {
-    let mut ids = Vec::with_capacity(2);
+    let mut ids = Vec::with_capacity(4);
     ids.push(d);
     if let Some(tmpl) = ast.described_template(d)
         && !ids.contains(&tmpl)
     {
         ids.push(tmpl);
     }
-    if let Some(pat) = ast.template_info(d).and_then(|i| i.pattern)
-        && !ids.contains(&pat)
+    if let Some(info) = ast.template_info(d) {
+        if let Some(pat) = info.pattern
+            && !ids.contains(&pat)
+        {
+            ids.push(pat);
+        }
+        push_template_param_ids(ast, info.params, 0, &mut ids);
+    } else if let Some(tmpl) = ast.described_template(d)
+        && let Some(info) = ast.template_info(tmpl)
     {
-        ids.push(pat);
+        push_template_param_ids(ast, info.params, 0, &mut ids);
     }
     ids
 }
 
 /// Collects `d`'s self-ids and lexical ancestors (excluding namespaces/TU).
-fn decl_ancestors(ast: &Ast, d: DeclId) -> Vec<DeclId> {
-    let mut out = decl_self_ids(ast, d);
+fn decl_ancestors_from(ast: &Ast, d: DeclId, self_ids: &[DeclId]) -> Vec<DeclId> {
+    let mut out = self_ids.to_vec();
     let mut cur = ast.decls.lexical_ctx(d);
     for _ in 0..CHAIN_BOUND {
         let Some(c) = cur else { break };
@@ -504,16 +538,30 @@ fn decl_ancestors(ast: &Ast, d: DeclId) -> Vec<DeclId> {
 /// class/enum definition nested in `d`'s declaration (such as
 /// `typedef struct S { T m; } T2;`).
 pub fn row_proved_other_decl(ast: &Ast, d: DeclId, id: WrittenRefId) -> bool {
+    let self_ids = decl_self_ids(ast, d);
+    let d_anc = decl_ancestors_from(ast, d, &self_ids);
+    row_proved_other_decl_with(ast, d, &self_ids, &d_anc, id)
+}
+
+fn row_proved_other_decl_with(
+    ast: &Ast,
+    d: DeclId,
+    self_ids: &[DeclId],
+    d_anc: &[DeclId],
+    id: WrittenRefId,
+) -> bool {
     let refs = &ast.written_refs;
     let holders = refs.holders(id);
     if holders.is_empty() {
         return false;
     }
-    let self_ids = decl_self_ids(ast, d);
-    let d_anc = decl_ancestors(ast, d);
     let d_is_type_decl = matches!(
         ast.decls.get(d).kind(),
-        DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::Function | DeclKind::Var
+        DeclKind::Typedef
+            | DeclKind::TypeAlias
+            | DeclKind::Function
+            | DeclKind::FunctionTemplate
+            | DeclKind::Var
     );
 
     holders.iter().all(|&h| {
@@ -610,6 +658,7 @@ pub fn in_strict_enclosing_body(ast: &Ast, loc_src: LocSource<'_>, enc: DeclId, 
         if matches!(
             k,
             DeclKind::Function
+                | DeclKind::FunctionTemplate
                 | DeclKind::CXXMethod
                 | DeclKind::CXXConstructor
                 | DeclKind::CXXDestructor
@@ -669,9 +718,18 @@ pub fn in_strict_default_arg(ast: &Ast, loc_src: LocSource<'_>, enc: DeclId, at:
     false
 }
 
-/// Proved interior exclusion for any default argument of function declaration `d`.
+/// Proved interior exclusion for any default argument of function or function-template
+/// declaration `d`.
 pub fn in_strict_decl_default_arg(ast: &Ast, loc_src: LocSource<'_>, d: DeclId, at: Loc) -> bool {
-    ast.decls.function(d).is_some_and(|f| {
+    let fn_d = if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+        let Some(pat) = ast.template_info(d).and_then(|i| i.pattern) else {
+            return false;
+        };
+        pat
+    } else {
+        d
+    };
+    ast.decls.function(fn_d).is_some_and(|f| {
         ast.lists.iter::<DeclId>(f.params).any(|p| in_strict_default_arg(ast, loc_src, p, at))
     })
 }

@@ -1297,6 +1297,189 @@ pub(crate) struct View<'a, 'c> {
     /// Memoized `entity_has_any_default` for multi-declaration entities
     /// (WP-4776).
     entity_has_default: RefCell<HashMap<DeclId, bool>>,
+    /// Per-name expansion-mapped TU locations of all written references and
+    /// lookup-sensitive declarations (`using`, friend, explicit spec/inst),
+    /// built lazily once per view for the gained-region check on moved
+    /// function-template redeclarations (WP-4783).
+    name_ref_index: OnceCell<Option<Box<NameRefIndex>>>,
+}
+
+/// Expansion-mapped TU locations of references and lookup-sensitive
+/// declarations, indexed by [`DeclName`] once per [`View`] (WP-4783).
+struct NameRefIndex {
+    /// Known file expansion locations per referenced name, sorted by TU order.
+    by_name: HashMap<DeclName, Vec<Loc>>,
+    /// Names with any unlocated or non-main-unit reference/declaration
+    /// (fail closed on gained-region queries for those names).
+    unlocated_names: HashSet<DeclName>,
+    /// Non-builtin written references with neither `entity` nor `found`
+    /// (e.g. unresolved dependent calls), sorted by TU order.
+    unresolved_locs: Vec<Loc>,
+    /// True if any unresolved non-builtin written reference lacked a known loc.
+    has_unlocated_unresolved: bool,
+    /// All `RefRole::Operator` written references (guards C++20 rewritten
+    /// operators), sorted by TU order.
+    operator_locs: Vec<Loc>,
+    /// True if any `RefRole::Operator` written reference lacked a known loc.
+    has_unlocated_operator: bool,
+}
+
+impl NameRefIndex {
+    fn record_name(
+        by_name: &mut HashMap<DeclName, Vec<Loc>>,
+        unlocated_names: &mut HashSet<DeclName>,
+        name: DeclName,
+        exp: Loc,
+        known: bool,
+    ) {
+        if name.is_empty() {
+            return;
+        }
+        if known {
+            by_name.entry(name).or_default().push(exp);
+        } else {
+            unlocated_names.insert(name);
+        }
+    }
+
+    fn record_lookup_decls(
+        ast: &Ast,
+        loc_src: LocSource<'_>,
+        by_name: &mut HashMap<DeclName, Vec<Loc>>,
+        unlocated_names: &mut HashSet<DeclName>,
+    ) {
+        for d in ast.decls.ids() {
+            step(1);
+            let node = ast.decls.get(d);
+            if node.has(DeclFlags::INVALID) || node.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let interesting = matches!(
+                node.kind(),
+                DeclKind::Using | DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+            ) || is_friend_decl(ast, d)
+                || ast.spec_info(d).is_some_and(|(_, s)| {
+                    matches!(
+                        s.kind,
+                        SpecKind::ExplicitSpecialization
+                            | SpecKind::ExplicitInstantiationDeclaration
+                            | SpecKind::ExplicitInstantiationDefinition
+                    )
+                });
+            if !interesting {
+                continue;
+            }
+            let name = node.name();
+            if name.is_empty() {
+                continue;
+            }
+            if ast.modules.owner(d).unit != 0 {
+                unlocated_names.insert(name);
+                continue;
+            }
+            let raw =
+                ast.decl_extent(d).filter(|e| e.full.is_valid()).map_or(node.loc(), |e| e.full.lo);
+            let exp = loc_src.expansion_loc(raw);
+            Self::record_name(by_name, unlocated_names, name, exp, loc_src.is_known_file_loc(exp));
+        }
+    }
+
+    fn build(ast: &Ast, loc_src: LocSource<'_>) -> Option<Self> {
+        if !ast.written_refs.is_on() {
+            return None;
+        }
+        let mut by_name: HashMap<DeclName, Vec<Loc>> = HashMap::new();
+        let mut unlocated_names: HashSet<DeclName> = HashSet::new();
+        let mut unresolved_locs: Vec<Loc> = Vec::new();
+        let mut has_unlocated_unresolved = false;
+        let mut operator_locs: Vec<Loc> = Vec::new();
+        let mut has_unlocated_operator = false;
+
+        for (_, wref) in ast.written_refs.iter() {
+            step(1);
+            if wref.flags & crate::written_refs::REF_BUILTIN != 0
+                && wref.entity.is_none()
+                && wref.found.is_none()
+            {
+                continue;
+            }
+            let exp = loc_src.expansion_loc(wref.range.lo);
+            let known = loc_src.is_known_file_loc(exp);
+            if wref.role == RefRole::Operator {
+                if known {
+                    operator_locs.push(exp);
+                } else {
+                    has_unlocated_operator = true;
+                }
+            }
+            let mut saw_decl = false;
+            for ent in [wref.entity, wref.found].into_iter().flatten() {
+                saw_decl = true;
+                let n1 = ast.decls.get(ent).name();
+                Self::record_name(&mut by_name, &mut unlocated_names, n1, exp, known);
+                let stripped = ast.strip_shadow(ent);
+                if stripped != ent {
+                    let n2 = ast.decls.get(stripped).name();
+                    if n2 != n1 {
+                        Self::record_name(&mut by_name, &mut unlocated_names, n2, exp, known);
+                    }
+                }
+            }
+            if !saw_decl {
+                if known {
+                    unresolved_locs.push(exp);
+                } else {
+                    has_unlocated_unresolved = true;
+                }
+            }
+        }
+
+        Self::record_lookup_decls(ast, loc_src, &mut by_name, &mut unlocated_names);
+
+        for locs in by_name.values_mut() {
+            locs.sort_by(|&a, &b| loc_src.cmp_in_tu(a, b));
+        }
+        unresolved_locs.sort_by(|&a, &b| loc_src.cmp_in_tu(a, b));
+        operator_locs.sort_by(|&a, &b| loc_src.cmp_in_tu(a, b));
+
+        Some(Self {
+            by_name,
+            unlocated_names,
+            unresolved_locs,
+            has_unlocated_unresolved,
+            operator_locs,
+            has_unlocated_operator,
+        })
+    }
+
+    fn has_loc_in_half_open(locs: &[Loc], loc_src: LocSource<'_>, lo: Loc, hi: Loc) -> bool {
+        let idx = locs.partition_point(|&loc| loc_src.cmp_in_tu(loc, lo).is_lt());
+        locs.get(idx).is_some_and(|&loc| loc_src.cmp_in_tu(loc, hi).is_lt())
+    }
+
+    fn has_any_in_half_open(
+        &self,
+        loc_src: LocSource<'_>,
+        name: DeclName,
+        lo: Loc,
+        hi: Loc,
+    ) -> bool {
+        if self.has_unlocated_unresolved
+            || self.unlocated_names.contains(&name)
+            || Self::has_loc_in_half_open(&self.unresolved_locs, loc_src, lo, hi)
+        {
+            return true;
+        }
+        if name.as_operator().is_some()
+            && (self.has_unlocated_operator
+                || Self::has_loc_in_half_open(&self.operator_locs, loc_src, lo, hi))
+        {
+            return true;
+        }
+        self.by_name
+            .get(&name)
+            .is_some_and(|locs| Self::has_loc_in_half_open(locs, loc_src, lo, hi))
+    }
 }
 
 /// How many distinct canonical entities (`ast.first(d)`) appear under a name
@@ -1752,6 +1935,7 @@ impl<'a, 'c> View<'a, 'c> {
             ns_name_presence: OnceCell::new(),
             default_arg_adds: OnceCell::new(),
             entity_has_default: RefCell::default(),
+            name_ref_index: OnceCell::new(),
         })
     }
 
@@ -4389,11 +4573,122 @@ impl<'a, 'c> View<'a, 'c> {
         found
     }
 
+    /// Collects the written parameter types (and return type when
+    /// `include_return` is true) of function declaration `fn_d`.
+    fn collect_fn_written_types(
+        &self,
+        fn_d: DeclId,
+        include_return: bool,
+        written: &mut Vec<crate::ids::QualType>,
+    ) -> Option<()> {
+        let ast = self.ast;
+        if let Some(fn_ty) = ast.decls.get(fn_d).ty()
+            && is_written_typedef(ast, fn_ty)
+        {
+            written.push(fn_ty);
+            return Some(());
+        }
+        let f = ast.decls.function(fn_d)?;
+        for p in ast.lists.iter::<DeclId>(f.params) {
+            step(1);
+            let ty = ast.decls.param(p).and_then(|x| x.original_ty);
+            written.push(ty.or_else(|| ast.decls.get(p).ty())?);
+        }
+        if include_return {
+            let mut cur = ast.decls.get(fn_d).ty()?;
+            for _ in 0..STABLE_DEPTH {
+                match ast.types.view(cur.ty()) {
+                    crate::types::TypeView::Function(p) => {
+                        written.push(p.ret);
+                        break;
+                    }
+                    crate::types::TypeView::Paren(inner)
+                    | crate::types::TypeView::Attributed { modified: inner, .. }
+                    | crate::types::TypeView::ExtQual { base: inner, .. } => {
+                        cur = inner;
+                    }
+                    _ => {
+                        written.push(cur);
+                        break;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Walks a template parameter list (`[temp.over.link]/6`), rejecting
+    /// requires-clauses, type-constraints, and invalid parameters, recording
+    /// every local template parameter in `local_tparams`, and pushing each
+    /// non-type template parameter's written type into `written`.
+    fn collect_template_head_types(
+        &self,
+        list: crate::ids::TemplateParamListId,
+        depth: u32,
+        written: &mut Vec<crate::ids::QualType>,
+        local_tparams: &mut HashSet<DeclId>,
+    ) -> Option<()> {
+        if depth >= STABLE_DEPTH {
+            return None;
+        }
+        let ast = self.ast;
+        let pl = ast.templates.param_list(list);
+        if pl.requires.is_some() {
+            return None;
+        }
+        for p in ast.lists.iter::<DeclId>(pl.params) {
+            step(1);
+            let node = ast.decls.get(p);
+            if node.has(DeclFlags::INVALID) {
+                return None;
+            }
+            let pinfo = ast.template_parm(p)?;
+            if pinfo.constraint.is_some() {
+                return None;
+            }
+            local_tparams.insert(p);
+            match node.kind() {
+                DeclKind::TemplateTypeParm => {}
+                DeclKind::NonTypeTemplateParm => {
+                    let ty = node.ty()?;
+                    // Unconstrained `template<auto N>` / `template<auto... Ns>`
+                    // has fixed keyword identity in `[temp.over.link]` and does
+                    // not deduce from a body or concept.
+                    if !matches!(
+                        ast.types.view(ty.ty()),
+                        crate::types::TypeView::Auto {
+                            deduced: None,
+                            concept: None,
+                            args: None,
+                            ..
+                        }
+                    ) {
+                        written.push(ty);
+                    }
+                }
+                DeclKind::TemplateTemplateParm => {
+                    let inner = pinfo.params?;
+                    self.collect_template_head_types(inner, depth + 1, written, local_tparams)?;
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
     /// The types `d`'s signature writes, as written (sugared): a
     /// function's parameter types (plus its written return type when
-    /// `include_return` is true, WP-4001), a typedef's aliased type.
+    /// `include_return` is true, WP-4001), an unconstrained namespace-scope
+    /// function template's template-head non-type parameter types, written
+    /// parameter types, and written return type (`[temp.over.link]/4,6`,
+    /// WP-4783), or a typedef's aliased type.
     /// `None` for any other declaration, or one missing its types.
-    fn written_types(&self, d: DeclId, include_return: bool) -> Option<Vec<crate::ids::QualType>> {
+    fn written_types(
+        &self,
+        d: DeclId,
+        include_return: bool,
+        local_tparams: &mut HashSet<DeclId>,
+    ) -> Option<Vec<crate::ids::QualType>> {
         let ast = self.ast;
         let mut written = Vec::new();
         match ast.decls.get(d).kind() {
@@ -4401,45 +4696,226 @@ impl<'a, 'c> View<'a, 'c> {
                 written.push(ast.decls.typedef(d)?.underlying);
             }
             DeclKind::Function => {
-                if let Some(fn_ty) = ast.decls.get(d).ty()
-                    && is_written_typedef(ast, fn_ty)
-                {
-                    written.push(fn_ty);
-                    return Some(written);
-                }
-                let f = ast.decls.function(d)?;
-                for p in ast.lists.iter::<DeclId>(f.params) {
-                    step(1);
-                    let ty = ast.decls.param(p).and_then(|x| x.original_ty);
-                    written.push(ty.or_else(|| ast.decls.get(p).ty())?);
-                }
-                if include_return {
-                    let mut cur = ast.decls.get(d).ty()?;
-                    for _ in 0..STABLE_DEPTH {
-                        match ast.types.view(cur.ty()) {
-                            crate::types::TypeView::Function(p) => {
-                                written.push(p.ret);
-                                break;
-                            }
-                            crate::types::TypeView::Paren(inner)
-                            | crate::types::TypeView::Attributed { modified: inner, .. }
-                            | crate::types::TypeView::ExtQual { base: inner, .. } => {
-                                cur = inner;
-                            }
-                            _ => {
-                                written.push(cur);
-                                break;
-                            }
-                        }
-                    }
-                }
+                self.collect_fn_written_types(d, include_return, &mut written)?;
             }
-            // A function template's redeclarations also match by their
-            // template-heads (parameter kinds and types, constraints),
-            // which this walk does not read: not stable after the front.
+            DeclKind::FunctionTemplate => {
+                let info = ast.template_info(d)?;
+                let pattern = info.pattern?;
+                if ast.decls.get(pattern).kind() != DeclKind::Function {
+                    return None;
+                }
+                if ast.templates.param_list(info.params).depth != 0
+                    || ast.templates.trailing_requires.get(pattern).is_some()
+                {
+                    return None;
+                }
+                self.collect_template_head_types(info.params, 0, &mut written, local_tparams)?;
+                // `[temp.over.link]/4`: a function template's return type is
+                // part of its signature for redeclaration equivalence.
+                self.collect_fn_written_types(pattern, true, &mut written)?;
+            }
             _ => return None,
         }
         Some(written)
+    }
+
+    /// True when `d` is a function-template definition (has a body, or is
+    /// `= delete` / `= default` / otherwise marked as a definition on its
+    /// pattern).
+    fn is_fn_template_definition(ast: &Ast, d: DeclId) -> bool {
+        let Some(pat) = ast.template_info(d).and_then(|i| i.pattern) else {
+            return true;
+        };
+        ast.decls.get(pat).misc().is_definition()
+            || ast.decls.function(pat).is_some_and(|f| f.body.is_some())
+    }
+
+    fn is_fn_template_inline(ast: &Ast, d: DeclId) -> bool {
+        ast.template_info(d)
+            .and_then(|i| i.pattern)
+            .and_then(|pat| ast.decls.function(pat))
+            .is_some_and(|f| f.spec.is_inline())
+    }
+
+    /// Earliest start location across all openings of namespace `home`, or
+    /// `None` if `home` is the translation unit, any opening is from another
+    /// module/unit, or any opening lacks a known file expansion location.
+    fn namespace_earliest_opening_loc(&self, home: DeclId, loc_src: LocSource<'_>) -> Option<Loc> {
+        let ast = self.ast;
+        if ast.decls.get(home).kind() != DeclKind::Namespace {
+            return None;
+        }
+        let mut earliest: Option<Loc> = None;
+        for op in ast.redecls_of(home) {
+            step(1);
+            if ast.modules.owner(op).unit != 0 {
+                return None;
+            }
+            let raw = ast
+                .decl_extent(op)
+                .filter(|e| e.full.is_valid())
+                .map_or(ast.decls.get(op).loc(), |e| e.full.lo);
+            let exp = loc_src.expansion_loc(raw);
+            if !loc_src.is_known_file_loc(exp) {
+                return None;
+            }
+            if earliest.is_none_or(|eloc| loc_src.cmp_in_tu(exp, eloc).is_lt()) {
+                earliest = Some(exp);
+            }
+        }
+        earliest
+    }
+
+    /// True when the gained region `[gained_start, earliest_loc)` contains no
+    /// lookup, reference, `using`-declaration, friend, explicit specialization/
+    /// instantiation, or unresolved dependent reference that could newly see
+    /// `name` when a declaration moves earlier (WP-4783).
+    fn gained_region_has_no_lookup(
+        &self,
+        loc_src: LocSource<'_>,
+        name: DeclName,
+        gained_start: Loc,
+        earliest_loc: Loc,
+    ) -> bool {
+        if !loc_src.cmp_in_tu(gained_start, earliest_loc).is_lt() {
+            return true;
+        }
+        let Some(index) = self
+            .name_ref_index
+            .get_or_init(|| NameRefIndex::build(self.ast, loc_src).map(Box::new))
+            .as_deref()
+        else {
+            return false;
+        };
+        !index.has_any_in_half_open(loc_src, name, gained_start, earliest_loc)
+    }
+
+    /// Narrow admissibility guard for a moved `FunctionTemplate` declaration
+    /// `d` in [`View::stable_uncached`] (WP-4783):
+    /// - `d` must be non-defining, non-friend, non-local-extern, and stay in
+    ///   its own home namespace (`place == norm(Real(home))`).
+    /// - `d` must not be the sole surviving non-friend primary declaration of
+    ///   its template in `home` (definitions and sole primaries keep
+    ///   `NoEvidence`).
+    /// - Every existing use (call, constant evaluation, qualified friend,
+    ///   explicit specialization/instantiation) must retain a reachable
+    ///   declaration strictly before it, AND the reachable region must not
+    ///   grow over any lookup of `d`'s name (unqualified in `home`, qualified
+    ///   `home::name`, `using home::name`, partial ordering, or ADL call):
+    ///   - When the earliest original non-friend primary `earliest` stays
+    ///     untouched in place (matching `inline` if `d` is `inline`):
+    ///     - if `d` has an exact placement at or after `earliest`, the
+    ///       reachable region does not grow;
+    ///     - if `d` is placed before `earliest`, `[paste_loc, earliest_loc)`
+    ///       must hold no lookup of `d`'s name;
+    ///     - if `d` is unplaced, `[earliest_opening(home), earliest_loc)`
+    ///       must hold no lookup of `d`'s name (and namespace layout must be
+    ///       unchanged).
+    ///   - When `earliest == d` with an exact placement `paste_loc` at or
+    ///     before `earliest_loc`, `[paste_loc, earliest_loc)` must hold no
+    ///     lookup of `d`'s name.
+    fn moved_fn_template_reorder_safe(&self, d: DeclId, place: NsRef) -> bool {
+        let ast = self.ast;
+        if Self::is_fn_template_definition(ast, d)
+            || is_friend_decl(ast, d)
+            || ast.decls.get(d).misc().local_extern()
+        {
+            return false;
+        }
+        let home = self.member_home(d);
+        if place != self.norm(NsRef::Real(home)) {
+            return false;
+        }
+        let Some(loc_src) = self.loc_source() else {
+            return false;
+        };
+        let mut earliest: Option<(DeclId, Loc, Loc)> = None;
+        let mut has_other_surviving_primary = false;
+        for r in ast.redecls_of(d) {
+            step(1);
+            let node = ast.decls.get(r);
+            if node.has(DeclFlags::INVALID)
+                || node.misc().local_extern()
+                || is_friend_decl(ast, r)
+                || ast.spec_info(r).is_some()
+                || semantic_namespace(ast, r) != home
+            {
+                continue;
+            }
+            if ast.modules.owner(r).unit != 0 {
+                return false;
+            }
+            let raw_loc =
+                ast.decl_extent(r).filter(|e| e.full.is_valid()).map_or(node.loc(), |e| e.full.lo);
+            let r_loc = loc_src.expansion_loc(raw_loc);
+            if !loc_src.is_known_file_loc(r_loc) {
+                return false;
+            }
+            if r != d && self.place_of(r) == Some(place) {
+                has_other_surviving_primary = true;
+            }
+            if earliest.is_none_or(|(_, _, eloc)| loc_src.cmp_in_tu(r_loc, eloc).is_lt()) {
+                earliest = Some((r, raw_loc, r_loc));
+            }
+        }
+        if !has_other_surviving_primary {
+            return false;
+        }
+        let Some((earliest_decl, earliest_raw, earliest_loc)) = earliest else {
+            return false;
+        };
+        let name = ast.decls.get(d).name();
+        let exact_paste = (!self.layout && self.rename_layout.is_none())
+            .then(|| self.exact.as_ref().and_then(|ex| ex.placement(d)))
+            .flatten()
+            .map(|raw| loc_src.expansion_loc(raw))
+            .filter(|&loc| loc_src.is_known_file_loc(loc));
+
+        if earliest_decl != d && !self.in_remove(earliest_decl) && !self.is_moved(earliest_decl) {
+            // Guard `[dcl.inline]/6`: do not move an `inline` redeclaration
+            // when `earliest_decl` itself was not declared `inline`.
+            if Self::is_fn_template_inline(ast, d)
+                && !Self::is_fn_template_inline(ast, earliest_decl)
+            {
+                return false;
+            }
+            if let Some(paste_loc) = exact_paste {
+                if !loc_src.cmp_in_tu(paste_loc, earliest_loc).is_lt() {
+                    // Placed at or after `earliest_decl`: reachable region
+                    // `[earliest_loc, EOF)` does not grow.
+                    return true;
+                }
+                // Placed before `earliest_decl`: require a literal file locus
+                // on `earliest_decl` and no lookup of `name` in
+                // `[paste_loc, earliest_loc)`.
+                return earliest_raw.is_file()
+                    && self.gained_region_has_no_lookup(loc_src, name, paste_loc, earliest_loc);
+            }
+            // Unplaced: paste may land as early as `home`'s earliest opening.
+            if self.layout
+                || self.rename_layout.is_some()
+                || !self.cf.rehome_ns.is_empty()
+                || !self.cf.new_ns.is_empty()
+                || !earliest_raw.is_file()
+            {
+                return false;
+            }
+            let Some(opening_start) = self.namespace_earliest_opening_loc(home, loc_src) else {
+                return false;
+            };
+            return self.gained_region_has_no_lookup(loc_src, name, opening_start, earliest_loc);
+        }
+        if earliest_decl == d
+            && let Some(paste_loc) = exact_paste
+            && !loc_src.cmp_in_tu(earliest_loc, paste_loc).is_lt()
+        {
+            if !loc_src.cmp_in_tu(paste_loc, earliest_loc).is_lt() {
+                return true;
+            }
+            return earliest_raw.is_file()
+                && self.gained_region_has_no_lookup(loc_src, name, paste_loc, earliest_loc);
+        }
+        false
     }
 
     /// [`View::stable_result`]'s answer: `Err` names the refusing rule.
@@ -4456,11 +4932,18 @@ impl<'a, 'c> View<'a, 'c> {
             tally(arm::R0);
             return Ok(());
         }
+        if moved
+            && ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+            && !self.moved_fn_template_reorder_safe(d, place)
+        {
+            return Err(rule::NOT_SIGNATURE);
+        }
         let full = match ast.decl_extent(d) {
             Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
             _ => return Err(rule::NO_TABLE),
         };
-        let Some(written) = self.written_types(d, opts.include_return) else {
+        let mut local_tparams = HashSet::new();
+        let Some(written) = self.written_types(d, opts.include_return, &mut local_tparams) else {
             return Err(rule::NOT_SIGNATURE);
         };
         // Table B. An operand (`decltype`, `typeof`, a splice), a
@@ -4474,9 +4957,11 @@ impl<'a, 'c> View<'a, 'c> {
         if written.iter().any(|&q| self.written_scan(q, 0, &mut scan)) {
             return Err(rule::FORM);
         }
-        if opts.include_return
-            && ast.decls.get(d).kind() == DeclKind::Function
-            && let Some(fn_ty) = ast.decls.get(d).ty()
+        let check_exc =
+            opts.include_return || ast.decls.get(d).kind() == DeclKind::FunctionTemplate;
+        if check_exc
+            && let Some(fn_d) = fn_decl_of(ast, d)
+            && let Some(fn_ty) = ast.decls.get(fn_d).ty()
             && let Some(p) = ast.types.proto(fn_ty)
         {
             match ast.types.exc_spec(p) {
@@ -4500,10 +4985,17 @@ impl<'a, 'c> View<'a, 'c> {
         if let Some(drop_id) = TEST_DROP_STABLE_ROW.with(Cell::get) {
             rows.retain(|&(_, id)| id != drop_id);
         }
-        let me = ast.first(d);
+        let me = ast.first(ast.described_template(d).unwrap_or(d));
         if any_bases {
-            let checked_names =
-                self.collect_checked_names(loc_src, d, me, &rows, &scan, opts.skip_span)?;
+            let checked_names = self.collect_checked_names(
+                loc_src,
+                d,
+                me,
+                &local_tparams,
+                &rows,
+                &scan,
+                opts.skip_span,
+            )?;
             self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
         }
         let allowed_tags =
@@ -4514,6 +5006,7 @@ impl<'a, 'c> View<'a, 'c> {
             loc_src,
             d,
             me,
+            &local_tparams,
             moved,
             place,
             opts,
@@ -4530,6 +5023,7 @@ impl<'a, 'c> View<'a, 'c> {
         loc_src: LocSource<'_>,
         d: DeclId,
         me: DeclId,
+        local_tparams: &HashSet<DeclId>,
         moved: bool,
         place: NsRef,
         opts: StableOpts,
@@ -4563,12 +5057,12 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 return Err(rule::NO_ENTITY);
             };
-            if ast.first(entity) == me {
+            if Self::is_own_decl(ast, entity, me) {
                 // Its own declarator-id.
                 tally(arm::OWN);
                 continue;
             }
-            if self.local_to(entity, d) {
+            if self.local_to_with(entity, d, Some(local_tparams)) {
                 tally(arm::LOCAL);
                 continue;
             }
@@ -4601,11 +5095,13 @@ impl<'a, 'c> View<'a, 'c> {
     /// outside bodies, default arguments, `skip_span`, the declarator-id `me`,
     /// and parameters local to `d`) that rule K′ must check against enclosing
     /// classes' bases.
+    #[allow(clippy::too_many_arguments)]
     fn collect_checked_names(
         &self,
         loc_src: LocSource<'_>,
         d: DeclId,
         me: DeclId,
+        local_tparams: &HashSet<DeclId>,
         rows: &[(Loc, WrittenRefId)],
         scan: &Scan,
         skip_span: Option<Span>,
@@ -4632,7 +5128,9 @@ impl<'a, 'c> View<'a, 'c> {
                 continue;
             }
             let Some(entity) = wref.entity else { continue };
-            if ast.first(entity) == me || self.local_to(entity, d) {
+            if Self::is_own_decl(ast, entity, me)
+                || self.local_to_with(entity, d, Some(local_tparams))
+            {
                 continue;
             }
             if wref.qualifier.link() == QualLink::None
@@ -5434,6 +5932,7 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::Using { underlying: p, .. }
             | TypeView::Attributed { modified: p, .. }
             | TypeView::Decayed { original: p, .. }
+            | TypeView::PackExpansion { pattern: p, .. }
             | TypeView::SubstTemplateTypeParm { replacement: p, .. } => {
                 self.written_scan(p, next, scan)
             }
@@ -5624,19 +6123,72 @@ impl<'a, 'c> View<'a, 'c> {
         true
     }
 
+    /// True when `entity` is `me`'s own declaration (including a template
+    /// declaration and its described pattern).
+    fn is_own_decl(ast: &Ast, entity: DeclId, me: DeclId) -> bool {
+        let ent = ast.described_template(entity).unwrap_or(entity);
+        ast.first(ent) == me
+    }
+
+    fn template_param_in_list(
+        ast: &Ast,
+        list: crate::ids::TemplateParamListId,
+        target: DeclId,
+        depth: u32,
+    ) -> bool {
+        if depth >= STABLE_DEPTH {
+            return false;
+        }
+        let pl = ast.templates.param_list(list);
+        for p in ast.lists.iter::<DeclId>(pl.params) {
+            step(1);
+            if p == target {
+                return true;
+            }
+            if ast.decls.get(p).kind() == DeclKind::TemplateTemplateParm
+                && let Some(inner) = ast.template_parm(p).and_then(|i| i.params)
+                && Self::template_param_in_list(ast, inner, target, depth + 1)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// True when declaration `e`, found by a name signature `s` writes,
     /// is local to `s` wherever `s` is written: a parameter or template
-    /// parameter written inside `s`. Nothing else is skipped: a class an
-    /// elaborated-type-specifier names or declares there is checked (E1,
-    /// E2).
+    /// parameter written inside `s` (for a template `s`, including its
+    /// pattern's function parameters and its own template parameter lists).
+    /// Nothing else is skipped: a class an elaborated-type-specifier names or
+    /// declares there is checked (E1, E2).
     fn local_to(&self, e: DeclId, s: DeclId) -> bool {
-        matches!(
-            self.ast.decls.get(e).kind(),
-            DeclKind::ParmVar
-                | DeclKind::TemplateTypeParm
-                | DeclKind::NonTypeTemplateParm
-                | DeclKind::TemplateTemplateParm
-        ) && self.declared_within(e, s)
+        self.local_to_with(e, s, None)
+    }
+
+    fn local_to_with(&self, e: DeclId, s: DeclId, local_tparams: Option<&HashSet<DeclId>>) -> bool {
+        let ast = self.ast;
+        match ast.decls.get(e).kind() {
+            DeclKind::ParmVar => {
+                self.declared_within(e, s)
+                    || ast
+                        .template_info(s)
+                        .and_then(|i| i.pattern)
+                        .is_some_and(|pat| self.declared_within(e, pat))
+            }
+            DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm => {
+                if let Some(tparams) = local_tparams {
+                    tparams.contains(&e) || self.declared_within(e, s)
+                } else {
+                    self.declared_within(e, s)
+                        || ast
+                            .template_info(s)
+                            .is_some_and(|i| Self::template_param_in_list(ast, i.params, e, 0))
+                }
+            }
+            _ => false,
+        }
     }
 
     /// True when declaration `e` is written inside `s` (its lexical
@@ -6517,7 +7069,7 @@ impl<'a, 'c> View<'a, 'c> {
         let rows = self
             .with_coverage(loc_src, |cov| cov.rows_covering(ast, loc_src, fd, ext.full))
             .ok_or(fd)?;
-        let me = ast.first(fd);
+        let me = ast.first(ast.described_template(fd).unwrap_or(fd));
         for (pos, id) in rows {
             step(1);
             if loc_src.cmp_in_tu(pos, start_lo).is_lt() {
@@ -6541,7 +7093,7 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 return Err(fd);
             };
-            if ast.first(entity) == me || self.local_to(entity, fd) {
+            if Self::is_own_decl(ast, entity, me) || self.local_to(entity, fd) {
                 continue;
             }
             // Only unqualified names (including injected-class-names and the

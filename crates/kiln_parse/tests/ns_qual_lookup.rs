@@ -4248,7 +4248,11 @@ impl Gen {
         let t = self.tok();
         let a = self.carrier(in_b);
         if self.r.below(10) == 0 {
-            format!("template <class X> void {t} {name}(X, {a});")
+            if self.r.below(2) == 0 {
+                format!("template <class X> requires true void {t} {name}(X, {a});")
+            } else {
+                format!("template <class X> void {t} {name}(X, {a});")
+            }
         } else if self.r.below(4) == 0 {
             let b = self.carrier(in_b);
             format!("void {t} {name}({a}, {b});")
@@ -6033,8 +6037,14 @@ fn counterfactual_negative_twins() {
         Twin {
             tag: "not-signature",
             src: "struct S {}; namespace A { typedef int S; }
-                  namespace B { template<class X> void f(X, S); template<class X> void f(X, int); }",
+                  namespace B { template<class X> requires true void f(X, S); template<class X> requires true void f(X, int); }",
             from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-not-signature", live: true,
+        },
+        Twin {
+            tag: "fn-template-delta",
+            src: "struct S {}; namespace A { typedef int S; }
+                  namespace B { template<class X> void f(X, S); template<class X> void f(X, int); }",
+            from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-A:delta", live: true,
         },
         Twin {
             tag: "K-base-found-member",
