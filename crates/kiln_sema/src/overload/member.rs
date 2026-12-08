@@ -265,16 +265,17 @@ impl Sema<'_, '_> {
         let this = self.builder().this_expr(this_ty, true, loc);
         if self.ast.types.is_dependent(obj_ty) {
             // [temp.dep.expr]/3: `this` is type-dependent.
+            // [temp.dep.type]: bind unqualified members found in a
+            // non-dependent base to that base at definition time (WP-4802).
             let b = crate::conv::decay_dependent(self, this);
-            return Some(self.builder().dependent_member(
-                Some(b),
-                true,
-                name,
-                false,
-                nns,
-                targs,
-                loc,
-            ));
+            let e = self.builder().dependent_member(Some(b), true, name, false, nns, targs, loc);
+            if nns.is_none() {
+                let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
+                if let Some(owner) = self.bound_non_dependent_base_owner(class, &via) {
+                    self.ast.note_dependent_using_owner(e, owner);
+                }
+            }
+            return Some(e);
         }
         // [class.access.base]/5: a qualified name is named in its
         // qualifier's class, an unqualified one in the class of `*this`.
@@ -299,6 +300,56 @@ impl Sema<'_, '_> {
             targs,
         };
         Some(self.build_member_overload(set, loc))
+    }
+
+    /// When `class` has a dependent base and every found declaration `via` of
+    /// an unqualified member lookup comes from a single non-dependent base
+    /// class `B` of `class` (not `class` itself), returns `Some(B)` so
+    /// instantiation looks up in `B` instead of re-searching dependent bases
+    /// (`[temp.dep.type]`, `[temp.res.general]`, WP-4802).
+    pub(crate) fn bound_non_dependent_base_owner(
+        &self,
+        class: DeclId,
+        via: &[DeclId],
+    ) -> Option<DeclId> {
+        if !self.has_dependent_bases(class) {
+            return None;
+        }
+        self.single_inherited_base_owner(class, via)
+    }
+
+    /// When every found declaration `via` (non-empty) of an unqualified member
+    /// lookup belongs to a single base `CXXRecord` `B` distinct from `class`,
+    /// returns `Some(B)` (its definition when available). Used both at
+    /// definition time (`bound_non_dependent_base_owner`) and across
+    /// multi-level template/generic-lambda substitutions where `class` is
+    /// already instantiated (`[temp.dep.type]`, WP-4802).
+    pub(crate) fn single_inherited_base_owner(
+        &self,
+        class: DeclId,
+        via: &[DeclId],
+    ) -> Option<DeclId> {
+        if via.is_empty() {
+            return None;
+        }
+        let class_first = self.ast.first(class);
+        let mut owner: Option<DeclId> = None;
+        for &v in via {
+            let ctx = self.ast.decls.get(v).ctx()?;
+            if self.kind_of(ctx) != DeclKind::CXXRecord {
+                return None;
+            }
+            let ctx_first = self.ast.first(ctx);
+            if ctx_first == class_first {
+                return None;
+            }
+            match owner {
+                None => owner = Some(self.ast.definition(ctx).unwrap_or(ctx)),
+                Some(prev) if self.ast.first(prev) != ctx_first => return None,
+                Some(_) => {}
+            }
+        }
+        owner
     }
 
     /// Whether every candidate of `cands` is a member function (template)

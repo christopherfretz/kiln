@@ -240,3 +240,56 @@ fn queries_agree_with_view_on_every_kind() {
         check(&c, r);
     }
 }
+
+/// WP-4824: `canonical_keeping_arg_exprs` strips use-site sugar (typedefs,
+/// alias specializations, parameter decls) with identical canonical type
+/// identity while preserving `ArgView::Expr` + profile (and restoring an
+/// `ArgView::Profile` whose profile records an expression).
+#[test]
+fn canonical_keeping_arg_exprs_preserves_expr_and_identity() {
+    use super::args::{ArgView, TemplateArg};
+    use super::kinds::TagKeyword;
+    use super::nns::Nns;
+    use crate::ids::{DeclId, ExprId};
+    use kiln_source::symbol::Symbol;
+
+    let mut c = TypeContext::new(TargetTypes::default());
+    let expr = ExprId::new(7);
+    let profile = c.profile(&[1, 2, 3], expr, TypeFlags::DEPENDENT_INSTANTIATION);
+    let td = QualType::unqual(c.typedef_type(DeclId::new(10), QualType::VOID));
+    let en = c.template_name_of(DeclId::new(20));
+    let args = c.arg_list(&[TemplateArg::expr(expr, Some(profile)), TemplateArg::ty(td)]);
+    let en_spec = c.template_specialization(en, args, None, false);
+    let nns = c.nns(Nns::Type { prefix: None, ty: en_spec, template_kw: false });
+    let dep = c.dependent_name(TagKeyword::Typename, nns, Symbol::from_index(5));
+    let ifs = c.template_name_of(DeclId::new(21));
+    let ttp = QualType::unqual(c.template_type_parm(DeclId::new(22), 0, 0, false));
+    let ifs_args = c.arg_list(&[TemplateArg::ty(ttp)]);
+    let alias_ty = c.template_specialization(ifs, ifs_args, Some(dep), true);
+    let ptr_alias = c.pointer_to(alias_ty);
+
+    let kept = c.canonical_keeping_arg_exprs(ptr_alias);
+    assert_eq!(c.canonical(kept), c.canonical(ptr_alias));
+
+    let TypeView::Pointer(inner) = c.view(kept.ty()) else {
+        panic!("expected pointer, got {:?}", c.view(kept.ty()));
+    };
+    let TypeView::DependentName { nns: kept_nns, .. } = c.view(inner.ty()) else {
+        panic!("expected DependentName, got {:?}", c.view(inner.ty()));
+    };
+    let Nns::Type { ty: kept_en, .. } = c.nns_view(kept_nns) else {
+        panic!("expected Nns::Type, got {:?}", c.nns_view(kept_nns));
+    };
+    let TypeView::TemplateSpecialization { args: kept_args, .. } = c.view(kept_en.ty()) else {
+        panic!("expected TemplateSpecialization, got {:?}", c.view(kept_en.ty()));
+    };
+    let list = c.args(kept_args);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].view(), ArgView::Expr { expr, profile: Some(profile) });
+    assert_eq!(c.canonical_arg(list[0]), TemplateArg::profile(profile));
+    assert_eq!(list[1].view(), ArgView::Type(QualType::VOID));
+
+    // Also restores `ArgView::Profile(profile)` back to `ArgView::Expr`.
+    let restored = c.canonical_keeping_arg_exprs(c.canonical(ptr_alias));
+    assert_eq!(restored, kept);
+}

@@ -120,7 +120,7 @@ token-less  72:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6
 token-less  72:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
 token-less  72:12  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
 token-less  73:3  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
-token-less  73:3  operator-co-await -> MemAw::operator co_await@33:9 in=direct_coro@69:6 how=member routes=none
+token-less  73:3  operator-co-await -> MemAw::operator co_await@33:9 in=direct_coro@69:6 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none
 token-less  73:3  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
 token-less  73:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
 token-less  73:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
@@ -155,7 +155,7 @@ token-less  83:11  promise-return-void -> TransTask::promise_type::return_void@6
 token-less  83:11  promise-unhandled-exception -> TransTask::promise_type::unhandled_exception@65:10 in=transform_coro@83:11 how=member
 token-less  84:3  builtin-conversion -> (builtin) in=transform_coro@83:11 how=builtin
 token-less  84:3  await-transform -> TransTask::promise_type::await_transform@63:11 in=transform_coro@83:11 how=member
-token-less  84:3  operator-co-await -> MemAw::operator co_await@33:9 in=transform_coro@83:11 how=member routes=none
+token-less  84:3  operator-co-await -> MemAw::operator co_await@33:9 in=transform_coro@83:11 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none
 token-less  84:3  await-ready -> Ready::await_ready@28:8 in=transform_coro@83:11 how=member
 token-less  84:3  await-suspend -> Ready::await_suspend@29:8 in=transform_coro@83:11 how=member
 token-less  84:3  await-resume -> Ready::await_resume@30:7 in=transform_coro@83:11 how=member
@@ -198,7 +198,7 @@ token-less  102:29  promise-unhandled-exception -> VoidTask::promise_type::unhan
 token-less  102:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@98:10 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
 token-less  103:3  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=builtin
 token-less  103:3  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=builtin
-token-less  103:3  operator-co-await -> MemAw::operator co_await@33:9 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member routes=none
+token-less  103:3  operator-co-await -> MemAw::operator co_await@33:9 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none
 token-less  103:3  operator-co-await -> (builtin) in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
 token-less  103:3  operator-co-await -> aw_ns::operator co_await@37:7 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=adl adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=adl-ns(aw_ns@35:11->aw_ns::operator co_await@37:7)
 token-less  103:3  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member

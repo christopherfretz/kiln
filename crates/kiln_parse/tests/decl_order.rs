@@ -517,7 +517,8 @@ DEF_BODY(void run_arg() { using namespace legacy::detail; })
     .expect("out_of_line_and_base.cpp compiles");
 }
 
-/// Verifies `DeclOrder::locus_order` structural laws over every pair in `ds`:
+/// Verifies `DeclOrder::locus_order` structural laws (`[basic.scope.pdecl]`)
+/// over every pair in `ds`:
 /// antisymmetry, `Some(Equal) <=> a == b`, and Tier (i) consistency.
 fn assert_locus_order_laws(order: &kiln_ast::decl_order::DeclOrder<'_>, ds: &[DeclId]) {
     use std::cmp::Ordering;
@@ -593,10 +594,12 @@ fn with_tu_files<R>(
     check(&tu, &sm, &find)
 }
 
-/// WP-4760 acceptance tests 1–3: collapsed class body (WP-4756 repro),
-/// collapsed multi-file enum-base (`mac.h` + `use.h`), and collapsed trailing
-/// requires-clause in one macro expansion — `contains` is false for every decl
-/// inside the exempt region and `locus_order` never answers a false order.
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]`, `[dcl.enum]`, `[temp.pre]` for exempt regions;
+/// spec/ast.md §19): collapsed class body, collapsed multi-file enum-base
+/// (`mac.h` + `use.h`), and collapsed trailing requires-clause in one macro
+/// expansion — `contains` is false for every decl inside the exempt region and
+/// `locus_order` never answers a false order.
 #[test]
 fn wp4760_collapsed_class_enum_base_and_requires_clause() {
     use std::cmp::Ordering;
@@ -671,8 +674,10 @@ template <class T> void tf_plain(T tp) requires requires(T up) { up; [] { using 
     .expect("requires-clause repro compiles");
 }
 
-/// WP-4760 acceptance tests 4–5: nested class in one macro expansion (plus
-/// nested-macro and token-pasted expansions) and macro-closed class.
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]` and `[dcl.enum]` for exempt regions; spec/ast.md §19):
+/// nested class in one macro expansion (plus nested-macro and token-pasted
+/// expansions) and macro-closed class.
 #[test]
 fn wp4760_nested_pasted_and_macro_closed_classes() {
     use std::cmp::Ordering;
@@ -750,9 +755,11 @@ namespace N { struct S { CLOSE(f)
     .expect("macro-closed class compiles");
 }
 
-/// WP-4760 acceptance tests 6–7: default-arg lambda (`Some(Less)` for
-/// `(directive, f)`, both plain and macro) and plain inline member directive
-/// vs earlier/later namespace-scope functions (Tier (ii)).
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]` for class-body exempt regions; spec/ast.md §19):
+/// default-arg lambda (`Some(Less)` for `(directive, f)`, both plain and macro)
+/// and plain inline member directive vs earlier/later namespace-scope functions
+/// (Tier (ii)).
 #[test]
 fn wp4760_default_arg_lambda_and_tier2_plain_member() {
     use std::cmp::Ordering;
@@ -807,9 +814,11 @@ void later();
     .expect("plain inline member compiles");
 }
 
-/// WP-4760 acceptance test 8: a seeded misorder in a collapsed macro region is
-/// caught by `DeclOrder::violations()`, and `violations()` uses the exact same
-/// membership as `contains()`.
+/// WP-4760 (`[basic.scope.pdecl]` for declaration order and loci;
+/// `[class.mem.general]` and `[dcl.enum]` for exempt regions; spec/ast.md §19):
+/// a seeded misorder in a collapsed macro region is caught by
+/// `DeclOrder::violations()`, and `violations()` uses the exact same membership
+/// as `contains()`.
 #[test]
 fn wp4760_violations_catches_seeded_misorder_in_collapsed_region() {
     let parse_mut = |name: &str, src: &str| {

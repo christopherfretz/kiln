@@ -1319,9 +1319,56 @@ impl TokenLessRole {
     }
 }
 
+/// [`TokenLessSelection::flags`]: a pattern-level row for a dependent
+/// construct (e.g., a dependent `CXXForRangeStmt`'s five implicit calls),
+/// recording definition-context lookup routes prior to instantiation
+/// (spec/ast.md §18.15.2, WP-4786).
+pub const TOKEN_LESS_DEPENDENT: u8 = 0x04;
+
 /// [`TokenLessSelection::flags`]: a dropped entry (SFINAE rollback); never
 /// seen through the read API.
 pub const TOKEN_LESS_DEAD: u8 = 0x80;
+
+/// Known deliberate divergence between Kiln and Clang on a construct in the
+/// translation unit (spec/ast.md §18.15.6, WP-3824 / WP-4786).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum KnownDivergenceKind {
+    /// A dependent range-for statement resolved `!=`, `++`, or `*` via
+    /// definition-context ordinary lookup (`[stmt.ranged]/1`,
+    /// `[over.match.oper]/3.2`, `[temp.dep.candidate]`) to a declaration that
+    /// Clang 19/22's instantiation-scope lookup cannot see (matching GCC).
+    RangeForDefinitionLookup = 0,
+}
+
+impl KnownDivergenceKind {
+    /// Human-readable spelling for dumps and diagnostics.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            KnownDivergenceKind::RangeForDefinitionLookup => "range-for-definition-lookup",
+        }
+    }
+
+    /// Decodes a `u8` tag carried in a module image.
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(KnownDivergenceKind::RangeForDefinitionLookup),
+            _ => None,
+        }
+    }
+}
+
+/// One recorded unit-level known Clang divergence (spec/ast.md §18.15.6,
+/// WP-3824 / WP-4786).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct KnownDivergence {
+    /// Which deliberate divergence occurred.
+    pub kind: KnownDivergenceKind,
+    /// Source location of the pattern construct.
+    pub loc: Loc,
+    /// The pattern declaration selected by Kiln's lookup, if any.
+    pub entity: Option<DeclId>,
+}
 
 /// One token-less selection (spec/ast.md §18.15, WP-3706; 48 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -1361,8 +1408,18 @@ pub struct TokenLessSelection {
     pub role: TokenLessRole,
     /// How lookup found `entity` (§18.7.2).
     pub how: RefLookup,
-    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`TOKEN_LESS_DEAD`].
+    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`TOKEN_LESS_DEPENDENT`],
+    /// [`TOKEN_LESS_DEAD`].
     pub flags: u8,
+}
+
+impl TokenLessSelection {
+    /// True when this row is a pattern-level row for a dependent construct
+    /// ([`TOKEN_LESS_DEPENDENT`]).
+    #[inline]
+    pub const fn is_dependent(&self) -> bool {
+        self.flags & TOKEN_LESS_DEPENDENT != 0
+    }
 }
 
 /// A rebuilt overload set whose resolution's rows are collected after
@@ -1562,6 +1619,23 @@ pub struct WrittenRefs {
     /// ([`Self::pin_token_less_since`]), ascending: claims skip them.
     /// Parse-time only (no claim crosses a snapshot), so not carried.
     token_less_pinned: Vec<u32>,
+    /// Definition-context ordinary lookup routes of dependent range-for
+    /// statements, keyed by `(pattern_stmt, candidate_first_decl)`
+    /// (§18.15.2, WP-4786). Empty when recording is off.
+    stmt_ord_routes: HashMap<(StmtId, DeclId), RouteSetId>,
+    /// Using-directive through which definition-context ordinary lookup found
+    /// a candidate for a dependent range-for statement, keyed by
+    /// `(pattern_stmt, candidate_first_decl)` (§18.15.2, WP-4786).
+    stmt_udirs: HashMap<(StmtId, DeclId), DeclId>,
+    /// Maps a still-dependent rebuilt `CXXForRangeStmt` (e.g., inside a
+    /// nested template or generic lambda) back to its root pattern
+    /// `CXXForRangeStmt` (§18.15.2, WP-4786).
+    stmt_pattern_origins: HashMap<StmtId, StmtId>,
+    /// Opt-in unit-level list of known deliberate divergences from Clang
+    /// (§18.15.6, WP-3824 / WP-4786), deduplicated in recording order.
+    known_divergences: Vec<KnownDivergence>,
+    /// Deduplication index for [`Self::known_divergences`]. Rebuilt on restore.
+    known_divergence_seen: FxHashSet<KnownDivergence>,
     /// Contiguous ranges of `entries` belonging to friend template-heads
     /// (`(head, start, len)`, sorted by `TemplateParamListId`; spec/ast.md
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
@@ -1599,10 +1673,6 @@ pub struct WrittenRefs {
     /// WP-4730). Parse-time / verify-only; never carried in snapshots or
     /// module images.
     failed_unqual_member_calls: FxHashSet<WrittenRefId>,
-    /// Entries (or template-pattern entries) whose unqualified implicit-`this`
-    /// member call succeeded (spec/ast.md §18.16.1, WP-4789). Parse-time /
-    /// verify-only; never carried in snapshots or module images.
-    unqual_member_calls: FxHashSet<WrittenRefId>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1680,6 +1750,18 @@ struct SubstTable {
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
+    /// Completed dependent runs withheld by the coverage policy across all
+    /// dependent-capable kinds (`DefaultArg`, `Alias`, `NttpType`; parse-local).
+    withheld_runs: u32,
+    /// Dependent runs that committed with no qualifying rows, delegations, or
+    /// misses (parse-local census counter, WP-4666 / WP-4787).
+    inert_key_commits: u32,
+    /// Dependent runs that committed with `SUBST_NO_ACCOUNT` (parse-local
+    /// census counter, WP-4666 / WP-4787).
+    dependent_no_account_commits: u32,
+    /// Non-committing failed/aborted runs that skipped re-marking at least one
+    /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
+    failed_run_no_remark: u32,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -3380,28 +3462,6 @@ impl WrittenRefs {
         &self.failed_unqual_member_calls
     }
 
-    /// Records that entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call (spec/ast.md
-    /// §18.16.1, WP-4789).
-    #[inline]
-    pub fn note_unqual_member_call(&mut self, id: WrittenRefId) {
-        self.unqual_member_calls.insert(id);
-    }
-
-    /// True if entry `id` (or template pattern entry `id`) resolved as a
-    /// successful unqualified implicit-`this` member call.
-    #[inline]
-    pub fn is_unqual_member_call(&self, id: WrittenRefId) -> bool {
-        self.unqual_member_calls.contains(&id)
-    }
-
-    /// The entries recorded as successful unqualified implicit-`this` member
-    /// calls.
-    #[inline]
-    pub fn unqual_member_calls(&self) -> &FxHashSet<WrittenRefId> {
-        &self.unqual_member_calls
-    }
-
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -3844,6 +3904,14 @@ impl WrittenRefs {
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
         self.extra.entry(id).or_default().routes = Some(set);
+    }
+
+    /// Removes the lookup-route record attached to entry `id`, if any (used by
+    /// verifier sabotage tests).
+    pub fn clear_routes(&mut self, id: WrittenRefId) {
+        if let Some(x) = self.extra.get_mut(&id) {
+            x.routes = None;
+        }
     }
 
     /// The interned lookup-route record id of entry `id`, if recorded.
@@ -4513,6 +4581,21 @@ impl WrittenRefs {
         }
     }
 
+    /// Preserves any entry already recorded for `x` in `spec_last` or
+    /// `subst.last` on the watch stack until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), so nested resolutions
+    /// (call arguments or lazy instantiations before `act_on_call`) cannot
+    /// overwrite them.
+    pub fn preserve_spec_last(&mut self, x: ExprId) -> bool {
+        let spec = self.spec_last.filter(|&(e, _)| e == x).map(|(_, id)| id);
+        let key = self.subst.last.filter(|&(e, _, _)| e == x).map(|(_, s, i)| (s, i));
+        if spec.is_none() && key.is_none() {
+            return false;
+        }
+        self.spec_watch.push(SpecWatch { set: x, spec, key });
+        true
+    }
+
     /// The innermost watch of the overload set `x`.
     #[inline]
     fn watch_of(&mut self, x: ExprId) -> Option<&mut SpecWatch> {
@@ -4809,7 +4892,7 @@ impl WrittenRefs {
             let updated = TokenLessSelection { holder: Some(holder), ..r };
             if self.token_less_seen.contains_key(&updated) {
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
             } else {
                 self.token_less[i] = updated;
@@ -4824,14 +4907,20 @@ impl WrittenRefs {
     }
 
     #[inline]
-    fn inc_token_less_pattern(&mut self, key: TokenLessKey) {
-        *self.token_less_pattern.entry(key).or_insert(0) += 1;
+    fn inc_token_less_pattern(&mut self, r: &TokenLessSelection) {
+        if r.flags & TOKEN_LESS_DEPENDENT != 0 {
+            return;
+        }
+        *self.token_less_pattern.entry(Self::token_less_key(r)).or_insert(0) += 1;
     }
 
     #[inline]
-    fn dec_token_less_pattern(&mut self, key: TokenLessKey) {
+    fn dec_token_less_pattern(&mut self, r: &TokenLessSelection) {
+        if r.flags & TOKEN_LESS_DEPENDENT != 0 {
+            return;
+        }
         if let std::collections::hash_map::Entry::Occupied(mut e) =
-            self.token_less_pattern.entry(key)
+            self.token_less_pattern.entry(Self::token_less_key(r))
         {
             let count = e.get_mut();
             if *count <= 1 {
@@ -4913,7 +5002,7 @@ impl WrittenRefs {
             return false;
         }
         let idx = self.token_less.len() as u32;
-        self.inc_token_less_pattern(Self::token_less_key(&row));
+        self.inc_token_less_pattern(&row);
         self.index_token_less_cause(row.cause, idx);
         self.token_less.push(row);
         self.token_less_seen.insert(row, idx);
@@ -4960,7 +5049,7 @@ impl WrittenRefs {
         updated.cause = new;
         if self.token_less_seen.contains_key(&updated) {
             self.token_less[i].flags |= TOKEN_LESS_DEAD;
-            self.dec_token_less_pattern(Self::token_less_key(&r));
+            self.dec_token_less_pattern(&r);
         } else {
             self.token_less[i] = updated;
             self.token_less_seen.insert(updated, idx);
@@ -5009,7 +5098,7 @@ impl WrittenRefs {
                     self.token_less_seen.remove(&r);
                 }
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, i as u32);
             }
         }
@@ -5031,7 +5120,7 @@ impl WrittenRefs {
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 let mut updated = r;
                 updated.spec = Some(to);
                 if self.token_less_seen.contains_key(&updated) {
@@ -5040,7 +5129,7 @@ impl WrittenRefs {
                 } else {
                     self.token_less[i] = updated;
                     self.token_less_seen.insert(updated, i as u32);
-                    self.inc_token_less_pattern(Self::token_less_key(&updated));
+                    self.inc_token_less_pattern(&updated);
                 }
             }
         }
@@ -5098,6 +5187,124 @@ impl WrittenRefs {
         self.route_state_of(r.routes)
     }
 
+    /// Records the definition-context ordinary lookup routes of candidate
+    /// `cand` (its first declaration) for dependent range-for statement `stmt`
+    /// (§18.15.2, WP-4786).
+    pub fn note_stmt_ord_routes(&mut self, stmt: StmtId, cand: DeclId, rs: RouteSetId) {
+        if self.on {
+            self.stmt_ord_routes.entry((stmt, cand)).or_insert(rs);
+        }
+    }
+
+    /// The definition-context ordinary lookup routes of candidate `cand` (its
+    /// first declaration) for dependent range-for statement `stmt`, if stored.
+    pub fn stmt_ord_routes(&self, stmt: StmtId, cand: DeclId) -> Option<RouteSetId> {
+        self.stmt_ord_routes.get(&(stmt, cand)).copied()
+    }
+
+    /// Records the using-directive through which definition-context ordinary
+    /// lookup found candidate `cand` (its first declaration) for dependent
+    /// range-for statement `stmt` (§18.15.2, WP-4786).
+    pub fn note_stmt_udir(&mut self, stmt: StmtId, cand: DeclId, udir: DeclId) {
+        if self.on {
+            self.stmt_udirs.entry((stmt, cand)).or_insert(udir);
+        }
+    }
+
+    /// The using-directive through which definition-context ordinary lookup
+    /// found candidate `cand` for dependent range-for statement `stmt`, if any.
+    pub fn stmt_udir(&self, stmt: StmtId, cand: DeclId) -> Option<DeclId> {
+        self.stmt_udirs.get(&(stmt, cand)).copied()
+    }
+
+    /// Maps a still-dependent rebuilt `CXXForRangeStmt` `rebuilt` back to its
+    /// root pattern `CXXForRangeStmt` `root` (§18.15.2, WP-4786).
+    pub fn note_stmt_pattern_origin(&mut self, rebuilt: StmtId, root: StmtId) {
+        if self.on && rebuilt != root {
+            self.stmt_pattern_origins.insert(rebuilt, root);
+        }
+    }
+
+    /// The root pattern `CXXForRangeStmt` of still-dependent rebuilt statement
+    /// `stmt`, if any.
+    pub fn stmt_pattern_origin(&self, stmt: StmtId) -> Option<StmtId> {
+        self.stmt_pattern_origins.get(&stmt).copied()
+    }
+
+    /// All stored `(pattern_stmt, candidate_first_decl) -> RouteSetId` entries
+    /// (for module-image carriage).
+    pub fn stmt_ord_routes_iter(
+        &self,
+    ) -> impl Iterator<Item = ((StmtId, DeclId), RouteSetId)> + '_ {
+        self.stmt_ord_routes.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// All stored `(pattern_stmt, candidate_first_decl) -> udir` entries (for
+    /// module-image carriage).
+    pub fn stmt_udirs_iter(&self) -> impl Iterator<Item = ((StmtId, DeclId), DeclId)> + '_ {
+        self.stmt_udirs.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// All stored `(rebuilt_stmt, root_pattern_stmt)` origin pairs (for
+    /// module-image carriage).
+    pub fn stmt_pattern_origins_iter(&self) -> impl Iterator<Item = (StmtId, StmtId)> + '_ {
+        self.stmt_pattern_origins.iter().map(|(&k, &v)| (k, v))
+    }
+
+    /// True when dependent range-for statement `stmt` (resolved through any
+    /// nested still-dependent rebuild) has all five dependent pattern rows
+    /// (`RangeBegin`, `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`), every
+    /// specialization recorded on it has all five roles, and every token-less
+    /// row caused by it has [`ROUTES_COMPLETE`] set.
+    pub fn stmt_oper_routes_complete(&self, stmt: StmtId) -> bool {
+        const ALL_FIVE: u8 = 0b1_1111;
+        let role_bit = |role: TokenLessRole| -> u8 {
+            match role {
+                TokenLessRole::RangeBegin => 1 << 0,
+                TokenLessRole::RangeEnd => 1 << 1,
+                TokenLessRole::RangeNe => 1 << 2,
+                TokenLessRole::RangeInc => 1 << 3,
+                TokenLessRole::RangeDeref => 1 << 4,
+                _ => 0,
+            }
+        };
+        let root = self.stmt_pattern_origin(stmt).unwrap_or(stmt);
+        let mut pat_mask = 0u8;
+        let mut spec_masks: Vec<(Option<DeclId>, u8)> = Vec::new();
+        for r in self.token_less_for(TokenLessCause::Stmt(root)) {
+            if !self.token_less_routes_complete(r) {
+                return false;
+            }
+            let bit = role_bit(r.role);
+            if r.is_dependent() {
+                pat_mask |= bit;
+            } else if let Some((_, mask)) = spec_masks.iter_mut().find(|(s, _)| *s == r.spec) {
+                *mask |= bit;
+            } else {
+                spec_masks.push((r.spec, bit));
+            }
+        }
+        pat_mask == ALL_FIVE && spec_masks.iter().all(|&(_, m)| m == ALL_FIVE)
+    }
+
+    /// Records a unit-level known deliberate divergence from Clang
+    /// (§18.15.6, WP-3824 / WP-4786). No-op when recording is off or already
+    /// recorded.
+    pub fn push_known_divergence(&mut self, d: KnownDivergence) -> bool {
+        if !self.on || !self.known_divergence_seen.insert(d) {
+            return false;
+        }
+        self.known_divergences.push(d);
+        true
+    }
+
+    /// The unit-level list of known deliberate divergences from Clang, in
+    /// recording order (§18.15.6, WP-3824 / WP-4786). Empty when recording is
+    /// off.
+    pub fn known_divergences(&self) -> &[KnownDivergence] {
+        &self.known_divergences
+    }
+
     /// The bytes (live, reserved) of the token-less table (§18.15.5).
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
@@ -5145,7 +5352,7 @@ impl WrittenRefs {
                     if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                         self.token_less_seen.remove(&r);
                     }
-                    self.dec_token_less_pattern(Self::token_less_key(&r));
+                    self.dec_token_less_pattern(&r);
                     self.unindex_token_less_cause(r.cause, i as u32);
                 }
             }
@@ -5200,7 +5407,6 @@ impl WrittenRefs {
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
-        self.unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
@@ -5292,7 +5498,7 @@ impl WrittenRefs {
             if self.token_less_seen.contains_key(&updated) {
                 // The claim made it an exact duplicate of a live row.
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
             } else {
                 self.token_less[i] = updated;
@@ -5865,8 +6071,21 @@ impl WrittenRefs {
         }
         self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
+        self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
         out
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
+    fn dump_loc_key(sm: &SourceManager, main: Option<FileId>, l: Loc) -> (String, u32, u32) {
+        match sm.line_col(sm.spelling_loc(l)) {
+            Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
+            Some(lc) => {
+                let n = sm.file_name(lc.file);
+                (n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned(), lc.line, lc.col)
+            }
+            None => ("?".to_owned(), 0, 0),
+        }
     }
 
     /// The token-less selections section (§18.15.4), sorted so instantiation
@@ -5885,15 +6104,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
-        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
-        let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
-            Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
-            Some(lc) => {
-                let n = sm.file_name(lc.file);
-                (n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned(), lc.line, lc.col)
-            }
-            None => ("?".to_owned(), 0, 0),
-        };
+        let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
         for r in self.token_less_selections() {
             let mut l = String::from("token-less  ");
@@ -5916,6 +6127,7 @@ impl WrittenRefs {
                         fmt_decl(d, &mut l);
                     }
                 }
+                None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
                 None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
                 None => l.push_str("(none)"),
             }
@@ -5962,6 +6174,45 @@ impl WrittenRefs {
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
+        }
+        lines.sort();
+        lines.dedup();
+        for (_, l) in lines {
+            out.push_str(&l);
+        }
+    }
+
+    /// The unit-level known-divergences section (§18.15.6), sorted so
+    /// instantiation order does not affect output. Empty when none occurred.
+    fn dump_divergences(
+        &self,
+        sm: &SourceManager,
+        main: Option<FileId>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        type DivergenceSortKey = (String, u32, u32, u8, String);
+        if self.known_divergences.is_empty() {
+            return;
+        }
+        let loc_key = |l: Loc| Self::dump_loc_key(sm, main, l);
+        let mut lines: Vec<(DivergenceSortKey, String)> = Vec::new();
+        for d in &self.known_divergences {
+            let mut l = String::from("divergence  ");
+            l.push_str(&pos(d.loc));
+            l.push_str("  ");
+            l.push_str(d.kind.spelling());
+            l.push_str(" -> ");
+            let entity_start = l.len();
+            match d.entity {
+                Some(e) => decl(e, &mut l),
+                None => l.push_str("(none)"),
+            }
+            let entity_str = l[entity_start..].to_owned();
+            l.push('\n');
+            let (f, ln, col) = loc_key(d.loc);
+            lines.push(((f, ln, col, d.kind as u8, entity_str), l));
         }
         lines.sort();
         lines.dedup();
@@ -6339,6 +6590,27 @@ impl crate::Ast {
     /// is complete (§18.16.1, WP-3959).
     pub fn token_less_route_state(&self, row: &TokenLessSelection) -> RouteState {
         self.written_refs.token_less_route_state(row)
+    }
+
+    /// Definition-context ordinary lookup routes of candidate `cand` for
+    /// dependent range-for statement `stmt` (§18.15.2, WP-4786).
+    pub fn stmt_pattern_ord_routes(&self, stmt: StmtId, cand: DeclId) -> Option<&[Route]> {
+        let root = self.written_refs.stmt_pattern_origin(stmt).unwrap_or(stmt);
+        let rs = self.written_refs.stmt_ord_routes(root, self.first(cand))?;
+        Some(self.written_refs.routes_of(rs))
+    }
+
+    /// True when dependent range-for statement `stmt` has complete lookup
+    /// routes across its pattern rows and every instantiated specialization
+    /// row (§18.15.2, WP-4786).
+    pub fn stmt_oper_routes_complete(&self, stmt: StmtId) -> bool {
+        self.written_refs.stmt_oper_routes_complete(stmt)
+    }
+
+    /// Unit-level list of known deliberate divergences from Clang recorded
+    /// when written references are enabled (§18.15.6, WP-3824 / WP-4786).
+    pub fn known_divergences(&self) -> &[KnownDivergence] {
+        self.written_refs.known_divergences()
     }
 
     /// The declaration of a dependent entry's found set that the
