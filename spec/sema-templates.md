@@ -12024,16 +12024,22 @@ declarator scopes.**
 - *`&L::m` in a local class of a template*: an implicit member reference
   written `L::m` keeps its qualifier (`DeclRefExtra::qualifier`), and a
   dependent `&L::m` drops its pending `member_refs` entry, so that
-  instantiation rebuilds a pointer to member, not `&this->m`. Where
-  `this` may be used and `C` is the current instantiation, `C::m` of a
-  dependent type is first built as `this->C::m`; its `&` operand is
-  rebuilt as the qualified `DeclRefExpr` (`undo_dependent_implicit_member`,
-  WP-669; `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
-  The same holds where `N::m` names one member of a class `N` that
-  `*this` may derive from only through a dependent base: the
-  `this->N::m` built for it records the member
-  (`note_qualified_dependent_member`), so `&N::m` is a pointer to member
-  even when `N` is unrelated at instantiation (WP-686;
+  instantiation rebuilds a pointer to member, not `&this->m`.
+  Since WP-4803 (`spec/sema-class.md` §2.5), an unparenthesized qualified
+  `&C::m` or `&N::m` (`Sema::address_operand`) never builds `this->C::m`
+  or `this->N::m`: `implicit_member_ref` returns
+  `member_ref_without_object_targs` (the qualified `DeclRefExpr`) directly
+  when `address_operand && qualified`, and `act_on_id_expression_dn_impl`
+  skips `dependent_implicit_member` and `dependent_implicit_set` when
+  `address_operand && nns.is_some()` (`undo_dependent_implicit_member`
+  remains only as a fallback). Thus, where `this` may be used and `C` is
+  the current instantiation, `&C::m` of a dependent type directly forms
+  the qualified `DeclRefExpr` pointer to member (WP-669;
+  `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
+  The same holds where `&N::m` names one member of a class `N` that
+  `*this` may derive from only through a dependent base: `&N::m` directly
+  forms the qualified `DeclRefExpr` pointer to member even when `N` is
+  unrelated at instantiation (WP-686;
   `expr.unary.op/p3-qualified-member-unrelated-class-dependent-base-run.cpp`).
   An overload set `&N::f` there (`Sema::address_operand`) stays the
   qualified set, resolved at instantiation against the target type

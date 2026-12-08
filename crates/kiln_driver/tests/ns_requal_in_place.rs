@@ -36,13 +36,20 @@ impl Sources {
     }
 
     fn check(&self, compat: &str, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+        self.check_with_args(compat, &["-std=c++20"], check);
+    }
+
+    fn check_with_args(
+        &self,
+        compat: &str,
+        std_args: &[&str],
+        check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    ) {
         let path = self.0.join("main.cpp");
-        let args = [
-            "-std=c++20".to_owned(),
-            "-fsyntax-only".to_owned(),
-            format!("-fclang-compat={compat}"),
-            path.to_string_lossy().into_owned(),
-        ];
+        let mut args: Vec<String> = std_args.iter().map(|s| (*s).to_owned()).collect();
+        args.push("-fsyntax-only".to_owned());
+        args.push(format!("-fclang-compat={compat}"));
+        args.push(path.to_string_lossy().into_owned());
         let mut opts = FrontEndOptions::default();
         opts.written_refs = true;
         opts.decl_extents = true;

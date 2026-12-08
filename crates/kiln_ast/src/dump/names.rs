@@ -259,11 +259,39 @@ impl<'a> AstNames<'a> {
 
     /// [`Self::decl_key`] into `out`.
     pub(crate) fn write_key_decl(&self, d: DeclId, out: &mut String) {
-        if self.ast.decls.get(d).kind().is_function() {
+        let kind = self.ast.decls.get(d).kind();
+        if kind.is_function() {
             self.write_key_scope(self.key_context(d), 0, out);
             self.write_key_function(d, out);
         } else {
             self.write_key_name(d, out);
+            if matches!(
+                kind,
+                DeclKind::Var
+                    | DeclKind::VarTemplateSpecialization
+                    | DeclKind::VarTemplatePartialSpecialization
+            ) {
+                if let Some((_, info)) = self.ast.spec_info(d) {
+                    let args = self.ast.types.canonical_args(info.args);
+                    crate::types::write_arg_list_scoped_of(&self.ast.types, self, d, args, out);
+                } else if self.subst_key_args
+                    && let Some((_, info)) = self.ast.partial_spec_info(d)
+                {
+                    crate::types::write_arg_list_scoped_of(
+                        &self.ast.types,
+                        self,
+                        d,
+                        info.canonical,
+                        out,
+                    );
+                }
+            } else if self.subst_key_args
+                && matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+                && let Some((_, info)) = self.ast.spec_info(d)
+            {
+                let args = self.ast.types.canonical_args(info.args);
+                crate::types::write_arg_list_scoped_of(&self.ast.types, self, d, args, out);
+            }
         }
     }
 
@@ -519,13 +547,26 @@ impl<'a> AstNames<'a> {
                 }
                 out.push_str("::");
             }
-            DeclKind::Var | DeclKind::Field | DeclKind::TypeAlias | DeclKind::Typedef
+            DeclKind::Var
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+            | DeclKind::Field
+            | DeclKind::TypeAlias
+            | DeclKind::Typedef
                 if self.subst_key_args =>
             {
                 self.write_key_component(c, out);
                 if let Some((_, info)) = self.ast.spec_info(c) {
                     let args = self.ast.types.canonical_args(info.args);
                     crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
+                } else if let Some((_, info)) = self.ast.partial_spec_info(c) {
+                    crate::types::write_arg_list_scoped_of(
+                        &self.ast.types,
+                        self,
+                        c,
+                        info.canonical,
+                        out,
+                    );
                 }
                 out.push_str("::");
             }
@@ -707,7 +748,10 @@ impl<'a> AstNames<'a> {
         {
             return Some(info.canonical);
         }
-        if self.ast.decls.get(d).kind() != DeclKind::CXXRecord {
+        if !matches!(
+            self.ast.decls.get(d).kind(),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
             return None;
         }
         self.ast.spec_info(d).map(|(_, s)| self.ast.types.canonical_args(s.args))
@@ -2411,6 +2455,9 @@ impl<'a> AstNames<'a> {
             ExprKind::InitListExpr => {
                 self.expr_list(exprs.init_list_inits(e), '{', '}', d, out);
             }
+            ExprKind::ParenListExpr => {
+                self.expr_list(ListId::new(n.a()), '(', ')', d, out);
+            }
             ExprKind::DesignatedInitExpr => {
                 for x in exprs.designators(e) {
                     match *x {
@@ -2623,6 +2670,66 @@ impl<'a> AstNames<'a> {
                     }
                 }
                 out.push('>');
+            }
+            ExprKind::CXXNewExpr => {
+                let info = exprs.new_extra(e);
+                if n.has(ExprFlags::GLOBAL) {
+                    out.push_str("::");
+                }
+                out.push_str("new ");
+                if let Some(pl) = info.placement {
+                    self.expr_list(pl, '(', ')', d, out);
+                    out.push(' ');
+                }
+                write_type(&ast.types, self, info.allocated_ty, self.expr_types, out);
+                if n.has(ExprFlags::ARRAY_FORM) {
+                    out.push('[');
+                    if let Some(sz) = info.array_size {
+                        self.expr(sz, d, out);
+                    }
+                    out.push(']');
+                }
+                match exprs.new_init_style(e) {
+                    crate::expr::NewInitStyle::Parens => {
+                        if let Some(init) = info.init {
+                            let k = exprs.get(init).kind();
+                            if k == ExprKind::ParenListExpr {
+                                self.expr(init, d, out);
+                            } else {
+                                out.push('(');
+                                self.expr(init, d, out);
+                                out.push(')');
+                            }
+                        } else {
+                            out.push_str("()");
+                        }
+                    }
+                    crate::expr::NewInitStyle::Braces => {
+                        if let Some(init) = info.init {
+                            if exprs.get(init).kind() == ExprKind::InitListExpr {
+                                self.expr(init, d, out);
+                            } else {
+                                out.push('{');
+                                self.expr(init, d, out);
+                                out.push('}');
+                            }
+                        } else {
+                            out.push_str("{}");
+                        }
+                    }
+                    crate::expr::NewInitStyle::None => {}
+                }
+            }
+            ExprKind::CXXDeleteExpr => {
+                if n.has(ExprFlags::GLOBAL) {
+                    out.push_str("::");
+                }
+                out.push_str(if n.has(ExprFlags::ARRAY_AS_WRITTEN) {
+                    "delete[] "
+                } else {
+                    "delete "
+                });
+                self.expr(exprs.delete_operand(e), d, out);
             }
             _ => out.push_str("..."),
         }
@@ -2892,9 +2999,13 @@ impl TypeNames for AstNames<'_> {
                 self.ast.consts.scalar(value),
                 Some(Scalar::Int { .. } | Scalar::Bool { .. })
             );
+        let subst_key = self.key && self.subst_key_args;
         let opts = ValueOptions {
             include_type: integral,
-            exact_floats: self.exact_floats && !self.debug_info,
+            exact_floats: (self.exact_floats || subst_key) && !self.debug_info,
+            exact_keys: subst_key,
+            max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
+            max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -2904,7 +3015,10 @@ impl TypeNames for AstNames<'_> {
         // The key printer keeps a null pointer's type, which clang's
         // `TemplateArgument::print` drops (`S<nullptr>` for both
         // `S<(int *)nullptr>` and `S<(char *)nullptr>`; spec/types.md
-        // §12.1).
+        // §12.1). In substitution-key headers, pointer and member-pointer
+        // arguments (deduced or fixed-type) uniformly keep their canonical
+        // type prefix so `A<&x>` (`int *`), `A<(const int *)&x>`, and
+        // `A<(void *)&x>` remain distinguishable (`[temp.type]/2`).
         if self.key
             && matches!(self.ast.consts.scalar(value), Some(Scalar::Null { .. }))
             && !matches!(
@@ -2917,9 +3031,23 @@ impl TypeNames for AstNames<'_> {
             out.push_str(")nullptr");
             return;
         }
+        let subst_key = self.key && self.subst_key_args;
+        if subst_key
+            && matches!(
+                self.ast.consts.scalar(value),
+                Some(Scalar::Pointer { .. } | Scalar::MemberPtr { .. })
+            )
+        {
+            out.push('(');
+            write_type(&self.ast.types, self, ty, PrintOptions::CANONICAL, out);
+            out.push(')');
+        }
         let opts = ValueOptions {
             include_type: true,
-            exact_floats: self.exact_floats && !self.debug_info,
+            exact_floats: (self.exact_floats || subst_key) && !self.debug_info,
+            exact_keys: subst_key,
+            max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
+            max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -3116,9 +3244,14 @@ impl PrintEnv for AstNames<'_> {
                 out.push_str("::");
             }
             Reflectee::Decl(d) | Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
-                self.write_qualified_spec_name(d, out);
+                if self.key && self.subst_key_args {
+                    self.write_key_decl(d, out);
+                } else {
+                    self.write_qualified_spec_name(d, out);
+                }
             }
             Reflectee::Template(n) => match self.ast.types.template_decl(n) {
+                Some(d) if self.key && self.subst_key_args => self.write_key_decl(d, out),
                 Some(d) => self.write_qualified_spec_name(d, out),
                 None => out.push_str("(template)"),
             },
@@ -3130,11 +3263,19 @@ impl PrintEnv for AstNames<'_> {
                 }
                 out.push_str(if object { "(object of type " } else { "(value of type " });
                 self.type_name(t, out);
+                if self.key && self.subst_key_args {
+                    out.push_str(" = ");
+                    self.write_value(self.ast.consts.ty(v), v, out);
+                }
                 out.push(')');
             }
             Reflectee::BaseSpec(d, i) => {
                 let _ = write!(out, "(base #{i} of ");
-                self.write_qualified_spec_name(d, out);
+                if self.key && self.subst_key_args {
+                    self.write_key_decl(d, out);
+                } else {
+                    self.write_qualified_spec_name(d, out);
+                }
                 out.push(')');
             }
             Reflectee::DataMemberSpec(m) => {

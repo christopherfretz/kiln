@@ -726,6 +726,7 @@ fn keys_leave_the_corpus_dump_unchanged() {
     files.sort();
     let mut failures = String::new();
     let mut checked = 0;
+    let mut saw_keyed_deduction = false;
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
         if src.contains("//@ expect: compile-fail")
@@ -754,6 +755,28 @@ fn keys_leave_the_corpus_dump_unchanged() {
         if [&off.stdout, &on.stdout].iter().any(|dump| dump.contains("spec=(translation unit)")) {
             let _ = writeln!(failures, "{name}: a substitution miss has no template owner");
         }
+        // WP-4799 ([temp.deduct], spec/ast.md §18.9.4, §18.14.8): ensure
+        // `spec-miss-keyed-deduction.cpp` continues to exercise the keys-OFF
+        // `frame=keyless-frame` -> keys-ON `frame=instantiation` promotion.
+        if name == "spec-miss-keyed-deduction" {
+            if !off.stdout.contains("spec=k@9:23 frame=keyless-frame") {
+                let _ = writeln!(
+                    failures,
+                    "{name}: expected keys-OFF dump to contain `spec=k@9:23 frame=keyless-frame`:\n{}",
+                    off.stdout
+                );
+            }
+            if !on.stdout.contains("spec=k@9:23 frame=instantiation")
+                || on.stdout.contains("frame=keyless-frame")
+            {
+                let _ = writeln!(
+                    failures,
+                    "{name}: expected keys-ON dump to promote `spec=k@9:23` to `frame=instantiation`:\n{}",
+                    on.stdout
+                );
+            }
+            saw_keyed_deduction = true;
+        }
         if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,
@@ -765,6 +788,10 @@ fn keys_leave_the_corpus_dump_unchanged() {
     }
     assert!(failures.is_empty(), "{failures}");
     assert!(checked >= 40, "only {checked} corpus files were compared");
+    assert!(
+        saw_keyed_deduction,
+        "spec-miss-keyed-deduction.cpp must be exercised by keys_leave_the_corpus_dump_unchanged"
+    );
 }
 
 /// Pin the comparison's exceptions using the dump format.
@@ -4569,8 +4596,8 @@ Agg post_agg = make_agg<Agg>(2);
         "designator  'inner' -> Agg::inner@",
         "designator  'b' -> Inner::b@",
         "key=partial:PTtp@",
-        "key=partial:PTtp@h.h:17:8<S1, LongHolder<nullptr>> fail=mismatch",
-        "key=partial:PTtp@h.h:17:8<S2, LongHolder<nullptr>> fail=mismatch",
+        "key=partial:PTtp@h.h:17:8<S1, LongHolder<(long *)nullptr>> fail=mismatch",
+        "key=partial:PTtp@h.h:17:8<S2, LongHolder<(long *)nullptr>> fail=mismatch",
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",
@@ -8446,4 +8473,91 @@ Bad<S> x;
         "aborted alias with twin must count failed-run-no-remark:\n{}",
         out.stdout
     );
+}
+
+/// WP-4815 / WP-4829 (`[temp.alias]`, `[temp.param]`, `spec/ast.md` §18.14.11):
+/// verifier-only shadow re-substitutions of cached dependent alias expansions
+/// (`KILN_VERIFY_WRITTEN_REFS=1`) must not bump `withheld-run`, any other census
+/// counter, or any `-fkiln-memory-report` `written_refs.subst.*` row (including
+/// `written_refs.subst.withheld_defaults`) relative to plain mode
+/// (`KILN_VERIFY_WRITTEN_REFS=0`).
+#[test]
+fn wp4815_verify_shadow_alias_replay_matches_plain_census() {
+    let dir = scratch("wp4815-verify-shadow-census");
+    let src = "\
+struct S { using Elem = int; };
+template <class U, class D = typename U::type> struct WithDef {};
+template <class A, class B> struct Pair {};
+template <class T, class U> using Outer = Pair<typename T::Elem, WithDef<U>>;
+template <class V> struct Use {
+  Outer<S, V> a;
+  Outer<S, V> b;
+};
+";
+    std::fs::write(dir.join("shadow.cpp"), src).unwrap();
+
+    let parse_subst_mem_counts = |stderr: &str| -> Vec<(String, u64)> {
+        stderr
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                if parts.next()? != "memory:" {
+                    return None;
+                }
+                let name = parts.next()?;
+                if !name.starts_with("written_refs.subst") {
+                    return None;
+                }
+                let count = parts.next()?.strip_prefix("count=")?.parse::<u64>().ok()?;
+                Some((name.to_owned(), count))
+            })
+            .collect()
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |verify: &str| {
+            let o = Command::new(kilnpp())
+                .args([
+                    "-std=c++20",
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-ref-census",
+                    "-fkiln-memory-report",
+                    "shadow.cpp",
+                ])
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", verify)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(0), "{compat} verify={verify}:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+            (stdout, stderr)
+        };
+        let (plain, plain_err) = run("0");
+        let (verify, verify_err) = run("1");
+        assert!(plain.contains("census kind=alias rows=1 complete=1"), "{compat} plain:\n{plain}");
+        assert!(plain.contains("census-withheld-run 2\n"), "{compat} plain:\n{plain}");
+        assert_eq!(
+            plain, verify,
+            "{compat}: census output must be byte-for-byte identical with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+        let plain_mem = parse_subst_mem_counts(&plain_err);
+        let verify_mem = parse_subst_mem_counts(&verify_err);
+        assert!(
+            plain_mem.contains(&("written_refs.subst.withheld_defaults".to_owned(), 2)),
+            "{compat}: expected written_refs.subst.withheld_defaults=2, got {plain_mem:?}\n{plain_err}"
+        );
+        assert!(
+            plain_mem.iter().any(|(n, _)| n == "written_refs.subst.not_completed")
+                && plain_mem.iter().any(|(n, _)| n == "written_refs.subst.attempt_limit"),
+            "{compat}: expected written_refs.subst.* counter rows in memory report, got {plain_mem:?}"
+        );
+        assert_eq!(
+            plain_mem, verify_mem,
+            "{compat}: written_refs.subst.* memory-report rows must match with KILN_VERIFY_WRITTEN_REFS=0 vs 1"
+        );
+    }
 }

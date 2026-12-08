@@ -182,7 +182,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `spec_misses` record in `refs`.
 /// Version 182 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins,
 /// `TOKEN_LESS_DEPENDENT` rows, and unit-level `known_divergences` in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 182;
+/// Version 183 (WP-4822) adds `COLD_TEMPLATE_ID_REF` (bit 24) carrying
+/// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
+/// overload set of an early-resolved function template-id).
+pub(crate) const IMAGE_VERSION: u32 = 183;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
