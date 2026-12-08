@@ -60,8 +60,8 @@ mod default_reach;
 
 #[path = "ns_rename.rs"]
 mod rename;
-pub use rename::NsMerge;
 use rename::RenameLayout;
+pub use rename::{NsMerge, NsTokenAction, NsTokenRewrites, rename_rewrites};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -616,6 +616,25 @@ pub enum NsViewError {
         /// The raw location of its name token.
         at: Loc,
     },
+    /// A renamed reference token comes from a macro expansion whose spelled
+    /// token also expands to another token not receiving the same rewrite.
+    SharedMacroToken {
+        /// Raw location of the rewritten token.
+        at: Loc,
+        /// Raw location of another expansion of the same spelled token that
+        /// does not receive the same rewrite.
+        other: Loc,
+    },
+    /// A renamed token is produced by or also an operand of `#` or `##`,
+    /// comes from a predefined/scratch buffer, or lies in a preprocessing
+    /// directive.
+    MacroOperatorOrDirective(Loc),
+    /// A rename root or merged destination is declared in an imported module
+    /// or a precompiled header consumed by this unit.
+    ImportedOrPchNamespace(DeclId),
+    /// An in-place token rewrite cannot be composed with `new_ns`,
+    /// `rehome_ns`, `add`, or `remove`.
+    RenameComposedWithEdit,
     /// An `add` or `remove` of a `Namespace` declaration (namespaces move
     /// with `rehome_ns`), or of an `extern "C"` or `export` block (a
     /// `LinkageSpec` or `Export` declaration: list its members instead).
@@ -689,6 +708,28 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::MacroNamespaceName { decl, at } => {
                 write!(f, "macro namespace name at {at:?} for declaration {}", decl.index())
+            }
+            NsViewError::SharedMacroToken { at, other } => {
+                write!(
+                    f,
+                    "macro token at {at:?} shares spelling with unrewritten expansion {other:?}"
+                )
+            }
+            NsViewError::MacroOperatorOrDirective(at) => {
+                write!(f, "renamed token at {at:?} is an operand of #/## or lies in a directive")
+            }
+            NsViewError::ImportedOrPchNamespace(d) => {
+                write!(
+                    f,
+                    "renamed or merged namespace {} is declared in an import or PCH",
+                    d.index()
+                )
+            }
+            NsViewError::RenameComposedWithEdit => {
+                write!(
+                    f,
+                    "in-place namespace token rewrite cannot be composed with cut/paste edits"
+                )
             }
             NsViewError::NamespaceInAddRemove(d) => write!(
                 f,
@@ -1249,6 +1290,13 @@ pub(crate) struct View<'a, 'c> {
     /// under each name, built lazily on first declaring elaborated-type-specifier
     /// check under `Friends::Detached` (WP-4086).
     ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+    /// Added declarations (direct and carried by added classes) whose entity
+    /// carries at least one written or inherited default argument, indexed
+    /// once per view by `(scope, first_decl)` (WP-4776).
+    default_arg_adds: OnceCell<DefaultArgAdds>,
+    /// Memoized `entity_has_any_default` for multi-declaration entities
+    /// (WP-4776).
+    entity_has_default: RefCell<HashMap<DeclId, bool>>,
 }
 
 /// How many distinct canonical entities (`ast.first(d)`) appear under a name
@@ -1702,6 +1750,8 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
+            default_arg_adds: OnceCell::new(),
+            entity_has_default: RefCell::default(),
         })
     }
 
@@ -7260,8 +7310,8 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if self.dest_conflict(t, name, d, &[d], Side::Decl) => {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
-                _ if matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
-                    && !self.check_entity_default_args(t, ast.first(d)) => {}
+                _ if is_default_arg_decl_kind(kind)
+                    && !self.check_entity_defaults(self.default_arg_scope(t, d), ast.first(d)) => {}
                 _ if !self.added_before(d, limit) => {}
                 _ if self.partial_move_with_owner(d, friends, member_owner, false) => {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -7469,12 +7519,12 @@ impl<'a, 'c> View<'a, 'c> {
         saw_kept
     }
 
-    /// Checks every added declaration, carried friend, and touched function /
-    /// function-template default-argument chain in this view for destination
-    /// conflicts, regrouping hazards, or `[dcl.fct.default]/4` violations
-    /// across the entire translation unit, so a conflict with a later kept
-    /// declaration or an ill-formed default-argument reordering is refused at
-    /// earlier sites as well (WP-4726, WP-4775).
+    /// Checks every added declaration, carried friend, and touched function or
+    /// template default-argument chain in this view for destination conflicts,
+    /// regrouping hazards, or `[dcl.fct.default]/4` / `[temp.param]/12,14`
+    /// violations across the entire translation unit, so a conflict with a later
+    /// kept declaration or an ill-formed default-argument edit is refused at
+    /// earlier sites as well (WP-4726, WP-4775, WP-4776).
     pub(crate) fn check_added_conflicts(&self) -> Result<(), NsViewError> {
         if self.cf.add.is_empty() && self.cf.remove.is_empty() {
             return Ok(());
@@ -7556,77 +7606,270 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    /// Checks `[dcl.fct.default]/4` default-argument accumulation,
-    /// redefinition, and ordering for every function or function template
-    /// touched by `cf.add` or `cf.remove` (WP-4775).
+    /// Checks `[dcl.fct.default]/4` function-parameter defaults and
+    /// `[temp.param]/12,14` template-parameter defaults for every function,
+    /// template, or class carrying member/friend templates or functions
+    /// touched by `cf.add` or `cf.remove` (WP-4775, WP-4776).
     fn check_default_arg_edits(&self) {
         let ast = self.ast;
-        let mut seen: HashSet<(NsRef, DeclId)> = HashSet::new();
+        let mut seen: HashSet<(DefaultArgScope, DeclId)> = HashSet::new();
+        let mut check_pair = |scope: DefaultArgScope, ent: DeclId| -> bool {
+            if seen.insert((scope, ent)) { self.check_entity_defaults(scope, ent) } else { true }
+        };
+        let mut carried_members = Vec::new();
+        let mut carried_friends = Vec::new();
         for &(raw_t, d) in self.cf.add.iter().chain(self.cf.remove) {
-            if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-                || self.is_holding(d)
-                || self.using_of(d).is_some()
-                || ast.spec_info(d).is_some()
-            {
+            step(1);
+            if self.is_holding(d) || self.using_of(d).is_some() || ast.spec_info(d).is_some() {
                 continue;
             }
-            let ent = ast.first(d);
-            let t = self.norm(raw_t);
-            if seen.insert((t, ent)) && !self.check_entity_default_args(t, ent) {
-                return;
+            let kind = ast.decls.get(d).kind();
+            if is_default_arg_decl_kind(kind) {
+                let ent = ast.first(d);
+                if self.entity_has_any_default(ent) {
+                    let dst = self.default_arg_scope(raw_t, d);
+                    if !check_pair(dst, ent) {
+                        return;
+                    }
+                    let home = self.default_arg_home(d);
+                    if home != dst && !check_pair(home, ent) {
+                        return;
+                    }
+                }
             }
-            let home = self.norm(NsRef::Real(semantic_namespace(ast, d)));
-            if home != t && seen.insert((home, ent)) && !self.check_entity_default_args(home, ent) {
-                return;
+            if class_direct_body(ast, d).is_some() {
+                carried_members.clear();
+                carried_friends.clear();
+                collect_carried_default_decls(ast, d, &mut carried_members, &mut carried_friends);
+                let dst_ns = self.norm(raw_t);
+                for &fd in &carried_friends {
+                    let ent = ast.first(fd);
+                    if !self.entity_has_any_default(ent) {
+                        continue;
+                    }
+                    let dst = DefaultArgScope { ns: dst_ns, class: None };
+                    if !check_pair(dst, ent) {
+                        return;
+                    }
+                    let home = self.default_arg_home(fd);
+                    if home != dst && !check_pair(home, ent) {
+                        return;
+                    }
+                }
+                for &m in &carried_members {
+                    let ent = ast.first(m);
+                    if !self.entity_has_any_default(ent) {
+                        continue;
+                    }
+                    let sem_class = semantic_namespace(ast, m);
+                    let dst = DefaultArgScope { ns: dst_ns, class: Some(sem_class) };
+                    if !check_pair(dst, ent) {
+                        return;
+                    }
+                    let home = self.default_arg_home(m);
+                    if home != dst && !check_pair(home, ent) {
+                        return;
+                    }
+                }
             }
         }
     }
 
-    /// Validates `[dcl.fct.default]/4` across all kept and added
-    /// redeclarations of function or function-template `ent` standing in
-    /// namespace `t` in the view (WP-4775). Returns `false` after refusing
+    fn entity_has_any_default(&self, ent: DeclId) -> bool {
+        let ast = self.ast;
+        if ast.latest(ent) == ent && ast.prev(ent).is_none() {
+            step(1);
+            return decl_has_any_default(ast, ent);
+        }
+        if let Some(&cached) = self.entity_has_default.borrow().get(&ent) {
+            return cached;
+        }
+        let mut has = false;
+        for r in ast.redecls_of(ent) {
+            step(1);
+            if decl_has_any_default(ast, r) {
+                has = true;
+                break;
+            }
+        }
+        self.entity_has_default.borrow_mut().insert(ent, has);
+        has
+    }
+
+    fn default_arg_adds(&self) -> &DefaultArgAdds {
+        self.default_arg_adds.get_or_init(|| {
+            let ast = self.ast;
+            let mut out = DefaultArgAdds::default();
+            let mut carried_members = Vec::new();
+            let mut carried_friends = Vec::new();
+            for &(raw_t, a) in self.cf.add {
+                step(1);
+                if self.is_holding(a) || self.using_of(a).is_some() || ast.spec_info(a).is_some() {
+                    continue;
+                }
+                let kind = ast.decls.get(a).kind();
+                if is_default_arg_decl_kind(kind) {
+                    let ent = ast.first(a);
+                    if self.entity_has_any_default(ent) {
+                        let scope = self.default_arg_scope(raw_t, a);
+                        out.by_entity.entry((scope, ent)).or_default().push((a, a));
+                    }
+                }
+                if class_direct_body(ast, a).is_some() {
+                    carried_members.clear();
+                    carried_friends.clear();
+                    collect_carried_default_decls(
+                        ast,
+                        a,
+                        &mut carried_members,
+                        &mut carried_friends,
+                    );
+                    let dst_ns = self.norm(raw_t);
+                    for &fd in &carried_friends {
+                        let ent = ast.first(fd);
+                        if self.entity_has_any_default(ent) {
+                            let scope = DefaultArgScope { ns: dst_ns, class: None };
+                            out.by_entity.entry((scope, ent)).or_default().push((fd, a));
+                        }
+                    }
+                    for &m in &carried_members {
+                        let ent = ast.first(m);
+                        if self.entity_has_any_default(ent) {
+                            let scope = DefaultArgScope {
+                                ns: dst_ns,
+                                class: Some(semantic_namespace(ast, m)),
+                            };
+                            out.by_entity.entry((scope, ent)).or_default().push((m, a));
+                        }
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    fn decl_anchor(&self, d: DeclId) -> DeclId {
+        let a = self.anchor(d);
+        self.ast.described_template(a).unwrap_or(a)
+    }
+
+    fn default_arg_home(&self, d: DeclId) -> DefaultArgScope {
+        let ast = self.ast;
+        let sem = semantic_namespace(ast, d);
+        if matches!(ast.decls.get(sem).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            DefaultArgScope { ns: self.norm(NsRef::Real(sem)), class: None }
+        } else {
+            let ns = enclosing_namespace(ast, sem);
+            DefaultArgScope { ns: self.norm(NsRef::Real(ns)), class: Some(sem) }
+        }
+    }
+
+    fn default_arg_scope(&self, target_ns: NsRef, d: DeclId) -> DefaultArgScope {
+        let ast = self.ast;
+        let sem = semantic_namespace(ast, d);
+        if matches!(ast.decls.get(sem).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            DefaultArgScope { ns: self.norm(target_ns), class: None }
+        } else {
+            // An out-of-class member declaration added directly into a
+            // namespace still redeclares the member of its owning class `sem`.
+            let ns = enclosing_namespace(ast, sem);
+            DefaultArgScope { ns: self.norm(NsRef::Real(ns)), class: Some(sem) }
+        }
+    }
+
+    /// Validates `[dcl.fct.default]/4` and `[temp.param]/12,14` across all
+    /// kept and added redeclarations of function or template `ent` standing in
+    /// `scope` in the view (WP-4775, WP-4776). Returns `false` after refusing
     /// when the resulting sequence is ill-formed or has ambiguous hazardous
     /// ordering.
-    fn check_entity_default_args(&self, t: NsRef, ent: DeclId) -> bool {
+    fn check_entity_defaults(&self, scope: DefaultArgScope, ent: DeclId) -> bool {
         let ast = self.ast;
         let kind = ast.decls.get(ent).kind();
-        if !matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate)
+        if !is_default_arg_decl_kind(kind)
             || ast.spec_info(ent).is_some()
+            || !self.entity_has_any_default(ent)
         {
             return true;
         }
-        let is_template = kind == DeclKind::FunctionTemplate;
-        let mut occs: Vec<DefaultArgOcc> = Vec::new();
-        let mut any_default = false;
-        if matches!(t, NsRef::Real(_)) {
+        // `(decl, added, paste_decl)`, kept entries first in original
+        // `first -> ... -> latest` translation-unit order.
+        let mut entries: Vec<(DeclId, bool, DeclId)> = Vec::new();
+        if matches!(scope.ns, NsRef::Real(_)) {
+            let mut kept: Vec<DeclId> = Vec::new();
             for r in ast.redecls_of(ent) {
                 step(1);
                 if ast.decls.get(r).misc().local_extern()
                     || ast.spec_info(r).is_some()
-                    || self.norm(NsRef::Real(semantic_namespace(ast, r))) != t
+                    || self.default_arg_home(r) != scope
                 {
                     continue;
                 }
-                if self.in_remove(r) || (is_friend_decl(ast, r) && self.in_remove(self.anchor(r))) {
+                if self.in_remove(r) {
                     continue;
                 }
-                let Some(info) = written_default_info(ast, ent, r) else { continue };
-                any_default |= info.any_default;
-                occs.push(DefaultArgOcc { decl: r, added: false, loc: None, info });
+                if is_friend_decl(ast, r) || scope.class.is_some() {
+                    let owner = self.decl_anchor(r);
+                    if owner != r && self.in_remove(owner) {
+                        continue;
+                    }
+                }
+                kept.push(r);
+            }
+            kept.reverse();
+            for r in kept {
+                entries.push((r, false, r));
             }
         }
-        for &(raw_t, a) in self.cf.add {
-            if self.norm(raw_t) != t
-                || ast.first(a) != ent
-                || self.is_holding(a)
-                || self.using_of(a).is_some()
-                || ast.spec_info(a).is_some()
-            {
-                continue;
+        if !self.cf.add.is_empty()
+            && let Some(added) = self.default_arg_adds().by_entity.get(&(scope, ent))
+        {
+            for &(decl, paste_decl) in added {
+                step(1);
+                entries.push((decl, true, paste_decl));
             }
-            let Some(info) = written_default_info(ast, ent, a) else { continue };
+        }
+        if entries.is_empty() {
+            return true;
+        }
+        match kind {
+            DeclKind::Function => self.check_rule_defaults(ent, &entries, DefaultArgRule::FnParam),
+            DeclKind::FunctionTemplate => {
+                self.check_rule_defaults(ent, &entries, DefaultArgRule::FnTemplateParam)
+                    && self.check_rule_defaults(
+                        ent,
+                        &entries,
+                        DefaultArgRule::TemplateParamUnordered,
+                    )
+            }
+            DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate => {
+                self.check_rule_defaults(ent, &entries, DefaultArgRule::TemplateParamOrdered)
+            }
+            _ => true,
+        }
+    }
+
+    fn check_rule_defaults(
+        &self,
+        ent: DeclId,
+        entries: &[(DeclId, bool, DeclId)],
+        rule: DefaultArgRule,
+    ) -> bool {
+        let ast = self.ast;
+        let mut occs: Vec<DefaultArgOcc> = Vec::with_capacity(entries.len());
+        let mut any_default = false;
+        for &(decl, added, paste_decl) in entries {
+            step(1);
+            let info = match rule {
+                DefaultArgRule::FnParam | DefaultArgRule::FnTemplateParam => {
+                    written_default_info(ast, ent, decl)
+                }
+                DefaultArgRule::TemplateParamOrdered | DefaultArgRule::TemplateParamUnordered => {
+                    written_template_default_info(ast, decl)
+                }
+            };
+            let Some(info) = info else { continue };
             any_default |= info.any_default;
-            occs.push(DefaultArgOcc { decl: a, added: true, loc: None, info });
+            occs.push(DefaultArgOcc { decl, paste_decl, added, loc: None, info });
         }
         if occs.is_empty() || !any_default {
             return true;
@@ -7645,17 +7888,21 @@ impl<'a, 'c> View<'a, 'c> {
             self.refuse(NsViewError::Unanswerable(o.decl));
             return false;
         }
+        let has_added = occs.iter().any(|o| o.added);
+        if occs.len() == 1 || !has_added {
+            // Kept declarations are already in original `first -> ... -> latest`
+            // translation-unit order.
+            return self.validate_ordered_default_args(&occs, rule);
+        }
         let order_known = self.populate_default_arg_locs(&mut occs);
-        if occs.len() == 1 || order_known {
-            if occs.len() > 1
-                && let Some(exact) = self.exact.as_ref()
-            {
+        if order_known {
+            if let Some(exact) = self.exact.as_ref() {
                 let sm = exact.sm;
                 occs.sort_by(|a, b| compare_default_arg_occs(sm, a, b));
             }
-            return self.validate_ordered_default_args(&occs, is_template);
+            return self.validate_ordered_default_args(&occs, rule);
         }
-        self.validate_unordered_default_args(&occs, is_template)
+        self.validate_unordered_default_args(&occs, rule)
     }
 
     fn populate_default_arg_locs(&self, occs: &mut [DefaultArgOcc]) -> bool {
@@ -7668,12 +7915,15 @@ impl<'a, 'c> View<'a, 'c> {
         let Some(exact) = self.exact.as_ref() else { return false };
         let ast = self.ast;
         let sm = exact.sm;
+        let mut seen_loc_paste: HashMap<Loc, DeclId> = HashMap::new();
+        let mut seen_added_decls: HashSet<(Loc, DeclId)> = HashSet::new();
         for occ in occs.iter_mut() {
+            step(1);
             if ast.modules.owner(occ.decl).unit != 0 {
                 return false;
             }
             let loc = if occ.added {
-                match exact.placement(occ.decl) {
+                match exact.placement(occ.paste_decl) {
                     Some(p) => p,
                     None => return false,
                 }
@@ -7684,32 +7934,38 @@ impl<'a, 'c> View<'a, 'c> {
                 return false;
             }
             occ.loc = Some(loc);
-        }
-        // Two added declarations at the exact same paste location have unknown
-        // relative order.
-        for i in 0..occs.len() {
-            if !occs[i].added {
-                continue;
-            }
-            let li = sm.expansion_loc(occs[i].loc.unwrap());
-            for occ_j in &occs[i + 1..] {
-                if occ_j.added && sm.expansion_loc(occ_j.loc.unwrap()) == li {
+            // Two distinct added declarations (or duplicate copies of one
+            // declaration) at the exact same paste location have unknown
+            // relative order.
+            if occ.added {
+                let li = sm.expansion_loc(loc);
+                if seen_loc_paste.get(&li).is_some_and(|&prev| prev != occ.paste_decl)
+                    || !seen_added_decls.insert((li, occ.decl))
+                {
                     return false;
                 }
+                seen_loc_paste.insert(li, occ.paste_decl);
             }
         }
         true
     }
 
-    fn validate_ordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
+    fn validate_ordered_default_args(&self, occs: &[DefaultArgOcc], rule: DefaultArgRule) -> bool {
         let n_params = occs[0].info.written.len();
         let mut acc = vec![false; n_params];
+        let require_suffix = matches!(
+            rule,
+            DefaultArgRule::FnParam
+                | DefaultArgRule::FnTemplateParam
+                | DefaultArgRule::TemplateParamOrdered
+        );
+        let first_only = rule == DefaultArgRule::FnTemplateParam;
         for (idx, occ) in occs.iter().enumerate() {
             if occ.info.written.len() != n_params {
                 self.refuse(NsViewError::Unanswerable(occ.decl));
                 return false;
             }
-            if is_template && idx > 0 && occ.info.has_written() {
+            if first_only && idx > 0 && occ.info.has_written() {
                 self.refuse(NsViewError::Unanswerable(occ.decl));
                 return false;
             }
@@ -7722,7 +7978,7 @@ impl<'a, 'c> View<'a, 'c> {
                     acc[i] = true;
                 }
             }
-            if !is_default_suffix(&acc, &occ.info.is_pack) {
+            if require_suffix && !is_default_suffix(&acc, &occ.info.is_pack) {
                 self.refuse(NsViewError::Unanswerable(occ.decl));
                 return false;
             }
@@ -7730,15 +7986,64 @@ impl<'a, 'c> View<'a, 'c> {
         true
     }
 
-    fn validate_unordered_default_args(&self, occs: &[DefaultArgOcc], is_template: bool) -> bool {
-        if is_template {
+    /// Validates default arguments when kept declarations stay in their
+    /// original `first -> ... -> latest` order while added declarations have
+    /// unknown insertion positions (WP-4775, WP-4776).
+    fn validate_unordered_default_args(
+        &self,
+        occs: &[DefaultArgOcc],
+        rule: DefaultArgRule,
+    ) -> bool {
+        if rule == DefaultArgRule::FnTemplateParam {
             let blame = occs.iter().find(|o| o.info.has_written()).unwrap_or(&occs[0]).decl;
             self.refuse(NsViewError::Unanswerable(blame));
             return false;
         }
         let n_params = occs[0].info.written.len();
+        if rule == DefaultArgRule::TemplateParamUnordered {
+            let mut seen = vec![false; n_params];
+            for occ in occs {
+                if occ.info.written.len() != n_params {
+                    self.refuse(NsViewError::Unanswerable(occ.decl));
+                    return false;
+                }
+                for (i, &w) in occ.info.written.iter().enumerate() {
+                    if w {
+                        if seen[i] {
+                            self.refuse(NsViewError::Unanswerable(occ.decl));
+                            return false;
+                        }
+                        seen[i] = true;
+                    }
+                }
+            }
+            return true;
+        }
+        // Suffix-requiring accumulation (`FnParam` or `TemplateParamOrdered`):
+        // every interleaving of ordered `kept` with unordered `added` is valid
+        // iff `kept` is valid in its original order, every `added` declaration
+        // is a valid suffix on its own, and no parameter index is written twice.
         let mut seen = vec![false; n_params];
-        for occ in occs {
+        for occ in occs.iter().filter(|o| !o.added) {
+            if occ.info.written.len() != n_params {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+            for (i, &w) in occ.info.written.iter().enumerate() {
+                if w {
+                    if seen[i] {
+                        self.refuse(NsViewError::Unanswerable(occ.decl));
+                        return false;
+                    }
+                    seen[i] = true;
+                }
+            }
+            if !is_default_suffix(&seen, &occ.info.is_pack) {
+                self.refuse(NsViewError::Unanswerable(occ.decl));
+                return false;
+            }
+        }
+        for occ in occs.iter().filter(|o| o.added) {
             if occ.info.written.len() != n_params
                 || !is_default_suffix(&occ.info.written, &occ.info.is_pack)
             {
@@ -8941,6 +9246,123 @@ pub(crate) fn fn_has_default_arg(ast: &Ast, f: &crate::decl::FunctionData) -> bo
     })
 }
 
+#[derive(Default)]
+struct DefaultArgAdds {
+    by_entity: HashMap<(DefaultArgScope, DeclId), Vec<(DeclId, DeclId)>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct DefaultArgScope {
+    ns: NsRef,
+    class: Option<DeclId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefaultArgRule {
+    FnParam,
+    FnTemplateParam,
+    TemplateParamOrdered,
+    TemplateParamUnordered,
+}
+
+fn is_default_arg_decl_kind(kind: DeclKind) -> bool {
+    matches!(
+        kind,
+        DeclKind::Function
+            | DeclKind::FunctionTemplate
+            | DeclKind::ClassTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::TypeAliasTemplate
+    )
+}
+
+fn decl_has_any_default(ast: &Ast, d: DeclId) -> bool {
+    if let Some(f) = fn_decl_of(ast, d)
+        && let Some(fd) = ast.decls.function(f)
+        && fn_has_default_arg(ast, fd)
+    {
+        return true;
+    }
+    if let Some(info) = ast.template_info(d) {
+        let pl = ast.templates.param_list(info.params);
+        if ast.lists.iter::<DeclId>(pl.params).any(|p| {
+            ast.templates.defaults.contains(p) || ast.templates.inherited_defaults.contains(p)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn class_direct_body(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    match ast.decls.get(d).kind() {
+        DeclKind::CXXRecord
+        | DeclKind::ClassTemplateSpecialization
+        | DeclKind::ClassTemplatePartialSpecialization => {
+            ast.decls.member_list(d).is_some().then_some(d)
+        }
+        DeclKind::ClassTemplate => ast
+            .template_info(d)
+            .and_then(|i| i.pattern)
+            .filter(|&p| ast.decls.member_list(p).is_some()),
+        _ => None,
+    }
+}
+
+fn collect_carried_default_decls(
+    ast: &Ast,
+    root: DeclId,
+    out_members: &mut Vec<DeclId>,
+    out_friends: &mut Vec<DeclId>,
+) {
+    use crate::decl::FriendTarget;
+    let mut stack = vec![(root, 0u32)];
+    while let Some((c, depth)) = stack.pop() {
+        step(1);
+        let Some(body) = class_direct_body(ast, c) else { continue };
+        for m in ast.members(body) {
+            step(1);
+            let md = ast.decls.get(m);
+            if md.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let kind = md.kind();
+            if kind == DeclKind::Friend {
+                if let FriendTarget::Decl(fd) = ast.decls.friend_target(m)
+                    && is_default_arg_decl_kind(ast.decls.get(fd).kind())
+                    && ast.spec_info(fd).is_none()
+                {
+                    out_friends.push(fd);
+                }
+                continue;
+            }
+            if is_friend_decl(ast, m) {
+                continue;
+            }
+            if is_default_arg_decl_kind(kind) && ast.spec_info(m).is_none() {
+                out_members.push(m);
+            }
+            if depth < NEST_BOUND && class_direct_body(ast, m).is_some() {
+                stack.push((m, depth + 1));
+            }
+        }
+    }
+}
+
+fn enclosing_namespace(ast: &Ast, d: DeclId) -> DeclId {
+    let mut c = d;
+    for _ in 0..CHAIN_BOUND {
+        if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return ast.primary_context(c);
+        }
+        match ast.decls.get(c).ctx() {
+            Some(p) => c = p,
+            None => return ast.tu,
+        }
+    }
+    ast.tu
+}
+
 struct WrittenDefaults {
     written: Vec<bool>,
     is_pack: Vec<bool>,
@@ -8956,6 +9378,7 @@ impl WrittenDefaults {
 
 struct DefaultArgOcc {
     decl: DeclId,
+    paste_decl: DeclId,
     added: bool,
     loc: Option<Loc>,
     info: WrittenDefaults,
@@ -8967,6 +9390,29 @@ fn fn_decl_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
         DeclKind::FunctionTemplate => ast.template_info(d).and_then(|i| i.pattern),
         _ => None,
     }
+}
+
+/// Computes which template parameters of template declaration `r` have default
+/// template arguments *written* on `r` itself (`TemplateTables::defaults`),
+/// rather than inherited from an earlier redeclaration
+/// (`[temp.param]/12,14`, WP-4776).
+fn written_template_default_info(ast: &Ast, r: DeclId) -> Option<WrittenDefaults> {
+    let info = ast.template_info(r)?;
+    let pl = ast.templates.param_list(info.params);
+    let params: Vec<DeclId> = ast.lists.iter::<DeclId>(pl.params).collect();
+    let mut written = vec![false; params.len()];
+    let mut is_pack = vec![false; params.len()];
+    let mut any_default = false;
+    for (i, &p) in params.iter().enumerate() {
+        is_pack[i] = ast.template_parm(p).is_some_and(|tp| tp.pack);
+        if ast.templates.defaults.get(p).is_some() {
+            written[i] = true;
+            any_default = true;
+        } else if ast.templates.inherited_defaults.contains(p) {
+            any_default = true;
+        }
+    }
+    Some(WrittenDefaults { written, is_pack, any_default, unknown_pending: false })
 }
 
 /// Computes which parameters of function or function-template declaration `r`

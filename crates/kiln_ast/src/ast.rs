@@ -164,6 +164,9 @@ pub struct Ast {
     /// Transient generation counter bumped on every change to
     /// `eval_rejected.exprs` (never serialized; WP-3772).
     pub(crate) eval_rejected_gen: u64,
+    /// Number of declarations restored from a PCH snapshot prefix (0 for a
+    /// fresh source unit; never serialized; WP-4534).
+    pub(crate) restored_decls: u32,
     symbols: Arc<Interner>,
     inst: InstantiationMeter,
 }
@@ -684,6 +687,7 @@ impl Ast {
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
+            restored_decls: 0,
             symbols,
             inst: InstantiationMeter::default(),
         }
@@ -1882,6 +1886,13 @@ impl Ast {
     /// All declarations of `d`'s entity, latest first.
     pub fn redecls_of(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
         std::iter::successors(Some(self.latest(d)), move |&x| self.prev(x))
+    }
+
+    /// The latest declaration in `d`'s redeclaration chain that is not an
+    /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
+    #[must_use]
+    pub fn latest_non_directive(&self, d: DeclId) -> DeclId {
+        self.redecls_of(d).find(|&r| !self.decls.get(r).misc().expl_inst_directive()).unwrap_or(d)
     }
 
     /// `d` and the declarations of its entity before it, `d` first: the

@@ -1,0 +1,30 @@
+8:21-8:22  nns  'T' -> T@11:16 in=(lambda at subst-default-macro-lambda.cpp:11:45)::p@11:53 exp=11:50
+8:24-8:25  type  'X' -> (dependent) q=8:21 in=(lambda at subst-default-macro-lambda.cpp:11:45)::p@11:53 dep-lookup=type-member exp=11:50
+8:24-8:25  type  'X' -> S::X@10:19 spec=R@12:8
+8:24-8:25  type  'X' -> S::X@10:19 key=default:R@12:8<S>#1
+11:65-11:66  expr  'p' -> (lambda at subst-default-macro-lambda.cpp:11:45)::p@11:53 in=(lambda)::operator()@11:45
+11:67-11:68  member  'm' -> (dependent) in=(lambda)::operator()@11:45
+11:67-11:68  member  'm' -> S::X::m@10:27 spec=R@12:8
+11:67-11:68  member  'm' -> S::X::m@10:27 key=default:R@12:8<S>#1
+11:71-11:72  operator  '(' -> (dependent) close=11:72 in=R@12:8 search=operator():per-instantiation(member,conversions)
+11:71-11:72  operator  '(' -> (lambda)::operator()@11:45 spec=R@12:8 how=member routes=none search=operator():member+conversions
+11:71-11:72  operator  '(' -> (lambda)::operator()@11:45 key=default:R@12:8<S>#1 how=member routes=none
+11:29-11:35  template  'void_t' -> void_t@9:26 in=R@12:8
+12:22-12:23  type  'D' -> D@11:25 in=R::d@12:18
+14:28-14:29  type  'T' -> T@14:16 in=P@14:26
+14:42-14:43  type  'T' -> T@14:16 in=P@14:26
+14:40-14:41  nns  'R' -> R@12:8 in=P@14:26
+14:46-14:47  type  'd' -> (dependent) q=14:40 in=P@14:26 dep-lookup=type-member
+14:46-14:47  type  'd' -> R<S>::d@12:18 key=partial:P@14:26<S, void>
+14:26-14:27  spec-target  'P' -> P@13:40 in=P@14:26
+15:11-15:12  type  'S' -> S@10:8 in=r@15:5
+15:9-15:10  nns  'P' -> P@13:40 in=r@15:5
+15:15-15:16  expr  'v' -> P<S>::v@14:72 q=15:9 in=r@15:5
+16:17-16:18  type  'S' -> S@10:8 in=static_assert@16:1
+16:15-16:16  nns  'P' -> P@13:40 in=static_assert@16:1
+16:21-16:22  expr  'v' -> P<S>::v@14:72 q=16:15 in=static_assert@16:1
+keys  key=default:R@12:8<S>#1 rows=3 unaccounted=0
+keys  key=default:R@12:8<S>#1 root[0]=void_t<decltype(...())>
+keys  key=partial:P@14:26<S, void> rows=1 unaccounted=0
+keys  key=partial:P@14:26<S, void> root[0]=S
+keys  key=partial:P@14:26<S, void> root[1]=typename R<S>::d

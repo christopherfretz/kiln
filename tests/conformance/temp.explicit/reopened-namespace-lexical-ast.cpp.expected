@@ -1,0 +1,43 @@
+TranslationUnitDecl
+|-NamespaceDecl legacy
+| |-NamespaceDecl cl
+| | |-FunctionDecl before 'int ()'
+| | | `-CompoundStmt
+| | |   `-ReturnStmt
+| | |     `-IntegerLiteral 'int' 0
+| | |-ClassTemplateDecl Box
+| | | |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| | | |-CXXRecordDecl struct Box definition
+| | | | `-FieldDecl value 'T'
+| | | `-ClassTemplateSpecialization 'Box'
+| | |-ClassTemplateSpecializationDecl struct Box definition explicit_instantiation_definition
+| | | |-TemplateArgument type 'int'
+| | | `-FieldDecl referenced value 'int'
+| | |-FunctionDecl after 'int ()'
+| | | `-CompoundStmt
+| | |   `-ReturnStmt
+| | |     `-IntegerLiteral 'int' 0
+| | `-FunctionDecl sibling 'int ()'
+| |   `-CompoundStmt
+| |     `-ReturnStmt
+| |       `-IntegerLiteral 'int' 0
+| `-FunctionDecl used unrelated 'int ()'
+|   `-CompoundStmt
+|     `-ReturnStmt
+|       `-IntegerLiteral 'int' 0
+|-NamespaceDecl legacy original Namespace 'legacy'
+| `-NamespaceDecl parent cl original Namespace 'cl'
+|   `-ClassTemplateSpecializationDecl parent class Box explicit_instantiation_definition
+|     `-TemplateArgument type 'int'
+`-FunctionDecl main 'int ()'
+  `-CompoundStmt
+    `-ReturnStmt
+      `-ExprWithCleanups 'int'
+        `-ImplicitCastExpr 'int' <LValueToRValue>
+          `-MemberExpr 'int' xvalue .value
+            `-MaterializeTemporaryExpr 'legacy::cl::Box<int>' xvalue
+              `-CXXFunctionalCastExpr 'legacy::cl::Box<int>' functional cast to legacy::cl::Box<int> <NoOp>
+                `-InitListExpr 'legacy::cl::Box<int>'
+                  `-CallExpr 'int'
+                    `-ImplicitCastExpr 'int (*)()' <FunctionToPointerDecay>
+                      `-DeclRefExpr 'int ()' lvalue Function 'unrelated' 'int ()'

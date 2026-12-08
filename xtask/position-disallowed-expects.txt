@@ -20,6 +20,7 @@ crates/kiln_ast/src/exact_map.rs	position: exact-path file identity
 crates/kiln_ast/src/exact_map.rs	position: exact-path floor diagnostic
 crates/kiln_ast/src/fn_names.rs	position: fn-names dump output
 crates/kiln_ast/src/friend_form.rs	position: friend-forms dump output
+crates/kiln_ast/src/ns_rename.rs	position: check synthetic virtual buffer name for macro/paste refusal
 crates/kiln_ast/src/written_ref_coverage.rs	position: TU include chain for expansion-mapped written-ref coverage
 crates/kiln_ast/src/written_ref_coverage.rs	position: TU order root rank
 crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
