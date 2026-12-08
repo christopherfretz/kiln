@@ -28,6 +28,8 @@ use kiln_source::symbol::Interner;
 
 #[path = "ns_qual_lookup/rename.rs"]
 mod rename;
+#[path = "ns_qual_lookup/rename_rewrites.rs"]
+mod rename_rewrites;
 #[path = "ns_qual_lookup/tag_layout.rs"]
 mod tag_layout;
 

@@ -72,6 +72,7 @@ impl Substituter<'_, '_, '_> {
             .act_on_explicit_class_spec(
                 keyword,
                 tmpl,
+                None,
                 &args,
                 &[],
                 use_,
@@ -770,11 +771,8 @@ impl Substituter<'_, '_, '_> {
             }
             DeclKind::NonTypeTemplateParm => {
                 let t = self.decl_ty(p);
-                // Its type is written before its name (spec/sema-templates.md §5.8).
-                let scope = crate::templ::written::WrittenScope {
-                    side: crate::templ::written::WrittenSide::Before,
-                    ..crate::templ::written::WrittenScope::after(n.loc())
-                };
+                // Its type is written in its parameter declaration (spec/sema-templates.md §5.8).
+                let scope = self.sema.nttp_written_scope(p, None, n.loc());
                 let (ty, expanded) =
                     self.with_written_scope(scope, |s| s.nttp_param_ty(t, pi.pack, n.loc()))?;
                 let np =

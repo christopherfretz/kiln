@@ -18,15 +18,15 @@ Function 't<int>'  full=26:1-26:27 ; own=26:15-26:26 name=26:15-26:21 't<int>' s
 ParmVar '(anonymous)'  full=27:17-27:22 - own=27:22-27:22 specs-end=27:22
 Function 't<short>'  full=27:1-27:24 ; own=27:15-27:23 name=27:15-27:16 't' specs-end=27:14
 Var 'vt'  full=28:1-28:22 ; own=28:14-28:21 name=28:14-28:21 'vt<int>' specs-end=28:13
-CXXConstructor 'S<long>::S'  full=31:1-31:23 ; own=31:10-31:22 name=31:19-31:20 'S' qual=31:10
 CXXMethod 'S<long>::m'  full=29:1-29:28 ; own=29:15-29:27 name=29:24-29:25 'm' qual=29:15 specs-end=29:14
 Var 'S<long>::sm'  full=30:1-30:26 ; own=30:14-30:25 name=30:23-30:25 'sm' qual=30:14 specs-end=30:13
+CXXConstructor 'S<long>::S'  full=31:1-31:23 ; own=31:10-31:22 name=31:19-31:20 'S' qual=31:10
 CXXRecord 'S'  full=32:1-32:32 ; own=32:17-32:31 name=32:24-32:31 'S<char>'
 CXXRecord 'S'  full=33:1-33:25 ; own=33:10-33:24 name=33:17-33:24 'S<char>'
 ParmVar '(anonymous)'  full=34:30-34:34 - own=34:34-34:34 specs-end=34:34
 Function 't<long>'  full=34:1-34:36 ; own=34:22-34:35 name=34:22-34:29 't<long>' specs-end=34:21
-Function 't<long>'  full=35:1-35:29 ; own=35:15-35:28 name=35:15-35:22 't<long>' specs-end=35:14
 ParmVar '(anonymous)'  full=35:23-35:27 - own=35:27-35:27 specs-end=35:27
+Function 't<long>'  full=35:1-35:29 ; own=35:15-35:28 name=35:15-35:22 't<long>' specs-end=35:14
 TemplateTypeParm 'T'  full=36:11-36:18 - name=36:17-36:18 'T'
 CXXRecord 'Q'  full=36:1-36:32 ; own=36:20-36:31 name=36:27-36:28 'Q' body=36:29-36:31
 ClassTemplate 'Q'  full=36:1-36:32 ; own=36:20-36:31 name=36:27-36:28 'Q' body=36:29-36:31

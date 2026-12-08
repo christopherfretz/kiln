@@ -6975,15 +6975,28 @@ only adds explicitness.
   to the definition the qualifier's lookup found, the latest of `n` when
   it is declared (WP-2725); an explicit specialization of a function
   template to the one it is written in, not its template's (WP-2626);
-  an explicit specialization of a class or variable template to its
-  template's (clang creates it in the template's context). Sema records
-  the cases where that is not the declaration's `ctx` (`ctx` is the first
-  definition of a qualified declaration's namespace and a function
-  specialization's template's) in `DeclArena::written_ns` (spec/ast.md
-  §4.2). A namespace alias as the qualifier gives the latest definition
-  of its namespace (clang: the one lookup found when the alias was
-  declared); a module image does not carry `written_ns` (an imported
-  declaration walks from its `ctx`). A non-`extern "C"`
+  an explicit specialization of a class or variable template (or an
+  explicit instantiation of a template) walks visibility from its
+  template's namespace definition (`ctx`, matching clang's
+  `getDeclContext()`), even though Sema also records the enclosing
+  namespace opening in `DeclArena::written_ns` (spec/ast.md §4.1, §4.2;
+  WP-4738) for qualified declarations, explicit/partial specializations,
+  and explicit instantiations so namespace-view tooling knows which
+  opening each declaration was written in. `kiln_ast::visibility::parent_ctx`
+  therefore walks from `ctx` for partial specializations and non-function
+  specializations / explicit instantiations, and from `written_ns` for
+  qualified non-specializations and function template explicit
+  specializations. A namespace alias as the qualifier gives the latest
+  definition of its namespace (clang: the one lookup found when the alias
+  was declared). On C++20 module declaration-image import
+  (`crates/kiln_sema/src/bmi_image`), `written_ns` is restored from the
+  imported record's lexical/written namespace opening for carried class
+  and variable explicit/partial specializations, function template
+  explicit specializations (`fnspec.rs`), and function explicit
+  instantiation declarations (`varspec.rs`), so imported function
+  explicit specializations start their visibility walk at their written
+  opening as in direct parse; other imported declarations without a
+  separate lexical/written opening walk from `ctx`. A non-`extern "C"`
   variable without explicit visibility merges its type's. A template
   specialization merges its arguments' (`args_lv`, clang
   `getLVForTemplateArgumentList`: a type's `type_lv`; a declaration,

@@ -994,6 +994,42 @@ the first lex in a skipped group and at a split `>>`).
   `token_table_of_two_files` (an `#include`, the query per file, the
   entry's option).
 
+### 2.7 Namespace token rewrites (`ParseOptions::ns_token_rewrites`, WP-4534)
+- `ParseOptions::ns_token_rewrites: Option<Arc<NsTokenRewrites>>`
+  (default `None`) installs an in-place namespace rename rewrite set
+  produced by `kiln_ast::ns_lookup::rename_rewrites` (spec/ast.md §4.3.1)
+  on `TokenSource` (`TokenSource::set_ns_token_rewrites`).
+- **Single push funnel.** Rewrites are applied solely inside
+  `TokenSource::read` right before tokens are pushed into the lookahead
+  window (`toks`) and token table (`rows`). `kiln_pp::Preprocessor` is
+  completely untouched, so macro expansion, directive evaluation, and
+  every raw `Loc` allocated in `SourceManager` — including tokens from
+  macro expansions — remain identical between the original and rewritten
+  elaborations.
+- **Span preservation and multi-token splicing.** Single-symbol renames
+  swap `TokKind::Identifier` in place, keeping the original `Span` and
+  `TokFlags`. Multi-token replacements (`a :: b :: c`, `a :: inline b`),
+  dropped `inline` keywords (`NsTokenAction::Drop`), and brace wrappers
+  for attributed single-component openings (`WrapOpen` / `WrapClose`)
+  emit all synthetic tokens with the exact `Span` (and raw `Loc`) of the
+  original token, stamping pending pragma/module events once at that
+  location.
+- **Zero cost when unset.** When `ns_token_rewrites` is `None` (or
+  empty), `TokenSource::ns_rewrites` is `None` and the hot path in
+  `TokenSource::read` executes a single pointer-null check (`Option`
+  branch), keeping the rewriting helper cold and out of line.
+- **Interner independence.** Replacement spellings are interned once into
+  the `TokenSource`'s own `Interner` when installed, so a rewrite set
+  computed on one elaboration applies directly to a fresh elaboration
+  with its own `SourceManager` and `Interner`.
+- **Snapshots.** `parse_prefix` refuses to produce a PCH snapshot while
+  `ns_token_rewrites` is set (`ParsedPrefix::ready` returns `Err`).
+- Tests: `kiln_parse/tests/ns_qual_lookup/rename_rewrites.rs` (every
+  layout test's rewritten AST dump matches the equivalent textual edit,
+  raw `Loc` identity of macro-expansion tokens across two runs, all C++
+  opening and reference forms including C++26 `^^` reflections/splices,
+  and all §4.3 refusal rules).
+
 ## 3. Parser core (`parser.rs`)
 - **Token access:**
   - `tok`, `peek`, `bump`, `at(p)`, `at_kw(k)`, `eat`, `eat_kw`

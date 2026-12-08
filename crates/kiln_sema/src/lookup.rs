@@ -442,7 +442,11 @@ impl Sema<'_, '_> {
                 &mut |d| self.accept(d, kind),
                 &mut Some,
             );
-            return (Found { decls: filtered.decls, found: filtered.found, ..Found::default() }, p);
+            let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+            if !prov && !found.decls.is_empty() {
+                self.note_attempt_bound_lookup();
+            }
+            return (found, p);
         }
         if prov {
             p.scope = Some(ctx);
@@ -478,6 +482,9 @@ impl Sema<'_, '_> {
             p.udir_graph.clear();
         }
         let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
+        if !prov && !found.decls.is_empty() {
+            self.note_attempt_bound_lookup();
+        }
         if record_qualified {
             self.keep_qualified_candidates(&mut p, name, kind, &found);
         }
@@ -691,7 +698,11 @@ impl Sema<'_, '_> {
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
         // An operator's lookup notes its own mark, under its token
         // (spec/ast.md §18.17.1), not the parser's window.
-        self.lookup_operator_name_walk(dname, false).0
+        let found = self.lookup_operator_name_walk(dname, false).0;
+        if !found.decls.is_empty() {
+            self.note_attempt_bound_lookup();
+        }
+        found
     }
 
     /// [`Sema::lookup_operator_name`] with the provenance of its scope walk
@@ -933,7 +944,11 @@ impl Sema<'_, '_> {
 
     fn lookup_name_scoped(&self, dname: DeclName, kind: LookupKind, skip_records: bool) -> Found {
         self.note_lookup_mark();
-        self.lookup_name_walk(dname, kind, skip_records, WalkPurpose::Lookup).0
+        let found = self.lookup_name_walk(dname, kind, skip_records, WalkPurpose::Lookup).0;
+        if !found.decls.is_empty() {
+            self.note_attempt_bound_lookup();
+        }
+        found
     }
 
     /// Finds a namespace name declared directly in an open namespace
@@ -1561,7 +1576,11 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
-        self.lookup_in_class_with(c, name, kind, false)
+        let found = self.lookup_in_class_with(c, name, kind, false);
+        if !found.decls.is_empty() {
+            self.note_attempt_bound_lookup();
+        }
+        found
     }
 
     /// The class-scope step of unqualified lookup ([basic.lookup.unqual]/2,

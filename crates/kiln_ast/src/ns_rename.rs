@@ -6,10 +6,16 @@ use super::{
 };
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind};
-use crate::ids::DeclId;
+use crate::expr::ExprKind;
+use crate::ids::{DeclId, ExprId};
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
-use kiln_source::symbol::Symbol;
+use crate::reflect::Reflectee;
+use crate::written_refs::LookupMark;
+use kiln_diag::SCRATCH_BUFFER_NAME;
+use kiln_lex::{LexOptions, Lexer, Punct, Std, TokKind, Token};
+use kiln_source::symbol::{Interner, Symbol};
+use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -90,9 +96,7 @@ impl RenameLayout {
         for (&r, path) in &roots {
             let NsRef::Real(d) = r else { unreachable!() };
             let old = &before[&r];
-            if old.len() > 1 && !path[..path.len() - 1].starts_with(&old[..old.len() - 1]) {
-                return Err(NsViewError::InvalidRename(d));
-            }
+            check_root_path(ast, d, old, path)?;
             for len in 1..path.len() {
                 if len < old.len() && old[..len] == path[..len] {
                     continue;
@@ -697,4 +701,898 @@ pub struct NsMerge {
     pub openings: Vec<NsRef>,
     /// Renamed roots whose wrapping opens this existing namespace.
     pub wrapper_roots: Vec<DeclId>,
+}
+
+/// How [`NsTokenRewrites`] transforms one preprocessed token at its raw [`Loc`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NsTokenAction {
+    /// Replace the identifier token with `symbols` separated by `::`
+    /// (`s0`, `s0 :: s1`, ...). When `inline_last` is true (wrapping an
+    /// `inline` namespace opening), `inline` is emitted immediately before
+    /// the last symbol (`s0 :: inline s1`).
+    Replace {
+        /// Replacement identifier spellings (non-empty).
+        symbols: Box<[Box<str>]>,
+        /// Emit `inline` immediately before the final identifier component.
+        inline_last: bool,
+    },
+    /// Omit the token from the parser's token stream (an `inline` keyword
+    /// moved before the wrapped opening's final component).
+    Drop,
+    /// Emit `namespace w0 :: ... :: wk {` immediately before the token
+    /// (wrapping an attributed single-component namespace opening).
+    WrapOpen {
+        /// Wrapper namespace spellings (non-empty).
+        wrappers: Box<[Box<str>]>,
+    },
+    /// Emit `}` immediately after the token (closing a [`Self::WrapOpen`]).
+    WrapClose,
+}
+
+/// Token-level rewrite set for an in-place namespace rename (WP-4534,
+/// spec/ast.md §4.3.1, spec/parse.md §2.7).
+///
+/// Keyed by the raw [`Loc`] (`token.span.lo`) of each rewritten token in the
+/// original preprocessed stream. Spellings are stored as strings so the set
+/// can be applied to a fresh elaboration with its own [`Interner`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NsTokenRewrites {
+    actions: HashMap<Loc, NsTokenAction>,
+}
+
+impl NsTokenRewrites {
+    /// True when no token is rewritten.
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty()
+    }
+
+    /// The number of distinct token locations rewritten.
+    pub fn len(&self) -> usize {
+        self.actions.len()
+    }
+
+    /// The rewrite action at raw token location `loc`, if any.
+    pub fn get(&self, loc: Loc) -> Option<&NsTokenAction> {
+        self.actions.get(&loc)
+    }
+
+    /// Replacement identifier spellings at `loc`, when the action is
+    /// [`NsTokenAction::Replace`].
+    pub fn replacement(&self, loc: Loc) -> Option<&[Box<str>]> {
+        match self.actions.get(&loc) {
+            Some(NsTokenAction::Replace { symbols, .. }) => Some(symbols),
+            _ => None,
+        }
+    }
+
+    /// Iterates over every `(loc, action)` entry in the rewrite set.
+    pub fn iter(&self) -> impl Iterator<Item = (Loc, &NsTokenAction)> {
+        self.actions.iter().map(|(&loc, action)| (loc, action))
+    }
+}
+
+fn is_std_name(ast: &Ast, name: DeclName) -> bool {
+    name.as_ident().is_some_and(|s| ast.symbols().as_str(s) == "std")
+}
+
+fn check_root_path(
+    ast: &Ast,
+    d: DeclId,
+    old: &[DeclName],
+    new: &[DeclName],
+) -> Result<(), NsViewError> {
+    if old.len() > 1 && !new[..new.len() - 1].starts_with(&old[..old.len() - 1]) {
+        return Err(NsViewError::InvalidRename(d));
+    }
+    if old.iter().any(|n| n.is_empty()) || new.iter().any(|n| n.is_empty()) {
+        return Err(NsViewError::InvalidRename(d));
+    }
+    let old_is_std = old.len() == 1 && is_std_name(ast, old[0]);
+    let new_is_std = new.len() == 1 && is_std_name(ast, new[0]);
+    let wraps_under_std = new.first().is_some_and(|&n| is_std_name(ast, n))
+        && !old.first().is_some_and(|&n| is_std_name(ast, n));
+    if old_is_std || new_is_std || wraps_under_std {
+        return Err(NsViewError::InvalidRename(d));
+    }
+    Ok(())
+}
+
+/// Computes the token-level rewrite set for the in-place namespace renames in
+/// `cf` (WP-4534, spec/ast.md §4.3.1).
+///
+/// The returned [`NsTokenRewrites`] covers:
+/// - the namespace-name token of every opening of every rename root (via
+///   [`crate::decl_extents::NamespaceHead`], preserving `inline` and
+///   attributes when wrapping); and
+/// - every written-reference token (and C++26 `^^` reflection operand) naming
+///   a rename root.
+///
+/// Enforces the closed refusal rules of spec/ast.md §4.3.1: macro-origin
+/// opening names (`MacroNamespaceName`), shared macro tokens where another
+/// expansion does not receive the same rewrite (`SharedMacroToken`), tokens
+/// produced by or operands of `#`/`##` or lying in directives
+/// (`MacroOperatorOrDirective`), roots or merged destinations declared in
+/// imported modules or PCH prefixes (`ImportedOrPchNamespace`), composition
+/// with `new_ns`/`rehome_ns`/`add`/`remove` (`RenameComposedWithEdit`), and
+/// `std` or unnamed-namespace paths (`InvalidRename`).
+///
+/// # Errors
+/// Returns [`NsViewError`] when the rename is invalid, lacks AST source
+/// tables, or violates any closed refusal rule.
+pub fn rename_rewrites(
+    ast: &Ast,
+    sm: &SourceManager,
+    cf: &NsCounterfactual<'_>,
+) -> Result<NsTokenRewrites, NsViewError> {
+    if !cf.new_ns.is_empty()
+        || !cf.rehome_ns.is_empty()
+        || !cf.add.is_empty()
+        || !cf.remove.is_empty()
+    {
+        return Err(NsViewError::RenameComposedWithEdit);
+    }
+    if cf.rename_ns.is_empty() {
+        return Ok(NsTokenRewrites::default());
+    }
+    if !ast.written_refs.is_on() || !ast.decl_extents.is_on() {
+        return Err(NsViewError::Unanswerable(ast.tu));
+    }
+
+    let RenameInputs { roots, .. } = rename_inputs(ast, cf)?;
+    let (before, after, merged_real) = rename_paths_and_merges(ast, &roots)?;
+
+    // Check root paths and build each root's replacement suffix after its kept
+    // lexical parent prefix.
+    let mut root_suffixes: HashMap<DeclId, Box<[Box<str>]>> = HashMap::new();
+    let mut ordered_roots: Vec<DeclId> = roots
+        .keys()
+        .map(|&r| match r {
+            NsRef::Real(d) => d,
+            NsRef::New(_) => unreachable!(),
+        })
+        .collect();
+    ordered_roots.sort_unstable();
+
+    for &root in &ordered_roots {
+        let r = NsRef::Real(root);
+        let old = &before[&r];
+        let new = &after[&r];
+        check_root_path(ast, root, old, new)?;
+        if old == new {
+            continue;
+        }
+        let suffix: Box<[Box<str>]> = new[old.len() - 1..]
+            .iter()
+            .map(|n| ast.symbols().as_str(n.as_ident().expect("valid rename symbol")).into())
+            .collect();
+        root_suffixes.insert(root, suffix);
+    }
+
+    // §4.3: refuse if any rename root or any merged destination has an opening
+    // in an imported module / header unit or a restored PCH prefix.
+    check_no_imported_or_pch_namespaces(ast, &ordered_roots, &merged_real)?;
+
+    if root_suffixes.is_empty() {
+        return Ok(NsTokenRewrites::default());
+    }
+
+    let mut actions: HashMap<Loc, NsTokenAction> = HashMap::new();
+
+    // 1. Openings from NamespaceHead (§19.4).
+    collect_opening_rewrites(ast, &ordered_roots, &root_suffixes, &mut actions)?;
+
+    // 2. Reference tokens from ast.written_refs and C++26 CXXReflectExpr.
+    collect_reference_rewrites(ast, sm, &root_suffixes, &mut actions)?;
+
+    // 3. Macro, #/##, and directive refusal checks (§4.3).
+    validate_rewrite_tokens(ast, sm, &actions)?;
+
+    Ok(NsTokenRewrites { actions })
+}
+
+type PathsAndMerges = (HashMap<NsRef, Path>, HashMap<NsRef, Path>, Vec<DeclId>);
+
+fn rename_paths_and_merges(
+    ast: &Ast,
+    roots: &HashMap<NsRef, Path>,
+) -> Result<PathsAndMerges, NsViewError> {
+    let tu = NsRef::Real(ast.tu);
+    let mut openings =
+        HashMap::from([(tu, Opening { parent: None, name: DeclName::EMPTY, inline: false })]);
+    for d in ast.decls.ids() {
+        if let Some(ns) = ast.decls.namespace(d)
+            && ast.first(d) == d
+            && !hidden_namespace(ast, d)
+        {
+            openings.insert(
+                NsRef::Real(d),
+                Opening {
+                    parent: Some(NsRef::Real(semantic_namespace(ast, d))),
+                    name: ast.decls.get(d).name(),
+                    inline: ns.is_inline(),
+                },
+            );
+        }
+    }
+    let before = paths(&openings, &HashMap::new())?;
+    let after = paths(&openings, roots)?;
+
+    let mut by_path = BTreeMap::<Path, Vec<DeclId>>::new();
+    for (&r, path) in &after {
+        if let NsRef::Real(d) = r
+            && d != ast.tu
+        {
+            by_path.entry(path.clone()).or_default().push(d);
+        }
+    }
+    let mut wrapper_paths: HashSet<Path> = HashSet::new();
+    for (&r, path) in roots {
+        let old = &before[&r];
+        for len in 1..path.len() {
+            if len < old.len() && old[..len] == path[..len] {
+                continue;
+            }
+            wrapper_paths.insert(path[..len].to_vec());
+        }
+    }
+
+    let mut merged = Vec::new();
+    for (path, members) in by_path {
+        let is_merged = members.len() > 1 || (!members.is_empty() && wrapper_paths.contains(&path));
+        if is_merged {
+            merged.extend(members);
+        }
+    }
+    merged.sort_unstable();
+    merged.dedup();
+    Ok((before, after, merged))
+}
+
+fn is_imported_or_pch_decl(ast: &Ast, d: DeclId) -> bool {
+    ast.modules.owner(d).unit != 0 || d.index() <= ast.restored_decls
+}
+
+fn check_no_imported_or_pch_namespaces(
+    ast: &Ast,
+    roots: &[DeclId],
+    merged_real: &[DeclId],
+) -> Result<(), NsViewError> {
+    let mut checked = HashSet::new();
+    for &ns in roots.iter().chain(merged_real.iter()) {
+        if !checked.insert(ns) {
+            continue;
+        }
+        for opening in ast.redecls_of(ns) {
+            if ast.decls.get(opening).has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            if is_imported_or_pch_decl(ast, opening) {
+                return Err(NsViewError::ImportedOrPchNamespace(opening));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_opening_rewrites(
+    ast: &Ast,
+    ordered_roots: &[DeclId],
+    root_suffixes: &HashMap<DeclId, Box<[Box<str>]>>,
+    actions: &mut HashMap<Loc, NsTokenAction>,
+) -> Result<(), NsViewError> {
+    for &root in ordered_roots {
+        let Some(suffix) = root_suffixes.get(&root) else { continue };
+        let old_name = ast.decls.get(root).name().as_ident().map(|s| ast.symbols().as_str(s));
+        for opening in ast.redecls_of(root) {
+            if ast.decls.get(opening).has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let def = ast.namespace_def(opening).ok_or(NsViewError::Unanswerable(opening))?;
+            let name_span = def.name.ok_or(NsViewError::InvalidRename(opening))?;
+            let name_loc = name_span.lo;
+            if name_loc.is_macro() {
+                return Err(NsViewError::MacroNamespaceName { decl: opening, at: name_loc });
+            }
+            if !name_loc.is_file() {
+                return Err(NsViewError::InvalidRename(opening));
+            }
+            if suffix.len() == 1 {
+                insert_action(
+                    actions,
+                    name_loc,
+                    NsTokenAction::Replace { symbols: suffix.clone(), inline_last: false },
+                )?;
+            } else if def.has_attrs && def.component_count == 1 {
+                // [namespace.def.general]/1 forbids attributes on a nested
+                // namespace definition, so wrap the opening in braces.
+                let first_tok = def.inline_kw.unwrap_or(def.namespace_kw);
+                if first_tok.is_macro() {
+                    return Err(NsViewError::MacroNamespaceName { decl: opening, at: first_tok });
+                }
+                if !first_tok.is_file() {
+                    return Err(NsViewError::InvalidRename(opening));
+                }
+                let rbrace = def.rbrace.ok_or(NsViewError::InvalidRename(opening))?;
+                if rbrace.is_macro() {
+                    return Err(NsViewError::MacroNamespaceName { decl: opening, at: rbrace });
+                }
+                if !rbrace.is_file() {
+                    return Err(NsViewError::InvalidRename(opening));
+                }
+                let wrappers: Box<[Box<str>]> = suffix[..suffix.len() - 1].to_vec().into();
+                insert_action(actions, first_tok, NsTokenAction::WrapOpen { wrappers })?;
+                insert_action(actions, rbrace, NsTokenAction::WrapClose)?;
+                let last = &suffix[suffix.len() - 1];
+                if old_name != Some(last.as_ref()) {
+                    insert_action(
+                        actions,
+                        name_loc,
+                        NsTokenAction::Replace {
+                            symbols: Box::from([last.clone()]),
+                            inline_last: false,
+                        },
+                    )?;
+                }
+            } else if let Some(inl) = def.inline_kw {
+                // [namespace.def.general]/1: `inline namespace a::b` is
+                // ill-formed; move `inline` right before the wrapped root's
+                // own name (`namespace a::inline b`).
+                if inl.is_macro() {
+                    return Err(NsViewError::MacroNamespaceName { decl: opening, at: inl });
+                }
+                if !inl.is_file() {
+                    return Err(NsViewError::InvalidRename(opening));
+                }
+                insert_action(actions, inl, NsTokenAction::Drop)?;
+                insert_action(
+                    actions,
+                    name_loc,
+                    NsTokenAction::Replace { symbols: suffix.clone(), inline_last: true },
+                )?;
+            } else {
+                insert_action(
+                    actions,
+                    name_loc,
+                    NsTokenAction::Replace { symbols: suffix.clone(), inline_last: false },
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_reference_rewrites(
+    ast: &Ast,
+    sm: &SourceManager,
+    root_suffixes: &HashMap<DeclId, Box<[Box<str>]>>,
+    actions: &mut HashMap<Loc, NsTokenAction>,
+) -> Result<(), NsViewError> {
+    for (id, r) in ast.written_refs.iter() {
+        let Some(ent) = r.entity else { continue };
+        if ast.decls.get(ent).kind() != DeclKind::Namespace {
+            continue;
+        }
+        if r.found.is_some_and(|f| ast.decls.get(f).kind() != DeclKind::Namespace) {
+            continue;
+        }
+        let root = ast.first(ent);
+        let Some(suffix) = root_suffixes.get(&root) else { continue };
+        if ast.written_refs.mark_of(id) == LookupMark::Imported {
+            return Err(NsViewError::ImportedOrPchNamespace(r.enclosing.unwrap_or(root)));
+        }
+        if let Some(enc) = r.enclosing
+            && is_imported_or_pch_decl(ast, enc)
+        {
+            return Err(NsViewError::ImportedOrPchNamespace(enc));
+        }
+        let loc = r.range.lo;
+        if !loc.is_valid() {
+            return Err(NsViewError::Unanswerable(root));
+        }
+        insert_action(
+            actions,
+            loc,
+            NsTokenAction::Replace { symbols: suffix.clone(), inline_last: false },
+        )?;
+    }
+
+    // C++26 `^^ns` / `^^a::ns` reflection operands (`ExprKind::CXXReflectExpr`)
+    // naming a rename root directly (when not already covered by a written-ref
+    // row).
+    let lex_opts = ast.placement_lex_options.unwrap_or_else(|| LexOptions::new(Std::Cxx26));
+    for i in 1..=ast.exprs.len() {
+        let e = ExprId::new(u32::try_from(i).unwrap_or(u32::MAX));
+        let node = ast.exprs.get(e);
+        if node.kind() != ExprKind::CXXReflectExpr {
+            continue;
+        }
+        let Reflectee::Namespace(ns) = ast.exprs.reflect_operand(e) else { continue };
+        let root = ast.first(ns);
+        let Some(suffix) = root_suffixes.get(&root) else { continue };
+        let Some(old_sym) = ast.decls.get(root).name().as_ident() else { continue };
+        let expected_name = ast.symbols().as_str(old_sym);
+        let Some(end) = ast.exprs.end_loc(e) else {
+            return Err(NsViewError::Unanswerable(root));
+        };
+        if end == node.loc() {
+            // Synthetic reflection materialized from an NTTP (`R` in
+            // `template <decltype(^^int) R>`): has an empty span and no
+            // written `^^ns` spelling token to rewrite.
+            continue;
+        }
+        let Some(name_loc) =
+            reflect_namespace_name_loc(sm, node.loc(), end, expected_name, lex_opts)
+        else {
+            return Err(NsViewError::Unanswerable(root));
+        };
+        insert_action(
+            actions,
+            name_loc,
+            NsTokenAction::Replace { symbols: suffix.clone(), inline_last: false },
+        )?;
+    }
+
+    Ok(())
+}
+
+fn insert_action(
+    actions: &mut HashMap<Loc, NsTokenAction>,
+    loc: Loc,
+    action: NsTokenAction,
+) -> Result<(), NsViewError> {
+    if let Some(existing) = actions.get(&loc)
+        && existing != &action
+    {
+        return Err(NsViewError::SharedMacroToken { at: loc, other: loc });
+    }
+    actions.insert(loc, action);
+    Ok(())
+}
+
+fn reflect_namespace_name_loc(
+    sm: &SourceManager,
+    expr_loc: Loc,
+    expr_end: Loc,
+    expected_name: &str,
+    lex_opts: LexOptions,
+) -> Option<Loc> {
+    if !expr_end.is_valid() {
+        return None;
+    }
+    if let Ok(len) = u32::try_from(expected_name.len())
+        && let Some(raw_start) = expr_end.to_raw().checked_sub(len)
+    {
+        let start = Loc::from_raw(raw_start);
+        if sm.same_entry_distance(start, expr_end) == Some(len)
+            && sm.span_text(Span::new(start, expr_end)) == Some(expected_name)
+        {
+            return Some(start);
+        }
+    }
+    // Slow path for line splices or UCNs inside the reflected identifier.
+    let (entry_lo, _) = sm.entry_bounds(expr_end)?;
+    let scan_lo =
+        if sm.same_entry_distance(expr_loc, expr_end).is_some() { expr_loc } else { entry_lo };
+    let sp_lo = sm.spelling_loc(scan_lo);
+    let sp_end = sm.spelling_loc(expr_end);
+    let (file, lo_off) = sm.offset_of(sp_lo)?;
+    let (file_end, end_off) = sm.offset_of(sp_end)?;
+    if file != file_end || lo_off > end_off {
+        return None;
+    }
+    let file_base = Loc::from_raw(sp_lo.to_raw().checked_sub(lo_off)?);
+    let interner = Interner::new();
+    let wanted = interner.intern(expected_name);
+    let mut lexer = Lexer::new_in_range(sm, &interner, file, lo_off..end_off, file_base, lex_opts);
+    let mut found_sp: Option<Loc> = None;
+    loop {
+        let tok = lexer.next();
+        if tok.kind == TokKind::Eof || tok.span.lo >= sp_end {
+            break;
+        }
+        if let TokKind::Identifier(sym) = tok.kind
+            && sym == wanted
+            && tok.span.hi == sp_end
+        {
+            found_sp = Some(tok.span.lo);
+        }
+    }
+    let tok_sp_lo = found_sp?;
+    let dist = sp_end.to_raw().checked_sub(tok_sp_lo.to_raw())?;
+    let start = Loc::from_raw(expr_end.to_raw().checked_sub(dist)?);
+    sm.same_entry_distance(start, expr_end).map(|_| start)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "position: check synthetic virtual buffer name for macro/paste refusal"
+)]
+fn is_synthetic_buffer(sm: &SourceManager, file: FileId) -> bool {
+    matches!(sm.file_name(file), SCRATCH_BUFFER_NAME | "<built-in>" | "<command line>")
+}
+
+fn validate_rewrite_tokens(
+    ast: &Ast,
+    sm: &SourceManager,
+    actions: &HashMap<Loc, NsTokenAction>,
+) -> Result<(), NsViewError> {
+    let lex_opts = ast.placement_lex_options.unwrap_or_else(|| LexOptions::new(Std::Cxx26));
+    let mut ordered: Vec<(Loc, &NsTokenAction)> = actions.iter().map(|(&l, a)| (l, a)).collect();
+    ordered.sort_unstable_by_key(|&(l, _)| l);
+
+    // Physical (file, offset) -> (first rewritten Loc, action) for every
+    // macro-origin rewritten token.
+    let mut watched: HashMap<(FileId, u32), (Loc, &NsTokenAction)> = HashMap::new();
+    let mut watched_by_file: HashMap<FileId, Vec<u32>> = HashMap::new();
+    let mut dir_cache: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
+
+    for &(loc, action) in &ordered {
+        let spell = sm.spelling_loc(loc);
+        let Some((spell_file, spell_off)) = sm.offset_of(spell) else {
+            return Err(NsViewError::MacroOperatorOrDirective(loc));
+        };
+        if is_synthetic_buffer(sm, spell_file) {
+            return Err(NsViewError::MacroOperatorOrDirective(loc));
+        }
+        let exp = sm.expansion_loc(loc);
+        if !exp.is_file() || lies_in_directive(sm, exp, lex_opts, &mut dir_cache) {
+            return Err(NsViewError::MacroOperatorOrDirective(loc));
+        }
+        if !loc.is_macro() {
+            continue;
+        }
+        // Walk the spelling chain for macro-argument `#`/`##` operands and
+        // `#embed`.
+        let mut cur = loc;
+        while cur.is_macro() {
+            let Some(info) = sm.expansion_info(cur) else {
+                return Err(NsViewError::MacroOperatorOrDirective(loc));
+            };
+            match info.kind {
+                ExpansionKind::Embed => return Err(NsViewError::MacroOperatorOrDirective(loc)),
+                ExpansionKind::MacroArg => {
+                    let Some(parent_info) = sm.expansion_info(info.expansion.lo) else {
+                        return Err(NsViewError::MacroOperatorOrDirective(loc));
+                    };
+                    if param_used_with_hash_or_paste(
+                        sm,
+                        parent_info.spelling_range(),
+                        info.expansion,
+                        lex_opts,
+                    ) {
+                        return Err(NsViewError::MacroOperatorOrDirective(loc));
+                    }
+                }
+                ExpansionKind::Macro { .. } => {}
+            }
+            let next = sm.immediate_spelling_loc(cur);
+            if !next.is_valid() || next == cur {
+                return Err(NsViewError::MacroOperatorOrDirective(loc));
+            }
+            cur = next;
+        }
+        if let Some(&(first_loc, first_action)) = watched.get(&(spell_file, spell_off)) {
+            if first_action != action {
+                return Err(NsViewError::SharedMacroToken { at: first_loc, other: loc });
+            }
+        } else {
+            watched.insert((spell_file, spell_off), (loc, action));
+            watched_by_file.entry(spell_file).or_default().push(spell_off);
+        }
+    }
+
+    if watched.is_empty() {
+        return Ok(());
+    }
+    for offs in watched_by_file.values_mut() {
+        offs.sort_unstable();
+        offs.dedup();
+    }
+
+    // Build the spelling-forwarding DAG over all expansion entries covering
+    // any watched physical spelling site. Every leaf expansion of a watched
+    // spelling site must receive the exact same rewrite action.
+    let mut nodes: Vec<((FileId, u32), Loc)> = Vec::new();
+    let mut forwarded: HashSet<Loc> = HashSet::new();
+
+    for entry in sm.expansion_entries(0) {
+        let base_spell = sm.spelling_loc(entry.info.base);
+        let Some((file, start_off)) = sm.offset_of(base_spell) else { continue };
+        let Some(offs) = watched_by_file.get(&file) else { continue };
+        let end_off = start_off.saturating_add(entry.info.len);
+        let lo = offs.partition_point(|&o| o < start_off);
+        for &off in &offs[lo..] {
+            if off >= end_off {
+                break;
+            }
+            let cand = entry.info.base.with_offset(off - start_off);
+            let imm = sm.immediate_spelling_loc(cand);
+            if imm.is_macro() {
+                forwarded.insert(imm);
+            }
+            nodes.push(((file, off), cand));
+        }
+    }
+
+    for (key, cand) in nodes {
+        if forwarded.contains(&cand) {
+            continue;
+        }
+        let &(at, expected_action) = &watched[&key];
+        if actions.get(&cand) != Some(expected_action) {
+            return Err(NsViewError::SharedMacroToken { at, other: cand });
+        }
+    }
+
+    Ok(())
+}
+
+/// True when file location `loc` lies on a preprocessing directive line
+/// (`#` or `%:` at the start of a logical line).
+fn lies_in_directive(
+    sm: &SourceManager,
+    loc: Loc,
+    lex_opts: LexOptions,
+    cache: &mut HashMap<FileId, Vec<(u32, u32)>>,
+) -> bool {
+    let Some((file, off)) = sm.offset_of(loc) else { return true };
+    let ranges = cache.entry(file).or_insert_with(|| directive_ranges(sm, file, lex_opts));
+    offset_in_ranges(ranges, off)
+}
+
+fn offset_in_ranges(ranges: &[(u32, u32)], off: u32) -> bool {
+    let idx = ranges.partition_point(|&(_, end)| end <= off);
+    ranges.get(idx).is_some_and(|&(start, end)| off >= start && off < end)
+}
+
+/// Scans `file` with `kiln_lex::Lexer`, returning sorted half-open byte ranges
+/// `[start, end)` of preprocessing directives. Driving the scan through the
+/// real lexer ensures exact agreement on comments, raw strings, UCNs, line
+/// splices, digraphs, trigraphs, pp-numbers, and Unicode whitespace.
+fn directive_ranges(sm: &SourceManager, file: FileId, lex_opts: LexOptions) -> Vec<(u32, u32)> {
+    let base = sm.loc(file, 0);
+    let opts = LexOptions { keep_comments: false, ..lex_opts };
+    let interner = Interner::new();
+    let mut lexer = Lexer::new(sm, &interner, file, base, opts);
+    let mut ranges = Vec::new();
+    let mut dir_start: Option<u32> = None;
+    let mut dir_end: u32 = 0;
+
+    loop {
+        let tok = lexer.next();
+        if tok.kind == TokKind::Eof {
+            break;
+        }
+        let lo = tok.span.lo.to_raw().saturating_sub(base.to_raw());
+        let hi = tok.span.hi.to_raw().saturating_sub(base.to_raw());
+        if tok.kind == TokKind::Eod {
+            if let Some(start) = dir_start.take() {
+                ranges.push((start, dir_end.max(lo)));
+            }
+            continue;
+        }
+        if tok.has(kiln_lex::TokFlags::START_OF_LINE) {
+            if let Some(start) = dir_start.take() {
+                ranges.push((start, dir_end));
+            }
+            if tok.kind == TokKind::Punct(Punct::Hash) {
+                dir_start = Some(lo);
+                dir_end = hi;
+                lexer.set_in_directive(true);
+            }
+        } else if dir_start.is_some() {
+            dir_end = hi;
+        }
+    }
+    if let Some(start) = dir_start {
+        ranges.push((start, dir_end));
+    }
+    ranges
+}
+
+/// True if the parameter named by `param_exp` in the macro replacement list
+/// `body_range` appears as an operand of `#` or `##` (including inside
+/// `#__VA_OPT__(...)` or adjacent `## __VA_OPT__(...)`).
+fn param_used_with_hash_or_paste(
+    sm: &SourceManager,
+    body_range: Span,
+    param_exp: Span,
+    lex_opts: LexOptions,
+) -> bool {
+    let body_lo = sm.spelling_loc(body_range.lo);
+    let body_hi = sm.spelling_loc(body_range.hi);
+    let param_lo = sm.spelling_loc(param_exp.lo);
+    let param_hi = sm.spelling_loc(param_exp.hi);
+    let Some((file, body_lo_off)) = sm.offset_of(body_lo) else { return true };
+    let Some((file_hi, body_hi_off)) = sm.offset_of(body_hi) else { return true };
+    let Some((pfile, param_lo_off)) = sm.offset_of(param_lo) else { return true };
+    let Some((pfile_hi, param_hi_off)) = sm.offset_of(param_hi) else { return true };
+    if file != file_hi
+        || pfile != pfile_hi
+        || body_lo_off > body_hi_off
+        || param_lo_off > param_hi_off
+        || sm.same_entry_distance(body_lo, body_hi).is_none()
+        || sm.same_entry_distance(param_lo, param_hi).is_none()
+    {
+        return true;
+    }
+    let Some(body_base) = body_lo.to_raw().checked_sub(body_lo_off).map(Loc::from_raw) else {
+        return true;
+    };
+    let Some(param_base) = param_lo.to_raw().checked_sub(param_lo_off).map(Loc::from_raw) else {
+        return true;
+    };
+
+    let interner = Interner::new();
+    let mut plex =
+        Lexer::new_in_range(sm, &interner, pfile, param_lo_off..param_hi_off, param_base, lex_opts);
+    let param_tok = plex.next();
+    let TokKind::Identifier(param_sym) = param_tok.kind else { return true };
+    let va_opt_sym = interner.intern("__VA_OPT__");
+
+    let mut toks: Vec<Token> = Vec::new();
+    let mut blex =
+        Lexer::new_in_range(sm, &interner, file, body_lo_off..body_hi_off, body_base, lex_opts);
+    loop {
+        let tok = blex.next();
+        if tok.kind == TokKind::Eof || tok.span.lo >= body_hi {
+            break;
+        }
+        if tok.kind != TokKind::Comment {
+            toks.push(tok);
+        }
+    }
+
+    let is_hash = |idx: usize| matches!(toks[idx].kind, TokKind::Punct(Punct::Hash));
+    let is_paste = |idx: usize| matches!(toks[idx].kind, TokKind::Punct(Punct::HashHash));
+
+    for (i, tok) in toks.iter().enumerate() {
+        if let TokKind::Identifier(sym) = tok.kind
+            && sym == param_sym
+        {
+            if i > 0 && (is_hash(i - 1) || is_paste(i - 1)) {
+                return true;
+            }
+            if i >= 2 && is_hash(i - 2) && sm.span_text(toks[i - 1].span) == Some("@") {
+                return true;
+            }
+            if i + 1 < toks.len() && is_paste(i + 1) {
+                return true;
+            }
+        }
+        if let TokKind::Identifier(sym) = tok.kind
+            && sym == va_opt_sym
+            && toks.get(i + 1).is_some_and(|t| t.kind == TokKind::Punct(Punct::LParen))
+        {
+            let mut depth = 1u32;
+            let mut j = i + 2;
+            let mut mentions_param = false;
+            while j < toks.len() && depth > 0 {
+                match toks[j].kind {
+                    TokKind::Punct(Punct::LParen) => depth += 1,
+                    TokKind::Punct(Punct::RParen) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    TokKind::Identifier(s) if s == param_sym => mentions_param = true,
+                    _ => {}
+                }
+                j += 1;
+            }
+            let close_idx = j;
+            if mentions_param
+                && ((i > 0 && (is_hash(i - 1) || is_paste(i - 1)))
+                    || (close_idx + 1 < toks.len() && is_paste(close_idx + 1)))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builder::DeclHead;
+    use crate::modules::{Owner, UnitInfo, UnitKind};
+    use crate::types::TypeContext;
+    use std::sync::Arc;
+
+    #[test]
+    fn empty_and_imported_module_unit_checks() {
+        let interner = Arc::new(Interner::new());
+        let sm = SourceManager::new();
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::default());
+        ast.written_refs.set_on(true);
+        ast.decl_extents.set_on(true);
+
+        // Empty counterfactual returns an empty rewrite set.
+        let empty = rename_rewrites(&ast, &sm, &NsCounterfactual::NONE).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.get(Loc::INVALID), None);
+        assert_eq!(empty.replacement(Loc::INVALID), None);
+
+        // A namespace owned by an imported module unit (`unit != 0`) is refused.
+        let file = sm.add_virtual("mod.cpp", "namespace m_ns {}".to_owned()).unwrap();
+        let loc = sm.loc(file, 10);
+        let name_span = Span::new(loc, sm.loc(file, 14));
+        ast.modules.active = true;
+        ast.modules.units.push(UnitInfo::default());
+        ast.modules.units.push(UnitInfo {
+            key: "M".to_owned(),
+            kind: UnitKind::Interface,
+            module: Some("M".to_owned()),
+            ..Default::default()
+        });
+        let sym = interner.intern("m_ns");
+        let next_id = ast.decls.next_id();
+        ast.modules.set_owner_from(next_id, Owner { unit: 1, purview: true, exported: true });
+        let head = DeclHead::new(ast.tu, DeclName::ident(sym), loc);
+        let ns = ast.builder().namespace(head, false, None);
+        ast.decl_extents.entry(ns).unwrap().name = name_span;
+        let target = [interner.intern("renamed")];
+        let cf = NsCounterfactual { rename_ns: &[(ns, &target)], ..Default::default() };
+        assert_eq!(rename_rewrites(&ast, &sm, &cf), Err(NsViewError::ImportedOrPchNamespace(ns)));
+    }
+
+    #[test]
+    fn directive_ranges_handles_multiline_comments_splices_raw_strings_and_unicode_ws() {
+        let scan = |src: &str| {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+            directive_ranges(&sm, file, LexOptions::new(Std::Cxx26))
+        };
+
+        // Multi-line block comment containing a line starting with `#` does not
+        // turn following code into a directive.
+        let src = "namespace llvm { int v = 1; }\n/* c\n#x */ int a = llvm::v;\n";
+        let ranges = scan(src);
+        assert!(ranges.is_empty(), "{ranges:?}");
+
+        // Block comment preceding `#define` keeps `#` at start of logical line.
+        let src = "/* c\n*/ #define X llvm::v\nint ok = llvm::v;\n";
+        let ranges = scan(src);
+        let dir_off = u32::try_from(src.find("llvm::v").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.find("int ok").unwrap()).unwrap();
+        assert!(offset_in_ranges(&ranges, dir_off));
+        assert!(!offset_in_ranges(&ranges, ok_off));
+
+        // Block comment spanning lines inside a directive keeps the directive open.
+        let src = "#define FOO /* c\n*/ bar\nint ok;\n";
+        let ranges = scan(src);
+        let bar_off = u32::try_from(src.find("bar").unwrap()).unwrap();
+        let ok_off = u32::try_from(src.find("int ok").unwrap()).unwrap();
+        assert!(offset_in_ranges(&ranges, bar_off));
+        assert!(!offset_in_ranges(&ranges, ok_off));
+
+        // Raw string containing `#` at start of line, and digit separator before directive.
+        let src = "const char* s = R\"(\n#not_dir\n)\";\nint n = 1'000;\n%:define Z 1\n";
+        let ranges = scan(src);
+        let not_dir = u32::try_from(src.find("#not_dir").unwrap()).unwrap();
+        let z_off = u32::try_from(src.find("define Z").unwrap()).unwrap();
+        assert!(!offset_in_ranges(&ranges, not_dir));
+        assert!(offset_in_ranges(&ranges, z_off));
+
+        // Non-raw-string prefixes (`$`, UTF-8, UCN, spliced, pp-number) and
+        // Unicode whitespace (NBSP U+00A0, ideographic space U+3000, and NBSP
+        // before a raw string containing `/*`) all agree with `kiln_lex`.
+        for src in [
+            "const char *k = a$R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = \u{00e9}R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = \\u00e9R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "const char *k = a\\\nR\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "auto k = .5R\"(\";\n#pragma foo llvm::tag\nconst char *z = \")\";\n",
+            "\u{00a0}#pragma foo llvm::tag\n",
+            "\u{3000}#pragma foo llvm::tag\n",
+            "const char *k =\u{00a0}R\"(a\"/*)\";\n#pragma foo llvm::tag\n/* */\n",
+        ] {
+            let ranges = scan(src);
+            let tag_off = u32::try_from(src.find("llvm::tag").unwrap()).unwrap();
+            assert!(offset_in_ranges(&ranges, tag_off), "missed pragma in:\n{src}");
+        }
+    }
 }

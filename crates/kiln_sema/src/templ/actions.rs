@@ -501,6 +501,14 @@ impl Sema<'_, '_> {
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
+        if self
+            .ast
+            .types
+            .nns_flags(n)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        {
+            self.note_written_loc(WrittenKey::Nns(n), loc);
+        }
         if self.ast.types.flags(ty.ty()).contains(TypeFlags::DEPENDENT) {
             return Some((self.decltype_scope_marker(), n));
         }
@@ -1030,7 +1038,11 @@ impl Sema<'_, '_> {
             // (`Sema::act_on_id_expression_dn`; WP-3846).
             let n = *self.ast.exprs.get(e);
             let targs = self.ast.templates.expr_targs.get(e).copied();
-            return self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
+            let r = self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
+            if let Some(owner) = self.unresolved_using_owner(&found) {
+                self.ast.note_dependent_using_owner(r, owner);
+            }
+            return r;
         }
         let decls: Vec<DeclId> = found
             .decls

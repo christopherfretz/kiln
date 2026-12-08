@@ -935,11 +935,17 @@ impl Substituter<'_, '_, '_> {
         operands: Option<&[ExprId]>,
         f: impl FnOnce(&mut Sema) -> ExprId,
     ) -> ExprId {
+        let carry_mark = if self.sema.ast.written_refs.is_on() {
+            self.sema.attempt_carry_mark()
+        } else {
+            crate::written_specs::CarryLookupMark::default()
+        };
         self.sema.oper_override = self.oper_rebuild_set(e);
         let r = f(self.sema);
         self.sema.oper_override = None;
         if self.sema.ast.written_refs.is_on() {
-            self.sema.note_written_spec_fold(e, r, operands);
+            let kept = self.sema.note_written_spec_fold(e, r, operands, carry_mark);
+            self.sema.finish_carry_node(carry_mark, kept);
         }
         r
     }
