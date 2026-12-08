@@ -1,17 +1,22 @@
-// [temp.dep.type]/5.4 (WP-4384): standard qualified lookup into a class with a
-// dependent base still finds members declared in non-dependent bases (as GCC
-// does; clang treats such names as dependent), while names not found in the
-// class or its non-dependent bases stay dependent and resolve at instantiation.
+// [temp.dep.type]/5.4 (WP-4384, WP-4801): qualified type lookup into a class
+// with a dependent base still finds types declared in non-dependent bases
+// (matching GCC; clang treats such names as dependent), while qualified
+// expression lookup into an inherited member (`VD::V`) is re-looked up at
+// instantiation (matching clang 19/22 virtual-base dominance: `VD::V == 2`
+// from `VMid`, whereas GCC 16 keeps `VBase::V == 1`), and names not found in
+// the class or its non-dependent bases stay dependent and resolve at
+// instantiation.
 // Regression coverage for:
-// - standard lookup of `D::V` / `typename D::VT` through a non-dependent base
+// - instantiation-time re-lookup of `VD::V` (virtual-base dominance -> 2)
+//   and definition-time lookup of `typename VD::VT` / unqualified `V`, `VT`
 // - `using In2::f; using typename In2::type;` where `In2` has a dependent base
 // - `struct D::Tag`, `enum D::En`, and `friend struct D::Tag`
 // - out-of-line `typename D<T>::type D<T>::f()` matching in-class `type f();`
 // - `sizeof(D::Tag)` without `typename`
 // - transitive dependent bases (`Outer<T>::Mid : T`, `Inner : B, Mid`)
 //@ expect: run
-//@ skip(clang): clang treats qualified lookup into a class with a dependent base as dependent instead of searching non-dependent bases ([temp.dep.type]/5.4)
-//@ stdout: 1 1 1 1 7 42 4 10 1 1 1 1 1 1
+//@ skip(clang): clang treats qualified type lookup into a class with a dependent base as dependent instead of searching non-dependent bases ([temp.dep.type]/5.4)
+//@ stdout: 2 1 1 1 7 42 4 10 1 1 1 1 1 1
 extern "C" int printf(const char*, ...);
 
 struct VBase {

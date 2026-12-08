@@ -1585,6 +1585,9 @@ impl Substituter<'_, '_, '_> {
         let no_kw = std::mem::take(&mut self.dtor_template_name);
         let Ok(ctx) = self.nns_context(n, loc) else { return Err(None) };
         let found = self.sema.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
+        if self.sema.diagnose_member_ambiguity(&found, name, loc) {
+            return Err(None);
+        }
         let Some(&d) = found.decls.first() else {
             let d = self
                 .sema

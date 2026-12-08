@@ -2092,6 +2092,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     Some(p) => Some(self.nns(p, loc)?),
                     None => None,
                 };
+                if !template_kw
+                    && let (Some(orig_p), Some(p)) = (prefix, rebuilt_prefix)
+                    && self.sema.nns_is_non_template_type_step(ty)
+                    && let Some(step_name) = self.sema.nns_step_ident(n)
+                    && self.sema.nns_traverses_dependent_base_inherited(
+                        orig_p,
+                        kiln_ast::names::DeclName::ident(step_name),
+                    )
+                    && !self.nns_still_dependent(p)
+                {
+                    // `Small::Sub::` where `Sub` was inherited from a
+                    // non-dependent base of a class with a dependent base:
+                    // look `Sub` up again in the instantiated class so
+                    // non-virtual base ambiguities are diagnosed and
+                    // virtual-base dominance selects the dominating member
+                    // (WP-4801).
+                    return self.nns_lookup_step(n, orig_p, p, step_name, loc);
+                }
                 // A member class of a pattern (`B<T>::In::`) is diagnosed
                 // at its own component (§5.8).
                 let ty = match self.sema.ast.types.view(ty.ty()) {
@@ -2134,28 +2152,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name });
                     return Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt));
                 }
-                let nl = self.written(WrittenKey::Nns(n), loc);
-                let pat_nl = if self.written_locs {
-                    nl
-                } else {
-                    self.occurrence(WrittenKey::Nns(n), loc, false)
-                };
-                let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig), loc)) else {
-                    self.note_failed_nns(pat_nl, Some(p));
-                    return Err(SubstFail);
-                };
-                self.sema.key_scopes.last_failed_nns_found = None;
-                let trapped = self.sema.sfinae_errors();
-                let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl)
-                else {
-                    let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
-                    self.note_failed_nns_found(pat_nl, Some(p), found_decl);
-                    return Err(SubstFail);
-                };
-                if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
-                    self.sema.note_written_attempt_failure_at_loc(pat_nl);
-                }
-                return Ok(self.sema.nns_component(Some(p), c, spelled));
+                return self.nns_lookup_step(n, orig, p, name, loc);
             }
             // `[: r :]::` (spec/reflection.md §5): the scope the
             // substituted operand designates.
@@ -2175,6 +2172,37 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         };
         let rebuilt = self.sema.ast.types.nns(r);
         Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Resolves a nested-name-specifier component `name` inside substituted
+    /// concrete prefix `p` (whose pattern prefix was `orig_p`), recording
+    /// written-ref failure provenance on lookup error.
+    fn nns_lookup_step(
+        &mut self,
+        n: NnsId,
+        orig_p: NnsId,
+        p: NnsId,
+        name: Symbol,
+        loc: Loc,
+    ) -> SubstResult<NnsId> {
+        let nl = self.written(WrittenKey::Nns(n), loc);
+        let pat_nl =
+            if self.written_locs { nl } else { self.occurrence(WrittenKey::Nns(n), loc, false) };
+        let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig_p), loc)) else {
+            self.note_failed_nns(pat_nl, Some(p));
+            return Err(SubstFail);
+        };
+        self.sema.key_scopes.last_failed_nns_found = None;
+        let trapped = self.sema.sfinae_errors();
+        let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl) else {
+            let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
+            self.note_failed_nns_found(pat_nl, Some(p), found_decl);
+            return Err(SubstFail);
+        };
+        if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
+            self.sema.note_written_attempt_failure_at_loc(pat_nl);
+        }
+        Ok(self.sema.nns_component(Some(p), c, spelled))
     }
 
     /// Carries the written location of dependent specifier `orig` onto its

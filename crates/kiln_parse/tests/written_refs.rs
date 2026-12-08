@@ -9223,8 +9223,20 @@ int run() {
         assert_eq!(on_line(11), vec!["m"]);
         // Box<T>::f: this->m, m, Box::m, Box<T>::m, Box::s, Box<T>::s, s
         assert_eq!(on_line(19), vec!["m", "m", "m", "m", "s", "s", "s"]);
-        // Box<T>::f: this->bm, bm, Box::bm, Box<T>::bm, this->bs, Box::bs, Box<T>::bs
-        assert_eq!(on_line(20), vec!["bm", "bm", "bm", "bm", "bs", "bs", "bs"]);
+        // Box<T>::f: this->bm, bm, this->bs are `would_be_dependent`; the
+        // qualified inherited forms `Box::bm`, `Box<T>::bm`, `Box::bs`,
+        // `Box<T>::bs` defer to instantiation as `REF_DEPENDENT` (WP-4801).
+        assert_eq!(on_line(20), vec!["bm", "bm", "bs"]);
+        let dep_on_20: Vec<String> = t
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Expr
+                    && r.flags & REF_DEPENDENT != 0
+                    && line_col(sm, r.range.lo).0 == 20
+            })
+            .map(|(_, r)| sm.span_text(r.range).unwrap_or("?").to_owned())
+            .collect();
+        assert_eq!(dep_on_20, vec!["bm", "bm", "bs", "bs"]);
         // Box<T>::mt<U>: this->m, Box::m, Box<T>::m, Box::s, Box<T>::s (not c.m, ::g, u)
         assert_eq!(on_line(26), vec!["m", "m", "m", "s", "s"]);
         // Box<T>::gl generic lambda: this->m, Box::m, Box<T>::m, t, local (not ::g, Concrete::s, x)

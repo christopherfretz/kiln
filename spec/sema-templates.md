@@ -881,15 +881,16 @@ as an ambiguity with a member of the dependent base, is an error there
 `temp.dep.type/member-template-also-in-dependent-base.cpp`,
 `temp.names/p7-type-only-context-terminal-name-template-run.cpp`.
 
-#### Inherited members through a class with a dependent base (WP-4785)
+#### Inherited members through a class with a dependent base (WP-4785, WP-4801)
 
 When a class template (or partial specialization, or nested class of one) has
 a dependent base (directly or transitively), standard lookup per
-`[temp.dep.type]/5.4` still finds members declared in its non-dependent bases
-(WP-4384). In both Clang 19 and Clang 22, however, referencing such an
-inherited member through a qualified name traversing the class with the
-dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`, `Small::ov(1)`,
-`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), forming a
+`[temp.dep.type]/5.4` still finds type names declared in its non-dependent bases
+(WP-4384). In both Clang 19 and Clang 22, however, referencing an
+inherited member in an expression through a qualified name traversing the class
+with the dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`,
+`Small::ov(1)`, `Small::template vt<int>`, `Small::template ft<int>()`,
+`Small::Sub::sub_arg`, `Small::field`, `Small::mf()`, `Small::ev`), forming a
 qualified pointer-to-member to an inherited member through that class
 (`&Small::field`, `&Small<T>::field`, `&Small::mf`, `&Small<T>::mf`), or
 accessing an inherited non-static data member through `this`, implicit `this`,
@@ -898,16 +899,35 @@ produces a type-dependent expression (`ExprDeps::TYPE_VALUE_INST`). Enclosing
 unqualified calls and unary/binary/conditional operators therefore defer
 overload resolution and ADL to instantiation (and
 `Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
-References to direct members of the class itself, direct non-dependent
-`using`-declarations, unqualified static/type lookups (`arg`, `smf()`),
-qualifiers naming only the non-dependent base (`Base::arg`, `&Base::field`,
-`&Base::mf`), and classes with no dependent base are not marked
-type-dependent by this rule and remain bound at definition time.
+Furthermore, qualified expression references traversing a class with a
+dependent base into an inherited member (`Sema::dep_member_nns` and
+`parse_qualified_operator_id`) are deferred as `DependentScopeDeclRefExpr`
+(and inherited non-template nested type steps such as `Small::Sub::` are
+re-looked up during `Subst::nns`) so that instantiation re-runs member lookup
+in the complete instantiated class (WP-4801):
+- **Non-virtual base conflicts** (`struct Small : Base, T` where `T` declares
+  the same member name) are diagnosed as ambiguous (`member '<name>' found in
+  multiple base classes of different types`), including for member templates
+  (`member_template_named_dn_found` checks `diagnose_member_ambiguity`),
+  matching Clang 19 and Clang 22 (GCC 16 binds `Base`'s member at definition
+  time for `Small::arg`, `Small::smf()`, `&Small::field`, `&Small::mf`, etc.).
+- **Virtual-base dominance** (`struct Small : virtual Base, T` where `T :
+  virtual Base` declares a dominating member) selects the dominating member in
+  `T`, matching Clang 19 and Clang 22 (GCC 16 keeps `Base`'s member).
+- **Controls not deferred**: direct members of the class itself, direct
+  non-dependent `using`-declarations (which hide base members), dependent
+  `using`-declarations (`using Base<T>::m;`, which keep their
+  `UnresolvedUsingValue` path and written-ref `def=1+base+using` provenance),
+  unqualified static/type lookups (`arg`, `smf()`), qualifiers naming only the
+  non-dependent base (`Base::arg`, `&Base::field`, `&Base::mf`, `Base::smf()`),
+  and classes with no dependent base remain bound at definition time.
 `Sema::nns_traverses_dependent_base_inherited` (`templ/actions.rs`) checks
 qualified names, and `Sema::member_of_object` (`class/member_expr.rs`) preserves
 type-dependence across derived-to-base adjustment for inherited fields when
-the object's class has dependent bases. Test:
-`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
+the object's class has dependent bases. Tests:
+`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`,
+`temp.dep.type/dependent-base-qualified-member-ambig.cpp`,
+`temp.dep.type/dependent-base-qualified-member-dominance-run.cpp`.
 
 #### Calls through `this` of the current instantiation
 

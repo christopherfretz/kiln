@@ -2903,16 +2903,22 @@ impl Parser<'_, '_> {
         let nl = self.bump().span.lo;
         self.note_wname(nl, link);
         // `D::f<int>` where `D`'s `f` is a member template beside a
-        // dependent using-declarator (`using T::f;`): a member of an
-        // unknown specialization as with `D::template f<int>` (WP-3846).
+        // dependent using-declarator (`using T::f;`, WP-3846) or inherited
+        // through a class with a dependent base (`Small::vt<int>`, WP-4801):
+        // parse the template-argument-list and defer lookup to instantiation.
         let template_id = self.at(Punct::Less)
             && (template_kw
                 || qual.is_some_and(|q| {
-                    self.s.names_dependent_using(q.ctx, name)
-                        && matches!(
-                            self.s.classify_name(name, Some(q.ctx)),
-                            NameClass::FunctionTemplate(..)
-                        )
+                    let class = self.s.classify_name(name, Some(q.ctx));
+                    (self.s.names_dependent_using(q.ctx, name)
+                        && matches!(class, NameClass::FunctionTemplate(..)))
+                        || (self
+                            .s
+                            .nns_traverses_dependent_base_inherited(q.nns, DeclName::ident(name))
+                            && matches!(
+                                class,
+                                NameClass::FunctionTemplate(..) | NameClass::VarTemplate(..)
+                            ))
                 }));
         if let Some(q) = qual
             && let Some(nns) = self.s.dep_member_nns(q, name, template_id)
@@ -3119,6 +3125,8 @@ impl Parser<'_, '_> {
         if self.s.is_dependent_ctx(q.ctx)
             || self.s.is_unentered_dependent_member_qualifier(q.ctx)
             || self.s.is_dependent_conversion_name(name)
+            || (!self.s.names_dependent_using_dn(q.ctx, name)
+                && self.s.nns_traverses_dependent_base_inherited(q.nns, name))
         {
             let e = self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl);
             if let Some(ty) = conv_written {
@@ -3184,7 +3192,8 @@ impl Parser<'_, '_> {
         let (args, _, _) = self.parse_template_arg_list()?;
         if let Some((q, begin)) = q
             && (self.s.is_dependent_ctx(q.ctx)
-                || self.s.is_unentered_dependent_member_qualifier(q.ctx))
+                || self.s.is_unentered_dependent_member_qualifier(q.ctx)
+                || self.s.nns_traverses_dependent_base_inherited(q.nns, name))
         {
             let targs = self.s.ast.types.arg_list(&args);
             let e = self.s.act_dependent_scope_ref(q.nns, name, Some(targs), begin, nl);
