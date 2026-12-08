@@ -276,26 +276,33 @@ impl Sema<'_, '_> {
             .or_else(|| (pat_kind == DeclKind::ParmVar && pat_loc.is_valid()).then_some(pat_loc));
         let pat_template = self.enclosing_template_decl(pat);
 
-        for &occ in direct_entries {
-            if occ.unexpanded_pack && has_empty_pack {
-                continue;
-            }
-            let in_scope = if let Some(locs) = leading_locs {
-                !occ.is_expr && locs.contains(&occ.at)
-            } else {
-                self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start)
-            };
-            if in_scope {
-                self.check_verified_occ(
-                    occ,
-                    pat,
-                    pat_loc,
-                    pat_template,
-                    specs,
-                    spec,
-                    index,
-                    reported,
-                );
+        // Function declarations without `leading_locs` (e.g. lambda call
+        // operators entered only for `lambda_ret_range`) must not scan
+        // `direct_entries`: `entry_in_declared_type` has no declared-type span
+        // for them and would treat body occurrences (such as discarded
+        // `if constexpr` branches) as declared-type occurrences.
+        if !is_fn || leading_locs.is_some() {
+            for &occ in direct_entries {
+                if occ.unexpanded_pack && has_empty_pack {
+                    continue;
+                }
+                let in_scope = if let Some(locs) = leading_locs {
+                    !occ.is_expr && locs.contains(&occ.at)
+                } else {
+                    self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start)
+                };
+                if in_scope {
+                    self.check_verified_occ(
+                        occ,
+                        pat,
+                        pat_loc,
+                        pat_template,
+                        specs,
+                        spec,
+                        index,
+                        reported,
+                    );
+                }
             }
         }
         for &occ in lambda_proto_entries {

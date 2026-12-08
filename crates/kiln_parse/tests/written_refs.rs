@@ -20579,3 +20579,83 @@ void u() { f<S1>(); f<S2>(); }
         "uninstantiated lambda body prototype must not be flagged: {faults:?}"
     );
 }
+
+/// WP-4819 (`[expr.prim.lambda]`, `[stmt.if]`, `[expr.prim.req]`): a lambda
+/// call operator with a dependent trailing return type (with or without
+/// prototype parameters) must never check body occurrences as declared-type
+/// occurrences — in particular, occurrences inside a discarded `if constexpr`
+/// branch (including `if constexpr (requires { typename T::Nope; })`) must not
+/// trigger false-positive `drv_verify_written_refs` faults.
+#[test]
+fn wp4819_lambda_trailing_return_discarded_body_no_false_positive() {
+    use kiln_lex::Std;
+
+    let src = r"
+struct S1 { struct Y {}; struct Z {}; };
+struct S2 { struct Y {}; struct Z {}; };
+template <class T> void f() {
+  auto l1 = [](int (*g)(typename T::Z)) -> int (*)(typename T::Y) {
+    (void)g;
+    if constexpr (sizeof(T) == 0) {
+      (void)sizeof(typename T::Nope);
+      return T::nope;
+    }
+    return nullptr;
+  };
+  (void)l1(nullptr);
+
+  auto l2 = [](int (*g)(typename T::Z)) -> typename T::Y {
+    (void)g;
+    if constexpr (requires { typename T::Nope; }) {
+      return typename T::Nope{};
+    }
+    return {};
+  };
+  (void)l2(nullptr);
+
+  auto l3 = []() -> int (*)(typename T::Y) {
+    if constexpr (sizeof(T) == 0) {
+      return T::nope;
+    }
+    return nullptr;
+  };
+  (void)l3();
+
+  auto l4 = []() -> typename T::Y {
+    if constexpr (requires { typename T::Nope; }) {
+      (void)sizeof(typename T::Nope);
+      return typename T::Nope{};
+    }
+    return {};
+  };
+  (void)l4();
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4819_discarded.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions::default();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            decl_extents: true,
+            ..ParseOptions::default()
+        };
+        let _tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "keys={keys} diags: {:?}", sink.diagnostics());
+    }
+}
