@@ -555,12 +555,16 @@ struct NegativeOracle {
     main_edit: &'static str,
 }
 
+const STD_CXX20: &[&str] = &["-std=c++20"];
+const STD_CXX26_REFL: &[&str] = &["-std=c++26", "-freflection"];
+
 struct NegativeRefusalCase {
     label: &'static str,
     source: &'static str,
     anchor: &'static str,
     sel_indices: &'static [usize],
     oracle: Option<NegativeOracle>,
+    std_args: &'static [&'static str],
 }
 
 const NEGATIVE_SOUNDNESS_CASES: &[NegativeRefusalCase] = &[
@@ -577,6 +581,7 @@ int legacy::detail::anchor() { return 0; }
         anchor: "legacy::detail::anchor",
         sel_indices: &[1],
         oracle: None,
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "extern-c-entity-redeclared-in-both-sides",
@@ -601,6 +606,7 @@ int legacy::detail::anchor() { return 0; }
             main_orig: "int main() { return legacy::detail::cf(); }\n",
             main_edit: "int main() { return legacy::detail::cf(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "member-of-split-class-forward-declared-in-retained",
@@ -615,6 +621,7 @@ int legacy::detail::anchor() { return 0; }
         anchor: "legacy::detail::anchor",
         sel_indices: &[1],
         oracle: None,
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "explicit-old-root-qualified-use-in-moved-ool-body",
@@ -637,6 +644,7 @@ int legacy::detail::anchor() { return legacy::detail::helper(42L); }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "rooted-old-root-qualified-use-in-moved-ool-body",
@@ -659,6 +667,7 @@ int legacy::detail::anchor() { return ::legacy::detail::helper(42L); }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "old-root-param-type-using-moved-using-type",
@@ -672,6 +681,7 @@ int legacy::detail::anchor(const legacy::detail::T *) { return 0; }
         anchor: "legacy::detail::anchor",
         sel_indices: &[1],
         oracle: None,
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "non-moved-namespace-alias-in-moved-ool-body",
@@ -695,6 +705,7 @@ int legacy::detail::anchor() { return ld::helper(42L); }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "old-root-body-type-using-moved-using-type",
@@ -718,6 +729,7 @@ int legacy::detail::anchor() { return sizeof(legacy::detail::T) == 4 ? 0 : 1; }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "retained-opening-after-moved-using-still-refuses",
@@ -742,6 +754,7 @@ int legacy::detail::anchor() { return helper(42L); }
             main_orig: "int main() { return legacy::detail::g(); }\n",
             main_edit: "int main() { return legacy::detail::g(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "broken-inline-ns-non-inline-reopen-ool-body",
@@ -770,6 +783,7 @@ int legacy::detail::anchor() { return helper(42L); }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "broken-inline-ns-non-inline-reopen-inline-body",
@@ -795,6 +809,7 @@ int legacy::detail::anchor() { return 0; }
             main_orig: "int main() { return legacy::detail::use(); }\n",
             main_edit: "int main() { return acme::detail::use(); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "dependent-old-root-qualified-call-still-refuses",
@@ -818,6 +833,7 @@ int legacy::detail::anchor() { return 0; }
             main_orig: "int main() { return dep_use(42L); }\n",
             main_edit: "int main() { return dep_use(42L); }\n",
         }),
+        std_args: STD_CXX20,
     },
     NegativeRefusalCase {
         label: "explicit-old-root-qualified-using-directive-call-in-ool-body",
@@ -844,6 +860,68 @@ int legacy::detail::anchor() { return legacy::detail::s(42L); }
             main_orig: "int main() { return legacy::detail::anchor(); }\n",
             main_edit: "int main() { return acme::detail::anchor(); }\n",
         }),
+        std_args: STD_CXX20,
+    },
+    NegativeRefusalCase {
+        label: "route-not-in-scope-qualified-member-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { struct S { static constexpr int k = 0; }; }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int use_it() { return legacy::detail::S::k; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX20,
+    },
+    NegativeRefusalCase {
+        label: "route-incomplete-using-if-exists-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+using legacy::detail::not_here __attribute__((using_if_exists));
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX20,
+    },
+    // Both C++26 reflection rows refuse because their reflection operand
+    // (`^^legacy::detail::sub` / `^^legacy::detail::anchor`) leaves the
+    // `detail` `RefRole::Nns` row unconsumed; plain `[: ^^legacy::detail :]::x`
+    // records only a `legacy` `RefRole::Nns` row (with `detail` as the terminal
+    // reflection operand) and certifies when `x` stays in `legacy::detail`.
+    NegativeRefusalCase {
+        label: "unconsumed-nns-reflection-splice-scope-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { namespace sub { int x = 1; } }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int use_splice() { return [: ^^legacy::detail::sub :]::x; }
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX26_REFL,
+    },
+    NegativeRefusalCase {
+        label: "unconsumed-nns-reflection-operand-old-root-refuses",
+        source: "\
+namespace other_ns { int helper(long) { return 0; } }
+namespace legacy::detail { int helper(int) { return 1; } }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+constexpr auto r = ^^legacy::detail::anchor;
+",
+        anchor: "legacy::detail::anchor",
+        sel_indices: &[1],
+        oracle: None,
+        std_args: STD_CXX26_REFL,
     },
 ];
 
@@ -888,7 +966,7 @@ fn wp4800_non_moved_only_explicit_old_root_and_broken_inline_still_refuse() {
                     );
                 }
             }
-            sources.check(compat, |fe| {
+            sources.check_with_args(compat, case.std_args, |fe| {
                 let ast = fe.ast;
                 let session = RequalSession::new(
                     ast,
