@@ -1424,6 +1424,7 @@ impl Sema<'_, '_> {
         let mut expected_key = None;
         let mut nttp_deleg = None;
         let mut parent_owner = None;
+        let mut errors_before = 0;
         let mut trapped = 0;
         let mut saved_first = None;
         let mut attempt_mark = None;
@@ -1485,6 +1486,7 @@ impl Sema<'_, '_> {
                 }
             }
             if nttp_key.is_some() || expected_key.is_some() {
+                errors_before = self.diags.error_count();
                 trapped = self.sfinae_errors();
                 if nttp_key.is_some() {
                     if self.inst.stack.is_sfinae() {
@@ -1544,6 +1546,7 @@ impl Sema<'_, '_> {
                 nttp_deleg,
                 parent_owner,
                 r,
+                errors_before,
                 sfinae_trapped,
                 saved_first,
                 attempt_mark,
@@ -1609,6 +1612,7 @@ impl Sema<'_, '_> {
         deleg: Option<SubstDelegation>,
         parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<QualType, ()>,
+        errors_before: u32,
         sfinae_trapped: bool,
         saved_first: Option<kiln_diag::Diag>,
         attempt_mark: Option<(usize, usize)>,
@@ -1661,6 +1665,7 @@ impl Sema<'_, '_> {
             }
         }
         if !subst_failed
+            && self.diags.error_count() == errors_before
             && let Some(d) = expected
             && (!self.default_arg_prior_is_dependent(d.args)
                 || self
@@ -2681,6 +2686,7 @@ impl Sema<'_, '_> {
         let mut expected_key = None;
         let mut default_deleg = None;
         let mut parent_owner = None;
+        let mut errors_before = 0;
         let mut trapped = 0;
         let mut saved_first = None;
         let mut attempt_mark = None;
@@ -2724,6 +2730,7 @@ impl Sema<'_, '_> {
                 }
             }
             if default_key.is_some() || expected_key.is_some() {
+                errors_before = self.diags.error_count();
                 trapped = self.sfinae_errors();
                 if default_key.is_some() {
                     if self.inst.stack.is_sfinae() {
@@ -2801,6 +2808,7 @@ impl Sema<'_, '_> {
                     default_deleg,
                     parent_owner,
                     r,
+                    errors_before,
                     trapped,
                     saved_first,
                     attempt_mark,
@@ -2819,6 +2827,7 @@ impl Sema<'_, '_> {
                     default_deleg,
                     parent_owner,
                     r,
+                    errors_before,
                     trapped,
                     saved_first,
                     attempt_mark,
@@ -2844,6 +2853,7 @@ impl Sema<'_, '_> {
                 default_deleg,
                 parent_owner,
                 Err(()),
+                errors_before,
                 trapped,
                 saved_first,
                 attempt_mark,
@@ -2873,6 +2883,7 @@ impl Sema<'_, '_> {
             default_deleg,
             parent_owner,
             r,
+            errors_before,
             trapped,
             saved_first,
             attempt_mark,
@@ -2958,6 +2969,7 @@ impl Sema<'_, '_> {
         deleg: Option<SubstDelegation>,
         parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<TemplateArg, ()>,
+        errors_before: u32,
         trapped: u32,
         saved_first: Option<kiln_diag::Diag>,
         attempt_mark: Option<(usize, usize)>,
@@ -3036,6 +3048,7 @@ impl Sema<'_, '_> {
         }
         if !subst_failed
             && !aborted
+            && self.diags.error_count() == errors_before
             && let Some(d) = expected
             && (!self.default_arg_prior_is_dependent(d.args)
                 || self

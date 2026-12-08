@@ -6899,7 +6899,7 @@ edit of this name changes": the unit to check again. The cases
 
 | declaration | holds the names of |
 |---|---|
-| a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
+| a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) or an exception-declaration (`catch (...)` has none; WP-4805) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1), and for an exception-declaration (named or unnamed) its type-specifier-seq, declarator, and attributes |
 | a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
 | a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018) |
 | a field with a default member initializer | the initializer, also late-parsed |
@@ -7032,12 +7032,18 @@ claims them; if no declaration claims them they are never published
 - **Templates, control-flow declarations, and friend classes.** For a
   template, the owner is its templated pattern declaration (matching
   `enclosing`). For template heads (template-parameter defaults and
-  non-type template parameter types), `catch` and range-`for` variables,
-  and friend class declarations, the owner is the outermost claiming
-  declaration (the template pattern, the enclosing function, or the
-  befriending class), not an inner declaration. For a late-parsed default
-  argument of an adopted function or friend parameter, the owner is the
-  owning function or friend.
+  non-type template parameter types), range-`for` variables, and friend
+  class declarations, the owner is the outermost claiming declaration (the
+  template pattern, the enclosing function, or the befriending class), not
+  an inner declaration. For **exception-declarations** (`catch` handlers,
+  named or unnamed — pointer-to-function, reference-to-function,
+  array-of-pointer-to-function, and undecayed function-type handlers),
+  prototype parameters inside the exception-declaration are owned by the
+  handler `Var` (whereas real parameters of a lambda nested inside an
+  exception-declaration are NOT prototype parameters; `prototype_param_owner`
+  returns `None` for them). For a late-parsed default argument of an
+  adopted function or friend parameter, the owner is the owning function
+  or friend.
 - **Lambdas.** For a prototype inside a lambda (parameters, return type,
   or body), the owner is the closure's call operator (`CXXMethod`), which
   has no `decl_extent` (consistent with real lambda parameters).
@@ -8519,7 +8525,23 @@ classification for the supported patterns.
   entry's occurrence and owning template or specialization have no
   applicable miss, and `unrecorded()` names no source of the entry
   (§18.10.3). Check `spec_misses()` for an occurrence at the entry's
-  location or a broader anchor for its template or specialization.
+  location or a broader anchor for its template or specialization. Under
+  `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`) on a
+  clean translation unit without table-level unrecorded sources
+  (`Sema::report_unrowed_instantiated_dependent_type_faults`, WP-4755),
+  the verifier additionally checks every covered `PatternNode::Type`,
+  `PatternNode::Template`, and `PatternNode::Expr` occurrence in the
+  declared type (or bit-field width, or leading function return type) of
+  each concretely instantiated `Field`, `Var`, `Typedef`, `TypeAlias`,
+  `ParmVar`, `Function`, `CXXMethod`, or `CXXConversion` declaration —
+  including local declarations of instantiated function templates (`Var`,
+  `static` locals, `for`-init, range-`for`, `catch` exception-declarations
+  both named and unnamed, local `Typedef` and `TypeAlias`, local `extern`
+  functions, and lambda locals/parameters; WP-4755, WP-4805) tracked via a
+  transient verify-only pattern map alongside `instantiated_from`, and
+  unowned function-prototype parameters attributed via
+  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
@@ -11908,7 +11930,14 @@ substitution in progress, each with a private row buffer
   `PartialMatch`, `Alias`, `DefaultArg`, `Deduction`, or `NttpType`
   substitution can also commit its buffer as a `Failed` or `Rejected`
   attempt key (§18.14.12). Other closes
-  discard the buffer. A default scope with dependent prior arguments
+  discard the buffer. The independent completion verifier
+  (`verify_completed_written_substitutions`) applies the same
+  no-new-error condition (`self.diags.error_count() == errors_before`) to
+  `DefaultArg`, `NttpType`, `Alias` (including cached replays of an
+  error-recovered alias), and `Satisfaction`: a substitution that
+  diagnosed a hard error with recovery does not falsely claim a missing
+  key, while any clean substitution (including one in a translation unit
+  with unrelated earlier errors) still requires a committed key (WP-4812). A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
   defaults have their own parse-local count.
@@ -13318,10 +13347,10 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 `TokenLessSelection` row whose lookup is:
 
 - an unqualified call (including direct non-overloaded calls such as
-  block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
-  member calls);
-- an unqualified non-call expression selecting a non-member function,
-  such as `&f` or a function-to-pointer conversion;
+  block-scope functions, parenthesized `(f)(x)`, and unqualified class
+  member calls, both implicit-`this` and static);
+- an unqualified non-call expression selecting a function (non-member or
+  class member, such as `&f`, `&s`, or a function-to-pointer conversion);
 - an unqualified namespace or namespace-alias name at the head of a
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
@@ -13365,7 +13394,7 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
@@ -13385,7 +13414,8 @@ literal operator lookup carries a `Complete` route set listing every distinct
 ordinary and ADL route to the non-member candidates lookup found (even when
 none were viable, or empty when neither ordinary lookup nor any associated
 namespace or class found a non-member candidate, and empty for member-only
-operators), or `Incomplete` when candidate provenance is unavailable.
+operators), or `Incomplete` when candidate provenance is unavailable or when
+a dependent base or unresolved `using`-declaration could affect member lookup.
 Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
@@ -13395,25 +13425,33 @@ and the `Ast::token_less_route_state` forwarder) answers
   member `Alias`/`DefaultArg` key, a non-call member access, or a
   direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for an unqualified member or built-in winner except
-  when replayed through an enclosing class's `UsingShadow` onto a member
-  `Alias`/`DefaultArg` key per WP-4767, for a qualified lookup that
-  found no declaration, or for a failed unqualified/ADL/operator/
-  literal-operator lookup that found no non-member candidates, C1);
-- `Incomplete`: the set is present but fail-closed (C5); a client treats
-  its routes as unknown and refuses.
+  of them (empty for a final unqualified member or built-in winner —
+  where no dependent base or unresolved `using`-declaration could affect
+  member lookup — except when replayed through an enclosing class's
+  `UsingShadow` onto a member `Alias`/`DefaultArg` key per WP-4767, for
+  a qualified lookup that found no declaration, or for a failed
+  unqualified/ADL/operator/literal-operator lookup that found no
+  non-member candidates, C1);
+- `Incomplete`: the set is present but fail-closed (C5), including
+  unqualified member-function lookups (successful or failed) where a
+  dependent base or unresolved `using`-declaration could affect member
+  lookup; a client treats its routes as unknown and refuses.
 
 `route_set_id`/`routes_complete` stay as they were (`routes_complete` is
 `route_state == Complete`). The check is part of the invariant test
 (§18.16.5, **P**): every unqualified function name, operator, or literal
-operator row that selects a non-member function — every unqualified
-implicit-`this` member call row across entries, specializations, and
-substitution keys (WP-4789; `Complete` with empty `routes` when member lookup
-is final at the definition, and `Incomplete` when a dependent base or
-unresolved `using`-declaration could affect member lookup) — and every
-recorded failure row (`REF_UNRESOLVED`) of an unqualified/ADL call, operator,
-literal operator, or namespace-qualified lookup, as well as every in-scope
-token-less lookup row — has a route set.
+operator row that selects a non-member function — every unqualified `Expr`
+row (`qualifier == None`, `REF_MEMBER` clear) that selects a non-builtin
+class member function (implicit-`this`, static, or explicit-object, call
+or non-call) across entries, specializations, and substitution keys,
+derived purely from the row itself so PCH snapshots, BMI declaration
+images, and error TUs are checked uniformly (WP-4789, WP-4795; `Complete`
+with empty `routes` when member lookup is final at the definition, and
+`Incomplete` when a dependent base or unresolved `using`-declaration could
+affect member lookup) — and every recorded failure row (`REF_UNRESOLVED`)
+of an unqualified/ADL call, operator, literal operator, or
+namespace-qualified lookup, as well as every in-scope token-less lookup
+row — has a route set.
 Allocation and deallocation lookups in `[expr.new]` and `[expr.delete]`
 are outside this invariant. A leading `::` on those keywords is part of
 the allocation or deallocation expression. An explicit operator name

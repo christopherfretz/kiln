@@ -3317,8 +3317,14 @@ impl Parser<'_, '_> {
             return;
         }
         // A definition after a failed qualifier is parsed as an unnamed
-        // class, declaring nothing.
-        let name = if qual_failed { None } else { name };
+        // class, declaring nothing (clear `qual` and `ext_qual` too so a
+        // rejected splice-scope-specifier leaves no dangling qualifier on the
+        // unnamed recovery tag).
+        let (name, qual, qualifier, ext_qual) = if qual_failed {
+            (None, None, None, Loc::INVALID)
+        } else {
+            (name, qual, qualifier, ext_qual)
+        };
         // A class inside another declaration (a parameter, a type-id, a
         // condition) takes none of the template heads that declaration
         // will consume, and neither do its members ([temp.pre]/1).
@@ -5207,7 +5213,8 @@ impl Parser<'_, '_> {
         let mut params = Vec::new();
         let mut variadic = false;
         let fn_decl = is_function_declaration_clause(d, site);
-        let record_param_refs = fn_decl && self.s.ast.written_refs.subst_keys_on();
+        let record_param_refs =
+            fn_decl && !self.in_exception_decl && self.s.ast.written_refs.subst_keys_on();
         loop {
             if self.at(Punct::RParen) || self.at_eof() {
                 break;
@@ -5297,7 +5304,13 @@ impl Parser<'_, '_> {
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).
             self.s.act_on_prototype_param(&mut p);
-            if !fn_decl && let Some(decl) = p.decl {
+            // An exception-declaration always declares an exception variable
+            // (never a function), so parameters of a function-type catch
+            // handler (`catch (R fn(P))` / `catch (R (P))`) are prototype
+            // parameters owned by the catch handler (`[except.handle]/2`).
+            if (!fn_decl || self.in_exception_decl)
+                && let Some(decl) = p.decl
+            {
                 self.s.note_written_proto_param(decl);
             }
             if let Some(decl) = p.decl

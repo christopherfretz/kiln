@@ -176,7 +176,14 @@ impl Substituter<'_, '_, '_> {
         t: QualType,
         loc: Loc,
     ) -> SubstResult<QualType> {
-        let name = self.sema.ast.decls.get(d).name().as_ident().map(|n| (n, loc));
+        // clang substitutes an exception-declaration's `TypeSourceInfo` with
+        // an empty entity name (`'type name' declared as array of functions`,
+        // `array size is negative`) rather than the handler variable's name.
+        let name = if self.sema.ast.decls.var(d).is_some_and(|v| v.spec.is_exception_var()) {
+            None
+        } else {
+            self.sema.ast.decls.get(d).name().as_ident().map(|n| (n, loc))
+        };
         let saved = std::mem::replace(&mut self.declarator_name, name);
         let begin = self.decl_begin(d);
         let outer = self.type_begin.replace(begin);
@@ -221,6 +228,7 @@ impl Substituter<'_, '_, '_> {
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
         self.sema.note_written_tl_pattern(v, d);
+        self.sema.note_verified_inst_pattern(v, d);
         if ctx == DeclaratorContext::Member {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
@@ -305,6 +313,7 @@ impl Substituter<'_, '_, '_> {
         }
         self.locals.insert(d, DeclOrPack::Decl(v));
         self.sema.note_written_tl_pattern(v, d);
+        self.sema.note_verified_inst_pattern(v, d);
         Ok((ds, v))
     }
 
@@ -611,7 +620,8 @@ impl Substituter<'_, '_, '_> {
             let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
             let (ty_decl, ty_n, t) = self.param_type_source(p, ap, pd);
             let loc = ty_n.loc();
-            let scope = self.param_written_scope(&params, written.as_deref(), i, ty_decl);
+            let (src_param, scope) =
+                self.param_written_source_and_scope(&params, written.as_deref(), i, ty_decl);
             let name = an.name().as_ident().filter(|_| !an.name().is_empty()).map(|s| (s, at));
             // The attributes of `ap` (`p`, or its counterpart in the
             // declaration the attributes come from) are instantiated onto
@@ -633,17 +643,15 @@ impl Substituter<'_, '_, '_> {
                         // being redeclared (a generic lambda's) whose
                         // own levels stay.
                         let ty = self.sema.ast.types.pack_expansion(x, None);
-                        let ctx = self.sema.ctx;
                         let idx = u16::try_from(out.len()).unwrap_or(u16::MAX);
-                        let np = self.sema.builder().prototype_param(
-                            ctx,
+                        let np = self.build_subst_param(
                             an.name(),
                             at,
                             ty,
                             idx,
                             ParamData::PACK | depth,
+                            src_param,
                         );
-                        self.sema.unowned_params.insert(np);
                         self.locals.insert(p, DeclOrPack::Decl(np));
                         let attrs = self.instantiate_param_attrs(np, ap)?;
                         out.push(ParamInfo { attrs, ..subst_param_info(name, ty, at, np, None) });
@@ -654,11 +662,8 @@ impl Substituter<'_, '_, '_> {
                 for ty in tys {
                     let declared = self.sema.apply_pattern_mode(p, ty);
                     let ty = self.param_type(declared, loc)?;
-                    let ctx = self.sema.ctx;
                     let idx = u16::try_from(out.len()).unwrap_or(u16::MAX);
-                    let np =
-                        self.sema.builder().prototype_param(ctx, an.name(), at, ty, idx, depth);
-                    self.sema.unowned_params.insert(np);
+                    let np = self.build_subst_param(an.name(), at, ty, idx, depth, src_param);
                     decls.push(np);
                     let mut attrs = self.instantiate_param_attrs(np, ap)?;
                     if !self.sema.check_param_abi_attrs(ty, &mut attrs) {
@@ -696,11 +701,9 @@ impl Substituter<'_, '_, '_> {
             // Created now, so that the rest of the signature (a trailing
             // return type, the exception specification) refers to it
             // ([basic.scope.param]); the function adopts it.
-            let ctx = self.sema.ctx;
             let idx = u16::try_from(out.len()).unwrap_or(u16::MAX);
             let eo = pd.map_or(0, |x| x.flags & ParamData::EXPLICIT_OBJECT);
-            let np = self.sema.builder().prototype_param(ctx, an.name(), at, ty, idx, eo | depth);
-            self.sema.unowned_params.insert(np);
+            let np = self.build_subst_param(an.name(), at, ty, idx, eo | depth, src_param);
             self.locals.insert(p, DeclOrPack::Decl(np));
             let mut attrs = self.instantiate_param_attrs(np, ap)?;
             if !self.sema.check_param_abi_attrs(ty, &mut attrs) {
@@ -827,24 +830,45 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    fn param_written_scope(
+    fn build_subst_param(
+        &mut self,
+        name: kiln_ast::names::DeclName,
+        at: Loc,
+        ty: QualType,
+        idx: u16,
+        flags: u16,
+        src_param: Option<DeclId>,
+    ) -> DeclId {
+        let ctx = self.sema.ctx;
+        let np = self.sema.builder().prototype_param(ctx, name, at, ty, idx, flags);
+        self.sema.unowned_params.insert(np);
+        if let Some(src) = src_param {
+            self.sema.note_verified_inst_pattern(np, src);
+        }
+        np
+    }
+
+    fn param_written_source_and_scope(
         &self,
         params: &[DeclId],
         written: Option<&[DeclId]>,
         index: usize,
         type_source: DeclId,
-    ) -> WrittenScope {
+    ) -> (Option<DeclId>, WrittenScope) {
+        let src = if type_source == params[index] {
+            self.signature_source_param(params, written, index)
+        } else {
+            Some(type_source)
+        };
         let loc = self.sema.ast.decls.get(type_source).loc();
-        if type_source != params[index] {
-            // A pre-C++17 exception specification can make this
-            // redeclaration supply its own written parameter type.
-            return self.decl_written_scope(type_source, loc);
-        }
-        if let Some(d) = self.signature_source_param(params, written, index) {
-            return self.decl_written_scope(d, loc);
-        }
-        // An empty range forbids attribution to another parameter.
-        WrittenScope { bound: loc.with_offset(1), limit: loc, ..WrittenScope::after(loc) }
+        let scope = match src {
+            Some(d) => self.decl_written_scope(d, loc),
+            // An empty range forbids attribution to another parameter.
+            None => {
+                WrittenScope { bound: loc.with_offset(1), limit: loc, ..WrittenScope::after(loc) }
+            }
+        };
+        (src, scope)
     }
 
     /// The occurrence rule of pattern function `d`'s return type (§5.8),
@@ -918,12 +942,15 @@ impl Substituter<'_, '_, '_> {
             Some(j) => {
                 let params = self.params_of(d);
                 match params.get(j) {
-                    Some(&p) => self.param_written_scope(
-                        &params,
-                        self.signature_source_params(d).as_deref(),
-                        j,
-                        p,
-                    ),
+                    Some(&p) => {
+                        self.param_written_source_and_scope(
+                            &params,
+                            self.signature_source_params(d).as_deref(),
+                            j,
+                            p,
+                        )
+                        .1
+                    }
                     None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
                 }
             }
@@ -2308,6 +2335,7 @@ impl Substituter<'_, '_, '_> {
         if n.kind() != DeclKind::TypeAlias {
             self.copy_begin_loc(d, td, ty);
         }
+        self.sema.note_verified_inst_pattern(td, d);
         Ok(td)
     }
 
