@@ -250,9 +250,7 @@ impl Sema<'_, '_> {
         pattern: DeclId,
         loc: Loc,
     ) {
-        if self.ast.availability_target.is_none()
-            || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
-        {
+        if !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS) {
             return;
         }
         let verdict = self.availability_verdict(pattern);
@@ -273,7 +271,15 @@ impl Sema<'_, '_> {
     }
 
     fn delay_alias_availability(&self) -> bool {
-        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+        self.trap_now().is_none()
+            && !self.kind_of(self.ctx).is_function()
+            && self.depr_points.last() == Some(&self.ctx)
+            && self
+                .inst
+                .stack
+                .frames
+                .iter()
+                .all(|f| f.kind == crate::templ::stack::FrameKind::AliasTemplate)
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -299,6 +305,9 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
+        if self.key_scopes.replaying_alias_root {
+            return;
+        }
         // An alias's type-id can reference an unavailable entity in a
         // context that suppresses the diagnostic. Check again at each use,
         // including when this substitution is nested in another alias.
@@ -345,11 +354,17 @@ impl Sema<'_, '_> {
             // location; both print.
             msg = msg.allow_duplicate();
         }
-        let alias_template =
-            self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
-        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
-            || (alias_template && self.delay_alias_availability())
+        if self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some() {
+            msg = msg.per_instantiation();
+        }
+        if (self.trap_now().is_none()
+            && self.inst.stack.is_empty()
+            && self.depr_points.last() == Some(&self.ctx))
+            || self.delay_alias_availability()
         {
+            if !self.inst.stack.is_empty() {
+                msg = msg.allow_duplicate();
+            }
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
             return;

@@ -3370,11 +3370,15 @@ instantiation unless stated.
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
   fallbacks. An alias template-id checks the availability of the alias
-  declaration, including cached substitutions and instantiated member
-  aliases (WP-4486). While parsing an alias template's own type-id, uses of
+  declaration—including `[[deprecated]]`, `__attribute__((unavailable))`,
+  and platform `availability`, across cached substitutions, substituted
+  dependent template-ids, and instantiated member aliases (WP-4486,
+  WP-4849). While parsing an alias template's own type-id, uses of
   another alias template are diagnosed when substitution revisits them.
   An alias type-id whose substitution checks availability is substituted
-  again at each use because the use context can suppress the diagnostic.
+  again at each use because the use context can suppress the diagnostic;
+  non-function declaration delay points defer warnings produced solely
+  through alias template frames outside SFINAE and diagnostic captures.
   A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
