@@ -5,6 +5,7 @@
 //! branch on the table's flag when recording is off.
 
 mod declarative_verify;
+mod inst_verify;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
@@ -1661,6 +1662,7 @@ impl Sema<'_, '_> {
         }
         self.report_declarative_ref_faults();
         self.report_failed_route_presence_faults();
+        self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();

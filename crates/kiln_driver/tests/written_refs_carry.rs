@@ -7581,3 +7581,100 @@ void use_fp() {
     );
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
 }
+
+#[test]
+fn wp4755_plain_shared_declarators_carry_through_pch() {
+    let hdr = "\
+struct S1 { struct X {}; struct Y {}; struct Z {}; using Int = int; static constexpr int N = 2; static constexpr int M = 3; };
+struct S2 { struct X {}; struct Y {}; struct Z {}; using Int = unsigned; static constexpr int N = 4; static constexpr int M = 5; };
+template<class T> struct Pass {
+  typename T::X (*g)(typename T::X), (*h)(typename T::X);
+  typename T::X a[T::N], b[T::M];
+  typename T::X (T::*pm1)(typename T::Y), (T::*pm2)(typename T::Z);
+  typename T::Int bf1 : T::N, bf2 : T::M;
+  typename T::X f1(typename T::X), f2(typename T::X);
+  typedef typename T::X A1, (*A2)(typename T::X), (*A3)(typename T::X);
+};
+";
+    let user = "\
+Pass<S1> p1;
+Pass<S2> p2;
+Pass<S1>::A2 a2 = nullptr;
+Pass<S1>::A3 a3 = nullptr;
+Pass<S2>::A2 b2 = nullptr;
+Pass<S2>::A3 b3 = nullptr;
+";
+    let dir = scratch("wp4755-plain-pch");
+    let hdr_path = dir.join("h.h");
+    let pch_path = dir.join("h.pch");
+    let tu_path = dir.join("main.cpp");
+    std::fs::write(&hdr_path, hdr).unwrap();
+    std::fs::write(&tu_path, user).unwrap();
+
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend([
+            "-x",
+            "c++-header",
+            hdr_path.to_str().unwrap(),
+            "-o",
+            pch_path.to_str().unwrap(),
+        ]);
+        let built = kiln(&dir, &build_args);
+        assert_eq!(built.code, 0, "pch build (keys={keys}):\n{}", built.stderr);
+
+        let mut direct_args =
+            vec!["-std=c++20", "-fsyntax-only", "-fkiln-decl-extents", "-fkiln-dump-written-refs"];
+        let mut snap_args =
+            vec!["-std=c++20", "-fsyntax-only", "-fkiln-decl-extents", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr_path.to_str().unwrap(), tu_path.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch_path.to_str().unwrap(), tu_path.to_str().unwrap()]);
+
+        let direct = Command::new(kilnpp())
+            .args(&direct_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            direct.status.success(),
+            "direct (keys={keys}):\n{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let snap = Command::new(kilnpp())
+            .args(&snap_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            snap.status.success(),
+            "pch (keys={keys}):\n{}",
+            String::from_utf8_lossy(&snap.stderr)
+        );
+        let direct_out = String::from_utf8_lossy(&direct.stdout);
+        let snap_out = String::from_utf8_lossy(&snap.stdout);
+        assert!(!snap_out.contains("spec-miss"), "pch spec-miss (keys={keys}):\n{snap_out}");
+        assert_eq!(direct_out, snap_out, "PCH dump mismatch (keys={keys})");
+        for needle in [
+            "h.h:4:55-4:56  type  'X' -> S1::X@",
+            "h.h:4:55-4:56  type  'X' -> S2::X@",
+            "h.h:5:31-5:32  expr  'M' -> S1::M@",
+            "h.h:5:31-5:32  expr  'M' -> S2::M@",
+        ] {
+            assert!(
+                snap_out.lines().any(|l| l.starts_with(needle)),
+                "missing `{needle}` through PCH (keys={keys}):\n{snap_out}"
+            );
+        }
+    }
+}

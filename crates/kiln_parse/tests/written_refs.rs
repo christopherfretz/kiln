@@ -19693,3 +19693,252 @@ void call_fn_attr() {
         });
     }
 }
+
+const WP4755_SHARED_DECL_CASES: &[(&str, &str)] = &[
+    (
+        "fnptr_repro",
+        "\
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template<class T> struct Pass {
+  typename T::X (*g)(typename T::X), (*h)(typename T::X);
+};
+Pass<S1> p1;
+Pass<S2> p2;
+",
+    ),
+    (
+        "arrays_dep_bounds",
+        "\
+struct S1 { struct X {}; static constexpr int N = 2; static constexpr int M = 3; };
+struct S2 { struct X {}; static constexpr int N = 4; static constexpr int M = 5; };
+template<class T> struct Pass {
+  typename T::X a[T::N], b[T::M];
+  typename T::X c[sizeof(typename T::X)], d[sizeof(typename T::X)];
+};
+Pass<S1> p1;
+Pass<S2> p2;
+",
+    ),
+    (
+        "member_ptrs",
+        "\
+struct S1 { struct X {}; struct Y {}; struct Z {}; };
+struct S2 { struct X {}; struct Y {}; struct Z {}; };
+template<class T> struct Pass {
+  typename T::X (T::*pm1)(typename T::Y), (T::*pm2)(typename T::Z);
+  typename T::X (T::*qm1)(typename T::X), (T::*qm2)(typename T::X);
+};
+Pass<S1> p1;
+Pass<S2> p2;
+",
+    ),
+    (
+        "nsdmi_and_local_and_static_inits",
+        "\
+struct S1 { struct X {}; static X a() { return {}; } static X b() { return {}; } };
+struct S2 { struct X {}; static X a() { return {}; } static X b() { return {}; } };
+template<class T> struct Pass {
+  typename T::X v1 = T::a(), v2 = T::b();
+  typename T::X w1 = typename T::X{}, w2 = typename T::X{};
+  static inline typename T::X s1 = T::a(), s2 = T::b();
+};
+template<class T> void local_fn() {
+  typename T::X (*g)(typename T::X) = nullptr, (*h)(typename T::X) = nullptr;
+  typename T::X v1 = T::a(), v2 = T::b();
+  typename T::X w1 = typename T::X{}, w2 = typename T::X{};
+  (void)g; (void)h; (void)v1; (void)v2; (void)w1; (void)w2;
+}
+void use() {
+  Pass<S1> p1; Pass<S2> p2;
+  (void)p1; (void)p2;
+  (void)Pass<S1>::s1; (void)Pass<S1>::s2;
+  (void)Pass<S2>::s1; (void)Pass<S2>::s2;
+  local_fn<S1>(); local_fn<S2>();
+}
+",
+    ),
+    (
+        "bitfields",
+        "\
+struct S1 { using Int = int; static constexpr int W1 = 2; static constexpr int W2 = 3; struct X { int v; }; };
+struct S2 { using Int = unsigned; static constexpr int W1 = 4; static constexpr int W2 = 5; struct X { long v; }; };
+template<class T> struct Pass {
+  typename T::Int bf1 : T::W1, bf2 : T::W2;
+  typename T::Int bf3 : sizeof(typename T::X), bf4 : sizeof(typename T::X);
+  typename T::Int : T::W1, bf5 : T::W2;
+};
+Pass<S1> p1;
+Pass<S2> p2;
+",
+    ),
+    (
+        "static_members_and_out_of_line",
+        "\
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template<class T> struct Pass {
+  static typename T::X s1, s2;
+  static typename T::X (*sg)(typename T::X), (*sh)(typename T::X);
+};
+template<class T> typename T::X Pass<T>::s1{};
+template<class T> typename T::X Pass<T>::s2{};
+template<class T> typename T::X (*Pass<T>::sg)(typename T::X) = nullptr;
+template<class T> typename T::X (*Pass<T>::sh)(typename T::X) = nullptr;
+void use() {
+  (void)Pass<S1>::s1; (void)Pass<S1>::s2;
+  (void)Pass<S1>::sg; (void)Pass<S1>::sh;
+  (void)Pass<S2>::s1; (void)Pass<S2>::s2;
+  (void)Pass<S2>::sg; (void)Pass<S2>::sh;
+}
+",
+    ),
+    (
+        "member_functions_sharing_declspec",
+        "\
+struct S1 { struct X {}; struct A {}; struct B {}; };
+struct S2 { struct X {}; struct A {}; struct B {}; };
+template<class T> struct Pass {
+  typename T::X f1(typename T::A), f2(typename T::B);
+  typename T::X g1(typename T::X), g2(typename T::X);
+  typename T::X h1(typename T::X), h2(int);
+  typename T::X (*k1(typename T::X))(typename T::X), (*k2(typename T::X))(typename T::X);
+};
+Pass<S1> p1;
+Pass<S2> p2;
+",
+    ),
+    (
+        "multiple_typedefs_member_and_local",
+        "\
+struct S1 { struct X {}; struct Y {}; };
+struct S2 { struct X {}; struct Y {}; };
+template<class T> struct Pass {
+  typedef typename T::X A1, (*A2)(typename T::Y), (*A3)(typename T::X), (*A4)(typename T::X);
+};
+template<class T> void local_td() {
+  typedef typename T::X L1, (*L2)(typename T::X), (*L3)(typename T::X);
+  L1 a{}; L2 b = nullptr; L3 c = nullptr;
+  (void)a; (void)b; (void)c;
+}
+void use() {
+  Pass<S1>::A1 a1{}; Pass<S1>::A2 a2 = nullptr; Pass<S1>::A3 a3 = nullptr; Pass<S1>::A4 a4 = nullptr;
+  Pass<S2>::A1 b1{}; Pass<S2>::A2 b2 = nullptr; Pass<S2>::A3 b3 = nullptr; Pass<S2>::A4 b4 = nullptr;
+  (void)a1; (void)a2; (void)a3; (void)a4; (void)b1; (void)b2; (void)b3; (void)b4;
+  local_td<S1>(); local_td<S2>();
+}
+",
+    ),
+    (
+        "mixed_macro_local_extern_friend_noexcept_and_nested",
+        "\
+#define PASS(t) t
+struct S1 { struct X {}; static constexpr bool B = true; };
+struct S2 { struct X {}; static constexpr bool B = false; };
+template<class T> struct Pass {
+  typename T::X (*g)(PASS(typename T::X)), (*h)(typename T::X);
+  PASS(typename T::X) (*m)(typename T::X), (*n)(PASS(typename T::X));
+  typename T::X (*ne1)(typename T::X) noexcept(T::B), (*ne2)(typename T::X) noexcept(T::B);
+  typename T::X (*ne3)(typename T::X) noexcept(sizeof(typename T::X) > 0),
+                (*ne4)(typename T::X) noexcept(sizeof(typename T::X) > 0);
+  friend typename T::X ff1(Pass, typename T::X), ff2(Pass, typename T::X);
+  struct Inner {
+    typename T::X (*ig)(typename T::X), (*ih)(typename T::X);
+  };
+};
+template<class T> void fn() {
+  extern typename T::X ef1(typename T::X), ef2(typename T::X);
+  struct Local {
+    typename T::X (*lg)(typename T::X), (*lh)(typename T::X);
+  };
+  Local l;
+  (void)&ef1; (void)&ef2; (void)l;
+}
+Pass<S1> p1; Pass<S1>::Inner i1;
+Pass<S2> p2; Pass<S2>::Inner i2;
+void use() { fn<S1>(); fn<S2>(); }
+",
+    ),
+];
+
+fn check_wp4755_case(name: &str, src: &str, std: kiln_lex::Std, compat: u32, keys: bool) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4755.cpp", src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: true,
+        decl_extents: true,
+        clang_compat: compat,
+        ..ParseOptions::default()
+    };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let errs: Vec<_> = sink.diagnostics().iter().map(|d| d.message.clone()).collect();
+    assert_eq!(
+        engine.error_count(),
+        0,
+        "case={name} std={std:?} compat={compat} keys={keys}: {errs:?}"
+    );
+    let refs = &tu.ast.written_refs;
+    let dump = refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        refs.spec_misses().is_empty(),
+        "case={name} std={std:?} compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+    );
+    let mut dep_count = 0usize;
+    for (id, row) in refs.iter() {
+        if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        dep_count += 1;
+        let specs: Vec<_> = refs
+            .specs_of(id)
+            .filter(|(_, s)| {
+                s.entity.is_some() || s.flags & kiln_ast::written_refs::SPEC_BUILTIN != 0
+            })
+            .collect();
+        let lc = sm.line_col(sm.spelling_loc(row.range.lo)).map_or((0, 0), |l| (l.line, l.col));
+        assert_eq!(
+            specs.len(),
+            2,
+            "case={name} std={std:?} compat={compat} keys={keys}: \
+             dependent {:?} at {}:{} expected 2 concrete spec rows, got {specs:?}\n{dump}",
+            row.role,
+            lc.0,
+            lc.1
+        );
+        assert_ne!(
+            specs[0].1.entity, specs[1].1.entity,
+            "case={name} std={std:?} compat={compat} keys={keys}: \
+             dependent {:?} at {}:{} must resolve to distinct S1/S2 entities\n{dump}",
+            row.role, lc.0, lc.1
+        );
+    }
+    assert!(dep_count > 0, "case={name}: expected dependent entries");
+}
+
+#[test]
+fn wp4755_shared_declspec_multi_declarator_shapes() {
+    for (name, src) in WP4755_SHARED_DECL_CASES {
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20] {
+            for compat in [19, 22] {
+                for keys in [false, true] {
+                    check_wp4755_case(name, src, std, compat, keys);
+                }
+            }
+        }
+    }
+}

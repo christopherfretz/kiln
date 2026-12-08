@@ -1,0 +1,697 @@
+//! Verifies that covered dependent occurrences in the declared types of
+//! instantiated declarations receive either a specialization row or a
+//! `spec-miss` under `KILN_VERIFY_WRITTEN_REFS=1` (spec/ast.md §18.9.1,
+//! WP-4755).
+
+use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::expr::ExprDeps;
+use kiln_ast::templates::SpecKind;
+use kiln_ast::types::{ArgView, TypeFlags, TypeView};
+use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId};
+use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_diag::DiagId;
+use kiln_source::Loc;
+use kiln_source::fx::{FxHashMap, FxHashSet};
+
+use crate::Sema;
+use crate::templ::written::token_cmp;
+
+#[derive(Clone, Copy)]
+struct PatternOcc {
+    wid: WrittenRefId,
+    at: Loc,
+    unexpanded_pack: bool,
+    is_expr: bool,
+}
+
+struct InstVerifyIndex {
+    by_pattern: FxHashMap<DeclId, Vec<PatternOcc>>,
+    live_spec_rows: FxHashSet<(WrittenRefId, DeclId)>,
+    keyed_entries: FxHashSet<WrittenRefId>,
+    miss_locs: FxHashSet<Loc>,
+    miss_by_spec: FxHashMap<DeclId, Vec<Loc>>,
+}
+
+impl Sema<'_, '_> {
+    /// Under `KILN_VERIFY_WRITTEN_REFS=1`, flags any covered dependent
+    /// occurrence in the declared type of an instantiated declaration that
+    /// received neither a specialization row nor a `spec-miss`.
+    pub(super) fn report_unrowed_instantiated_dependent_type_faults(&self) {
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        if self.is_c()
+            || !refs.is_on()
+            || !refs.has_pattern_nodes()
+            || self.diags.error_count() > 0
+            || refs.unrecorded().iter().any(|u| !u.keys_only())
+        {
+            return;
+        }
+
+        let index = self.build_inst_verify_index();
+        if index.by_pattern.is_empty() {
+            return;
+        }
+
+        let mut reported: FxHashSet<(WrittenRefId, DeclId)> = FxHashSet::default();
+        for inst in ast.decls.ids() {
+            self.check_instantiated_decl_written_refs(inst, &index, &mut reported);
+        }
+    }
+
+    fn build_inst_verify_index(&self) -> InstVerifyIndex {
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        let mut by_pattern: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
+        let mut seen_entry: FxHashSet<(DeclId, WrittenRefId)> = FxHashSet::default();
+
+        for (node, wid) in refs.pattern_nodes() {
+            let (at, unexpanded_pack, is_expr) = match node {
+                PatternNode::Type(pat_ty, at) => {
+                    (at, ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK), false)
+                }
+                PatternNode::Template(tn, at) => (
+                    at,
+                    ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK),
+                    false,
+                ),
+                PatternNode::Expr(e) => {
+                    let at = refs.get(wid).range.lo;
+                    let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK);
+                    (at, pack, true)
+                }
+                PatternNode::Decl(_) | PatternNode::Oper(_, _) => continue,
+            };
+            let r = refs.get(wid);
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let Some(enclosing) = r.enclosing else { continue };
+            let owner = refs.prototype_param_owner(enclosing).unwrap_or(enclosing);
+            let okind = ast.decls.get(owner).kind();
+            if !Self::is_verified_decl_kind(okind) {
+                continue;
+            }
+            if seen_entry.insert((owner, wid)) {
+                by_pattern.entry(owner).or_default().push(PatternOcc {
+                    wid,
+                    at,
+                    unexpanded_pack,
+                    is_expr,
+                });
+            }
+        }
+
+        let mut live_spec_rows: FxHashSet<(WrittenRefId, DeclId)> = FxHashSet::default();
+        for (_, sr) in refs.specs() {
+            if sr.flags & SPEC_DEAD == 0 {
+                live_spec_rows.insert((sr.entry, ast.first(sr.spec)));
+            }
+        }
+        let mut keyed_entries: FxHashSet<WrittenRefId> = FxHashSet::default();
+        for (kid, _) in refs.subst_keys() {
+            for sr in refs.subst_rows(kid) {
+                keyed_entries.insert(sr.entry);
+            }
+            if let Some(fail) = refs.subst_fail(kid)
+                && let Some(entry) = fail.entry
+            {
+                keyed_entries.insert(entry);
+            }
+        }
+
+        let mut miss_locs: FxHashSet<Loc> = FxHashSet::default();
+        let mut miss_by_spec: FxHashMap<DeclId, Vec<Loc>> = FxHashMap::default();
+        for &m in refs.spec_misses() {
+            miss_locs.insert(m.at);
+            miss_by_spec.entry(ast.first(m.spec)).or_default().push(m.at);
+        }
+
+        InstVerifyIndex { by_pattern, live_spec_rows, keyed_entries, miss_locs, miss_by_spec }
+    }
+
+    const fn is_verified_decl_kind(kind: DeclKind) -> bool {
+        matches!(
+            kind,
+            DeclKind::Field
+                | DeclKind::Var
+                | DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::ParmVar
+                | DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConversion
+        )
+    }
+
+    fn check_instantiated_decl_written_refs(
+        &self,
+        inst: DeclId,
+        index: &InstVerifyIndex,
+        reported: &mut FxHashSet<(WrittenRefId, DeclId)>,
+    ) {
+        let ast = &self.ast;
+        let decl = ast.decls.get(inst);
+        if decl.has(DeclFlags::INVALID)
+            || decl.has(DeclFlags::IMPLICIT)
+            || self.template_of(inst).is_some()
+            || !Self::is_verified_decl_kind(decl.kind())
+        {
+            return;
+        }
+        let Some(pat) = self.written_pattern_decl_for(inst) else { return };
+        let Some(entries) = index.by_pattern.get(&pat) else { return };
+        if ast.decls.get(pat).has(DeclFlags::INVALID) {
+            return;
+        }
+        if decl.ty().is_some_and(|t| self.is_dependent_type(t)) {
+            return;
+        }
+        let Some(ctx) = decl.ctx() else { return };
+        if self.is_dependent_ctx(ctx) {
+            return;
+        }
+        let Some((spec, alt_spec)) = self.inst_spec_owner(inst, pat, ctx) else { return };
+        if ast.decls.get(spec).has(DeclFlags::INVALID)
+            || ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+        {
+            return;
+        }
+
+        let pat_kind = ast.decls.get(pat).kind();
+        let is_fn =
+            matches!(pat_kind, DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion);
+        if is_fn && ast.first(pat) != pat {
+            return;
+        }
+        let leading_locs = is_fn.then(|| self.templ.leading_type_locs.get(&pat)).flatten();
+        if is_fn && leading_locs.is_none() {
+            return;
+        }
+
+        let pat_ty_decl = ast.decls.get(pat).ty();
+        let has_bit_width = ast.decls.field(pat).and_then(|f| f.bit_width).is_some();
+        if !is_fn
+            && !has_bit_width
+            && pat_ty_decl.is_none_or(|t| !self.is_instantiation_dependent_type(t))
+        {
+            return;
+        }
+
+        let has_empty_pack =
+            self.spec_has_empty_pack(spec) || alt_spec.is_some_and(|a| self.spec_has_empty_pack(a));
+        if has_empty_pack && pat_ty_decl.is_some_and(|t| self.type_has_pack_expansion(t)) {
+            return;
+        }
+
+        let init_start = self.decl_uninstantiated_tail_start(pat);
+        let span_opt = self.templ.decl_type_spans.get(&pat).copied();
+        let begin_loc = ast.decls.cold.begin_loc.get(pat).copied();
+        let pat_loc = ast.decls.get(pat).loc();
+        let spec_loc = ast.decls.get(spec).loc();
+        let pat_template = self.enclosing_template_decl(pat);
+        let refs = &ast.written_refs;
+
+        for &occ in entries {
+            if occ.unexpanded_pack && has_empty_pack {
+                continue;
+            }
+            if let Some(locs) = leading_locs {
+                if occ.is_expr || !locs.contains(&occ.at) {
+                    continue;
+                }
+            } else if !self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start) {
+                continue;
+            }
+            if index.live_spec_rows.contains(&(occ.wid, spec))
+                || alt_spec.is_some_and(|a| index.live_spec_rows.contains(&(occ.wid, a)))
+                || index.keyed_entries.contains(&occ.wid)
+            {
+                continue;
+            }
+            let r = refs.get(occ.wid);
+            if index.miss_locs.contains(&r.range.lo)
+                || index.miss_locs.contains(&occ.at)
+                || Self::miss_covers_decl(
+                    &index.miss_by_spec,
+                    spec,
+                    alt_spec,
+                    pat_template,
+                    ast.tu,
+                    pat_loc,
+                    spec_loc,
+                )
+            {
+                continue;
+            }
+            if reported.insert((occ.wid, spec)) {
+                self.emit_missing_occ_fault(occ.wid, pat);
+            }
+        }
+    }
+
+    fn emit_missing_occ_fault(&self, wid: WrittenRefId, pat: DeclId) {
+        let sm = self.diags.sm();
+        let r = self.ast.written_refs.get(wid);
+        let spell = sm.spelling_loc(r.range.lo);
+        let text = sm.span_text(r.range).unwrap_or("");
+        let dname = self.decl_name(pat);
+        let msg = format!(
+            "dependent {} '{text}' in instantiated declaration '{dname}' has neither specialization row nor spec-miss",
+            r.role.spelling()
+        );
+        self.diag(DiagId::drv_verify_written_refs, spell).arg(msg).emit(self.diags);
+    }
+
+    /// Walks `instantiated_from` to the written pattern declaration for `inst`.
+    fn written_pattern_decl_for(&self, inst: DeclId) -> Option<DeclId> {
+        let mut cur = self.ast.instantiated_from(inst)?;
+        if cur == inst {
+            return None;
+        }
+        for _ in 0..32 {
+            let Some(next) = self.ast.instantiated_from(cur) else { break };
+            if next == cur {
+                break;
+            }
+            cur = next;
+        }
+        Some(cur)
+    }
+
+    /// Returns `(primary_spec, optional_enclosing_spec)` for `inst` in `ctx`.
+    fn inst_spec_owner(
+        &self,
+        inst: DeclId,
+        pat: DeclId,
+        ctx: DeclId,
+    ) -> Option<(DeclId, Option<DeclId>)> {
+        let ast = &self.ast;
+        let kind = ast.decls.get(inst).kind();
+        if kind == DeclKind::Var {
+            let out_of_line = ast.first(pat) != pat
+                || ast
+                    .decls
+                    .lexical_ctx(pat)
+                    .is_some_and(|l| ast.decls.get(pat).ctx().is_some_and(|s| l != s));
+            if out_of_line
+                || ast.spec_info(inst).is_some()
+                || matches!(
+                    ast.decls.get(ctx).kind(),
+                    DeclKind::TranslationUnit | DeclKind::Namespace
+                )
+            {
+                let enclosing_class = matches!(
+                    ast.decls.get(ctx).kind(),
+                    DeclKind::ClassTemplateSpecialization | DeclKind::CXXRecord
+                )
+                .then(|| ast.first(ctx));
+                return Some((ast.first(inst), enclosing_class));
+            }
+        }
+        if matches!(kind, DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion) {
+            if ast.spec_info(inst).is_some() {
+                let enclosing_class = matches!(
+                    ast.decls.get(ctx).kind(),
+                    DeclKind::ClassTemplateSpecialization | DeclKind::CXXRecord
+                )
+                .then(|| ast.first(ctx));
+                return Some((ast.first(inst), enclosing_class));
+            }
+            return Some((ast.first(ctx), Some(ast.first(inst))));
+        }
+        if kind == DeclKind::ParmVar {
+            if !ast.decls.get(ctx).kind().is_function() {
+                return None;
+            }
+            if ast.spec_info(ctx).is_some() {
+                return Some((ast.first(ctx), None));
+            }
+            let parent = ast.decls.get(ctx).ctx()?;
+            return Some((ast.first(parent), Some(ast.first(ctx))));
+        }
+        let mut cur = ctx;
+        let mut first_record = None;
+        for _ in 0..32 {
+            let ck = ast.decls.get(cur).kind();
+            match ck {
+                DeclKind::ClassTemplateSpecialization => {
+                    return Some((
+                        first_record.unwrap_or_else(|| ast.first(cur)),
+                        Some(ast.first(cur)),
+                    ));
+                }
+                k if k.is_function() => {
+                    return Some((ast.first(cur), first_record));
+                }
+                DeclKind::CXXRecord => {
+                    if first_record.is_none() && ast.instantiated_from(cur).is_some() {
+                        first_record = Some(ast.first(cur));
+                    }
+                    let Some(p) = ast.decls.get(cur).ctx() else { break };
+                    cur = p;
+                }
+                _ => {
+                    let Some(p) = ast.decls.get(cur).ctx() else { break };
+                    cur = p;
+                }
+            }
+        }
+        first_record.map(|r| (r, None))
+    }
+
+    fn decl_uninstantiated_tail_start(&self, pat: DeclId) -> Option<Loc> {
+        let expr: Option<ExprId> = match self.ast.decls.get(pat).kind() {
+            DeclKind::Field => self.ast.decls.field(pat).and_then(|f| f.init),
+            DeclKind::Var => self.ast.decls.var(pat).and_then(|v| v.init),
+            DeclKind::ParmVar => self.ast.decls.param(pat).and_then(|p| p.default_arg),
+            _ => None,
+        };
+        expr.map(|e| self.ast.begin_loc(e)).filter(|l| l.is_valid())
+    }
+
+    fn entry_in_declared_type(
+        &self,
+        pat: DeclId,
+        at: Loc,
+        begin_loc: Option<Loc>,
+        span_opt: Option<crate::templ::written::DeclTypeSpan>,
+        init_start: Option<Loc>,
+    ) -> bool {
+        let sm = self.diags.sm();
+        if let Some(s) = begin_loc
+            && token_cmp(sm, at, s).is_lt()
+        {
+            return false;
+        }
+        if let Some(init) = init_start
+            && !token_cmp(sm, at, init).is_lt()
+        {
+            return false;
+        }
+        if let Some(&arg_end) = self.templ.partial_arg_ends.get(&pat) {
+            let pat_loc = self.ast.decls.get(pat).loc();
+            if pat_loc.is_valid()
+                && !token_cmp(sm, at, pat_loc).is_lt()
+                && token_cmp(sm, at, arg_end).is_lt()
+            {
+                return false;
+            }
+        }
+        if let Some(span) = span_opt
+            && let Some(s) = begin_loc
+            && self.ast.decls.field(pat).and_then(|f| f.bit_width).is_none()
+        {
+            let in_seg1 = !token_cmp(sm, at, s).is_lt() && token_cmp(sm, at, span.spec_end).is_lt();
+            let in_seg2 =
+                !token_cmp(sm, at, span.begin).is_lt() && token_cmp(sm, at, span.end).is_lt();
+            return in_seg1 || in_seg2;
+        }
+        true
+    }
+
+    fn type_has_pack_expansion(&self, ty: QualType) -> bool {
+        let mut stack = vec![ty.ty()];
+        let mut seen = FxHashSet::default();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.ast.types.view(t) {
+                TypeView::PackExpansion { .. } => return true,
+                TypeView::Pointer(p)
+                | TypeView::LValueRef(p)
+                | TypeView::RValueRef(p)
+                | TypeView::Paren(p)
+                | TypeView::Atomic(p)
+                | TypeView::Attributed { equivalent: p, .. } => stack.push(p.ty()),
+                TypeView::MemberPointer { pointee, class } => {
+                    stack.push(pointee.ty());
+                    stack.push(class);
+                }
+                TypeView::ConstantArray(a) => stack.push(a.elem.ty()),
+                TypeView::IncompleteArray(elem)
+                | TypeView::DependentSizedArray { elem, .. }
+                | TypeView::VariableArray { elem, .. } => stack.push(elem.ty()),
+                TypeView::Function(p) => {
+                    stack.push(p.ret().ty());
+                    for &pt in self.ast.types.params(&p) {
+                        stack.push(pt.ty());
+                    }
+                }
+                TypeView::TemplateSpecialization { args, .. }
+                | TypeView::DependentTemplateSpecialization { args, .. } => {
+                    for &a in self.ast.types.args(args) {
+                        match a.view() {
+                            ArgView::Type(q) => stack.push(q.ty()),
+                            ArgView::Pack(p) => {
+                                for &pa in self.ast.types.args(p) {
+                                    if let ArgView::Type(q) = pa.view() {
+                                        stack.push(q.ty());
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn spec_has_empty_pack(&self, spec: DeclId) -> bool {
+        let mut cur = Some(spec);
+        for _ in 0..16 {
+            let Some(d) = cur else { break };
+            if let Some((_, info)) = self.ast.spec_info(d)
+                && self.ast.types.args(info.args).iter().any(|&a| {
+                    matches!(
+                        a.view(),
+                        ArgView::Pack(p) if self.ast.types.args(p).is_empty()
+                    )
+                })
+            {
+                return true;
+            }
+            cur = self.ast.decls.get(d).ctx();
+        }
+        false
+    }
+
+    fn enclosing_template_decl(&self, pat: DeclId) -> Option<DeclId> {
+        let mut cur = self.ast.decls.get(pat).ctx();
+        for _ in 0..16 {
+            let d = cur?;
+            if let Some(t) = self.template_of(d) {
+                return Some(self.ast.first(t));
+            }
+            cur = self.ast.decls.get(d).ctx();
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn miss_covers_decl(
+        miss_by_spec: &FxHashMap<DeclId, Vec<Loc>>,
+        spec: DeclId,
+        alt_spec: Option<DeclId>,
+        pat_template: Option<DeclId>,
+        tu: DeclId,
+        pat_loc: Loc,
+        spec_loc: Loc,
+    ) -> bool {
+        if miss_by_spec.contains_key(&tu) {
+            return true;
+        }
+        for candidate in [Some(spec), alt_spec, pat_template].into_iter().flatten() {
+            if let Some(locs) = miss_by_spec.get(&candidate)
+                && locs.iter().any(|&l| l == pat_loc || l == spec_loc)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::Ast;
+    use kiln_ast::builder::DeclHead;
+    use kiln_ast::decl::TagKind;
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{ExcSpec, FuncInfo, Nns, TagKeyword, TypeContext};
+    use kiln_ast::written_refs::{
+        PatternNode, REF_DEPENDENT, RefLookup, RefQualifier, RefRole, SpecMiss, SpecRef,
+        WrittenRef, WrittenRefId,
+    };
+    use kiln_ast::{ArgListId, DeclId, QualType};
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, MemorySink};
+    use kiln_source::symbol::Interner;
+    use kiln_source::{Loc, SourceManager, Span};
+
+    use crate::Sema;
+    use crate::target::{Arch, Target};
+
+    fn with_fixture(
+        begin_after_x: bool,
+        f: impl FnOnce(&mut Sema<'_, '_>, &MemorySink, DeclId, DeclId, DeclId, WrittenRefId, Loc),
+    ) {
+        let sm = SourceManager::new();
+        let src = "template<class T> struct Pass { typename T::X (*g)(typename T::X), (*h)(typename T::X); };";
+        let fid = sm.add_virtual("t.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let at_x = base.with_offset(u32::try_from(src.rfind('X').unwrap()).unwrap());
+        let at_h = base.with_offset(u32::try_from(src.rfind('h').unwrap()).unwrap());
+        let begin_s = if begin_after_x {
+            at_x.with_offset(1)
+        } else {
+            base.with_offset(u32::try_from(src.find("typename").unwrap()).unwrap())
+        };
+
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let pass_sym = interner.intern("Pass");
+        let h_sym = interner.intern("h");
+        let x_sym = interner.intern("X");
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+        s.ast.written_refs.set_on(true);
+
+        let tu = s.ast.tu;
+        let pass_pat = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(pass_sym), base.with_offset(25)),
+            TagKind::Struct,
+            None,
+        );
+        let t_ty = s.ast.types.template_type_parm(pass_pat, 0, 0, false);
+        let nns = s.ast.types.nns(Nns::Type { prefix: None, ty: t_ty.into(), template_kw: false });
+        let dep_x = s.ast.types.dependent_name(TagKeyword::Typename, nns, x_sym);
+        let fn_pat_ty = s.ast.types.function(dep_x, &[dep_x], FuncInfo::default(), ExcSpec::None);
+        let fnptr_pat_ty = s.ast.types.pointer_to(fn_pat_ty);
+        let pat_h = s.ast.builder().field(
+            DeclHead::new(pass_pat, DeclName::ident(h_sym), at_h),
+            fnptr_pat_ty,
+            None,
+            0,
+        );
+        let _ = s.ast.decls.cold.begin_loc.insert(pat_h, begin_s);
+
+        let proto_param = s.ast.builder().param(pass_pat, DeclName::EMPTY, at_x, dep_x, 0, 0);
+        s.ast.written_refs.note_prototype_param(proto_param, Some(pat_h));
+
+        let wid = s
+            .ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(at_x, at_x.with_offset(1)),
+                entity: None,
+                found: None,
+                enclosing: Some(proto_param),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .expect("written ref");
+        s.ast.written_refs.note_pattern_node(PatternNode::Type(dep_x, at_x), wid);
+
+        let spec_pass = s.ast.builder().class_spec(
+            pass_pat,
+            ArgListId::EMPTY,
+            ArgListId::EMPTY,
+            TagKind::Struct,
+        );
+        let fn_inst_ty = s.ast.types.function(
+            QualType::INT,
+            &[QualType::INT],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let fnptr_inst_ty = s.ast.types.pointer_to(fn_inst_ty);
+        let inst_h = s.ast.builder().field(
+            DeclHead::new(spec_pass, DeclName::ident(h_sym), at_h),
+            fnptr_inst_ty,
+            None,
+            0,
+        );
+        s.ast.templates.set_instantiated_from(inst_h, pat_h);
+
+        f(&mut s, &sink, spec_pass, pat_h, inst_h, wid, at_x);
+    }
+
+    #[test]
+    fn wp4755_verifier_flags_silent_drop_and_accepts_row_or_miss() {
+        // 1. Silent drop (neither row nor miss) triggers drv_verify_written_refs.
+        with_fixture(false, |s, sink, spec, _, _, _, at_x| {
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            assert_eq!(diags[0].id, Some(DiagId::drv_verify_written_refs));
+            assert!(
+                diags[0].message.contains("dependent type 'X' in instantiated declaration 'h'"),
+                "{}",
+                diags[0].message
+            );
+
+            // 2. Adding a fail-closed spec-miss clears the verifier fault.
+            s.ast.written_refs.note_spec_miss(SpecMiss { spec, at: at_x });
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
+        });
+
+        // 3. A live SpecRef row for `spec` satisfies the verifier.
+        with_fixture(false, |s, sink, spec, _, _, wid, _| {
+            s.ast.written_refs.push_spec(SpecRef {
+                entry: wid,
+                spec,
+                entity: Some(spec),
+                found: None,
+                adl: None,
+                udir: None,
+                naming_class: None,
+                routes: None,
+                flags: 0,
+                how: RefLookup::Qualified,
+                unkeyed: 0,
+            });
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
+        });
+
+        // 4. A dropped (SPEC_DEAD) row alone does not satisfy the verifier.
+        with_fixture(false, |s, sink, spec, _, _, wid, _| {
+            s.ast.written_refs.push_spec(SpecRef {
+                entry: wid,
+                spec,
+                entity: Some(spec),
+                found: None,
+                adl: None,
+                udir: None,
+                naming_class: None,
+                routes: None,
+                flags: 0,
+                how: RefLookup::Qualified,
+                unkeyed: 0,
+            });
+            s.ast.written_refs.drop_specs_since(0, |d| d == spec);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            assert_eq!(diags[0].id, Some(DiagId::drv_verify_written_refs));
+        });
+
+        // 5. An occurrence before `begin_loc` (template-head) is not flagged.
+        with_fixture(true, |s, sink, _, _, _, _, _| {
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
+        });
+    }
+}

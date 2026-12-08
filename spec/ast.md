@@ -8297,7 +8297,18 @@ classification for the supported patterns.
   entry's occurrence and owning template or specialization have no
   applicable miss, and `unrecorded()` names no source of the entry
   (§18.10.3). Check `spec_misses()` for an occurrence at the entry's
-  location or a broader anchor for its template or specialization.
+  location or a broader anchor for its template or specialization. Under
+  `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`) on a
+  clean translation unit without table-level unrecorded sources
+  (`Sema::report_unrowed_instantiated_dependent_type_faults`, WP-4755),
+  the verifier additionally checks every covered `PatternNode::Type`,
+  `PatternNode::Template`, and `PatternNode::Expr` occurrence in the
+  declared type (or bit-field width, or leading function return type) of
+  each concretely instantiated `Field`, `Var`, `Typedef`, `TypeAlias`,
+  `ParmVar`, `Function`, `CXXMethod`, or `CXXConversion` declaration —
+  including unowned function-prototype parameters attributed via
+  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
