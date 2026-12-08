@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 271)
+u32 FORMAT_VERSION                      little-endian (now 272)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -302,6 +302,10 @@ pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
 Version 271 (WP-4477) adds `TemplState::decl_type_spans`, the declarator
 type extents written-reference substitution uses (spec/sema-templates.md
 §5.8).
+
+Version 272 (WP-4773) adds `TemplateTables::dependent_using_owner`, the
+enclosing class whose dependent using-declaration an unqualified implicit
+`CXXDependentScopeMemberExpr` found at definition time (spec/ast.md §8.9).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -3879,12 +3879,15 @@ static_assert(!BadDefaultProbe<Base>);
 /// [basic.lookup.qual], [temp.mem] (WP-4767 F2). The direct-enumerator
 /// no-route exemption in `replay_member_enclosing_rows` applies ONLY to
 /// qualified enumeration-member lookups (`how == Qualified`, non-`None`
-/// qualifier). An unqualified enumerator binding with `naming_class == None`
-/// and `found == None` (for instance, an unqualified `V` inside nested
-/// `O<Base>::N<OtherE>`) must NOT be exempted and must fail closed with a
-/// key-scoped miss (`unaccounted=1`, `subst_misses=1`).
+/// qualifier); an unqualified enumerator binding with `naming_class == None`
+/// and `found == None` must NOT be exempted and fails closed with a
+/// key-scoped miss. [temp.dep.general]/4 (WP-4773): the unqualified `V`
+/// inside nested `O<Base>::N<OtherE>` now binds the enclosing class's
+/// `using T::V;` (the `UsingShadow` in `O<Base>`), not `OtherE::V`, so both
+/// keys complete through the enclosing member route (`unaccounted=0`, no
+/// miss) instead of failing closed.
 #[test]
-fn member_alias_and_default_unqualified_unshadowed_enumerator_fails_closed() {
+fn member_alias_and_default_unqualified_enclosing_using_enumerator_completes() {
     use kiln_ast::written_refs::{RefLookup, SubstKind};
 
     const SRC: &str = "\
@@ -3919,9 +3922,14 @@ O<Base>::N<OtherE>::D<int> y;
                 assert_eq!(sm.span_text(refs.get(row.entry).range), Some("V"));
                 assert_eq!(row.how, RefLookup::Unqualified, "compat={compat}");
                 assert_eq!(row.naming_class, None, "compat={compat}");
-                assert_eq!(row.found, None, "compat={compat}");
-                assert_eq!(key.unaccounted(), Some(1), "must fail closed, compat={compat}");
-                assert_eq!(refs.subst_misses(id), 1, "expected key-scoped miss, compat={compat}");
+                let found = row.found.expect("binds the enclosing using-declaration");
+                assert_eq!(
+                    ast.decls.get(found).kind(),
+                    kiln_ast::decl::DeclKind::UsingShadow,
+                    "compat={compat}"
+                );
+                assert_eq!(key.unaccounted(), Some(0), "compat={compat}");
+                assert_eq!(refs.subst_misses(id), 0, "compat={compat}");
             }
             assert_eq!((aliases, defaults), (1, 1), "compat={compat}");
         });

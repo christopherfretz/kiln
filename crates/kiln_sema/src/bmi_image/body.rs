@@ -270,6 +270,11 @@ const COLD_DTOR_WRITTEN: u32 = 2_097_152;
 /// (`ColdExprData::conv_written_type`, WP-4704; spec/ast.md §5.11): an
 /// [`F::Qt`], on expression kinds permitted by [`cold_conv_written_ok`].
 const COLD_CONV_WRITTEN: u32 = 4_194_304;
+/// The enclosing class (`CXXRecord`) whose `UnresolvedUsingValue` an
+/// unqualified implicit `CXXDependentScopeMemberExpr` found at template
+/// definition time (`TemplateTables::dependent_using_owner`, WP-4773): an
+/// [`F::D`] of [`Dc::Ctx`], only on `CXXDependentScopeMemberExpr`.
+const COLD_USING_OWNER: u32 = 8_388_608;
 
 /// Expression kinds permitted to carry [`COLD_CONV_WRITTEN`].
 fn cold_conv_written_ok(k: ExprKind) -> bool {
@@ -868,6 +873,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_EVAL_REJECTED, F::Raw),
         (COLD_DTOR_WRITTEN, F::Qt),
         (COLD_CONV_WRITTEN, F::Qt),
+        (COLD_USING_OWNER, F::D(Dc::Ctx)),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1734,6 +1740,7 @@ pub(super) fn validate_section(
             || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
             || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_CONV_WRITTEN != 0 && !cold_conv_written_ok(k))
+            || (e.cold & COLD_USING_OWNER != 0 && k != ExprKind::CXXDependentScopeMemberExpr)
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps
                 & !ExprDeps::TYPE_VALUE_INST
@@ -1782,6 +1789,7 @@ pub(super) fn validate_section(
         if e.cold & COLD_EVAL_REJECTED != 0 {
             let tail = usize::from(e.cold & COLD_DTOR_WRITTEN != 0)
                 + usize::from(e.cold & COLD_CONV_WRITTEN != 0)
+                + usize::from(e.cold & COLD_USING_OWNER != 0)
                 + if e.kind == super::ovlmember::OVL_MEMBER {
                     super::ovlmember::OVL_FIELDS.len()
                 } else {
@@ -2282,6 +2290,10 @@ impl Writer<'_, '_, '_> {
         }
         push_cold_qt(&mut cold, v, COLD_DTOR_WRITTEN, c.dtor_written_type.get(e));
         push_cold_qt(&mut cold, v, COLD_CONV_WRITTEN, c.conv_written_type.get(e));
+        if let Some(&o) = t.dependent_using_owner.get(e) {
+            cold |= COLD_USING_OWNER;
+            v.push(Fv::D(Some(o), Dc::Ctx));
+        }
         cold
     }
 
@@ -2348,6 +2360,8 @@ impl Writer<'_, '_, '_> {
                     || c.offsetof_pattern.contains(e)
                     || c.splice_args.contains(e)
                     || (t.size_of_pack_origin.contains(e) && k != ExprKind::IntegerLiteral)
+                    || (t.dependent_using_owner.contains(e)
+                        && k != ExprKind::CXXDependentScopeMemberExpr)
                     || t.size_of_pack_partial.contains(e)
                     || t.pseudo_dtor_name.contains(e)
                     || t.pseudo_dtor_first.contains(e)
@@ -3813,6 +3827,11 @@ impl Sema<'_, '_> {
             && let Some(q) = QualType::from_raw(next())
         {
             let _ = self.ast.exprs.cold.conv_written_type.insert(id, q);
+        }
+        if e.cold & COLD_USING_OWNER != 0
+            && let Some(o) = DeclId::from_raw(next())
+        {
+            self.ast.note_dependent_using_owner(id, o);
         }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
