@@ -676,3 +676,198 @@ int main() { return legacy::detail::use_all() != 32; }
         }
     }
 }
+
+/// WP-4780 (`[temp.spec.partial.general]`, `[basic.lookup.unqual]`):
+/// out-of-line class-template and variable-template partial specializations of
+/// a moved primary template inherit the selected side and refuse uses of
+/// retained declarations.
+#[test]
+fn wp4780_in_place_ool_partial_spec_selected_side_refused() {
+    // 1. Selected-side class-template OOL partial spec calling retained helper(42).
+    let sel_class_call = "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { int helper(int x) { return x; } }
+namespace legacy::detail { template<class T> struct Box { int m() { return 0; } }; int anchor(); }
+template<class T> struct legacy::detail::Box<T*> { int m() { return helper(42); } };
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::Box<int*>{}.m() != 42; }
+";
+    let sel_class_call_edit = sel_class_call
+        .replacen(
+            "namespace legacy::detail { template<class T>",
+            "namespace acme::detail { template<class T>",
+            1,
+        )
+        .replacen("struct legacy::detail::Box<T*>", "struct acme::detail::Box<T*>", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::Box<int*>", "acme::detail::Box<int*>", 1);
+    assert_silent_change_and_refuse(
+        "sel-ool-class-partial-call",
+        sel_class_call,
+        &sel_class_call_edit,
+        1,
+        RequalReason::QualifierUnstable,
+    );
+
+    // 2. Selected-side variable-template OOL partial spec calling retained helper(42).
+    let sel_var_call = "\
+constexpr int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { constexpr int helper(int x) { return x; } }
+namespace legacy::detail { template<class T> constexpr int vt = 0; int anchor(); }
+template<class T> constexpr int legacy::detail::vt<T*> = helper(42);
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::vt<int*> != 42; }
+";
+    let sel_var_call_edit = sel_var_call
+        .replacen(
+            "namespace legacy::detail { template<class T>",
+            "namespace acme::detail { template<class T>",
+            1,
+        )
+        .replacen("legacy::detail::vt<T*>", "acme::detail::vt<T*>", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::vt<int*>", "acme::detail::vt<int*>", 1);
+    assert_silent_change_and_refuse(
+        "sel-ool-var-partial-call",
+        sel_var_call,
+        &sel_var_call_edit,
+        1,
+        RequalReason::QualifierUnstable,
+    );
+
+    // 3. Selected-side class-template OOL partial spec referencing a retained type.
+    let sel_class_type = "\
+struct Kept { static constexpr int v = 100; };
+namespace legacy::detail { struct Kept { static constexpr int v = 42; }; }
+namespace legacy::detail { template<class T> struct Box { static constexpr int v = 0; }; int anchor(); }
+template<class T> struct legacy::detail::Box<T*> { static constexpr int v = Kept::v; };
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::Box<int*>::v != 42; }
+";
+    let sel_class_type_edit = sel_class_type
+        .replacen(
+            "namespace legacy::detail { template<class T>",
+            "namespace acme::detail { template<class T>",
+            1,
+        )
+        .replacen("struct legacy::detail::Box<T*>", "struct acme::detail::Box<T*>", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::Box<int*>", "acme::detail::Box<int*>", 1);
+    assert_silent_change_and_refuse(
+        "sel-ool-class-partial-type",
+        sel_class_type,
+        &sel_class_type_edit,
+        1,
+        RequalReason::QualifierUnstable,
+    );
+}
+
+/// WP-4780 (`[temp.spec.partial.general]`, `[basic.lookup.unqual]`):
+/// out-of-line partial specializations of retained class/variable templates
+/// inherit the retained side and refuse calls to moved declarations, while an
+/// OOL partial specialization of a moved template whose body only references
+/// moved or unrelated declarations still certifies.
+#[test]
+fn wp4780_in_place_ool_partial_spec_retained_side_and_positive_control() {
+    // 1. Retained-side class-template OOL partial spec calling moved helper(42).
+    let ret_class_call = "\
+int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { template<class T> struct Box { int m() { return 0; } }; }
+namespace legacy::detail { int helper(int x) { return x; } int anchor(); }
+template<class T> struct legacy::detail::Box<T*> { int m() { return helper(42); } };
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::Box<int*>{}.m() != 42; }
+";
+    let ret_class_call_edit = ret_class_call
+        .replacen("namespace legacy::detail { int helper", "namespace acme::detail { int helper", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+    assert_silent_change_and_refuse(
+        "ret-ool-class-partial-call",
+        ret_class_call,
+        &ret_class_call_edit,
+        1,
+        RequalReason::QualifierUnstable,
+    );
+
+    // 2. Retained-side variable-template OOL partial spec calling moved helper(42).
+    let ret_var_call = "\
+constexpr int helper(long x) { return int(x) + 100; }
+namespace legacy::detail { template<class T> constexpr int vt = 0; }
+namespace legacy::detail { constexpr int helper(int x) { return x; } int anchor(); }
+template<class T> constexpr int legacy::detail::vt<T*> = helper(42);
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::vt<int*> != 42; }
+";
+    let ret_var_call_edit = ret_var_call
+        .replacen(
+            "namespace legacy::detail { constexpr int helper",
+            "namespace acme::detail { constexpr int helper",
+            1,
+        )
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1);
+    assert_silent_change_and_refuse(
+        "ret-ool-var-partial-call",
+        ret_var_call,
+        &ret_var_call_edit,
+        1,
+        RequalReason::QualifierUnstable,
+    );
+
+    // 3. Positive control: OOL partial spec of a moved template whose body only
+    //    uses moved or unrelated declarations still certifies.
+    let pos_source = "\
+int outer_fn(int x) { return x + 1; }
+namespace legacy::detail { int stayed_unused() { return 99; } }
+namespace legacy::detail {
+  int moved_helper(int x) { return x; }
+  template<class T> struct Box { int m() { return 0; } };
+  int anchor();
+}
+template<class T> struct legacy::detail::Box<T*> {
+  int m() { return moved_helper(41) + outer_fn(0); }
+};
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::Box<int*>{}.m() != 42; }
+";
+    let pos_edited = pos_source
+        .replacen(
+            "namespace legacy::detail {\n  int moved_helper",
+            "namespace acme::detail {\n  int moved_helper",
+            1,
+        )
+        .replacen("struct legacy::detail::Box<T*>", "struct acme::detail::Box<T*>", 1)
+        .replacen("int legacy::detail::anchor", "int ::acme::detail::anchor", 1)
+        .replacen("legacy::detail::Box<int*>", "acme::detail::Box<int*>", 1);
+
+    let sources = Sources::new("", pos_source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let chosen = opening_nth(fe, "detail", 1);
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            let id = redecl_row(fe, pos_source, "legacy::detail::anchor");
+            assert_eq!(
+                respell_out_of_line_in_place(&session, id, &[chosen], acme),
+                Ok(vec![acme, detail]),
+                "ool partial positive control c{compat}"
+            );
+            for form in FORMS {
+                assert!(
+                    respell_namespace_declarator_in_place(&session, id, &[chosen], acme, form)
+                        .is_ok(),
+                    "ool partial positive control c{compat} {form:?}"
+                );
+            }
+        });
+        if let Some(rc) = run_clang_exit_code(&sources, compat, "wp4780-ool-pos-orig", pos_source) {
+            assert_eq!(rc, 0, "ool partial positive control c{compat} orig");
+        }
+        if let Some(rc) = run_clang_exit_code(&sources, compat, "wp4780-ool-pos-edit", &pos_edited)
+        {
+            assert_eq!(rc, 0, "ool partial positive control c{compat} edited");
+        }
+    }
+}

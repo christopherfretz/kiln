@@ -1109,6 +1109,7 @@ struct RetainedUseChecker<'a, 'b, 'c> {
     selected_names: Option<HashSet<DeclName>>,
     retained_names: Option<RetainedNameSet>,
     pattern_names: Option<HashMap<WrittenRefId, DeclName>>,
+    declared_type_ns_names: Option<DeclaredTypeNsNames>,
     scope_side_memo: HashMap<DeclId, ScopeSide>,
 }
 
@@ -1127,6 +1128,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             selected_names: None,
             retained_names: None,
             pattern_names: None,
+            declared_type_ns_names: None,
             scope_side_memo: HashMap::new(),
         };
         let split_adl_names = checker.collect_split_adl_names();
@@ -1776,13 +1778,37 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             _ => ast.first(ast.described_template(d).unwrap_or(d)),
         };
         let (mut moved, mut retained) = self.redecls_sides(target);
-        if !moved
-            && !retained
-            && let Some((_, tpl)) = spec_tpl
-        {
-            let (tm, tr) = self.redecls_sides(ast.first(tpl));
-            moved |= tm;
-            retained |= tr;
+        if !moved && !retained {
+            // Explicit/implicit specializations and out-of-line class-template
+            // or variable-template partial specializations inherit the split
+            // side of their primary template (walking iteratively for nested
+            // or member partial specializations).
+            let mut cur = d;
+            for _ in 0..16 {
+                let first = ast.first(cur);
+                let next = ast
+                    .spec_info(cur)
+                    .or_else(|| ast.spec_info(first))
+                    .map(|(_, s)| ast.first(s.template))
+                    .or_else(|| {
+                        ast.partial_spec_info(cur)
+                            .or_else(|| ast.partial_spec_info(first))
+                            .map(|(_, p)| ast.first(p.template))
+                    });
+                let Some(primary) = next else {
+                    break;
+                };
+                let (pm, pr) = self.redecls_sides(primary);
+                if pm || pr {
+                    moved |= pm;
+                    retained |= pr;
+                    break;
+                }
+                if primary == cur {
+                    break;
+                }
+                cur = primary;
+            }
         }
         (moved, retained)
     }
@@ -2216,7 +2242,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         let Some(text) = self.session.sm.span_text(row.range) else {
             return NameProbe::Unknown;
         };
-        parse_written_name_text(ast, text)
+        parse_written_name_text(ast, &mut self.declared_type_ns_names, text)
     }
 
     fn pattern_expr_name(&mut self, id: WrittenRefId) -> Option<DeclName> {
@@ -2247,23 +2273,31 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     }
 }
 
-fn parse_written_name_text(ast: &Ast, raw: &str) -> NameProbe {
+fn parse_written_name_text(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    raw: &str,
+) -> NameProbe {
     let text = raw.trim();
     if text.is_empty() {
         return NameProbe::Unknown;
     }
-    if let Some(probe) = parse_non_template_name_text(ast, text) {
+    if let Some(probe) = parse_non_template_name_text(ast, cache, text) {
         return probe;
     }
     if let Some(base) = strip_trailing_template_args(text)
-        && let Some(probe) = parse_non_template_name_text(ast, base.trim_end())
+        && let Some(probe) = parse_non_template_name_text(ast, cache, base.trim_end())
     {
         return probe;
     }
     NameProbe::Unknown
 }
 
-fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
+fn parse_non_template_name_text(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    text: &str,
+) -> Option<NameProbe> {
     if is_identifier(text) {
         let names = ast.symbols().get(text).map(DeclName::ident).into_iter().collect();
         return Some(NameProbe::Known(names));
@@ -2288,7 +2322,7 @@ fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
             return Some(NameProbe::Known(vec![DeclName::operator(op)]));
         }
         if after_op.bytes().next().is_some_and(|b| b.is_ascii_whitespace())
-            && is_conversion_type_id(ast, rest)
+            && is_conversion_type_id(ast, cache, rest)
         {
             return Some(NameProbe::NonAdl);
         }
@@ -2419,30 +2453,60 @@ fn is_elaborated_or_typename_kw(s: &str) -> bool {
     matches!(s, "typename" | "struct" | "class" | "union" | "enum")
 }
 
-fn is_declared_type_or_ns(ast: &Ast, name: &str, allow_namespace: bool) -> bool {
+/// Lazily cached sets of identifier symbols declared as types or namespaces
+/// anywhere in the TU, so `is_conversion_type_id` checks each segment in O(1)
+/// instead of rescanning `ast.decls` per identifier.
+struct DeclaredTypeNsNames {
+    types: HashSet<Symbol>,
+    namespaces: HashSet<Symbol>,
+}
+
+impl DeclaredTypeNsNames {
+    fn build(ast: &Ast) -> Self {
+        let mut types = HashSet::new();
+        let mut namespaces = HashSet::new();
+        for d in ast.decls.ids() {
+            let decl = ast.decls.get(d);
+            let Some(sym) = decl.name().as_ident() else {
+                continue;
+            };
+            match decl.kind() {
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::Enum
+                | DeclKind::TemplateTypeParm
+                | DeclKind::TemplateTemplateParm => {
+                    types.insert(sym);
+                }
+                DeclKind::Namespace | DeclKind::NamespaceAlias => {
+                    namespaces.insert(sym);
+                }
+                _ => {}
+            }
+        }
+        Self { types, namespaces }
+    }
+}
+
+/// True when any type declaration (or, if `allow_namespace`, namespace /
+/// namespace-alias declaration) in the TU bears the identifier `name`; stays
+/// fail-closed (`false`) for undeclared macro tokens.
+fn is_declared_type_or_ns(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    name: &str,
+    allow_namespace: bool,
+) -> bool {
     let Some(sym) = ast.symbols().get(name) else {
         return false;
     };
-    ast.decls.ids().any(|d| {
-        let decl = ast.decls.get(d);
-        if decl.name().as_ident() != Some(sym) {
-            return false;
-        }
-        match decl.kind() {
-            DeclKind::CXXRecord
-            | DeclKind::ClassTemplate
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization
-            | DeclKind::Typedef
-            | DeclKind::TypeAlias
-            | DeclKind::TypeAliasTemplate
-            | DeclKind::Enum
-            | DeclKind::TemplateTypeParm
-            | DeclKind::TemplateTemplateParm => true,
-            DeclKind::Namespace | DeclKind::NamespaceAlias => allow_namespace,
-            _ => false,
-        }
-    })
+    let set = cache.get_or_insert_with(|| DeclaredTypeNsNames::build(ast));
+    set.types.contains(&sym) || (allow_namespace && set.namespaces.contains(&sym))
 }
 
 /// True only when `rest` (the text after `operator` + whitespace) parses as a
@@ -2450,7 +2514,7 @@ fn is_declared_type_or_ns(ast: &Ast, name: &str, allow_namespace: bool) -> bool 
 /// followed by an optional `conversion-declarator` of `*`/`&`/`&&`/cv tokens)
 /// with no comments, arbitrary operator tokens, or unknown macro identifiers
 /// (WP-4780).
-fn is_conversion_type_id(ast: &Ast, rest: &str) -> bool {
+fn is_conversion_type_id(ast: &Ast, cache: &mut Option<DeclaredTypeNsNames>, rest: &str) -> bool {
     let Some(toks) = tokenize_conversion_type_id(rest) else {
         return false;
     };
@@ -2489,7 +2553,8 @@ fn is_conversion_type_id(ast: &Ast, rest: &str) -> bool {
                     // May be a pointer-to-member declarator `Qual::*`.
                     break;
                 }
-                let Some(next) = consume_qualified_type_name(ast, &toks, i, saw_typename) else {
+                let Some(next) = consume_qualified_type_name(ast, cache, &toks, i, saw_typename)
+                else {
                     return false;
                 };
                 seen_named = true;
@@ -2502,11 +2567,12 @@ fn is_conversion_type_id(ast: &Ast, rest: &str) -> bool {
     if !(seen_builtin || seen_named) || pending_type_kw {
         return false;
     }
-    consume_conversion_declarator(ast, &toks, i)
+    consume_conversion_declarator(ast, cache, &toks, i)
 }
 
 fn consume_qualified_type_name(
     ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
     toks: &[ConvTok<'_>],
     mut i: usize,
     saw_typename: bool,
@@ -2541,17 +2607,22 @@ fn consume_qualified_type_name(
     }
     let (&last, prefix) = segs.split_last()?;
     for &seg in prefix {
-        if !is_declared_type_or_ns(ast, seg, true) {
+        if !is_declared_type_or_ns(ast, cache, seg, true) {
             return None;
         }
     }
-    if !(is_declared_type_or_ns(ast, last, false) || (saw_typename && has_qual)) {
+    if !(is_declared_type_or_ns(ast, cache, last, false) || (saw_typename && has_qual)) {
         return None;
     }
     Some(i)
 }
 
-fn consume_conversion_declarator(ast: &Ast, toks: &[ConvTok<'_>], mut i: usize) -> bool {
+fn consume_conversion_declarator(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    toks: &[ConvTok<'_>],
+    mut i: usize,
+) -> bool {
     let mut saw_ref = false;
     while i < toks.len() {
         if saw_ref {
@@ -2577,7 +2648,7 @@ fn consume_conversion_declarator(ast: &Ast, toks: &[ConvTok<'_>], mut i: usize) 
                     let Some(ConvTok::Ident(name)) = toks.get(i) else {
                         return false;
                     };
-                    if !is_declared_type_or_ns(ast, name, true) {
+                    if !is_declared_type_or_ns(ast, cache, name, true) {
                         return false;
                     }
                     i += 1;
@@ -2970,6 +3041,7 @@ template<class T> struct Box { operator T() const; };
         ];
         let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
             let ast = fe.ast;
+            let mut cache = None;
             // Fail-closed Unknown on comments, unknown macro names, and malformed spellings.
             for bad in [
                 "operator /*c*/ ==",
@@ -2983,7 +3055,7 @@ template<class T> struct Box { operator T() const; };
                 "operator UnknownMacro&",
             ] {
                 assert_eq!(
-                    parse_written_name_text(ast, bad),
+                    parse_written_name_text(ast, &mut cache, bad),
                     NameProbe::Unknown,
                     "expected Unknown for `{bad}`"
                 );
@@ -3003,18 +3075,18 @@ template<class T> struct Box { operator T() const; };
                 "~Host",
             ] {
                 assert_eq!(
-                    parse_written_name_text(ast, conv),
+                    parse_written_name_text(ast, &mut cache, conv),
                     NameProbe::NonAdl,
                     "expected NonAdl for `{conv}`"
                 );
             }
             // Operators and literal operators still resolve to Known.
             assert_eq!(
-                parse_written_name_text(ast, "operator =="),
+                parse_written_name_text(ast, &mut cache, "operator =="),
                 NameProbe::Known(vec![DeclName::operator(OverloadedOperator::EqualEqual)])
             );
             assert_eq!(
-                parse_written_name_text(ast, "operator<=>"),
+                parse_written_name_text(ast, &mut cache, "operator<=>"),
                 NameProbe::Known(vec![DeclName::operator(OverloadedOperator::Spaceship)])
             );
         })
