@@ -3156,17 +3156,34 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_subst_region(partial, &spans);
     }
 
-    /// The function template `operator op` that redeclaration lookup in
-    /// `qualifier` (else the current scope) finds, for the declarator-id
-    /// `operator op<args>` of an explicit specialization.
-    pub fn operator_function_template(
+    /// The function template named `name` (an operator-function-id or
+    /// literal-operator-id) that redeclaration lookup in `qualifier` (else the
+    /// current scope, including inline namespaces) finds, for an explicit
+    /// specialization or instantiation declarator-id `operator op<args>` /
+    /// `operator""_u<args>` ([temp.expl.spec], [temp.explicit], WP-4876).
+    pub fn decl_name_function_template(
         &self,
-        op: kiln_ast::names::OverloadedOperator,
+        name: DeclName,
         qualifier: Option<DeclId>,
     ) -> Option<DeclId> {
-        self.prev_candidates_dn(DeclName::operator(op), qualifier)
-            .into_iter()
-            .find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
+        let found = match qualifier {
+            None => self.current_scope_with_inline_dn(name),
+            Some(q) => {
+                let q = self.type_name_qualifier(q);
+                let pattern = if self.kind_of(q) == DeclKind::ClassTemplate {
+                    self.pattern_of(q)
+                } else {
+                    self.uninstantiated_spec_template(q).and_then(|t| self.pattern_of(t))
+                };
+                if let Some(p) = pattern {
+                    let def = self.ast.definition(p).unwrap_or(p);
+                    self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).decls
+                } else {
+                    self.prev_candidates_dn(name, Some(q))
+                }
+            }
+        };
+        found.into_iter().find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
     }
 
     /// True between `template<>` and the declaration it introduces.

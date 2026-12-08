@@ -913,7 +913,7 @@ impl Sema<'_, '_> {
             return match sp {
                 SpecialName::Constructor(n) => sym_str(self, n),
                 SpecialName::Destructor(n) => format!("~{}", sym_str(self, n)),
-                SpecialName::Operator(op) => format!("operator{}", op.spelling()),
+                SpecialName::Operator(op) => self.decl_name_str(DeclName::operator(op)),
                 SpecialName::LiteralOperator(x) => format!("operator\"\"{}", sym_str(self, x)),
                 SpecialName::Conversion(t) => format!("operator {}", self.ty_arg(t)),
                 SpecialName::DeductionGuide(t) => self.decl_name_str(self.ast.decls.get(t).name()),
@@ -4967,6 +4967,27 @@ impl Sema<'_, '_> {
                 Err(()) => invalid = true,
             }
         }
+        if let Some(op) = d.op_name
+            && (ds.is_typedef() || !self.ast.types.is_function(ty))
+        {
+            // [over.oper.general]/6: an operator function is a function.
+            self.templ.cur = None;
+            if self.at_explicit_head() {
+                self.templ.explicit_spec = None;
+                self.templ.explicit_inst = None;
+            }
+            if !invalid {
+                if ds.is_typedef() {
+                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
+                } else {
+                    let m = self
+                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
+                        .arg(self.decl_name_str(DeclName::operator(op)));
+                    self.emit(m);
+                }
+            }
+            return None;
+        }
         if let Some((ext, template_loc)) =
             self.templ.explicit_inst.filter(|_| self.at_explicit_head())
         {
@@ -5080,23 +5101,6 @@ impl Sema<'_, '_> {
                 b: 0,
             };
             attrs.push(self.ast.attrs.push(node));
-        }
-        if let Some(op) = d.op_name
-            && (ds.is_typedef() || !self.ast.types.is_function(ty))
-        {
-            // [over.oper.general]/6: an operator function is a function.
-            self.templ.cur = None;
-            if !invalid {
-                if ds.is_typedef() {
-                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
-                } else {
-                    let m = self
-                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
-                        .arg(format!("operator{}", op.spelling()));
-                    self.emit(m);
-                }
-            }
-            return None;
         }
         if ds.is_typedef() || !self.ast.types.is_function(ty) {
             // `explicit` was reported by `unsupported_declarator`.

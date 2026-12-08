@@ -6,6 +6,10 @@
 // resolution (`find_operator_new_template`) and matching placement `operator
 // delete` lookup (`matching_operator_delete`) rather than causing spurious
 // ambiguity or skipping exception cleanup (WP-4852).
+// Note: the `class_diamond` case (two class-scope `using`-declarators naming
+// the same virtual-base member through distinct base qualifiers) relies on the
+// documented `[namespace.udecl]/10` deviation kept for Clang compatibility
+// (`spec/sema.md`, "Class scope").
 //@ std: c++20
 //@ expect: run
 //@ strict-diags
@@ -151,6 +155,9 @@ void operator delete(void* p, SpecWrap<SpecTag> w) noexcept {
 
 // Class-scope placement `operator new` / `operator delete` templates inherited
 // along two `using`-declarations from a shared virtual base ([class.free]).
+// Two class-scope `using`-declarators naming one member through different base
+// qualifiers rely on the documented `[namespace.udecl]/10` Clang-compatibility
+// deviation (`spec/sema.md`, "Class scope").
 struct ClassTag {
   int n = 0;
   int d = 0;

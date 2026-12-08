@@ -682,9 +682,12 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return Err(());
         }
-        if own_header == Some(false) && d.spec_id.is_some() {
-            // `template<> void A<int>::f<int>(int)`: the one header went
-            // to `A<int>`.
+        if d.spec_id.is_some()
+            && (own_header == Some(false) || (!head && self.inst.stack.is_empty()))
+        {
+            // `template<> void A<int>::f<int>(int)` (the one header went
+            // to `A<int>`) or `void operator delete<Tag>(...)` with no
+            // `template<>` header ([temp.expl.spec]/1).
             self.error(DiagId::sema_template_spec_needs_header, name_loc);
             return Ok(None);
         }
@@ -749,6 +752,24 @@ impl Sema<'_, '_> {
             );
             return Ok(None);
         }
+        // [except.spec]/9: an explicit specialization of `operator delete` /
+        // `operator delete[]` without a written exception specification is
+        // implicitly non-throwing (C++11+).
+        let ty = match d.op_name {
+            Some(
+                kiln_ast::names::OverloadedOperator::Delete
+                | kiln_ast::names::OverloadedOperator::ArrayDelete,
+            ) if self.std >= kiln_lex::Std::Cxx11 && self.written_exc_spec(ty) == ExcSpec::None => {
+                let (ctx, _) = self.decl_contexts(d);
+                let method = self.kind_of(ctx) == DeclKind::CXXRecord;
+                if method || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace {
+                    self.with_basic_noexcept(ty)
+                } else {
+                    ty
+                }
+            }
+            _ => ty,
+        };
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
     }
 
