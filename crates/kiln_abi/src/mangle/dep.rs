@@ -133,18 +133,23 @@ fn is_non_signature_owner(ast: &Ast, d: DeclId) -> bool {
     }
 }
 
-/// Whether to preserve the Itanium call spelling evidence carried by
-/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] in `context`.
+/// Whether to preserve the Itanium call spelling evidence for `call` in
+/// `context`, covering both [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] and every
+/// unqualified call deferred to instantiation
+/// ([`Ast::call_lookup_deferred_to_instantiation`]).
 ///
 /// - [`CallSpellingContext::NonSignature`] returns `false` because the
 ///   occurrence contributes no ABI signature bytes.
 /// - [`CallSpellingContext::Owner`] returns `false` for recorded non-signature
 ///   declarations (such as class- or namespace-scope `static_assert`,
-///   non-template variable initializers, enumerators, and fields), and runs
-///   the mangler's exact decision for declarations that may contribute to a
-///   mangled signature.
-/// - [`CallSpellingContext::Unknown`] conservatively returns `true` for a
-///   flagged call whose callee after transparent wrappers is a `DeclRefExpr`.
+///   non-template variable initializers, enumerators, and fields). For
+///   declarations that may contribute to a mangled signature, it returns `true`
+///   for every call deferred to instantiation (matching Clang's unresolved
+///   mangling `cl1ffp_E` vs `clL_Z1fS1_Efp_E`), and otherwise runs the
+///   mangler's exact decision for [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+/// - [`CallSpellingContext::Unknown`] returns `true` for every deferred call,
+///   and conservatively returns `true` for a flagged call whose callee after
+///   transparent wrappers is a `DeclRefExpr`.
 ///
 /// A non-call expression returns `false`.
 #[must_use]
@@ -155,7 +160,11 @@ pub fn call_spelling_uses_dependent_lookup_in(
     clang_compat: u32,
 ) -> bool {
     let node = ast.exprs.get(call);
-    if node.kind() != ExprKind::CallExpr || !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
+    if node.kind() != ExprKind::CallExpr {
+        return false;
+    }
+    let deferred = ast.call_lookup_deferred_to_instantiation(call);
+    if !deferred && !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
         return false;
     }
     let owner = match context {
@@ -168,6 +177,9 @@ pub fn call_spelling_uses_dependent_lookup_in(
         }
         CallSpellingContext::Unknown => None,
     };
+    if deferred {
+        return true;
+    }
     let mut anon = AnonIds::new().with_clang_compat(clang_compat);
     let mut mangler = Mangler::new_unsuppressed(ast, &mut anon, "");
     let Some(owner) = owner else {

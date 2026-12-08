@@ -1034,10 +1034,11 @@ impl OpeningLookup<'_, '_, '_> {
 }
 
 /// Checks that renaming `selected` openings of the split root in place does
-/// not silently break or alter uses in retained scopes (`[basic.scope.namespace]`,
-/// `[namespace.memdef]`, `[basic.lookup.qual]`) or ADL / operator lookups
-/// across the translation unit (`[basic.lookup.argdep]`, `[over.match.oper]`,
-/// `[temp.dep.candidate]`, `[dcl.link]`) (WP-4653).
+/// not silently break or alter uses in retained scopes or selected scopes
+/// (`[basic.scope.namespace]`, `[basic.lookup.unqual]`, `[namespace.memdef]`,
+/// `[basic.lookup.qual]`) or ADL / operator lookups across the translation unit
+/// (`[basic.lookup.argdep]`, `[over.match.oper]`, `[temp.dep.candidate]`,
+/// `[dcl.link]`) (WP-4653, WP-4780).
 ///
 /// The verdict depends only on `(old_root, selected)` within `session` and is
 /// memoized in `session.retained_use_memo` so repeated in-place queries on the
@@ -1080,10 +1081,25 @@ fn verify_retained_use_sites_uncached(
     checker.check_all()
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum NameProbe {
     Known(Vec<DeclName>),
     NonAdl,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopeSide {
+    Retained,
+    Selected,
+    Both,
+    Outside,
+}
+
+struct RetainedNameSet {
+    names: HashSet<DeclName>,
+    has_ops: bool,
+    has_udir: bool,
 }
 
 struct RetainedUseChecker<'a, 'b, 'c> {
@@ -1093,8 +1109,10 @@ struct RetainedUseChecker<'a, 'b, 'c> {
     split_adl_names: HashSet<DeclName>,
     split_adl_has_ops: bool,
     selected_names: Option<HashSet<DeclName>>,
+    retained_names: Option<RetainedNameSet>,
     pattern_names: Option<HashMap<WrittenRefId, DeclName>>,
-    retained_scope_memo: HashMap<DeclId, bool>,
+    declared_type_ns_names: Option<DeclaredTypeNsNames>,
+    scope_side_memo: HashMap<DeclId, ScopeSide>,
     non_moved_qual_ns: HashSet<DeclId>,
     non_moved_udir_targets: HashSet<DeclId>,
     retained_ool_decls: Option<Vec<(DeclId, Loc)>>,
@@ -1113,8 +1131,10 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             split_adl_names: HashSet::new(),
             split_adl_has_ops: false,
             selected_names: None,
+            retained_names: None,
             pattern_names: None,
-            retained_scope_memo: HashMap::new(),
+            declared_type_ns_names: None,
+            scope_side_memo: HashMap::new(),
             non_moved_qual_ns: HashSet::new(),
             non_moved_udir_targets: HashSet::new(),
             retained_ool_decls: None,
@@ -1127,21 +1147,53 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     }
 
     fn check_all(&mut self) -> Result<(), RequalReason> {
+        self.check_all_written_refs()?;
+        self.check_all_specs()?;
+        self.check_all_token_less()?;
+        self.check_using_decls()?;
+        Ok(())
+    }
+
+    fn check_all_written_refs(&mut self) -> Result<(), RequalReason> {
         let ast = self.session.ast;
         let refs = &ast.written_refs;
+        let mut nns_candidates: Vec<(WrittenRefId, DeclId)> = Vec::new();
+        let mut nns_consumed: HashSet<WrittenRefId> = HashSet::new();
         for (id, row) in refs.iter() {
             if row.flags & REF_BUILTIN != 0 {
                 continue;
             }
-            let row_in_moved = row.enclosing.is_some_and(|e| self.decl_in_moved_opening(e));
-            if !row_in_moved {
-                self.check_row_uses_moved_using(id, row)?;
-                self.record_non_moved_qual_ns(row);
+            let side = self.scope_side(row.enclosing);
+            let row_moves_with_opening =
+                side == ScopeSide::Selected && self.uses_enclosing_old_root_lookup(id);
+            if let QualLink::Entry(q) = row.qualifier.link() {
+                nns_consumed.insert(q);
+                if !row_moves_with_opening
+                    && (is_dependent_or_uncertain(row)
+                        || row.entity.is_none()
+                        || refs.route_state(id) != RouteState::Complete)
+                {
+                    self.record_qual_chain_ns(id);
+                }
             }
-            if self.in_retained_scope(row.enclosing) {
-                self.check_row_in_retained(id, row)?;
-            } else if is_dependent_or_uncertain(row) {
-                self.check_dependent_tu_wide(id, row)?;
+            if !row_moves_with_opening {
+                self.check_row_uses_moved_using(id, row)?;
+                if let Some(ns) = self.non_moved_nns_target(row) {
+                    nns_candidates.push((id, ns));
+                }
+            }
+            match side {
+                ScopeSide::Retained => self.check_row_in_retained(id, row)?,
+                ScopeSide::Selected => self.check_row_in_selected(id, row)?,
+                ScopeSide::Both => {
+                    self.check_row_in_retained(id, row)?;
+                    self.check_row_in_selected(id, row)?;
+                }
+                ScopeSide::Outside => {
+                    if is_dependent_or_uncertain(row) {
+                        self.check_dependent_tu_wide(id, row)?;
+                    }
+                }
             }
             if row.role == RefRole::UsingDecl {
                 self.check_using_written_ref(row)?;
@@ -1163,8 +1215,22 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 }
             }
         }
+        for (nns_id, primary_ns) in nns_candidates {
+            if !nns_consumed.contains(&nns_id) {
+                self.non_moved_qual_ns.insert(primary_ns);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_all_specs(&mut self) -> Result<(), RequalReason> {
+        let refs = &self.session.ast.written_refs;
         for (_, spec) in refs.specs() {
-            if !refs.get(spec.entry).enclosing.is_some_and(|e| self.decl_in_moved_opening(e)) {
+            let entry_row = refs.get(spec.entry);
+            let entry_side = self.scope_side(entry_row.enclosing);
+            if !(entry_side == ScopeSide::Selected
+                && self.uses_enclosing_old_root_lookup(spec.entry))
+            {
                 self.check_spec_uses_moved_using(spec)?;
             }
             if let Some(adl) = refs.spec_adl_set(spec).filter(|s| adl_non_empty(s)) {
@@ -1175,9 +1241,24 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 };
                 self.check_adl_use(adl, spec.entity, routes)?;
             }
+            if matches!(entry_side, ScopeSide::Selected | ScopeSide::Both)
+                && !matches!(spec.how, RefLookup::Adl | RefLookup::Member | RefLookup::Injected)
+                && entry_row.flags & REF_MEMBER == 0
+                && self.uses_enclosing_old_root_lookup(spec.entry)
+                && (spec.entity.is_some_and(|e| self.entity_stayed_behind(e))
+                    || spec.found.is_some_and(|f| self.route_decl_stayed_behind(f)))
+            {
+                return Err(RequalReason::DependentName);
+            }
         }
+        Ok(())
+    }
+
+    fn check_all_token_less(&mut self) -> Result<(), RequalReason> {
+        let refs = &self.session.ast.written_refs;
         for sel in refs.token_less_selections() {
-            if !sel.holder.is_some_and(|e| self.decl_in_moved_opening(e))
+            let side = self.scope_side(sel.holder);
+            if side != ScopeSide::Selected
                 && (sel.found.is_some_and(|f| self.is_moved_using_shadow(f))
                     || refs.token_less_routes(sel).iter().any(|r| self.route_uses_moved_using(r)))
             {
@@ -1187,13 +1268,20 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 let routes = refs.token_less_routes(sel);
                 self.check_adl_use(adl, sel.entity, Some(routes))?;
             }
-            if self.in_retained_scope(sel.holder)
+            if matches!(side, ScopeSide::Retained | ScopeSide::Both)
                 && sel.entity.is_some_and(|e| self.entity_moved_away(e))
             {
                 return Err(RequalReason::HiddenEntity);
             }
+            if matches!(side, ScopeSide::Selected | ScopeSide::Both)
+                && !matches!(sel.how, RefLookup::Adl | RefLookup::Member | RefLookup::Injected)
+                && (sel.entity.is_some_and(|e| self.entity_stayed_behind(e))
+                    || sel.found.is_some_and(|f| self.route_decl_stayed_behind(f))
+                    || sel.udir.is_some_and(|u| self.decl_lexically_in_retained_opening(u)))
+            {
+                return Err(RequalReason::HiddenEntity);
+            }
         }
-        self.check_using_decls()?;
         Ok(())
     }
 
@@ -1239,10 +1327,170 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         }
         if refs.route_state(id) == RouteState::Complete {
             for route in refs.routes(id) {
-                if self.entity_moved_away(route.found) {
+                if self.route_decl_moved_away(route.found) {
                     return Err(refusal);
                 }
             }
+        }
+        if self.route_uses_moved(id) {
+            return Err(refusal);
+        }
+        Ok(())
+    }
+
+    /// Checks a use inside a selected opening of `old_root` (or inside an
+    /// out-of-line definition of a moved member owned under `old_root`,
+    /// `[basic.lookup.unqual]`, `[namespace.memdef]/2`). Renaming the selected
+    /// opening in place moves unqualified lookup from `old_root` to `new_root`,
+    /// so any use whose lookup starts in `old_root` and touches a retained
+    /// declaration, using-declaration, using-directive, namespace alias, or
+    /// retained-only nested namespace must refuse (WP-4780).
+    fn check_row_in_selected(
+        &mut self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if row.flags & REF_MEMBER != 0 || matches!(row.how, RefLookup::Member | RefLookup::Injected)
+        {
+            return Ok(());
+        }
+        if !self.uses_enclosing_old_root_lookup(id) {
+            return Ok(());
+        }
+        if matches!(row.role, RefRole::UsingDirective | RefRole::NamespaceAlias) {
+            if row.entity.is_some_and(|ns| {
+                let (moved, retained) = self.ns_sides(ns);
+                retained && !moved
+            }) || self.route_via_retained_alias_or_udir(id)
+            {
+                return Err(R::QualifierUnstable);
+            }
+            return Ok(());
+        }
+        if row.role == RefRole::Nns
+            && let Some(e) = row.entity
+            && ast.decls.get(ast.strip_shadow(e)).kind() == DeclKind::Namespace
+        {
+            if self.route_via_retained_alias_or_udir(id) {
+                return Err(R::QualifierUnstable);
+            }
+            let primary = ast.primary_context(ast.strip_shadow(e));
+            if primary != self.old_root && self.ns_under_old_root(primary) {
+                let (moved, retained) = self.ns_sides(primary);
+                if retained && !moved {
+                    return Err(R::QualifierUnstable);
+                }
+            }
+            return Ok(());
+        }
+        if is_dependent_or_uncertain(row) {
+            return self.check_dependent_in_selected(id, row);
+        }
+        // Pure ADL (`RefLookup::Adl`, with no ordinary lookup in `old_root`)
+        // does not depend on the enclosing namespace changing; split-ADL
+        // parity is verified separately by `check_adl_use`.
+        if row.how == RefLookup::Adl && !self.route_uses_retained(id) {
+            return Ok(());
+        }
+        let is_adl_or_op = matches!(row.how, RefLookup::Adl | RefLookup::Both)
+            || row.role == RefRole::Operator
+            || refs.adl_set(id).is_some_and(adl_non_empty);
+        let refusal = if is_adl_or_op { R::HiddenEntity } else { R::QualifierUnstable };
+        if let Some(entity) = row.entity
+            && self.entity_stayed_behind(entity)
+        {
+            return Err(refusal);
+        }
+        if self.route_uses_retained(id) {
+            return Err(refusal);
+        }
+        Ok(())
+    }
+
+    fn check_dependent_in_selected(
+        &mut self,
+        id: WrittenRefId,
+        row: &WrittenRef,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let refs = &self.session.ast.written_refs;
+        if self.found_at_def_stayed_behind(id) {
+            return Err(R::DependentName);
+        }
+        if self.retained_names.is_none() {
+            self.retained_names = Some(self.collect_retained_names());
+        }
+        if row.role == RefRole::Operator {
+            let ret = self.retained_names.as_ref().expect("populated above");
+            if ret.has_udir {
+                return Err(R::DependentName);
+            }
+            if !ret.has_ops && !self.split_adl_has_ops {
+                return Ok(());
+            }
+            if let Some(search) = refs.search(id) {
+                for (op_oo, bits, _) in search.names() {
+                    let op_name = DeclName::operator(op_oo);
+                    if ret.names.contains(&op_name)
+                        || (bits & SEARCH_ADL != 0 && self.split_adl_names.contains(&op_name))
+                    {
+                        return Err(R::DependentName);
+                    }
+                }
+                return Ok(());
+            }
+            if self.is_alloc_operator_spelling(row) {
+                return Ok(());
+            }
+            let lookup_names = refs.lookup_names(id);
+            if lookup_names.is_empty()
+                || lookup_names
+                    .iter()
+                    .any(|n| ret.names.contains(n) || self.split_adl_names.contains(n))
+            {
+                return Err(R::DependentName);
+            }
+            return Ok(());
+        }
+        if !matches!(
+            row.role,
+            RefRole::Expr
+                | RefRole::Type
+                | RefRole::Template
+                | RefRole::Concept
+                | RefRole::Base
+                | RefRole::UsingDecl
+                | RefRole::Elaborated
+        ) {
+            return Ok(());
+        }
+        let probe = self.probe_written_names(id, row);
+        match probe {
+            NameProbe::Unknown => return Err(R::DependentName),
+            NameProbe::NonAdl => {}
+            NameProbe::Known(names) => {
+                let ret = self.retained_names.as_ref().expect("populated above");
+                if ret.has_udir
+                    || names.iter().any(|n| {
+                        ret.names.contains(n)
+                            || (row.qualifier.link() == QualLink::None
+                                && self.split_adl_names.contains(n))
+                    })
+                {
+                    return Err(R::DependentName);
+                }
+            }
+        }
+        if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0
+            && row.entity.is_some_and(|e| self.entity_stayed_behind(e))
+        {
+            return Err(R::QualifierUnstable);
+        }
+        if self.route_uses_retained(id) {
+            return Err(R::QualifierUnstable);
         }
         Ok(())
     }
@@ -1373,7 +1621,16 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         refs.found_at_definition(id).is_some_and(|set| {
             set.decls
                 .iter()
-                .any(|f| self.entity_moved_away(f.decl) || self.entity_moved_away(f.found))
+                .any(|f| self.entity_moved_away(f.decl) || self.route_decl_moved_away(f.found))
+        })
+    }
+
+    fn found_at_def_stayed_behind(&self, id: WrittenRefId) -> bool {
+        let refs = &self.session.ast.written_refs;
+        refs.found_at_definition(id).is_some_and(|set| {
+            set.decls.iter().any(|f| {
+                self.entity_stayed_behind(f.decl) || self.route_decl_stayed_behind(f.found)
+            })
         })
     }
 
@@ -1447,31 +1704,37 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         Ok(())
     }
 
-    /// True if `enclosing` looks up unqualified names inside a retained
-    /// opening of `old_root`, either lexically or as an out-of-line definition
-    /// of a retained entity semantically owned by a namespace under `old_root`
-    /// (`[basic.scope.namespace]`, `[namespace.memdef]/2`).
-    fn in_retained_scope(&mut self, enclosing: Option<DeclId>) -> bool {
+    /// Classifies which side of the split `enclosing` performs unqualified
+    /// lookup in, either lexically inside a namespace opening under `old_root`
+    /// or as an out-of-line definition of an entity semantically owned under
+    /// `old_root` (`[basic.scope.namespace]`, `[namespace.memdef]/2`).
+    fn scope_side(&mut self, enclosing: Option<DeclId>) -> ScopeSide {
         let Some(start) = enclosing else {
-            return false;
+            return ScopeSide::Outside;
         };
-        if let Some(&cached) = self.retained_scope_memo.get(&start) {
+        if let Some(&cached) = self.scope_side_memo.get(&start) {
             return cached;
         }
-        let result = self.compute_in_retained_scope(start);
-        self.retained_scope_memo.insert(start, result);
+        let result = self.compute_scope_side(start);
+        self.scope_side_memo.insert(start, result);
         result
     }
 
-    fn compute_in_retained_scope(&self, start: DeclId) -> bool {
+    fn compute_scope_side(&self, start: DeclId) -> ScopeSide {
         let ast = self.session.ast;
         let mut cur = Some(start);
         while let Some(c) = cur {
             let c = skip_any_linkage_or_export(ast, c);
             match ast.decls.get(c).kind() {
                 DeclKind::Namespace => {
-                    return self.ns_under_old_root(c)
-                        && !under_opening_any_linkage(ast, c, self.selected);
+                    if !self.ns_under_old_root(c) {
+                        return ScopeSide::Outside;
+                    }
+                    return if under_opening_any_linkage(ast, c, self.selected) {
+                        ScopeSide::Selected
+                    } else {
+                        ScopeSide::Retained
+                    };
                 }
                 DeclKind::TranslationUnit => break,
                 _ => cur = ast.decls.lexical_ctx(c),
@@ -1481,21 +1744,26 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         while let Some(c) = sem {
             let c = skip_any_linkage_or_export(ast, c);
             if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return false;
+                return ScopeSide::Outside;
             }
             let Some(parent) = ast.decls.get(c).ctx() else {
-                return false;
+                return ScopeSide::Outside;
             };
             let parent = skip_any_linkage_or_export(ast, parent);
             if ast.decls.get(parent).kind() == DeclKind::Namespace {
                 if !self.ns_under_old_root(parent) {
-                    return false;
+                    return ScopeSide::Outside;
                 }
-                return self.decl_sides(c).1;
+                return match self.decl_sides(c) {
+                    (true, true) => ScopeSide::Both,
+                    (true, false) => ScopeSide::Selected,
+                    (false, true) => ScopeSide::Retained,
+                    (false, false) => ScopeSide::Outside,
+                };
             }
             sem = Some(parent);
         }
-        false
+        ScopeSide::Outside
     }
 
     fn ns_under_old_root(&self, ns: DeclId) -> bool {
@@ -1577,13 +1845,37 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             _ => ast.first(ast.described_template(d).unwrap_or(d)),
         };
         let (mut moved, mut retained) = self.redecls_sides(target);
-        if !moved
-            && !retained
-            && let Some((_, tpl)) = spec_tpl
-        {
-            let (tm, tr) = self.redecls_sides(ast.first(tpl));
-            moved |= tm;
-            retained |= tr;
+        if !moved && !retained {
+            // Explicit/implicit specializations and out-of-line class-template
+            // or variable-template partial specializations inherit the split
+            // side of their primary template (walking iteratively for nested
+            // or member partial specializations).
+            let mut cur = d;
+            for _ in 0..16 {
+                let first = ast.first(cur);
+                let next = ast
+                    .spec_info(cur)
+                    .or_else(|| ast.spec_info(first))
+                    .map(|(_, s)| ast.first(s.template))
+                    .or_else(|| {
+                        ast.partial_spec_info(cur)
+                            .or_else(|| ast.partial_spec_info(first))
+                            .map(|(_, p)| ast.first(p.template))
+                    });
+                let Some(primary) = next else {
+                    break;
+                };
+                let (pm, pr) = self.redecls_sides(primary);
+                if pm || pr {
+                    moved |= pm;
+                    retained |= pr;
+                    break;
+                }
+                if primary == cur {
+                    break;
+                }
+                cur = primary;
+            }
         }
         (moved, retained)
     }
@@ -1621,6 +1913,175 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             return false;
         }
         true
+    }
+
+    fn entity_stayed_behind(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        let d = ast.strip_shadow(d);
+        let (moved, retained) = self.decl_sides(d);
+        if !retained {
+            return false;
+        }
+        if moved && ast.all_redecls_c_language_linkage(d) {
+            return false;
+        }
+        true
+    }
+
+    fn decl_lexically_in_retained_opening(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        enclosing_lexical_namespace(ast, d).is_some_and(|lex| {
+            self.ns_under_old_root(lex) && !under_opening_any_linkage(ast, lex, self.selected)
+        })
+    }
+
+    fn decl_lexically_in_selected_opening(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        enclosing_lexical_namespace(ast, d).is_some_and(|lex| {
+            self.ns_under_old_root(lex) && under_opening_any_linkage(ast, lex, self.selected)
+        })
+    }
+
+    fn route_decl_moved_away(&self, found: DeclId) -> bool {
+        let ast = self.session.ast;
+        if matches!(
+            ast.decls.get(found).kind(),
+            DeclKind::UsingShadow | DeclKind::NamespaceAlias | DeclKind::UsingDirective
+        ) && self.decl_lexically_in_selected_opening(found)
+        {
+            return true;
+        }
+        self.entity_moved_away(found)
+    }
+
+    fn route_decl_stayed_behind(&self, found: DeclId) -> bool {
+        let ast = self.session.ast;
+        if matches!(
+            ast.decls.get(found).kind(),
+            DeclKind::UsingShadow | DeclKind::NamespaceAlias | DeclKind::UsingDirective
+        ) && self.decl_lexically_in_retained_opening(found)
+        {
+            return true;
+        }
+        self.entity_stayed_behind(found)
+    }
+
+    fn route_uses_moved(&self, id: WrittenRefId) -> bool {
+        let refs = &self.session.ast.written_refs;
+        if refs.ref_udir_path(id).iter().any(|&u| self.decl_lexically_in_selected_opening(u)) {
+            return true;
+        }
+        if refs.route_state(id) == RouteState::Complete {
+            for route in refs.routes(id) {
+                if self.route_decl_moved_away(route.found) {
+                    return true;
+                }
+                for step in refs.qual_steps(route) {
+                    match *step {
+                        QualStep::Udir(ud) if self.decl_lexically_in_selected_opening(ud) => {
+                            return true;
+                        }
+                        QualStep::Inline(inl) => {
+                            let (m, r) = self.ns_sides(inl);
+                            if m && !r {
+                                return true;
+                            }
+                        }
+                        QualStep::Udir(_) | QualStep::AnonRecord(_) => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn route_via_retained_alias_or_udir(&self, id: WrittenRefId) -> bool {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        if refs.ref_udir_path(id).iter().any(|&u| self.decl_lexically_in_retained_opening(u)) {
+            return true;
+        }
+        if refs.route_state(id) == RouteState::Complete {
+            for route in refs.routes(id) {
+                if matches!(
+                    ast.decls.get(route.found).kind(),
+                    DeclKind::UsingShadow | DeclKind::NamespaceAlias | DeclKind::UsingDirective
+                ) && self.decl_lexically_in_retained_opening(route.found)
+                {
+                    return true;
+                }
+                for step in refs.qual_steps(route) {
+                    match *step {
+                        QualStep::Udir(ud) if self.decl_lexically_in_retained_opening(ud) => {
+                            return true;
+                        }
+                        QualStep::Inline(inl) => {
+                            let (m, r) = self.ns_sides(inl);
+                            if r && !m {
+                                return true;
+                            }
+                        }
+                        QualStep::Udir(_) | QualStep::AnonRecord(_) => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn route_uses_retained(&self, id: WrittenRefId) -> bool {
+        if self.route_via_retained_alias_or_udir(id) {
+            return true;
+        }
+        let refs = &self.session.ast.written_refs;
+        refs.route_state(id) == RouteState::Complete
+            && refs.routes(id).iter().any(|route| self.route_decl_stayed_behind(route.found))
+    }
+
+    /// True if lookup for `id` starts unqualified in the enclosing selected
+    /// namespace scope under `old_root` (either `id` itself is unqualified, or
+    /// its leftmost qualifier component is unqualified and names a namespace
+    /// strictly inside `old_root` or a retained entity/alias/using-directive).
+    ///
+    /// Rooted (`::legacy::...`) and `old_root`-led (`legacy::detail::Kept`)
+    /// qualifiers still resolve outside `old_root` after the selected opening
+    /// is renamed to `new_root`.
+    fn uses_enclosing_old_root_lookup(&self, id: WrittenRefId) -> bool {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        let mut cur = id;
+        let mut is_qualified = false;
+        while let QualLink::Entry(q) = refs.get(cur).qualifier.link() {
+            if q.index() >= cur.index() {
+                return true;
+            }
+            cur = q;
+            is_qualified = true;
+        }
+        if !is_qualified {
+            return refs.get(id).qualifier.link() == QualLink::None;
+        }
+        match refs.get(cur).qualifier.link() {
+            QualLink::Global | QualLink::Specifier => false,
+            QualLink::Entry(_) => true,
+            QualLink::None => {
+                let Some(e) = refs.get(cur).entity else {
+                    return true;
+                };
+                let stripped = ast.strip_shadow(e);
+                if ast.decls.get(stripped).kind() == DeclKind::Namespace {
+                    let primary = ast.primary_context(stripped);
+                    if primary == self.old_root {
+                        return false;
+                    }
+                    if self.ns_under_old_root(primary) {
+                        return true;
+                    }
+                    return self.route_via_retained_alias_or_udir(cur);
+                }
+                self.entity_stayed_behind(e) || self.route_uses_retained(cur)
+            }
+        }
     }
 
     fn qualifier_touches_moved_ns(&self, mut id: WrittenRefId) -> bool {
@@ -1765,6 +2226,69 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         names
     }
 
+    fn collect_retained_names(&self) -> RetainedNameSet {
+        let ast = self.session.ast;
+        let mut names = HashSet::new();
+        let mut has_udir = false;
+        let mut stack: Vec<DeclId> = self
+            .collect_openings_under_old_root()
+            .into_iter()
+            .filter(|&op| !under_opening_any_linkage(ast, op, self.selected))
+            .collect();
+        while let Some(ctx) = stack.pop() {
+            for m in ast.members(ctx) {
+                let d = ast.decls.get(m);
+                match d.kind() {
+                    DeclKind::LinkageSpec | DeclKind::Export => stack.push(m),
+                    DeclKind::UsingDirective => {
+                        if !d.has(DeclFlags::IMPLICIT) {
+                            has_udir = true;
+                        }
+                    }
+                    DeclKind::Namespace => {
+                        if !d.name().is_empty() {
+                            names.insert(d.name());
+                        }
+                    }
+                    DeclKind::Enum => {
+                        names.insert(d.name());
+                        if ast.decls.enumeration(m).is_some_and(|e| !e.is_scoped()) {
+                            stack.push(m);
+                        }
+                    }
+                    DeclKind::CXXRecord => {
+                        names.insert(d.name());
+                        collect_record_friends(ast, m, &mut names);
+                    }
+                    DeclKind::ClassTemplate => {
+                        names.insert(d.name());
+                        if let Some(pat) = ast.template_info(m).and_then(|t| t.pattern) {
+                            collect_record_friends(ast, pat, &mut names);
+                        }
+                    }
+                    DeclKind::Using => {
+                        names.insert(d.name());
+                        for s in ast.using_shadows(m) {
+                            names.insert(ast.decls.get(s).name());
+                        }
+                    }
+                    DeclKind::Friend => {
+                        if let kiln_ast::decl::FriendTarget::Decl(fd) = ast.decls.friend_target(m) {
+                            names.insert(ast.decls.get(fd).name());
+                        }
+                    }
+                    _ => {
+                        if self.entity_stayed_behind(m) {
+                            names.insert(d.name());
+                        }
+                    }
+                }
+            }
+        }
+        let has_ops = names.iter().any(|n| n.kind() == DeclNameKind::Operator);
+        RetainedNameSet { names, has_ops, has_udir }
+    }
+
     fn probe_written_names(&mut self, id: WrittenRefId, row: &WrittenRef) -> NameProbe {
         let ast = self.session.ast;
         let lookup_names = ast.written_refs.lookup_names(id);
@@ -1785,7 +2309,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         let Some(text) = self.session.sm.span_text(row.range) else {
             return NameProbe::Unknown;
         };
-        parse_written_name_text(ast, text)
+        parse_written_name_text(ast, &mut self.declared_type_ns_names, text)
     }
 
     fn pattern_expr_name(&mut self, id: WrittenRefId) -> Option<DeclName> {
@@ -2098,7 +2622,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                 {
                     continue;
                 }
-                if self.decl_in_moved_opening(d) {
+                if self.compute_scope_side(d) == ScopeSide::Selected {
                     continue;
                 }
                 // Out-of-line declaration whose lexical context is outside the
@@ -2109,10 +2633,6 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                     continue;
                 };
                 if !self.ns_under_old_root(sem_ns) {
-                    continue;
-                }
-                let (moved, retained) = self.decl_sides(d);
-                if moved && !retained {
                     continue;
                 }
                 if enclosing_lexical_namespace(ast, d).map(|l| ast.primary_context(l))
@@ -2194,22 +2714,35 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         Ok(())
     }
 
-    fn record_non_moved_qual_ns(&mut self, row: &WrittenRef) {
+    fn non_moved_nns_target(&self, row: &WrittenRef) -> Option<DeclId> {
         if row.role != RefRole::Nns {
-            return;
+            return None;
         }
         let ast = self.session.ast;
-        let Some(entity) = row.entity else {
-            return;
-        };
+        let entity = row.entity?;
         let ns = ast.resolve_alias(ast.strip_shadow(entity));
         if ast.decls.get(ns).kind() != DeclKind::Namespace {
-            return;
+            return None;
         }
         if self.is_moved_only_decl_qualifier(row) {
-            return;
+            return None;
         }
-        self.non_moved_qual_ns.insert(ast.primary_context(ns));
+        Some(ast.primary_context(ns))
+    }
+
+    fn record_qual_chain_ns(&mut self, mut id: WrittenRefId) {
+        let ast = self.session.ast;
+        let refs = &ast.written_refs;
+        while let QualLink::Entry(q) = refs.get(id).qualifier.link() {
+            if q.index() >= id.index() {
+                break;
+            }
+            let qrow = refs.get(q);
+            if let Some(ns) = self.non_moved_nns_target(qrow) {
+                self.non_moved_qual_ns.insert(ns);
+            }
+            id = q;
+        }
     }
 
     fn is_moved_only_decl_qualifier(&self, row: &WrittenRef) -> bool {
@@ -2566,23 +3099,31 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
     }
 }
 
-fn parse_written_name_text(ast: &Ast, raw: &str) -> NameProbe {
+fn parse_written_name_text(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    raw: &str,
+) -> NameProbe {
     let text = raw.trim();
     if text.is_empty() {
         return NameProbe::Unknown;
     }
-    if let Some(probe) = parse_non_template_name_text(ast, text) {
+    if let Some(probe) = parse_non_template_name_text(ast, cache, text) {
         return probe;
     }
     if let Some(base) = strip_trailing_template_args(text)
-        && let Some(probe) = parse_non_template_name_text(ast, base.trim_end())
+        && let Some(probe) = parse_non_template_name_text(ast, cache, base.trim_end())
     {
         return probe;
     }
     NameProbe::Unknown
 }
 
-fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
+fn parse_non_template_name_text(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    text: &str,
+) -> Option<NameProbe> {
     if is_identifier(text) {
         let names = ast.symbols().get(text).map(DeclName::ident).into_iter().collect();
         return Some(NameProbe::Known(names));
@@ -2606,7 +3147,9 @@ fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
         if let Some(op) = parse_operator_spelling(rest) {
             return Some(NameProbe::Known(vec![DeclName::operator(op)]));
         }
-        if after_op.bytes().next().is_some_and(|b| b.is_ascii_whitespace()) {
+        if after_op.bytes().next().is_some_and(|b| b.is_ascii_whitespace())
+            && is_conversion_type_id(ast, cache, rest)
+        {
             return Some(NameProbe::NonAdl);
         }
         return None;
@@ -2617,6 +3160,345 @@ fn parse_non_template_name_text(ast: &Ast, text: &str) -> Option<NameProbe> {
         return Some(NameProbe::NonAdl);
     }
     None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConvTok<'a> {
+    Ident(&'a str),
+    ColonColon,
+    TemplateArgs,
+    Star,
+    Amp,
+    AmpAmp,
+}
+
+fn tokenize_conversion_type_id(rest: &str) -> Option<Vec<ConvTok<'_>>> {
+    if rest.contains("/*") || rest.contains("//") {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.push(ConvTok::Ident(&rest[start..i]));
+            continue;
+        }
+        if rest[i..].starts_with("::") {
+            out.push(ConvTok::ColonColon);
+            i += 2;
+            continue;
+        }
+        if rest[i..].starts_with("&&") {
+            out.push(ConvTok::AmpAmp);
+            i += 2;
+            continue;
+        }
+        match bytes[i] {
+            b'*' => {
+                out.push(ConvTok::Star);
+                i += 1;
+            }
+            b'&' => {
+                out.push(ConvTok::Amp);
+                i += 1;
+            }
+            b'<' => {
+                if !matches!(out.last(), Some(ConvTok::Ident(_))) {
+                    return None;
+                }
+                let mut depth = 0usize;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'<' => depth += 1,
+                        b'>' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if depth != 0 {
+                    return None;
+                }
+                out.push(ConvTok::TemplateArgs);
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn is_cv_or_restrict_kw(s: &str) -> bool {
+    matches!(s, "const" | "volatile" | "restrict" | "__restrict" | "__restrict__")
+}
+
+fn is_builtin_type_kw(s: &str) -> bool {
+    matches!(
+        s,
+        "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "auto"
+            | "__int128"
+            | "__float128"
+            | "_Float16"
+            | "_Float32"
+            | "_Float64"
+            | "_Float128"
+            | "_Bool"
+            | "_Complex"
+    )
+}
+
+fn is_elaborated_or_typename_kw(s: &str) -> bool {
+    matches!(s, "typename" | "struct" | "class" | "union" | "enum")
+}
+
+/// Lazily cached sets of identifier symbols declared as types or namespaces
+/// anywhere in the TU, so `is_conversion_type_id` checks each segment in O(1)
+/// instead of rescanning `ast.decls` per identifier.
+struct DeclaredTypeNsNames {
+    types: HashSet<Symbol>,
+    namespaces: HashSet<Symbol>,
+}
+
+impl DeclaredTypeNsNames {
+    fn build(ast: &Ast) -> Self {
+        let mut types = HashSet::new();
+        let mut namespaces = HashSet::new();
+        for d in ast.decls.ids() {
+            let decl = ast.decls.get(d);
+            let Some(sym) = decl.name().as_ident() else {
+                continue;
+            };
+            match decl.kind() {
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::Enum
+                | DeclKind::TemplateTypeParm
+                | DeclKind::TemplateTemplateParm => {
+                    types.insert(sym);
+                }
+                DeclKind::Namespace | DeclKind::NamespaceAlias => {
+                    namespaces.insert(sym);
+                }
+                _ => {}
+            }
+        }
+        Self { types, namespaces }
+    }
+}
+
+/// True when any type declaration (or, if `allow_namespace`, namespace /
+/// namespace-alias declaration) in the TU bears the identifier `name`; stays
+/// fail-closed (`false`) for undeclared macro tokens.
+fn is_declared_type_or_ns(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    name: &str,
+    allow_namespace: bool,
+) -> bool {
+    let Some(sym) = ast.symbols().get(name) else {
+        return false;
+    };
+    let set = cache.get_or_insert_with(|| DeclaredTypeNsNames::build(ast));
+    set.types.contains(&sym) || (allow_namespace && set.namespaces.contains(&sym))
+}
+
+/// True only when `rest` (the text after `operator` + whitespace) parses as a
+/// C++ `conversion-type-id` (`[class.conv.fct]/1`: `type-specifier-seq`
+/// followed by an optional `conversion-declarator` of `*`/`&`/`&&`/cv tokens)
+/// with no comments, arbitrary operator tokens, or unknown macro identifiers
+/// (WP-4780).
+fn is_conversion_type_id(ast: &Ast, cache: &mut Option<DeclaredTypeNsNames>, rest: &str) -> bool {
+    let Some(toks) = tokenize_conversion_type_id(rest) else {
+        return false;
+    };
+    let mut i = 0usize;
+    let mut seen_builtin = false;
+    let mut seen_named = false;
+    let mut pending_type_kw = false;
+    let mut saw_typename = false;
+
+    while i < toks.len() {
+        match toks[i] {
+            ConvTok::Star | ConvTok::Amp | ConvTok::AmpAmp => break,
+            ConvTok::Ident(s) if is_cv_or_restrict_kw(s) => {
+                if pending_type_kw {
+                    return false;
+                }
+                i += 1;
+            }
+            ConvTok::Ident(s) if is_elaborated_or_typename_kw(s) => {
+                if seen_builtin || seen_named || pending_type_kw {
+                    return false;
+                }
+                pending_type_kw = true;
+                saw_typename = s == "typename";
+                i += 1;
+            }
+            ConvTok::Ident(s) if is_builtin_type_kw(s) => {
+                if seen_named || pending_type_kw {
+                    return false;
+                }
+                seen_builtin = true;
+                i += 1;
+            }
+            ConvTok::ColonColon | ConvTok::Ident(_) => {
+                if seen_builtin || seen_named {
+                    // May be a pointer-to-member declarator `Qual::*`.
+                    break;
+                }
+                let Some(next) = consume_qualified_type_name(ast, cache, &toks, i, saw_typename)
+                else {
+                    return false;
+                };
+                seen_named = true;
+                pending_type_kw = false;
+                i = next;
+            }
+            ConvTok::TemplateArgs => return false,
+        }
+    }
+    if !(seen_builtin || seen_named) || pending_type_kw {
+        return false;
+    }
+    consume_conversion_declarator(ast, cache, &toks, i)
+}
+
+fn consume_qualified_type_name(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    toks: &[ConvTok<'_>],
+    mut i: usize,
+    saw_typename: bool,
+) -> Option<usize> {
+    let mut has_qual = false;
+    if matches!(toks.get(i), Some(ConvTok::ColonColon)) {
+        has_qual = true;
+        i += 1;
+    }
+    let mut segs: Vec<&str> = Vec::new();
+    loop {
+        let ConvTok::Ident(name) = *toks.get(i)? else {
+            return None;
+        };
+        if is_cv_or_restrict_kw(name)
+            || is_builtin_type_kw(name)
+            || is_elaborated_or_typename_kw(name)
+        {
+            return None;
+        }
+        segs.push(name);
+        i += 1;
+        if matches!(toks.get(i), Some(ConvTok::TemplateArgs)) {
+            i += 1;
+        }
+        if matches!(toks.get(i), Some(ConvTok::ColonColon)) {
+            has_qual = true;
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let (&last, prefix) = segs.split_last()?;
+    for &seg in prefix {
+        if !is_declared_type_or_ns(ast, cache, seg, true) {
+            return None;
+        }
+    }
+    if !(is_declared_type_or_ns(ast, cache, last, false) || (saw_typename && has_qual)) {
+        return None;
+    }
+    Some(i)
+}
+
+fn consume_conversion_declarator(
+    ast: &Ast,
+    cache: &mut Option<DeclaredTypeNsNames>,
+    toks: &[ConvTok<'_>],
+    mut i: usize,
+) -> bool {
+    let mut saw_ref = false;
+    while i < toks.len() {
+        if saw_ref {
+            return false;
+        }
+        match toks[i] {
+            ConvTok::Star => {
+                i += 1;
+                while matches!(toks.get(i), Some(ConvTok::Ident(s)) if is_cv_or_restrict_kw(s)) {
+                    i += 1;
+                }
+            }
+            ConvTok::Amp | ConvTok::AmpAmp => {
+                saw_ref = true;
+                i += 1;
+            }
+            ConvTok::ColonColon | ConvTok::Ident(_) => {
+                // Pointer-to-member `Qual::* [cv]`.
+                if matches!(toks.get(i), Some(ConvTok::ColonColon)) {
+                    i += 1;
+                }
+                loop {
+                    let Some(ConvTok::Ident(name)) = toks.get(i) else {
+                        return false;
+                    };
+                    if !is_declared_type_or_ns(ast, cache, name, true) {
+                        return false;
+                    }
+                    i += 1;
+                    if matches!(toks.get(i), Some(ConvTok::TemplateArgs)) {
+                        i += 1;
+                    }
+                    if !matches!(toks.get(i), Some(ConvTok::ColonColon)) {
+                        return false;
+                    }
+                    i += 1;
+                    if matches!(toks.get(i), Some(ConvTok::Star)) {
+                        i += 1;
+                        while matches!(toks.get(i), Some(ConvTok::Ident(s)) if is_cv_or_restrict_kw(s))
+                        {
+                            i += 1;
+                        }
+                        break;
+                    }
+                }
+            }
+            ConvTok::TemplateArgs => return false,
+        }
+    }
+    true
 }
 
 fn strip_trailing_template_args(text: &str) -> Option<&str> {
@@ -2999,6 +3881,165 @@ using legacy::detail::f;
                 );
             }
             assert_eq!(session.retained_use_scans.get(), 1);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+
+    #[test]
+    fn selected_side_use_check_memoizes_per_selection() {
+        let source = "\
+namespace legacy_s::detail { int kept_helper(int x) { return x; } }
+namespace legacy_s::detail { int bad_sel() { return kept_helper(1); } int a1(); }
+int legacy_s::detail::a1() { return 0; }
+namespace legacy_s::detail { int ok_sel(); }
+int legacy_s::detail::ok_sel() { return 2; }
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp4780-sel-memo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sel_memo.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            record_lookups: true,
+            ..Default::default()
+        };
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let acme = ast.symbols().intern("acme");
+            let find_redecl = |needle: &str| -> WrittenRefId {
+                let off = source.find(needle).unwrap() + needle.rfind("::").unwrap() + 2;
+                let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(off).unwrap());
+                ast.written_refs
+                    .iter()
+                    .find_map(|(id, r)| {
+                        (r.role == RefRole::Redecl && r.range.lo == loc).then_some(id)
+                    })
+                    .unwrap()
+            };
+            let detail_openings: Vec<DeclId> = ast
+                .namespace_defs()
+                .filter(|n| {
+                    ast.decls
+                        .get(n.decl)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == "detail")
+                })
+                .map(|n| n.decl)
+                .collect();
+            let a1 = find_redecl("legacy_s::detail::a1");
+            let ok_sel = find_redecl("legacy_s::detail::ok_sel");
+            for _ in 0..20 {
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, a1, &[detail_openings[1]], acme),
+                    Err(RequalReason::QualifierUnstable)
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 1);
+            for _ in 0..20 {
+                assert!(
+                    respell_out_of_line_in_place(&session, ok_sel, &[detail_openings[2]], acme)
+                        .is_ok()
+                );
+            }
+            assert_eq!(session.retained_use_scans.get(), 2);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+
+    /// WP-4780: `parse_non_template_name_text` must fail closed to
+    /// `NameProbe::Unknown` for `operator` followed by comments or macro
+    /// identifiers (`operator /*c*/ ==`, `operator EQ`) while keeping genuine
+    /// `conversion-function-id`s (`operator int`, `operator const S&`, etc.)
+    /// as `NameProbe::NonAdl`.
+    #[test]
+    fn parse_written_name_text_rejects_comments_and_macro_operators_as_unknown() {
+        let source = "\
+#define EQ ==
+namespace ns { struct S { int v; }; }
+struct Host {
+  int v;
+  operator int() const { return v; }
+  operator const ns::S&() const;
+};
+template<class T> struct Box { operator T() const; };
+";
+        let dir = std::env::temp_dir().join(format!("kiln-wp4780-op-parse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("op_parse.cpp");
+        std::fs::write(&file, source).unwrap();
+        let args = [
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let mut cache = None;
+            // Fail-closed Unknown on comments, unknown macro names, and malformed spellings.
+            for bad in [
+                "operator /*c*/ ==",
+                "operator //c\n==",
+                "operator EQ",
+                "operator const",
+                "operator const*",
+                "operator int +",
+                "operator int()",
+                "operator int[4]",
+                "operator UnknownMacro&",
+            ] {
+                assert_eq!(
+                    parse_written_name_text(ast, &mut cache, bad),
+                    NameProbe::Unknown,
+                    "expected Unknown for `{bad}`"
+                );
+            }
+            // Genuine conversion-function-ids stay NonAdl.
+            for conv in [
+                "operator int",
+                "operator bool",
+                "operator unsigned long long",
+                "operator const int*",
+                "operator const Host&",
+                "operator const ns::S&",
+                "operator ns::S&&",
+                "operator int Host::*",
+                "operator T",
+                "operator typename T::type",
+                "~Host",
+            ] {
+                assert_eq!(
+                    parse_written_name_text(ast, &mut cache, conv),
+                    NameProbe::NonAdl,
+                    "expected NonAdl for `{conv}`"
+                );
+            }
+            // Operators and literal operators still resolve to Known.
+            assert_eq!(
+                parse_written_name_text(ast, &mut cache, "operator =="),
+                NameProbe::Known(vec![DeclName::operator(OverloadedOperator::EqualEqual)])
+            );
+            assert_eq!(
+                parse_written_name_text(ast, &mut cache, "operator<=>"),
+                NameProbe::Known(vec![DeclName::operator(OverloadedOperator::Spaceship)])
+            );
         })
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);

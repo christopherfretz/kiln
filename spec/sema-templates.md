@@ -881,6 +881,34 @@ as an ambiguity with a member of the dependent base, is an error there
 `temp.dep.type/member-template-also-in-dependent-base.cpp`,
 `temp.names/p7-type-only-context-terminal-name-template-run.cpp`.
 
+#### Inherited members through a class with a dependent base (WP-4785)
+
+When a class template (or partial specialization, or nested class of one) has
+a dependent base (directly or transitively), standard lookup per
+`[temp.dep.type]/5.4` still finds members declared in its non-dependent bases
+(WP-4384). In both Clang 19 and Clang 22, however, referencing such an
+inherited member through a qualified name traversing the class with the
+dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`, `Small::ov(1)`,
+`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), forming a
+qualified pointer-to-member to an inherited member through that class
+(`&Small::field`, `&Small<T>::field`, `&Small::mf`, `&Small<T>::mf`), or
+accessing an inherited non-static data member through `this`, implicit `this`,
+or an object of the current instantiation (`this->field`, `field`, `x.field`),
+produces a type-dependent expression (`ExprDeps::TYPE_VALUE_INST`). Enclosing
+unqualified calls and unary/binary/conditional operators therefore defer
+overload resolution and ADL to instantiation (and
+`Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
+References to direct members of the class itself, direct non-dependent
+`using`-declarations, unqualified static/type lookups (`arg`, `smf()`),
+qualifiers naming only the non-dependent base (`Base::arg`, `&Base::field`,
+`&Base::mf`), and classes with no dependent base are not marked
+type-dependent by this rule and remain bound at definition time.
+`Sema::nns_traverses_dependent_base_inherited` (`templ/actions.rs`) checks
+qualified names, and `Sema::member_of_object` (`class/member_expr.rs`) preserves
+type-dependence across derived-to-base adjustment for inherited fields when
+the object's class has dependent bases. Test:
+`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
+
 #### Calls through `this` of the current instantiation
 
 A member *call* through the current instantiation (`this->fn(42)`, an
@@ -1813,6 +1841,13 @@ Diagnosed at definition, as clang does:
   identifier 'x'". This includes members of dependent bases, which are
   not searched ([temp.dep.general]/4). The exception is an unqualified
   call with a type-dependent argument, where ADL may still find it.
+  Likewise, when unqualified lookup inside a nested class or member class
+  template with a dependent base skips that base and finds an enclosing
+  class's dependent `using`-declaration (`UnresolvedUsingValue`), the
+  implicit `CXXDependentScopeMemberExpr` records the enclosing owner
+  (`TemplateTables::dependent_using_owner`, spec/ast.md §8.9, WP-4773) so
+  instantiation looks the name up in the enclosing class's specialization
+  instead of re-searching the nested class's newly-concrete base.
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class

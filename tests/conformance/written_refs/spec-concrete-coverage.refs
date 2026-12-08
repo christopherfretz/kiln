@@ -1,4 +1,4 @@
-spec-miss  16:26 spec=Outer::Inner@15:28
+spec-miss  16:26 spec=Outer::Inner@15:28 frame=keyless-frame
 8:37-8:38  type  'U' -> U@8:18 in=Box::Box<T>@9:3
 8:31-8:36  expr  'valid' -> (dependent) in=Box::Box<T>@9:3 def=1
 8:31-8:36  expr  'valid' def=Box::valid@7:43

@@ -41,18 +41,18 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeductionExtra, FailReason, FoundDecl, FoundKey,
-    FoundSetId, FoundSetRec, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause,
-    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, WrittenRefs,
+    FoundSetId, FoundSetRec, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
+    PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
+    RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail,
+    SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId,
+    UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::ids::{DeclId, ExprId, TemplateParamListId};
+use crate::ids::{DeclId, ExprId, StmtId, TemplateParamListId};
 use crate::names::{DeclName, DeclNameKind};
 
 /// The snapshot form of a recorded table: its state fields, each map as
@@ -127,6 +127,19 @@ pub struct WrittenRefsSection {
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
     token_less: Vec<TokenLessSelection>,
+    /// Definition-context ordinary lookup routes of dependent range-for
+    /// statements, sorted by `(pattern_stmt, candidate_first_decl)`
+    /// (§18.15.2, WP-4786).
+    stmt_ord_routes: Vec<((StmtId, DeclId), RouteSetId)>,
+    /// Using-directives of dependent range-for definition-context candidates,
+    /// sorted by `(pattern_stmt, candidate_first_decl)` (§18.15.2, WP-4786).
+    stmt_udirs: Vec<((StmtId, DeclId), DeclId)>,
+    /// Still-dependent rebuilt range-for statement origins, sorted by rebuilt
+    /// `StmtId` (§18.15.2, WP-4786).
+    stmt_pattern_origins: Vec<(StmtId, StmtId)>,
+    /// Unit-level known deliberate divergences from Clang, in recording order
+    /// (§18.15.6, WP-3824 / WP-4786).
+    known_divergences: Vec<KnownDivergence>,
     /// Friend template-head written-reference ranges (`(head, start, len)`,
     /// sorted by `TemplateParamListId`; §23.4, WP-3782).
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
@@ -244,6 +257,10 @@ impl WrittenRefs {
                 v
             },
             token_less: self.token_less_selections().copied().collect(),
+            stmt_ord_routes: sorted(&self.stmt_ord_routes),
+            stmt_udirs: sorted(&self.stmt_udirs),
+            stmt_pattern_origins: sorted(&self.stmt_pattern_origins),
+            known_divergences: self.known_divergences.clone(),
             friend_head_refs: self.friend_head_refs.clone(),
             proto_param_owners: self.proto_param_owners.clone(),
             search_pool: self.search.pool.clone(),
@@ -530,13 +547,15 @@ impl WrittenRefs {
         Ok(t)
     }
 
-    /// The per-specialization misses' index; refuses a miss kept twice.
+    /// The per-specialization misses' index; refuses a `(spec, at)` miss kept twice.
     fn validate_spec_misses(
         misses: &[SpecMiss],
-    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
-        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
-        if seen.len() != misses.len() {
-            return Err("a per-specialization miss kept twice");
+    ) -> Result<HashMap<(DeclId, Loc), usize>, &'static str> {
+        let mut seen = HashMap::with_capacity(misses.len());
+        for (i, m) in misses.iter().enumerate() {
+            if seen.insert((m.spec, m.at), i).is_some() {
+                return Err("a per-specialization miss kept twice");
+            }
         }
         Ok(seen)
     }
@@ -661,6 +680,8 @@ impl WrittenRefs {
                 .iter()
                 .all(|&((id, _), p)| entry_ok(id) && p != RefUdirPath::Absent)
             && s.spec_ord_routes.iter().all(|&((id, _), r)| entry_ok(id) && route_ok(Some(r)))
+            && s.stmt_ord_routes.iter().all(|&(_, r)| route_ok(Some(r)))
+            && s.stmt_pattern_origins.iter().all(|&(a, b)| a != b)
             && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl) && route_ok(r.routes));
         if !ok {
             return Err("a written-reference id out of range");
@@ -688,6 +709,12 @@ impl WrittenRefs {
         let search = Self::validate_search(&s)?;
         let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
         let spec_miss_owners = s.spec_misses.iter().map(|m| m.spec).collect();
+        let mut known_divergence_seen = FxHashSet::default();
+        for &d in &s.known_divergences {
+            if !known_divergence_seen.insert(d) {
+                return Err("a known divergence kept twice");
+            }
+        }
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -734,6 +761,11 @@ impl WrittenRefs {
             token_less_seen,
             token_less_pattern,
             token_less_by_cause,
+            stmt_ord_routes: s.stmt_ord_routes.into_iter().collect(),
+            stmt_udirs: s.stmt_udirs.into_iter().collect(),
+            stmt_pattern_origins: s.stmt_pattern_origins.into_iter().collect(),
+            known_divergences: s.known_divergences,
+            known_divergence_seen,
             friend_head_refs: s.friend_head_refs,
             proto_param_owners: s.proto_param_owners,
             search,
@@ -958,7 +990,9 @@ impl WrittenRefs {
                 if seen.insert(*r, idx).is_some() {
                     return Err("a token-less selection kept twice");
                 }
-                *pattern.entry((r.spec, r.loc, r.role, r.index, r.entity)).or_insert(0) += 1;
+                if r.flags & TOKEN_LESS_DEPENDENT == 0 {
+                    *pattern.entry((r.spec, r.loc, r.role, r.index, r.entity)).or_insert(0) += 1;
+                }
                 if r.cause != TokenLessCause::None {
                     match by_cause.entry(r.cause) {
                         std::collections::hash_map::Entry::Vacant(e) => {
@@ -1106,6 +1140,9 @@ impl Ast {
     /// Called after the carried declaration IDs have been range checked.
     fn check_ref_udir_paths(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
         let is_directive = |d| self.decls.get(d).kind() == DeclKind::UsingDirective;
+        if s.stmt_udirs.iter().any(|&(_, u)| !is_directive(u)) {
+            return Err("a statement using-directive naming a non-directive declaration");
+        }
         let mut checked = FxHashSet::default();
         let paths = s
             .extra
@@ -1445,28 +1482,45 @@ mod tests {
     /// declaration gets), is rejected.
     #[test]
     fn spec_misses_round_trip_and_are_validated() {
+        use super::super::SpecMissFrame;
+
         let tu = DeclId::new(ast_tu_index());
-        let m = SpecMiss { spec: tu, at: Loc::from_raw(9) };
-        let n = SpecMiss { spec: tu, at: Loc::from_raw(4) };
+        let misses = [
+            SpecMiss { spec: tu, at: Loc::from_raw(9), frame: SpecMissFrame::Instantiation },
+            SpecMiss { spec: tu, at: Loc::from_raw(4), frame: SpecMissFrame::DiscardedNoKey },
+            SpecMiss { spec: tu, at: Loc::from_raw(5), frame: SpecMissFrame::CommittedRepeat },
+            SpecMiss { spec: tu, at: Loc::from_raw(6), frame: SpecMissFrame::KeylessFrame },
+            SpecMiss { spec: tu, at: Loc::from_raw(7), frame: SpecMissFrame::Unknown },
+        ];
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
         let _ = ast.written_refs.push(entry(RefQualifier::NONE));
-        ast.written_refs.note_spec_miss(m);
-        ast.written_refs.note_spec_miss(n);
+        for &m in &misses {
+            ast.written_refs.note_spec_miss(m);
+        }
         let bytes = put(&ast);
         let mut back = new_ast();
         let mut rd = Reader::new(&bytes);
         back.get_written_refs(&mut rd, (true, false), 0).expect("read");
-        assert_eq!(back.written_refs.spec_misses(), &[m, n]);
-        back.written_refs.note_spec_miss(m);
-        assert_eq!(back.written_refs.spec_misses().len(), 2, "the index is rebuilt");
+        assert_eq!(back.written_refs.spec_misses(), &misses);
+        back.written_refs.note_spec_miss(misses[0]);
+        assert_eq!(back.written_refs.spec_misses().len(), misses.len(), "the index is rebuilt");
+        // Duplicate (spec, at) even with a different frame must be rejected.
         let mut section = ast.written_refs.section();
-        section.spec_misses.push(m);
+        section.spec_misses.push(SpecMiss {
+            spec: misses[0].spec,
+            at: misses[0].at,
+            frame: SpecMissFrame::DiscardedNoKey,
+        });
         assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
         let mut far = new_ast();
         far.written_refs.set_on(true);
         let _ = far.written_refs.push(entry(RefQualifier::NONE));
-        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        far.written_refs.note_spec_miss(SpecMiss {
+            spec: DeclId::new(1 << 20),
+            at: misses[0].at,
+            frame: SpecMissFrame::Instantiation,
+        });
         let bytes = put(&far);
         let mut rd = Reader::new(&bytes);
         let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
@@ -3099,5 +3153,144 @@ mod tests {
             }
         }
         assert_eq!(accepted_mask, SPEC_UNKEYED_MASK);
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "tests round-trip, 5-role completeness, and validation cases"
+    )]
+    fn dependent_range_for_and_divergences_round_trip_and_validate() {
+        use crate::ids::StmtId;
+        use crate::written_refs::{
+            KnownDivergence, KnownDivergenceKind, ROUTES_COMPLETE, TOKEN_LESS_DEPENDENT,
+            TokenLessCause, TokenLessRole, TokenLessSelection,
+        };
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let s1 = crate::AstBuilder::new(&mut ast).null_stmt(Loc::from_raw(1));
+        let s2 = crate::AstBuilder::new(&mut ast).null_stmt(Loc::from_raw(2));
+        let d1 = ast.tu;
+        let rs = ast.written_refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+        ast.written_refs.note_stmt_ord_routes(s1, d1, rs);
+        ast.written_refs.note_stmt_pattern_origin(s2, s1);
+        for role in [
+            TokenLessRole::RangeBegin,
+            TokenLessRole::RangeEnd,
+            TokenLessRole::RangeNe,
+            TokenLessRole::RangeInc,
+            TokenLessRole::RangeDeref,
+        ] {
+            let dep_row = TokenLessSelection {
+                cause: TokenLessCause::Stmt(s1),
+                loc: Loc::from_raw(5),
+                holder: Some(d1),
+                spec: None,
+                entity: None,
+                found: None,
+                udir: None,
+                adl: None,
+                routes: Some(rs),
+                index: 0,
+                role,
+                how: RefLookup::None,
+                flags: TOKEN_LESS_DEPENDENT,
+            };
+            assert!(ast.written_refs.push_token_less(dep_row));
+        }
+        // Dependent pattern rows must not populate `token_less_pattern` (so
+        // instantiated built-in rows are never suppressed as duplicates).
+        assert!(!ast.written_refs.has_token_less_key(
+            None,
+            Loc::from_raw(5),
+            TokenLessRole::RangeNe,
+            0,
+            None,
+        ));
+        let div = KnownDivergence {
+            kind: KnownDivergenceKind::RangeForDefinitionLookup,
+            loc: Loc::from_raw(5),
+            entity: Some(d1),
+        };
+        assert!(ast.written_refs.push_known_divergence(div));
+        assert!(!ast.written_refs.push_known_divergence(div));
+
+        let make_check_ast = || {
+            let mut a = new_ast();
+            let _ = crate::AstBuilder::new(&mut a).null_stmt(Loc::from_raw(1));
+            let _ = crate::AstBuilder::new(&mut a).null_stmt(Loc::from_raw(2));
+            a
+        };
+
+        let bytes = put(&ast);
+        let mut back = make_check_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(back.written_refs.stmt_ord_routes(s1, d1), Some(rs));
+        assert_eq!(back.written_refs.stmt_pattern_origin(s2), Some(s1));
+        assert!(back.stmt_oper_routes_complete(s1));
+        assert!(back.stmt_oper_routes_complete(s2));
+        // A specialization that lacks any of the five roles must fail completeness.
+        let mut partial = make_check_ast();
+        let mut rd2 = Reader::new(&bytes);
+        partial.get_written_refs(&mut rd2, (true, false), 0).expect("round trip");
+        assert!(partial.written_refs.push_token_less(TokenLessSelection {
+            cause: TokenLessCause::Stmt(s1),
+            loc: Loc::from_raw(5),
+            holder: Some(d1),
+            spec: Some(d1),
+            entity: None,
+            found: None,
+            udir: None,
+            adl: None,
+            routes: Some(rs),
+            index: 0,
+            role: TokenLessRole::RangeNe,
+            how: RefLookup::Builtin,
+            flags: 0,
+        }));
+        assert!(!partial.stmt_oper_routes_complete(s1));
+        assert!(!partial.stmt_oper_routes_complete(s2));
+        assert_eq!(back.known_divergences(), &[div]);
+        assert!(!back.written_refs.has_token_less_key(
+            None,
+            Loc::from_raw(5),
+            TokenLessRole::RangeNe,
+            0,
+            None,
+        ));
+
+        // Corrupt route id rejected.
+        let mut bad_rs = ast.written_refs.section();
+        bad_rs.stmt_ord_routes[0].1 = RouteSetId(std::num::NonZeroU32::new(99).unwrap());
+        assert!(WrittenRefs::from_section(bad_rs, true).is_err());
+
+        // Self-cycle in stmt_pattern_origins rejected.
+        let mut bad_cycle = ast.written_refs.section();
+        bad_cycle.stmt_pattern_origins[0] = (s1, s1);
+        assert!(WrittenRefs::from_section(bad_cycle, true).is_err());
+
+        // Duplicate known divergence rejected.
+        let mut bad_dup = ast.written_refs.section();
+        bad_dup.known_divergences.push(div);
+        assert!(WrittenRefs::from_section(bad_dup, true).is_err());
+
+        // Non-UsingDirective in stmt_udirs rejected by AST check.
+        let mut bad_udir_ast = make_check_ast();
+        bad_udir_ast.written_refs = ast.written_refs.clone();
+        bad_udir_ast.written_refs.note_stmt_udir(s1, d1, d1);
+        let bad_bytes = put(&bad_udir_ast);
+        let mut check_ast = make_check_ast();
+        let mut rd = Reader::new(&bad_bytes);
+        assert!(check_ast.get_written_refs(&mut rd, (true, false), 0).is_err());
+
+        // Out-of-bounds StmtId rejected by AST check.
+        let mut oob_ast = make_check_ast();
+        oob_ast.written_refs = ast.written_refs.clone();
+        oob_ast.written_refs.note_stmt_ord_routes(StmtId::new(999), d1, rs);
+        let oob_bytes = put(&oob_ast);
+        let mut check_ast = make_check_ast();
+        let mut rd = Reader::new(&oob_bytes);
+        assert!(check_ast.get_written_refs(&mut rd, (true, false), 0).is_err());
     }
 }

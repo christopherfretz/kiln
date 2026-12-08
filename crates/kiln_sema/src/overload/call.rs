@@ -43,7 +43,8 @@ impl Sema<'_, '_> {
         // is dependent): the SFINAE-selected static member templates
         // `to_char_type<C = CharType>(std::uint8_t)` of a class template
         // are resolved per instantiation (WP-668).
-        let dependent = self.overload_set_is_dependent(decls);
+        let dependent = self.overload_set_is_dependent(decls)
+            || nns.is_some_and(|q| self.nns_traverses_dependent_base_inherited(q, name));
         let e = self.builder().unresolved_lookup_in(name, decls, adl, nns, None, dependent, loc);
         // [basic.link]/14: the id-expression names every function in the
         // set (WP-1819).
