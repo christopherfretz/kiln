@@ -9213,12 +9213,23 @@ namespace N {
                 .into_iter()
                 .map(|(_, s)| s)
                 .collect();
-        for expected in ["_ZNK1NUlvE_clEv", "_ZNK1NUlvE0_clEv", "_ZNK1NW1mUlvE_clEv"] {
+        for expected in [
+            "_ZN1N1BINS_UlvE_EE1fEv",
+            "_ZNK1NUlvE_clEv",
+            "_ZN1NW1m1AINS_S0_UlvE_EE1fEv",
+            "_ZNK1NW1mUlvE_clEv",
+            "_ZN1NW1m1CINS_S0_UlvE1_EE1fEv",
+            "_ZNK1NW1mUlvE1_clEv",
+        ] {
             assert!(
                 u_syms.iter().any(|s| s == expected),
                 "{tag} u.cpp: missing {expected} in {u_syms:?}"
             );
         }
+        assert!(
+            !u_syms.iter().any(|s| s == "_ZNK1NUlvE0_clEv"),
+            "{tag} u.cpp: C<> closure must attach to module m, not global module: {u_syms:?}"
+        );
         let (uo, u_exe) = (format!("u_{tag}.o"), format!("u_{tag}"));
         ok(&d, &["-std=c++23", bmi_flag, "-c", &mf, "u.cpp", "-o", &uo]);
         ok(&d, &[&mo, &uo, "-o", &u_exe]);
@@ -9245,4 +9256,407 @@ namespace N {
         ok(&d, &[&mo, &io, &mio, "-o", &i_exe]);
         assert_eq!(Command::new(d.join(&i_exe)).status().unwrap().code(), Some(12));
     }
+}
+
+fn assert_ir_has_defined_symbols(ir_path: &Path, expected: &[&str], label: &str) {
+    let syms: Vec<String> = ir_defined_symbols(&std::fs::read_to_string(ir_path).unwrap())
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect();
+    for want in expected {
+        assert!(syms.iter().any(|s| s == want), "{label}: missing {want} in {syms:?}");
+    }
+}
+
+/// WP-4925: closures created when a non-module importer instantiates default
+/// template arguments of an imported module's templates keep the defining
+/// module's attachment (`W<mod>`) and match `clang++-19` and `clang++-22`.
+#[test]
+fn wp4925_imported_template_default_lambda_matches_clang_oracle() {
+    let d = scratch("wp4925-no-a-oracle");
+    let m_src = "export module m_no_a;
+export namespace N {
+  template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } };
+  template<class T = decltype([]{ return 3; })> struct C { int f() { return T{}(); } };
+  template<class T = decltype([]{ return 5; })> int fn() { return T{}(); }
+  template<class T = decltype([]{ return 6; })> inline int vt = T{}();
+  template<class T = decltype([]{ return 7; })> using LA_Def = T;
+  template<auto F = []{ return 8; }> struct NTTP { int f() { return F(); } };
+}
+";
+    let u_src = "import m_no_a;
+namespace N {
+  template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } };
+}
+int main() {
+  return N::B<>{}.f() + N::C<>{}.f() + N::fn<>() + N::vt<> + N::LA_Def<>{}() + N::NTTP<>{}.f();
+}
+";
+    std::fs::write(d.join("m_no_a.cppm"), m_src).unwrap();
+    std::fs::write(d.join("u.cpp"), u_src).unwrap();
+    let pre = [
+        "-std=c++23",
+        "-c",
+        "-x",
+        "c++-module",
+        "m_no_a.cppm",
+        "-fmodule-output=m_no_a.pcm",
+        "-o",
+        "m_no_a.o",
+    ];
+    ok(&d, &pre);
+    ok(
+        &d,
+        &[
+            "-std=c++23",
+            "-fmodule-file=m_no_a=m_no_a.pcm",
+            "-S",
+            "-emit-llvm",
+            "u.cpp",
+            "-o",
+            "u.ll",
+        ],
+    );
+    let u_ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+    let mut k_ul: Vec<String> = ir_defined_symbols(&u_ir)
+        .into_iter()
+        .map(|(_, s)| s)
+        .filter(|s| s.contains("Ul"))
+        .collect();
+    k_ul.sort();
+    for expected in [
+        "_ZN1N1BINS_UlvE_EE1fEv",
+        "_ZN1NW6m_no_a1CINS_S0_UlvE_EE1fEv",
+        "_ZN1NW6m_no_a2fnINS_S0_UlvE0_EEEiv",
+        "_ZN1NW6m_no_a4NTTPIXtlNS_S0_UlvE3_EEEE1fEv",
+        "_ZNK1NUlvE_clEv",
+        "_ZNK1NW6m_no_aUlvE0_clEv",
+        "_ZNK1NW6m_no_aUlvE2_clEv",
+        "_ZNK1NW6m_no_aUlvE3_clEv",
+        "_ZNK1NW6m_no_aUlvE_clEv",
+    ] {
+        assert!(k_ul.iter().any(|s| s == expected), "missing {expected} in {k_ul:?}");
+    }
+    assert!(u_ir.contains("@_ZN1NW6m_no_a2vtINS_S0_UlvE1_EEE"), "missing vt in IR");
+    ok(&d, &["-std=c++23", "-c", "-fmodule-file=m_no_a=m_no_a.pcm", "u.cpp", "-o", "u.o"]);
+    ok(&d, &["m_no_a.o", "u.o", "-o", "run"]);
+    assert_eq!(Command::new(d.join("run")).status().unwrap().code(), Some(31));
+
+    for cc in ["clang++-19", "clang++-22"] {
+        if Command::new(cc).arg("--version").output().is_ok_and(|o| o.status.success()) {
+            let pcm = format!("{cc}_m_no_a.pcm");
+            let pre = Command::new(cc)
+                .current_dir(&d)
+                .args(["-std=c++23", "--precompile", "m_no_a.cppm", "-o", &pcm])
+                .output()
+                .unwrap();
+            assert!(pre.status.success(), "{cc}: {}", String::from_utf8_lossy(&pre.stderr));
+            let mf = format!("-fmodule-file=m_no_a={pcm}");
+            let out = Command::new(cc)
+                .current_dir(&d)
+                .args(["-std=c++23", "-O0", &mf, "-S", "-emit-llvm", "u.cpp", "-o", "-"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{cc}: {}", String::from_utf8_lossy(&out.stderr));
+            let mut c_ul: Vec<String> = ir_defined_symbols(&String::from_utf8_lossy(&out.stdout))
+                .into_iter()
+                .map(|(_, s)| s)
+                .filter(|s| s.contains("Ul"))
+                .collect();
+            c_ul.sort();
+            assert_eq!(k_ul, c_ul, "defined lambda symbols mismatch vs {cc}");
+        }
+    }
+}
+
+fn wp4925_check_matrix_mode(d: &Path, tag: &str, bmi_flag: &str) {
+    let (pcm, mo) = (format!("m_{tag}.pcm"), format!("m_{tag}.o"));
+    let (mf, out_pcm) = (format!("-fmodule-file=m={pcm}"), format!("-fmodule-output={pcm}"));
+    ok(d, &["-std=c++23", bmi_flag, "-c", "-x", "c++-module", "m.cppm", &out_pcm, "-o", &mo]);
+
+    let u_ll = format!("u_{tag}.ll");
+    ok(d, &["-std=c++23", bmi_flag, &mf, "-S", "-emit-llvm", "u.cpp", "-o", &u_ll]);
+    assert_ir_has_defined_symbols(
+        &d.join(&u_ll),
+        &[
+            "_ZN1N1BINS_UlvE_EE1fEv",
+            "_ZNK1NUlvE_clEv",
+            "_ZN1N2GMINS_UlvE0_EE1fEv",
+            "_ZNK1NUlvE0_clEv",
+            "_ZN1N3GM1INS_UlvE1_EE1fEv",
+            "_ZNK1NUlvE1_clEv",
+            "_ZN1NW1m1CINS_S0_UlvE0_EE1fEv",
+            "_ZNK1NW1mUlvE0_clEv",
+            "_ZN1NW1m2fnINS_S0_UlvE1_EEEiv",
+            "_ZNK1NW1mUlvE1_clEv",
+            "_ZNK1NW1mUlvE3_clEv",
+        ],
+        &format!("{tag} u.cpp"),
+    );
+    let (uo, u_exe) = (format!("u_{tag}.o"), format!("u_{tag}"));
+    ok(d, &["-std=c++23", bmi_flag, "-c", &mf, "u.cpp", "-o", &uo]);
+    ok(d, &[&mo, &uo, "-o", &u_exe]);
+    assert_eq!(Command::new(d.join(&u_exe)).status().unwrap().code(), Some(59));
+
+    let impl_ll = format!("m_impl_{tag}.ll");
+    ok(d, &["-std=c++23", bmi_flag, &mf, "-S", "-emit-llvm", "m_impl.cpp", "-o", &impl_ll]);
+    assert_ir_has_defined_symbols(
+        &d.join(&impl_ll),
+        &[
+            "_ZN1NW1m1CINS_S0_UlvE0_EE1fEv",
+            "_ZNK1NW1mUlvE0_clEv",
+            "_ZN1NW1m5ImplBINS_S0_UlvE1_EE1fEv",
+            "_ZNK1NW1mUlvE1_clEv",
+            "_ZN1N2GMINS_UlvE_EE1fEv",
+            "_ZNK1NUlvE_clEv",
+        ],
+        &format!("{tag} m_impl.cpp"),
+    );
+
+    let (m2_pcm, m2_o, m2_ll) =
+        (format!("m2_{tag}.pcm"), format!("m2_{tag}.o"), format!("m2_{tag}.ll"));
+    ok(
+        d,
+        &[
+            "-std=c++23",
+            bmi_flag,
+            &mf,
+            "-x",
+            "c++-module",
+            "-S",
+            "-emit-llvm",
+            "m2.cppm",
+            "-o",
+            &m2_ll,
+        ],
+    );
+    assert_ir_has_defined_symbols(
+        &d.join(&m2_ll),
+        &[
+            "_ZN1NW2m21DINS_S0_UlvE_EE1fEv",
+            "_ZNK1NW2m2UlvE_clEv",
+            "_ZN1NW2m29UseLA_DepIiNS_S0_UlvE0_EE1fEv",
+            "_ZNK1NW2m2UlvE0_clEv",
+            "_ZN1NW1m1CINS_S0_UlvE0_EE1fEv",
+            "_ZNK1NW1mUlvE0_clEv",
+            "_ZN1N2GMINS_UlvE_EE1fEv",
+            "_ZNK1NUlvE_clEv",
+        ],
+        &format!("{tag} m2.cppm"),
+    );
+
+    let (io, maino, all_exe) =
+        (format!("m_impl_{tag}.o"), format!("main_all_{tag}.o"), format!("all_{tag}"));
+    let out_m2 = format!("-fmodule-output={m2_pcm}");
+    let mf2 = format!("-fmodule-file=m2={m2_pcm}");
+    ok(d, &["-std=c++23", bmi_flag, "-c", &mf, "m_impl.cpp", "-o", &io]);
+    ok(
+        d,
+        &["-std=c++23", bmi_flag, "-c", "-x", "c++-module", &mf, "m2.cppm", &out_m2, "-o", &m2_o],
+    );
+    ok(d, &["-std=c++23", bmi_flag, "-c", &mf, &mf2, "main_all.cpp", "-o", &maino]);
+    ok(d, &[&mo, &io, &m2_o, &maino, "-o", &all_exe]);
+    assert_eq!(Command::new(d.join(&all_exe)).status().unwrap().code(), Some(73));
+}
+
+/// WP-4925: full module-attachment matrix with `A<>` instantiated in `m`, `C<>`
+/// only in consumers, `extern "C++"` (block and braceless), `fn<>`, `vt<>`,
+/// alias templates, and default function argument across non-module `u.cpp`,
+/// module implementation unit `m_impl.cpp`, and another named module `m2.cppm`,
+/// in both BMI modes.
+#[test]
+fn wp4925_imported_template_default_lambda_module_matrix() {
+    let d = scratch("wp4925-full-matrix");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;
+export namespace N {
+  template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } };
+  template<class T = decltype([]{ return 3; })> struct C { int f() { return T{}(); } };
+  extern \"C++\" {
+    template<class T = decltype([]{ return 4; })> struct GM { int f() { return T{}(); } };
+  }
+  extern \"C++\" template<class T = decltype([]{ return 14; })>
+  struct GM1 { int f() { return T{}(); } };
+  template<class T = decltype([]{ return 5; })> int fn() { return T{}(); }
+  template<class T = decltype([]{ return 6; })> inline int vt = T{}();
+  template<class T = decltype([]{ return 7; })> using LA_Def = T;
+  template<class T> using LA_Direct = decltype([]{ return 8; });
+  inline int g(int x = []{ return 9; }()) { return x; }
+  int fb();
+}
+export int fa() { return N::A<>{}.f(); }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;
+namespace N {
+  template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } };
+}
+int main() {
+  return N::B<>{}.f() + fa() + N::C<>{}.f() + N::GM<>{}.f() + N::GM1<>{}.f()
+       + N::fn<>() + N::vt<> + N::LA_Def<>{}() + N::LA_Direct<int>{}() + N::g();
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m_impl.cpp"),
+        "module m;
+namespace N {
+  template<class T = decltype([]{ return 20; })> struct ImplB { int f() { return T{}(); } };
+  int fb() { return C<>{}.f() + ImplB<>{}.f() + GM<>{}.f(); }
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m2.cppm"),
+        "export module m2;
+import m;
+export namespace N {
+  template<class T = decltype([]{ return 30; })> struct D { int f() { return T{}(); } };
+  template<class T, class U = LA_Direct<T>> struct UseLA_Dep { int f() { return U{}(); } };
+}
+export int m2_use() {
+  return N::D<>{}.f() + N::UseLA_Dep<int>{}.f() + N::C<>{}.f() + N::GM<>{}.f();
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("main_all.cpp"),
+        "import m;\nimport m2;\nint main() { return fa() + N::fb() + m2_use(); }\n",
+    )
+    .unwrap();
+
+    for (tag, bmi_flag) in [("image", "-fkiln-bmi-image"), ("replay", "-fno-kiln-bmi-image")] {
+        wp4925_check_matrix_mode(&d, tag, bmi_flag);
+    }
+}
+
+fn wp4925_check_kind2_ir_pair(d: &Path, extra: &[&str], src: &str, stem: &str, expected: &[&str]) {
+    let img_ll = format!("{stem}_img.ll");
+    let rep_ll = format!("{stem}_rep.ll");
+    let mut img_args = vec!["-std=c++23", "-fkiln-bmi-image", "-fmodule-file=m_k2=m_k2_blank.pcm"];
+    img_args.extend_from_slice(extra);
+    img_args.extend_from_slice(&["-S", "-emit-llvm", src, "-o", &img_ll]);
+    assert_eq!(image_notes(d, &img_args), ["note: imported 'm_k2' from its declaration image"]);
+
+    let mut rep_args = vec!["-std=c++23", "-fno-kiln-bmi-image", "-fmodule-file=m_k2=m_k2.pcm"];
+    rep_args.extend_from_slice(extra);
+    rep_args.extend_from_slice(&["-S", "-emit-llvm", src, "-o", &rep_ll]);
+    ok(d, &rep_args);
+
+    let img = std::fs::read_to_string(d.join(&img_ll)).unwrap();
+    let rep = std::fs::read_to_string(d.join(&rep_ll)).unwrap();
+    assert!(img == rep, "{src} IR differs between kind-2 declaration image and replay");
+    for want in expected {
+        assert!(img.contains(want), "missing {want} in {src} kind-2 IR");
+    }
+}
+
+/// WP-4925: kind-2 BMI declaration image round-trip (blanked source) vs
+/// capsule replay for NTTP default template argument lambdas, verifying
+/// identical LLVM IR and runtime across non-module and named-module importers.
+#[test]
+fn wp4925_imported_template_default_lambda_kind2_image_roundtrip() {
+    let d = scratch("wp4925-kind2-image-roundtrip");
+    std::fs::write(
+        d.join("m_k2.cppm"),
+        "export module m_k2;
+export namespace N {
+  template<auto F = []{ return 3; }> struct C { int f() { return F(); } };
+  extern \"C++\" {
+    template<auto F = []{ return 4; }> struct GM { int f() { return F(); } };
+  }
+  template<auto F = []{ return 5; }> int fn() { return F(); }
+  template<auto F = []{ return 6; }> inline int vt = F();
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u_k2.cpp"),
+        "import m_k2;
+namespace N {
+  template<auto F = []{ return 2; }> struct B { int f() { return F(); } };
+}
+int main() { return N::B<>{}.f() + N::C<>{}.f() + N::GM<>{}.f() + N::fn<>() + N::vt<>; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("m2_k2.cppm"),
+        "export module m2_k2;
+import m_k2;
+export namespace N {
+  template<auto F = []{ return 10; }> struct D { int f() { return F(); } };
+}
+export int m2_k2_use() { return N::D<>{}.f() + N::C<>{}.f() + N::GM<>{}.f(); }
+",
+    )
+    .unwrap();
+
+    let pre = kiln(
+        &d,
+        &[
+            "-std=c++23",
+            "-v",
+            "-fkiln-bmi-image",
+            "-c",
+            "-x",
+            "c++-module",
+            "m_k2.cppm",
+            "-fmodule-output=m_k2.pcm",
+            "-o",
+            "m_k2.o",
+        ],
+    );
+    assert_eq!(pre.code, 0, "{}", pre.stderr);
+    assert!(pre.stderr.contains("with a declaration image of "), "{}", pre.stderr);
+    blank_source(&d, "m_k2.pcm", "m_k2_blank.pcm");
+
+    wp4925_check_kind2_ir_pair(
+        &d,
+        &[],
+        "u_k2.cpp",
+        "u_k2",
+        &[
+            "_ZN1N1BIXtlNS_UlvE_EEEE1fEv",
+            "_ZN1N2GMIXtlNS_UlvE0_EEEE1fEv",
+            "_ZN1NW4m_k21CIXtlNS_S0_UlvE_EEEE1fEv",
+            "_ZN1NW4m_k22fnITnDaXtlNS_S0_UlvE0_EEEEEiv",
+            "_ZNK1NW4m_k2UlvE_clEv",
+            "_ZNK1NW4m_k2UlvE0_clEv",
+            "_ZNK1NUlvE_clEv",
+            "_ZNK1NUlvE0_clEv",
+        ],
+    );
+    wp4925_check_kind2_ir_pair(
+        &d,
+        &["-x", "c++-module"],
+        "m2_k2.cppm",
+        "m2_k2",
+        &[
+            "_ZN1NW5m2_k21DIXtlNS_S0_UlvE_EEEE1fEv",
+            "_ZN1NW4m_k21CIXtlNS_S0_UlvE_EEEE1fEv",
+            "_ZN1N2GMIXtlNS_UlvE_EEEE1fEv",
+        ],
+    );
+
+    let compile_u = [
+        "-std=c++23",
+        "-fkiln-bmi-image",
+        "-c",
+        "-fmodule-file=m_k2=m_k2_blank.pcm",
+        "u_k2.cpp",
+        "-o",
+        "u_k2.o",
+    ];
+    ok(&d, &compile_u);
+    ok(&d, &["m_k2.o", "u_k2.o", "-o", "run_k2"]);
+    assert_eq!(Command::new(d.join("run_k2")).status().unwrap().code(), Some(20));
 }

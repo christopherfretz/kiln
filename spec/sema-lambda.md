@@ -493,6 +493,18 @@ at namespace or class scope is a new type at each use and is numbered
 per <lambda-sig> in that scope, with no context declaration (clang 19
 and 22: `f() + f()` calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062,
 `tests/conformance/temp.param/lambda-default-arg-mangling-two-units-run.cpp`).
+When a consumer unit instantiates an imported C++20 module template's
+default template argument (or any substituted closure in an enclosing
+non-TU declaration context), `Ast::module_attachment` resolves the
+closure's purview module from its enclosing non-TU context rather than the
+instantiating unit's `Owner` (while still checking the closure's lexical
+context chain for `LinkageSpec`), so closures of module-attached templates
+carry that module's prefix (`W<mod>`) and number in its namespace stream
+(matching clang 19 and 22 when no prior closure in that module used the
+slot, and advancing past imported closures when one did) while templates in
+`extern "C++"` or the global module fragment stay attached to the global
+module even when instantiated inside another named module (WP-4925,
+`tests/conformance/module.interface/imported-template-default-lambda-run.cpp`).
 The closure parsed in the default itself gets no number (it takes
 none of the scope's: clang numbers `S::g<>` and `S::h<>`'s closures
 `NS_UlvE_E` and `NS_UlvE0_E`), so the parser sets no
