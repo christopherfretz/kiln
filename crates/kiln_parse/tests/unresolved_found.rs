@@ -337,3 +337,82 @@ fn the_shadow_found_survives_the_module_image() {
     assert_eq!(want[1].1.len(), 2, "the two `plain` sets: {want:?}");
     assert_eq!(full_report(&got.ast), want);
 }
+
+/// spec/ast.md §8.8 (WP-4809): `Ast::unresolved_var_template` and
+/// `Ast::unresolved_var_template_with_shadow` survive both PCH snapshots
+/// and BMI declaration images for pattern nodes, `using`-shadowed
+/// variable templates, and default-argument/instantiation copies.
+#[test]
+fn unresolved_var_template_survives_pch_snapshot_and_module_image() {
+    let body = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace inner { template<class T> inline constexpr bool IsNullable = false; }
+namespace outer {
+  using inner::IsNullable;
+  template<class T, class Enable = void> struct ValueIsPresent {};
+  template<class T> struct ValueIsPresent<T, enable_if_t<IsNullable<T>>> {};
+  template<class T, bool B = IsNullable<T>> struct Holder {};
+  template<class U> struct Use { Holder<U> h; };
+}
+";
+    let summarize = |ast: &Ast| -> Vec<(String, Option<String>)> {
+        let mut out: Vec<(String, Option<String>)> = exprs(ast)
+            .filter_map(|e| {
+                let (t, sh) = ast.unresolved_var_template_with_shadow(e)?;
+                let tname = ast
+                    .decls
+                    .get(t)
+                    .name()
+                    .as_ident()
+                    .map(|s| ast.symbols().as_str(s).to_owned())
+                    .unwrap_or_default();
+                let sname = sh.map(|s| {
+                    assert_eq!(ast.decls.get(s).kind(), DeclKind::UsingShadow);
+                    ast.decls
+                        .get(s)
+                        .name()
+                        .as_ident()
+                        .map(|i| ast.symbols().as_str(i).to_owned())
+                        .unwrap_or_default()
+                });
+                Some((tname, sname))
+            })
+            .collect();
+        out.sort();
+        out
+    };
+
+    // 1. Direct parse + PCH snapshot round-trip.
+    let (direct, _, _) = parse(body, false, Vec::new());
+    let want = summarize(&direct.ast);
+    assert!(
+        want.len() >= 3,
+        "expected partial-spec + default-arg pattern + default-arg copy: {want:?}"
+    );
+    assert!(want.iter().all(|(t, sh)| t == "IsNullable" && sh.as_deref() == Some("IsNullable")));
+    let bytes = kiln_snap::to_bytes(&direct.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    assert_eq!(summarize(&restored), want);
+
+    // 2. BMI declaration image round-trip.
+    let iface = format!("export module wp4809_vt;\nexport {{\n{body}}}\n");
+    let (src, _, _) = parse(&iface, false, Vec::new());
+    let (tu, capsule, _) = parse(&iface, true, Vec::new());
+    let image = tu.image.expect("an image");
+    assert_eq!(image.fallback, None, "carried by its image");
+    let mut capsule = capsule.expect("a module interface");
+    capsule
+        .sections
+        .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    let dir = std::env::temp_dir().join(format!("kiln-wp4809-vt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcm = dir.join("wp4809_vt.pcm");
+    std::fs::write(&pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+    let user = "import wp4809_vt;\nint use() { return 0; }\n";
+    let (got, _, imports) = parse(user, false, vec![("wp4809_vt".to_owned(), pcm)]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(imports, [None], "built from the image");
+    assert_eq!(summarize(&got.ast), summarize(&src.ast));
+}

@@ -31,8 +31,8 @@ use kiln_ast::written_refs::{
     DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry, PatternNode,
     QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
     SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -371,6 +371,10 @@ pub(crate) struct KeyScope {
     pub(crate) mode: KeyMode,
     /// A definition-time default substitution with dependent prior arguments.
     dependent_args: bool,
+    /// Verifier-only shadow recording of a `Skip` repeat of a committed
+    /// dependent-argument identity (WP-4815): checks repeated rows/root
+    /// without bumping parse-local census counters.
+    shadow_dependent: bool,
     /// Verifier-only shadow recording of a `Skip` repeat of a committed failed
     /// identity (WP-4670 PR 5): buffers rows/delegations to compare against the
     /// committed key at close without altering production `WrittenRefs` state.
@@ -457,9 +461,18 @@ pub(crate) struct KeyScopes {
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,
+    /// Active verifier-only shadow re-substitutions of cached dependent alias
+    /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
+    /// verification must not commit new keys or bump parse-local census
+    /// counters.
+    pub(crate) shadow_alias_replays: u32,
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_substitutions: Option<FxHashSet<SubstDelegation>>,
+    /// Verifier-only set of substitution identities whose run diagnosed a hard
+    /// error with recovery (so `finish_recorded_key` withheld the key per
+    /// §18.14.3, even if a later alias cache hit replays the recovered type).
+    pub(crate) errored_substitutions: Option<FxHashSet<SubstDelegation>>,
     /// Verifier-only ledger of discarded attempts (WP-4670 PR 5).
     pub(crate) failed_attempts: Option<Vec<FailedAttemptCheck>>,
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
@@ -707,7 +720,7 @@ fn shadow_repeat_delegations_consistent(
 pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
-    pub(crate) miss: Option<DeclId>,
+    pub(crate) miss: Option<(DeclId, SpecMissFrame)>,
     pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
@@ -751,6 +764,7 @@ impl Sema<'_, '_> {
     /// Collect the semantic outcomes for the independent key verifier.
     pub fn set_verify_written_substitutions(&mut self, verify: bool) {
         self.key_scopes.completed_substitutions = verify.then(Default::default);
+        self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
         if !verify {
@@ -775,6 +789,13 @@ impl Sema<'_, '_> {
         if let Some(map) = &mut self.key_scopes.verified_inst_patterns {
             map.insert(inst, (pattern, spec));
         }
+    }
+
+    /// Completed substitution identities recorded for the independent key
+    /// verifier (`None` when verification is off; for integration tests).
+    #[doc(hidden)]
+    pub fn completed_written_substitutions(&self) -> Option<&FxHashSet<SubstDelegation>> {
+        self.key_scopes.completed_substitutions.as_ref()
     }
 
     /// Shadow-comparison mismatches observed on `Skip` repeats of committed failed
@@ -803,6 +824,24 @@ impl Sema<'_, '_> {
         {
             completed.insert(d);
         }
+    }
+
+    /// Record a substitution identity whose run diagnosed a hard error with
+    /// recovery so no key was committed (§18.14.3).
+    pub(crate) fn note_errored_written_substitution(&mut self, d: Option<SubstDelegation>) {
+        if self.key_scopes.image_builds == 0
+            && let (Some(errored), Some(d)) = (&mut self.key_scopes.errored_substitutions, d)
+        {
+            errored.insert(d);
+        }
+    }
+
+    /// True if `d` previously diagnosed a hard error with recovery in this TU.
+    pub(crate) fn is_errored_written_substitution(&self, d: Option<SubstDelegation>) -> bool {
+        let (Some(errored), Some(d)) = (&self.key_scopes.errored_substitutions, d) else {
+            return false;
+        };
+        errored.contains(&d)
     }
 
     /// Opens a key scope for the substitution of `template`'s pattern with
@@ -852,11 +891,11 @@ impl Sema<'_, '_> {
         let existing_key = self.ast.written_refs.subst_key_of(kind, template, args, extra);
         let committed = existing_key.is_some();
         let verifier_on = self.key_scopes.completed_substitutions.is_some();
-        let shadow_dependent = dependent_args && verifier_on;
         let open = self.key_scopes.scopes.iter().any(|s| {
             s.kind == kind && s.template == template && s.args == args && s.extra == extra
         });
         let image = self.key_scopes.image_builds != 0;
+        let shadow_dependent = committed && dependent_args && verifier_on && !open && !image;
         let shadow_failed = !shadow_dependent
             && verifier_on
             && !open
@@ -906,6 +945,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode,
             dependent_args,
+            shadow_dependent,
             shadow_failed,
             deferred_parent: None,
             poisoned: false,
@@ -967,6 +1007,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode: KeyMode::Record,
             dependent_args: false,
+            shadow_dependent: false,
             shadow_failed: false,
             deferred_parent: None,
             poisoned: false,
@@ -1151,12 +1192,22 @@ impl Sema<'_, '_> {
         } else {
             match (s.mode, close) {
                 (KeyMode::Record, CloseKind::Failed { reason, reached, stable }) => {
+                    let shadow_replay =
+                        self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent;
                     let committed = if stable {
                         self.finish_failed_key(&mut s, reason, reached, pending_left)
                     } else {
-                        self.ast.written_refs.note_subst_not_completed(s.kind);
+                        if !shadow_replay {
+                            self.ast.written_refs.note_subst_not_completed(s.kind);
+                        }
                         None
                     };
+                    if !shadow_replay
+                        && committed.is_none()
+                        && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..)))
+                    {
+                        self.ast.written_refs.note_subst_failed_run_no_remark();
+                    }
                     (committed, false)
                 }
                 (KeyMode::Record, CloseKind::Completed(outcome)) => {
@@ -1218,7 +1269,9 @@ impl Sema<'_, '_> {
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
-                if !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0 {
+                if self.key_scopes.shadow_alias_replays == 0
+                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+                {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
                 None
@@ -1355,10 +1408,11 @@ impl Sema<'_, '_> {
             Lookup(WrittenRefId),
             Child(u32),
         }
+        let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let canonical = self.ast.types.canonical_args(args);
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
-            if has_evidence {
+            if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
             }
             return None;
@@ -1369,14 +1423,14 @@ impl Sema<'_, '_> {
                 .template_info(s.template)
                 .map_or(0, |t| self.ast.lists.len(self.ast.templates.param_list(t.params).params));
             if usize::from(extra.index) >= param_count {
-                if has_evidence {
+                if !shadow_replay && has_evidence {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
                 return None;
             }
         }
         if self.kind_of(s.template) != DeclKind::FunctionTemplate {
-            if has_evidence {
+            if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
             }
             return None;
@@ -1457,7 +1511,9 @@ impl Sema<'_, '_> {
                 Some(FirstFailure::Child(i)) => {
                     let Some(child) = u16::try_from(i).ok().filter(|&c| c != SubstFail::NO_CHILD)
                     else {
-                        self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                        if !shadow_replay {
+                            self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                        }
                         return None;
                     };
                     (None, child, FailReason::CHILD)
@@ -1513,7 +1569,7 @@ impl Sema<'_, '_> {
             return Some(existing);
         }
 
-        if !has_evidence {
+        if !has_evidence || shadow_replay {
             return None;
         }
         if s.poisoned
@@ -1712,6 +1768,9 @@ impl Sema<'_, '_> {
     }
 
     fn in_deduced_default_attempt(&self) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
         let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
         self.key_scope_records(KeyScopeId(attempt.caller.index))
             && matches!(
@@ -3170,6 +3229,9 @@ impl Sema<'_, '_> {
             }
             return (previous.outcome == SubstOutcome::Failed).then_some(existing);
         }
+        if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
+            return None;
+        }
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -3298,6 +3360,7 @@ impl Sema<'_, '_> {
             }
             return (None, false);
         }
+        let shadow_replay = self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent;
         let mut withheld = false;
         let mut omit_parent_edge = false;
         let mut key = None;
@@ -3338,16 +3401,32 @@ impl Sema<'_, '_> {
                 });
                 omit_parent_edge = withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
             }
-            if !withheld {
+            if !withheld && !shadow_replay {
                 key = self.commit_recorded_key(s, outcome, &account, None);
+                if s.dependent_args && key.is_some() {
+                    if account.unaccounted == SUBST_NO_ACCOUNT {
+                        self.ast.written_refs.note_subst_dependent_no_account_commit();
+                    }
+                    if !s.rows.iter().any(is_qualifying_subst_row)
+                        && s.delegations.is_empty()
+                        && s.misses == 0
+                    {
+                        self.ast.written_refs.note_subst_inert_key_commit();
+                    }
+                }
             }
         }
         if key.is_none() {
             let refs = &mut self.ast.written_refs;
-            if withheld && s.kind == SubstKind::DefaultArg {
-                refs.note_subst_withheld_default();
-            } else if !withheld {
-                refs.note_subst_not_completed(s.kind);
+            if !shadow_replay {
+                if withheld {
+                    refs.note_subst_withheld_run();
+                    if s.kind == SubstKind::DefaultArg {
+                        refs.note_subst_withheld_default();
+                    }
+                } else {
+                    refs.note_subst_not_completed(s.kind);
+                }
             }
             if ok {
                 for &event in &s.events {
@@ -3355,6 +3434,8 @@ impl Sema<'_, '_> {
                         refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                     }
                 }
+            } else if !shadow_replay && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..))) {
+                refs.note_subst_failed_run_no_remark();
             }
         }
         (key, omit_parent_edge)
@@ -3740,23 +3821,17 @@ impl Sema<'_, '_> {
             if requires_route {
                 needs_route.insert(row.entry);
             }
-            let using_owner = row
-                .naming_class
-                .is_none()
-                .then(|| {
-                    row.found.and_then(|found| {
-                        (self.kind_of(found) == DeclKind::UsingShadow)
-                            .then(|| self.ast.decls.get(found).ctx())
-                            .flatten()
-                            .filter(|&ctx| {
-                                kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
-                                    && context_pairs
-                                        .iter()
-                                        .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
-                            })
+            let using_owner = row.found.and_then(|found| {
+                (self.kind_of(found) == DeclKind::UsingShadow)
+                    .then(|| self.ast.decls.get(found).ctx())
+                    .flatten()
+                    .filter(|&ctx| {
+                        kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                            && context_pairs
+                                .iter()
+                                .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
                     })
-                })
-                .flatten();
+            });
             let needs_member_routes = row.routes.is_none()
                 || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
             if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
@@ -4649,6 +4724,18 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the innermost owning key scope is a `Skip` repeat of an
+    /// already-committed substitution key (WP-4665, WP-4788).
+    pub(crate) fn is_active_committed_repeat_key(&self) -> bool {
+        let Some(owner) = self.written_key_owner() else { return false };
+        if owner.0 < self.key_scopes.silenced() {
+            return false;
+        }
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        s.mode == KeyMode::Skip
+            && self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra).is_some()
+    }
+
     /// Flags a `Skip` repeat of an already-committed key when a concrete lookup
     /// binding is not covered by the committed key's rows (WP-4665).
     pub(crate) fn note_skip_uncovered_binding(
@@ -4901,34 +4988,38 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A pack sweep or an ordering trial discards its own substitutions,
+    /// A pack sweep, an ordering trial, or a non-recording tooling replay
+    /// (such as [`Sema::replay_alias_key_root`] or any scope with
+    /// `written_refs` temporarily turned off) discards its own substitutions,
     /// including transparent requirement/lambda/binding frames pushed while
-    /// sweeping its pattern (WP-4254 H8). An independent nested instantiation,
-    /// satisfaction check, or nested partial-specialization deduction still
-    /// does real work.
+    /// sweeping its pattern (WP-4254 H8, WP-4757). An independent nested
+    /// instantiation, satisfaction check, or nested partial-specialization
+    /// deduction outside a non-recording replay still does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
-            self.inst.stack.frames.get(depth..).is_some_and(|fs| {
-                fs.iter().all(|f| {
-                    if f.key_scope > below {
-                        return false;
-                    }
-                    match f.kind {
-                        FrameKind::LambdaSubstitution
-                        | FrameKind::BindingInit
-                        | FrameKind::RequirementInstantiation
-                        | FrameKind::DefaultArgChecking
-                        | FrameKind::PriorArgSubstitution
-                        | FrameKind::BuildingDeductionGuides
-                        | FrameKind::PartialOrderingTtp => true,
-                        FrameKind::ConstraintSubstitution => {
-                            self.kind_of(f.entity) == DeclKind::RequiresExprBody
+        self.key_scopes.replaying_alias_root
+            || !self.records_written_refs()
+            || self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
+                self.inst.stack.frames.get(depth..).is_some_and(|fs| {
+                    fs.iter().all(|f| {
+                        if f.key_scope > below {
+                            return false;
                         }
-                        _ => false,
-                    }
+                        match f.kind {
+                            FrameKind::LambdaSubstitution
+                            | FrameKind::BindingInit
+                            | FrameKind::RequirementInstantiation
+                            | FrameKind::DefaultArgChecking
+                            | FrameKind::PriorArgSubstitution
+                            | FrameKind::BuildingDeductionGuides
+                            | FrameKind::PartialOrderingTtp => true,
+                            FrameKind::ConstraintSubstitution => {
+                                self.kind_of(f.entity) == DeclKind::RequiresExprBody
+                            }
+                            _ => false,
+                        }
+                    })
                 })
             })
-        })
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -5226,8 +5317,8 @@ mod tests {
     use crate::templ::stack::FrameKind;
     use crate::written_keys::KeyMode;
     use kiln_ast::written_refs::{
-        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SubstKind, SubstRef,
-        WrittenRef, WrittenRefId,
+        REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SpecMissFrame,
+        SubstKind, SubstRef, WrittenRef, WrittenRefId,
     };
     use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};
@@ -5298,6 +5389,65 @@ mod tests {
         });
     }
 
+    /// WP-4812: error-recovered substitutions do not register missing keys,
+    /// while clean `DefaultArg`, `NttpType`, and `Alias` completions still
+    /// trigger `drv_verify_written_refs` when their key is absent (even when
+    /// an unrelated diagnostic error was emitted earlier in the TU).
+    #[test]
+    fn verifies_missing_default_arg_nttp_and_alias_keys_on_clean_completions() {
+        use kiln_ast::written_refs::SubstDelegation;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let unit = s.ast.tu;
+            let args = ArgListId::EMPTY;
+            s.set_verify_written_substitutions(true);
+
+            // Emit an unrelated error first: clean completions must still be checked.
+            s.diag(DiagId::sema_undeclared_use, Loc::INVALID).arg("x").emit(s.diags);
+            let _ = sink.take();
+            assert_eq!(s.diags.error_count(), 1);
+
+            for (kind, extra, expected_msg) in [
+                (SubstKind::DefaultArg, unit.raw(), "has no DefaultArg key"),
+                (SubstKind::NttpType, unit.raw(), "has no NttpType key"),
+                (SubstKind::Alias, 0, "has no Alias key"),
+            ] {
+                let d = SubstDelegation { kind, template: unit, args, extra };
+                s.note_completed_written_substitution(Some(d));
+                s.report_written_ref_faults();
+                let diagnostics = sink.take();
+                assert_eq!(
+                    diagnostics.len(),
+                    1,
+                    "expected missing-key fault for {kind:?}, got {diagnostics:?}"
+                );
+                assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
+                assert!(
+                    diagnostics[0].message.contains(expected_msg),
+                    "unexpected message for {kind:?}: {}",
+                    diagnostics[0].message
+                );
+                // Clear between iterations so each kind is checked independently.
+                s.key_scopes.completed_substitutions.as_mut().unwrap().clear();
+            }
+
+            // `errored_substitutions` tracks only the errored identity.
+            let errored =
+                SubstDelegation { kind: SubstKind::Alias, template: unit, args, extra: 0 };
+            assert!(!s.is_errored_written_substitution(Some(errored)));
+            s.note_errored_written_substitution(Some(errored));
+            assert!(s.is_errored_written_substitution(Some(errored)));
+            let other = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: unit,
+                args,
+                extra: unit.raw(),
+            };
+            assert!(!s.is_errored_written_substitution(Some(other)));
+        });
+    }
+
     fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {
         sema.ast
             .written_refs
@@ -5345,7 +5495,10 @@ mod tests {
                 s.pop_inst_frame();
                 assert_eq!(
                     s.ast.written_refs.spec_misses(),
-                    &[SpecMiss { spec: tu, at }, SpecMiss { spec: tu, at: poi }]
+                    &[
+                        SpecMiss { spec: tu, at, frame: SpecMissFrame::KeylessFrame },
+                        SpecMiss { spec: tu, at: poi, frame: SpecMissFrame::KeylessFrame },
+                    ]
                 );
             });
         }
@@ -6035,6 +6188,63 @@ mod tests {
         });
     }
 
+    /// WP-4757: canonical-root replay (`replaying_alias_root`) and any scope
+    /// with `written_refs` temporarily turned off stay inside
+    /// `in_written_resolution_trial()` even across nested `AliasTemplate`
+    /// frames, so enclosing `WrittenLookupAttempt`s receive neither phantom
+    /// occurrences nor inflated `bound_lookups` nor spurious `SpecMiss`es.
+    #[test]
+    fn non_recording_alias_root_replay_stays_in_trial() {
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let e = entry(s);
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, t, t, Loc::INVALID));
+            s.push_test_written_attempt(t);
+            assert!(!s.in_written_resolution_trial());
+
+            // Simulate `replay_alias_key_root` pushing a nested AliasTemplate frame.
+            let outer_mark = s.attempt_carry_mark();
+            s.key_scope_suspend();
+            let pattern_nodes = s.ast.written_refs.set_pattern_nodes(false);
+            let was_on = s.ast.written_refs.is_on();
+            s.ast.written_refs.set_on(false);
+            s.key_scopes.replaying_alias_root = true;
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+
+            assert!(s.in_written_resolution_trial());
+            let replay_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            s.note_written_spec_miss(Loc::from_raw(12), true);
+            assert!(!s.finish_still_dependent_carry(e, replay_mark));
+
+            s.pop_inst_frame();
+            s.key_scopes.replaying_alias_root = false;
+            s.ast.written_refs.set_on(was_on);
+            s.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            s.key_scope_resume();
+
+            // Also verify `written_refs.set_on(false)` alone (e.g. redecl /
+            // friend-form probes without `replaying_alias_root`).
+            s.ast.written_refs.set_on(false);
+            assert!(s.in_written_resolution_trial());
+            let off_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            assert!(!s.finish_still_dependent_carry(e, off_mark));
+            s.ast.written_refs.set_on(true);
+
+            // Outer carry mark observes zero bound lookups from the non-recording scopes.
+            assert!(!s.finish_still_dependent_carry(e, outer_mark));
+
+            let att = s.end_written_substitution_attempt(true).expect("attempt");
+            assert!(att.occurrences.is_empty());
+            assert!(att.missed_locs.is_empty());
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            s.pop_inst_frame();
+        });
+    }
+
     /// PR1 carry-forward: `SubstFail::NO_CHILD` (`u16::MAX` = 65535) collides
     /// with a delegation index at the u16 boundary. Index 65534 commits with
     /// `child == 65534`; index 65535 withholds the key.
@@ -6277,20 +6487,26 @@ mod tests {
     #[test]
     fn replayed_memo_miss_delegates_to_committed_failed_key() {
         use crate::written_memos::WrittenMemoFact;
+        use kiln_ast::types::TemplateArg;
         use kiln_ast::written_refs::{FailReason, RegionPart, RegionSpan, SubstDelegation};
+        use kiln_ast::{QualType, TypeId};
         use kiln_diag::DiagId;
+
+        let arg = |s: &mut Sema<'_, '_>, ty: TypeId| {
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::unqual(ty))])
+        };
+        let fail_close = super::CloseKind::Failed {
+            reason: FailReason::diagnostic(DiagId::sema_no_member),
+            reached: &[],
+            stable: true,
+        };
 
         with_sema(|s| {
             let t = s.ast.tu;
             let w = entry(s);
             let at = s.ast.written_refs.get(w).range.lo;
-            let a0 = s.ast.types.arg_list(&[]);
-            let a1 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
-            )]);
-            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
-            )]);
+            let (a0, a1, a2) =
+                (s.ast.types.arg_list(&[]), arg(s, TypeId::INT), arg(s, TypeId::CHAR));
             s.ast.written_refs.set_subst_region(
                 t,
                 &[RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 }],
@@ -6299,21 +6515,15 @@ mod tests {
 
             // Absent failed key: keeps ordinary SpecMiss.
             s.replay_alias_written_memo_with_args(&fact, t, Some(a0));
-            assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
+            assert_eq!(
+                s.ast.written_refs.spec_misses(),
+                &[SpecMiss { spec: t, at, frame: SpecMissFrame::Instantiation }]
+            );
 
             // Commit one failed Alias key for `(t, a0)` covering `w` at `at`.
             let fid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
             s.key_scope_unresolved_or_poison(w, sref(s, fid.0));
-            let _ = s
-                .close_attempt_key(
-                    fid,
-                    super::CloseKind::Failed {
-                        reason: FailReason::diagnostic(DiagId::sema_no_member),
-                        reached: &[],
-                        stable: true,
-                    },
-                )
-                .unwrap();
+            let _ = s.close_attempt_key(fid, fail_close).unwrap();
 
             // Exact identity match (`a0`): delegates to `(t, a0)` without adding a miss.
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
@@ -6329,16 +6539,15 @@ mod tests {
 
             // Different args (`a2`) or missing args (`None`) at the SAME location
             // must NOT delegate to `(t, a0)` and must keep the ordinary SpecMiss!
-            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
-            )]);
+            let a3 = arg(s, TypeId::BOOL);
             let other_owner = dummy_fn_template(s, 1);
             let other_fact = [WrittenMemoFact::miss(Some(other_owner), at)];
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
             let second_scope = s.key_scope_open(SubstKind::Alias, t, a3, 0, None).unwrap();
             s.replay_alias_written_memo(&other_fact, t);
             assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
-            assert!(s.ast.written_refs.spec_misses().contains(&SpecMiss { spec: other_owner, at }));
+            let expected = SpecMiss { spec: other_owner, at, frame: SpecMissFrame::Instantiation };
+            assert!(s.ast.written_refs.spec_misses().contains(&expected));
             s.replay_alias_written_memo_with_args(&fact, t, Some(a2));
             assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
             let _ = s.key_scope_close(second_scope, true).unwrap();
@@ -6352,29 +6561,15 @@ mod tests {
             let t = s.ast.tu;
             let w = entry(s);
             let at = s.ast.written_refs.get(w).range.lo;
-            let a0 = s.ast.types.arg_list(&[]);
-            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
-            )]);
-            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
-            )]);
+            let (a0, a2, a3) =
+                (s.ast.types.arg_list(&[]), arg(s, TypeId::CHAR), arg(s, TypeId::BOOL));
             s.ast.written_refs.set_subst_region(
                 t,
                 &[RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 }],
             );
             let fid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
             s.key_scope_unresolved_or_poison(w, sref(s, fid.0));
-            let _ = s
-                .close_attempt_key(
-                    fid,
-                    super::CloseKind::Failed {
-                        reason: FailReason::diagnostic(DiagId::sema_no_member),
-                        reached: &[],
-                        stable: true,
-                    },
-                )
-                .unwrap();
+            let _ = s.close_attempt_key(fid, fail_close).unwrap();
             assert!(s.ast.written_refs.spec_misses().is_empty());
             let fact = [WrittenMemoFact::miss(None, at)];
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
@@ -6383,7 +6578,10 @@ mod tests {
             let caller_key = s.key_scope_close(caller, true).unwrap();
             s.pop_inst_frame();
             assert!(s.ast.written_refs.subst_delegations(caller_key).is_empty());
-            assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
+            assert_eq!(
+                s.ast.written_refs.spec_misses(),
+                &[SpecMiss { spec: t, at, frame: SpecMissFrame::Instantiation }]
+            );
         });
     }
 
@@ -7274,7 +7472,7 @@ mod tests {
             assert!(active, "attempt should activate");
             s.key_scopes.substitution_attempts.last_mut().unwrap().occurrences.push(w);
             let attempt = s.end_written_substitution_attempt(active);
-            s.record_discarded_attempt(attempt, Some(k), None, false);
+            s.record_discarded_attempt(attempt, Some(k), None, false, false);
             let added = s.ast.written_refs.spec_misses().len() - before;
             assert_eq!(added, usize::from(expect_miss), "unexpected spec_miss delta for {k:?}");
         };
@@ -8126,8 +8324,16 @@ mod tests {
             assert!(diags[0].message.contains("neither a covering keyed row nor a SpecMiss"));
 
             // Add SpecMiss for w1 (needed) AND spurious SpecMiss for w0 (covered) -> Check 3 fault.
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(2) });
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(0) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(2),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(0),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert_eq!(diags.len(), 1, "expected Check 3 fault: {diags:?}");
@@ -8424,7 +8630,11 @@ mod tests {
                     },
                 )
                 .unwrap();
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(3) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(3),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             let checks = vec![
                 super::CarriedLookupCheck { entry: w_tm, node_id: 2, bound: 3, recorded: 1 },
                 super::CarriedLookupCheck { entry: w_arrow, node_id: 2, bound: 3, recorded: 1 },
@@ -8449,7 +8659,11 @@ mod tests {
                 "expected fault for dropped sibling w_arrow: {diags:?}"
             );
             // Once w_arrow also has a SpecMiss, node 2 verifies and excuses parent w_comma.
-            s.ast.written_refs.note_spec_miss(SpecMiss { spec: tu, at: lo(1) });
+            s.ast.written_refs.note_spec_miss(SpecMiss {
+                spec: tu,
+                at: lo(1),
+                frame: SpecMissFrame::DiscardedNoKey,
+            });
             s.report_written_ref_faults();
             let diags = sink.take();
             assert!(diags.is_empty(), "verified child node must excuse parent: {diags:?}");
@@ -8834,5 +9048,219 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_misses(key), 1);
             assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
         });
+    }
+
+    /// WP-4837 (`[basic.lookup.unqual]`, `[namespace.udecl]`, `spec/ast.md` §18.9.4):
+    /// `Sema::nns_using_shadow_for` must be tri-state (`Found` / `BlockedByLocalDecl` /
+    /// `NotDeclared`) so encountering a class that locally declares the name as a
+    /// non-shadow (or as a shadow targeting a different entity) stops immediately
+    /// instead of falling through to outer instantiation frames.
+    ///
+    /// No valid C++ source reaches the `BlockedByLocalDecl` outer-frame fallthrough
+    /// today because an unqualified `REF_DEPENDENT`, non-member `RefRole::Nns` entry
+    /// is only produced from `TypeView::UnresolvedUsing` when the innermost declaring
+    /// class itself declares a dependent `using typename`; this unit test pins all
+    /// three outcomes directly on `Sema`.
+    #[test]
+    fn wp4837_nns_using_shadow_for_stops_at_local_non_shadow_decl() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let in_name = DeclName::ident(s.ast.symbols().intern("In"));
+            let base_name = DeclName::ident(s.ast.symbols().intern("Base"));
+            let other_name = DeclName::ident(s.ast.symbols().intern("Other"));
+            let outer_name = DeclName::ident(s.ast.symbols().intern("Outer"));
+            let inner_name = DeclName::ident(s.ast.symbols().intern("Inner"));
+            let shadow_other_name = DeclName::ident(s.ast.symbols().intern("ShadowOther"));
+            let empty_name = DeclName::ident(s.ast.symbols().intern("Empty"));
+
+            let base = s.builder().record(
+                DeclHead::new(tu, base_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let base_in = s.builder().record(
+                DeclHead::new(base, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other = s.builder().record(
+                DeclHead::new(tu, other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other_in = s.builder().record(
+                DeclHead::new(other, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Outer class specialization holding `UsingShadow Outer::In -> Base::In`.
+            let outer = s.builder().record(
+                DeclHead::new(tu, outer_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let outer_shadow = s.builder().using_shadow(
+                DeclHead::new(outer, in_name, Loc::INVALID),
+                base_in,
+                None,
+            );
+
+            // Inner class declaring its own local non-shadow `struct In {};`.
+            let inner = s.builder().record(
+                DeclHead::new(tu, inner_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _inner_in = s.builder().record(
+                DeclHead::new(inner, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Class declaring a local `UsingShadow` targeting a *different* `Other::In`.
+            let shadow_other = s.builder().record(
+                DeclHead::new(tu, shadow_other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _wrong_shadow = s.builder().using_shadow(
+                DeclHead::new(shadow_other, in_name, Loc::INVALID),
+                other_in,
+                None,
+            );
+
+            // Class with no local `In` declaration at all (`NotDeclared`).
+            let empty = s.builder().record(
+                DeclHead::new(tu, empty_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            let q = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                qualifier: RefQualifier::NONE,
+                enclosing: None,
+                role: RefRole::Nns,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            };
+
+            // Push `Outer` as an active outer instantiation frame.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer, outer, Loc::INVALID));
+
+            // 1. Direct match on `spec = Some(outer)` -> `Found(outer_shadow)`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(outer)), Some(outer_shadow));
+
+            // 2. `spec = Some(inner)` hits local non-shadow `Inner::In` -> `BlockedByLocalDecl`,
+            //    must stop immediately and NOT fall through to outer `Outer` frame.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(inner)), None);
+
+            // 3. `spec = Some(shadow_other)` hits local shadow targeting `Other::In` ->
+            //    `BlockedByLocalDecl`, must stop immediately and NOT fall through to `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(shadow_other)), None);
+
+            // 4. `spec = Some(empty)` finds `NotDeclared`, so fallback reaches outer `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(empty)), Some(outer_shadow));
+
+            // 5. `spec = None` fallback with `inner` pushed on top of `outer` -> inner frame
+            //    hits `BlockedByLocalDecl` and stops before reaching `outer`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, inner, inner, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), None);
+            s.pop_inst_frame();
+
+            // 6. `spec = None` fallback with `empty` pushed on top of `outer` -> `NotDeclared`
+            //    on `empty` continues to outer `outer` frame and returns `Some(outer_shadow)`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, empty, empty, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), Some(outer_shadow));
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+        });
+    }
+
+    /// WP-4829 (`[temp.alias]`, `spec/ast.md` §18.14.11): verifier-only
+    /// `shadow_dependent` replays closing via `CloseKind::Failed` (both unstable
+    /// `stable: false` and stable non-committing `stable: true` with a recorded
+    /// `Twin` event) must leave `subst_not_completed` and
+    /// `subst_failed_run_no_remark` equal to plain mode (`verify = false`).
+    #[test]
+    fn shadow_dependent_failed_and_unstable_close_skip_counters() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            FailReason, RegionPart, RegionSpan, SpecRef, SpecUnkeyedKind,
+        };
+
+        let run = |verify: bool| -> (u32, u32) {
+            let mut out = (0, 0);
+            with_sema(|s| {
+                s.set_verify_written_substitutions(verify);
+                let t = s.ast.tu;
+                let w = entry(s);
+                let lo = w.index() as u32;
+                s.ast.written_refs.set_subst_region(
+                    t,
+                    &[RegionSpan { lo, hi: lo + 1, part: RegionPart::AliasType, index: 0 }],
+                );
+                let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+                let args =
+                    s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+                let first = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+                let key = s.key_scope_close(first, true).expect("first substitution commits");
+                assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(0));
+
+                let twin_spec = s.ast.written_refs.push_spec(SpecRef {
+                    entry: w,
+                    spec: t,
+                    entity: Some(t),
+                    found: Some(t),
+                    adl: None,
+                    routes: None,
+                    udir: None,
+                    naming_class: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                    unkeyed: 0,
+                });
+
+                for stable in [false, true] {
+                    let repeat = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                    assert_eq!(s.key_scope_records(repeat), verify);
+                    s.key_scopes.scopes[repeat.0 as usize]
+                        .events
+                        .push(super::ScopeEvent::Twin(twin_spec, SpecUnkeyedKind::Alias));
+                    let closed = s.close_attempt_key(
+                        repeat,
+                        super::CloseKind::Failed {
+                            reason: FailReason::MISMATCH,
+                            reached: &[],
+                            stable,
+                        },
+                    );
+                    assert_eq!(closed, None);
+                }
+
+                out = (
+                    s.ast.written_refs.subst_not_completed(SubstKind::Alias),
+                    s.ast.written_refs.subst_failed_run_no_remark(),
+                );
+            });
+            out
+        };
+
+        let plain = run(false);
+        let verified = run(true);
+        assert_eq!(plain, (0, 0));
+        assert_eq!(
+            plain, verified,
+            "shadow_dependent Failed/unstable close must not bump not_completed or failed_run_no_remark"
+        );
     }
 }

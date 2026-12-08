@@ -569,6 +569,7 @@ impl Sema<'_, '_> {
                     2 => DeclEnd::Brace,
                     _ => DeclEnd::Other,
                 },
+                order_exempt: false,
             };
             let verdict = match *range_verdict {
                 RangeVerdict::Ok { file, start, end } => {

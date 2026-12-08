@@ -9,7 +9,6 @@ use kiln_ast::dump::AstNames;
 use kiln_ast::ids::AttrId;
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::types::write_arg_list_scoped_of;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 
@@ -85,13 +84,9 @@ pub(crate) fn dump(ast: &Ast, sm: &SourceManager, out: &mut String) {
     let names = AstNames::for_keys(ast, sm);
     for d in used_but_undefined(ast) {
         let decl = ast.decls.get(d);
-        let mut key = names.decl_key(d);
-        if decl.kind().payload() == PayloadClass::Var
-            && let Some((_, spec)) = ast.spec_info(d)
-        {
-            let args = ast.types.canonical_args(spec.args);
-            write_arg_list_scoped_of(&ast.types, &names, d, args, &mut key);
-        }
+        // `decl_key` already spells a variable template specialization's
+        // arguments (`n::external<int>`).
+        let key = names.decl_key(d);
         let _ = write!(out, "used-but-undefined {} {key:?}", decl.kind().name());
         if let Some(at) = sm.line_col(decl.loc()) {
             let path = sm.file_name(at.file);

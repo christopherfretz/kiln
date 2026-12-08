@@ -2220,7 +2220,42 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        self.template_member_q(base, qual, name, targs, (template_kw, false), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_bound(
+        &mut self,
+        base: ExprId,
+        bound_base: Option<DeclId>,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            None,
+            bound_base,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// [`Sema::act_on_template_member_q`] for a member name the parser
@@ -2241,16 +2276,17 @@ impl Sema<'_, '_> {
         arrow: bool,
     ) -> ExprId {
         let no_args = targs.is_none();
-        self.template_member_q(base, qual, name, targs, (true, no_args), loc, op_loc, arrow)
+        self.template_member_in(base, qual, None, name, targs, (true, no_args), loc, op_loc, arrow)
     }
 
     /// `(template_kw, no_args)`: `no_args` diagnoses a missing template
     /// argument list ([`Sema::act_on_template_kw_member_q`]).
     #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
-    fn template_member_q(
+    fn template_member_in(
         &mut self,
         base: ExprId,
         qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
         name: DeclName,
         targs: Option<ArgListId>,
         (template_kw, no_args): (bool, bool),
@@ -2261,6 +2297,9 @@ impl Sema<'_, '_> {
         if let Some(e) =
             self.try_dependent_member_q(base, qual, name, targs, template_kw, loc, arrow)
         {
+            if let Some(owner) = bound_base {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
             if no_args {
                 self.diag_missing_template_arg_list(loc);
             }
@@ -2269,7 +2308,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let e = self.act_on_member_q(base, qual, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in(base, qual, bound_base, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
         }

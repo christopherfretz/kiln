@@ -53,10 +53,15 @@ pub struct RangeForHead {
     loc: Loc,
     /// Transient recording info for §18.15 token-less selections.
     is_array: bool,
+    member_begin_end: bool,
     begin_call: Option<ExprId>,
     end_call: Option<ExprId>,
+    ne_expr: Option<ExprId>,
     deref: Option<ExprId>,
     oper_set: Option<OperSetId>,
+    /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
+    /// dependent range-for (§18.15.2, WP-4786).
+    pattern_stmt: Option<StmtId>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -105,6 +110,9 @@ struct Parts {
     /// Definition-context operator candidates (`!=`, `==`, `++`, `*`) for a
     /// dependent range-for being instantiated.
     oper_set: Option<OperSetId>,
+    /// Root pattern `CXXForRangeStmt` when instantiated (or rebuilt) from a
+    /// dependent range-for (§18.15.2, WP-4786).
+    pattern_stmt: Option<StmtId>,
 }
 
 impl Sema<'_, '_> {
@@ -271,6 +279,7 @@ impl Sema<'_, '_> {
             depth,
             build: true,
             oper_set: None,
+            pattern_stmt: None,
         };
         let name = self.intern(&format!("__range{depth}"));
         self.for_range_from_init(parts, range, name)
@@ -435,10 +444,13 @@ impl Sema<'_, '_> {
             colon,
             loc: parts.loc,
             is_array: false,
+            member_begin_end: false,
             begin_call: None,
             end_call: None,
+            ne_expr: None,
             deref: None,
             oper_set: parts.oper_set,
+            pattern_stmt: parts.pattern_stmt,
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -502,7 +514,7 @@ impl Sema<'_, '_> {
         let begin_var = self.implicit_range_var(begin_sym, auto, colon);
         let end_var = self.implicit_range_var(end_sym, auto, colon);
         let is_array = self.ast.types.is_array(range_ty);
-        let (begin_expr, end_expr) = if is_array {
+        let (begin_expr, end_expr, member_begin_end) = if is_array {
             // [stmt.ranged]/1.1: `__range` and `__range + __bound`.
             let (failed, stash) = self.capturing(|s| {
                 s.finish_range_var(
@@ -543,9 +555,9 @@ impl Sema<'_, '_> {
                 return None;
             }
             self.release(stash, Vec::new());
-            (begin_range, end)
+            (begin_range, end, false)
         } else {
-            let (status, bef, exprs) = self.build_non_array_range(
+            let (status, bef, exprs, member_be) = self.build_non_array_range(
                 begin_range,
                 end_range,
                 range_ty,
@@ -574,7 +586,7 @@ impl Sema<'_, '_> {
                 return None;
             }
             match (status, exprs) {
-                (Status::Success, Some(x)) => x,
+                (Status::Success, Some((b, e))) => (b, e, member_be),
                 _ => return None,
             }
         };
@@ -585,7 +597,7 @@ impl Sema<'_, '_> {
         head.end = Some(end_var);
         let oper_set = parts.oper_set;
         // `__begin != __end`, contextually converted to `bool`.
-        let (cond, stash) = self.capturing(|s| {
+        let (cond_pair, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
             let e = s.build_decl_ref(end_var, colon);
             let prev = s.oper_override.take();
@@ -598,14 +610,14 @@ impl Sema<'_, '_> {
                 return None;
             }
             match crate::conv::contextually_convert_to_bool(s, ne) {
-                Ok(c) => Some(s.act_on_full_expr(c)),
+                Ok(c) => Some((ne, s.act_on_full_expr(c))),
                 Err(err) => {
                     s.emit(err.diag_at(s, colon));
                     None
                 }
             }
         });
-        let Some(cond) = cond else {
+        let Some((ne_expr, cond)) = cond_pair else {
             let mut notes = vec![self.invalid_iterator_note(range_loc, 0, range_nonref)];
             notes.extend(self.begin_end_note(begin_expr, Bef::Begin));
             if !same {
@@ -652,11 +664,13 @@ impl Sema<'_, '_> {
         };
         self.release(stash, Vec::new());
         head.is_array = is_array;
+        head.member_begin_end = member_begin_end;
         if !is_array {
             head.begin_call = Some(begin_expr);
             head.end_call = Some(end_expr);
         }
         head.cond = Some(cond);
+        head.ne_expr = Some(ne_expr);
         head.inc = Some(inc);
         head.deref = Some(deref);
         if !self.ast.decls.get(loop_var).has(DeclFlags::INVALID) {
@@ -731,7 +745,7 @@ impl Sema<'_, '_> {
         vars: (DeclId, DeclId),
         colon: Loc,
     ) -> bool {
-        let (status, bef, exprs) =
+        let (status, bef, exprs, _) =
             self.build_non_array_range(begin_range, end_range, range_ty, vars.0, vars.1, colon);
         match status {
             Status::Success => exprs.is_some(),
@@ -799,7 +813,7 @@ impl Sema<'_, '_> {
         begin_var: DeclId,
         end_var: DeclId,
         colon: Loc,
-    ) -> (Status, Bef, Option<(ExprId, ExprId)>) {
+    ) -> (Status, Bef, Option<(ExprId, ExprId)>, bool) {
         let begin_sym = self.intern("begin");
         let end_sym = self.intern("end");
         let mut members: (Option<Found>, Option<Found>) = (None, None);
@@ -809,26 +823,33 @@ impl Sema<'_, '_> {
             let class = self.ast.definition(rec).unwrap_or(rec);
             let b = self.lookup_in_class(class, begin_sym, LookupKind::Ordinary);
             if self.diagnose_member_ambiguity(&b, DeclName::ident(begin_sym), colon) {
-                return (Status::DiagnosticIssued, Bef::Begin, None);
+                return (Status::DiagnosticIssued, Bef::Begin, None, false);
             }
             let e = self.lookup_in_class(class, end_sym, LookupKind::Ordinary);
             if self.diagnose_member_ambiguity(&e, DeclName::ident(end_sym), colon) {
-                return (Status::DiagnosticIssued, Bef::Begin, None);
+                return (Status::DiagnosticIssued, Bef::Begin, None, false);
             }
             members = ((!b.decls.is_empty()).then_some(b), (!e.decls.is_empty()).then_some(e));
         }
         let ctx = BeCtx { begin_range, end_range, begin_var, end_var, colon };
         match members {
-            (Some(found), None) => self.build_nonmember(&ctx, Bef::Begin, &found, range_ty),
-            (None, Some(found)) => self.build_nonmember(&ctx, Bef::End, &found, range_ty),
+            (Some(found), None) => {
+                let (st, bef, ex) = self.build_nonmember(&ctx, Bef::Begin, &found, range_ty);
+                (st, bef, ex, false)
+            }
+            (None, Some(found)) => {
+                let (st, bef, ex) = self.build_nonmember(&ctx, Bef::End, &found, range_ty);
+                (st, bef, ex, false)
+            }
             (b, e) => {
-                let (st, be) = self.build_begin_end(&ctx, Bef::Begin, b.is_some());
-                let Status::Success = st else { return (st, Bef::Begin, None) };
+                let member = b.is_some();
+                let (st, be) = self.build_begin_end(&ctx, Bef::Begin, member);
+                let Status::Success = st else { return (st, Bef::Begin, None, member) };
                 let (st, ee) = self.build_begin_end(&ctx, Bef::End, e.is_some());
-                let Status::Success = st else { return (st, Bef::End, None) };
+                let Status::Success = st else { return (st, Bef::End, None, member) };
                 match (be, ee) {
-                    (Some(b), Some(e)) => (Status::Success, Bef::End, Some((b, e))),
-                    _ => (Status::DiagnosticIssued, Bef::End, None),
+                    (Some(b), Some(e)) => (Status::Success, Bef::End, Some((b, e)), member),
+                    _ => (Status::DiagnosticIssued, Bef::End, None, member),
                 }
             }
         }
@@ -1069,6 +1090,7 @@ impl Sema<'_, '_> {
                 depth: parts.depth,
                 build: false,
                 oper_set: parts.oper_set,
+                pattern_stmt: parts.pattern_stmt,
             };
             s.for_range_from_init_unchecked(retry, adjusted)
         });
@@ -1124,16 +1146,18 @@ impl Sema<'_, '_> {
         };
         let stmt = self.builder().cxx_for_range_stmt(data, head.loc);
         if head.begin.is_none() {
-            self.note_dependent_range_for_opers(stmt, head.oper_set);
+            self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
             self.note_token_less_range_for(
                 stmt,
+                head.pattern_stmt,
                 head.loc,
                 head.colon,
                 head.is_array,
+                head.member_begin_end,
                 head.begin_call,
                 head.end_call,
-                head.cond,
+                head.ne_expr.or(head.cond),
                 head.inc,
                 head.deref,
                 head.oper_set,
@@ -1159,6 +1183,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         depth: usize,
         oper_set: Option<OperSetId>,
+        pattern_stmt: Option<StmtId>,
     ) -> Option<RangeForHead> {
         let parts = Parts {
             init,
@@ -1170,6 +1195,7 @@ impl Sema<'_, '_> {
             depth,
             build: true,
             oper_set,
+            pattern_stmt,
         };
         self.for_range_from_init(parts, range, range_name)
     }

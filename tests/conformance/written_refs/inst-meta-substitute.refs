@@ -257,7 +257,7 @@ kiln_meta.h:219:9-219:16  mem-init  '__from_' -> std::meta::exception::__from_@k
 kiln_meta.h:219:17-219:21  expr  'from' -> from@kiln_meta.h:217:53 in=std::meta::exception::exception@kiln_meta.h:217:13
 kiln_meta.h:219:24-219:32  mem-init  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::exception@kiln_meta.h:217:13
 kiln_meta.h:219:33-219:38  expr  'where' -> where@kiln_meta.h:218:44 in=std::meta::exception::exception@kiln_meta.h:217:13
-kiln_meta.h:220:5-220:11  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:217:13
+kiln_meta.h:220:5-220:11  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:217:13 routes=none
 kiln_meta.h:220:12-220:16  expr  'what' -> what@kiln_meta.h:217:42 in=std::meta::exception::exception@kiln_meta.h:217:13
 kiln_meta.h:220:17-220:21  member  'data' -> std::basic_string_view<char8_t>::data@kiln_meta.h:107:22 in=std::meta::exception::exception@kiln_meta.h:217:13
 kiln_meta.h:220:25-220:29  expr  'what' -> what@kiln_meta.h:217:42 in=std::meta::exception::exception@kiln_meta.h:217:13
@@ -266,7 +266,7 @@ kiln_meta.h:224:9-224:16  mem-init  '__from_' -> std::meta::exception::__from_@k
 kiln_meta.h:224:17-224:21  expr  'from' -> from@kiln_meta.h:222:51 in=std::meta::exception::exception@kiln_meta.h:222:13
 kiln_meta.h:224:24-224:32  mem-init  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::exception@kiln_meta.h:222:13
 kiln_meta.h:224:33-224:38  expr  'where' -> where@kiln_meta.h:223:44 in=std::meta::exception::exception@kiln_meta.h:222:13
-kiln_meta.h:225:5-225:11  expr  '__copy' -> std::meta::exception::__copy<char>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:222:13
+kiln_meta.h:225:5-225:11  expr  '__copy' -> std::meta::exception::__copy<char>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:222:13 routes=none
 kiln_meta.h:225:12-225:16  expr  'what' -> what@kiln_meta.h:222:40 in=std::meta::exception::exception@kiln_meta.h:222:13
 kiln_meta.h:225:17-225:21  member  'data' -> std::basic_string_view<char>::data@kiln_meta.h:107:22 in=std::meta::exception::exception@kiln_meta.h:222:13
 kiln_meta.h:225:25-225:29  expr  'what' -> what@kiln_meta.h:222:40 in=std::meta::exception::exception@kiln_meta.h:222:13
@@ -279,7 +279,7 @@ kiln_meta.h:228:45-228:52  member  '__from_' -> std::meta::exception::__from_@ki
 kiln_meta.h:228:55-228:63  mem-init  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:228:64-228:65  expr  'o' -> o@kiln_meta.h:227:40 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:228:66-228:74  member  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::exception@kiln_meta.h:227:13
-kiln_meta.h:229:5-229:11  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:227:13
+kiln_meta.h:229:5-229:11  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::exception@kiln_meta.h:227:13 routes=none
 kiln_meta.h:229:12-229:13  expr  'o' -> o@kiln_meta.h:227:40 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:229:14-229:23  member  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:229:25-229:26  expr  'o' -> o@kiln_meta.h:227:40 in=std::meta::exception::exception@kiln_meta.h:227:13
@@ -290,7 +290,7 @@ kiln_meta.h:233:16-233:23  expr  '__what_' -> std::meta::exception::__what_@kiln
 kiln_meta.h:233:7-233:15  operator  'delete[]' -> operator delete[]@? in=std::meta::exception::operator=@kiln_meta.h:231:24 how=qualified
 kiln_meta.h:234:16-234:25  expr  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:234:7-234:15  operator  'delete[]' -> operator delete[]@? in=std::meta::exception::operator=@kiln_meta.h:231:24 how=qualified
-kiln_meta.h:235:7-235:13  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::operator=@kiln_meta.h:231:24
+kiln_meta.h:235:7-235:13  expr  '__copy' -> std::meta::exception::__copy<char8_t>@kiln_meta.h:204:18 found=std::meta::exception::__copy@kiln_meta.h:204:18 in=std::meta::exception::operator=@kiln_meta.h:231:24 routes=none
 kiln_meta.h:235:14-235:15  expr  'o' -> o@kiln_meta.h:231:51 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:235:16-235:25  member  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:235:27-235:28  expr  'o' -> o@kiln_meta.h:231:51 in=std::meta::exception::operator=@kiln_meta.h:231:24
@@ -854,7 +854,22 @@ token-less  kiln_meta.h:403:15  builtin-conversion -> (builtin) in=std::meta::da
 token-less  kiln_meta.h:433:30  builtin-conversion -> (builtin) in=std::span::size_@kiln_meta.h:433:22 how=builtin
 token-less  kiln_meta.h:440:59  builtin-conversion -> (builtin) in=std::span::empty@kiln_meta.h:440:18 how=builtin
 token-less  kiln_meta.h:514:28  builtin-conversion -> (builtin) in=std::meta::n@kiln_meta.h:514:24 how=builtin
+token-less  kiln_meta.h:515:5  range-begin -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-end -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-ne -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:515:5  range-inc -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:515:5  range-deref -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
 token-less  kiln_meta.h:519:12  builtin-conversion -> (builtin) in=std::meta::p@kiln_meta.h:519:8 how=builtin
 token-less  kiln_meta.h:520:28  builtin-conversion -> (builtin) in=std::meta::i@kiln_meta.h:520:24 how=builtin
+token-less  kiln_meta.h:521:5  range-begin -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-end -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-ne -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:521:5  range-inc -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
+token-less  kiln_meta.h:521:5  range-deref -> (dependent) in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 routes=none
 token-less  kiln_meta.h:553:26  builtin-conversion -> (builtin) in=std::n@kiln_meta.h:553:22 how=builtin
+token-less  kiln_meta.h:554:3  range-begin -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-end -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-ne -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 names=operator!=,operator== routes=none
+token-less  kiln_meta.h:554:3  range-inc -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
+token-less  kiln_meta.h:554:3  range-deref -> (dependent) in=std::define_static_array@kiln_meta.h:551:53 routes=none
 token-less  kiln_meta.h:558:12  builtin-conversion -> (builtin) in=std::define_static_array@kiln_meta.h:551:53 how=builtin

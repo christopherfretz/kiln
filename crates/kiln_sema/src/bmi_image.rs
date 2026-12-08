@@ -176,7 +176,17 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
 /// Version 179 (WP-4687) carries `USING_BEGIN` (`ColdDeclData::begin_loc`) in `declocs`
 /// for using-declarations' qualifier start locations.
-pub(crate) const IMAGE_VERSION: u32 = 179;
+/// Version 180 (WP-4773) adds `COLD_USING_OWNER` (bit 23) carrying
+/// `TemplateTables::dependent_using_owner`.
+/// Version 181 (WP-4788) carries the `SpecMissFrame` discriminant byte on each
+/// `spec_misses` record in `refs`.
+/// Version 182 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins,
+/// `TOKEN_LESS_DEPENDENT` rows, and unit-level `known_divergences` in `refs`.
+/// Version 183 (WP-4822) adds `COLD_TEMPLATE_ID_REF` (bit 24) carrying
+/// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
+/// overload set of an early-resolved function template-id).
+/// Version 184 (WP-4833) carries `VarData::local_index` (`NONE` for non-locals) on `Payload::Var`.
+pub(crate) const IMAGE_VERSION: u32 = 184;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -598,6 +608,8 @@ enum Payload {
         /// The evaluated value: [`NONE`] not evaluated (or a value the
         /// image does not carry), [`body::NOT_CONST`], or a constant.
         eval: u32,
+        /// Stable 0-based `Ast::local_index` (WP-4833), or [`NONE`].
+        local_index: u32,
     },
     /// A label (a local declaration only).
     Label,
@@ -1415,11 +1427,12 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
                 w.u32(o);
             }
         }
-        Payload::Var { ty, spec, init, eval } => {
+        Payload::Var { ty, spec, init, eval, local_index } => {
             w.q(*ty);
             w.u32(*spec);
             w.u32(*init);
             w.u32(*eval);
+            w.u32(*local_index);
         }
         Payload::Let { ty, extending, index } => {
             w.q(*ty);
@@ -2089,7 +2102,13 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
             }
             Payload::Function { kind, ty, spec, deferred, params, body, inits, overrides }
         }
-        K_VAR => Payload::Var { ty: r.q()?, spec: r.u32()?, init: r.u32()?, eval: r.u32()? },
+        K_VAR => Payload::Var {
+            ty: r.q()?,
+            spec: r.u32()?,
+            init: r.u32()?,
+            eval: r.u32()?,
+            local_index: r.u32()?,
+        },
         K_LABEL => Payload::Label,
         K_LET => Payload::Let { ty: r.q()?, extending: r.u32()?, index: r.u32()? },
         K_ENUM => {
@@ -3595,9 +3614,12 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                     }
                 }
             }
-            Payload::Var { spec, .. } => {
+            Payload::Var { spec, local_index, .. } => {
                 if var_spec(*spec).is_none() {
                     return bad("bad variable specifiers");
+                }
+                if *local_index != NONE {
+                    return bad("bad variable local index");
                 }
                 specinit::validate_init_section(img, i, &d.payload, &qref_at)?;
             }
@@ -6702,7 +6724,7 @@ impl Sema<'_, '_> {
                     }
                     f
                 }
-                Payload::Var { ty, spec: spec_bits, init, eval } => {
+                Payload::Var { ty, spec: spec_bits, init, eval, local_index } => {
                     let vty = self.image_ty(img, &mut tys, &ids, *ty);
                     let spec = var_spec(*spec_bits).unwrap_or_default();
                     if patterns.contains(&(i as u32)) {
@@ -6715,6 +6737,9 @@ impl Sema<'_, '_> {
                         None => self.builder().var(h, vty, spec, prev),
                     };
                     self.ast.templates.pattern_next = false;
+                    if *local_index != NONE {
+                        self.ast.decls.set_local_index(v, *local_index);
+                    }
                     if *spec_bits & specinit::INIT_SECT != 0 {
                         self.image_init_section(img, &mut tys, &ids, v, *init);
                         inits.push((v, NONE, *eval));
@@ -7856,7 +7881,13 @@ mod tests {
                     lexical: LEX_TU,
                     loc: 90,
                     prev: NONE,
-                    payload: Payload::Var { ty: q(BUILTINS + 3), spec: 2, init: NONE, eval: NONE },
+                    payload: Payload::Var {
+                        ty: q(BUILTINS + 3),
+                        spec: 2,
+                        init: NONE,
+                        eval: NONE,
+                        local_index: NONE,
+                    },
                 },
                 // constexpr int g(int p = 7) { int y = p; return 7 + y; } L:
                 DeclRec {
@@ -7896,7 +7927,13 @@ mod tests {
                     lexical: NONE,
                     loc: 106,
                     prev: NONE,
-                    payload: Payload::Var { ty: q(int), spec: 0, init: 1, eval: NONE },
+                    payload: Payload::Var {
+                        ty: q(int),
+                        spec: 0,
+                        init: 1,
+                        eval: NONE,
+                        local_index: 0,
+                    },
                 },
                 DeclRec {
                     flags: 0,
@@ -8119,7 +8156,7 @@ mod tests {
                 1,
                 0,
                 240,
-                Payload::Var { ty: q(t + 3), spec: 0, init: NONE, eval: NONE },
+                Payload::Var { ty: q(t + 3), spec: 0, init: NONE, eval: NONE, local_index: NONE },
             ),
         ]);
         img
@@ -8802,7 +8839,7 @@ mod tests {
                 1,
                 0,
                 450,
-                Payload::Var { ty: q(t + 4), spec: 0, init: NONE, eval: NONE },
+                Payload::Var { ty: q(t + 4), spec: 0, init: NONE, eval: NONE, local_index: NONE },
             ),
             head(
                 0,
@@ -8810,7 +8847,7 @@ mod tests {
                 1,
                 0,
                 460,
-                Payload::Var { ty: q(t + 5), spec: 0, init: NONE, eval: NONE },
+                Payload::Var { ty: q(t + 5), spec: 0, init: NONE, eval: NONE, local_index: NONE },
             ),
         ]);
         // A pattern body's `T{}.member`: a dependent construction and a
@@ -8962,5 +8999,19 @@ mod tests {
             b.truncate(j.max(i));
             let _ = decode(&b);
         }
+    }
+
+    #[test]
+    fn carries_and_validates_var_local_index() {
+        let mut img = sample();
+        // Local var `y` (decl 8) carries local_index 0; top-level var (decl 6) carries NONE.
+        let decoded = decode(&encode(&img)).expect("sample image decodes");
+        assert!(matches!(decoded.decls[6].payload, Payload::Var { local_index: NONE, .. }));
+        assert!(matches!(decoded.decls[8].payload, Payload::Var { local_index: 0, .. }));
+        // A top-level variable carrying a non-NONE local_index must be rejected.
+        if let Payload::Var { local_index, .. } = &mut img.decls[6].payload {
+            *local_index = 0;
+        }
+        assert!(decode(&encode(&img)).is_err());
     }
 }

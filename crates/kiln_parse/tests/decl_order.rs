@@ -516,3 +516,352 @@ DEF_BODY(void run_arg() { using namespace legacy::detail; })
     })
     .expect("out_of_line_and_base.cpp compiles");
 }
+
+/// Verifies `DeclOrder::locus_order` structural laws (`[basic.scope.pdecl]`)
+/// over every pair in `ds`:
+/// antisymmetry, `Some(Equal) <=> a == b`, and Tier (i) consistency.
+fn assert_locus_order_laws(order: &kiln_ast::decl_order::DeclOrder<'_>, ds: &[DeclId]) {
+    use std::cmp::Ordering;
+    for &a in ds {
+        assert_eq!(order.locus_order(a, a), Some(Ordering::Equal), "reflexive {a:?}");
+        for &b in ds {
+            let ab = order.locus_order(a, b);
+            let ba = order.locus_order(b, a);
+            assert_eq!(ab, ba.map(Ordering::reverse), "antisymmetry ({a:?}, {b:?})");
+            assert_eq!(ab == Some(Ordering::Equal), a == b, "Some(Equal) <=> a == b");
+            if order.contains(a) && order.contains(b) {
+                assert_eq!(ab, Some(a.cmp(&b)), "Tier (i) ({a:?}, {b:?})");
+            }
+        }
+    }
+}
+
+/// Parses a multi-file TU (such as `mac.h` + `use.h`) with `decl_extents` on.
+fn with_tu_files<R>(
+    tag: &str,
+    files: &[(&str, &str)],
+    main_name: &str,
+    check: impl FnOnce(&ParsedTu, &SourceManager, &dyn Fn(DeclKind, &str) -> DeclId) -> R,
+) -> R {
+    use std::sync::atomic::{AtomicU64, Ordering as AtomOrd};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, AtomOrd::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("kiln_decl_order_{tag}_{}_{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for &(name, body) in files {
+        std::fs::write(dir.join(name), body).expect("write file");
+    }
+    let sm = SourceManager::new();
+    let main_path = dir.join(main_name);
+    let main_src = std::fs::read_to_string(&main_path).expect("read main");
+    let main = sm.add_virtual(&main_path.display().to_string(), main_src).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, decl_extents: true, ..ParseOptions::default() };
+    let mut ppo = kiln_pp::PpOptions::new(opts.std);
+    ppo.parser_pragmas = true;
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+    let mut fs = kiln_pp::RealFs::new();
+    let dirs =
+        vec![kiln_pp::SearchDirSpec::new(dir.display().to_string(), kiln_pp::DirGroup::Quoted)];
+    let list = kiln_pp::SearchList::build(&dirs, true, &mut fs);
+    pp.set_include_resolver(Box::new(kiln_pp::HeaderSearch::new(fs, list)));
+    pp.enter_main_file(main);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target,
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(engine.error_count(), 0, "multi-file TU `{tag}` had errors");
+    let find = |kind: DeclKind, n: &str| {
+        let hits: Vec<DeclId> = of_kind(&tu, kind)
+            .into_iter()
+            .filter(|&d| {
+                tu.ast.decls.get(d).name().as_ident().is_some_and(|s| interner.as_str(s) == n)
+            })
+            .collect();
+        assert_eq!(hits.len(), 1, "one {kind:?} {n}");
+        hits[0]
+    };
+    check(&tu, &sm, &find)
+}
+
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]`, `[dcl.enum]`, `[temp.pre]` for exempt regions;
+/// spec/ast.md §19): collapsed class body, collapsed multi-file enum-base
+/// (`mac.h` + `use.h`), and collapsed trailing requires-clause in one macro
+/// expansion — `contains` is false for every decl inside the exempt region and
+/// `locus_order` never answers a false order.
+#[test]
+fn wp4760_collapsed_class_enum_base_and_requires_clause() {
+    use std::cmp::Ordering;
+
+    // 1. WP-4756 class-body repro.
+    let class_repro = "\
+namespace legacy::detail {}
+#define M(decl) \\
+  namespace legacy::detail::inner { decl } \\
+  struct C { void run() { using namespace legacy::detail; } };
+M(int f();)
+";
+    with_tu_names("wp4760_class.cpp", class_repro, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let f = find(DeclKind::Function, "f");
+        let c = find(DeclKind::CXXRecord, "C");
+        let run = find(DeclKind::CXXMethod, "run");
+        let udir = of_kind(tu, DeclKind::UsingDirective)[0];
+        assert!(order.contains(f) && order.contains(c));
+        assert!(!order.contains(run) && !order.contains(udir));
+        assert_eq!(order.locus_order(f, c), Some(Ordering::Less));
+        assert_eq!(order.locus_order(udir, c), None);
+        assert_eq!(order.locus_order(udir, f), None);
+        assert_eq!(order.locus_order(udir, run), None);
+        assert_locus_order_laws(&order, &[f, c, run, udir]);
+    })
+    .expect("class repro compiles");
+
+    // 2. Enum-base repro across `mac.h` and `use.h`.
+    let mac_h = "#define M(NAME) namespace legacy::detail { enum NAME : decltype([] { using namespace legacy::detail; return 0; }()) {}; }\n";
+    let use_h = "#include \"mac.h\"\nM(E)\n";
+    with_tu_files("enum_base", &[("mac.h", mac_h), ("use.h", use_h)], "use.h", |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let e = find(DeclKind::Enum, "E");
+        let udir = of_kind(tu, DeclKind::UsingDirective)[0];
+        assert!(udir < e, "enum-base directive gets a lower DeclId than enum E");
+        assert!(!order.contains(udir) && order.contains(e));
+        assert_eq!(order.locus_order(udir, e), None);
+        assert_eq!(order.locus_order(e, udir), None);
+        assert_locus_order_laws(&order, &[udir, e]);
+    });
+
+    // 3. Trailing requires-clause collapsed in one macro expansion (+ plain Tier (ii)).
+    let req_src = "\
+namespace N {}
+#define M_REQ(FN) template <class T> void FN(T t) requires requires(T u) { u; [] { using namespace N; return 0; }(); } {}
+M_REQ(tf_mac)
+template <class T> void tf_plain(T tp) requires requires(T up) { up; [] { using namespace N; return 0; }(); } {}
+";
+    with_tu_names("wp4760_req.cpp", req_src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let tf_mac = find(DeclKind::FunctionTemplate, "tf_mac");
+        let u = find(DeclKind::ParmVar, "u");
+        let tf_plain = find(DeclKind::FunctionTemplate, "tf_plain");
+        let up = find(DeclKind::ParmVar, "up");
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 2);
+        let (udir_mac, udir_plain) = (udirs[0], udirs[1]);
+        assert!(udir_mac < tf_mac && u < tf_mac);
+        assert!(!order.contains(u) && !order.contains(udir_mac) && order.contains(tf_mac));
+        assert_eq!(order.locus_order(udir_mac, tf_mac), None);
+        assert_eq!(order.locus_order(u, tf_mac), None);
+        // Plain-source requires-clause: Tier (ii) proves true order `udir_plain > tf_plain`.
+        assert!(!order.contains(up) && !order.contains(udir_plain) && order.contains(tf_plain));
+        assert_eq!(order.locus_order(udir_plain, tf_plain), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(tf_plain, udir_plain), Some(Ordering::Less));
+        assert_locus_order_laws(&order, &[tf_mac, u, udir_mac, tf_plain, up, udir_plain]);
+    })
+    .expect("requires-clause repro compiles");
+}
+
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]` and `[dcl.enum]` for exempt regions; spec/ast.md §19):
+/// nested class in one macro expansion (plus nested-macro and token-pasted
+/// expansions) and macro-closed class.
+#[test]
+fn wp4760_nested_pasted_and_macro_closed_classes() {
+    use std::cmp::Ordering;
+
+    // 4. Nested class in one expansion, nested macro expansion, and token-pasted macro.
+    let nested_src = "\
+namespace X {}
+#define ONE_EXP struct Outer { struct Inner { void m() { using namespace X; } int field; }; };
+ONE_EXP
+#define INNER_M void m2() { using namespace X; } int f2;
+#define WRAP_M(B) struct Outer2 { struct Inner2 { B }; };
+WRAP_M(INNER_M)
+#define PASTE_E(A, B) enum A##B : decltype([] { using namespace X; return 0; }()) {};
+PASTE_E(Tag, Enum)
+#define PASTE_C(A, B) struct A##B { void pm() { using namespace X; } int px; };
+PASTE_C(Tag, Class)
+";
+    with_tu_names("wp4760_nested.cpp", nested_src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let outer = find(DeclKind::CXXRecord, "Outer");
+        let inner = find(DeclKind::CXXRecord, "Inner");
+        let field = find(DeclKind::Field, "field");
+        let outer2 = find(DeclKind::CXXRecord, "Outer2");
+        let inner2 = find(DeclKind::CXXRecord, "Inner2");
+        let tag_enum = find(DeclKind::Enum, "TagEnum");
+        let tag_class = find(DeclKind::CXXRecord, "TagClass");
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 4);
+        for d in [outer, outer2, tag_enum, tag_class] {
+            assert!(order.contains(d), "{d:?} is ordered");
+        }
+        for d in [inner, field, inner2, udirs[0], udirs[1], udirs[2], udirs[3]] {
+            assert!(!order.contains(d), "{d:?} must be exempt");
+        }
+        // Within each macro expansion, locus_order returns None (never a false order).
+        assert_eq!(order.locus_order(udirs[0], field), None);
+        assert_eq!(order.locus_order(udirs[0], inner), None);
+        assert_eq!(order.locus_order(udirs[1], inner2), None);
+        assert_eq!(order.locus_order(udirs[2], tag_enum), None);
+        assert_eq!(order.locus_order(udirs[3], tag_class), None);
+        // Across separate macro invocations, Tier (ii) proves strict order.
+        assert_eq!(order.locus_order(udirs[0], outer2), Some(Ordering::Less));
+        assert_eq!(order.locus_order(udirs[2], outer), Some(Ordering::Greater));
+        assert_locus_order_laws(
+            &order,
+            &[outer, inner, field, outer2, inner2, tag_enum, tag_class, udirs[0], udirs[2]],
+        );
+    })
+    .expect("nested/pasted repro compiles");
+
+    // 5. Macro-closed class: `struct S` opened in file, closed inside `CLOSE(f)`.
+    let closed_src = "\
+namespace X {}
+#define CLOSE(N) void m() { using namespace X; } }; int N(); }
+namespace N { struct S { CLOSE(f)
+";
+    with_tu_names("wp4760_closed.cpp", closed_src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let ns_n = find(DeclKind::Namespace, "N");
+        let s = find(DeclKind::CXXRecord, "S");
+        let m = find(DeclKind::CXXMethod, "m");
+        let f = find(DeclKind::Function, "f");
+        let udir = of_kind(tu, DeclKind::UsingDirective)[0];
+        assert!(order.contains(ns_n) && order.contains(s) && order.contains(f));
+        assert!(!order.contains(m) && !order.contains(udir));
+        assert_eq!(order.locus_order(s, f), Some(Ordering::Less));
+        assert_eq!(order.locus_order(s, udir), Some(Ordering::Less));
+        assert_eq!(order.locus_order(udir, s), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(udir, f), None);
+        assert_eq!(order.locus_order(udir, m), None);
+        assert_locus_order_laws(&order, &[ns_n, s, m, f, udir]);
+    })
+    .expect("macro-closed class compiles");
+}
+
+/// WP-4760 (`[basic.scope.pdecl]` for `locus_order` and declaration loci;
+/// `[class.mem.general]` for class-body exempt regions; spec/ast.md §19):
+/// default-arg lambda (`Some(Less)` for `(directive, f)`, both plain and macro)
+/// and plain inline member directive vs earlier/later namespace-scope functions
+/// (Tier (ii)).
+#[test]
+fn wp4760_default_arg_lambda_and_tier2_plain_member() {
+    use std::cmp::Ordering;
+
+    // 6. Default-arg lambda: both plain and macro certify `udir < f`.
+    let default_arg_src = "\
+namespace N {}
+int f_plain(int x = [] { using namespace N; return 0; }());
+#define DEF_F(NAME) int NAME(int y = [] { using namespace N; return 0; }());
+DEF_F(f_macro)
+";
+    with_tu_names("wp4760_defarg.cpp", default_arg_src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let f_plain = find(DeclKind::Function, "f_plain");
+        let f_macro = find(DeclKind::Function, "f_macro");
+        let udirs = of_kind(tu, DeclKind::UsingDirective);
+        assert_eq!(udirs.len(), 2);
+        let (udir_plain, udir_macro) = (udirs[0], udirs[1]);
+        assert!(order.contains(udir_plain) && order.contains(f_plain));
+        assert!(order.contains(udir_macro) && order.contains(f_macro));
+        assert_eq!(order.locus_order(udir_plain, f_plain), Some(Ordering::Less));
+        assert_eq!(order.locus_order(f_plain, udir_plain), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(udir_macro, f_macro), Some(Ordering::Less));
+        assert_eq!(order.locus_order(f_macro, udir_macro), Some(Ordering::Greater));
+        assert_locus_order_laws(&order, &[udir_plain, f_plain, udir_macro, f_macro]);
+    })
+    .expect("default-arg lambda compiles");
+
+    // 7. Plain inline member directive vs earlier/later namespace-scope functions.
+    let plain_member_src = "\
+namespace X {}
+void earlier();
+struct S { void m() { using namespace X; } };
+void later();
+";
+    with_tu_names("wp4760_tier2.cpp", plain_member_src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let earlier = find(DeclKind::Function, "earlier");
+        let s = find(DeclKind::CXXRecord, "S");
+        let later = find(DeclKind::Function, "later");
+        let udir = of_kind(tu, DeclKind::UsingDirective)[0];
+        assert!(order.contains(earlier) && order.contains(s) && order.contains(later));
+        assert!(!order.contains(udir));
+        assert_eq!(order.locus_order(udir, earlier), Some(Ordering::Greater));
+        assert_eq!(order.locus_order(earlier, udir), Some(Ordering::Less));
+        assert_eq!(order.locus_order(udir, later), Some(Ordering::Less));
+        assert_eq!(order.locus_order(later, udir), Some(Ordering::Greater));
+        assert_locus_order_laws(&order, &[earlier, s, later, udir]);
+    })
+    .expect("plain inline member compiles");
+}
+
+/// WP-4760 (`[basic.scope.pdecl]` for declaration order and loci;
+/// `[class.mem.general]` and `[dcl.enum]` for exempt regions; spec/ast.md §19):
+/// a seeded misorder in a collapsed macro region is caught by
+/// `DeclOrder::violations()`, and `violations()` uses the exact same membership
+/// as `contains()`.
+#[test]
+fn wp4760_violations_catches_seeded_misorder_in_collapsed_region() {
+    let parse_mut = |name: &str, src: &str| {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual(name, src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions { decl_extents: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, main, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (sm, tu)
+    };
+
+    // (a) Collapsed enum-base macro: clearing `order_exempt` on the directive
+    // simulates dropping the collapsed region; `violations()` catches `Enum`
+    // coming before `UsingDirective`.
+    let enum_src = "#define M(NAME) namespace legacy::detail { enum NAME : decltype([] { using namespace legacy::detail; return 0; }()) {}; }\nM(E)\n";
+    let (sm, mut tu) = parse_mut("seed_enum.cpp", enum_src);
+    assert!(tu.ast.decl_order_violations(&sm).is_empty());
+    let udir = of_kind(&tu, DeclKind::UsingDirective)[0];
+    tu.ast.decl_extents.get_mut(udir).expect("udir row").order_exempt = false;
+    assert!(tu.ast.decl_order(&sm).contains(udir));
+    let v = tu.ast.decl_order_violations(&sm);
+    assert!(
+        v.iter().any(|s| s.contains("Enum") && s.contains("UsingDirective")),
+        "expected violations() to catch seeded enum-base misorder, got: {v:?}"
+    );
+
+    // (b) Collapsed class-body macro: clearing `order_exempt` on the delayed
+    // directive and the later field catches `UsingDirective` coming before `Field`.
+    let cls_src =
+        "namespace X {}\n#define M struct S { void f() { using namespace X; } int later; };\nM\n";
+    let (sm, mut tu) = parse_mut("seed_cls.cpp", cls_src);
+    assert!(tu.ast.decl_order_violations(&sm).is_empty());
+    let udir = of_kind(&tu, DeclKind::UsingDirective)[0];
+    let field = of_kind(&tu, DeclKind::Field)[0];
+    tu.ast.decl_extents.get_mut(udir).expect("udir row").order_exempt = false;
+    tu.ast.decl_extents.get_mut(field).expect("field row").order_exempt = false;
+    let v = tu.ast.decl_order_violations(&sm);
+    assert!(
+        v.iter().any(|s| s.contains("UsingDirective") && s.contains("Field")),
+        "expected violations() to catch seeded class-body misorder, got: {v:?}"
+    );
+}

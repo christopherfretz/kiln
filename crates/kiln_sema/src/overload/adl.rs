@@ -40,13 +40,15 @@ pub(crate) use kiln_ast::assoc::is_class_kind;
 
 impl Sema<'_, '_> {
     /// The associated entities of type `t` ([basic.lookup.argdep]/3):
-    /// the finished-unit rule (`kiln_ast::assoc::add_type_associated`),
-    /// with `std::meta` found by sema's qualified lookup (using-directives
-    /// followed) and cached. Instantiating the associated class template
-    /// specializations is [`Self::adl_associated_set`]'s part.
+    /// the concrete-type rule (`kiln_ast::assoc::add_type_associated_concrete`,
+    /// matching clang's `[basic.lookup.argdep]/3.8` handling of function
+    /// templates in overload-set arguments), with `std::meta` found by sema's
+    /// qualified lookup (using-directives followed) and cached. Instantiating
+    /// the associated class template specializations is
+    /// [`Self::adl_associated_set`]'s part.
     pub(crate) fn assoc_type(&self, t: QualType, out: &mut AssocSet, depth: u32) {
         let meta = || self.std_meta_assoc();
-        kiln_ast::assoc::add_type_associated(&self.ast, t, out, depth, &meta);
+        kiln_ast::assoc::add_type_associated_concrete(&self.ast, t, out, depth, &meta);
     }
 
     /// `std::meta` and `std::meta::operators` once `<meta>` declared them

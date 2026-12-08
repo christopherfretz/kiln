@@ -3839,3 +3839,13 @@ mod member_declarators;
 mod wp4726;
 #[path = "ns_requal/wp4770.rs"]
 mod wp4770;
+#[path = "ns_requal/wp4775.rs"]
+mod wp4775;
+#[path = "ns_requal/wp4776.rs"]
+mod wp4776;
+#[path = "ns_requal/wp4777.rs"]
+mod wp4777;
+#[path = "ns_requal/wp4782.rs"]
+mod wp4782;
+#[path = "ns_requal/wp4784.rs"]
+mod wp4784;

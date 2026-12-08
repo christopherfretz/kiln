@@ -560,9 +560,11 @@ impl Sema<'_, '_> {
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
         self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
+        let keys_before = self.ast.written_refs.subst_key_len();
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
         if r.is_err() {
-            self.record_discarded_attempt(lookup, key, caller, memo_hit);
+            let was_repeat = key.is_some_and(|k| k.index() < keys_before);
+            self.record_discarded_attempt(lookup, key, caller, memo_hit, was_repeat);
         }
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());

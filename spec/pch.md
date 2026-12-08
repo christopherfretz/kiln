@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 271)
+u32 FORMAT_VERSION                      little-endian (now 276)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -302,6 +302,23 @@ pattern-relative coordinates for `SubstKind::Deduction` keys (spec/ast.md
 Version 271 (WP-4477) adds `TemplState::decl_type_spans`, the declarator
 type extents written-reference substitution uses (spec/sema-templates.md
 §5.8).
+
+Version 272 (WP-4773) adds `TemplateTables::dependent_using_owner`, the
+enclosing class whose dependent using-declaration an unqualified implicit
+`CXXDependentScopeMemberExpr` found at definition time (spec/ast.md §8.9).
+
+Version 273 (WP-4788) adds `frame: SpecMissFrame` (`Instantiation`, `Unknown`,
+`KeylessFrame`, `CommittedRepeat`, `DiscardedNoKey`) to `SpecMiss` in
+`WrittenRefsSection::spec_misses` (spec/ast.md §18.9.4, §18.9.5).
+
+Version 274 (WP-4760) adds `DeclExtent::order_exempt`, the parser-recorded
+declaration-order exemption flag (spec/ast.md §4.6, §19.2).
+
+Version 275 (WP-4786) carries dependent range-for definition-context
+ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
+still-dependent pattern origins (`stmt_pattern_origins`),
+`TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
+in `WrittenRefsSection` (spec/ast.md §18.15).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
