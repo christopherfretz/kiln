@@ -510,7 +510,7 @@ impl Sema<'_, '_> {
             self.fail_written_member_call(x, name, m.implicit && m.nns.is_none());
             return None;
         };
-        self.resolve_written_ref(x, d, Some(f), Some(m.naming));
+        self.resolve_written_member_call(x, d, f, m.naming, name, m.implicit && m.nns.is_none());
         let e = self.finish_member_winner(&m, d, f, loc);
         self.keep_template_id_end(x, e);
         self.ovl.resolved_member = Some(e);

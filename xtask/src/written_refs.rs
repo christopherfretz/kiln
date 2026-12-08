@@ -82,9 +82,13 @@ pub(crate) struct KindStats {
 pub(crate) struct CensusReport {
     pub files: u64,
     pub spec_misses: u64,
+    pub spec_misses_by_frame: BTreeMap<String, u64>,
     pub shadow_repeat_mismatches: u64,
     pub kinds: BTreeMap<String, KindStats>,
 }
+
+const SPEC_MISS_FRAMES: [&str; 5] =
+    ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
 
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
@@ -94,6 +98,14 @@ impl CensusReport {
         for line in output.lines() {
             if let Some(count) = line.strip_prefix("census-spec-misses ") {
                 self.spec_misses += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-spec-miss-frame ")
+                && let Some((frame, count)) = rest.split_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.spec_misses_by_frame.entry(frame.to_owned()).or_default() += n;
                 continue;
             }
             if let Some(count) = line.strip_prefix("census-shadow-repeat-mismatches ") {
@@ -202,6 +214,25 @@ impl CensusReport {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
         let _ = writeln!(out, "spec-misses={}", self.spec_misses);
+        let frames = if self.spec_misses_by_frame.is_empty() {
+            "none".to_owned()
+        } else {
+            let mut parts = Vec::new();
+            for frame in SPEC_MISS_FRAMES {
+                if let Some(&n) = self.spec_misses_by_frame.get(frame)
+                    && n != 0
+                {
+                    parts.push(format!("{frame} {n}"));
+                }
+            }
+            for (frame, &n) in &self.spec_misses_by_frame {
+                if n != 0 && !SPEC_MISS_FRAMES.contains(&frame.as_str()) {
+                    parts.push(format!("{frame} {n}"));
+                }
+            }
+            if parts.is_empty() { "none".to_owned() } else { parts.join("  ") }
+        };
+        let _ = writeln!(out, "spec-misses by frame:  {frames}");
         if self.shadow_repeat_mismatches != 0 {
             let _ = writeln!(out, "shadow-repeat-mismatches={}", self.shadow_repeat_mismatches);
         }
@@ -262,6 +293,21 @@ impl CensusReport {
         out
     }
 
+    fn parse_miss_frames(rest: &str, out: &mut BTreeMap<String, u64>) -> Result<(), String> {
+        let rest = rest.trim();
+        if rest == "none" {
+            return Ok(());
+        }
+        let mut it = rest.split_whitespace();
+        while let (Some(frame), Some(n)) = (it.next(), it.next()) {
+            let v: u64 = n.parse().map_err(|e| format!("bad miss frame count `{n}`: {e}"))?;
+            if v != 0 {
+                out.insert(frame.to_owned(), v);
+            }
+        }
+        Ok(())
+    }
+
     /// Parses a baseline written by [`Self::format_text`].
     pub(crate) fn parse_text(text: &str) -> Result<Self, String> {
         let mut rep = CensusReport::default();
@@ -275,6 +321,8 @@ impl CensusReport {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
             } else if let Some(v) = line.strip_prefix("spec-misses=") {
                 rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
+            } else if let Some(rest) = line.strip_prefix("spec-misses by frame:") {
+                Self::parse_miss_frames(rest, &mut rep.spec_misses_by_frame)?;
             } else if let Some(v) = line.strip_prefix("shadow-repeat-mismatches=") {
                 rep.shadow_repeat_mismatches = v
                     .parse()
@@ -367,6 +415,13 @@ impl CensusReport {
                 "{name}: shadow-repeat-mismatches rose from {} to {}",
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
+        }
+        for frame in ["instantiation", "unknown"] {
+            let g = self.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
+            let b = baseline.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
+            if g > b {
+                errs.push(format!("{name}: spec-miss frame `{frame}` rose from {b} to {g}"));
+            }
         }
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
@@ -815,12 +870,19 @@ census kind=partial complete=0 no_account=0 unaccounted=3 foreign=1 expanded=0 n
 census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked_attempt=1
 census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
 census-spec-misses 3
+census-spec-miss-frame instantiation 1
+census-spec-miss-frame discarded-no-key 2
 census-spec-misses 2
+census-spec-miss-frame committed-repeat 1
+census-spec-miss-frame discarded-no-key 1
 census-shadow-repeat-mismatches 1
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
         assert_eq!(rep.spec_misses, 5);
+        assert_eq!(rep.spec_misses_by_frame.get("instantiation").copied(), Some(1));
+        assert_eq!(rep.spec_misses_by_frame.get("committed-repeat").copied(), Some(1));
+        assert_eq!(rep.spec_misses_by_frame.get("discarded-no-key").copied(), Some(3));
         assert_eq!(rep.shadow_repeat_mismatches, 1);
         assert_eq!(rep.kinds["alias"].failed, 1);
         assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);

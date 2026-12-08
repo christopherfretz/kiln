@@ -178,7 +178,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// for using-declarations' qualifier start locations.
 /// Version 180 (WP-4773) adds `COLD_USING_OWNER` (bit 23) carrying
 /// `TemplateTables::dependent_using_owner`.
-pub(crate) const IMAGE_VERSION: u32 = 180;
+/// Version 181 (WP-4788) carries the `SpecMissFrame` discriminant byte on each
+/// `spec_misses` record in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 181;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

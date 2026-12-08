@@ -243,6 +243,7 @@ impl Sema<'_, '_> {
             Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
+        let keys_before = self.ast.written_refs.subst_key_len();
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -265,7 +266,8 @@ impl Sema<'_, '_> {
         });
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
-            self.record_discarded_partial(lookup, key, caller);
+            let was_repeat = key.is_some_and(|k| k.index() < keys_before);
+            self.record_discarded_partial(lookup, key, caller, was_repeat);
         }
         r
     }

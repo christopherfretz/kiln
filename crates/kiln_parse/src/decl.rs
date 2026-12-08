@@ -3181,8 +3181,15 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
-        let fixed =
-            if keyword == TagKeyword::Enum && base_allowed { self.parse_enum_base() } else { None };
+        let fixed = if keyword == TagKeyword::Enum && base_allowed {
+            if name.is_some() {
+                self.with_decl_order_exempt(Self::parse_enum_base)
+            } else {
+                self.parse_enum_base()
+            }
+        } else {
+            None
+        };
         let is_class = keyword != TagKeyword::Enum;
         if is_class
             && !qual_failed
