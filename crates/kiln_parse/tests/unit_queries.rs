@@ -703,15 +703,11 @@ fn associated_entities_dependent_nested_args_and_controls() {
         vec![("box_ns".to_owned(), strs(&["Box"])), ("legacy".to_owned(), strs(&["Pair"]))]
     );
 
-    // Pack expansion inside template args (`Tuple<box_ns::Box<Ts>...>`): WP-4926
-    // applies [basic.lookup.argdep]/3 to the pack's pattern, so both `legacy`
-    // (`Tuple`) and `box_ns` (`Box`) are associated.
+    // Pack expansion inside template args (`Tuple<box_ns::Box<Ts>...>`): empty pack drops `Box`,
+    // so only `legacy` (`Tuple`) is guaranteed.
     let s11 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 11));
-    assert_eq!(u.format_assoc(&s11), (strs(&["box_ns", "legacy"]), vec![], vec![]));
-    assert_eq!(
-        u.assoc_bringers(&s11),
-        vec![("box_ns".to_owned(), strs(&["Box"])), ("legacy".to_owned(), strs(&["Tuple"]))]
-    );
+    assert_eq!(u.format_assoc(&s11), (strs(&["legacy"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s11), vec![("legacy".to_owned(), strs(&["Tuple"]))]);
 
     // Concrete template-template argument (`Apply<box_ns::Box, T>`).
     let s12 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 12));
@@ -1003,11 +999,11 @@ fn associated_entities_inline_namespace_linkage_and_export_wrappers() {
     assert_eq!(um.assoc_bringers(&s_mod), um.assoc_bringers(&s_mod_conc));
 }
 
-/// WP-4851 / WP-4926 ([basic.lookup.argdep]/3.2, [namespace.def]/7): nested
-/// dependent template-id arguments (plain, inline, nested inline, compound
-/// wrappers, defaulted concrete args, and pack expansions) contribute their
-/// pattern's entities and match their concrete specializations, while
-/// `TTP<Box<T>>`, `T`, and `typename T::Inner` contribute nothing.
+/// WP-4851 ([basic.lookup.argdep]/3.2, [namespace.def]/7): nested dependent
+/// template-id arguments (plain, inline, nested inline, compound wrappers,
+/// defaulted concrete args) contribute all guaranteed entities and match their
+/// concrete specializations, while pack expansions, `TTP<Box<T>>`, `T`, and
+/// `typename T::Inner` contribute nothing.
 #[test]
 fn associated_entities_dependent_template_args_and_controls() {
     let u = parse(
@@ -1069,7 +1065,7 @@ fn associated_entities_dependent_template_args_and_controls() {
         &["DefTag"],
         &[("def_ns", &["DefTag"]), ("other", &["W"]), ("plain_ns", &["DBox"])],
     );
-    check(6, &["other", "plain_ns"], &[], &[("other", &["WPack"]), ("plain_ns", &["PBox"])]);
+    check(6, &["other"], &[], &[("other", &["WPack"])]);
     for idx in [7, 8, 9] {
         check(idx, &[], &[], &[]);
     }
@@ -1081,10 +1077,10 @@ fn associated_entities_dependent_template_args_and_controls() {
     }
 }
 
-/// WP-4851 / WP-4926 ([basic.lookup.argdep]/3.3, C++23 /3.2; [namespace.def]/7):
+/// WP-4851 ([basic.lookup.argdep]/3.3, C++23 /3.2; [namespace.def]/7):
 /// expanded and variadic alias templates in dependent arguments contribute only
-/// the aliased type's entities (never `alias_ns` or dropped args; pack-expansion
-/// arguments contribute their pattern's entities).
+/// the aliased type's guaranteed entities (never `alias_ns`, dropped args, or
+/// pack expansions).
 #[test]
 fn associated_entities_dependent_alias_template_args() {
     let u = parse(
@@ -1156,25 +1152,19 @@ fn associated_entities_dependent_alias_template_args() {
         &[("extra_ns", &["Tag"]), ("legacy", &["Tuple"]), ("v1", &["Tuple"])],
     );
     check(5, &["legacy", "v1"], &[], &[("legacy", &["Tuple"]), ("v1", &["Tuple"])]);
-    check(
-        6,
-        &["legacy", "other", "v1"],
-        &[],
-        &[("legacy", &["Box"]), ("other", &["WPack"]), ("v1", &["Box"])],
-    );
+    check(6, &["other"], &[], &[("other", &["WPack"])]);
     check(7, &["other"], &[], &[("other", &["W"])]);
     check(8, &["other"], &[], &[("other", &["W"])]);
     check(9, &[], &[], &[]);
     check(10, &[], &[], &[]);
 }
 
-/// WP-4851 / WP-4926 (C++26 [basic.lookup.argdep]/3.3, C++23 /3.2;
+/// WP-4851 (C++26 [basic.lookup.argdep]/3.3, C++23 /3.2;
 /// [temp.arg.template]/1): type template template arguments associate both
 /// class templates and alias templates (plain, inline-namespace, member,
-/// using-declared, guaranteed dependent member type templates, and template
-/// template pack expansions of them) while excluding conflicting member
-/// specializations and bare template template parameter packs, with
-/// dependent/concrete agreement.
+/// using-declared, and guaranteed dependent member type templates) while
+/// excluding conflicting member specializations and unexpanded template
+/// template pack expansions, with dependent/concrete agreement.
 #[test]
 fn associated_entities_dependent_template_template_args() {
     let u = parse(
@@ -1256,7 +1246,7 @@ fn associated_entities_dependent_template_template_args() {
     );
     check(11, &["alias_ns", "other"], &[], &[("alias_ns", &["BoxAlias"]), ("other", &["WT"])]);
     check(12, &["other"], &[], &[("other", &["WTPack"])]);
-    check(13, &["other", "plain_ns"], &[], &[("other", &["WTPack"]), ("plain_ns", &["PInner"])]);
+    check(13, &["other"], &[], &[("other", &["WTPack"])]);
     check(
         14,
         &["legacy", "other", "v1"],
@@ -1335,10 +1325,12 @@ fn associated_entities_p2841_var_and_concept_template_args() {
     }
 }
 
-/// WP-4926 ([basic.lookup.argdep]/3): pack-expansion types (`PackExpansion`)
-/// contribute the associated entities of their pattern across function
-/// parameter packs, compound wrappers, member pointers, function-pointer
-/// parameter packs, and nested pack expansions.
+/// WP-4926 ([basic.lookup.argdep]/3): top-level pack expansions (function
+/// parameter packs) contribute the guaranteed associated entities of their
+/// pattern per bound argument across compound wrappers, member pointers, and
+/// function-pointer parameter packs, while nested pack expansions inside
+/// function types (`int (*)(Box<Ts>...)`, `int(const Box<Ts>&...)`) contribute
+/// nothing because an empty pack drops them.
 #[test]
 fn associated_entities_pack_expansion_parameters_and_compounds() {
     let u = parse(
@@ -1386,14 +1378,16 @@ fn associated_entities_pack_expansion_parameters_and_compounds() {
     assert_eq!(s_only.enums, s_single.enums);
     assert_eq!(s_only.bringers_by_namespace(), s_single.bringers_by_namespace());
 
-    // Function type of `only` itself also finds `json` (`Box`).
+    // Function type `int(const Box<Ts>&...)` itself can specialize to `int()`
+    // when `Ts = {}`, so it must NOT contribute `Box` / `json`.
     let only_ft = u.one(DeclKind::FunctionTemplate, "only");
     let only_pat = u.ast.template_info(only_ft).and_then(|i| i.pattern).expect("only pattern");
     let s_only_fn =
         associated_entities_with_bringers(&u.ast, u.ast.decls.get(only_pat).ty().expect("fn ty"));
-    assert_eq!(s_only_fn.namespaces, vec![json_ns]);
-    assert_eq!(s_only_fn.bringers_by_namespace(), vec![vec![box_ct]]);
+    assert!(s_only_fn.namespaces.is_empty() && s_only_fn.classes.is_empty());
+    assert!(s_only_fn.bringers_by_namespace().is_empty());
 
+    // Function parameter packs (guaranteed per bound element) contribute `json` (`Box`).
     for fn_name in [
         "p_lref",
         "p_rref",
@@ -1408,25 +1402,31 @@ fn associated_entities_pack_expansion_parameters_and_compounds() {
         "p_fn_param",
         "p_fn_ret",
         "p_mptr_cls",
-        "p_fnptr_only_pack",
     ] {
         u.check_fn_param(fn_name, 0, &["json"], &[], &[("json", &["Box"])]);
     }
-    for fn_name in ["p_mptr_both", "p_fnptr_inner_pack", "p_nested"] {
-        u.check_fn_param(
-            fn_name,
-            0,
-            &["json", "other"],
-            &[],
-            &[("json", &["Box"]), ("other", &["Other"])],
-        );
+    u.check_fn_param(
+        "p_mptr_both",
+        0,
+        &["json", "other"],
+        &[],
+        &[("json", &["Box"]), ("other", &["Other"])],
+    );
+
+    // Function-type pack (`int (*)(Box<Ts>...)`): empty pack yields `int(*)()`,
+    // so it contributes nothing; `Box<T> (*)(Other<Us>...)` and
+    // `Box<Ts> (*...fn)(Other<Us>...)` contribute ONLY `json` (`Box`), NOT `other`.
+    u.check_fn_param("p_fnptr_only_pack", 0, &[], &[], &[]);
+    for fn_name in ["p_fnptr_inner_pack", "p_nested"] {
+        u.check_fn_param(fn_name, 0, &["json"], &[], &[("json", &["Box"])]);
     }
 }
 
-/// WP-4926 ([basic.lookup.argdep]/3): template-argument packs, alias/`decltype`/
-/// `__typeof_unqual__` packs, inline namespaces, concrete enclosing classes,
-/// dependent member types, conflicting member specializations, and bare
-/// parameter-pack negative controls.
+/// WP-4926 ([basic.lookup.argdep]/3): template-argument packs (empty pack
+/// drops pack-dependent args while keeping the outer template),
+/// alias/`decltype`/`__typeof_unqual__` packs, inline namespaces, concrete
+/// enclosing classes, dependent member types, conflicting member
+/// specializations, and bare parameter-pack negative controls.
 #[test]
 fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
     let u = parse(
@@ -1437,6 +1437,7 @@ fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
                enum class Kind { A };\n\
                template<class U> struct Nested {};\n\
              };\n\
+             template<class... Xs> struct VBox {};\n\
            }\n\
            inline namespace v1 { template<class T> struct InlBox {}; }\n\
          }\n\
@@ -1466,7 +1467,8 @@ fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
            const other::Outer<legacy::json::Box<Ts>...>&, const other::Outer<Ts...>&,\n\
            const other::Outer<const legacy::json::Box<Ts>&...>&,\n\
            const other::Outer<legacy::json::Box<Ts>..., other::Other<Us>...>&,\n\
-           const other::WTPack<spec_ns::Special<Ts>::template Nested...>&\n\
+           const other::WTPack<spec_ns::Special<Ts>::template Nested...>&,\n\
+           const legacy::json::VBox<Ts...>&\n\
          );\n\
          template<class... Ts> void p_alias_decl(\n\
            alias_ns::Alias<Ts>..., alias_ns::ConstRefAlias<Ts>..., alias_ns::IdAlias<Ts>...,\n\
@@ -1486,14 +1488,14 @@ fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
          );\n",
     );
 
-    let jo = &[("json", &["Box"][..]), ("other", &["Outer"][..])];
-    for idx in [0, 2] {
-        u.check_fn_param("p_targ_packs", idx, &["json", "other"], &[], jo);
+    // Template-argument packs (`Outer<Box<Ts>...>`, etc.): empty pack drops
+    // pack-dependent entities, so ONLY the outer class template is guaranteed.
+    for idx in 0..=3 {
+        u.check_fn_param("p_targ_packs", idx, &["other"], &[], &[("other", &["Outer"])]);
     }
-    u.check_fn_param("p_targ_packs", 1, &["other"], &[], &[("other", &["Outer"])]);
-    let joo = &[("json", &["Box"][..]), ("other", &["Other", "Outer"][..])];
-    u.check_fn_param("p_targ_packs", 3, &["json", "other"], &[], joo);
     u.check_fn_param("p_targ_packs", 4, &["other"], &[], &[("other", &["WTPack"])]);
+    // `VBox<Ts...>` still guarantees `VBox` / `json` even when `Ts` is empty.
+    u.check_fn_param("p_targ_packs", 5, &["json"], &[], &[("json", &["VBox"])]);
 
     for idx in [0, 1, 5] {
         u.check_fn_param("p_alias_decl", idx, &["json"], &[], &[("json", &["Box"])]);
@@ -1518,40 +1520,34 @@ fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
     }
 }
 
-/// WP-4926: C++26 pack indexing (`PackIndexing`) and partially-substituted
-/// packs (`SubstTemplateTypeParmPack`, `SubstTemplateTemplateParmPack`).
+/// WP-4926: C++26 pack indexing (`PackIndexing`) computes the intersection of
+/// guaranteed associated entities across every element of a substituted pack.
 #[test]
-fn associated_entities_pack_indexing_and_partial_subst_packs() {
+fn associated_entities_pack_indexing_intersection() {
     let u = parse(
-        "namespace a { struct A {}; template<class T> struct BoxA {}; }\n\
-         namespace b { struct B {}; template<class T> struct BoxB {}; }\n\
-         namespace alias_ns { template<class T> using IdAlias = T; }\n\
+        "namespace a {\n\
+           struct A {};\n\
+           struct A2 {};\n\
+           struct DerivedA : A {};\n\
+         }\n\
+         namespace b { struct B {}; }\n\
          namespace box_ns { template<class T> struct Box {}; }\n\
-         namespace other { template<template<class> class... TTs> struct WTPack {}; }\n\
          template<class... Ts> void f_pi(Ts...[0], const box_ns::Box<Ts...[0]>&);\n\
          template<class... Ts> struct S {\n\
            using First = Ts...[0];\n\
            First first_val;\n\
-           template<class... Us> void g_type_pack(void (*...fn)(Ts, Us));\n\
            template<int I> void h_idx_pack(Ts...[I]);\n\
+           template<int I> void hb_idx_pack(const box_ns::Box<Ts...[I]>&);\n\
+           template<int... Is> void h_idx_param_pack(Ts...[Is]...);\n\
          };\n\
          template<class... Ts> struct SEmpty {\n\
-           template<class... Us> void g_empty_pack(void (*...fn)(Ts, Us));\n\
+           template<int I> void h_empty_idx(Ts...[I]);\n\
          };\n\
-         template<template<class> class... TTs> struct ST {\n\
-           template<class... Us> void g_tt_spec(TTs<Us>...);\n\
-           template<template<class> class... UTTs> void g_tt_arg(\n\
-             const other::WTPack<TTs...>&, const other::WTPack<TTs..., UTTs...>&\n\
-           );\n\
-         };\n\
-         template<template<class> class... TTs> struct STAlias {\n\
-           template<class... Us> void g_tt_alias(TTs<Us>...);\n\
-           template<template<class> class... UTTs> void g_tt_alias_arg(\n\
-             const other::WTPack<TTs..., UTTs...>&\n\
-           );\n\
-         };\n\
-         S<a::A, b::B> s_ab; SEmpty<> s_empty;\n\
-         ST<a::BoxA, b::BoxB> st_ab; STAlias<alias_ns::IdAlias> st_alias;\n",
+         S<a::A, b::B> s_ab;\n\
+         S<a::A, a::A2> s_same_ns;\n\
+         S<a::A, a::A> s_same_cls;\n\
+         S<a::A, a::DerivedA> s_derived;\n\
+         SEmpty<> s_empty;\n",
     );
 
     u.check_fn_param("f_pi", 0, &[], &[], &[]);
@@ -1578,16 +1574,90 @@ fn associated_entities_pack_indexing_and_partial_subst_packs() {
         .expect("first_val");
     check_ty(u.ast.decls.get(first_field).ty().unwrap(), &["a"], &["A"], &[("a", &["A"])], "first");
 
-    // Partially-substituted type packs & empty pack.
-    for fn_name in ["g_type_pack", "h_idx_pack"] {
-        check_ty(
-            u.spec_member_param("s_ab", fn_name, 0),
-            &["a", "b"],
-            &["A", "B"],
-            &[("a", &["A"]), ("b", &["B"])],
-            fn_name,
-        );
-    }
+    // Disjoint elements (`S<a::A, b::B>`): empty intersection (`Box<Ts...[I]>` -> only `box_ns`).
+    check_ty(u.spec_member_param("s_ab", "h_idx_pack", 0), &[], &[], &[], "idx_disjoint");
+    check_ty(
+        u.spec_member_param("s_ab", "hb_idx_pack", 0),
+        &["box_ns"],
+        &[],
+        &[("box_ns", &["Box"])],
+        "idx_disjoint_box",
+    );
+    check_ty(u.spec_member_param("s_ab", "h_idx_param_pack", 0), &[], &[], &[], "idx_pp_disjoint");
+
+    // Same namespace, different classes (`S<a::A, a::A2>`): shared namespace `a` (fallback bringer).
+    let a_ns = &[("a", &["a"][..])];
+    check_ty(u.spec_member_param("s_same_ns", "h_idx_pack", 0), &["a"], &[], a_ns, "idx_same_ns");
+    check_ty(
+        u.spec_member_param("s_same_ns", "hb_idx_pack", 0),
+        &["a", "box_ns"],
+        &[],
+        &[("a", &["a"]), ("box_ns", &["Box"])],
+        "idx_same_ns_box",
+    );
+    check_ty(
+        u.spec_member_param("s_same_ns", "h_idx_param_pack", 0),
+        &["a"],
+        &[],
+        a_ns,
+        "idx_pp_same_ns",
+    );
+
+    // Same class (`S<a::A, a::A>`) and shared base (`S<a::A, a::DerivedA>`): class `A` + ns `a`.
+    let a_cls = &[("a", &["A"][..])];
+    check_ty(u.spec_member_param("s_same_cls", "h_idx_pack", 0), &["a"], &["A"], a_cls, "same_cls");
+    check_ty(u.spec_member_param("s_derived", "h_idx_pack", 0), &["a"], &["A"], a_cls, "derived");
+
+    // Empty pack (`SEmpty<>`): empty.
+    check_ty(u.spec_member_param("s_empty", "h_empty_idx", 0), &[], &[], &[], "idx_empty");
+}
+
+/// WP-4926: partially-substituted packs (`SubstTemplateTypeParmPack`,
+/// `SubstTemplateTemplateParmPack`) inside top-level parameter packs and
+/// template argument lists.
+#[test]
+fn associated_entities_pack_indexing_and_partial_subst_packs() {
+    let u = parse(
+        "namespace a { struct A {}; template<class T> struct BoxA {}; }\n\
+         namespace b { struct B {}; template<class T> struct BoxB {}; }\n\
+         namespace alias_ns { template<class T> using IdAlias = T; }\n\
+         namespace other { template<template<class> class... TTs> struct WTPack {}; }\n\
+         template<class... Ts> struct S {\n\
+           template<class... Us> void g_type_pack(void (*...fn)(Ts, Us));\n\
+         };\n\
+         template<class... Ts> struct SEmpty {\n\
+           template<class... Us> void g_empty_pack(void (*...fn)(Ts, Us));\n\
+         };\n\
+         template<template<class> class... TTs> struct ST {\n\
+           template<class... Us> void g_tt_spec(TTs<Us>...);\n\
+           template<template<class> class... UTTs> void g_tt_arg(\n\
+             const other::WTPack<TTs...>&, const other::WTPack<TTs..., UTTs...>&\n\
+           );\n\
+         };\n\
+         template<template<class> class... TTs> struct STAlias {\n\
+           template<class... Us> void g_tt_alias(TTs<Us>...);\n\
+           template<template<class> class... UTTs> void g_tt_alias_arg(\n\
+             const other::WTPack<TTs..., UTTs...>&\n\
+           );\n\
+         };\n\
+         S<a::A, b::B> s_ab; SEmpty<> s_empty;\n\
+         ST<a::BoxA, b::BoxB> st_ab; STAlias<alias_ns::IdAlias> st_alias;\n",
+    );
+
+    let check_ty = |ty: QualType, ns: &[&str], cls: &[&str], br: &[(&str, &[&str])], tag: &str| {
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "{tag} assoc");
+        let exp: Vec<_> = br.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "{tag} bringers");
+    };
+
+    check_ty(
+        u.spec_member_param("s_ab", "g_type_pack", 0),
+        &["a", "b"],
+        &["A", "B"],
+        &[("a", &["A"]), ("b", &["B"])],
+        "g_type_pack",
+    );
     check_ty(u.spec_member_param("s_empty", "g_empty_pack", 0), &[], &[], &[], "empty_pack");
 
     // Partially-substituted template template packs (class templates vs alias templates).
@@ -1650,17 +1720,24 @@ fn associated_entities_pack_expansion_concrete_mode_and_pch_roundtrip() {
         assert!(s_conc.namespaces.is_empty() && s_conc.classes.is_empty(), "{fn_name} concrete");
     }
 
+    // Function type `void(const Tag&, const Box<Ts>&...)`: only `Tag` is
+    // guaranteed across every specialization (`Ts = {}` yields `void(const Tag&)`).
+    // Querying parameter 1 (`const Box<Ts>&...`) directly yields `json` (`Box`)
+    // in dependent mode and nothing in concrete mode.
     let mixed_ft = u.one(DeclKind::FunctionTemplate, "f_mixed");
     let mixed_pat = u.ast.template_info(mixed_ft).and_then(|i| i.pattern).expect("pattern");
     let mixed_ty = u.ast.decls.get(mixed_pat).ty().expect("fn ty");
     let s_mixed_dep = associated_entities_with_bringers(&u.ast, mixed_ty);
-    assert_eq!(
-        u.format_assoc(&s_mixed_dep),
-        (strs(&["concrete_ns", "json"]), strs(&["Tag"]), vec![])
-    );
+    assert_eq!(u.format_assoc(&s_mixed_dep), (strs(&["concrete_ns"]), strs(&["Tag"]), vec![]));
     let mut s_mixed_conc = AssocSet::with_bringers();
     add_type_associated_concrete(&u.ast, mixed_ty, &mut s_mixed_conc, 0, &|| std_meta(&u.ast));
     assert_eq!(u.format_assoc(&s_mixed_conc), (strs(&["concrete_ns"]), strs(&["Tag"]), vec![]));
+    u.check_fn_param("f_mixed", 1, &["json"], &[], &[("json", &["Box"])]);
+    let mut s_p1_conc = AssocSet::with_bringers();
+    add_type_associated_concrete(&u.ast, u.fn_param_type("f_mixed", 1), &mut s_p1_conc, 0, &|| {
+        std_meta(&u.ast)
+    });
+    assert!(s_p1_conc.namespaces.is_empty() && s_p1_conc.classes.is_empty());
 
     // Sema ADL guard: pack-expansion overload-set arg must stay ill-formed (matching Clang 19/22).
     let i = Arc::new(Interner::new());
@@ -1776,6 +1853,9 @@ fn associated_entities_pack_expansion_bmi_roundtrip() {
     let (u_imp, _, _, imports) = parse_mod(consumer, false, vec![("pack_assoc".to_owned(), bmi)]);
     assert_eq!(imports, vec![None], "module import must use native BMI image without replay");
 
+    u_imp.check_fn_param("only", 0, &["json"], &[], &[("json", &["Box"])]);
+    u_imp.check_fn_param("f_bmi", 0, &["json"], &[], &[("json", &["Box"])]);
+    u_imp.check_fn_param("f_bmi", 1, &["other"], &[], &[("other", &["Outer"])]);
     for (fn_name, idx) in [("only", 0), ("f_bmi", 0), ("f_bmi", 1)] {
         let orig = associated_entities_with_bringers(&u_mod.ast, u_mod.fn_param_type(fn_name, idx));
         let imp = associated_entities_with_bringers(&u_imp.ast, u_imp.fn_param_type(fn_name, idx));

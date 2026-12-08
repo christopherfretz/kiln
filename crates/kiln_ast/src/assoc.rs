@@ -101,15 +101,20 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 /// The associated namespaces, classes and enumerations of type `t` on the
 /// finished unit ([basic.lookup.argdep]/3).
 ///
-/// For dependent types — such as a dependent class template specialization
+/// For dependent types whose associated entities are guaranteed across every
+/// specialization — such as a dependent class template specialization
 /// (`const ErrorOr<T>&`, [basic.lookup.argdep]/3.2), a nested class/enum of
-/// a known class template (`typename Outer<T>::Inner`), or a pack expansion
-/// (`const Box<Ts>&...`, `Outer<Box<Ts>...>`, whose associated entities are
-/// those of its pattern) — the pattern's namespace(s) (with inline-namespace
-/// transparency and the class template or nested member as bringer) and
-/// template-argument entities are included, while bare template parameters
-/// (`T`, `Ts...`) and dependent member names on unknown types
-/// (`typename T::Inner`) contribute nothing.
+/// a known class template (`typename Outer<T>::Inner`), a top-level pack
+/// expansion (`const Box<Ts>&...`, where every argument bound to the parameter
+/// pack has the pattern's type and an empty pack binds no argument), or an
+/// unexpanded C++26 pack index over a partially-substituted pack (`Ts...[I]`,
+/// contributing only the intersection shared by every element) — the
+/// guaranteed namespace(s) (with inline-namespace transparency and the class
+/// template or nested member as bringer) and any guaranteed template-argument
+/// entities are included. Bare template parameters (`T`, `Ts...`), dependent
+/// member names on unknown types (`typename T::Inner`), and nested unexpanded
+/// pack expansions inside template argument lists (`Outer<Box<Ts>...>`) or
+/// function types (`int (*)(Box<Ts>...)`) contribute nothing.
 ///
 /// What the finished unit cannot answer (spec/ast.md §29.2): an associated
 /// class template specialization that was never instantiated has no
@@ -120,7 +125,7 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 pub fn associated_entities(ast: &Ast, t: QualType) -> AssocSet {
     let mut out = AssocSet::default();
     let meta = || std_meta(ast);
-    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0);
+    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0, true);
     out
 }
 
@@ -129,16 +134,17 @@ pub fn associated_entities(ast: &Ast, t: QualType) -> AssocSet {
 pub fn associated_entities_with_bringers(ast: &Ast, t: QualType) -> AssocSet {
     let mut out = AssocSet::with_bringers();
     let meta = || std_meta(ast);
-    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0);
+    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0, true);
     out
 }
 
 /// Adds the associated entities of type `t` to `out`, at recursion depth
 /// `depth` (0 for an argument's type; [`MAX_ASSOC_DEPTH`]). `meta`
 /// resolves `std::meta` the first time a `std::meta::info` is met (it is
-/// called again for each one). Includes guaranteed contributions from
-/// dependent class template specializations and nested members of known class
-/// templates ([basic.lookup.argdep]/3.2).
+/// called again for each one). Includes contributions guaranteed across every
+/// specialization from dependent class template specializations, nested
+/// members of known class templates, top-level pack expansions (per bound
+/// argument), and C++26 pack-index intersections ([basic.lookup.argdep]/3.2).
 pub fn add_type_associated(
     ast: &Ast,
     t: QualType,
@@ -146,7 +152,7 @@ pub fn add_type_associated(
     depth: u32,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta, include_dependent: true }.add_type(t, out, depth);
+    Assoc { ast, meta, include_dependent: true }.add_type(t, out, depth, true);
 }
 
 /// Like [`add_type_associated`], restricted to concrete non-dependent types
@@ -160,7 +166,7 @@ pub fn add_type_associated_concrete(
     depth: u32,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta, include_dependent: false }.add_type(t, out, depth);
+    Assoc { ast, meta, include_dependent: false }.add_type(t, out, depth, false);
 }
 
 /// `std::meta` and `std::meta::operators` as the unit's lookup tables
@@ -384,11 +390,8 @@ impl Assoc<'_> {
         let ast = self.ast;
         for a in ast.types.args(l) {
             match a.view() {
-                ArgView::Type(t) => self.add_type(t, out, depth + 1),
+                ArgView::Type(t) => self.add_type(t, out, depth + 1, false),
                 ArgView::Template(n) => self.add_template_arg(n, out, depth),
-                ArgView::TemplateExpansion { name, .. } if self.include_dependent => {
-                    self.add_template_arg(name, out, depth);
-                }
                 ArgView::Pack(p) => self.add_args(p, out, depth + 1),
                 _ => {}
             }
@@ -786,7 +789,152 @@ impl Assoc<'_> {
         }
     }
 
-    fn add_type(&self, t: QualType, out: &mut AssocSet, depth: u32) {
+    /// Flattens a substituted type parameter pack's argument list into its
+    /// element types, returning `false` if any entry is non-type or exceeds
+    /// [`MAX_ASSOC_DEPTH`].
+    fn collect_pack_type_elements(
+        &self,
+        l: ArgListId,
+        out: &mut Vec<QualType>,
+        depth: u32,
+    ) -> bool {
+        if depth > MAX_ASSOC_DEPTH {
+            return false;
+        }
+        for a in self.ast.types.args(l) {
+            match a.view() {
+                ArgView::Type(t) => out.push(t),
+                ArgView::Pack(inner) => {
+                    if !self.collect_pack_type_elements(inner, out, depth + 1) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// [basic.lookup.argdep]/3 for an unexpanded C++26 pack index
+    /// (`Ts...[I]`): only the entities guaranteed across EVERY element of a
+    /// partially-substituted pack (the intersection across elements) are
+    /// guaranteed across every specialization. An unexpanded or empty pack
+    /// contributes nothing.
+    fn add_pack_indexing(&self, pattern: QualType, out: &mut AssocSet, depth: u32) {
+        if depth > MAX_ASSOC_DEPTH {
+            return;
+        }
+        let TypeView::SubstTemplateTypeParmPack { pack, .. } =
+            self.ast.types.canonical_view(pattern)
+        else {
+            return;
+        };
+        let mut elems = Vec::new();
+        if !self.collect_pack_type_elements(pack, &mut elems, depth + 1) || elems.is_empty() {
+            return;
+        }
+
+        let eval_elem = |ty: QualType| {
+            let mut s =
+                if out.track_bringers { AssocSet::with_bringers() } else { AssocSet::default() };
+            self.add_type(ty, &mut s, depth + 1, false);
+            s
+        };
+
+        let mut common = eval_elem(elems[0]);
+        let mut ns_bringers =
+            if out.track_bringers { common.bringers_by_namespace() } else { Vec::new() };
+
+        for &ty in &elems[1..] {
+            if common.namespaces.is_empty() && common.classes.is_empty() && common.enums.is_empty()
+            {
+                return;
+            }
+            let next = eval_elem(ty);
+            if out.track_bringers {
+                let next_bringers = next.bringers_by_namespace();
+                let mut kept_ns = Vec::with_capacity(common.namespaces.len());
+                let mut kept_br = Vec::with_capacity(ns_bringers.len());
+                for (n, mut br) in common.namespaces.into_iter().zip(ns_bringers) {
+                    if let Some(pos) = next.namespaces.iter().position(|&x| x == n) {
+                        let nb = &next_bringers[pos];
+                        br.retain(|b| nb.contains(b));
+                        kept_ns.push(n);
+                        kept_br.push(br);
+                    }
+                }
+                common.namespaces = kept_ns;
+                ns_bringers = kept_br;
+            } else {
+                common.namespaces.retain(|n| next.namespaces.contains(n));
+            }
+            common.classes.retain(|c| next.classes.contains(c));
+            common.enums.retain(|e| next.enums.contains(e));
+            common.expanded.retain(|c| next.expanded.contains(c));
+            common.bases_expanded.retain(|c| next.bases_expanded.contains(c));
+        }
+
+        Self::merge_assoc_intersection(out, common, ns_bringers);
+    }
+
+    fn merge_assoc_intersection(
+        out: &mut AssocSet,
+        common: AssocSet,
+        ns_bringers: Vec<Vec<DeclId>>,
+    ) {
+        for c in common.classes {
+            if !out.classes.contains(&c) {
+                out.classes.push(c);
+            }
+        }
+        for c in common.expanded {
+            if !out.expanded.contains(&c) {
+                out.expanded.push(c);
+            }
+        }
+        for c in common.bases_expanded {
+            if !out.bases_expanded.contains(&c) {
+                out.bases_expanded.push(c);
+            }
+        }
+        for e in common.enums {
+            if !out.enums.contains(&e) {
+                out.enums.push(e);
+            }
+        }
+        if out.track_bringers {
+            for (n, br) in common.namespaces.into_iter().zip(ns_bringers) {
+                let idx = if let Some(i) = out.namespaces.iter().position(|&x| x == n) {
+                    i
+                } else {
+                    let i = out.namespaces.len();
+                    out.namespaces.push(n);
+                    i
+                };
+                if br.is_empty() {
+                    let pair = (idx as u32, n);
+                    if !out.ns_bringers.contains(&pair) {
+                        out.ns_bringers.push(pair);
+                    }
+                } else {
+                    for b in br {
+                        let pair = (idx as u32, b);
+                        if !out.ns_bringers.contains(&pair) {
+                            out.ns_bringers.push(pair);
+                        }
+                    }
+                }
+            }
+        } else {
+            for n in common.namespaces {
+                if !out.namespaces.contains(&n) {
+                    out.namespaces.push(n);
+                }
+            }
+        }
+    }
+
+    fn add_type(&self, t: QualType, out: &mut AssocSet, depth: u32, allow_pack_expansion: bool) {
         if depth > MAX_ASSOC_DEPTH {
             return;
         }
@@ -799,12 +947,19 @@ impl Assoc<'_> {
             | TypeView::Atomic(p)
             | TypeView::ExtQual { base: p, .. }
             | TypeView::DependentAddrSpace { pointee: p, .. } => {
-                self.add_type(p, out, depth + 1);
+                self.add_type(p, out, depth + 1, false);
             }
-            TypeView::PackExpansion { pattern, .. } | TypeView::PackIndexing { pattern, .. }
-                if self.include_dependent =>
+            TypeView::PackExpansion { pattern, .. }
+                if self.include_dependent && allow_pack_expansion =>
             {
-                self.add_type(pattern, out, depth + 1);
+                self.add_type(pattern, out, depth + 1, false);
+            }
+            TypeView::PackIndexing { pattern, selected, .. } if self.include_dependent => {
+                if let Some(s) = selected {
+                    self.add_type(s, out, depth + 1, false);
+                } else {
+                    self.add_pack_indexing(pattern, out, depth);
+                }
             }
             TypeView::SubstTemplateTypeParmPack { pack, .. } if self.include_dependent => {
                 self.add_args(pack, out, depth + 1);
@@ -812,22 +967,22 @@ impl Assoc<'_> {
             TypeView::TypeOf { operand: TypeOfOperand::Type(inner), .. }
                 if self.include_dependent =>
             {
-                self.add_type(inner, out, depth + 1);
+                self.add_type(inner, out, depth + 1, false);
             }
-            TypeView::ConstantArray(a) => self.add_type(a.elem, out, depth + 1),
-            TypeView::VariableArray { elem, .. } => self.add_type(elem, out, depth + 1),
+            TypeView::ConstantArray(a) => self.add_type(a.elem, out, depth + 1, false),
+            TypeView::VariableArray { elem, .. } => self.add_type(elem, out, depth + 1, false),
             TypeView::DependentSizedArray { elem, .. } if self.include_dependent => {
-                self.add_type(elem, out, depth + 1);
+                self.add_type(elem, out, depth + 1, false);
             }
             TypeView::Function(f) => {
                 for &p in ast.types.params(&f) {
-                    self.add_type(p, out, depth + 1);
+                    self.add_type(p, out, depth + 1, false);
                 }
-                self.add_type(f.ret(), out, depth + 1);
+                self.add_type(f.ret(), out, depth + 1, false);
             }
             TypeView::MemberPointer { pointee, class } => {
-                self.add_type(QualType::from(class), out, depth + 1);
-                self.add_type(pointee, out, depth + 1);
+                self.add_type(QualType::from(class), out, depth + 1, false);
+                self.add_type(pointee, out, depth + 1, false);
             }
             TypeView::Record(d) => self.add_class(d, out, depth),
             TypeView::Enum(d) => {
@@ -895,12 +1050,13 @@ mod tests {
     use super::*;
     use crate::builder::{AstBuilder, DeclHead};
     use crate::decl::TagKind;
-    use crate::types::{Quals, TargetTypes, TemplateArg, TypeContext};
+    use crate::ids::ExprId;
+    use crate::types::{ExcSpec, FuncInfo, Quals, TargetTypes, TemplateArg, TypeContext};
     use kiln_source::Loc;
     use kiln_source::symbol::Interner;
 
     #[test]
-    fn pack_expansion_unwraps_pattern_and_respects_concrete_mode_and_depth() {
+    fn pack_expansion_unwraps_top_level_and_excludes_nested_and_concrete() {
         let interner = Arc::new(Interner::new());
         let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
         let tu = ast.tu;
@@ -916,12 +1072,29 @@ mod tests {
             TagKind::Struct,
             None,
         );
+        let peer = AstBuilder::new(&mut ast).record(
+            DeclHead::new(ns, name("Peer"), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let ns_b = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("other"), Loc::INVALID),
+            false,
+            None,
+        );
+        let rec_b = AstBuilder::new(&mut ast).record(
+            DeclHead::new(ns_b, name("Other"), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
         let rec_ty: QualType = ast.types.record_type(rec).into();
+        let peer_ty: QualType = ast.types.record_type(peer).into();
+        let rec_b_ty: QualType = ast.types.record_type(rec_b).into();
         let const_rec = ast.types.qualify(rec_ty, Quals::CONST);
         let lref_rec = ast.types.lvalue_ref_to(const_rec);
         let pack_rec = ast.types.pack_expansion(lref_rec, None);
 
-        // Dependent mode unwraps `PackExpansion` -> `Tag` and `json`.
+        // Top-level `PackExpansion` (function parameter pack) unwraps in dependent mode.
         let s_dep = associated_entities_with_bringers(&ast, pack_rec);
         assert_eq!(s_dep.namespaces, vec![ns]);
         assert_eq!(s_dep.classes, vec![rec]);
@@ -933,21 +1106,55 @@ mod tests {
         assert!(s_conc.namespaces.is_empty());
         assert!(s_conc.classes.is_empty());
 
-        // `SubstTemplateTypeParmPack` unwraps its argument pack in dependent mode only.
-        let pack_args = ast.types.arg_list(&[TemplateArg::ty(rec_ty)]);
-        let subst_pack = ast.types.subst_template_type_parm_pack(tu, 0, pack_args);
-        let s_subst = associated_entities_with_bringers(&ast, subst_pack);
-        assert_eq!(s_subst.namespaces, vec![ns]);
-        assert_eq!(s_subst.classes, vec![rec]);
+        // Nested `PackExpansion` inside a function type (`void(const Tag&...)`) contributes nothing.
+        let fn_pack = ast.types.function(
+            BuiltinType::Void.qual_type(),
+            &[pack_rec],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let s_fn_pack = associated_entities_with_bringers(&ast, fn_pack);
+        assert!(s_fn_pack.namespaces.is_empty() && s_fn_pack.classes.is_empty());
+
+        // `PackIndexing` computes the intersection across substituted pack elements.
+        let dummy_idx = ExprId::new(1);
+        let disjoint_args =
+            ast.types.arg_list(&[TemplateArg::ty(rec_ty), TemplateArg::ty(rec_b_ty)]);
+        let disjoint_pack = ast.types.subst_template_type_parm_pack(tu, 0, disjoint_args);
+        let idx_disjoint = ast.types.pack_indexing(disjoint_pack, dummy_idx, None, None);
+        let s_disjoint = associated_entities_with_bringers(&ast, idx_disjoint);
+        assert!(s_disjoint.namespaces.is_empty() && s_disjoint.classes.is_empty());
+
+        let same_ns_args = ast.types.arg_list(&[TemplateArg::ty(rec_ty), TemplateArg::ty(peer_ty)]);
+        let same_ns_pack = ast.types.subst_template_type_parm_pack(tu, 0, same_ns_args);
+        let idx_same_ns = ast.types.pack_indexing(same_ns_pack, dummy_idx, None, None);
+        let s_same_ns = associated_entities_with_bringers(&ast, idx_same_ns);
+        assert_eq!(s_same_ns.namespaces, vec![ns]);
+        assert!(s_same_ns.classes.is_empty());
+        assert_eq!(s_same_ns.bringers_by_namespace(), vec![vec![ns]]);
+
+        let same_cls_args = ast.types.arg_list(&[TemplateArg::ty(rec_ty), TemplateArg::ty(rec_ty)]);
+        let same_cls_pack = ast.types.subst_template_type_parm_pack(tu, 0, same_cls_args);
+        let idx_same_cls = ast.types.pack_indexing(same_cls_pack, dummy_idx, None, None);
+        let s_same_cls = associated_entities_with_bringers(&ast, idx_same_cls);
+        assert_eq!(s_same_cls.namespaces, vec![ns]);
+        assert_eq!(s_same_cls.classes, vec![rec]);
+        assert_eq!(s_same_cls.bringers_by_namespace(), vec![vec![rec]]);
+
+        // Concrete mode skips `PackIndexing` and `SubstTemplateTypeParmPack`.
+        let mut s_idx_conc = AssocSet::with_bringers();
+        add_type_associated_concrete(&ast, idx_same_cls, &mut s_idx_conc, 0, &|| None);
+        assert!(s_idx_conc.namespaces.is_empty() && s_idx_conc.classes.is_empty());
         let mut s_subst_conc = AssocSet::with_bringers();
-        add_type_associated_concrete(&ast, subst_pack, &mut s_subst_conc, 0, &|| None);
+        add_type_associated_concrete(&ast, same_cls_pack, &mut s_subst_conc, 0, &|| None);
         assert!(s_subst_conc.namespaces.is_empty());
 
-        // Depth bound (`MAX_ASSOC_DEPTH`) stops recursion cleanly on nested `PackExpansion`.
+        // Depth bound (`MAX_ASSOC_DEPTH`) stops recursion cleanly inside a top-level `PackExpansion`.
         let mut deep = rec_ty;
-        for _ in 0..=MAX_ASSOC_DEPTH {
-            deep = ast.types.pack_expansion(deep, None);
+        for _ in 0..MAX_ASSOC_DEPTH {
+            deep = ast.types.pointer_to(deep);
         }
+        deep = ast.types.pack_expansion(deep, None);
         let bounded = associated_entities(&ast, deep);
         assert!(bounded.namespaces.is_empty() && bounded.classes.is_empty());
     }
