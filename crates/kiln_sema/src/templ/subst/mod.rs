@@ -63,6 +63,12 @@ pub(crate) struct WrittenState {
     used: FxHashMap<WrittenKey, WrittenCursor>,
     /// Occurrences inside a completed nested expression are behind this index.
     leading_floor: usize,
+    /// Token ranges `(lo, hi, hi_incl)` of nested expressions/scopes excluded
+    /// from an enclosing `WrittenSide::Extent` scope (WP-4477).
+    holes: Vec<(Loc, Loc, bool)>,
+    /// Whether `note_spec_type` recorded at least one specialization row in
+    /// this scope (I5 backstop sweep, WP-4477).
+    rowed: bool,
 }
 
 struct LeadingOccurrences {
@@ -487,13 +493,30 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let positions = locs.iter().enumerate().map(|(i, &at)| (at, i)).collect();
             self.leading_occurrences = Some(LeadingOccurrences { function, positions });
         }
+        let sweep_gate = if let WrittenSide::Extent { decl, .. } = scope.side {
+            self.push_decl_attr_holes(scope, decl);
+            Some((self.sema.diags.error_count(), self.sema.sfinae_errors()))
+        } else {
+            None
+        };
         let r = f(self);
+        if let Some((errs_before, sfinae_before)) = sweep_gate
+            && self.written_used.borrow().rowed
+            && self.sema.ast.written_refs.has_pattern_nodes()
+            && self.sema.diags.error_count() == errs_before
+            && self.sema.sfinae_errors() == sfinae_before
+        {
+            self.sweep_unclaimed_extent(scope);
+        }
         // A nested expression (such as sizeof) consumes its own type
         // occurrences. Those proven to belong to the enclosing partial
         // head must also advance that head's cursor.
         let cmp = |a, b| crate::templ::written::token_cmp(self.sema.diags.sm(), a, b);
         if self.in_partial_head
-            && matches!(scope.side, WrittenSide::After | WrittenSide::Expansion { .. })
+            && matches!(
+                scope.side,
+                WrittenSide::After | WrittenSide::Expansion { .. } | WrittenSide::Extent { .. }
+            )
             && scope.limit.is_valid()
             && saved.is_some_and(|outer| {
                 matches!(outer.side, WrittenSide::Expansion { .. })
@@ -521,10 +544,40 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 }
             }
         }
+        if let Some(outer) = saved
+            && matches!(outer.side, WrittenSide::Extent { .. })
+            && scope.limit.is_valid()
+        {
+            let hi_incl = match scope.side {
+                WrittenSide::Extent { .. } => false,
+                WrittenSide::Expansion { include_end, .. } => include_end,
+                _ => true,
+            };
+            Self::push_extent_hole_into(
+                self.sema.diags.sm(),
+                outer,
+                &mut used.holes,
+                scope.bound,
+                scope.limit,
+                hi_incl,
+            );
+        }
         self.written_scope = saved;
         self.leading_occurrences = leading;
         let _ = self.written_used.replace(used);
         r
+    }
+
+    /// Runs `f` with `scope` when `Some`, else under the current scope.
+    pub(crate) fn with_opt_written_scope<T>(
+        &mut self,
+        scope: Option<crate::templ::written::WrittenScope>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        match scope {
+            Some(scope) => self.with_written_scope(scope, f),
+            None => f(self),
+        }
     }
 
     /// A construct nested in an expression of the leading type uses its
@@ -541,7 +594,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 && scope.limit.is_valid()
             {
                 crate::templ::written::WrittenScope {
-                    side: WrittenSide::Expansion { include_end: true },
+                    side: WrittenSide::Expansion { include_end: true, or_nearest: false },
                     ..scope
                 }
             } else {
@@ -572,10 +625,95 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         f(self)
     }
 
+    /// Pre-registers expression `expr`'s token range `[begin_loc(expr), end_loc(expr)]`
+    /// as a hole in an active `WrittenSide::Extent` scope so sibling types
+    /// substituted before `expr` skip occurrences inside `expr` (§5.8, WP-4477).
+    pub(crate) fn written_hole_expr(&self, expr: kiln_ast::ExprId) {
+        if let Some(sc) = self.written_scope
+            && matches!(sc.side, crate::templ::written::WrittenSide::Extent { .. })
+        {
+            let begin = self.sema.begin_loc(expr);
+            let end = self.sema.ast.end_loc(expr);
+            self.push_extent_hole(sc, begin, end, true);
+        }
+    }
+
+    /// Pre-registers operand expressions of declaration `decl`'s attributes and
+    /// annotations as holes in an active `WrittenSide::Extent` scope so outer
+    /// type substitution skips occurrences inside declarator attributes
+    /// (e.g., `typename T::X a [[gnu::aligned(alignof(typename T::X))]];`)
+    /// (§5.8, WP-4477).
+    fn push_decl_attr_holes(&self, sc: crate::templ::written::WrittenScope, decl: DeclId) {
+        let ast = &self.sema.ast;
+        let has_attrs = ast.decls.get(decl).has(DeclFlags::HAS_ATTRS);
+        let annots = ast.annots.of_decl(decl);
+        let align_expr = ast.decls.cold.alignment.get(decl).copied();
+        if !has_attrs && annots == ListId::EMPTY && align_expr.is_none() {
+            return;
+        }
+        let mut exprs = Vec::new();
+        if has_attrs {
+            for a in ast.lists.iter::<kiln_ast::AttrId>(ast.attrs.of_decl(decl)) {
+                ast.attr_written_exprs(a, &mut exprs);
+            }
+        }
+        for a in ast.lists.iter::<kiln_ast::annot::AnnId>(annots) {
+            exprs.push(ast.annots.get(a).expr);
+        }
+        if let Some(e) = align_expr {
+            exprs.push(e);
+        }
+        for e in exprs {
+            let begin = self.sema.begin_loc(e);
+            let end = self.sema.ast.end_loc(e);
+            self.push_extent_hole(sc, begin, end, true);
+        }
+    }
+
+    fn push_extent_hole(
+        &self,
+        sc: crate::templ::written::WrittenScope,
+        lo: Loc,
+        hi: Loc,
+        hi_incl: bool,
+    ) {
+        let mut state = self.written_used.borrow_mut();
+        Self::push_extent_hole_into(self.sema.diags.sm(), sc, &mut state.holes, lo, hi, hi_incl);
+    }
+
+    fn push_extent_hole_into(
+        sm: &kiln_source::SourceManager,
+        sc: crate::templ::written::WrittenScope,
+        holes: &mut Vec<(Loc, Loc, bool)>,
+        lo: Loc,
+        hi: Loc,
+        hi_incl: bool,
+    ) {
+        use crate::templ::written::token_cmp;
+        if !lo.is_valid() || !hi.is_valid() || !sc.limit.is_valid() {
+            return;
+        }
+        if token_cmp(sm, hi, lo).is_lt() {
+            return;
+        }
+        if token_cmp(sm, hi, sc.bound).is_lt() || !token_cmp(sm, lo, sc.limit).is_lt() {
+            return;
+        }
+        let hole = (lo, hi, hi_incl);
+        if !holes.contains(&hole) {
+            holes.push(hole);
+        }
+    }
+
     /// Move past an expression that can leave some of its occurrences
     /// untouched, such as a failed requirement or a deferred lambda.
     pub(crate) fn finish_leading_expr(&mut self, begin: Loc, end: Loc) {
         use crate::templ::written::token_cmp;
+        if let Some(sc) = self.written_scope
+            && matches!(sc.side, crate::templ::written::WrittenSide::Extent { .. })
+        {
+            self.push_extent_hole(sc, begin, end, true);
+        }
         let Some(leading) = &self.leading_occurrences else { return };
         let sm = self.sema.diags.sm();
         let locs = &self.sema.templ.leading_type_locs[&leading.function];
@@ -627,6 +765,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 }
                 return;
             }
+            self.written_used.borrow_mut().rowed = true;
             let node = PatternNode::Type(q.without_quals(), at);
             self.sema.note_written_spec_node(node, entity, found, nns, naming);
         }
@@ -712,7 +851,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// arguments): `r` is written where `n` was and its node stands for
     /// `n`'s entry ([`Self::rebuilt_still_dependent`]'s for a template
     /// name).
-    fn rebuilt_template_name(&mut self, n: TemplateNameId, loc: Loc, r: TemplateNameId) {
+    fn rebuilt_template_name(
+        &mut self,
+        n: TemplateNameId,
+        loc: Loc,
+        r: TemplateNameId,
+        nns: NnsId,
+        carry_mark: crate::written_specs::CarryLookupMark,
+    ) {
         if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
             return;
         }
@@ -727,10 +873,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if self.guessed(at) {
             return;
         }
-        let refs = &mut self.sema.ast.written_refs;
-        if let Some(w) = refs.pattern_entry(PatternNode::Template(n, at)) {
-            refs.note_pattern_node(PatternNode::Template(r, at), w);
-        }
+        let old = PatternNode::Template(n, at);
+        let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
+            return;
+        };
+        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
+        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
+            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
+        });
+        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
+        self.sema.finish_carry_node(carry_mark, kept);
     }
 
     /// Whether the dependent type `q` substituted at anchor `loc` has a
@@ -780,7 +933,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// instantiation that resolves it substitutes it with an anchor of its
     /// own, the use or the default argument), and stands for `q`'s
     /// pattern node ([`Self::note_spec_still_dependent`]).
-    pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+    pub(crate) fn rebuilt_still_dependent(
+        &mut self,
+        q: QualType,
+        loc: Loc,
+        r: QualType,
+        carry_mark: crate::written_specs::CarryLookupMark,
+    ) {
         use crate::templ::written::WrittenSide;
         let key = WrittenKey::Type(q);
         let scoped_at = self
@@ -798,7 +957,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 v.insert(i, at);
             }
         }
-        self.note_spec_still_dependent(q, loc, r, scoped_at);
+        self.note_spec_still_dependent(q, loc, r, scoped_at, carry_mark);
     }
 
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
@@ -814,6 +973,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         loc: Loc,
         r: QualType,
         scoped_at: Option<Loc>,
+        carry_mark: crate::written_specs::CarryLookupMark,
     ) {
         if !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
@@ -832,11 +992,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             .unwrap_or_else(|| self.pattern_loc(r, self.written_peek(WrittenKey::Type(r), loc)));
         let new = PatternNode::Type(r.without_quals(), at);
         self.sema.ast.written_refs.note_pattern_node(new, w);
-        // Its keyed row and expanded mark (spec/ast.md §18.14.2).
-        if self.sema.ast.written_refs.subst_keys_on() {
-            let key = self.sema.written_row_keys(w, Some(old)).key;
+        // Its keyed row and expanded mark (spec/ast.md §18.14.2), plus any
+        // bound qualifier components resolved during this step (WP-4670 PR 5 F6).
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
             self.sema.note_keyed_still_dependent(w, key, old, new);
-        }
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_qualifiers(w, key, r);
+        let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
+        self.sema.finish_carry_node(carry_mark, kept);
     }
 
     /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
@@ -850,9 +1017,25 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             Some(sc) => {
                 r != loc
                     && match sc.side {
-                        WrittenSide::Before | WrittenSide::Leading(_) => r > sc.bound,
+                        WrittenSide::Before | WrittenSide::Leading(_) => {
+                            if r.is_macro() || sc.bound.is_macro() {
+                                crate::templ::written::token_cmp(self.sema.diags.sm(), r, sc.bound)
+                                    .is_gt()
+                            } else {
+                                r > sc.bound
+                            }
+                        }
                         WrittenSide::After => r < sc.bound,
-                        WrittenSide::Expansion { .. } => false,
+                        WrittenSide::Expansion { or_nearest, .. } => {
+                            or_nearest
+                                && crate::templ::written::token_cmp(
+                                    self.sema.diags.sm(),
+                                    r,
+                                    sc.bound,
+                                )
+                                .is_lt()
+                        }
+                        WrittenSide::Extent { .. } => !self.in_extent_minus_holes(r, sc),
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -861,6 +1044,112 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.written_guessed.borrow_mut().insert(r);
         } else {
             self.unguess(r);
+        }
+    }
+
+    fn in_extent_minus_holes(&self, at: Loc, sc: crate::templ::written::WrittenScope) -> bool {
+        use crate::templ::written::{WrittenSide, token_cmp};
+        use std::cmp::Ordering;
+        let WrittenSide::Extent { spec_end, begin, .. } = sc.side else { return false };
+        let sm = self.sema.diags.sm();
+        let in_seg1 = !token_cmp(sm, at, sc.bound).is_lt() && token_cmp(sm, at, spec_end).is_lt();
+        let in_seg2 = !token_cmp(sm, at, begin).is_lt() && token_cmp(sm, at, sc.limit).is_lt();
+        if !in_seg1 && !in_seg2 {
+            return false;
+        }
+        let state = self.written_used.borrow();
+        !state.holes.iter().any(|&(h_lo, h_hi, h_incl)| {
+            !token_cmp(sm, at, h_lo).is_lt()
+                && match token_cmp(sm, at, h_hi) {
+                    Ordering::Less => true,
+                    Ordering::Equal => h_incl,
+                    Ordering::Greater => false,
+                }
+        })
+    }
+
+    fn extent_next_in_seg(
+        &self,
+        key: WrittenKey,
+        seg_from: Loc,
+        seg_from_incl: bool,
+        seg_to: Loc,
+        holes: &[(Loc, Loc, bool)],
+    ) -> Option<Loc> {
+        use crate::templ::written::token_cmp;
+        use std::cmp::Ordering;
+        let sm = self.sema.diags.sm();
+        if !token_cmp(sm, seg_from, seg_to).is_lt() {
+            return None;
+        }
+        let mut from = seg_from;
+        let mut from_incl = seg_from_incl;
+        while let Some(cand) = self.sema.next_written_in(key, from, from_incl, seg_to, false) {
+            let mut jump: Option<(Loc, bool)> = None;
+            for &(h_lo, h_hi, h_incl) in holes {
+                if !token_cmp(sm, cand, h_lo).is_lt() {
+                    let inside = match token_cmp(sm, cand, h_hi) {
+                        Ordering::Less => true,
+                        Ordering::Equal => h_incl,
+                        Ordering::Greater => false,
+                    };
+                    if inside {
+                        let better = match jump {
+                            None => true,
+                            Some((j_hi, j_incl)) => match token_cmp(sm, h_hi, j_hi) {
+                                Ordering::Greater => true,
+                                Ordering::Equal => h_incl && !j_incl,
+                                Ordering::Less => false,
+                            },
+                        };
+                        if better {
+                            jump = Some((h_hi, h_incl));
+                        }
+                    }
+                }
+            }
+            let Some((h_hi, h_incl)) = jump else {
+                return Some(cand);
+            };
+            if !token_cmp(sm, h_hi, seg_to).is_lt() {
+                break;
+            }
+            from = h_hi;
+            from_incl = !h_incl;
+        }
+        None
+    }
+
+    /// Next occurrence of `key` after `prev` (or from `sc.bound`) in
+    /// `Sigma(D) \ H` = `([bound, spec_end) U [begin, limit)) \ holes` (WP-4477).
+    fn extent_next(
+        &self,
+        key: WrittenKey,
+        sc: crate::templ::written::WrittenScope,
+        prev: Option<Loc>,
+    ) -> Option<Loc> {
+        use crate::templ::written::{WrittenSide, token_cmp};
+        let WrittenSide::Extent { spec_end, begin, .. } = sc.side else { return None };
+        let sm = self.sema.diags.sm();
+        let state = self.written_used.borrow();
+        let holes = &state.holes;
+        match prev {
+            None => self
+                .extent_next_in_seg(key, sc.bound, true, spec_end, holes)
+                .or_else(|| self.extent_next_in_seg(key, begin, true, sc.limit, holes)),
+            Some(p) => {
+                if token_cmp(sm, p, sc.bound).is_lt() || !token_cmp(sm, p, sc.limit).is_lt() {
+                    return None;
+                }
+                if token_cmp(sm, p, spec_end).is_lt() {
+                    self.extent_next_in_seg(key, p, false, spec_end, holes)
+                        .or_else(|| self.extent_next_in_seg(key, begin, true, sc.limit, holes))
+                } else if !token_cmp(sm, p, begin).is_lt() {
+                    self.extent_next_in_seg(key, p, false, sc.limit, holes)
+                } else {
+                    None
+                }
+            }
         }
     }
 
@@ -879,23 +1168,55 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         !g.borrow().is_empty() && g.borrow_mut().remove(&at)
     }
 
+    /// I5 backstop: at successful exit of an `Extent` scope that pushed at
+    /// least one specialization row, every remaining occurrence of a touched
+    /// key in `Sigma(D) \ H` that has a `PatternNode::Type` entry gets a
+    /// fail-closed spec-miss (spec/sema-templates.md §5.8, WP-4477).
+    fn sweep_unclaimed_extent(&mut self, scope: crate::templ::written::WrittenScope) {
+        let mut touched: Vec<(WrittenKey, QualType, Loc)> = self
+            .written_used
+            .borrow()
+            .used
+            .iter()
+            .filter_map(|(&key, &cursor)| match key {
+                WrittenKey::Type(q) => Some((key, q, cursor.at)),
+                _ => None,
+            })
+            .collect();
+        touched.sort_unstable_by_key(|&(_, _, at)| at);
+        for (key, q, mut cur) in touched {
+            let base = q.without_quals();
+            while let Some(at) = self.extent_next(key, scope, Some(cur)) {
+                cur = at;
+                if self.sema.ast.written_refs.pattern_entry(PatternNode::Type(base, at)).is_some() {
+                    self.sema.note_written_spec_miss(at, true);
+                }
+            }
+        }
+    }
+
     /// The occurrences the current *after* scope has used, when it has
     /// used any: a pack expansion substitutes its pattern once per
     /// element, and each element starts from the same occurrences
     /// ([`Self::written_restore`]).
     pub(crate) fn written_snapshot(&self) -> Option<WrittenState> {
         let used = self.written_used.borrow();
-        (!used.used.is_empty() || used.leading_floor != 0).then(|| used.clone())
+        (!used.used.is_empty() || used.leading_floor != 0 || !used.holes.is_empty() || used.rowed)
+            .then(|| used.clone())
     }
 
     /// Restores the occurrences [`Self::written_snapshot`] saved.
     pub(crate) fn written_restore(&self, saved: Option<&WrittenState>) {
         let mut used = self.written_used.borrow_mut();
+        let was_rowed = used.rowed;
         if let Some(s) = saved {
             s.clone_into(&mut used);
+            used.rowed |= was_rowed;
         } else {
             used.used.clear();
             used.leading_floor = 0;
+            used.holes.clear();
+            used.rowed = was_rowed;
         }
     }
 
@@ -937,8 +1258,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
         if self.written_scope.is_some_and(|scope| {
-            // Expansion scopes compare positions independently of raw locations.
-            !matches!(scope.side, WrittenSide::Expansion { .. })
+            // Expansion and Extent scopes compare positions independently of raw locations.
+            !matches!(scope.side, WrittenSide::Expansion { .. } | WrittenSide::Extent { .. })
                 && scope.anchor == loc
                 && scope.limit.is_valid()
                 && scope.bound > scope.limit
@@ -956,6 +1277,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 loc,
                 remember,
             );
+        }
+        if let Some(sc) = self
+            .written_scope
+            .filter(|sc| matches!(sc.side, WrittenSide::Extent { .. }) && sc.anchor == loc)
+        {
+            return self.extent_occurrence(key, loc, sc, remember);
         }
         let Some(sc) = self.written_scope.filter(|sc| {
             matches!(sc.side, WrittenSide::After | WrittenSide::Expansion { .. })
@@ -1009,6 +1336,70 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.written_used.borrow_mut().used.insert(key, WrittenCursor { at: found, next: 0 });
         }
         found
+    }
+
+    fn extent_occurrence(
+        &self,
+        key: WrittenKey,
+        loc: Loc,
+        sc: crate::templ::written::WrittenScope,
+        remember: bool,
+    ) -> Loc {
+        use crate::templ::written::WrittenSide;
+        if matches!(key, WrittenKey::Type(_)) {
+            let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
+            if let Some(at) = self.extent_next(key, sc, prev) {
+                self.unguess(at);
+                if remember {
+                    self.written_used.borrow_mut().used.insert(key, WrittenCursor { at, next: 0 });
+                }
+                return at;
+            }
+            let fallback = crate::templ::written::WrittenScope {
+                side: WrittenSide::After,
+                limit: Loc::INVALID,
+                ..sc
+            };
+            let found = if let Some(p) = prev {
+                let next =
+                    crate::templ::written::WrittenScope { bound: p.with_offset(1), ..fallback };
+                let l = self.sema.written_loc_in(key, loc, Some(next));
+                if l > p { l } else { p }
+            } else {
+                self.sema.written_loc_in(key, loc, Some(fallback))
+            };
+            if remember {
+                self.written_used
+                    .borrow_mut()
+                    .used
+                    .insert(key, WrittenCursor { at: found, next: 0 });
+            }
+            if self.in_extent_minus_holes(found, sc) {
+                self.unguess(found);
+            } else {
+                self.written_guessed.borrow_mut().insert(found);
+            }
+            return found;
+        }
+        if let Some(at) = self.extent_next(key, sc, None) {
+            self.unguess(at);
+            return at;
+        }
+        let fallback = crate::templ::written::WrittenScope {
+            side: WrittenSide::After,
+            limit: Loc::INVALID,
+            ..sc
+        };
+        let r = self.sema.written_loc_in(key, loc, Some(fallback));
+        if matches!(key, WrittenKey::Template(_)) && self.sema.ast.written_refs.has_pattern_nodes()
+        {
+            if self.in_extent_minus_holes(r, sc) {
+                self.unguess(r);
+            } else {
+                self.written_guessed.borrow_mut().insert(r);
+            }
+        }
+        r
     }
 
     fn leading_occurrence(
@@ -1562,6 +1953,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         name: Symbol,
         loc: Loc,
     ) -> SubstResult<TemplateNameId> {
+        let carry_mark = self.sema.attempt_carry_mark();
         let saved_nns = self.take_failed_nns();
         let q = match self.nns(nns, loc) {
             Ok(q) => {
@@ -1606,7 +1998,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 .ast
                 .types
                 .template_name(TemplateName::DependentIdentifier { nns: q, name });
-            self.rebuilt_template_name(n, loc, r);
+            self.rebuilt_template_name(n, loc, r, q, carry_mark);
             return Ok(r);
         }
         let trapped = self.sema.sfinae_errors();
@@ -1657,6 +2049,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 self.note_spec_template_name_failure(n, loc);
             }
         }
+        self.sema.finish_carry_node(carry_mark, false);
         let underlying = self.sema.template_name_for(d);
         Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
             nns: q,
@@ -1737,7 +2130,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // Substituted with dependent arguments: `X::name::`
                     // stays dependent ([temp.dep.type]/6), rebuilt on
                     // the substituted prefix (WP-121).
-                    return Ok(self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name }));
+                    let rebuilt =
+                        self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name });
+                    return Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt));
                 }
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let pat_nl = if self.written_locs {
@@ -1768,7 +2163,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 let e = self.expr(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
-                return Ok(m);
+                return Ok(self.rebuilt_still_dependent_nns(n, loc, m));
             }
             Nns::Namespace { prefix: Some(p), ns } => {
                 Nns::Namespace { prefix: Some(self.nns(p, loc)?), ns }
@@ -1778,26 +2173,95 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             other => other,
         };
-        Ok(self.sema.ast.types.nns(r))
+        let rebuilt = self.sema.ast.types.nns(r);
+        Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Carries the written location of dependent specifier `orig` onto its
+    /// still-dependent rebuilt specifier `rebuilt` so a later instantiation
+    /// (such as a local class of a generic lambda) finds the same qualifier
+    /// start (§5.8).
+    fn rebuilt_still_dependent_nns(&mut self, orig: NnsId, loc: Loc, rebuilt: NnsId) -> NnsId {
+        if rebuilt == orig
+            || !self.nns_still_dependent(rebuilt)
+            || !self.sema.templ.written_locs.contains_key(&WrittenKey::Nns(orig))
+        {
+            return rebuilt;
+        }
+        let at = self.occurrence(WrittenKey::Nns(orig), loc, false);
+        let v = self.sema.templ.written_locs.entry(WrittenKey::Nns(rebuilt)).or_default();
+        let i = v.partition_point(|&l| l < at);
+        if v.get(i) != Some(&at) {
+            v.insert(i, at);
+        }
+        rebuilt
     }
 
     /// Where the pattern's dependent qualifier `n` begins (§5.8): the
     /// written location of its first dependent component (`T` in
-    /// `T::B::`), nearest to `loc`. A declaration keeps no location for
-    /// its qualifier, so a using-declaration reports a qualifier error
-    /// here, at the start of the nested-name-specifier as clang does
-    /// (`QualifierLoc.getBeginLoc()`). A non-dependent leading prefix
-    /// (`N::X<T>::`) is not recorded: the location is that of `X<T>::`.
-    pub(crate) fn qualifier_begin(&self, n: NnsId, loc: Loc) -> Loc {
+    /// `T::B::`). When `decl_begin` (this using-declarator's own qualifier
+    /// start, or the preceding declarator bound in a block-scope
+    /// using-declaration) precedes `loc` in expansion order, picks the
+    /// first occurrence in `[decl_begin, loc)` so an inner reappearance of
+    /// the leading component inside template arguments (e.g.
+    /// `using Base<...>::template X<typename Base<...>::inner>::g;`) cannot
+    /// pull `qloc` forward onto the inner occurrence (WP-4687). Without
+    /// `decl_begin`, falls back to the occurrence nearest `loc`.
+    pub(crate) fn qualifier_begin_from(&self, n: NnsId, decl_begin: Option<Loc>, loc: Loc) -> Loc {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        if !self.written_locs {
+            return loc;
+        }
         let mut first = n;
         let mut cur = Some(n);
         while let Some(c) = cur {
-            if self.sema.ast.types.nns_flags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if self
+                .sema
+                .ast
+                .types
+                .nns_flags(c)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            {
                 first = c;
             }
             cur = self.sema.ast.types.nns_prefix(c);
         }
+        if let Some(begin) = decl_begin
+            && begin.is_valid()
+            && loc.is_valid()
+            && token_cmp(self.sema.diags.sm(), begin, loc).is_lt()
+        {
+            let scope = WrittenScope {
+                anchor: begin,
+                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
+                bound: begin,
+                limit: loc,
+            };
+            return self.sema.written_loc_in_expansion(WrittenKey::Nns(first), scope, None);
+        }
         self.written(WrittenKey::Nns(first), loc)
+    }
+
+    /// Occurrence scope for substituting a using-declaration's qualifier
+    /// written from `decl_begin` up to its unqualified-id at `loc` (§5.8):
+    /// anchored at `qloc` and bounded to `[decl_begin, loc)` in expansion
+    /// order when `decl_begin` precedes `loc`, else `None` (fail-closed
+    /// rather than matching another declaration's occurrence).
+    pub(crate) fn qualifier_written_scope(
+        &self,
+        decl_begin: Option<Loc>,
+        qloc: Loc,
+        loc: Loc,
+    ) -> Option<crate::templ::written::WrittenScope> {
+        use crate::templ::written::{WrittenScope, WrittenSide, token_cmp};
+        let begin = decl_begin?;
+        (begin.is_valid() && loc.is_valid() && token_cmp(self.sema.diags.sm(), begin, loc).is_lt())
+            .then_some(WrittenScope {
+                anchor: qloc,
+                side: WrittenSide::Expansion { include_end: false, or_nearest: false },
+                bound: begin,
+                limit: loc,
+            })
     }
 
     /// True if the substituted specifier `n` is still dependent (its

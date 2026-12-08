@@ -121,8 +121,9 @@ impl Writer<'_, '_, '_> {
         if self.constrained_template(si.template) {
             return Err("a specialization of a constrained template");
         }
+        let first = ast.first(d);
         let template = self.template_rec(si.template, 1)?;
-        let written = ast.templates.args_as_written(d).ok_or("a malformed specialization")?;
+        let written = ast.templates.args_as_written(first).ok_or("a malformed specialization")?;
         let written: Vec<TemplateArg> = ast.types.args(written).to_vec();
         let converted: Vec<TemplateArg> = ast.types.args(si.args).to_vec();
         let packs = converted.iter().any(|a| matches!(a.view(), ArgView::Pack(_)));
@@ -148,21 +149,27 @@ impl Writer<'_, '_, '_> {
         let o = ast.modules.owner(d);
         let owner = u8::from(o.purview) | (u8::from(o.exported) << 1);
         let loc = self.loc(n.loc())?;
-        let definition = si.kind == SpecKind::ExplicitInstantiationDefinition;
+        // When an explicit instantiation declaration precedes a later
+        // explicit instantiation definition (WP-4738), both redeclarations
+        // share `SpecInfo`; only the latest directive carries `definition`.
+        let definition = si.kind == SpecKind::ExplicitInstantiationDefinition && d == ast.latest(d);
         let mut qualifiers = Vec::new();
-        for (qloc, nns) in ast.explicit_inst_qualifiers(d) {
-            let qloc = self.loc(qloc)?;
-            let steps = match nns {
-                Some(n) => self.nns_steps(n)?,
-                None => Vec::new(),
-            };
-            qualifiers.push((qloc, steps));
+        if d == first {
+            for (qloc, nns) in ast.explicit_inst_qualifiers(first) {
+                let qloc = self.loc(qloc)?;
+                let steps = match nns {
+                    Some(n) => self.nns_steps(n)?,
+                    None => Vec::new(),
+                };
+                qualifiers.push((qloc, steps));
+            }
         }
         let mut written_args = Vec::new();
-        if let Some(extra) = ast
-            .templates
-            .spec_written_args_extra(d)
-            .map(<[(kiln_source::Loc, kiln_ast::ArgListId)]>::to_vec)
+        if d == first
+            && let Some(extra) = ast
+                .templates
+                .spec_written_args_extra(first)
+                .map(<[(kiln_source::Loc, kiln_ast::ArgListId)]>::to_vec)
         {
             written_args.reserve(extra.len());
             for (wloc, wlist) in extra {
@@ -355,8 +362,16 @@ impl Sema<'_, '_> {
             let next = self.ast.decls.next_id();
             self.ast.modules.set_owner_from(next, owner);
             let saved = std::mem::replace(&mut self.ctx, lexical);
-            let spec =
-                self.act_on_explicit_class_inst(tmpl, &args, &locs, !x.definition, None, loc);
+            let spec = self.act_on_explicit_class_inst(
+                kiln_ast::types::TagKeyword::Class,
+                tmpl,
+                None,
+                &args,
+                &locs,
+                !x.definition,
+                None,
+                loc,
+            );
             self.ctx = saved;
             if let Ok(spec) = spec {
                 for (qloc, steps) in &x.qualifiers {

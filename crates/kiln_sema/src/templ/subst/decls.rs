@@ -796,11 +796,21 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The occurrence rule of pattern declaration `d`'s type at `loc`
-    /// (§5.8): the first occurrence from its decl-specifiers when their
-    /// start is known (a parameter, a field), so a declarator such as
-    /// `int (*p)(T::type)` finds its own; else the last one before the
-    /// declarator-id, or where it would be.
+    /// (§5.8): the token-order declaration type extent
+    /// `Sigma(D) = [S, spec_end) U [begin, end)` when recorded (WP-4477);
+    /// else the first occurrence from its decl-specifiers when their start
+    /// precedes `loc`, or the last one before the declarator-id.
     pub(crate) fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
+        if let Some(&begin) = self.sema.ast.decls.cold.begin_loc.get(d)
+            && let Some(&span) = self.sema.templ.decl_type_spans.get(&d)
+        {
+            return WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Extent { decl: d, spec_end: span.spec_end, begin: span.begin },
+                bound: begin,
+                limit: span.end,
+            };
+        }
         match self.sema.ast.decls.cold.begin_loc.get(d) {
             Some(&begin) if begin < loc => WrittenScope {
                 anchor: loc,
@@ -864,9 +874,24 @@ impl Substituter<'_, '_, '_> {
         let bound = match self.sema.templ.trailing_arrow.get(&source) {
             Some(&arrow) if trailing => arrow,
             _ if conversion => source_loc,
-            _ => last.map_or(source_loc, |p| ast.decls.get(p).loc().max(source_loc)),
+            _ => last.map_or(source_loc, |p| {
+                let pl = ast.decls.get(p).loc();
+                if crate::templ::written::token_cmp(self.sema.diags.sm(), pl, source_loc).is_gt() {
+                    pl
+                } else {
+                    source_loc
+                }
+            }),
         };
-        (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
+        (
+            WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Expansion { include_end: true, or_nearest: true },
+                bound,
+                limit: Loc::INVALID,
+            },
+            false,
+        )
     }
 
     /// The occurrence rule (§5.8) of pattern function `d`'s return type
@@ -2179,6 +2204,11 @@ impl Substituter<'_, '_, '_> {
         if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(d) {
             let _ = self.sema.ast.decls.cold.begin_loc.insert(f, b);
         }
+        if let Some(&span) = self.sema.templ.decl_type_spans.get(&d)
+            && self.sema.is_instantiation_dependent_type(ty)
+        {
+            self.sema.templ.decl_type_spans.insert(f, span);
+        }
         Ok(f)
     }
 
@@ -2199,7 +2229,7 @@ impl Substituter<'_, '_, '_> {
         // `typedef T x;` names its type from its decl-specifiers (or
         // before `x`), `using x = T;` after `x`.
         let scope = if n.kind() == DeclKind::TypeAlias {
-            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc, limit: Loc::INVALID }
+            WrittenScope::expansion(loc)
         } else {
             self.decl_written_scope(d, loc)
         };
@@ -2307,6 +2337,9 @@ impl Substituter<'_, '_, '_> {
             && self.sema.is_instantiation_dependent_type(ty)
         {
             let _ = self.sema.ast.decls.cold.begin_loc.insert(new, b);
+            if let Some(&span) = self.sema.templ.decl_type_spans.get(&d) {
+                self.sema.templ.decl_type_spans.insert(new, span);
+            }
         }
     }
 
@@ -2372,12 +2405,11 @@ impl Substituter<'_, '_, '_> {
         let fixed = if data.is_fixed() {
             // Written after the enumeration's name (§5.8).
             data.int_type.map(|t| {
-                self.with_written_scope(WrittenScope::after(loc), |s| s.ty(t, loc)).unwrap_or_else(
-                    |_| {
+                self.with_written_scope(WrittenScope::expansion(loc), |s| s.ty(t, loc))
+                    .unwrap_or_else(|_| {
                         failed = true;
                         QualType::INT
-                    },
-                )
+                    })
             })
         } else {
             None
@@ -2604,7 +2636,7 @@ impl Substituter<'_, '_, '_> {
         // `friend Ts...;` ([class.friend]/3, P2893): one friend
         // per element of the expansion.
         // Written after `friend` (§5.8).
-        let tys = self.with_written_scope(WrittenScope::after(loc), |s| {
+        let tys = self.with_written_scope(WrittenScope::expansion(loc), |s| {
             if crate::templ::pack::type_pattern(s.sema, ty).is_some() {
                 s.expand_types(&[ty], loc)
             } else {
@@ -3266,6 +3298,9 @@ impl Substituter<'_, '_, '_> {
                 if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(o) {
                     let _ = self.sema.ast.decls.cold.begin_loc.insert(p, b);
                 }
+                if let Some(&span) = self.sema.templ.decl_type_spans.get(&o) {
+                    self.sema.templ.decl_type_spans.insert(p, span);
+                }
                 if let Some(c) = self.sema.ast.template_parm(p).and_then(|i| i.constraint) {
                     let c = self.expr(c)?;
                     self.sema.builder().set_parm_constraint(p, c);
@@ -3309,6 +3344,7 @@ fn subst_param_info(
         default_loc: Loc::INVALID,
         range: (loc, loc),
         type_loc: loc,
+        type_after: Loc::INVALID,
         ref_loc: Loc::INVALID,
         chunk_loc: Loc::INVALID,
         decl: Some(decl),
