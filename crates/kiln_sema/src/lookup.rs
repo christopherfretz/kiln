@@ -1645,10 +1645,11 @@ impl Sema<'_, '_> {
     }
 
     /// clang's `HasOnlyStaticMembers` test for one declaration: a static
-    /// data member, a static member function, a type or an enumerator.
+    /// data member (or member variable template, [temp.pre]), a static
+    /// member function, a type or an enumerator.
     fn is_static_member_kind(&self, d: DeclId) -> bool {
         match self.kind_of(d) {
-            DeclKind::Var | DeclKind::EnumConstant => true,
+            DeclKind::Var | DeclKind::VarTemplate | DeclKind::EnumConstant => true,
             k if is_type_kind(k) => true,
             DeclKind::CXXMethod => self
                 .ast

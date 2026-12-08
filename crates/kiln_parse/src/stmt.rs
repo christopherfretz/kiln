@@ -1122,6 +1122,7 @@ impl Parser<'_, '_> {
         let var = if self.eat(Punct::Ellipsis).is_some() {
             None
         } else {
+            let wmark = self.s.written_ref_mark();
             let mut attrs = Vec::new();
             if self.at_attr() {
                 self.parse_attributes(&mut attrs);
@@ -1148,6 +1149,7 @@ impl Parser<'_, '_> {
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
             let v = self.s.act_on_exception_decl(&ds, base, &d);
+            self.s.claim_written_refs(wmark, v);
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
             if self.ext_on() {
@@ -1533,6 +1535,7 @@ impl Parser<'_, '_> {
             let range = self.parse_for_range_initializer();
             self.s.error(DiagId::parse_for_range_identifier, nloc);
             let mut ds = DeclSpec::new(nloc);
+            ds.from_parser = true;
             let _ = ds.set_base(TypeSpecKind::Auto, None, nloc);
             let mut d = Declarator::new(ctx, nloc);
             d.name = Some((name, nloc));
