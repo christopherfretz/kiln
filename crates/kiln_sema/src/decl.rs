@@ -6427,12 +6427,13 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        // [except.spec]/9: a class-specific deallocation function without
-        // an exception specification is non-throwing (C++11 on: C++03
-        // has no such rule, clang gates it on C++11 as well).
+        // [except.spec]/9: a deallocation function without an exception
+        // specification is non-throwing (C++11 on: C++03 has no such rule,
+        // clang gates it on C++11 as well).
         let ty = match d.op_name {
             Some(OverloadedOperator::Delete | OverloadedOperator::ArrayDelete)
-                if method
+                if (method
+                    || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace)
                     && self.std >= kiln_lex::Std::Cxx11
                     && self.written_exc_spec(ty) == ExcSpec::None =>
             {
@@ -6590,17 +6591,19 @@ impl Sema<'_, '_> {
             None => self.decl_name_str(dname),
         };
         // A replaceable global allocation or deallocation function
-        // redeclares the implicit one ([new.delete]/2).
+        // redeclares the implicit one ([new.delete]/2). A function template
+        // never redeclares an implicit non-template one and matches prior
+        // template declarations through `find_prev_function` (WP-4813).
         let global_new_delete = !method
             && !friend
+            && self.templ.cur.is_none()
             && self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace
             && is_global_alloc_op(d.op_name);
-        // A friend naming a global `operator new`/`delete` redeclares the
-        // implicit ones too ([basic.stc.dynamic.general]/2): they are
-        // declared before its redeclaration lookup, as clang does
-        // (WP-2540; a friend in a templated class still redeclares
-        // nothing until instantiated).
-        if friend
+        // A friend or template naming a global `operator new`/`delete`
+        // declares the implicit ones first ([basic.stc.dynamic.general]/2),
+        // as clang does (WP-2540; a friend in a templated class still
+        // redeclares nothing until instantiated).
+        if (friend || self.templ.cur.is_some())
             && !method
             && is_global_alloc_op(d.op_name)
             && self.kind_of(self.ast.redecl_context(ctx)) == DeclKind::TranslationUnit

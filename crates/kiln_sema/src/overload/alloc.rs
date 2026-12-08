@@ -311,12 +311,16 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Vec<UsualDealloc> {
         let mut infos: Vec<UsualDealloc> = Vec::new();
+        let mut seen: Vec<DeclId> = Vec::new();
         for &d in found {
-            if self.kind_of(d) != DeclKind::FunctionTemplate
-                && self.ast.decls.get(d).has(DeclFlags::INVALID)
-            {
+            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
                 continue;
             }
+            let first = self.ast.first(d);
+            if seen.contains(&first) {
+                continue;
+            }
+            seen.push(first);
             // A type-aware one is not looked at for an untyped want (its
             // `std::type_identity<T>` is never built, clang
             // `UsualDeallocFnInfo` under `PassTypeIdentity::No`).

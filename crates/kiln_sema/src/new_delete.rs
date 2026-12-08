@@ -1627,6 +1627,9 @@ impl Sema<'_, '_> {
             );
             let mut seen: Vec<DeclId> = Vec::new();
             for d in globals {
+                if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+                    continue;
+                }
                 let first = self.ast.first(d);
                 if seen.contains(&first) {
                     continue;
@@ -1635,7 +1638,7 @@ impl Sema<'_, '_> {
                 if self.kind_of(d) == DeclKind::FunctionTemplate {
                     let (k, o) = (CandidateKind::Function, IcsOptions::NONE);
                     self.add_template_candidate(&mut set, d, d, None, k, o, loc);
-                } else if !self.ast.decls.get(d).has(DeclFlags::INVALID) {
+                } else {
                     self.add_candidate(&mut set, d, d, CandidateKind::Function, IcsOptions::NONE);
                 }
             }
@@ -1966,16 +1969,32 @@ impl Sema<'_, '_> {
             // and with several none is (clang `FindAllocationFunctions`).
             // Each candidate with the declaration it was found as, for
             // clang's lookup (declaration) order in the notes.
-            let mut selected: Vec<(DeclId, DeclId)> =
-                found.fns.iter().copied().filter(|&f| matches(self, f)).map(|f| (f, f)).collect();
+            let mut selected: Vec<(DeclId, DeclId)> = Vec::new();
+            for &f in &found.fns {
+                if !self.ast.decls.get(f).has(DeclFlags::INVALID)
+                    && matches(self, f)
+                    && !selected.iter().any(|s| self.ast.first(s.1) == self.ast.first(f))
+                {
+                    selected.push((f, f));
+                }
+            }
             if !found.templates.is_empty() {
                 let info = FuncInfo::default();
                 let expected =
                     self.ast.types.function(QualType::VOID, &params, info, ExcSpec::None);
+                let mut seen_tmpls: Vec<DeclId> = Vec::new();
                 for &ft in &found.templates {
+                    if self.ast.decls.get(ft).has(DeclFlags::INVALID) {
+                        continue;
+                    }
+                    let first = self.ast.first(ft);
+                    if seen_tmpls.contains(&first) {
+                        continue;
+                    }
+                    seen_tmpls.push(first);
                     if let Ok(f) = self.deduce_decl(ft, None, expected, loc)
                         && matches(self, f)
-                        && !selected.iter().any(|s| s.1 == f)
+                        && !selected.iter().any(|s| self.ast.first(s.1) == self.ast.first(f))
                     {
                         selected.push((ft, f));
                     }
