@@ -9693,6 +9693,7 @@ mod tests {
             qual: Loc::INVALID,
             specs_end: Loc::INVALID,
             end: DeclEnd::Semi,
+            order_exempt: false,
         };
         ast.decl_extents.set(base_decl, make_ext(0, 14, 6, 7));
         ast.decl_extents.set(benign_decl, make_ext(15, 30, 21, 22));

@@ -362,6 +362,10 @@ pub struct Parser<'a, 'sm> {
     /// A scope of the function body being parsed is FP-constrained: the
     /// function is `strictfp` (`Parser::fn_body_fp`, WP-1744).
     pub(crate) fp_intrin: bool,
+    /// Nesting depth inside declaration-order exempt regions (class bodies,
+    /// delayed complete-class contexts, named enumerations' enum-bases, and
+    /// functions' trailing requires-clauses; spec/ast.md §4.6, WP-4760).
+    pub(crate) decl_order_exempt_depth: u32,
 }
 
 /// A queued `#pragma unused(...)` pragma or syntax diagnostic waiting for its
@@ -617,6 +621,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             fp_pragmas: Vec::new(),
             unused_pragmas: Vec::new(),
             fp_intrin: false,
+            decl_order_exempt_depth: 0,
             ambient_log: kiln_sema::AmbientLog::default(),
             // Sentinel so the first `sample_ambient()` always captures Sema's
             // live ambient state (including non-default state restored from a
@@ -932,7 +937,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `kw` | configuration | from the options and the interner ([`Parser::new`]), less the trait keywords reverted so far, whose written copy is [`Sema::reverted_traits`] |
     /// | `lex_opts`, `lit_opts`, `std` | configuration | from the options and the interner ([`Parser::new`]) |
     /// | `targs_memo` | rebuilt | a memo valid for one lookup stamp |
-    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, pragmas and attributes waiting for their construct |
+    /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `decl_order_exempt_depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, exempt-region nesting, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `parsing_alias_template_rhs`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
     /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
@@ -1030,10 +1035,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             fp_pragmas,
             unused_pragmas,
             fp_intrin: _,
+            decl_order_exempt_depth,
             attr_ends,
         } = self;
         let open = [
             ("replay", !replay.is_empty()),
+            ("decl_order_exempt_depth", *decl_order_exempt_depth != 0),
             ("mods", mods.is_some()),
             ("late", !late.is_empty()),
             ("late_fn", !late_fn.is_empty()),
