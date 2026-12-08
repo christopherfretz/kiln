@@ -530,13 +530,15 @@ impl WrittenRefs {
         Ok(t)
     }
 
-    /// The per-specialization misses' index; refuses a miss kept twice.
+    /// The per-specialization misses' index; refuses a `(spec, at)` miss kept twice.
     fn validate_spec_misses(
         misses: &[SpecMiss],
-    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
-        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
-        if seen.len() != misses.len() {
-            return Err("a per-specialization miss kept twice");
+    ) -> Result<HashMap<(DeclId, Loc), usize>, &'static str> {
+        let mut seen = HashMap::with_capacity(misses.len());
+        for (i, m) in misses.iter().enumerate() {
+            if seen.insert((m.spec, m.at), i).is_some() {
+                return Err("a per-specialization miss kept twice");
+            }
         }
         Ok(seen)
     }
@@ -1445,28 +1447,45 @@ mod tests {
     /// declaration gets), is rejected.
     #[test]
     fn spec_misses_round_trip_and_are_validated() {
+        use super::super::SpecMissFrame;
+
         let tu = DeclId::new(ast_tu_index());
-        let m = SpecMiss { spec: tu, at: Loc::from_raw(9) };
-        let n = SpecMiss { spec: tu, at: Loc::from_raw(4) };
+        let misses = [
+            SpecMiss { spec: tu, at: Loc::from_raw(9), frame: SpecMissFrame::Instantiation },
+            SpecMiss { spec: tu, at: Loc::from_raw(4), frame: SpecMissFrame::DiscardedNoKey },
+            SpecMiss { spec: tu, at: Loc::from_raw(5), frame: SpecMissFrame::CommittedRepeat },
+            SpecMiss { spec: tu, at: Loc::from_raw(6), frame: SpecMissFrame::KeylessFrame },
+            SpecMiss { spec: tu, at: Loc::from_raw(7), frame: SpecMissFrame::Unknown },
+        ];
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
         let _ = ast.written_refs.push(entry(RefQualifier::NONE));
-        ast.written_refs.note_spec_miss(m);
-        ast.written_refs.note_spec_miss(n);
+        for &m in &misses {
+            ast.written_refs.note_spec_miss(m);
+        }
         let bytes = put(&ast);
         let mut back = new_ast();
         let mut rd = Reader::new(&bytes);
         back.get_written_refs(&mut rd, (true, false), 0).expect("read");
-        assert_eq!(back.written_refs.spec_misses(), &[m, n]);
-        back.written_refs.note_spec_miss(m);
-        assert_eq!(back.written_refs.spec_misses().len(), 2, "the index is rebuilt");
+        assert_eq!(back.written_refs.spec_misses(), &misses);
+        back.written_refs.note_spec_miss(misses[0]);
+        assert_eq!(back.written_refs.spec_misses().len(), misses.len(), "the index is rebuilt");
+        // Duplicate (spec, at) even with a different frame must be rejected.
         let mut section = ast.written_refs.section();
-        section.spec_misses.push(m);
+        section.spec_misses.push(SpecMiss {
+            spec: misses[0].spec,
+            at: misses[0].at,
+            frame: SpecMissFrame::DiscardedNoKey,
+        });
         assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
         let mut far = new_ast();
         far.written_refs.set_on(true);
         let _ = far.written_refs.push(entry(RefQualifier::NONE));
-        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        far.written_refs.note_spec_miss(SpecMiss {
+            spec: DeclId::new(1 << 20),
+            at: misses[0].at,
+            frame: SpecMissFrame::Instantiation,
+        });
         let bytes = put(&far);
         let mut rd = Reader::new(&bytes);
         let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();

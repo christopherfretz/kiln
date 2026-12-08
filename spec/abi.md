@@ -1929,10 +1929,16 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   bases found by standard lookup.
   `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) and
   `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703) expose
-  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
-  bit contributes to the spelling when it is set, the callee after
-  transparent wrappers is a `DeclRefExpr`, and an argument other than a
-  default argument is type-dependent through a dependent base.
+  the mangler's decision for both `CallExpr::DEPENDENT_CALLEE_LOOKUP` and
+  every unqualified call deferred to instantiation via
+  `Ast::call_lookup_deferred_to_instantiation` (WP-4785, covering ordinary
+  deferred template calls such as `f(t)` as well as dependent-base inherited
+  member arguments, matching Clang's unresolved `cl1ffp_E` vs `clL_Z1fS1_Efp_E`
+  mangling). A call uses dependent lookup spelling when
+  `call_lookup_deferred_to_instantiation` is `true`, or when
+  `DEPENDENT_CALLEE_LOOKUP` is set, the callee after transparent wrappers is a
+  `DeclRefExpr`, and an argument other than a default argument is
+  type-dependent through a dependent base.
   `CallSpellingContext` distinguishes three cases:
   - `Owner(decl)` (the `Some(decl)` case of
     `call_spelling_uses_dependent_lookup`): recorded declarations known
@@ -1943,6 +1949,7 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     may contribute to a mangled signature — including closure call
     operators (such as a lambda inside a field or static-member
     initializer, or the synthesized closure of a `consteval` block) —
+    return `true` for every call deferred to instantiation and otherwise
     run the mangler's exact decision using the owner's enclosing class
     scope and partial specializations.
   - `NonSignature`: returns `false` directly when the caller knows the
@@ -1950,9 +1957,9 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     `static_assert`, variable initializer, or a context whose innermost
     holder contributes no signature bytes).
   - `Unknown` (the `None` case of
-    `call_spelling_uses_dependent_lookup`): conservatively returns
-    `true` for a flagged call with a `DeclRefExpr` callee after
-    transparent wrappers.
+    `call_spelling_uses_dependent_lookup`): returns `true` for every call
+    deferred to instantiation and conservatively returns `true` for a
+    flagged call with a `DeclRefExpr` callee after transparent wrappers.
   Verifiers hash this evidence for the conditional ABI bit
   (spec/ast.md §20.1). Calls with the same ordinary binding encode
   `f()` and `::f()` identically when the encoding uses the resolved

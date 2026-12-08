@@ -90,6 +90,7 @@ const TOKEN_LESS_BYTES: usize = 1 + 10 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 const SEARCH_BYTES: usize = 5 * 4;
 const SEARCH_ROW_BYTES: usize = 2 * 4;
+const SPEC_MISS_BYTES: usize = 2 * 4 + 1;
 /// Entry or candidate key, then the smallest path (the fail-closed tag).
 const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
@@ -312,9 +313,10 @@ pub(super) struct RefsRec {
     search_rows: Vec<[u32; 2]>,
     spec_search_rows: Vec<[u32; 2]>,
     /// The per-specialization rows the unit could not place (`spec,
-    /// loc`: a declaration word and a location; spec/ast.md §18.9.4
-    /// "Misses", WP-3919), in recording order.
-    spec_misses: Vec<[u32; 2]>,
+    /// loc, frame`: a declaration word, a location, and a `SpecMissFrame`
+    /// discriminant; spec/ast.md §18.9.4 "Misses", WP-3919, WP-4788), in
+    /// recording order.
+    spec_misses: Vec<(u32, u32, u8)>,
     /// The independent paths of written entries and dependent candidates
     /// (WP-4004), by entry index or (entry, declaration word).
     ref_paths: Vec<(u32, UdirPathRec)>,
@@ -838,7 +840,7 @@ impl Writer<'_, '_, '_> {
         // out: the importer makes its rows again when it instantiates it.
         for m in t.spec_misses() {
             if let Some(spec) = self.ref_word(m.spec) {
-                out.spec_misses.push([spec, self.ref_loc(m.at)?]);
+                out.spec_misses.push((spec, self.ref_loc(m.at)?, m.frame as u8));
             }
         }
         Ok(spec_map)
@@ -1675,12 +1677,18 @@ fn encode_search(b: &mut Wr, t: &RefsRec) {
             b.u32(x);
         }
     }
-    for rows in [&t.search_rows, &t.spec_search_rows, &t.spec_misses] {
+    for rows in [&t.search_rows, &t.spec_search_rows] {
         b.len(rows.len());
         for &[row, rec] in rows {
             b.u32(row);
             b.u32(rec);
         }
+    }
+    b.len(t.spec_misses.len());
+    for &(spec, at, frame) in &t.spec_misses {
+        b.u32(spec);
+        b.u32(at);
+        b.u8(frame);
     }
 }
 
@@ -1968,11 +1976,14 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     for _ in 0..r.count(SEARCH_BYTES)? {
         t.search_pool.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
-    // The search rows, then the misses (two words each).
-    for rows in [&mut t.search_rows, &mut t.spec_search_rows, &mut t.spec_misses] {
+    // The search rows (two words each), then the misses (two words + frame byte).
+    for rows in [&mut t.search_rows, &mut t.spec_search_rows] {
         for _ in 0..r.count(SEARCH_ROW_BYTES)? {
             rows.push([r.u32()?, r.u32()?]);
         }
+    }
+    for _ in 0..r.count(SPEC_MISS_BYTES)? {
+        t.spec_misses.push((r.u32()?, r.u32()?, r.u8()?));
     }
     decode_refs_tail(&mut r, &mut t)?;
     if !r.0.is_empty() {
@@ -2438,7 +2449,11 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_token_less
         && friend_head_refs_ok(img, t, ne)
         && search_ok(t, nf, ns)
-        && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
+        && t.spec_misses.iter().all(|&(spec, _, frame)| {
+            spec != NONE
+                && d_ok(spec)
+                && kiln_ast::written_refs::SpecMissFrame::from_u8(frame).is_some()
+        })
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
         && ok_dtor_companions
@@ -2741,7 +2756,7 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
             offs.push(r.words[1]);
         }
     }
-    offs.extend(t.spec_misses.iter().map(|m| m[1]).filter(|&o| o != NONE));
+    offs.extend(t.spec_misses.iter().map(|m| m.1).filter(|&o| o != NONE));
 }
 
 /// The section's declaration words, argument-dependent sets and route sets,
@@ -3138,9 +3153,11 @@ impl Sema<'_, '_> {
         dec: &dyn Fn(u32) -> Option<DeclId>,
         loc: &dyn Fn(u32) -> Loc,
     ) {
-        for &[spec, at] in &t.spec_misses {
-            if let Some(spec) = dec(spec) {
-                let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at) };
+        for &(spec, at, frame) in &t.spec_misses {
+            if let Some(spec) = dec(spec)
+                && let Some(frame) = kiln_ast::written_refs::SpecMissFrame::from_u8(frame)
+            {
+                let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at), frame };
                 self.ast.written_refs.note_spec_miss(m);
             }
         }
@@ -4876,16 +4893,29 @@ mod tests {
     /// records, is rejected.
     #[test]
     fn spec_misses_round_trip_and_validation() {
+        use kiln_ast::written_refs::SpecMissFrame;
+
         let mut img = with_table();
-        table(&mut img).spec_misses = vec![[7, 1], [LEX_TU, NONE]];
+        table(&mut img).spec_misses = vec![
+            (7, 1, SpecMissFrame::Instantiation as u8),
+            (LEX_TU, NONE, SpecMissFrame::Unknown as u8),
+            (7, 2, SpecMissFrame::KeylessFrame as u8),
+            (7, 3, SpecMissFrame::CommittedRepeat as u8),
+            (7, 4, SpecMissFrame::DiscardedNoKey as u8),
+        ];
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
         // A miss without a specialization, then one of no record.
         for spec in [NONE, 9999] {
             let mut bad = img.clone();
-            table(&mut bad).spec_misses[0][0] = spec;
+            table(&mut bad).spec_misses[0].0 = spec;
             assert!(decode(&encode(&bad)).is_err(), "{spec}");
             assert!(decode_with(&encode(&bad), false).is_ok(), "{spec}");
         }
+        // An unknown frame discriminant is rejected.
+        let mut bad_frame = img.clone();
+        table(&mut bad_frame).spec_misses[0].2 = 5;
+        assert!(decode(&encode(&bad_frame)).is_err(), "invalid SpecMissFrame");
+        assert!(decode_with(&encode(&bad_frame), false).is_ok());
     }
 
     #[test]

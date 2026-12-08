@@ -8,8 +8,8 @@ use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
-    SUBST_DEPENDENT, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstKind, SubstOutcome,
-    WrittenRefs,
+    SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SubstDelegation, SubstKind,
+    SubstOutcome, WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
@@ -24,7 +24,7 @@ enum Lookup {
         mark: u32,
         search: Option<OperSearch>,
     },
-    Miss(Loc),
+    Miss(Loc, SpecMissFrame),
     /// The alias scope withheld its key with a complete account.
     WithheldAlias,
 }
@@ -40,14 +40,14 @@ pub(crate) struct WrittenMemoFact {
 #[cfg(test)]
 impl WrittenMemoFact {
     pub(crate) fn miss(owner: Option<DeclId>, at: Loc) -> Self {
-        Self { owner, lookup: Lookup::Miss(at) }
+        Self { owner, lookup: Lookup::Miss(at, SpecMissFrame::Instantiation) }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
     Row(SpecRefId),
-    Miss(Loc),
+    Miss(Loc, SpecMissFrame),
 }
 
 #[derive(Debug)]
@@ -164,7 +164,7 @@ impl Sema<'_, '_> {
                     };
                     Lookup::Row { row, mark, search: refs.spec_search(id).copied() }
                 }
-                Event::Miss(at) => Lookup::Miss(at),
+                Event::Miss(at, frame) => Lookup::Miss(at, frame),
             };
             let owner = (owner != capture.owner).then_some(owner);
             facts.push(WrittenMemoFact { owner, lookup });
@@ -214,15 +214,15 @@ impl Sema<'_, '_> {
                     }
                     self.capture_written_memo(natural, Event::Row(id));
                 }
-                Lookup::Miss(at) => {
+                Lookup::Miss(at, frame) => {
                     let hint_args = fact.owner.is_none().then_some(args).flatten();
                     if let Some(d) = self.failed_key_for_memo_miss(natural, hint_args, at) {
                         self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
                         continue;
                     }
                     self.note_verifier_non_attempt_spec_miss(spec, at);
-                    self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
-                    self.capture_written_memo(natural, Event::Miss(at));
+                    self.ast.written_refs.note_spec_miss(SpecMiss { spec, at, frame });
+                    self.capture_written_memo(natural, Event::Miss(at, frame));
                 }
                 Lookup::WithheldAlias => withheld = true,
             }
@@ -263,11 +263,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    pub(crate) fn capture_written_memo_miss(&mut self, at: Loc) {
+    pub(crate) fn capture_written_memo_miss(&mut self, at: Loc, frame: SpecMissFrame) {
         if !self.written_memos.captures.is_empty()
             && let Some(owner) = self.natural_written_spec_owner()
         {
-            self.capture_written_memo(owner, Event::Miss(at));
+            self.capture_written_memo(owner, Event::Miss(at, frame));
         }
     }
 

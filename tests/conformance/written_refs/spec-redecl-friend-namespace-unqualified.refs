@@ -1,4 +1,4 @@
-spec-miss  spec-redecl-friend-namespace.h:2:66 spec=legacy::peek@spec-redecl-friend-namespace.h:2:35
+spec-miss  spec-redecl-friend-namespace.h:2:66 spec=legacy::peek@spec-redecl-friend-namespace.h:2:35 frame=discarded-no-key
 spec-redecl-friend-namespace.h:2:46-2:47  type  'T' -> T@spec-redecl-friend-namespace.h:2:17 in=t@spec-redecl-friend-namespace.h:2:49
 spec-redecl-friend-namespace.h:2:64-2:65  expr  't' -> t@spec-redecl-friend-namespace.h:2:49 in=legacy::peek@spec-redecl-friend-namespace.h:2:35
 spec-redecl-friend-namespace.h:2:66-2:72  member  'secret' -> (dependent) in=legacy::peek@spec-redecl-friend-namespace.h:2:35

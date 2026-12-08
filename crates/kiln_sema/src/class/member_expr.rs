@@ -348,11 +348,13 @@ impl Sema<'_, '_> {
             ExprKind::CXXDependentScopeMemberExpr => {
                 (self.ast.templates.expr_nns.get(e).copied(), None)
             }
-            // `this->C::m` of the current instantiation whose type is
-            // dependent: `act_on_unary` keeps the operand for
-            // instantiation, which must see `C::m`, not the implicit
-            // member access (WP-669).
-            ExprKind::MemberExpr if self.ast.types.is_dependent(self.ety(e)) => {
+            // `this->C::m` of the current instantiation whose expression is
+            // type-dependent (either dependent member type, bound member on
+            // dependent `this`, or an inherited member accessed through a class
+            // with a dependent base, WP-4785): `&C::m` is always the qualified
+            // name itself ([expr.unary.op]/3), not an implicit member access
+            // (WP-669).
+            ExprKind::MemberExpr if self.expr_is_type_dependent(e) => {
                 let x = self.ast.exprs.decl_ref_extra(e);
                 (x.and_then(|x| x.qualifier), x.and_then(|x| x.found_decl))
             }
@@ -360,6 +362,10 @@ impl Sema<'_, '_> {
         };
         self.member_refs.remove(&e);
         let x = self.member_ref_without_object(r.decl, self.eloc(e), shadow, nns);
+        if let Some(&b) = self.ast.templates.expr_begin.get(e) {
+            let _ = self.ast.templates.expr_begin.insert(x, b);
+        }
+        self.retarget_written_ref(e, x);
         if let Some(b) = r.begin
             && let Some(m) = self.member_refs.get_mut(&x)
         {
@@ -414,6 +420,11 @@ impl Sema<'_, '_> {
             found_decl: shadow,
         });
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, ExprFlags::NONE);
+        if nns.is_some_and(|q| {
+            self.nns_traverses_dependent_base_inherited(q, self.ast.decls.get(d).name())
+        }) {
+            self.ast.exprs.mark_type_dependent(e);
+        }
         let error = self.unevaluated == 0 || self.kind_of(d) == DeclKind::CXXMethod;
         self.member_refs.insert(e, MemberRef { decl: d, error, qualified, begin: None });
         e
@@ -2630,6 +2641,88 @@ impl Sema<'_, '_> {
         Some((ty, d))
     }
 
+    #[allow(clippy::too_many_arguments, reason = "the operands of a field member access")]
+    fn field_member_of_object(
+        &mut self,
+        b: ExprId,
+        obj_class: DeclId,
+        quals: Quals,
+        arrow: bool,
+        m: DeclId,
+        kind: DeclKind,
+        shadow: Option<DeclId>,
+        nns: Option<kiln_ast::NnsId>,
+        extra: Option<DeclRefExtra>,
+        loc: Loc,
+    ) -> ExprId {
+        // Capture before `object_to_class_as` wraps a dependent `this` /
+        // object in `UncheckedDerivedToBase` to a non-dependent base class
+        // (which clears `ExprDeps::TYPE` on the cast; when the object's class
+        // has a dependent base, an inherited field from a non-dependent base
+        // is type-dependent as in clang 19 and clang 22, WP-4785).
+        let base_type_dep = self.expr_is_type_dependent(b);
+        let orig_class = obj_class;
+        let Some(target) = self.declaring_class(m) else {
+            unreachable!(
+                "a non-static data member reaching a member access is a member of a \
+                 class: found by lookup in `obj_class`, a splice whose \
+                 `declaring_class` names a base, or a structured binding's field"
+            )
+        };
+        let (b, obj_class) = self.object_to_qualifier(b, arrow, obj_class, quals, nns, target);
+        if self.is_err_expr(b) {
+            return b;
+        }
+        let written = self.member_qualifier_type(nns, target);
+        let b = self.object_to_class_as(
+            b,
+            arrow,
+            obj_class,
+            quals,
+            (target, written),
+            quals,
+            CastKind::UncheckedDerivedToBase,
+        );
+        if self.is_err_expr(b) {
+            return b;
+        }
+        let res = if kind == DeclKind::Field {
+            // The qualifier as written and any using-shadow stay on the
+            // access (clang's `MemberExpr`): instantiation looks `B::m` up in
+            // `B` only, never in the derived class ([class.qual]/1), and
+            // written refs read `found_decl` (WP-3731).
+            self.field_access_extra(b, m, quals, arrow, loc, extra)
+        } else {
+            let chain: Vec<DeclId> =
+                self.ast.lists.iter::<DeclId>(self.ast.indirect_field_chain(m)).collect();
+            self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
+            let mut cur = b;
+            let mut arrow_now = arrow;
+            let mut q = quals;
+            let indirect_shadow = shadow.map(|s| DeclRefExtra {
+                qualifier: None,
+                template_args: None,
+                found_decl: Some(s),
+            });
+            let last = chain.len().saturating_sub(1);
+            for (i, f) in chain.into_iter().enumerate() {
+                let x = if i == last { indirect_shadow } else { None };
+                cur = self.field_access_extra(cur, f, q, arrow_now, loc, x);
+                q = self.ast.types.effective_quals(self.ety(cur));
+                arrow_now = false;
+            }
+            cur
+        };
+        if base_type_dep
+            && self.has_dependent_bases(orig_class)
+            && !self.ast.decls.get(m).has(DeclFlags::DEPENDENT_CTX)
+            && !self.is_err_expr(res)
+        {
+            self.ast.exprs.mark_type_dependent(res);
+        }
+        res
+    }
+
     /// Member `m` of the object `b` (a pointer for `arrow`) of class type
     /// `obj_ty` (complete class `obj_class`), named with qualifier `nns`
     /// if any (recorded: a qualified call is not virtual,
@@ -2659,60 +2752,9 @@ impl Sema<'_, '_> {
             return self.recover_err(&[b], loc);
         }
         match kind {
-            DeclKind::Field | DeclKind::IndirectField => {
-                let Some(target) = self.declaring_class(m) else {
-                    unreachable!(
-                        "a non-static data member reaching a member access is a member of a \
-                         class: found by lookup in `obj_class`, a splice whose \
-                         `declaring_class` names a base, or a structured binding's field"
-                    )
-                };
-                let (b, obj_class) =
-                    self.object_to_qualifier(b, arrow, obj_class, quals, nns, target);
-                if self.is_err_expr(b) {
-                    return b;
-                }
-                let written = self.member_qualifier_type(nns, target);
-                let b = self.object_to_class_as(
-                    b,
-                    arrow,
-                    obj_class,
-                    quals,
-                    (target, written),
-                    quals,
-                    CastKind::UncheckedDerivedToBase,
-                );
-                if self.is_err_expr(b) {
-                    return b;
-                }
-                if kind == DeclKind::Field {
-                    // The qualifier as written and any using-shadow stay on
-                    // the access (clang's `MemberExpr`): instantiation looks
-                    // `B::m` up in `B` only, never in the derived class
-                    // ([class.qual]/1), and written refs read `found_decl`
-                    // (WP-3731).
-                    return self.field_access_extra(b, m, quals, arrow, loc, extra);
-                }
-                let chain: Vec<DeclId> =
-                    self.ast.lists.iter::<DeclId>(self.ast.indirect_field_chain(m)).collect();
-                self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
-                let mut cur = b;
-                let mut arrow_now = arrow;
-                let mut q = quals;
-                let indirect_shadow = shadow.map(|s| DeclRefExtra {
-                    qualifier: None,
-                    template_args: None,
-                    found_decl: Some(s),
-                });
-                let last = chain.len().saturating_sub(1);
-                for (i, f) in chain.into_iter().enumerate() {
-                    let x = if i == last { indirect_shadow } else { None };
-                    cur = self.field_access_extra(cur, f, q, arrow_now, loc, x);
-                    q = self.ast.types.effective_quals(self.ety(cur));
-                    arrow_now = false;
-                }
-                cur
-            }
+            DeclKind::Field | DeclKind::IndirectField => self.field_member_of_object(
+                b, obj_class, quals, arrow, m, kind, shadow, nns, extra, loc,
+            ),
             DeclKind::Var | DeclKind::EnumConstant | DeclKind::CXXMethod
                 if kind != DeclKind::CXXMethod || self.is_static_method(m) =>
             {
