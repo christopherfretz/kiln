@@ -3374,7 +3374,7 @@ impl Sema<'_, '_> {
                 if pfp.info().variadic() || self.ast.types.params(&pfp).len() != 1 {
                     return false;
                 }
-                if requires_ref_ret_in_spec && self.undeduced_keyword(pfp.ret()).is_some() {
+                if requires_ref_ret_in_spec && self.pattern_ret_is_top_level_placeholder(pty) {
                     return false;
                 }
             }
@@ -3383,6 +3383,47 @@ impl Sema<'_, '_> {
             }
         }
         true
+    }
+
+    /// Whether function template pattern type `pty` has a top-level placeholder
+    /// return type (`auto`, `decltype(auto)`, including constrained forms),
+    /// inspecting the un-canonicalized type so a defined template's
+    /// `Auto { deduced: Some(QualType::DEPENDENT) }` is still seen.
+    /// Reference-to-placeholder returns (`auto&`, `auto&&`, `const auto&`) are
+    /// already reference types at declaration instantiation time and return
+    /// `false`, matching clang.
+    fn pattern_ret_is_top_level_placeholder(&self, pty: QualType) -> bool {
+        let t = &self.ast.types;
+        let mut cur = pty;
+        let mut raw_ret = None;
+        for _ in 0..64 {
+            match t.view(cur.ty()) {
+                kiln_ast::types::TypeView::Function(fp) => {
+                    raw_ret = Some(fp.ret());
+                    break;
+                }
+                kiln_ast::types::TypeView::Paren(inner)
+                | kiln_ast::types::TypeView::Attributed { equivalent: inner, .. }
+                | kiln_ast::types::TypeView::ExtQual { base: inner, .. }
+                | kiln_ast::types::TypeView::Typedef { underlying: inner, .. }
+                | kiln_ast::types::TypeView::Using { underlying: inner, .. }
+                | kiln_ast::types::TypeView::Elaborated { named: inner, .. } => cur = inner,
+                _ => return false,
+            }
+        }
+        let Some(mut ret) = raw_ret else {
+            return false;
+        };
+        for _ in 0..64 {
+            match t.view(ret.ty()) {
+                kiln_ast::types::TypeView::Auto { .. } => return true,
+                kiln_ast::types::TypeView::Paren(inner)
+                | kiln_ast::types::TypeView::Attributed { equivalent: inner, .. }
+                | kiln_ast::types::TypeView::ExtQual { base: inner, .. } => ret = inner,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Whether `e` (through parentheses) names a non-deleted non-addressable

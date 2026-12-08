@@ -8056,8 +8056,9 @@ under its own name, the same signature, gating and codegen
   The three-argument `<algorithm>` `std::move` and other multi-parameter
   or variadic declarations are unaffected; for template specializations
   of `move`, `move_if_noexcept`, and `forward`, a reference return type
-  with a non-placeholder pattern return type is required, matching
-  clang. Deleted overloads remain diagnosed as deleted functions. Any
+  whose pattern return type is not a top-level placeholder (`auto` /
+  `decltype(auto)`) is required, matching clang. Deleted overloads remain
+  diagnosed as deleted functions. Any
   other use (`&`, implicit function-to-pointer decay, reference binding,
   casts, binary/conditional operands, non-type template arguments,
   discarded expressions, and non-template or parenthesized unevaluated

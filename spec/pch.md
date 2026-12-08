@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 276)
+u32 FORMAT_VERSION                      little-endian (now 277)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -319,6 +319,12 @@ ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
 still-dependent pattern origins (`stmt_pattern_origins`),
 `TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
 in `WrittenRefsSection` (spec/ast.md §18.15).
+
+Version 277 (WP-4929) adds `Sema::std_non_addr_warned` (per-expression
+deduplication for pre-C++20 `-Wc++20-compat` non-addressable `std`
+function diagnostics) and the two non-addressable `std` function
+diagnostic ids (`sema_address_of_non_addressable_std_fn`,
+`sema_cxx20_compat_address_of_non_addressable_std_fn`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
