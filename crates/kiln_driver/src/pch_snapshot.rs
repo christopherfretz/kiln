@@ -340,8 +340,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// non-dependent template-local references instead of `ExprDeps::INSTANTIATION`.
 /// Version 270 (WP-4742) adds function template `Deduction` `RegionPart` variants (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`).
 /// Version 271 (WP-4477) adds `TemplState::decl_type_spans`.
-/// Version 272 (WP-4788) adds `SpecMiss::frame` (`SpecMissFrame`).
-pub(crate) const FORMAT_VERSION: u32 = 272;
+/// Version 272 (WP-4773) adds `TemplateTables::dependent_using_owner`.
+/// Version 273 (WP-4788) adds `SpecMiss::frame` (`SpecMissFrame`).
+pub(crate) const FORMAT_VERSION: u32 = 273;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

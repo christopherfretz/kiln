@@ -1686,6 +1686,9 @@ impl Sema<'_, '_> {
     }
 
     fn in_deduced_default_attempt(&self) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
         let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
         self.key_scope_records(KeyScopeId(attempt.caller.index))
             && matches!(
@@ -3714,23 +3717,17 @@ impl Sema<'_, '_> {
             if requires_route {
                 needs_route.insert(row.entry);
             }
-            let using_owner = row
-                .naming_class
-                .is_none()
-                .then(|| {
-                    row.found.and_then(|found| {
-                        (self.kind_of(found) == DeclKind::UsingShadow)
-                            .then(|| self.ast.decls.get(found).ctx())
-                            .flatten()
-                            .filter(|&ctx| {
-                                kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
-                                    && context_pairs
-                                        .iter()
-                                        .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
-                            })
+            let using_owner = row.found.and_then(|found| {
+                (self.kind_of(found) == DeclKind::UsingShadow)
+                    .then(|| self.ast.decls.get(found).ctx())
+                    .flatten()
+                    .filter(|&ctx| {
+                        kiln_ast::assoc::is_class_kind(self.kind_of(ctx))
+                            && context_pairs
+                                .iter()
+                                .any(|&(_, c)| self.ast.first(c) == self.ast.first(ctx))
                     })
-                })
-                .flatten();
+            });
             let needs_member_routes = row.routes.is_none()
                 || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
             if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
@@ -4887,34 +4884,38 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A pack sweep or an ordering trial discards its own substitutions,
+    /// A pack sweep, an ordering trial, or a non-recording tooling replay
+    /// (such as [`Sema::replay_alias_key_root`] or any scope with
+    /// `written_refs` temporarily turned off) discards its own substitutions,
     /// including transparent requirement/lambda/binding frames pushed while
-    /// sweeping its pattern (WP-4254 H8). An independent nested instantiation,
-    /// satisfaction check, or nested partial-specialization deduction still
-    /// does real work.
+    /// sweeping its pattern (WP-4254 H8, WP-4757). An independent nested
+    /// instantiation, satisfaction check, or nested partial-specialization
+    /// deduction outside a non-recording replay still does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
-            self.inst.stack.frames.get(depth..).is_some_and(|fs| {
-                fs.iter().all(|f| {
-                    if f.key_scope > below {
-                        return false;
-                    }
-                    match f.kind {
-                        FrameKind::LambdaSubstitution
-                        | FrameKind::BindingInit
-                        | FrameKind::RequirementInstantiation
-                        | FrameKind::DefaultArgChecking
-                        | FrameKind::PriorArgSubstitution
-                        | FrameKind::BuildingDeductionGuides
-                        | FrameKind::PartialOrderingTtp => true,
-                        FrameKind::ConstraintSubstitution => {
-                            self.kind_of(f.entity) == DeclKind::RequiresExprBody
+        self.key_scopes.replaying_alias_root
+            || !self.records_written_refs()
+            || self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
+                self.inst.stack.frames.get(depth..).is_some_and(|fs| {
+                    fs.iter().all(|f| {
+                        if f.key_scope > below {
+                            return false;
                         }
-                        _ => false,
-                    }
+                        match f.kind {
+                            FrameKind::LambdaSubstitution
+                            | FrameKind::BindingInit
+                            | FrameKind::RequirementInstantiation
+                            | FrameKind::DefaultArgChecking
+                            | FrameKind::PriorArgSubstitution
+                            | FrameKind::BuildingDeductionGuides
+                            | FrameKind::PartialOrderingTtp => true,
+                            FrameKind::ConstraintSubstitution => {
+                                self.kind_of(f.entity) == DeclKind::RequiresExprBody
+                            }
+                            _ => false,
+                        }
+                    })
                 })
             })
-        })
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -6021,6 +6022,63 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_not_reached(k), &[e0, e1]);
             assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(0));
             assert!(s.ast.written_refs.spec_misses().is_empty());
+        });
+    }
+
+    /// WP-4757: canonical-root replay (`replaying_alias_root`) and any scope
+    /// with `written_refs` temporarily turned off stay inside
+    /// `in_written_resolution_trial()` even across nested `AliasTemplate`
+    /// frames, so enclosing `WrittenLookupAttempt`s receive neither phantom
+    /// occurrences nor inflated `bound_lookups` nor spurious `SpecMiss`es.
+    #[test]
+    fn non_recording_alias_root_replay_stays_in_trial() {
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let e = entry(s);
+            assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, t, t, Loc::INVALID));
+            s.push_test_written_attempt(t);
+            assert!(!s.in_written_resolution_trial());
+
+            // Simulate `replay_alias_key_root` pushing a nested AliasTemplate frame.
+            let outer_mark = s.attempt_carry_mark();
+            s.key_scope_suspend();
+            let pattern_nodes = s.ast.written_refs.set_pattern_nodes(false);
+            let was_on = s.ast.written_refs.is_on();
+            s.ast.written_refs.set_on(false);
+            s.key_scopes.replaying_alias_root = true;
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+
+            assert!(s.in_written_resolution_trial());
+            let replay_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            s.note_written_spec_miss(Loc::from_raw(12), true);
+            assert!(!s.finish_still_dependent_carry(e, replay_mark));
+
+            s.pop_inst_frame();
+            s.key_scopes.replaying_alias_root = false;
+            s.ast.written_refs.set_on(was_on);
+            s.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            s.key_scope_resume();
+
+            // Also verify `written_refs.set_on(false)` alone (e.g. redecl /
+            // friend-form probes without `replaying_alias_root`).
+            s.ast.written_refs.set_on(false);
+            assert!(s.in_written_resolution_trial());
+            let off_mark = s.attempt_carry_mark();
+            s.note_attempt_bound_lookup();
+            s.note_attempted_written_lookup(e);
+            assert!(!s.finish_still_dependent_carry(e, off_mark));
+            s.ast.written_refs.set_on(true);
+
+            // Outer carry mark observes zero bound lookups from the non-recording scopes.
+            assert!(!s.finish_still_dependent_carry(e, outer_mark));
+
+            let att = s.end_written_substitution_attempt(true).expect("attempt");
+            assert!(att.occurrences.is_empty());
+            assert!(att.missed_locs.is_empty());
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            s.pop_inst_frame();
         });
     }
 

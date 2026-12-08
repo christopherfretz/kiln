@@ -7108,7 +7108,7 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
     }
 }
 
-/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/pch.md (`FORMAT_VERSION` 272):
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/pch.md (`FORMAT_VERSION` 273):
 /// `SpecMiss::frame` round-trips identically through PCH snapshots for every
 /// natural frame class (`instantiation`, `keyless-frame`, `committed-repeat`,
 /// `discarded-no-key`).
@@ -7206,7 +7206,7 @@ inline int r_dnk = len(1);
     }
 }
 
-/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/modules.md (`IMAGE_VERSION` 180):
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/modules.md (`IMAGE_VERSION` 181):
 /// `SpecMiss::frame` round-trips identically through BMI declaration images
 /// (all 5 variants including `Unknown`, `KeylessFrame`, and `CommittedRepeat`
 /// are also unit-tested in `bmi_image::refs::tests`).
@@ -7785,4 +7785,314 @@ void use_fp() {
         via_pch.stdout
     );
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+}
+
+const WP4789_SHARED: &str = "\
+struct Empty {};
+struct Base {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  int g(int) { return 3; }
+};
+template<class T> struct MT {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  void t(T*) { (void)f((char)0); (void)f((short)0); }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); }
+};
+template<class T> struct DOvl : Base, T {
+  void m() { (void)f((char)0); (void)g(0); }
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  void m() { (void)f((char)0); }
+};
+";
+
+const WP4789_USER: &str = "\
+template struct MT<int>;
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+";
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive PCH snapshots identically to direct `-include` compilation.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_pch() {
+    let dir = scratch("wp4789-pch");
+    std::fs::write(dir.join("h.h"), WP4789_SHARED).unwrap();
+    std::fs::write(dir.join("main.cpp"), WP4789_USER).unwrap();
+    let pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-emit-pch",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH snapshot vs direct parity");
+    for needle in [
+        "spec=MT<int>::t@h.h:10:8 routes=none",
+        "key=sat:MT<int>::req_ok@h.h:11:25<char> routes=none",
+        "spec=DOvl<Empty>::m@h.h:15:8 routes=incomplete",
+        "spec=DUsing<Base>::m@h.h:19:8 routes=incomplete",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive BMI declaration-image import identically to source replay.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_bmi() {
+    let dir = scratch("wp4789-bmi");
+    let mod_src = format!("export module wp4789_m;\nexport {{\n{WP4789_SHARED}}}\n");
+    std::fs::write(dir.join("wp4789_m.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("import wp4789_m;\n{WP4789_USER}")).unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4789_m.cppm",
+            "-o",
+            "wp4789_m.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4789_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    for needle in [
+        "spec=MT<int>::t@wp4789_m.cppm:12:8 routes=none",
+        "key=sat:MT<int>::req_ok@wp4789_m.cppm:13:25<char> routes=none",
+        "spec=DOvl<Empty>::m@wp4789_m.cppm:17:8 routes=incomplete",
+        "spec=DUsing<Base>::m@wp4789_m.cppm:21:8 routes=incomplete",
+    ] {
+        assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
+    }
+}
+
+const WP4669_ZIP_BODY: &str = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+";
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_pch() {
+    let dir = scratch("wp4669-zip-pch");
+    let hdr = dir.join("zip.h");
+    let pch = dir.join("zip.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4669_ZIP_BODY}")).unwrap();
+    std::fs::write(&tu, "Zip<int*, int*> z(1);\n").unwrap();
+
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+
+        let direct = Command::new(kilnpp())
+            .args(&direct_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            direct.status.success(),
+            "direct (keys={keys}):\n{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let snap = Command::new(kilnpp())
+            .args(&snap_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            snap.status.success(),
+            "pch snap (keys={keys}):\n{}",
+            String::from_utf8_lossy(&snap.stderr)
+        );
+        let direct_out = String::from_utf8_lossy(&direct.stdout);
+        let snap_out = String::from_utf8_lossy(&snap.stdout);
+        assert!(!direct_out.contains("spec-miss"), "direct spec-miss:\n{direct_out}");
+        assert!(!snap_out.contains("spec-miss"), "pch spec-miss:\n{snap_out}");
+        assert_eq!(direct_out, snap_out, "PCH dump mismatch (keys={keys})");
+        for needle in [
+            "zip.h:12:52-12:56  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:41-13:45  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:54-13:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                snap_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through PCH (keys={keys}):\n{snap_out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_bmi() {
+    let dir = scratch("wp4669-zip-bmi");
+    let module = "wp4669_zip";
+    std::fs::write(
+        dir.join("wp4669_zip.cppm"),
+        format!("export module {module};\nexport {{\n{WP4669_ZIP_BODY}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import {module};\nZip<int*, int*> z(1);\n"))
+        .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4669_zip.cppm",
+            "-o",
+            "wp4669_zip.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+
+    for keys in [false, true] {
+        let mut imp_args = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4669_zip=wp4669_zip.pcm",
+        ];
+        if keys {
+            imp_args.push("-fkiln-written-ref-keys");
+        }
+        imp_args.push("imp.cpp");
+        let via_bmi = Command::new(kilnpp())
+            .args(&imp_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            via_bmi.status.success(),
+            "bmi import (keys={keys}):\n{}",
+            String::from_utf8_lossy(&via_bmi.stderr)
+        );
+        let bmi_out = String::from_utf8_lossy(&via_bmi.stdout);
+        assert!(!bmi_out.contains("spec-miss"), "bmi spec-miss (keys={keys}):\n{bmi_out}");
+        for needle in [
+            "wp4669_zip.cppm:13:52-13:56  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:41-14:45  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:54-14:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                bmi_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through BMI (keys={keys}):\n{bmi_out}"
+            );
+        }
+    }
 }
