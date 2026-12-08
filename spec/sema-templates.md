@@ -881,15 +881,16 @@ as an ambiguity with a member of the dependent base, is an error there
 `temp.dep.type/member-template-also-in-dependent-base.cpp`,
 `temp.names/p7-type-only-context-terminal-name-template-run.cpp`.
 
-#### Inherited members through a class with a dependent base (WP-4785)
+#### Inherited members through a class with a dependent base (WP-4785, WP-4801)
 
 When a class template (or partial specialization, or nested class of one) has
 a dependent base (directly or transitively), standard lookup per
-`[temp.dep.type]/5.4` still finds members declared in its non-dependent bases
-(WP-4384). In both Clang 19 and Clang 22, however, referencing such an
-inherited member through a qualified name traversing the class with the
-dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`, `Small::ov(1)`,
-`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), forming a
+`[temp.dep.type]/5.4` still finds type names declared in its non-dependent bases
+(WP-4384). In both Clang 19 and Clang 22, however, referencing an
+inherited member in an expression through a qualified name traversing the class
+with the dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`,
+`Small::ov(1)`, `Small::template vt<int>`, `Small::template ft<int>()`,
+`Small::Sub::sub_arg`, `Small::field`, `Small::mf()`, `Small::ev`), forming a
 qualified pointer-to-member to an inherited member through that class
 (`&Small::field`, `&Small<T>::field`, `&Small::mf`, `&Small<T>::mf`), or
 accessing an inherited non-static data member through `this`, implicit `this`,
@@ -898,16 +899,57 @@ produces a type-dependent expression (`ExprDeps::TYPE_VALUE_INST`). Enclosing
 unqualified calls and unary/binary/conditional operators therefore defer
 overload resolution and ADL to instantiation (and
 `Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
-References to direct members of the class itself, direct non-dependent
-`using`-declarations, unqualified static/type lookups (`arg`, `smf()`),
-qualifiers naming only the non-dependent base (`Base::arg`, `&Base::field`,
-`&Base::mf`), and classes with no dependent base are not marked
-type-dependent by this rule and remain bound at definition time.
+Furthermore, qualified expression references traversing a class with a
+dependent base into an inherited member (`Sema::dep_member_nns`,
+`parse_qualified_operator_id`, and `parse_operator_template_id`) are deferred
+as `DependentScopeDeclRefExpr` while preserving their definition-time `def=`
+found set with `FOUND_DEPENDENT_BASE` (`+base`) in `written_refs`
+(`written_scope_ref_found`), and inherited non-template nested type steps such
+as `Small::Sub::` / `Small<T>::Sub::` are re-looked up during `Subst::nns`, so
+that instantiation re-runs member lookup in the complete instantiated class
+(WP-4801):
+- **Non-virtual base conflicts** (`struct Small : Base, T` where `T` declares
+  the same member name) are diagnosed as ambiguous (`member '<name>' found in
+  multiple base classes of different types`), including for member templates
+  (`member_template_named_dn_found` checks `diagnose_member_ambiguity`),
+  matching Clang 19 and Clang 22 (GCC 16 binds `Base`'s member at definition
+  time for `Small::arg`, `Small::smf()`, `&Small::field`, `&Small::mf`, etc.).
+- **Virtual-base dominance (`[temp.dep.type]/6`)**: when `Small : virtual Base,
+  T` is instantiated with `T = Dom : virtual Base` declaring a dominating
+  member, instantiation-time lookup in `Small<Dom>` yields a different
+  declaration set from definition-time lookup in `Small` (`Dom`'s member vs
+  `Base`'s member). Clang 19/22 select `Dom`'s member while GCC 16 keeps
+  `Base`'s member for `Small::...` and `this->mf()`. Following the standard
+  (`[temp.dep.type]/6`), kiln diagnoses the lookup-set change as ambiguous
+  (`Substituter::diagnose_dep_base_lookup_changed`) for both qualified-ids
+  (`Small::...`, `Small<T>::...`, `Small::Sub::...`) and explicit class member
+  accesses (`this->...`, `this->Small::...`) when the class is the current
+  instantiation or an enclosing current instantiation (`[temp.dep.type]/1`).
+  Local classes of function templates and nested classes named from an
+  enclosing class outside their own definition are not current instantiations
+  and select the dominating member as usual. A virtual diamond without hiding
+  (`VPass : virtual Base`) finds the same declaration set and succeeds.
+- **Static member templates across multiple base subobjects**
+  (`[class.member.lookup]/6`): `Sema::is_static_member_kind` looks through
+  `VarTemplate`, `ClassTemplate`, `TypeAliasTemplate`, and static
+  `FunctionTemplate` patterns, so inheriting the same static member template
+  through two base subobjects of the same type (`L, R : Base` or `Mid : Base`
+  with dependent `D : Base`) is unambiguous, matching Clang 19 and Clang 22.
+- **Controls not deferred**: direct members of the class itself, direct
+  non-dependent `using`-declarations (which hide base members), dependent
+  `using`-declarations (`using Base<T>::m;`, which keep their
+  `UnresolvedUsingValue` path and written-ref `def=1+base+using` provenance),
+  unqualified static/type lookups (`arg`, `smf()`), qualifiers naming only the
+  non-dependent base (`Base::arg`, `&Base::field`, `&Base::mf`, `Base::smf()`),
+  and classes with no dependent base remain bound at definition time.
 `Sema::nns_traverses_dependent_base_inherited` (`templ/actions.rs`) checks
 qualified names, and `Sema::member_of_object` (`class/member_expr.rs`) preserves
 type-dependence across derived-to-base adjustment for inherited fields when
-the object's class has dependent bases. Test:
-`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
+the object's class has dependent bases. Tests:
+`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`,
+`temp.dep.type/dependent-base-qualified-member-ambig.cpp`,
+`temp.dep.type/dependent-base-qualified-member-dominance.cpp`,
+`temp.dep.type/dependent-base-qualified-member-controls-run.cpp`.
 
 Although an unqualified inherited non-static member (`field`, `f()`, `ov(1)`,
 `tmpl(x)`, `tmpl<int>(x)`) in a class template with a dependent base is
@@ -1881,6 +1923,16 @@ Diagnosed at definition, as clang does:
   (`TemplateTables::dependent_using_owner`, spec/ast.md §8.9, WP-4773) so
   instantiation looks the name up in the enclosing class's specialization
   instead of re-searching the nested class's newly-concrete base.
+  Furthermore, the expression records the exact definition-time found set
+  (`TemplateTables::dependent_member_found`, spec/ast.md §8.10, WP-4869) so
+  non-complete-class contexts (`[basic.scope.class]/2`, `[class.mem.general]/7`)
+  instantiate only from the `UnresolvedUsingValue` declarations and class
+  members visible at definition time rather than re-looking up in the complete
+  specialization, while complete-class contexts (replayed after `}`) see all
+  class members; if every recorded entry (or a block-scope dependent
+  using-declaration) is a pack expansion that instantiates to an empty pack,
+  instantiation reports `sema_using_decl_empty_pack` (`[namespace.udecl]`,
+  `[temp.variadic]`, WP-4920).
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class
@@ -2066,13 +2118,25 @@ object type 'A::template X<int>' is not a function or function pointer"
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
-inside `C`'s definition) is rebuilt at instantiation without a
-completeness check while that specialization is being defined (clang
+inside `C`'s definition, or a `CXXDependentScopeMemberExpr` carrying its
+definition-time found set in `TemplateTables::dependent_member_found`
+such as `decltype(((X*)nullptr)->fn(1))` / `decltype((*(X*)nullptr).fn(1))`
+naming dependent using-declarations, own members, or non-dependent base
+members) is rebuilt at instantiation without a completeness check while
+that specialization is being defined (clang
 `TreeTransform::RebuildMemberExpr` does not call `RequireCompleteType`;
 `Sema::pattern_member_access`, set by `subst/exprs.rs` for the rebuild
 and read once by `member_object`): libstdc++ 16 `__normal_iterator`'s
 `friend auto operator-(...) -> decltype(l.base() - r.base())` (WP-525,
-`temp.inst/friend-trailing-decltype-current-instantiation.cpp`).
+`temp.inst/friend-trailing-decltype-current-instantiation.cpp`) and
+member declarations naming dependent-using or overloaded current-instantiation
+members (WP-4921,
+`temp.dep.expr/current-instantiation-member-access-in-class-def.cpp`,
+`expr.ref/member-access-incomplete-dependent-reject.cpp`). Member accesses
+without a definition-time found set (forward-declared incomplete classes,
+dependent-base members without a preceding `using`, `using`-declarations
+appearing after the access, or non-current instantiations) continue to
+require a complete object type per `[expr.ref]/4`.
 
 The unnamed object of an anonymous struct or union in a member access
 the pattern resolved (`ct->a` is `ct->(anonymous union).a`, the first
