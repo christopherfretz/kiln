@@ -65,12 +65,14 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let l = operand(s, a);
-            let r = operand(s, b);
-            let e = s.binary_operator(op, l, r, None, loc);
-            s.exit_unevaluated();
-            s.ast.exprs.get(e).kind() == ExprKind::CXXRewrittenBinaryOperator
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let l = operand(s, a);
+                let r = operand(s, b);
+                let e = s.binary_operator(op, l, r, None, loc);
+                s.exit_unevaluated();
+                s.ast.exprs.get(e).kind() == ExprKind::CXXRewrittenBinaryOperator
+            })
         });
         self.ctx = saved;
         matches!(r, Some((true, Ok(()))))

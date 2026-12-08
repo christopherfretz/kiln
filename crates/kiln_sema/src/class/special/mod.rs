@@ -42,7 +42,7 @@ pub(crate) use define::{
 };
 pub(crate) use deletion::Selected;
 pub(crate) use excspec::ImplicitThrows;
-use uses::PendingDeleted;
+pub(crate) use uses::PendingDeleted;
 
 /// The six special member functions ([special]/1), in clang's
 /// `CXXSpecialMemberKind` order, which is also the `%select` index of the

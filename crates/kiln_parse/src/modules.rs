@@ -323,6 +323,7 @@ impl Parser<'_, '_> {
             self.parse_external_declaration();
             false
         };
+        self.ext_locus(Some(e), loc);
         self.ext_finish_one(Some(e), begin);
         self.s.act_on_finish_export(e, block);
     }
