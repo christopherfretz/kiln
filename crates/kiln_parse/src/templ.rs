@@ -302,16 +302,13 @@ impl Parser<'_, '_> {
         // [class.access]/7: the names in a namespace-scope template head
         // are checked in the context of the declared entity
         // (`template<A::I> struct A::Q`), closed by the declaration.
-        // At class scope, deprecation warnings in the template head wait
-        // for the declared member (or are discarded for an alias template,
-        // matching clang's `ParsingDeclRAIIObject`).
+        // At class scope, `parse_member_declaration` has already opened
+        // `member_depr` for the template head and member declaration.
         let level = self.s.delayed_access_level();
         let delays = ctx != DeclaratorContext::Member && self.template_delay_level.is_none();
         if delays {
             self.s.begin_delayed_access();
         }
-        let depr_level = (ctx == DeclaratorContext::Member && self.template_depr_level.is_none())
-            .then(|| self.s.begin_delayed_deprecation());
         let l_angle = self.bump().span.lo;
         let wmark = self.template_params_start(loc, l_angle);
         let r_angle = self.parse_template_param_list_tail();
@@ -330,15 +327,11 @@ impl Parser<'_, '_> {
         if self.failed_head_as_empty(head, loc, ctx) {
             if delays {
                 self.s.end_delayed_access_to(level, None);
-            } else if let Some(dlevel) = depr_level {
-                self.s.end_delayed_deprecation_to(dlevel, None);
             }
             return;
         }
         if delays {
             self.template_delay_level = Some(level);
-        } else if let Some(dlevel) = depr_level {
-            self.template_depr_level = Some(dlevel);
         }
         self.templated_decl = None;
         let is_alias = self.parse_templated_declaration(ctx, head, loc);
@@ -361,13 +354,11 @@ impl Parser<'_, '_> {
             } else {
                 self.s.end_delayed_access_to(level, None);
             }
-        } else if let Some(dlevel) = depr_level {
-            self.template_depr_level = None;
-            if is_alias {
-                self.s.drop_delayed_deprecations_to(dlevel);
-            } else {
-                self.s.end_delayed_deprecation_to(dlevel, None);
-            }
+        } else if is_alias
+            && ctx == DeclaratorContext::Member
+            && let Some(dlevel) = self.member_depr.take()
+        {
+            self.s.drop_delayed_deprecations_to(dlevel);
         }
         self.s.act_on_finish_template_decl();
     }
@@ -568,7 +559,7 @@ impl Parser<'_, '_> {
         let d = self.s.diag(DiagId::sema_template_tag_noparams, loc).arg(key).arg(name);
         self.s.extraneous_tag_head = Some(d);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             self.parse_simple_declaration(DeclaratorContext::File, true);
         }
@@ -582,7 +573,7 @@ impl Parser<'_, '_> {
     /// instantiation ([temp.expl.spec]/1, [temp.explicit]/1).
     fn parse_spec_declaration(&mut self, ctx: DeclaratorContext) {
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             // [temp.spec.general]/6: its decl-specifiers and declarator
             // are not access checked.
@@ -649,7 +640,7 @@ impl Parser<'_, '_> {
         }
         self.template_decl_kind = Some(TemplateDeclKind::Template);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             let ds = self.parse_simple_declaration(DeclaratorContext::File, true);
             self.templated_decl = ds.last().copied();
@@ -875,6 +866,7 @@ impl Parser<'_, '_> {
         }
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
+        self.ext_locus(Some(c), name_span.hi);
         self.ext_finish(&[c], begin);
     }
 
@@ -2594,13 +2586,23 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
-        let mut lhs = self.parse_constraint_and()?;
-        while self.at(Punct::PipePipe) {
-            let l = self.bump().span.lo;
-            let rhs = self.parse_constraint_and()?;
-            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
-        }
-        self.s.act_on_requires_clause(lhs)
+        // A requires-clause's atomic constraints are manifestly
+        // constant-evaluated at satisfaction time ([temp.constr.atomic],
+        // [expr.const]/22): parse in a constant-evaluated context so immediate
+        // calls are neither wrapped/leaked into pending candidates nor missed
+        // by pattern-context tracking.
+        self.s.enter_constant_evaluated();
+        let res = (|| {
+            let mut lhs = self.parse_constraint_and()?;
+            while self.at(Punct::PipePipe) {
+                let l = self.bump().span.lo;
+                let rhs = self.parse_constraint_and()?;
+                lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
+            }
+            self.s.act_on_requires_clause(lhs)
+        })();
+        self.s.exit_constant_evaluated(None);
+        res
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {
@@ -2722,6 +2724,7 @@ impl Parser<'_, '_> {
                 // A parameter's row, as a function parameter's (spec/ast.md
                 // §19.1).
                 if self.ext_on() {
+                    self.ext_locus(Some(pid), self.prev_end());
                     self.ext_declarator(Some(pid), &d, specs_end);
                     self.ext_finish_inner(Some(pid), start);
                 }
@@ -2801,7 +2804,10 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Requires) {
             // nested-requirement ([expr.prim.req.nested]).
             self.bump();
-            Requirement::Nested(self.parse_constraint_expr()?)
+            self.s.enter_constant_evaluated();
+            let e = self.parse_constraint_expr();
+            self.s.exit_constant_evaluated(None);
+            Requirement::Nested(e?)
         } else {
             Requirement::Simple(self.parse_expression()?)
         };

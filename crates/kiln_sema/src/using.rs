@@ -305,9 +305,14 @@ impl Sema<'_, '_> {
         if_exists: bool,
         ellipsis: Option<Loc>,
     ) -> Option<DeclId> {
-        if let (Some(q), Some(_), None) = (qual, name.as_ident(), ellipsis)
+        if let (Some(q), Some(_)) = (qual, name.as_ident())
             && self.member_spec_class().is_some()
             && (self.is_dependent_ctx(q.ctx)
+                || self
+                    .ast
+                    .types
+                    .nns_flags(q.nns)
+                    .contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
                 || self
                     .ast
                     .types
@@ -315,6 +320,7 @@ impl Sema<'_, '_> {
                     .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
                     && self.kind_of(q.ctx) != DeclKind::CXXRecord)
         {
+            let _ellipsis = self.using_declarator_packs(&q, name, name_loc, ellipsis).ok()?;
             if let Some(class) = self.member_spec_class()
                 && self.repeated_dependent_using(
                     class,

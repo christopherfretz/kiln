@@ -770,6 +770,15 @@ impl Sema<'_, '_> {
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
         self.diagnose_type_name_use(d, loc);
+        if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
+            && self.ast.using_qualifier(d).is_some_and(|nns| {
+                self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+            })
+            && let Some(ty) = self.ast.decls.get(d).ty()
+        {
+            let inner = self.ast.types.canonical(ty).without_quals();
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(inner), loc);
+        }
     }
 
     /// [`Sema::check_type_name_access`] for a non-dependent
