@@ -222,6 +222,7 @@ pub(crate) struct LambdaScope {
     /// lambda can be reached through its written owner.
     declarator_lexical_ctx: Option<DeclId>,
     saved_pending_odr: Vec<ExprId>,
+    saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
     saved_unevaluated: u32,
@@ -482,6 +483,7 @@ impl Sema<'_, '_> {
             saved_ctx: self.ctx,
             declarator_lexical_ctx: None,
             saved_pending_odr: Vec::new(),
+            saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
             saved_unevaluated: 0,
@@ -1387,6 +1389,7 @@ impl Sema<'_, '_> {
         let depth = self.scopes.len();
         let saved_ctx = self.ctx;
         let pending = std::mem::take(&mut self.pending_odr);
+        let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
         let unevaluated = std::mem::take(&mut self.unevaluated);
@@ -1404,6 +1407,7 @@ impl Sema<'_, '_> {
             top.depth = depth;
             top.saved_ctx = saved_ctx;
             top.saved_pending_odr = pending;
+            top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
             top.saved_unevaluated = unevaluated;
@@ -1542,6 +1546,11 @@ impl Sema<'_, '_> {
         };
         debug_assert_eq!(top.id, id);
         self.pending_odr = std::mem::take(&mut top.saved_pending_odr);
+        let inner = std::mem::replace(
+            &mut self.special.pending_tid_uses,
+            std::mem::take(&mut top.saved_pending_tid_uses),
+        );
+        self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
         self.unevaluated = top.saved_unevaluated;
@@ -1696,6 +1705,11 @@ impl Sema<'_, '_> {
         debug_assert_eq!(top.id, id);
         if top.body_open {
             self.pending_odr = std::mem::take(&mut top.saved_pending_odr);
+            let inner = std::mem::replace(
+                &mut self.special.pending_tid_uses,
+                std::mem::take(&mut top.saved_pending_tid_uses),
+            );
+            self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
             self.unevaluated = top.saved_unevaluated;

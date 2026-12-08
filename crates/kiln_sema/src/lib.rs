@@ -931,6 +931,11 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set while [`Sema::resolve_single_template_id`] builds the reference
+    /// to an early-resolved function template-id, carrying its
+    /// `UnresolvedLookupExpr`: its provisional use effects wait in
+    /// `special.pending_tid_uses` until committed or dropped (WP-4832).
+    pub(crate) deferring_template_id_use: Option<ExprId>,
     /// Set by [`Sema::act_on_call_name`] for a callee the parser
     /// classified; taken by the id-expression it builds.
     pub(crate) classified_call_ref: bool,
@@ -1094,6 +1099,10 @@ pub struct Sema<'a, 'sm> {
     /// The null dereferences warned about per instantiation context
     /// (`queue_null_deref`).
     pub(crate) null_deref_seen: kiln_source::fx::FxHashSet<(ExprId, u64)>,
+    /// Pre-C++20 references to non-addressable `std` functions already warned
+    /// about (`diagnose_non_addressable_std_fn`), avoiding duplicate warnings
+    /// when a single expression is checked at both conversion and decay.
+    pub(crate) std_non_addr_warned: kiln_source::fx::FxHashSet<ExprId>,
     /// The warnings of the list being checked in a template definition,
     /// collected for `designator_rewarn`.
     pub(crate) designator_pending: Option<Vec<Diag>>,
@@ -1831,6 +1840,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            deferring_template_id_use: None,
             classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,
@@ -1869,6 +1879,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             any_diagnose_if: false,
             diagnose_if_recheck: kiln_source::fx::FxHashMap::default(),
             null_deref_seen: kiln_source::fx::FxHashSet::default(),
+            std_non_addr_warned: kiln_source::fx::FxHashSet::default(),
             designator_pending: None,
             designated_depth: 0,
             written_lists: kiln_source::fx::FxHashMap::default(),

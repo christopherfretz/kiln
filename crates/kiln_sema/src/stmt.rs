@@ -227,6 +227,9 @@ pub struct FnState {
     /// (afterward `map_enclosing_locals` walks the attached AST body).
     pub(crate) member_constraint_locals:
         kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, crate::templ::subst::DeclOrPack)>>,
+    /// Next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833) for a
+    /// user-declared block-scope variable in this function or lambda body.
+    pub(crate) next_local_index: u32,
 }
 
 impl FnState {
@@ -266,11 +269,35 @@ impl FnState {
             uninit_vars: false,
             constexpr_rules: true,
             member_constraint_locals: kiln_source::fx::FxHashMap::default(),
+            next_local_index: 0,
         }
     }
 }
 
 impl Sema<'_, '_> {
+    /// Assigns the next 0-based `Ast::local_index` (spec/ast.md §4.2; WP-4833)
+    /// to a newly declared block-scope variable `v` iff:
+    /// 1. `ds.from_parser` is `true` (its decl-specifier-seq came from the
+    ///    parser, never from sema synthesis or `Substituter`),
+    /// 2. `v` is a new entity (caller checked `!ext && prev_ok.is_none()`), and
+    /// 3. `v`'s semantic context is the open function or lambda call operator
+    ///    in `self.func`.
+    pub(crate) fn assign_local_index(&mut self, v: DeclId, ds: &crate::declspec::DeclSpec) {
+        if !ds.from_parser {
+            return;
+        }
+        let Some(ctx) = self.ast.decls.get(v).ctx() else { return };
+        if !self.kind_of(ctx).is_function() {
+            return;
+        }
+        let Some(f) = self.func.as_mut() else { return };
+        if f.decl != ctx {
+            return;
+        }
+        let idx = f.next_local_index;
+        f.next_local_index = idx.saturating_add(1);
+        self.ast.decls.set_local_index(v, idx);
+    }
     // -- scopes -----------------------------------------------------------
 
     /// Enters a scope of `kind` (block scopes for compound statements and
@@ -544,6 +571,7 @@ impl Sema<'_, '_> {
     fn discarded_value_checks(&mut self, e: ExprId) -> ExprId {
         let e = self.resolve_single_overload_candidate(e);
         if !self.check_builtin_fn_use(e) && !self.check_overload_use(e) {
+            self.commit_template_id_use(e);
             self.diagnose_unused(e);
         }
         self.discard_assignment_ref(e);
@@ -1212,7 +1240,7 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(cond);
             self.recover_err(&[], at)
         } else {
-            cond
+            self.resolve_single_overload_candidate(cond)
         };
         let ty0 = self.ast.exprs.get(cond).ty();
         let t = &self.ast.types;
@@ -2114,8 +2142,10 @@ impl Sema<'_, '_> {
             return moved;
         }
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, f, None, loc, |s| {
-            let c = s.convert_for_init(moved, ret, ConvCtx::Return);
-            !s.is_err_expr(c)
+            s.discarding_pending_uses(|s| {
+                let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+                !s.is_err_expr(c)
+            })
         });
         match r {
             Some((true, Ok(()))) => moved,

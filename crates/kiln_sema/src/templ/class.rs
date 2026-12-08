@@ -45,7 +45,9 @@ struct SavedState {
     prototype_params: Vec<crate::decl::PrototypeFrame>,
     requires_param_scopes: usize,
     deferring_call_ref: bool,
+    deferring_template_id_use: Option<kiln_ast::ExprId>,
     deferred_call_refs: Vec<(kiln_ast::ExprId, DeclId)>,
+    pending_tid_uses: Vec<crate::class::PendingTidUse>,
     cleanup: crate::class::CleanupState,
     extend_collector: Option<Vec<kiln_ast::ExprId>>,
     /// `nsdmi_this` and `this_watch` ([`Sema::take_this_state`]).
@@ -183,7 +185,9 @@ impl Sema<'_, '_> {
             prototype_params: std::mem::take(&mut self.prototype_params),
             requires_param_scopes: std::mem::take(&mut self.requires_param_scopes),
             deferring_call_ref: std::mem::take(&mut self.deferring_call_ref),
+            deferring_template_id_use: std::mem::take(&mut self.deferring_template_id_use),
             deferred_call_refs: std::mem::take(&mut self.deferred_call_refs),
+            pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             cleanup: std::mem::take(&mut self.cleanup),
             extend_collector: self.extend_collector.take(),
             this_state: self.take_this_state(),
@@ -237,7 +241,10 @@ impl Sema<'_, '_> {
         self.prototype_params = saved.prototype_params;
         self.requires_param_scopes = saved.requires_param_scopes;
         self.deferring_call_ref = saved.deferring_call_ref;
+        self.deferring_template_id_use = saved.deferring_template_id_use;
         self.deferred_call_refs = saved.deferred_call_refs;
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.classes = self.suspended_classes.pop().unwrap_or_default();
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;
@@ -666,7 +673,9 @@ impl Sema<'_, '_> {
             {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if !self.is_errored_written_substitution(deleg) {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -752,6 +761,7 @@ impl Sema<'_, '_> {
             found.unwrap_or(loc)
         };
         let checks = self.access_checks;
+        let errors_before = self.diags.error_count();
         let trapped = self.sfinae_errors();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
@@ -885,7 +895,11 @@ impl Sema<'_, '_> {
             return Err(());
         };
         if !sfinae_trapped {
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if self.diags.error_count() == errors_before {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            } else {
+                self.note_errored_written_substitution(deleg);
+            }
         }
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
@@ -942,18 +956,28 @@ impl Sema<'_, '_> {
         let capture = self.open_capture(true);
         let failures = self.failures.get();
         let access_checks = self.access_checks;
+        let delayed_access = self.delayed_access.len();
+        let delayed_deprecations = self.delayed_deprecations.len();
+        let delayed_typos = self.delayed_typos.len();
+        let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
         let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
         let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
-        let result = substitute(self);
+        let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
         self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
+        if let (Some(avail), Some(f)) = (availability_checked, self.inst.stack.frames.last_mut()) {
+            f.availability_checked = avail;
+        }
+        self.delayed_typos.truncate(delayed_typos);
+        self.delayed_deprecations.truncate(delayed_deprecations);
+        self.delayed_access.truncate(delayed_access);
         self.access_checks = access_checks;
         self.failures.set(failures);
         let held = self.close_capture(capture);
@@ -3823,6 +3847,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             vec![one(self)?]
         };
+        let multi = declarators.len() > 1;
         let mut last = None;
         for (nns, name) in declarators {
             // What the declarator names in this specialization (stage 4,
@@ -3841,6 +3866,9 @@ impl Substituter<'_, '_, '_> {
                     decl_begin.unwrap_or(qloc),
                     inheriting,
                 );
+                if multi && let Some(u) = r {
+                    self.sema.ast.templates.set_instantiated_from(u, m);
+                }
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3859,6 +3887,9 @@ impl Substituter<'_, '_, '_> {
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
             let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
             self.sema.reverse_using_shadows = reverse;
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
+            }
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, r, Some((nns, ctx, name)), e);
             }
@@ -3877,38 +3908,71 @@ impl Substituter<'_, '_, '_> {
         let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
         let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
         let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
-        // What the declarator names in this specialization (stage 4,
-        // spec/ast.md §18.9.4; one branch while nothing is recorded).
-        let errors =
-            self.sema.ast.written_refs.has_pattern_nodes().then(|| self.sema.diags.error_count());
-        let nns = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
-        if self.nns_still_dependent(nns) {
-            let r = self.sema.still_dependent_using_typename(
-                nns,
+        let packed = self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK);
+        let one = |s: &mut Self| -> Result<NnsId, SubstFail> {
+            s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+        };
+        let qualifiers = if packed {
+            let pats = [
+                nns_scope.map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                    crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                }),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            match self.expand_patterns(&pats, None, false, one)? {
+                crate::templ::pack::Expansion::Elements(v) => v,
+                crate::templ::pack::Expansion::Unexpanded(x) => vec![x],
+            }
+        } else {
+            vec![one(self)?]
+        };
+        let multi = qualifiers.len() > 1;
+        let mut last = None;
+        for nns in qualifiers {
+            // What the declarator names in this specialization (stage 4,
+            // spec/ast.md §18.9.4; one branch while nothing is recorded).
+            let errors = self
+                .sema
+                .ast
+                .written_refs
+                .has_pattern_nodes()
+                .then(|| self.sema.diags.error_count());
+            if self.nns_still_dependent(nns) {
+                let r = self.sema.still_dependent_using_typename(
+                    nns,
+                    DeclName::ident(name),
+                    loc,
+                    decl_begin.unwrap_or(qloc),
+                );
+                if multi {
+                    self.sema.ast.templates.set_instantiated_from(r, m);
+                }
+                if let Some(e) = errors {
+                    self.sema.note_written_spec_using(m, Some(r), None, e);
+                }
+                last = Some(r);
+                continue;
+            }
+            let ctx = self.nns_context(nns, qloc)?;
+            let q = crate::using::Qualifier { ctx, nns, loc: qloc };
+            self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
+            let r = self.sema.act_on_using_typename_declarator(
+                loc,
+                Some(q),
                 DeclName::ident(name),
                 loc,
-                decl_begin.unwrap_or(qloc),
+                false,
+                None,
             );
-            if let Some(e) = errors {
-                self.sema.note_written_spec_using(m, Some(r), None, e);
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
             }
-            return Ok(Some(r));
+            if let Some(e) = errors {
+                self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
+            }
+            last = r.or(last);
         }
-        let ctx = self.nns_context(nns, qloc)?;
-        let q = crate::using::Qualifier { ctx, nns, loc: qloc };
-        self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
-        let r = self.sema.act_on_using_typename_declarator(
-            loc,
-            Some(q),
-            DeclName::ident(name),
-            loc,
-            false,
-            None,
-        );
-        if let Some(e) = errors {
-            self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
-        }
-        Ok(r)
+        Ok(last)
     }
 
     /// Instantiates pattern member `m` of `spec` with `f`. A member whose
