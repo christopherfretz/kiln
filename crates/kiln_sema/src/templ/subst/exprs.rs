@@ -2014,15 +2014,27 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(r);
         }
-        if let Ok(ctx) = self.nns_context(nns, begin)
-            && let Some(pat_class) =
+        // Resolve the qualifier's context early only when the pattern can be
+        // a `[temp.dep.type]/6` case: completing any other qualifier here
+        // (`B<X>::f()` in a requirement, with `B<int>` failing its own
+        // instantiation) would report the failure, and a second attempt
+        // below would then find the invalid class and add a lookup error.
+        if self.dep_base_inherited_final_candidate(orig_nns, orig_name) {
+            let Ok(ctx) = self.nns_context(nns, begin) else {
+                if self.pack.found.is_none() {
+                    self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
+                }
+                return Err(SubstFail);
+            };
+            if let Some(pat_class) =
                 self.dep_base_inherited_final_class_for(orig_nns, orig_name, ctx)
-            && self.diagnose_dep_base_lookup_changed(pat_class, orig_name, ctx, name, loc)
-        {
-            if self.pack.found.is_none() {
-                self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
+                && self.diagnose_dep_base_lookup_changed(pat_class, orig_name, ctx, name, loc)
+            {
+                if self.pack.found.is_none() {
+                    self.sema.note_written_spec_expr_unresolved(e, Some(nns), None);
+                }
+                return Err(SubstFail);
             }
-            return Err(SubstFail);
         }
         // `T::template x<args>` ([temp.names]/5, /6): the member
         // template the name finds after substitution.
