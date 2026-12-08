@@ -2295,14 +2295,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// (`Small<T>::`, `Partial<T*>::`) once instantiation has left the
     /// template's lexical scope (WP-4801).
     fn dep_base_pattern_class(&self, ty: QualType, inst_ctx: DeclId) -> Option<DeclId> {
+        self.dep_base_pattern_class_of(ty)
+            .filter(|&pattern| self.is_enclosing_inst_pattern(pattern, inst_ctx))
+    }
+
+    /// The pattern class `ty` names, before the current-instantiation check
+    /// of [`Self::dep_base_pattern_class`].
+    fn dep_base_pattern_class_of(&self, ty: QualType) -> Option<DeclId> {
         let mut q = ty;
         for _ in 0..16 {
             match self.sema.ast.types.view(q.ty()) {
                 kiln_ast::types::TypeView::InjectedClassName { pattern, .. } => {
-                    return self.is_enclosing_inst_pattern(pattern, inst_ctx).then_some(pattern);
+                    return Some(pattern);
                 }
                 kiln_ast::types::TypeView::Record(r) => {
-                    return self.is_enclosing_inst_pattern(r, inst_ctx).then_some(r);
+                    return Some(r);
                 }
                 kiln_ast::types::TypeView::TemplateSpecialization {
                     name,
@@ -2325,7 +2332,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             .find_partial(self.sema.ast.first(tmpl), canonical)?;
                         self.sema.ast.templates.partial(i)?.partial
                     };
-                    return self.is_enclosing_inst_pattern(pat, inst_ctx).then_some(pat);
+                    return Some(pat);
                 }
                 _ => {}
             }
@@ -2352,6 +2359,23 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         (self.sema.has_dependent_bases(class)
             && !self.sema.class_has_direct_member(class, final_name))
         .then_some(class)
+    }
+
+    /// Whether pattern `nns` can name a class with a dependent base that does
+    /// not directly declare `final_name` at all: the context-free part of
+    /// [`Self::dep_base_inherited_final_class_for`], checked before the
+    /// qualifier's context is resolved so a qualifier that is no current
+    /// instantiation is not completed (and its failure reported) twice.
+    pub(super) fn dep_base_inherited_final_candidate(
+        &self,
+        nns: NnsId,
+        final_name: kiln_ast::names::DeclName,
+    ) -> bool {
+        let Nns::Type { ty, .. } = self.sema.ast.types.nns_view(nns) else { return false };
+        self.dep_base_pattern_class_of(ty).is_some_and(|class| {
+            self.sema.has_dependent_bases(class)
+                && !self.sema.class_has_direct_member(class, final_name)
+        })
     }
 
     /// `[temp.dep.type]/6` (WP-4801): when a qualified-id or class member
