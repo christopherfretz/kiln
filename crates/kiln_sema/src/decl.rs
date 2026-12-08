@@ -1003,6 +1003,17 @@ impl Sema<'_, '_> {
         } else {
             return false;
         };
+        if let Some(id) = self.ast.closure_lambda(class) {
+            // A generic lambda's call operator declarator (`-> decltype(...)`,
+            // `noexcept(...)`) sees the enclosing class's `this`, never the
+            // closure's own ([expr.prim.this]/2, [expr.prim.lambda.closure]/12;
+            // WP-4814).
+            let Some(p) = self.closure_enclosing_this(class, id, false) else {
+                return false;
+            };
+            self.nsdmi_this.push((class, p));
+            return true;
+        }
         let t = self.this_class_type(class);
         let p = self.this_pointer_type(t, quals);
         self.nsdmi_this.push((class, p));

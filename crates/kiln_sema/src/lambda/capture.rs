@@ -1821,6 +1821,53 @@ impl Sema<'_, '_> {
         Some(self.ast.types.pointer_to(t))
     }
 
+    /// The enclosing `this` type visible inside lambda `id` (closure `closure`),
+    /// walking out of nested lambdas ([expr.prim.this]/2,
+    /// [expr.prim.lambda.closure]/12; WP-716, WP-4814). When `body` is `true`,
+    /// applies `[*this]` `const` qualification via [`Self::lambda_body_this`];
+    /// declarator contexts (trailing return type, `noexcept`, `requires`) pass
+    /// `body = false`.
+    pub(crate) fn closure_enclosing_this(
+        &mut self,
+        closure: DeclId,
+        id: LambdaId,
+        body: bool,
+    ) -> Option<QualType> {
+        let outer = self.ast.decls.get(closure).ctx()?;
+        let outer_this = match self.kind_of(outer) {
+            k if k.is_function() && self.is_lambda_call_op(outer) => {
+                self.instantiated_lambda_this(outer)
+            }
+            k if k.is_function() => self.method_this_type(outer),
+            DeclKind::CXXRecord => {
+                if let Some(owner) = self.ast.closure_owner(closure) {
+                    match self.kind_of(owner) {
+                        DeclKind::Field => {
+                            let t = self.this_class_type(outer);
+                            Some(self.ast.types.pointer_to(t))
+                        }
+                        k if k.is_function() => self.method_this_type(owner),
+                        _ => None,
+                    }
+                } else {
+                    let data = self.ast.exprs.lambdas.get(id);
+                    let may_capture = data.default != CaptureDefault::None
+                        || data
+                            .captures
+                            .iter()
+                            .any(|c| matches!(c.kind, CaptureKind::This | CaptureKind::StarThis));
+                    if !may_capture {
+                        return None;
+                    }
+                    let t = self.this_class_type(outer);
+                    Some(self.ast.types.pointer_to(t))
+                }
+            }
+            _ => None,
+        };
+        if body { self.lambda_body_this(id, outer_this) } else { outer_this }
+    }
+
     /// The type of `this` in the body of `f`, a specialization of a
     /// generic lambda's call operator instantiated after the lambda
     /// (spec/sema-lambda.md): the `this` of the context enclosing the
@@ -1832,28 +1879,7 @@ impl Sema<'_, '_> {
     pub(crate) fn instantiated_lambda_this(&mut self, f: DeclId) -> Option<QualType> {
         let closure = self.ast.decls.get(f).ctx()?;
         let id = self.ast.decls.record(closure).and_then(|r| r.lambda)?;
-        let outer = self.ast.decls.get(closure).ctx()?;
-        let outer_this = match self.kind_of(outer) {
-            k if k.is_function() && self.is_lambda_call_op(outer) => {
-                self.instantiated_lambda_this(outer)
-            }
-            k if k.is_function() => self.method_this_type(outer),
-            DeclKind::CXXRecord => {
-                let data = self.ast.exprs.lambdas.get(id);
-                let may_capture = data.default != CaptureDefault::None
-                    || data
-                        .captures
-                        .iter()
-                        .any(|c| matches!(c.kind, CaptureKind::This | CaptureKind::StarThis));
-                if !may_capture {
-                    return None;
-                }
-                let t = self.this_class_type(outer);
-                Some(self.ast.types.pointer_to(t))
-            }
-            _ => None,
-        };
-        self.lambda_body_this(id, outer_this)
+        self.closure_enclosing_this(closure, id, true)
     }
 
     /// `sizeof`/`alignof` of the type `q` in a lambda body (clang
