@@ -797,6 +797,10 @@ impl Sema<'_, '_> {
                         (decls, dep_found, owner, 0)
                     }
                 }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    let Some((f, class)) = self.written_scope_ref_found(x) else { return };
+                    (f.decls, f.found, Some(class), FOUND_DEPENDENT_BASE)
+                }
                 _ => return,
             };
         if naming.is_some_and(|c| !self.member_lookup_final(c, &decls, &found)) {
@@ -881,6 +885,38 @@ impl Sema<'_, '_> {
             self.current_member_lookup(bt, arrow, qual, name)?
         };
         if found.decls.is_empty() && self.has_dependent_bases_in(class, 0) {
+            return None;
+        }
+        Some((found, class))
+    }
+
+    /// What the class member lookup at the definition found for a deferred
+    /// qualified inherited-member `DependentScopeDeclRefExpr` `x` (such as
+    /// `Small::arg`, `Small::smf()`, `&Small::field`, `WithBase<T>::template
+    /// f<T>()`, `Small::Sub::sub_arg`, or `Small::operator+`; spec/ast.md
+    /// §18.12, WP-4801). `None` when `x` names a member of an unknown
+    /// specialization (dependent qualifier, unentered dependent member class,
+    /// dependent conversion-function-id, or name not found in non-dependent
+    /// bases).
+    fn written_scope_ref_found(&self, x: ExprId) -> Option<(crate::lookup::Found, DeclId)> {
+        let n = self.ast.exprs.get(x);
+        let nns = NnsId::try_new(n.a())?;
+        let name = self.ast.dependent_scope_ref_name(x);
+        if name == DeclName::EMPTY || self.is_dependent_conversion_name(name) {
+            return None;
+        }
+        if !self.nns_traverses_dependent_base_inherited(nns, name) {
+            return None;
+        }
+        let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return None };
+        let class = self.nns_current_instantiation(ty).or_else(|| self.ast.types.as_record(ty))?;
+        if self.is_unentered_dependent_member_qualifier(class)
+            || self.is_unentered_dependent_enum(class)
+        {
+            return None;
+        }
+        let found = self.lookup_qualified_dn(class, name, crate::lookup::LookupKind::Ordinary);
+        if found.decls.is_empty() || self.finds_member_dependent_using(&found) {
             return None;
         }
         Some((found, class))

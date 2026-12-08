@@ -5,11 +5,11 @@
 //! needs; tooling clients call [`associated_entities`] on the `Ast` alone.
 
 use crate::Ast;
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, NnsId, QualType};
 use crate::names::DeclName;
 use crate::templates::SpecKind;
-use crate::types::{ArgView, BuiltinType, Nns, TypeView};
+use crate::types::{ArgView, BuiltinType, Nns, TemplateName, TypeView};
 use kiln_source::symbol::Symbol;
 
 /// The associated namespaces, classes and enumerations of one or more
@@ -208,6 +208,9 @@ struct Assoc<'a> {
 enum DepMemberKind {
     ClassOrEnum,
     ClassTemplate,
+    /// A type template ([temp.arg.template]/1, [basic.lookup.argdep]/3.3):
+    /// a class template or alias template.
+    TypeTemplate,
 }
 
 #[derive(Clone, Copy)]
@@ -247,15 +250,15 @@ impl Assoc<'_> {
             }
             out.namespaces.push(ns);
         }
-        // /3: an inline namespace adds its enclosing namespace, and a
-        // namespace its inline namespaces.
+        // /3 ([namespace.def]/7): an inline namespace adds its enclosing
+        // namespace (walking past linkage/export wrappers), and a namespace
+        // its inline namespaces.
         let ast = self.ast;
         if self.kind_of(ns) == DeclKind::Namespace
             && ast.decls.namespace(ast.first(ns)).is_some_and(crate::decl::NamespaceData::is_inline)
-            && let Some(p) = ast.decls.get(ns).ctx()
-            && matches!(self.kind_of(p), DeclKind::Namespace | DeclKind::TranslationUnit)
+            && let Some(p) = ast.innermost_namespace(ns)
         {
-            self.add_namespace(ast.primary_context(p), bringer, out);
+            self.add_namespace(p, bringer, out);
         }
         for &c in ast.lookup.inline_children(ns) {
             self.add_namespace(c, bringer, out);
@@ -312,7 +315,9 @@ impl Assoc<'_> {
         }
         while let Some(x) = stack.pop() {
             for b in ast.decls.bases(x, &ast.lists) {
-                if let Some(b) = ast.types.as_record(b.ty) {
+                if let Some(b) = ast.types.as_record(b.ty)
+                    && !self.is_templated_entity(b)
+                {
                     self.add_class_only(b, out);
                     let bf = ast.first(b);
                     if !out.bases_expanded.contains(&bf) {
@@ -332,45 +337,159 @@ impl Assoc<'_> {
         for a in ast.types.args(l) {
             match a.view() {
                 ArgView::Type(t) => self.add_type(t, out, depth + 1),
-                ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                    // /3.2: a template template argument's template: its
-                    // namespace, and its class if a member.
-                    if let Some(d) = ast.types.template_decl(n) {
-                        if let Some(p) = ast.decls.get(d).ctx()
-                            && is_class_kind(self.kind_of(p))
-                            && !self.is_templated_class(p)
+                ArgView::Template(n) => {
+                    // [basic.lookup.argdep]/3.3 (C++23 /3.2; P2841R7) and
+                    // [temp.arg.template]/1: "the templates used as type
+                    // template template arguments; and the classes of which
+                    // any member templates used as type template template
+                    // arguments are members." Both class templates and alias
+                    // templates are type templates; constant, variable
+                    // template, and concept template arguments do not
+                    // contribute ([basic.lookup.argdep]/3.3 Note 3).
+                    // Known Clang divergence: clang 19 and 22 restrict
+                    // template template argument ADL to class templates only
+                    // (ignoring alias templates).
+                    let cn = ast.types.canonical_template_name(n);
+                    match ast.types.template_name_view(cn) {
+                        TemplateName::Template(d)
+                            if matches!(
+                                self.kind_of(d),
+                                DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate
+                            ) =>
                         {
-                            self.add_class_only(p, out);
+                            if let Some(p) = ast.decls.get(d).ctx()
+                                && is_class_kind(self.kind_of(p))
+                                && !self.is_templated_entity(p)
+                            {
+                                self.add_class_only(p, out);
+                            }
+                            self.add_entity_ns(d, ast.first(d), out);
                         }
-                        self.add_entity_ns(d, ast.first(d), out);
+                        TemplateName::DependentIdentifier { nns, name }
+                            if self.include_dependent =>
+                        {
+                            if let Some(member_tt) = self.resolve_guaranteed_member_template(
+                                nns,
+                                name,
+                                DepMemberKind::TypeTemplate,
+                                depth + 1,
+                            ) {
+                                self.add_entity_ns(member_tt, ast.first(member_tt), out);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 ArgView::Pack(p) => self.add_args(p, out, depth + 1),
+                // Non-type arguments and unexpanded template template pack
+                // expansions (`ArgView::TemplateExpansion`) contribute nothing.
                 _ => {}
             }
         }
     }
 
-    /// True when `c` is a class template's pattern record, a class template
-    /// partial specialization, or a member class nested inside one (not a
-    /// concrete non-templated enclosing class).
-    fn is_templated_class(&self, mut c: DeclId) -> bool {
+    /// True when closure type `c` is a templated pattern closure: either it
+    /// was created in a dependent context (`DeclFlags::DEPENDENT_CTX`, covering
+    /// variable-template initializers, variable-template partial
+    /// specializations, function-template default arguments, template-parameter
+    /// defaults, alias templates, requires-clauses, concepts, class-template
+    /// NSDMIs/static members, and nested lambdas), or it is owned by a
+    /// parameter declared before the first invented `auto` parameter of an
+    /// abbreviated function template or generic lambda (`[dcl.fct]/22`), where
+    /// `DEPENDENT_CTX` was added retroactively to the parameter only.
+    fn is_templated_closure(&self, c: DeclId) -> bool {
+        let ast = self.ast;
+        let f = ast.first(c);
+        if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+            || (f != c && ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX))
+        {
+            return true;
+        }
+        if let Some(owner) = ast.closure_owner(f)
+            && self.kind_of(owner) == DeclKind::ParmVar
+            && let Some(fn_decl) = ast.decls.get(owner).ctx()
+            && let Some(ft) = ast.described_template(fn_decl)
+            && ast.member_spec_info(ast.first(ft)).is_none()
+            && ast.template_info(ft).is_some_and(|i| {
+                ast.lists
+                    .iter::<DeclId>(ast.templates.param_list(i.params).params)
+                    .any(|tp| ast.decls.get(tp).has(DeclFlags::IMPLICIT))
+            })
+        {
+            return true;
+        }
+        false
+    }
+
+    /// True when `d` is a template pattern, a partial specialization, or a
+    /// declaration semantically enclosed in one (member class/enum of a class
+    /// template or partial specialization, local class/enum of a function
+    /// template, closure type or local class/enum inside a lambda in a
+    /// template context such as a variable-template initializer, function-
+    /// template default argument, template-parameter default argument, or
+    /// alias template).
+    fn is_templated_entity(&self, mut d: DeclId) -> bool {
         let ast = self.ast;
         for _ in 0..MAX_ASSOC_DEPTH {
-            if ast.described_template(c).is_some()
-                || self.kind_of(c) == DeclKind::ClassTemplatePartialSpecialization
-                || ast.partial_spec_info(c).is_some()
+            let k = self.kind_of(d);
+            if matches!(k, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return false;
+            }
+            let f = ast.first(d);
+            if ast.described_template(d).is_some()
+                || (f != d && ast.described_template(f).is_some())
+                || matches!(
+                    k,
+                    DeclKind::ClassTemplatePartialSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                )
+                || ast.partial_spec_info(d).is_some()
+                || (f != d && ast.partial_spec_info(f).is_some())
+                || crate::templates::is_template_kind(k)
             {
                 return true;
             }
-            let Some(p) = ast.decls.get(c).ctx() else { break };
-            if is_class_kind(self.kind_of(p)) {
-                c = p;
-            } else {
-                break;
+            // A closure type in a template initializer, default argument,
+            // template-parameter default, alias template, or requires-clause
+            // often has the enclosing namespace (rather than the template) as
+            // its semantic `ctx`, so consult `is_templated_closure`. If an
+            // outer lambda's parameter owns this closure (e.g., a nested
+            // lambda in a parameter default argument before an invented `auto`
+            // parameter), step into that enclosing call operator so the walk
+            // reaches the outer closure.
+            if ast.closure_lambda(d).is_some() {
+                if self.is_templated_closure(d) {
+                    return true;
+                }
+                if let Some(owner) = ast.closure_owner(f)
+                    && self.kind_of(owner) == DeclKind::ParmVar
+                    && let Some(fn_decl) = ast.decls.get(owner).ctx()
+                    && ast.call_op_lambda(fn_decl).is_some()
+                    && ast.decls.get(fn_decl).ctx().map(|c| ast.first(c)) != Some(f)
+                {
+                    d = fn_decl;
+                    continue;
+                }
             }
+            let Some(p) = ast.decls.get(d).ctx() else { break };
+            d = p;
         }
         false
+    }
+
+    /// The primary template declaration (first decl) if `d` is a template
+    /// pattern or partial specialization.
+    fn templated_owner_template(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        let f = ast.first(d);
+        ast.described_template(d)
+            .or_else(|| (f != d).then(|| ast.described_template(f)).flatten())
+            .or_else(|| {
+                ast.partial_spec_info(d)
+                    .or_else(|| (f != d).then(|| ast.partial_spec_info(f)).flatten())
+                    .map(|(_, p)| p.template)
+            })
+            .map(|t| ast.first(t))
     }
 
     /// Walks outward from class/pattern `c` to the outermost enclosing class
@@ -380,14 +499,10 @@ impl Assoc<'_> {
         let mut root: Option<DeclId> = None;
         let mut rev = Vec::new();
         for _ in 0..MAX_ASSOC_DEPTH {
-            if let Some(ct) = ast
-                .described_template(c)
-                .or_else(|| ast.partial_spec_info(c).map(|(_, p)| p.template))
-            {
-                let first_ct = ast.first(ct);
+            if let Some(first_ct) = self.templated_owner_template(c) {
                 if let Some(p) = ast.decls.get(first_ct).ctx()
                     && is_class_kind(self.kind_of(p))
-                    && self.is_templated_class(p)
+                    && self.is_templated_entity(p)
                 {
                     let sym = ast.decls.get(first_ct).name().as_ident()?;
                     rev.push(DepStep::MemberTemplate(sym));
@@ -417,6 +532,9 @@ impl Assoc<'_> {
         match expected {
             DepMemberKind::ClassOrEnum => is_class_kind(k) || k == DeclKind::Enum,
             DepMemberKind::ClassTemplate => k == DeclKind::ClassTemplate,
+            DepMemberKind::TypeTemplate => {
+                matches!(k, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+            }
         }
     }
 
@@ -625,12 +743,80 @@ impl Assoc<'_> {
         let ast = self.ast;
         if let Some(p) = ast.decls.get(ct).ctx()
             && is_class_kind(self.kind_of(p))
-            && !self.is_templated_class(p)
+            && !self.is_templated_entity(p)
         {
             self.add_class_only(p, out);
         }
         self.add_entity_ns(ct, ast.first(ct), out);
         self.add_args(args, out, depth + 1);
+    }
+
+    /// Guaranteed associated entities ([basic.lookup.argdep]/3.2) for a
+    /// templated record `d` (a class template pattern, a partial
+    /// specialization, a member class inside one, or a local class inside a
+    /// template): never adds `d`, any templated enclosing class, or any bases
+    /// to `out.classes`, because each specialization has its own distinct
+    /// class and explicit specializations can replace bases and friends.
+    /// Contributes only the guaranteed innermost enclosing namespace (with
+    /// inline-namespace transparency and bringer(s)), plus the direct
+    /// concrete non-templated enclosing class when `d` itself is a member
+    /// class template pattern/partial specialization of one.
+    fn add_templated_record(&self, d: DeclId, out: &mut AssocSet, depth: u32) {
+        let ast = self.ast;
+        let f = ast.first(d);
+        if let Some((_, ps)) = ast
+            .partial_spec_info(d)
+            .or_else(|| (f != d).then(|| ast.partial_spec_info(f)).flatten())
+        {
+            self.add_class_template(ps.template, ps.args, out, depth);
+            return;
+        }
+        if let Some((_, s)) =
+            ast.spec_info(d).or_else(|| (f != d).then(|| ast.spec_info(f)).flatten())
+        {
+            self.add_class_template(s.template, s.args, out, depth);
+            return;
+        }
+        if let Some(ct) = ast
+            .described_template(d)
+            .or_else(|| (f != d).then(|| ast.described_template(f)).flatten())
+        {
+            let ct = ast.first(ct);
+            if let Some(p) = ast.decls.get(ct).ctx()
+                && is_class_kind(self.kind_of(p))
+                && !self.is_templated_entity(p)
+            {
+                self.add_class_only(p, out);
+            }
+            self.add_entity_ns(ct, ct, out);
+            return;
+        }
+        self.add_entity_ns(d, f, out);
+        if let Some(p) = ast.decls.get(d).ctx()
+            && is_class_kind(self.kind_of(p))
+        {
+            let enclosing_bringer =
+                self.templated_owner_template(p).unwrap_or_else(|| ast.first(p));
+            self.add_entity_ns(p, enclosing_bringer, out);
+        }
+    }
+
+    /// Guaranteed associated entities ([basic.lookup.argdep]/3.3) for a
+    /// templated enumeration `d` (a member enum of a class template/partial
+    /// specialization or a local enum of a template): never adds `d` to
+    /// `out.enums` or any templated enclosing class to `out.classes`.
+    /// Contributes only the guaranteed innermost enclosing namespace (with
+    /// inline-namespace transparency and bringer(s)).
+    fn add_templated_enum(&self, d: DeclId, out: &mut AssocSet) {
+        let ast = self.ast;
+        self.add_entity_ns(d, ast.first(d), out);
+        if let Some(p) = ast.decls.get(d).ctx()
+            && is_class_kind(self.kind_of(p))
+        {
+            let enclosing_bringer =
+                self.templated_owner_template(p).unwrap_or_else(|| ast.first(p));
+            self.add_entity_ns(p, enclosing_bringer, out);
+        }
     }
 
     /// [basic.lookup.argdep]/3.2–/3.3 for a dependent member type
@@ -656,18 +842,39 @@ impl Assoc<'_> {
             .find(|&d| self.matches_dep_member_kind(d, DepMemberKind::ClassOrEnum))
         {
             self.add_entity_ns(member, ast.first(member), out);
-            let enclosing_bringer = ast
-                .described_template(owner.def)
-                .or_else(|| ast.partial_spec_info(owner.def).map(|(_, p)| p.template))
-                .map_or_else(|| ast.first(owner.def), |t| ast.first(t));
+            let enclosing_bringer =
+                self.templated_owner_template(owner.def).unwrap_or_else(|| ast.first(owner.def));
             self.add_entity_ns(owner.def, enclosing_bringer, out);
         }
     }
 
-    /// [basic.lookup.argdep]/3.2 for `typename Outer<T>::template Nested<U>`
-    /// when `Nested` is a member class template of known class template `Outer`.
-    /// Contributes `Nested`'s namespace and `Nested`'s own template arguments
-    /// (not `Outer`'s).
+    /// Resolves `nns::template name` to its guaranteed member template of
+    /// `expected` kind when `nns` is rooted at a known class template and no
+    /// visible specialization conflicts along the path.
+    fn resolve_guaranteed_member_template(
+        &self,
+        nns: NnsId,
+        name: Symbol,
+        expected: DepMemberKind,
+        depth: u32,
+    ) -> Option<DeclId> {
+        let ast = self.ast;
+        let mut owner = self.resolve_dependent_nns_class(nns, depth)?;
+        if let Some((ct, path)) = &mut owner.root_ct {
+            path.push(DepStep::MemberTemplate(name));
+            if self.check_template_conflicts(*ct, path, expected, false, 0) {
+                return None;
+            }
+        }
+        ast.lookup_local(owner.def, DeclName::ident(name))
+            .iter()
+            .find(|&d| self.matches_dep_member_kind(d, expected))
+    }
+
+    /// [basic.lookup.argdep]/3.3 (C++23 /3.2) for
+    /// `typename Outer<T>::template Nested<U>` when `Nested` is a member class
+    /// template of known class template `Outer`. Contributes `Nested`'s
+    /// namespace and `Nested`'s own template arguments (not `Outer`'s).
     fn add_dependent_template_spec(
         &self,
         nns: NnsId,
@@ -676,22 +883,10 @@ impl Assoc<'_> {
         out: &mut AssocSet,
         depth: u32,
     ) {
-        let ast = self.ast;
-        let Some(mut owner) = self.resolve_dependent_nns_class(nns, depth) else {
-            return;
-        };
-        if let Some((ct, path)) = &mut owner.root_ct {
-            path.push(DepStep::MemberTemplate(name));
-            if self.check_template_conflicts(*ct, path, DepMemberKind::ClassTemplate, false, 0) {
-                return;
-            }
-        }
-        if let Some(member_ct) = ast
-            .lookup_local(owner.def, DeclName::ident(name))
-            .iter()
-            .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+        if let Some(member_ct) =
+            self.resolve_guaranteed_member_template(nns, name, DepMemberKind::ClassTemplate, depth)
         {
-            self.add_entity_ns(member_ct, ast.first(member_ct), out);
+            self.add_entity_ns(member_ct, self.ast.first(member_ct), out);
             self.add_args(args, out, depth + 1);
         }
     }
@@ -726,28 +921,42 @@ impl Assoc<'_> {
                 self.add_type(QualType::from(class), out, depth + 1);
                 self.add_type(pointee, out, depth + 1);
             }
-            TypeView::Record(d) => self.add_class(d, out, depth),
+            TypeView::Record(d) => {
+                if self.is_templated_entity(d) {
+                    if self.include_dependent {
+                        self.add_templated_record(d, out, depth);
+                    }
+                } else {
+                    self.add_class(d, out, depth);
+                }
+            }
             TypeView::Enum(d) => {
-                // /3.3: the innermost enclosing namespace; the class of
-                // which it is a member.
-                if let Some(p) = ast.decls.get(d).ctx()
-                    && is_class_kind(self.kind_of(p))
-                {
-                    self.add_class_only(p, out);
+                if self.is_templated_entity(d) {
+                    if self.include_dependent {
+                        self.add_templated_enum(d, out);
+                    }
+                } else {
+                    // /3.3: the innermost enclosing namespace; the class of
+                    // which it is a member.
+                    if let Some(p) = ast.decls.get(d).ctx()
+                        && is_class_kind(self.kind_of(p))
+                    {
+                        self.add_class_only(p, out);
+                    }
+                    let f = ast.first(d);
+                    if !out.enums.contains(&f) {
+                        out.enums.push(f);
+                    }
+                    self.add_entity_ns(d, f, out);
                 }
-                let f = ast.first(d);
-                if !out.enums.contains(&f) {
-                    out.enums.push(f);
-                }
-                self.add_entity_ns(d, f, out);
             }
             TypeView::TemplateSpecialization { name, args, alias: false, .. }
                 if self.include_dependent =>
             {
-                if let Some(ct) = ast.types.template_decl(name)
-                    && self.kind_of(ct) == DeclKind::ClassTemplate
+                if let Some(d) = ast.types.template_decl(name)
+                    && self.kind_of(d) == DeclKind::ClassTemplate
                 {
-                    self.add_class_template(ct, args, out, depth);
+                    self.add_class_template(d, args, out, depth);
                 }
             }
             TypeView::DependentName { nns, name, .. } if self.include_dependent => {
