@@ -3176,18 +3176,40 @@ three in-place declarator queries (`respell_out_of_line_in_place`,
 `respell_namespace_declarator_in_place`, and
 `respell_member_declarator_in_place`) additionally verify that renaming the
 selected openings does not break or silently change recorded uses in retained
-scopes or split ADL / overloaded-operator lookups across the translation unit
-(WP-4653):
+scopes, uses in selected scopes that resolved to retained declarations, or
+split ADL / overloaded-operator lookups across the translation unit
+(WP-4653, WP-4780):
 - Uses in **retained scopes** — both lexically inside a retained opening of the
   renamed root and inside out-of-line definitions at translation-unit scope of
   retained members semantically owned under that root (`[basic.scope.namespace]`,
   `[namespace.memdef]/2`) — refuse with `QualifierUnstable` if a qualified
-  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration, or
-  dangling `using namespace` directive resolves to a moved entity (except
-  C-language-linkage entities retained on both sides, `[dcl.link]`), or with
-  `DependentName` if a dependent use (including one spelled through a macro
+  old-path use (`[basic.lookup.qual]`), unqualified use, `using`-declaration,
+  retained route through a moved `using`-declaration or `using namespace`
+  directive, or dangling `using namespace` directive resolves to a moved entity
+  (except C-language-linkage entities retained on both sides, `[dcl.link]`), or
+  with `DependentName` if a dependent use (including one spelled through a macro
   expansion whose identifier matches a moved declaration or cannot be
   determined) can bind to a moved declaration (`[temp.dep.candidate]`).
+- Uses in **selected scopes** — both lexically inside a selected opening of the
+  renamed root (including inside `extern "C"`, `extern "C++"`, and `export`
+  blocks, nested classes, templates, and lambdas) and inside out-of-line
+  definitions at translation-unit scope of moved free functions, member
+  functions, static data members, templates, nested classes, and lambdas
+  semantically owned under that root (`[basic.lookup.unqual]`,
+  `[namespace.memdef]/2`, WP-4780) — refuse when their lookup starts
+  unqualified in the renamed namespace (including relative qualifiers starting
+  inside the renamed root such as `detail::helper` or `kept_sub::x`, while
+  allowing explicitly rooted or `old_root`-qualified retained references such
+  as `legacy::detail::Kept` that still resolve to the retained namespace) and
+  touches a retained entity, retained `using`-declaration, retained
+  `using namespace` directive, retained namespace alias, or retained-only
+  nested namespace (except C-language-linkage entities declared on both sides,
+  `[dcl.link]/6-7`): concrete unqualified/relative uses refuse with
+  `QualifierUnstable` (or `HiddenEntity` for overloaded/rewritten operators and
+  ADL-eligible lookups, `[basic.lookup.argdep]`, `[over.match.oper]/3`), and
+  dependent unqualified or macro-spelled uses whose name matches a retained
+  declaration, split ADL namespace, or cannot be recovered fail closed with
+  `DependentName` (`[temp.dep.candidate]`).
 - **TU-wide ADL, overloaded-operator, and token-less lookups**
   (`[basic.lookup.argdep]`, `[over.match.oper]/3-4`) refuse with `HiddenEntity`
   when associated classes, enums, or namespaces under the renamed root and the
@@ -3200,12 +3222,20 @@ scopes or split ADL / overloaded-operator lookups across the translation unit
   `DependentName` when a definition-time candidate moved away, when their
   searched name or C++20 rewritten operator name matches a function or operator
   declared in any split ADL-associated namespace group under the renamed root,
-  or when the written name cannot be recovered.
-- The retained-use verdict depends only on `(old_root, selected)` within a
+  or when the written name cannot be recovered. Constructors, destructors,
+  conversion functions, and deduction guides (`NonAdl`) skip the ADL name check
+  because they are never found by unqualified namespace lookup or ADL
+  (`[basic.lookup.argdep]/3`, `[class.conv.fct]`); fallback text parsing after
+  `operator` accepts `NonAdl` only when the trailing text parses as a valid
+  `conversion-type-id` with declared type names and no comments or macro
+  placeholders, failing closed to `Unknown` otherwise (WP-4780).
+- The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference
-only retained entities, and no TU-wide dependent call or operator matches a
-split ADL-associated namespace group, in-place admission still certifies.
+only retained entities, selected scopes have no unqualified/relative
+dependencies on retained entities, and no TU-wide dependent call or operator
+matches a split ADL-associated namespace group, in-place admission still
+certifies.
 
 Whole-opening in-place renames and out-of-line definitions may sit
 inside braced `extern "C++" { }` linkage-specification blocks (including
