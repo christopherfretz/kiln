@@ -1545,6 +1545,11 @@ impl Parser<'_, '_> {
                 if let Some(level) = self.member_depr.take() {
                     self.s.end_delayed_deprecation_to(level, None);
                 }
+                if self.kw_of(self.peek(1)) == Some(Kw::Namespace) {
+                    self.error_here(DiagId::parse_using_namespace_in_class);
+                    self.skip_to_semi();
+                    return true;
+                }
                 self.parse_using();
                 true
             }
@@ -1552,7 +1557,7 @@ impl Parser<'_, '_> {
                 if let Some(level) = self.member_depr.take() {
                     self.s.end_delayed_deprecation_to(level, None);
                 }
-                self.parse_attributed_using();
+                self.parse_attributed_using_in(DeclaratorContext::Member);
                 true
             }
             (_, Some(Kw::Template))

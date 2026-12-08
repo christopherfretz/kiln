@@ -2776,12 +2776,19 @@ the name.
     `[[unknown]]`) across block, namespace, member, and template scopes
     (WP-324, WP-4883).
   - before `using` ([namespace.udir]/1, [namespace.udecl]/1,
-    [enum.udecl]/1, [dcl.typedef]/2, [temp.pre]/2;
-    `parse_using_leading`, in every scope; WP-4883): before a
-    using-directive the attributes are the directive's (subject-checked
-    by sema); before an alias-declaration or alias template
-    `an attribute list cannot appear here` (even when empty, such as
-    `[[]]`, `[[ ]]`, `[[,]]`, or unknown-only, with held
+    [enum.udecl]/1, [dcl.typedef]/2, [class.mem.general]/1, [temp.pre]/2;
+    `parse_using_leading`, `parse_attributed_using_in`, in every scope;
+    WP-4883, WP-4931): in a class member-specification
+    (`DeclaratorContext::Member`), a `using namespace` directive
+    (plain, attributed with C++11/`alignas`, or after a template head)
+    is rejected first with `'using namespace' is not allowed in classes`
+    at `using` (`parse_using_namespace_in_class`), discarding held
+    unknown-attribute warnings and skipping to `;` without checking
+    attributes or emitting `cannot template a using directive`.
+    Otherwise, before a using-directive the attributes are the
+    directive's (subject-checked by sema); before an alias-declaration
+    or alias template `an attribute list cannot appear here` (even when
+    empty, such as `[[]]`, `[[ ]]`, `[[,]]`, or unknown-only, with held
     unknown-attribute warnings discarded) and they are dropped (they
     belong after the alias name); before a using-declaration or
     using-enum-declaration each `[[...]]`/`alignas` gets clang's
@@ -2800,13 +2807,14 @@ the name.
     GNU attributes before block-scope `using enum` without that error.
     After a template head (`parse_templated_using`,
     `parse_attributed_templated_using`, [temp.pre]/2), only an
-    alias-declaration is accepted as an alias template; templated
-    using-directives emit `cannot template a using directive` at
-    `using`, and templated using-declarations and
-    using-enum-declarations emit `cannot template a using declaration`
-    at `using` (after any `-Wcxx-attribute-extension` warning on
-    leading C++11/`alignas` attributes) at both namespace and class
-    scope.
+    alias-declaration is accepted as an alias template; at namespace
+    scope templated using-directives emit `cannot template a using
+    directive` at `using` (whereas at class scope they emit `'using
+    namespace' is not allowed in classes` first), and templated
+    using-declarations and using-enum-declarations emit `cannot
+    template a using declaration` at `using` (after any
+    `-Wcxx-attribute-extension` warning on leading C++11/`alignas`
+    attributes) at both namespace and class scope.
   - before a declaration that declares only a tag (`[[x]] struct S
     { };`, `alignas(4) struct S;`, [dcl.pre]/5: the attributes would
     appertain to the declared entities, and there are none): at file

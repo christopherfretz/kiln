@@ -10,8 +10,8 @@ use kiln_ast::AttrId;
 use kiln_ast::attr::AttrSyntax;
 use kiln_diag::DiagId;
 use kiln_lex::{Punct, TokKind};
-use kiln_sema::Declarator;
 use kiln_sema::decl::AttrArg;
+use kiln_sema::{Declarator, DeclaratorContext};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -501,6 +501,18 @@ impl Parser<'_, '_> {
     /// using-directive, using-declaration or alias-declaration
     /// ([`Parser::parse_using_leading`]).
     pub(crate) fn parse_attributed_using(&mut self) -> Vec<kiln_ast::DeclId> {
+        self.parse_attributed_using_in(DeclaratorContext::File)
+    }
+
+    /// [`Parser::parse_attributed_using`] in declarator context `ctx`.
+    /// In class scope (`DeclaratorContext::Member`), a `using namespace`
+    /// directive is rejected with `'using namespace' is not allowed in classes`
+    /// at `using` (discarding held unknown-attribute warnings and skipping to
+    /// `;`), matching clang's `ParseUsingDirectiveOrDeclaration`.
+    pub(crate) fn parse_attributed_using_in(
+        &mut self,
+        ctx: DeclaratorContext,
+    ) -> Vec<kiln_ast::DeclId> {
         let mut at = self.loc();
         let held = self.s.hold_unknown_attrs();
         let mark = self.s.held_attr_diag_mark();
@@ -512,10 +524,17 @@ impl Parser<'_, '_> {
             }
         }
         self.parse_attributes(&mut attrs);
-        if self.at_using_alias() {
+        let is_class_using_dir =
+            ctx == DeclaratorContext::Member && self.kw_of(self.peek(1)) == Some(Kw::Namespace);
+        if self.at_using_alias() || is_class_using_dir {
             self.s.discard_held_attr_diags_from(mark);
         }
         self.s.release_unknown_attrs(held);
+        if is_class_using_dir {
+            self.error_here(DiagId::parse_using_namespace_in_class);
+            self.skip_to_semi();
+            return Vec::new();
+        }
         self.parse_using_leading(&attrs, Some(at))
     }
 

@@ -657,12 +657,16 @@ impl Parser<'_, '_> {
         false
     }
 
-    /// A `using` declaration after a template head ([temp.pre]/2): only an
-    /// alias-declaration (`using A = ...;`) can be templated; a
-    /// using-directive (`using namespace N;`), using-declaration (`using
-    /// N::x;`), or using-enum-declaration (`using enum E;`) is rejected with
-    /// clang's `cannot template a using directive/declaration` at `using`.
-    /// Returns whether an alias template was parsed.
+    /// A `using` declaration after a template head ([temp.pre]/2,
+    /// [namespace.udir]/1, [class.mem.general]/1): only an alias-declaration
+    /// (`using A = ...;`) can be templated; a class-scope using-directive
+    /// (`using namespace N;`) is rejected first with clang's `'using namespace'
+    /// is not allowed in classes` at `using`; a namespace-scope using-directive,
+    /// using-declaration (`using N::x;`), or using-enum-declaration
+    /// (`using enum E;`) is rejected with clang's `cannot template a using
+    /// directive/declaration` at `using`. Returns whether delayed deprecation
+    /// diagnostics from the template head should be discarded (matching clang's
+    /// `ParseDeclarationStartingWithTemplate` + `ParseUsingDirectiveOrDeclaration`).
     fn parse_templated_using(
         &mut self,
         ctx: DeclaratorContext,
@@ -676,17 +680,18 @@ impl Parser<'_, '_> {
         let using_loc = self.loc();
         let next = self.peek(1);
         if self.kw_of(next) == Some(Kw::Namespace) {
-            let d = self
-                .s
-                .diag(DiagId::parse_templated_using_directive_declaration, using_loc)
-                .arg(0u32);
-            self.emit(d);
             if ctx == DeclaratorContext::Member {
+                self.s.error(DiagId::parse_using_namespace_in_class, using_loc);
                 self.skip_to_semi();
             } else {
+                let d = self
+                    .s
+                    .diag(DiagId::parse_templated_using_directive_declaration, using_loc)
+                    .arg(0u32);
+                self.emit(d);
                 self.parse_using_leading(attrs, at);
             }
-            return false;
+            return true;
         }
         for &a in attrs {
             let node = *self.s.ast.attrs.get(a);
@@ -702,14 +707,15 @@ impl Parser<'_, '_> {
         } else {
             self.skip_templated_using_declarator();
         }
-        false
+        true
     }
 
     /// `template<...> [[...]] using ...`: parses the leading
     /// attribute-specifier-seq, then dispatches to [`Self::parse_templated_using`].
     /// Holds unknown-attribute diagnostics so they are discarded for alias
-    /// templates and templated using-declarations, and emitted after
-    /// `cannot template a using directive` for templated using-directives.
+    /// templates, class-scope using-directives, and templated
+    /// using-declarations, and emitted after `cannot template a using directive`
+    /// for namespace-scope templated using-directives.
     fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
         let at = self.loc();
         let held = self.s.hold_unknown_attrs();
@@ -718,7 +724,7 @@ impl Parser<'_, '_> {
         self.parse_attributes(&mut attrs);
         let is_alias = self.at_using_alias();
         let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
-        if is_alias || !is_directive {
+        if is_alias || !is_directive || ctx == DeclaratorContext::Member {
             self.s.discard_held_attr_diags_from(mark);
             self.s.release_unknown_attrs(held);
             return self.parse_templated_using(ctx, &attrs, Some(at));
@@ -728,12 +734,8 @@ impl Parser<'_, '_> {
             self.s.diag(DiagId::parse_templated_using_directive_declaration, using_loc).arg(0u32);
         self.emit(d);
         self.s.release_unknown_attrs(held);
-        if ctx == DeclaratorContext::Member {
-            self.skip_to_semi();
-        } else {
-            self.parse_using_leading(&attrs, Some(at));
-        }
-        false
+        self.parse_using_leading(&attrs, Some(at));
+        true
     }
 
     /// Skips the first declarator of an invalid templated using-declaration

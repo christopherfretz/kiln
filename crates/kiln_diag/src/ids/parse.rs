@@ -289,6 +289,7 @@ parse_unsupported = Error (1) "{0} is not supported yet";
 parse_using_attribute_ns_conflict = Error (0) "attribute with scope specifier cannot follow default scope specifier";
 parse_using_decl_destructor = Error (0) "using declaration cannot refer to a destructor";
 parse_using_enum_requires_name = Error (0) "using enum requires an enum or typedef name";
+parse_using_namespace_in_class = Error (0) "'using namespace' is not allowed in classes";
 parse_vexing_parse = Warning [VexingParse] (0) "parentheses were disambiguated as a function declaration";
 parse_virt_specifier_outside_class = Error (1) "'{0}' specifier is not allowed outside a class definition";
 parse_wrong_clang_attr_namespace = Warning [IgnoredAttributes] (0) "'__clang__' is a predefined macro name, not an attribute scope specifier; did you mean '_Clang' instead?";
