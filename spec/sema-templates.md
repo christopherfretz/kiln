@@ -1273,6 +1273,15 @@ instantiation is not a definition:
   `ParseClassSpecifier`; WP-3846,
   `temp.explicit/class-definition-without-template-id.cpp`).
 Test `tests/conformance/temp.explicit/instantiation-with-definition.cpp`.
+An explicit instantiation of a class template, member class template, member
+class of a class template specialization, or member union may qualify its
+elaborated-type-specifier with a `decltype(...)` nested-name-specifier
+([temp.explicit]/3, [expr.prim.id.qual]/1; WP-4917), whereas declarative tag
+forms (explicit/partial specializations and tag declarations or definitions,
+including an explicit instantiation recovered as an explicit specialization
+because it has a body) diagnose `sema_decltype_in_declarator` at the name
+([expr.prim.id.qual]/3; `act_on_tag_qual`, `act_on_class_template_id_tag`).
+Tests `temp.explicit/decltype-qualifier-{verify,ir,two-tu-run}.cpp`.
 After a template-id declarator-id a `(` always starts a parameter clause
 (clang `Declarator::mayBeFollowedByCXXDirectInit` is false for a
 non-identifier name; parse.md §2): `template int t<char>(1);` and

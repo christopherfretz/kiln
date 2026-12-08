@@ -127,6 +127,7 @@ impl Parser<'_, '_> {
         self.peek_is(n, Punct::ColonColon)
             || (matches!(self.peek(n).kind, TokKind::Identifier(_))
                 && (self.peek_is(n + 1, Punct::ColonColon) || self.peek_is(n + 1, Punct::Less)))
+            || self.decltype_scope_end(self.pos() + n).is_some()
     }
 
     /// An unqualified `enum` after a template head, `template<>` or an

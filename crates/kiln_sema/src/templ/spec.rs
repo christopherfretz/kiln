@@ -324,6 +324,14 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        // [expr.prim.id.qual]/3: a declarative nested-name-specifier cannot
+        // begin with a decltype-specifier; explicit instantiations and
+        // elaborated-type-specifier references/friends are not declarative.
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && qual_nns.is_some_and(|n| self.nns_starts_with_decltype(n))
+        {
+            self.error(DiagId::sema_decltype_in_declarator, name_loc);
+        }
         if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && self.diagnose_ambiguous_namespace_redecl(

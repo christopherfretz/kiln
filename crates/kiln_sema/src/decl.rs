@@ -12406,12 +12406,19 @@ impl Sema<'_, '_> {
         {
             let standalone =
                 use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
+            let is_explicit_inst = use_ == TagUse::Declaration
+                && self.at_explicit_head()
+                && self.has_explicit_inst_head();
+            if !is_explicit_inst
+                && let Some((_, at)) = name
+                && self.nns_starts_with_decltype(q.nns)
+            {
+                self.error(DiagId::sema_decltype_in_declarator, at);
+            }
             let template =
                 (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
                     .then_some(DeclKind::ClassTemplate);
-            if !(use_ == TagUse::Declaration
-                && self.at_explicit_head()
-                && self.has_explicit_inst_head())
+            if !is_explicit_inst
                 && let Some((n, at)) = name
                 && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
             {
