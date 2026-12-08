@@ -144,23 +144,70 @@ impl Sema<'_, '_> {
     }
 
     /// [`Self::deduce_auto`] from `e`, an overload set of non-template
-    /// functions (`&X<true>::f`, possibly without `&`): a trial deduction
-    /// from each member whose constraints are satisfied; when every
-    /// successful one deduces the same type, that is the result
-    /// ([temp.deduct.call]/6 as amended by CWG2918), and [over.over]
-    /// then selects the function for it at the initialization. `None`
-    /// when `e` is no unresolved overload set; a set with a function
-    /// template is a non-deduced context, so deduction fails.
-    fn deduce_from_overload_set(
+    /// functions (`&X<true>::f`, possibly without `&`) or a deferred
+    /// function template-id (`&h<int>`, `h<int>`, `&S::m<int>`): for a
+    /// template-id, deduces from the single specialization its explicit
+    /// arguments name (deducing a placeholder return type from its
+    /// definition without diagnosing an undefined body, as clang's
+    /// `ResolveSingleFunctionTemplateSpecialization` does); otherwise a
+    /// trial deduction from each non-template member whose constraints are
+    /// satisfied, succeeding when every match deduces the same type
+    /// ([temp.deduct.call]/6 as amended by CWG2918). `None` when `e` is no
+    /// unresolved overload set.
+    pub(crate) fn deduce_from_overload_set(
         &mut self,
         declared: QualType,
         e: ExprId,
     ) -> Option<Result<QualType, AutoFail>> {
         let (ule, addr) = self.overload_operand(e)?;
         let fail = Some(Err(AutoFail::Incompatible(e)));
-        if self.ast.templates.expr_targs.get(ule).is_some()
-            || self.placeholder_keyword(declared) == Some(AutoKeyword::DecltypeAuto)
-        {
+        let kw = self.placeholder_keyword(declared);
+        if self.ast.templates.expr_targs.get(ule).is_some() {
+            let Some((d, _)) = self.single_template_spec(ule) else {
+                return fail;
+            };
+            let loc = self.ast.exprs.get(ule).loc();
+            if self.has_undeduced_return_type(d) && !self.try_deduce_return_type(d, loc) {
+                return fail;
+            }
+            if self.is_implicit_object_member(d) && !addr {
+                self.error(DiagId::sema_member_call_without_object, loc);
+                return Some(Err(AutoFail::Error));
+            }
+            let Some(fty) = self.ast.decls.get(d).ty() else { return Some(Err(AutoFail::Error)) };
+            let (a, lvalue) = if self.is_implicit_object_member(d) {
+                let Some(c) = self.ast.decls.get(d).ctx() else { return fail };
+                (self.ast.types.member_pointer(fty, self.tag_type(c).ty()), false)
+            } else if addr {
+                (self.ast.types.pointer_to(fty), false)
+            } else {
+                (fty, true)
+            };
+            if kw == Some(AutoKeyword::DecltypeAuto) {
+                let dt = if lvalue && self.ignore_parens(e) != e {
+                    self.ast.types.lvalue_ref_to(a)
+                } else {
+                    a
+                };
+                return Some(Ok(self.replace_placeholder(declared, dt)));
+            }
+            if self.undeduced_keyword(declared).is_some() {
+                let base = if lvalue { self.ast.types.pointer_to(a) } else { a };
+                let q = declared.quals();
+                let base = if q.is_empty() { base } else { self.ast.types.qualify(base, q) };
+                let space = self.ast.types.addr_space(declared);
+                let base = if space == kiln_ast::types::AddrSpace::DEFAULT {
+                    base
+                } else {
+                    self.ast.types.with_addr_space(base, space)
+                };
+                return Some(Ok(base));
+            }
+            return Some(
+                self.deduce_from_parts(declared, a, lvalue).ok_or(AutoFail::Incompatible(e)),
+            );
+        }
+        if kw == Some(AutoKeyword::DecltypeAuto) {
             return fail;
         }
         let cands = self.ule_candidates(ule);
@@ -284,8 +331,16 @@ impl Sema<'_, '_> {
                 for &e in init {
                     let Some(e) = e else { return Err(AutoFail::FromInitList) };
                     let u = self.auto_type(AutoKeyword::Auto);
-                    let Some(t) = self.deduce_from(u, e) else {
-                        return Err(AutoFail::FromInitList);
+                    let t = match self.deduce_from_overload_set(u, e) {
+                        Some(Ok(t)) => t,
+                        Some(Err(AutoFail::Error)) => return Err(AutoFail::Error),
+                        Some(Err(_)) => return Err(AutoFail::FromInitList),
+                        None => {
+                            let Some(t) = self.deduce_from(u, e) else {
+                                return Err(AutoFail::FromInitList);
+                            };
+                            t
+                        }
                     };
                     match elem {
                         None => elem = Some(t),

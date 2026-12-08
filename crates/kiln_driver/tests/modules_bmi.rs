@@ -8960,3 +8960,351 @@ static_assert(use_base<int(*)(int)>(1) == 1);
         imp.stderr
     );
 }
+
+const WP4832_MOD: &str = "\
+export module m;
+export consteval int ce(int x) { return x; }
+export namespace A {
+    template<class T> constexpr int f(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T> int rt_f(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T> int g(T x) { return x + 10; }
+    template<class T> constexpr int a(T x) { return ce(x); }
+}
+export namespace B {
+    template<class T, class U> constexpr int f(T, U) { return 2; }
+    template<class T, class U> int rt_f(T, U) { return 2; }
+    template<class T, class U> int g(T x, U y) { return x + int(y) + 20; }
+    template<class T, class U> constexpr int a(T, U) { return 2; }
+}
+using namespace A;
+using namespace B;
+export template<class P> constexpr P use_f() { P p = &f<int>; return p; }
+export template<class P> P use_rt_f() { P p = &rt_f<int>; return p; }
+export template<class P> P use_g() { P p = &g<int>; return p; }
+export template<class P> constexpr P use_a() { P p = &a<int>; return p; }
+export struct S {
+    template<class T> static constexpr int sf(T) { static_assert(sizeof(T) == 0); return 1; }
+    template<class T, class U> static constexpr int sf(T, U) { return 2; }
+    template<class T> constexpr int mf(T) const { static_assert(sizeof(T) == 0); return 1; }
+    template<class T, class U> constexpr int mf(T, U) const { return 2; }
+};
+export template<class P> constexpr P use_sf() { P p = &S::sf<int>; return p; }
+export template<class P> constexpr P use_mf() { P p = &S::mf<int>; return p; }
+";
+
+const WP4832_IMP: &str = "\
+import m;
+static_assert(use_f<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_a<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_sf<int(*)(int, long)>()(1, 2L) == 2);
+constexpr S s{};
+static_assert((s.*use_mf<int(S::*)(int, long) const>())(1, 2L) == 2);
+int main() {
+    if (use_f<int(*)(int, long)>()(1, 2L) != 2) return 1;
+    if (use_rt_f<int(*)(int, long)>()(1, 2L) != 2) return 2;
+    if (use_g<int(*)(int)>()(1) != 11) return 3;
+    if (use_g<int(*)(int, long)>()(1, 2L) != 23) return 4;
+    if (use_a<int(*)(int, long)>()(1, 2L) != 2) return 5;
+    return 0;
+}
+";
+
+/// WP-4832: retargeting an early-resolved `&f<int>` imported from a BMI
+/// declaration image (or capsule replay) must not instantiate the early
+/// specialization's definition, while non-retargeted `&g<int>` / `&f<int>` is
+/// still instantiated and linked/run cleanly, and non-retargeted `&a<int>`
+/// escalates to immediate and diagnoses in the importer.
+#[test]
+fn exported_template_retargeted_template_id_not_instantiated_bmi_image() {
+    let d = scratch("wp4832-over-over-retarget-bmi");
+    std::fs::write(d.join("m.cppm"), WP4832_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4832_IMP).unwrap();
+    std::fs::write(
+        d.join("neg.cpp"),
+        "import m;\nint main() { return use_f<int(*)(int)>()(1); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("neg_imm.cpp"),
+        "import m;\nusing namespace A;\nusing namespace B;\nauto p = &a<int>;\n",
+    )
+    .unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(pre.stderr.contains("with a declaration image"), "expected image:\n{}", pre.stderr);
+    ok(&d, &["-c", "m.pcm", "-o", "m.o"]);
+
+    for (flag, tag) in [("-fkiln-bmi-image", "img"), ("-fno-kiln-bmi-image", "replay")] {
+        let obj = format!("imp_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let imp = kiln(&d, &["-v", "-c", flag, "-fmodule-file=m=m.pcm", "imp.cpp", "-o", &obj]);
+        assert_eq!(imp.code, 0, "{tag} importer failed:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'm' from its declaration image"),
+                "expected declaration image import:\n{}",
+                imp.stderr
+            );
+        }
+        ok(&d, &["m.o", &obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{exe} exited with {:?}", run.status);
+    }
+
+    // Negative control: non-retargeted `&f<int>` MUST still instantiate A::f<int>.
+    let neg = kiln(&d, &["-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "neg.cpp"]);
+    assert_ne!(neg.code, 0, "expected non-retargeted use_f<int(*)(int)> to fail");
+    assert!(
+        neg.stderr.contains("static assertion failed"),
+        "expected static_assert from A::f<int>:\n{}",
+        neg.stderr
+    );
+
+    // Negative control: non-retargeted `&a<int>` escalates to immediate in the importer.
+    let neg_imm =
+        kiln(&d, &["-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "neg_imm.cpp"]);
+    assert_ne!(neg_imm.code, 0, "expected non-retargeted &a<int> to fail");
+    assert!(
+        neg_imm.stderr.contains("cannot take address of immediate function"),
+        "expected immediate-function address error for A::a<int>:\n{}",
+        neg_imm.stderr
+    );
+}
+
+/// WP-4832: transitive re-export (`base` -> `mid` -> `imp`) preserves deferred
+/// provisional template-id use behavior across declaration images.
+#[test]
+fn exported_template_retargeted_template_id_transitive_bmi_image() {
+    let d = scratch("wp4832-over-over-retarget-transitive-bmi");
+    std::fs::write(
+        d.join("base.cppm"),
+        WP4832_MOD.replace("export module m;", "export module base;"),
+    )
+    .unwrap();
+    std::fs::write(d.join("mid.cppm"), "export module mid;\nexport import base;\n").unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4832_IMP.replace("import m;", "import mid;")).unwrap();
+    std::fs::write(
+        d.join("neg.cpp"),
+        "import mid;\nint main() { return use_f<int(*)(int)>()(1); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("neg_imm.cpp"),
+        "import mid;\nusing namespace A;\nusing namespace B;\nauto p = &a<int>;\n",
+    )
+    .unwrap();
+
+    let pre_base = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "base.cppm",
+            "-o",
+            "base.pcm",
+        ],
+    );
+    assert_eq!(pre_base.code, 0, "base precompile failed:\n{}", pre_base.stderr);
+    assert!(
+        pre_base.stderr.contains("with a declaration image"),
+        "expected base image:\n{}",
+        pre_base.stderr
+    );
+    ok(&d, &["-c", "base.pcm", "-o", "base.o"]);
+
+    let pre_mid = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fmodule-file=base=base.pcm",
+            "-x",
+            "c++-module",
+            "mid.cppm",
+            "-o",
+            "mid.pcm",
+        ],
+    );
+    assert_eq!(pre_mid.code, 0, "mid precompile failed:\n{}", pre_mid.stderr);
+    assert!(
+        pre_mid.stderr.contains("with a declaration image"),
+        "expected mid image:\n{}",
+        pre_mid.stderr
+    );
+    ok(&d, &["-c", "-fmodule-file=base=base.pcm", "mid.pcm", "-o", "mid.o"]);
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-c",
+            "-fkiln-bmi-image",
+            "-fmodule-file=base=base.pcm",
+            "-fmodule-file=mid=mid.pcm",
+            "imp.cpp",
+            "-o",
+            "imp.o",
+        ],
+    );
+    assert_eq!(imp.code, 0, "transitive importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'base' from its declaration image")
+            && imp.stderr.contains("imported 'mid' from its declaration image"),
+        "expected import of base and mid from declaration images:\n{}",
+        imp.stderr
+    );
+    ok(&d, &["base.o", "mid.o", "imp.o", "-o", "prog"]);
+    let run = Command::new(d.join("prog")).output().unwrap();
+    assert!(run.status.success(), "transitive prog exited with {:?}", run.status);
+
+    for (src, needle) in [
+        ("neg.cpp", "static assertion failed"),
+        ("neg_imm.cpp", "cannot take address of immediate function"),
+    ] {
+        let neg = kiln(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fmodule-file=base=base.pcm",
+                "-fmodule-file=mid=mid.pcm",
+                src,
+            ],
+        );
+        assert_ne!(neg.code, 0, "expected transitive {src} to fail");
+        assert!(neg.stderr.contains(needle), "expected {needle:?} in {src}:\n{}", neg.stderr);
+    }
+}
+
+const WP4841_MOD: &str = "\
+export module m4841;
+export consteval int ce_auto(int x) { return x; }
+export namespace A {
+  template<class T> constexpr auto h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> auto rt_h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> constexpr auto ok_h(T) { return 1; }
+  template<class T> constexpr auto esc_h(T x) { return ce_auto(x); }
+}
+export namespace B {
+  template<class T, class U> constexpr auto h(T, U) { return 2; }
+  template<class T, class U> auto rt_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto ok_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto esc_h(T, U) { return 2; }
+}
+export template<class P> constexpr P use_h() {
+  using namespace A; using namespace B;
+  P p = &h<int>;
+  return p;
+}
+export template<class P> P use_rt_h() {
+  using namespace A; using namespace B;
+  P p = &rt_h<int>;
+  return p;
+}
+export template<class P> constexpr P use_ok_h() {
+  using namespace A; using namespace B;
+  P p = &ok_h<int>;
+  return p;
+}
+export template<class P> constexpr P use_esc_h() {
+  using namespace A; using namespace B;
+  P p = &esc_h<int>;
+  return p;
+}
+";
+
+const WP4841_IMP: &str = "\
+import m4841;
+using namespace A; using namespace B;
+constexpr int (*hp)(int, long) = &h<int>;
+static_assert(hp(1, 2L) == 2);
+static_assert(use_h<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_esc_h<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(use_ok_h<int(*)(int)>()(1) == 1);
+static_assert(use_ok_h<int(*)(int, long)>()(1, 2L) == 2);
+auto ok_p = &ok_h<int>;
+int main() {
+  if (hp(1, 2L) != 2) return 1;
+  if (use_rt_h<int(*)(int, long)>()(1, 2L) != 2) return 2;
+  if (ok_p(1) != 1) return 3;
+  if (use_esc_h<int(*)(int, long)>()(1, 2L) != 2) return 4;
+  return 0;
+}
+";
+
+/// WP-4841: deferred placeholder-return template-ids round-trip across BMI
+/// declaration image and replay without instantiating the unselected candidate,
+/// while no-target uses still deduce and diagnose body failures / escalation.
+#[test]
+fn exported_template_deduced_return_template_id_retarget_bmi_image() {
+    let d = scratch("wp4841-deduced-return-retarget-bmi");
+    std::fs::write(d.join("m4841.cppm"), WP4841_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4841_IMP).unwrap();
+    std::fs::write(
+        d.join("neg_auto.cpp"),
+        "import m4841;\nusing namespace A; using namespace B;\nauto p = &h<int>;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("neg_imm.cpp"),
+        "import m4841;\nusing namespace A; using namespace B;\nauto p = &esc_h<int>;\n",
+    )
+    .unwrap();
+
+    let pre = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m4841.cppm",
+            "-o",
+            "m4841.pcm",
+        ],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+    ok(&d, &["-c", "m4841.pcm", "-o", "m4841.o"]);
+
+    for (flag, tag) in [("-fkiln-bmi-image", "img"), ("-fno-kiln-bmi-image", "replay")] {
+        let obj = format!("imp_{tag}.o");
+        let exe = format!("prog_{tag}");
+        let imp =
+            kiln(&d, &["-v", "-c", flag, "-fmodule-file=m4841=m4841.pcm", "imp.cpp", "-o", &obj]);
+        assert_eq!(imp.code, 0, "{tag} importer failed:\n{}", imp.stderr);
+        if tag == "img" {
+            assert!(
+                imp.stderr.contains("imported 'm4841' from its declaration image"),
+                "expected declaration image import:\n{}",
+                imp.stderr
+            );
+        }
+        ok(&d, &["m4841.o", &obj, "-o", &exe]);
+        let run = Command::new(d.join(&exe)).output().unwrap();
+        assert!(run.status.success(), "{exe} exited with {:?}", run.status);
+    }
+
+    for (src, needle) in [
+        ("neg_auto.cpp", "static assertion failed"),
+        ("neg_imm.cpp", "cannot take address of immediate function"),
+    ] {
+        let neg =
+            kiln(&d, &["-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m4841=m4841.pcm", src]);
+        assert_ne!(neg.code, 0, "expected {src} to fail");
+        assert!(neg.stderr.contains(needle), "expected {needle:?} in {src}:\n{}", neg.stderr);
+    }
+}
