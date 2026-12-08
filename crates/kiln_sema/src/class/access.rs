@@ -770,6 +770,13 @@ impl Sema<'_, '_> {
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
         self.diagnose_type_name_use(d, loc);
+        self.note_pack_using_type_loc(d, loc);
+    }
+
+    /// A pack-expanded `using typename` member named as a type at `loc`:
+    /// records `loc` as the written location of its type, where an
+    /// instantiation to an empty pack is diagnosed (WP-4920).
+    fn note_pack_using_type_loc(&mut self, d: DeclId, loc: Loc) {
         if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
             && self.ast.using_qualifier(d).is_some_and(|nns| {
                 self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
@@ -797,6 +804,7 @@ impl Sema<'_, '_> {
         if self.clang_compat >= 22 {
             self.diagnose_type_name_use(d, loc);
         }
+        self.note_pack_using_type_loc(d, loc);
     }
 
     /// The access check of a qualified variable template name `C::v`
