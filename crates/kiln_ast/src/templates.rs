@@ -2846,6 +2846,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::Specialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2925,6 +2926,7 @@ impl AstBuilder<'_> {
             spec: vspec,
             eval: crate::decl::VarEval::default(),
             templ,
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2960,6 +2962,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(h, tmpl, params, args, canonical, DeclKind::Var, ty, payload, None)
     }
@@ -2990,6 +2993,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(
             h,

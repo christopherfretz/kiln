@@ -1704,6 +1704,43 @@ impl Ast {
         self.decls.holding_binding(self.holding_object(t)?)
     }
 
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects, in declaration
+    /// (locus) order (spec/ast.md §4.2; WP-4833).
+    ///
+    /// - A variable receives a fresh index iff its `DeclSpec` came from the
+    ///   parser (`DeclSpec::from_parser`), it is a new entity (not block-scope
+    ///   `extern`, no previous declaration), and its semantic context is the
+    ///   open function or lambda call operator. This covers automatic,
+    ///   `static`, `thread_local`, `constexpr`, and `constinit` locals,
+    ///   init-statement and condition variables, range-based `for` and
+    ///   `template for` loop variables, structured-binding decomposition
+    ///   variables (`DeclArena::is_decomposition`), `catch`-handler exception
+    ///   variables, and block-scope anonymous union objects.
+    /// - Each enclosing function, member function (including methods of local
+    ///   classes), and lambda call operator maintains its own 0-based counter.
+    /// - `Substituter`-created block-scope variables copy their pattern
+    ///   variable's `Option<u32>` without advancing the counter. Within one
+    ///   function, index <-> pattern declaration is a bijection: two locals
+    ///   with different declaration loci never share an index, discarded
+    ///   `if constexpr` branches never shift following indices, and expanded
+    ///   copies of one pattern local across `template for` iterations share
+    ///   the pattern's index by design without shifting following locals.
+    /// - Returns `None` for everything else: non-variables, parameters
+    ///   (`ParmVar` / `ImplicitParam`), structured binding names (`Binding` —
+    ///   identify via
+    ///   `(ast.local_index(ast.decls.binding_decomp(b)?), pos_in_decomp_bindings)`),
+    ///   namespace-scope / global variables, class fields and static data
+    ///   members, variable template specializations, block-scope `extern`
+    ///   declarations and redeclarations, and every sema-synthesized variable
+    ///   (range-for `__range`/`__begin`/`__end`, `template for` implicit
+    ///   iteration vars and destructuring `[__u...]` decompositions,
+    ///   tuple-like per-binding holding variables, coroutine implicit
+    ///   variables, lambda init-captures, and synthesized helper variables).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        self.decls.local_index(d)
+    }
+
     // -- redeclarations (§4.4) ------------------------------------------
 
     /// The first declaration of `d`'s entity (`d` itself if not

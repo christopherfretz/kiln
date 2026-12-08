@@ -190,6 +190,19 @@ impl Sema<'_, '_> {
             // [temp.dep.type]/6; WP-1084). A value in a local class is bound
             // now: a local class cannot be explicitly specialized.
             Some(q.nns)
+        } else if !self.names_dependent_using(q.ctx, name)
+            && self.nns_traverses_dependent_base_inherited(q.nns, DeclName::ident(name))
+        {
+            // An inherited member of the current instantiation named through a
+            // class with a dependent base (`Small::arg`, `Small::smf()`,
+            // `&Small::field`, `&Small::mf`, etc.): defer lookup to
+            // instantiation as a `DependentScopeDeclRefExpr` so non-virtual
+            // base ambiguities are diagnosed and virtual-base dominance selects
+            // the dominating member ([temp.dep.type], WP-4801). Dependent
+            // using-declarators (`using Base<T>::m;`) stay on the existing
+            // `UnresolvedUsingValue` / `unknown_specialization_nns` paths so
+            // written-refs keep their `def=1+base+using` provenance.
+            Some(q.nns)
         } else if template_id
             && (matches!(
                 self.classify_name(name, Some(q.ctx)),
@@ -212,10 +225,15 @@ impl Sema<'_, '_> {
     /// template beside such a declarator (`using T::f; template<class U>
     /// void f();`): the set is the instantiated class's (WP-3846).
     pub fn names_dependent_using(&self, ctx: DeclId, name: Symbol) -> bool {
+        self.names_dependent_using_dn(ctx, DeclName::ident(name))
+    }
+
+    /// [`DeclName`] counterpart to [`Sema::names_dependent_using`].
+    pub fn names_dependent_using_dn(&self, ctx: DeclId, name: DeclName) -> bool {
         if self.kind_of(ctx) != DeclKind::CXXRecord {
             return false;
         }
-        let found = self.lookup_qualified(ctx, name, LookupKind::Ordinary);
+        let found = self.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
         found
             .decls
             .iter()
@@ -1515,7 +1533,7 @@ impl Sema<'_, '_> {
     /// Whether `class` declares `name` directly (own member, direct
     /// non-dependent using-shadow, unscoped enumerator, anonymous-record
     /// member, or own injected-class-name) without searching base classes.
-    fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
+    pub(crate) fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
         let Some(def) = self.ast.definition(class) else { return false };
         if self.ast.decls.get(def).name() == name {
             return true;
@@ -1530,7 +1548,30 @@ impl Sema<'_, '_> {
 
     /// The written identifier of a nested-name-specifier component following
     /// a class with a dependent base (mirrors `mangle/dep.rs::nns_step`).
-    fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
+    /// True if `ty` names a non-template nested type (`Record`, `Enum`,
+    /// `Typedef`, or `Using`, unwrapped through `Elaborated`/`Paren`), so
+    /// re-lookup by bare identifier in `Subst::nns` cannot drop explicit
+    /// template arguments on a `TemplateSpecialization` /
+    /// `DependentTemplateSpecialization`.
+    pub(crate) fn nns_is_non_template_type_step(&self, mut ty: QualType) -> bool {
+        for _ in 0..8 {
+            match self.ast.types.view(ty.ty()) {
+                TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
+                    ty = named;
+                }
+                _ => break,
+            }
+        }
+        matches!(
+            self.ast.types.view(ty.ty()),
+            TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::Typedef { .. }
+                | TypeView::Using { .. }
+        )
+    }
+
+    pub(crate) fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
         match self.ast.types.nns_view(nns) {
             Nns::Identifier { name, .. } => Some(name),
             Nns::Type { mut ty, .. } => {
@@ -1568,11 +1609,7 @@ impl Sema<'_, '_> {
     /// (standard lookup resolves it under `[temp.dep.type]/5.4`, whereas clang
     /// 19 and clang 22 treat it as type-dependent via
     /// `CXXRecordDecl::hasAnyDependentBases`; WP-4785).
-    pub(crate) fn nns_traverses_dependent_base_inherited(
-        &self,
-        nns: NnsId,
-        final_name: DeclName,
-    ) -> bool {
+    pub fn nns_traverses_dependent_base_inherited(&self, nns: NnsId, final_name: DeclName) -> bool {
         if self.ast.types.nns_prefix(nns).is_none() {
             let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return false };
             let Some(class) =
