@@ -270,6 +270,7 @@ impl Sema<'_, '_> {
         {
             if flags & REF_DEPENDENT == 0 {
                 self.maybe_mark_would_be_dependent(id, x);
+                self.note_template_id_pattern_entry(id, peeled_expr);
             }
             self.note_function_name_routes(id, x, None);
         }
@@ -820,6 +821,101 @@ impl Sema<'_, '_> {
         }
         let s = self.ast.written_refs.intern_found(&elems, how, flags);
         self.ast.written_refs.set_found(id, s);
+        self.maybe_bind_closed_fn_template_id(id, x, &elems, how, flags);
+    }
+
+    /// WP-4810: when a dependent function template-id has a closed
+    /// definition-context found set (`flags == 0`: no ADL, no dependent base,
+    /// no unresolved using-declarator) containing only functions/function
+    /// templates and **exactly one** distinct `FunctionTemplate`, record that
+    /// canonical template as the entry's `entity` (and its `UsingShadow` in
+    /// `found` when reached through a single shadow), while keeping
+    /// `REF_DEPENDENT`, `found_at_definition`, and per-specialization `SpecRef`
+    /// rows intact. When multiple function templates are candidates or lookup
+    /// is open, leave `entity = None` (never guess).
+    fn maybe_bind_closed_fn_template_id(
+        &mut self,
+        id: WrittenRefId,
+        x: ExprId,
+        elems: &[FoundDecl],
+        how: RefLookup,
+        flags: u8,
+    ) {
+        if flags != 0 {
+            return;
+        }
+        let r = *self.ast.written_refs.get(id);
+        if r.entity.is_some() || r.flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let is_template_id = match self.ast.exprs.get(x).kind() {
+            ExprKind::UnresolvedLookupExpr | ExprKind::CXXDependentScopeMemberExpr => {
+                self.ast.templates.expr_targs.get(x).is_some()
+            }
+            ExprKind::MemberExpr => self.ovl.members.get(&x).is_some_and(|m| m.targs.is_some()),
+            _ => false,
+        };
+        if !is_template_id {
+            return;
+        }
+        let mut unique_tmpl: Option<DeclId> = None;
+        let mut shadow: Option<Option<DeclId>> = None;
+        for &elem in elems {
+            let kind = self.kind_of(elem.decl);
+            if kind == DeclKind::FunctionTemplate {
+                match unique_tmpl {
+                    None => unique_tmpl = Some(elem.decl),
+                    Some(prev) if prev == elem.decl => {}
+                    Some(_) => return,
+                }
+                let sh = (elem.found != elem.decl
+                    && self.kind_of(elem.found) == DeclKind::UsingShadow)
+                    .then_some(elem.found);
+                match shadow {
+                    None => shadow = Some(sh),
+                    Some(prev) if prev == sh => {}
+                    Some(_) => shadow = Some(None),
+                }
+            } else if !kind.is_function() {
+                return;
+            }
+        }
+        let Some(tmpl) = unique_tmpl else { return };
+        let found = shadow.flatten();
+        self.ast.written_refs.set_target(id, Some(tmpl), found, r.flags);
+        self.ast.written_refs.set_how(id, how);
+        if matches!(how, RefLookup::Unqualified | RefLookup::Qualified) {
+            if let Some(u) = self.ast.written_refs.pattern_udir(id, tmpl) {
+                self.ast.written_refs.set_using_directive(id, Some(u));
+            }
+            let path = self.ast.written_refs.pattern_udir_path_status(id, tmpl);
+            if path != RefUdirPath::Absent {
+                self.ast.written_refs.set_ref_udir_path(id, path);
+            }
+            if how == RefLookup::Unqualified && self.ast.written_refs.route_set_id(id).is_none() {
+                let updated = *self.ast.written_refs.get(id);
+                if let Some(name) = self.unqualified_function_name(&updated, tmpl) {
+                    let rs =
+                        self.ast.written_refs.pattern_ord_route_set(id, tmpl).unwrap_or_else(
+                            || self.ast.written_refs.intern_routes(&[name], &[], 0),
+                        );
+                    self.ast.written_refs.set_routes(id, rs);
+                } else if updated.role == RefRole::Expr
+                    && updated.qualifier.link() == QualLink::None
+                    && updated.flags & REF_MEMBER == 0
+                    && self.is_member_or_builtin_fn(tmpl)
+                {
+                    let name = self.ast.decls.get(tmpl).name();
+                    if name != DeclName::EMPTY {
+                        if self.ast.decls.builtin_id(tmpl).is_none() {
+                            self.ast.written_refs.note_unqual_member_call(id);
+                        }
+                        let rs = self.implicit_member_entry_routes(tmpl, found, name);
+                        self.ast.written_refs.set_routes(id, rs);
+                    }
+                }
+            }
+        }
     }
 
     /// True when the class member lookup of a name in `class` that found
@@ -1010,6 +1106,83 @@ impl Sema<'_, '_> {
             return;
         }
         self.note_qualified_pattern_udirs(id, x, name, &r, decls);
+    }
+
+    /// Records a parse-time early-resolved template-id inside a template
+    /// pattern (`P p = &f<int>;`) and its per-candidate definition-context
+    /// provenance (`pattern_udirs`, `pattern_udir_path`, and
+    /// `pattern_ord_routes`), so each instantiation that resolves it against a
+    /// dependent target type via `[over.over]` gets exact `udir` and `routes`
+    /// on its per-specialization row without mutating the shared pattern entry
+    /// (WP-2340 / WP-4810).
+    fn note_template_id_pattern_entry(&mut self, id: WrittenRefId, peeled_expr: Option<ExprId>) {
+        if self.in_template()
+            && let Some(peeled) = peeled_expr
+            && let Some(&ule) = self.ovl.template_id_refs.get(&peeled)
+        {
+            self.key_scopes.template_id_pattern_entries.insert(peeled, id);
+            self.note_template_id_pattern_provenance(id, ule);
+        }
+    }
+
+    fn note_template_id_pattern_provenance(&mut self, id: WrittenRefId, ule: ExprId) {
+        if self.ast.exprs.get(ule).kind() != ExprKind::UnresolvedLookupExpr {
+            return;
+        }
+        let r = *self.ast.written_refs.get(id);
+        let unqual = r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0;
+        let decls: Vec<DeclId> = self
+            .ast
+            .unresolved_found_pairs(ule)
+            .map(|(decl, found)| found.unwrap_or(decl))
+            .collect();
+        if decls.is_empty() {
+            return;
+        }
+        let name = self.ast.unresolved_name(ule);
+        if name == DeclName::EMPTY {
+            return;
+        }
+        if unqual {
+            let Some(p) = self.written_walk_prov.exprs.remove(&ule).or_else(|| {
+                self.written_walk(&r, name, crate::lookup::LookupKind::Ordinary).map(|(_, p)| p)
+            }) else {
+                return;
+            };
+            let own_raws: Option<Vec<DeclId>> = (!p.in_block)
+                .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
+                .flatten();
+            let mut index = self.index_written_udirs(name, &p);
+            let mut seen_keys = FxHashSet::default();
+            for d in decls {
+                let target = self.ast.strip_shadow(d);
+                let key = self.ast.first(target);
+                if !seen_keys.insert(key) {
+                    continue;
+                }
+                self.note_pattern_udir_from_index(id, key, d, &mut index);
+                let kind = self.kind_of(target);
+                if (kind.is_function() || kind == DeclKind::FunctionTemplate)
+                    && !self.is_member_or_builtin_fn(target)
+                {
+                    let (ord_routes, ord_ok) = self.collect_ordinary_routes_with_raws(
+                        key,
+                        &p,
+                        own_raws.as_deref().unwrap_or(&p.block_raws),
+                    );
+                    if ord_ok && !ord_routes.is_empty() {
+                        let rs = self.ast.written_refs.intern_routes(
+                            &[name],
+                            &ord_routes,
+                            ROUTES_COMPLETE,
+                        );
+                        self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
+                    }
+                }
+            }
+            return;
+        }
+        self.note_qualified_pattern_udirs(id, ule, name, &r, decls);
     }
 
     fn note_qualified_pattern_udirs(
@@ -2789,9 +2962,13 @@ impl Sema<'_, '_> {
     /// dependent) is `UNRESOLVED`, as outside one (spec/ast.md §18.2).
     pub(crate) fn written_call_failed(&mut self, w: WrittenRefId) {
         let r = *self.ast.written_refs.get(w);
-        if r.entity.is_none() && r.flags & REF_DEPENDENT != 0 {
+        if r.flags & REF_DEPENDENT != 0 {
             let flags = (r.flags & !REF_DEPENDENT) | REF_UNRESOLVED;
             self.ast.written_refs.set_target(w, None, None, flags);
+            self.ast.written_refs.set_how(w, RefLookup::None);
+            self.ast.written_refs.set_using_directive(w, None);
+            self.ast.written_refs.set_ref_udir_path(w, RefUdirPath::Absent);
+            self.ast.written_refs.drop_found(w);
         }
     }
 
@@ -4820,10 +4997,12 @@ impl Sema<'_, '_> {
     /// The name `early` resolved to is resolved once more, to `to`
     /// (possibly under parentheses or `&`): a function template-id
     /// re-resolved against its target ([over.over]/1,
-    /// [`Self::retarget_template_id`]). Its entry follows, so it names
-    /// what the expression names (the join, spec/ast.md §18.11.1).
-    pub(crate) fn repoint_written_name(&mut self, early: ExprId, to: ExprId) {
-        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+    /// [`Self::retarget_template_id`]). Its entry — or, inside a template
+    /// instantiation or substitution key scope (WP-2340 / WP-4810), its
+    /// per-specialization `SpecRef` and active `SubstRef` row — follows, so it
+    /// names what the expression names (the join, spec/ast.md §18.11.1).
+    pub(crate) fn repoint_written_name(&mut self, early: ExprId, ule: ExprId, to: ExprId) {
+        if !self.records_written_refs() {
             return;
         }
         let (Target::Decl(old, _), Target::Decl(new, found)) =
@@ -4831,14 +5010,151 @@ impl Sema<'_, '_> {
         else {
             return;
         };
-        let lo = self.ast.exprs.get(early).loc();
-        if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
-            && self.winner_lookup_key(old) != self.winner_lookup_key(new)
-            && let Some(name) = self.unqualified_function_name(self.ast.written_refs.get(id), new)
-        {
-            let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
-            self.ast.written_refs.set_routes(id, set);
+        if old == new {
+            return;
         }
+        let lo = self.ast.exprs.get(early).loc();
+        if self.inst.stack.is_empty() {
+            if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
+                && self.winner_lookup_key(old) != self.winner_lookup_key(new)
+            {
+                self.fill_written_provenance(id);
+                if let Some(name) =
+                    self.unqualified_function_name(self.ast.written_refs.get(id), new)
+                {
+                    let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
+                    self.ast.written_refs.set_routes(id, set);
+                }
+            }
+            return;
+        }
+        let found = found.filter(|&f| f != new);
+        if let Some(mut rows) = self.key_scopes.template_id_rows.get(&ule).copied() {
+            let cur_spec = self.written_spec_row().map(|(s, _)| s);
+            let cur_key = self
+                .written_key_owner()
+                .filter(|&id| self.key_scope_records(id))
+                .map(|id| (id.0, self.key_scopes.scopes[id.0 as usize].serial));
+            if rows.owner_spec == cur_spec && rows.owner_key == cur_key {
+                if let Some(old_id) = rows.spec {
+                    let cur = *self.ast.written_refs.spec(old_id);
+                    let w = cur.entry;
+                    let (udir, routes) =
+                        self.repointed_spec_provenance(w, cur.naming_class, cur.how, new, found);
+                    let new_id = self.ast.written_refs.update_spec(old_id, |s| {
+                        s.entity = Some(new);
+                        s.found = found;
+                        s.udir = udir;
+                        s.routes = routes;
+                    });
+                    self.rekey_scope_twin(old_id, new_id);
+                    self.capture_written_memo_row(new_id);
+                    rows.spec = Some(new_id);
+                }
+                if let Some((k, i)) = rows.key
+                    && let Some(cur) = self.key_scopes.row(k, i)
+                {
+                    let w = cur.entry;
+                    let (udir, routes) =
+                        self.repointed_spec_provenance(w, cur.naming_class, cur.how, new, found);
+                    let _ = self.key_scope_update(k, i, |row| {
+                        row.entity = Some(new);
+                        row.found = found;
+                        row.udir = udir;
+                        row.routes = routes;
+                    });
+                }
+                self.key_scopes.template_id_rows.insert(ule, rows);
+                return;
+            }
+            let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
+            let keys = self.written_row_keys(rows.entry, None);
+            let _ = self.push_written_spec(rows.entry, keys, Some(new), found, naming);
+            return;
+        }
+        // Shared non-dependent template-id inside a template (e.g. `P p = &f<int>;`):
+        // never mutate the shared pattern entry from inside an instantiation;
+        // push a per-specialization `SpecRef` (and active `SubstRef` if keyed).
+        if let Some(&w) = self.key_scopes.template_id_pattern_entries.get(&early)
+            && w.index() < self.ast.written_refs.len()
+        {
+            let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
+            let keys = self.written_row_keys(w, None);
+            let _ = self.push_written_spec(w, keys, Some(new), found, naming);
+            return;
+        }
+        // Fail closed: never leave a stale early specialization or mutate a
+        // shared pattern entry when no matching row or pattern entry is found.
+        if self.ast.written_refs.records_pattern_nodes() && lo.is_valid() {
+            self.note_written_spec_miss(lo, true);
+        }
+        if let Some(id) = self.written_key_scope() {
+            let serial = self.key_scopes.scopes[id.0 as usize].serial;
+            let k = kiln_ast::written_refs::ScopeRef { index: id.0, serial, flags: 0 };
+            self.key_scope_poison(k);
+        }
+    }
+
+    /// Inside an instantiation or `SubstKey` scope, when a shared non-dependent
+    /// template-id (`P p = &f<int>;`) matches the instantiated function-like
+    /// target type `to` without needing `retarget_template_id`, records its
+    /// per-specialization `SpecRef` (and active `SubstRef` if keyed) pointing to
+    /// the matched early specialization so every instantiation carries its own
+    /// row alongside any sibling instantiation that retargeted it (WP-2340 /
+    /// WP-4810).
+    pub(crate) fn note_matched_template_id_spec(&mut self, e: ExprId, to: QualType) {
+        if !self.records_written_refs()
+            || self.inst.stack.is_empty()
+            || self.key_scopes.template_id_pattern_entries.is_empty()
+            || self.key_scopes.image_builds != 0
+        {
+            return;
+        }
+        let Some((early, ule)) = self.template_id_operand(e) else { return };
+        if self.key_scopes.template_id_rows.contains_key(&ule) {
+            return;
+        }
+        let Some(&w) = self.key_scopes.template_id_pattern_entries.get(&early) else {
+            return;
+        };
+        if w.index() >= self.ast.written_refs.len() {
+            return;
+        }
+        let (fnty, _) = self.address_target(to);
+        if !self.ast.types.is_function(fnty) {
+            return;
+        }
+        let Target::Decl(d, found) = self.written_target(early) else { return };
+        let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
+        let keys = self.written_row_keys(w, None);
+        let _ = self.push_written_spec(w, keys, Some(d), found, naming);
+    }
+
+    fn repointed_spec_provenance(
+        &mut self,
+        w: WrittenRefId,
+        naming_class: Option<DeclId>,
+        how: RefLookup,
+        new: DeclId,
+        found: Option<DeclId>,
+    ) -> (Option<DeclId>, Option<RouteSetId>) {
+        let r = *self.ast.written_refs.get(w);
+        let udir = if matches!(how, RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified)
+        {
+            let key = self.ast.first(self.ast.strip_shadow(found.unwrap_or(new)));
+            self.ast.written_refs.pattern_udir(w, key)
+        } else {
+            None
+        };
+        let routes = match naming_class {
+            Some(class) => self.specifier_member_pattern_routes(&r, class, Some(new), found),
+            None => self.qualified_pattern_routes(w, Some(new)),
+        };
+        let routes = routes.or_else(|| {
+            self.unqualified_function_name(&r, new)
+                .map(|name| self.pattern_function_name_routes(w, self.winner_lookup_key(new), name))
+        });
+        (udir, routes)
     }
 
     /// The overload set `from` goes on as the set `to`.

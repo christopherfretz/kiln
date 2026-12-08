@@ -62,7 +62,7 @@
 46:52-46:53  expr  't' -> t@46:32 in=calls@46:24
 46:57-46:58  nns  'n' -> n@21:11 in=calls@46:24 routes=ord(::->n@21:11)
 46:64-46:65  type  'T' -> T@46:17 in=calls@46:24
-46:60-46:63  expr  'one' -> (dependent) q=46:57 in=calls@46:24 routes=qual(n@21:11->n::one@28:24) def=1
+46:60-46:63  expr  'one' -> n::one@28:24 q=46:57 in=calls@46:24 dep routes=qual(n@21:11->n::one@28:24) def=1
 46:60-46:63  expr  'one' def=n::one@28:24
 46:60-46:63  expr  'one' -> n::one<int>@28:24 found=n::one@28:24 spec=calls<int>@46:24 routes=qual(n@21:11->n::one@28:24)
 46:67-46:68  expr  't' -> t@46:32 in=calls@46:24

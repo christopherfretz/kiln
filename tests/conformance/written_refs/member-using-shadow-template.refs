@@ -446,14 +446,14 @@
 104:59-104:60  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:59-104:60  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 105:15-105:16  type  'T' -> T@86:17 in=NBD::f@96:7
-105:12-105:14  expr  'mt' -> (dependent) in=NBD::f@96:7 def=1
+105:12-105:14  expr  'mt' -> NB::mt@82:26 found=NBD::mt@92:13 in=NBD::f@96:7 dep routes=none def=1
 105:12-105:14  expr  'mt' def=NB::mt@82:26 found=NBD::mt@92:13
 105:12-105:14  expr  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=NBD<int>::f@96:7 routes=none
 105:18-105:19  expr  'x' -> x@96:11 in=NBD::f@96:7
 105:10-105:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:10-105:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 105:32-105:33  type  'T' -> T@86:17 in=NBD::f@96:7
-105:29-105:31  member  'mt' -> (dependent) in=NBD::f@96:7 def=1
+105:29-105:31  member  'mt' -> NB::mt@82:26 found=NBD::mt@92:13 in=NBD::f@96:7 dep def=1
 105:29-105:31  member  'mt' def=NB::mt@82:26 found=NBD::mt@92:13
 105:29-105:31  member  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=NBD<int>::f@96:7 naming=NBD<int>@87:8
 105:35-105:36  expr  'x' -> x@96:11 in=NBD::f@96:7

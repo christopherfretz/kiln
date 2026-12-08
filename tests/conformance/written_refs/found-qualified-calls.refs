@@ -52,7 +52,7 @@
 63:9-63:10  expr  't' -> t@59:33 in=calls@59:25
 64:3-64:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
 64:8-64:9  type  'T' -> T@59:17 in=calls@59:25
-64:6-64:7  expr  'h' -> (dependent) q=64:3 in=calls@59:25 routes=qual(N@26:11->N::h@33:25) def=1
+64:6-64:7  expr  'h' -> N::h@33:25 q=64:3 in=calls@59:25 dep routes=qual(N@26:11->N::h@33:25) def=1
 64:6-64:7  expr  'h' def=N::h@33:25
 64:6-64:7  expr  'h' -> N::h<Arg>@33:25 found=N::h@33:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::h@33:25)
 64:11-64:12  expr  'v' -> v@59:40 in=calls@59:25
@@ -64,7 +64,7 @@
 65:6-65:8  expr  'ho' -> N::ho<Arg>@34:25 found=N::ho@34:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::ho@34:25),qual(N@26:11->N::ho@35:34)
 65:12-65:13  expr  'v' -> v@59:40 in=calls@59:25
 66:3-66:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
-66:6-66:7  expr  'h' -> (dependent) q=66:3 in=calls@59:25 routes=qual(N@26:11->N::h@33:25) def=1
+66:6-66:7  expr  'h' -> N::h@33:25 q=66:3 in=calls@59:25 dep routes=qual(N@26:11->N::h@33:25) def=1
 66:6-66:7  expr  'h' def=N::h@33:25
 66:6-66:7  expr  'h' -> N::h<int>@33:25 found=N::h@33:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::h@33:25)
 66:13-66:14  expr  't' -> t@59:33 in=calls@59:25
@@ -76,7 +76,7 @@
 67:14-67:15  expr  't' -> t@59:33 in=calls@59:25
 68:3-68:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
 68:17-68:18  type  'T' -> T@59:17 in=calls@59:25
-68:15-68:16  expr  'h' -> (dependent) q=68:3 in=calls@59:25 routes=qual(N@26:11->N::h@33:25) def=1
+68:15-68:16  expr  'h' -> N::h@33:25 q=68:3 in=calls@59:25 dep routes=qual(N@26:11->N::h@33:25) def=1
 68:15-68:16  expr  'h' def=N::h@33:25
 68:15-68:16  expr  'h' -> N::h<Arg>@33:25 found=N::h@33:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::h@33:25)
 68:20-68:21  expr  'v' -> v@59:40 in=calls@59:25
@@ -88,7 +88,7 @@
 69:15-69:17  expr  'ho' -> N::ho<Arg>@34:25 found=N::ho@34:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::ho@34:25),qual(N@26:11->N::ho@35:34)
 69:21-69:22  expr  'v' -> v@59:40 in=calls@59:25
 70:3-70:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
-70:15-70:16  expr  'h' -> (dependent) q=70:3 in=calls@59:25 routes=qual(N@26:11->N::h@33:25) def=1
+70:15-70:16  expr  'h' -> N::h@33:25 q=70:3 in=calls@59:25 dep routes=qual(N@26:11->N::h@33:25) def=1
 70:15-70:16  expr  'h' def=N::h@33:25
 70:15-70:16  expr  'h' -> N::h<int>@33:25 found=N::h@33:25 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::h@33:25)
 70:22-70:23  expr  't' -> t@59:33 in=calls@59:25
@@ -104,16 +104,16 @@
 73:5-73:8  expr  'gft' -> gft<Arg>@49:25 found=gft@49:25 spec=calls<Arg>@59:25 routes=qual(::->gft@49:25)
 73:9-73:10  expr  't' -> t@59:33 in=calls@59:25
 74:8-74:9  type  'T' -> T@59:17 in=calls@59:25
-74:5-74:7  expr  'gh' -> (dependent) q=::74:3 in=calls@59:25 routes=qual(::->gh@50:25) def=1
+74:5-74:7  expr  'gh' -> gh@50:25 q=::74:3 in=calls@59:25 dep routes=qual(::->gh@50:25) def=1
 74:5-74:7  expr  'gh' def=gh@50:25
 74:5-74:7  expr  'gh' -> gh<Arg>@50:25 found=gh@50:25 spec=calls<Arg>@59:25 routes=qual(::->gh@50:25)
 74:11-74:12  expr  't' -> t@59:33 in=calls@59:25
 75:8-75:9  type  'T' -> T@59:17 in=calls@59:25
-75:5-75:7  expr  'gh' -> (dependent) q=::75:3 in=calls@59:25 routes=qual(::->gh@50:25) def=1
+75:5-75:7  expr  'gh' -> gh@50:25 q=::75:3 in=calls@59:25 dep routes=qual(::->gh@50:25) def=1
 75:5-75:7  expr  'gh' def=gh@50:25
 75:5-75:7  expr  'gh' -> gh<Arg>@50:25 found=gh@50:25 spec=calls<Arg>@59:25 routes=qual(::->gh@50:25)
 75:11-75:12  expr  'v' -> v@59:40 in=calls@59:25
-76:5-76:7  expr  'gh' -> (dependent) q=::76:3 in=calls@59:25 routes=qual(::->gh@50:25) def=1
+76:5-76:7  expr  'gh' -> gh@50:25 q=::76:3 in=calls@59:25 dep routes=qual(::->gh@50:25) def=1
 76:5-76:7  expr  'gh' def=gh@50:25
 76:5-76:7  expr  'gh' -> gh<int>@50:25 found=gh@50:25 spec=calls<Arg>@59:25 routes=qual(::->gh@50:25)
 76:13-76:14  expr  't' -> t@59:33 in=calls@59:25
@@ -165,12 +165,12 @@
 85:12-85:13  expr  't' -> t@59:33 in=calls@59:25
 86:3-86:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
 86:11-86:12  type  'T' -> T@59:17 in=calls@59:25
-86:6-86:10  expr  'u_ft' -> (dependent) q=86:3 in=calls@59:25 routes=qual(N@26:11->N::u_ft@39:10) def=1
+86:6-86:10  expr  'u_ft' -> M::u_ft@18:25 found=N::u_ft@39:10 q=86:3 in=calls@59:25 dep routes=qual(N@26:11->N::u_ft@39:10) def=1
 86:6-86:10  expr  'u_ft' def=M::u_ft@18:25 found=N::u_ft@39:10
 86:6-86:10  expr  'u_ft' -> M::u_ft<Arg>@18:25 found=N::u_ft@39:10 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::u_ft@39:10)
 86:14-86:15  expr  'v' -> v@59:40 in=calls@59:25
 87:3-87:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
-87:6-87:10  expr  'u_ft' -> (dependent) q=87:3 in=calls@59:25 routes=qual(N@26:11->N::u_ft@39:10) def=1
+87:6-87:10  expr  'u_ft' -> M::u_ft@18:25 found=N::u_ft@39:10 q=87:3 in=calls@59:25 dep routes=qual(N@26:11->N::u_ft@39:10) def=1
 87:6-87:10  expr  'u_ft' def=M::u_ft@18:25 found=N::u_ft@39:10
 87:6-87:10  expr  'u_ft' -> M::u_ft<int>@18:25 found=N::u_ft@39:10 spec=calls<Arg>@59:25 routes=qual(N@26:11->N::u_ft@39:10)
 87:16-87:17  expr  't' -> t@59:33 in=calls@59:25

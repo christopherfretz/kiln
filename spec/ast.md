@@ -7548,15 +7548,31 @@ stage 1.
   None of them is overloaded, so each specialization is that
   template's whatever the arguments ([temp.dep.expr]/3 makes the
   expression dependent, not the name). A function template-id
-  (`n::g<T>(t)`) is an overload set: which template, and which
-  specialization of it, is decided per specialization by overload
-  resolution, and an unqualified one may gain candidates by
-  argument-dependent lookup; it stays `DEPENDENT`, its found set
-  (§18.12) the templates lookup found. So is a friend function template
-  specialization with dependent arguments (§18.4), whose candidates are
-  matched per specialization. A member template of a dependent class
-  (`n::D<T>::template w<U>`, `T::template f<U>`) stays `DEPENDENT` with
-  no definition-context lookup.
+  (`n::g<T>(t)`) is an overload set: which specialization of which
+  template is called or addressed is decided per specialization by
+  overload resolution or `[over.over]`, and an unqualified call may
+  gain candidates by argument-dependent lookup; it stays `DEPENDENT`
+  with its found set (§18.12) and per-specialization rows (§18.9).
+  When the definition-context found set is closed (`flags == 0`: no
+  `FOUND_ADL`, no `FOUND_DEPENDENT_BASE`, no `FOUND_UNRESOLVED_USING`),
+  contains only functions and function templates, and names **exactly
+  one** distinct `FunctionTemplate` (WP-4810), the entry also records
+  that canonical `FunctionTemplate` in `entity` (with its `UsingShadow`
+  in `found` if reached through a single shadow, plus `how`, any
+  `using`-directive, and ordinary lookup `routes` for unqualified
+  namespace-scope templates) while keeping `DEPENDENT`,
+  `found_at_definition`, and per-specialization rows intact — so a
+  client keying a template-id by its bound entity can match it across a
+  requalification even when uninstantiated. Whenever multiple function
+  templates are in the set, lookup is open (`FOUND_ADL`,
+  `FOUND_DEPENDENT_BASE`, `FOUND_UNRESOLVED_USING`), or the qualifier
+  is dependent, the entry fails closed (`entity: None`) and never
+  guesses. A friend function template specialization with dependent
+  arguments (§18.4) follows the same `entity = Some(FunctionTemplate)`
+  + `DEPENDENT` shape when lookup finds a single template. A member
+  template of a dependent class (`n::D<T>::template w<U>`,
+  `T::template f<U>`) stays `DEPENDENT` with `entity: None` and no
+  definition-context lookup.
   **The rule, every form (WP-3405).** The template name of such a
   template-id has its one entry at the name token (§18.1: the whole
   template-id is no second entry; its arguments' names are their own
@@ -9835,7 +9851,25 @@ tool that reports on a call) finds the entry of its name by location.
   against its target ([over.over]/1, `retarget_template_id`) has its
   entry re-pointed to the specialization the target deduces
   (`WrittenRefs::repoint`, which looks back over the last 4,096
-  entries; before WP-2326 the entry kept the early one).
+  entries, refreshing its lookup provenance such as `udir`; before
+  WP-2326 the entry kept the early one). Inside a template instantiation
+  or active substitution key scope (WP-2340, WP-4810),
+  `repoint_written_name` never mutates a shared pattern entry:
+  early-resolved rebuilt template-ids are tracked per
+  `UnresolvedLookupExpr` (`KeyScopes::template_id_rows`, surviving
+  interleaved calls, duplicate template-ids in one call, unqualified
+  static member function templates, and alias substitution keys) and
+  update their own `SpecRef` and active `SubstRef` rows (including
+  `entity`, `found`, `udir`, and `routes`) for both
+  `UnresolvedLookupExpr` and dependent-qualifier
+  `DependentScopeDeclRefExpr` template-ids; a shared non-dependent
+  template-id inside a template resolved against a dependent target type
+  (`P p = &f<int>;`) leaves its shared pattern entry intact and pushes
+  per-specialization `SpecRef` / `SubstRef` rows (with definition-time
+  per-candidate `udir` and `routes` provenance) for both retargeted and
+  matched instantiations; and any unmapped retarget inside an
+  instantiation fails closed with a `SpecMiss` (and poisons any active
+  substitution key scope).
 - **Where the location is**, for each way of writing the name:
 
 | written | expression | `loc()` | the entry |
@@ -10182,8 +10216,15 @@ pattern AST node and the written-reference entry:
   suppress argument-dependent lookup, [basic.lookup.argdep]/1) and the
   qualifier kept in `templates.expr_nns` (`NnsKind::Namespace`,
   `NnsKind::Type`, or `NnsKind::Global`). The entry is `DEPENDENT`
-  (`entity == None`, `how == None`, `qualifier` `Entry` or `Global`),
-  and `found_at_definition` is `Some` with a closed set (`flags == 0`,
+  (`qualifier` `Entry` or `Global`), with `entity == None` and
+  `how == None` except when it is a function template-id whose closed
+  definition-context found set contains only functions and function
+  templates with **exactly one** distinct `FunctionTemplate` (WP-4810):
+  that closed single-template entry binds `entity` to that canonical
+  `FunctionTemplate`, `found` to its `UsingShadow` if reached through a
+  single shadow, and `how == Qualified` while keeping `REF_DEPENDENT`,
+  `found_at_definition`, and its per-specialization `SpecRef` rows.
+  `found_at_definition` is `Some` with a closed set (`flags == 0`,
   `is_closed()`, `!adl()`, `how == Qualified`) holding every declaration
   qualified lookup found. Each element's `decl` is the first declaration
   and `found` is the visible declaration lookup saw at that point — the

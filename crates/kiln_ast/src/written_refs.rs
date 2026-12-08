@@ -4031,10 +4031,16 @@ impl WrittenRefs {
     /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
     #[inline]
     pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        self.pattern_ord_route_set(id, decl).map(|s| self.routes_of(s))
+    }
+
+    /// The interned route-set id of [`Self::pattern_ord_routes`], if recorded.
+    #[inline]
+    pub fn pattern_ord_route_set(&self, id: WrittenRefId, decl: DeclId) -> Option<RouteSetId> {
         if self.spec_ord_routes.is_empty() {
             return None;
         }
-        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+        self.spec_ord_routes.get(&(id, decl)).copied()
     }
 
     /// Every `(entry, candidate_first_decl)` with its definition-time ordinary

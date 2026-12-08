@@ -630,6 +630,20 @@ impl Sema<'_, '_> {
             return;
         }
         let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if let Some(&ule) = self.ovl.template_id_refs.get(&peeled)
+            && (p.spec.is_some() || p.key.is_some())
+        {
+            self.key_scopes.template_id_rows.insert(
+                ule,
+                crate::written_keys::TemplateIdRows {
+                    entry: w,
+                    owner_spec: keys.spec,
+                    owner_key: keys.key.map(|k| (k.index, k.serial)),
+                    spec: p.spec,
+                    key: p.key,
+                },
+            );
+        }
         if r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -2607,7 +2621,7 @@ impl Sema<'_, '_> {
 
     /// Records that pattern entry `w` named `entity` (found as `found`)
     /// for `keys`.
-    fn push_written_spec(
+    pub(crate) fn push_written_spec(
         &mut self,
         w: WrittenRefId,
         keys: RowKeys,

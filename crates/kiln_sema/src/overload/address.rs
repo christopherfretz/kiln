@@ -229,7 +229,7 @@ impl Sema<'_, '_> {
     /// ([over.over]/1: the pointee of a pointer or reference to function
     /// or of a pointer to member function, or a function type), else the
     /// target itself; and whether it is a pointer to member.
-    fn address_target(&self, target: QualType) -> (QualType, bool) {
+    pub(crate) fn address_target(&self, target: QualType) -> (QualType, bool) {
         let t = &self.ast.types;
         let mut c = t.canonical(target);
         if let TypeView::LValueRef(p) | TypeView::RValueRef(p) = t.canonical_view(c) {
@@ -832,7 +832,7 @@ impl Sema<'_, '_> {
     /// both: clang resolves a template-id at each step that meets it,
     /// whether or not its explicit arguments alone name one
     /// specialization (spec/sema-lambda.md §3.5, WP-1170).
-    fn template_id_operand(&self, e: ExprId) -> Option<(ExprId, ExprId)> {
+    pub(crate) fn template_id_operand(&self, e: ExprId) -> Option<(ExprId, ExprId)> {
         let x = self.addr_operand(e);
         let n = self.ast.exprs.get(x);
         if n.kind() == ExprKind::UnresolvedLookupExpr {
@@ -1193,7 +1193,7 @@ impl Sema<'_, '_> {
             let _ = self.inst.queued.remove(&d);
             self.inst.pending.retain(|p| p.decl != d);
         }
-        self.repoint_written_name(early, r);
+        self.repoint_written_name(early, ule, r);
         Some(r)
     }
 

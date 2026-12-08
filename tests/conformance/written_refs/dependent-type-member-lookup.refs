@@ -42,16 +42,16 @@
 27:60-27:61  operator  '+' -> (dependent) in=expanded@27:38 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 31:50-31:55  nns  'scope' -> scope@29:11 in=namespace_call@31:24 routes=ord(::->scope@29:11)
 31:59-31:60  type  'T' -> T@31:17 in=namespace_call@31:24
-31:57-31:58  expr  'f' -> (dependent) q=31:50 in=namespace_call@31:24 routes=qual(scope@29:11->scope::f@29:42) def=1
+31:57-31:58  expr  'f' -> scope::f@29:42 q=31:50 in=namespace_call@31:24 dep routes=qual(scope@29:11->scope::f@29:42) def=1
 31:57-31:58  expr  'f' def=scope::f@29:42
 32:46-32:51  nns  'Fixed' -> Fixed@30:8 in=class_call@32:24
 32:55-32:56  type  'T' -> T@32:17 in=class_call@32:24
-32:53-32:54  expr  'f' -> (dependent) q=32:46 in=class_call@32:24 def=1
+32:53-32:54  expr  'f' -> Fixed::f@30:46 q=32:46 in=class_call@32:24 dep def=1
 32:53-32:54  expr  'f' def=Fixed::f@30:46
 36:31-36:32  type  'T' -> T@34:17 in=Current::call@36:7
 36:23-36:30  nns  'Current' -> Current@34:27 in=Current::call@36:7 how=injected
 36:46-36:47  type  'T' -> T@34:17 in=Current::call@36:7
-36:44-36:45  expr  'f' -> (dependent) q=36:23 in=Current::call@36:7 def=1
+36:44-36:45  expr  'f' -> Current::f@35:33 q=36:23 in=Current::call@36:7 dep def=1
 36:44-36:45  expr  'f' def=Current::f@35:33
 40:38-40:43  base  'Known' -> Known@39:8 in=WithBase@40:27
 40:45-40:46  base  'T' -> T@40:17 in=WithBase@40:27

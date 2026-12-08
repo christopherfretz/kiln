@@ -670,7 +670,7 @@ kiln_meta.h:546:40-546:41  type  'R' -> R@kiln_meta.h:544:17 in=std::T@kiln_meta
 kiln_meta.h:546:19-546:39  template  '__kiln_range_value_t' -> std::meta::__kiln_range_value_t@kiln_meta.h:499:7 q=kiln_meta.h:546:13 in=std::T@kiln_meta.h:546:9 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::__kiln_range_value_t@kiln_meta.h:499:7)
 kiln_meta.h:547:10-547:14  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_string@kiln_meta.h:545:48 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:547:30-547:31  type  'T' -> std::T@kiln_meta.h:546:9 in=std::define_static_string@kiln_meta.h:545:48
-kiln_meta.h:547:16-547:23  expr  'extract' -> (dependent) q=kiln_meta.h:547:10 in=std::define_static_string@kiln_meta.h:545:48 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
+kiln_meta.h:547:16-547:23  expr  'extract' -> std::meta::extract@kiln_meta.h:450:13 q=kiln_meta.h:547:10 in=std::define_static_string@kiln_meta.h:545:48 dep routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
 kiln_meta.h:547:16-547:23  expr  'extract' def=std::meta::extract@kiln_meta.h:450:13
 kiln_meta.h:547:34-547:38  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_string@kiln_meta.h:545:48 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:547:40-547:63  expr  'reflect_constant_string' -> (dependent) q=kiln_meta.h:547:34 in=std::define_static_string@kiln_meta.h:545:48 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::reflect_constant_string@kiln_meta.h:528:16) def=1
@@ -694,7 +694,7 @@ kiln_meta.h:559:21-559:22  type  'T' -> std::T@kiln_meta.h:552:9 in=std::define_
 kiln_meta.h:559:10-559:14  template  'span' -> std::span@kiln_meta.h:431:7 in=std::define_static_array@kiln_meta.h:551:53
 kiln_meta.h:559:24-559:28  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_array@kiln_meta.h:551:53 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:559:44-559:45  type  'T' -> std::T@kiln_meta.h:552:9 in=std::define_static_array@kiln_meta.h:551:53
-kiln_meta.h:559:30-559:37  expr  'extract' -> (dependent) q=kiln_meta.h:559:24 in=std::define_static_array@kiln_meta.h:551:53 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
+kiln_meta.h:559:30-559:37  expr  'extract' -> std::meta::extract@kiln_meta.h:450:13 q=kiln_meta.h:559:24 in=std::define_static_array@kiln_meta.h:551:53 dep routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
 kiln_meta.h:559:30-559:37  expr  'extract' def=std::meta::extract@kiln_meta.h:450:13
 kiln_meta.h:559:48-559:52  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_array@kiln_meta.h:551:53 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:559:54-559:76  expr  'reflect_constant_array' -> (dependent) q=kiln_meta.h:559:48 in=std::define_static_array@kiln_meta.h:551:53 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::reflect_constant_array@kiln_meta.h:532:16) def=1
@@ -715,7 +715,7 @@ kiln_meta.h:565:45-565:46  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_
 kiln_meta.h:566:12-566:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
 kiln_meta.h:566:32-566:36  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:566:52-566:53  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
-kiln_meta.h:566:38-566:45  expr  'extract' -> (dependent) q=kiln_meta.h:566:32 in=std::define_static_object@kiln_meta.h:563:55 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
+kiln_meta.h:566:38-566:45  expr  'extract' -> std::meta::extract@kiln_meta.h:450:13 q=kiln_meta.h:566:32 in=std::define_static_object@kiln_meta.h:563:55 dep routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
 kiln_meta.h:566:38-566:45  expr  'extract' def=std::meta::extract@kiln_meta.h:450:13
 kiln_meta.h:566:56-566:60  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:566:62-566:78  expr  'reflect_constant' -> (dependent) q=kiln_meta.h:566:56 in=std::define_static_object@kiln_meta.h:563:55 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::reflect_constant@kiln_meta.h:452:16) def=1
@@ -725,7 +725,7 @@ kiln_meta.h:567:35-567:36  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_
 kiln_meta.h:568:12-568:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
 kiln_meta.h:568:32-568:36  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:568:52-568:53  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
-kiln_meta.h:568:38-568:45  expr  'extract' -> (dependent) q=kiln_meta.h:568:32 in=std::define_static_object@kiln_meta.h:563:55 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
+kiln_meta.h:568:38-568:45  expr  'extract' -> std::meta::extract@kiln_meta.h:450:13 q=kiln_meta.h:568:32 in=std::define_static_object@kiln_meta.h:563:55 dep routes=qual(std::meta@kiln_meta.h:153:16->std::meta::extract@kiln_meta.h:450:13) def=1
 kiln_meta.h:568:38-568:45  expr  'extract' def=std::meta::extract@kiln_meta.h:450:13
 kiln_meta.h:568:56-568:60  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:568:62-568:84  expr  'reflect_constant_array' -> (dependent) q=kiln_meta.h:568:56 in=std::define_static_object@kiln_meta.h:563:55 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::reflect_constant_array@kiln_meta.h:532:16) def=1

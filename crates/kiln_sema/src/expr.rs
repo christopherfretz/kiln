@@ -8115,6 +8115,7 @@ impl Sema<'_, '_> {
         // resolves it again; the early resolution is the first).
         if style.allows_static() {
             self.rerun_template_id_resolution(e, ty);
+            self.note_matched_template_id_spec(e, ty);
         }
         // clang `TryStaticImplicitCast`: a class target must be complete;
         // the use whose instantiation fails (a failed `static_assert` in

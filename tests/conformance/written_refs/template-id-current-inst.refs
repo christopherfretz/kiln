@@ -21,7 +21,7 @@
 30:21-30:22  type  'T' -> T@24:17 in=S::b@29:7
 30:18-30:20  member  'pw' -> P::pw@19:43 found=S::pw@27:12 in=S::b@29:7 would-be-dep
 30:44-30:45  type  'T' -> T@24:17 in=S::b@29:7
-30:41-30:43  template  'mf' -> (dependent) in=S::b@29:7 def=1
+30:41-30:43  template  'mf' -> S::mf@26:33 in=S::b@29:7 dep def=1
 30:41-30:43  template  'mf' def=S::mf@26:33
 30:41-30:43  template  'mf' -> S<int>::mf<int>@26:33 found=S<int>::mf@26:33 spec=S<int>::b@29:7
 30:24-30:25  operator  '+' -> (dependent) in=S::b@29:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl

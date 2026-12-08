@@ -38,7 +38,7 @@
 44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep
 49:38-49:39  type  'T' -> T@49:28 in=MemberTmpl::f@49:40
 49:42-49:43  type  'T' -> T@49:28 in=x@49:44
-50:42-50:43  expr  'f' -> (dependent) in=MemberTmpl::ok@50:28 def=1
+50:42-50:43  expr  'f' -> MemberTmpl::f@49:40 in=MemberTmpl::ok@50:28 dep routes=none def=1
 50:42-50:43  expr  'f' def=MemberTmpl::f@49:40
 50:42-50:43  expr  'f' -> MemberTmpl::f<int, int>@49:40 found=MemberTmpl::f@49:40 spec=MemberTmpl::ok@50:28 routes=none
 50:49-50:50  type  'T' -> T@50:19 in=MemberTmpl::ok@50:28
@@ -49,13 +49,13 @@
 57:38-57:39  type  'V' -> V@57:19 in=DepMemberTmpl::g@57:40
 57:42-57:43  type  'T' -> T@57:28 in=(anonymous)@57:43
 58:44-58:45  type  'U' -> U@56:17 in=DepMemberTmpl::ok@58:28
-58:42-58:43  expr  'g' -> (dependent) in=DepMemberTmpl::ok@58:28 def=1
+58:42-58:43  expr  'g' -> DepMemberTmpl::g@57:40 in=DepMemberTmpl::ok@58:28 dep routes=none def=1
 58:42-58:43  expr  'g' def=DepMemberTmpl::g@57:40
 58:42-58:43  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::ok@58:28 routes=none
 58:47-58:48  type  'T' -> T@58:19 in=DepMemberTmpl::ok@58:28
 59:40-59:41  type  'T' -> T@59:19 in=t@59:42
 59:63-59:64  type  'U' -> U@56:17 in=DepMemberTmpl::call_g@59:33
-59:61-59:62  expr  'g' -> (dependent) in=DepMemberTmpl::call_g@59:33 def=1
+59:61-59:62  expr  'g' -> DepMemberTmpl::g@57:40 in=DepMemberTmpl::call_g@59:33 dep routes=none def=1
 59:61-59:62  expr  'g' def=DepMemberTmpl::g@57:40
 59:61-59:62  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::call_g<char>@59:33 routes=none
 59:66-59:67  expr  't' -> t@59:42 in=DepMemberTmpl::call_g@59:33

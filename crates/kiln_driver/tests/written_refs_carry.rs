@@ -8277,3 +8277,153 @@ int use_it() {
         );
     }
 }
+
+/// WP-4810 / WP-2340: closed single-template dependent function template-ids
+/// (binding `entity` + `REF_DEPENDENT` + `UsingShadow` + `udir` + ordinary
+/// `routes`), fail-closed multi-template dependent function template-ids, and
+/// `[over.over]` retargeting inside instantiations all round-trip cleanly
+/// across PCH snapshots and native BMI module images with the verifier on.
+#[allow(clippy::too_many_lines, reason = "verifies both PCH and BMI round-trips end to end")]
+#[test]
+fn wp4810_function_template_id_pch_and_bmi_round_trip() {
+    const HDR_BODY: &str = "\
+namespace N {
+  template <class T> int only(T x) { return (int)x; }
+  template <class T> int ov(T x) { return (int)x; }
+  template <class T, class U> int ov(T x, U y) { return (int)x + (int)y; }
+}
+namespace M {
+  using N::only;
+}
+namespace U {
+  template <class T> int uonly(T x) { return (int)x; }
+}
+using namespace U;
+template <class T> int use_uninst(T t) {
+  return N::only<T>(t) + M::only<T>(t) + (uonly<T>)(t) + N::ov<T>(t);
+}
+template <class T> int use_inst(T t) {
+  int (*p)(T, long) = &N::ov<T>;
+  return N::only<T>(t) + M::only<T>(t) + (uonly<T>)(t) + p(t, 2L);
+}
+";
+    const CONSUMER_BODY: &str = "\
+int run_consumer() {
+  return use_inst(1);
+}
+";
+
+    let assert_expected_rows = |label: &str, out: &str| {
+        assert!(
+            out.contains("expr  'only' -> N::only@") && out.contains("dep routes=qual("),
+            "{label}: missing bound closed qualified N::only:\n{out}"
+        );
+        assert!(
+            out.contains("expr  'only' -> N::only@") && out.contains("found=M::only@"),
+            "{label}: missing UsingShadow on bound M::only:\n{out}"
+        );
+        assert!(
+            out.contains("expr  'uonly' -> U::uonly@")
+                && out.contains("dep udir=U@")
+                && out.contains("routes=ord(::,udir=U@"),
+            "{label}: missing bound unqualified uonly with udir/routes:\n{out}"
+        );
+        assert!(
+            out.contains("expr  'ov' -> (dependent)") && out.contains("def=2"),
+            "{label}: multi-template N::ov must stay fail-closed:\n{out}"
+        );
+        assert!(
+            out.contains("expr  'ov' -> N::ov<int, long>@") && out.contains("spec=use_inst<int>@"),
+            "{label}: missing repointed SpecRef for &N::ov<T>:\n{out}"
+        );
+    };
+
+    let kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // 1. PCH round-trip.
+    {
+        let dir = scratch("wp4810-pch");
+        std::fs::write(dir.join("h.h"), format!("#pragma once\n{HDR_BODY}")).unwrap();
+        std::fs::write(dir.join("u.cpp"), format!("#include \"h.h\"\n{CONSUMER_BODY}")).unwrap();
+        let pch = kiln_verified(
+            &dir,
+            &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+        );
+        assert_eq!(pch.code, 0, "pch build:\n{}", pch.stderr);
+        let via_pch = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.h.pch",
+                "-fkiln-dump-written-refs",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch use:\n{}", via_pch.stderr);
+        let direct = kiln_verified(
+            &dir,
+            &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"],
+        );
+        assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+        assert_eq!(via_pch.stdout, direct.stdout, "PCH dump must match direct parse");
+        assert_expected_rows("PCH", &via_pch.stdout);
+    }
+
+    // 2. BMI round-trip.
+    {
+        let dir = scratch("wp4810-bmi");
+        std::fs::write(
+            dir.join("wp4810_mod.cppm"),
+            format!("export module wp4810_mod;\nexport {{\n{HDR_BODY}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("imp.cpp"), format!("import wp4810_mod;\n{CONSUMER_BODY}"))
+            .unwrap();
+        let built = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4810_mod.cppm",
+                "-o",
+                "wp4810_mod.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+        let via_bmi = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4810_mod=wp4810_mod.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi import:\n{}", via_bmi.stderr);
+        assert_expected_rows("BMI", &via_bmi.stdout);
+    }
+}

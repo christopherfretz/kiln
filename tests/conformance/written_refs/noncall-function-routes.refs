@@ -79,7 +79,7 @@
 91:1-91:6  type  'IntFn' -> IntFn@9:7 in=explicit_id@91:7
 91:22-91:30  expr  'identity' -> identity<int>@90:31 found=identity@90:31 in=explicit_id@91:7 routes=incomplete
 93:69-93:70  type  'T' -> T@93:16 in=dependent_id@93:35
-93:60-93:68  expr  'identity' -> (dependent) in=dependent_id@93:35 def=1
+93:60-93:68  expr  'identity' -> identity@90:31 in=dependent_id@93:35 dep routes=ord(::->identity@90:31) def=1
 93:60-93:68  expr  'identity' def=identity@90:31
 93:60-93:68  expr  'identity' -> identity<int>@90:31 found=identity@90:31 spec=dependent_id<int>@93:35 routes=ord(::->identity@90:31)
 93:59-93:60  operator  '&' -> (dependent) in=dependent_id@93:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
@@ -91,7 +91,7 @@
 100:17-100:21  using-directive  'leaf' -> leaf@96:11 in=using-directive@100:1 routes=ord(::->leaf@96:11)
 103:17-103:23  using-directive  'middle' -> middle@99:11 in=using-directive@103:1 routes=ord(::->middle@99:11)
 104:66-104:67  type  'T' -> T@104:16 in=dependent::from_chain@104:35
-104:58-104:65  expr  'chained' -> (dependent) in=dependent::from_chain@104:35 def=1
+104:58-104:65  expr  'chained' -> leaf::chained@97:31 in=dependent::from_chain@104:35 dep udir=leaf@100:1 routes=ord(::,udir=middle@103:1>leaf@100:1->leaf::chained@97:31) def=1
 104:58-104:65  expr  'chained' def=leaf::chained@97:31 udir=leaf@100:1
 104:58-104:65  expr  'chained' -> leaf::chained<int>@97:31 found=leaf::chained@97:31 spec=dependent::from_chain<int>@104:35 udir=leaf@100:1 routes=ord(::,udir=middle@103:1>leaf@100:1->leaf::chained@97:31)
 104:57-104:58  operator  '&' -> (dependent) in=dependent::from_chain@104:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
