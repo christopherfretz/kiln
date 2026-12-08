@@ -40,8 +40,16 @@ pub struct NewTypeId {
     /// The declarator; its leading `Array` chunks are the array bounds of
     /// the noptr-new-declarator (the first one may be non-constant).
     pub declarator: Declarator,
-    /// The start of the type-id.
+    /// The start of the type-id (the type-constraint for a constrained
+    /// placeholder).
     pub loc: Loc,
+    /// The placeholder's `auto` / `decltype(auto)` location for a
+    /// constrained placeholder (where clang reports arity errors in its
+    /// type-constraint list); invalid otherwise.
+    pub auto_loc: Loc,
+    /// The written locations of the type-constraint's template arguments
+    /// (for pack-expansion diagnostics at a template definition).
+    pub constraint_arg_locs: Vec<Loc>,
     /// Written `new (T)`.
     pub parenthesized: bool,
 }
@@ -371,11 +379,23 @@ impl Sema<'_, '_> {
             self.emit(d);
             return self.recover_err(&kids, loc);
         }
+        // [dcl.type.auto.deduct]: an array of a placeholder type (`new
+        // auto[n]`, `new C<T> auto[n]`, `new C<T> auto[2][N]`) is ill-formed
+        // even when a bound or the type-constraint is dependent.
+        if (self.is_undeduced_auto(tid.base) || self.contains_undeduced_auto(tid.base))
+            && let Some(&(_, at)) = arrays.first()
+        {
+            self.error(DiagId::sema_new_array_of_auto, at);
+            return self.recover_err(&kids, loc);
+        }
         // A new-expression whose allocated type (including any later array
         // bound) is dependent is kept as written for instantiation
         // ([temp.res]). When only placement arguments, the first bound, or
         // the initializer are dependent, each non-dependent part is analyzed
-        // in the pattern (clang's `BuildCXXNew`, WP-3902).
+        // in the pattern (clang's `BuildCXXNew`, WP-3902). A constrained
+        // placeholder whose only dependence is its type-constraint still
+        // runs the placeholder checks below (argument count, constraint
+        // argument-list arity) before becoming a dependent new-expression.
         let later_dep = arrays.iter().skip(1).filter_map(|a| a.0).any(|k| {
             self.ast
                 .exprs
@@ -383,7 +403,9 @@ impl Sema<'_, '_> {
                 .deps()
                 .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
         });
-        if later_dep || self.is_dependent_type(tid.base) {
+        let only_placeholder_dep =
+            self.is_undeduced_auto(tid.base) && self.placeholder_constraint_dependent(tid.base);
+        if later_dep || (self.is_dependent_type(tid.base) && !only_placeholder_dep) {
             if d.invalid
                 || self.is_error_type(tid.base)
                 || self.new_array_args_rejected(&init, !arrays.is_empty(), loc)
@@ -426,6 +448,9 @@ impl Sema<'_, '_> {
                 tid.loc,
                 end,
             );
+            if tid.auto_loc.is_valid() && tid.auto_loc != tid.loc {
+                self.inst.concepts.new_auto_locs.insert(expr, tid.auto_loc);
+            }
             if elem != written && self.ast.types.has_written_exprs(written) {
                 self.builder().set_cast_written_type(expr, written);
             }
@@ -484,7 +509,14 @@ impl Sema<'_, '_> {
                 if written_elem.is_none() && self.ast.types.has_written_exprs(elem) {
                     written_elem = Some(elem);
                 }
-                match self.deduce_new_auto(elem, &init, loc) {
+                let auto_at = if tid.auto_loc.is_valid() { tid.auto_loc } else { tid.loc };
+                match self.deduce_new_auto(
+                    elem,
+                    &init,
+                    loc,
+                    (tid.loc, auto_at),
+                    &tid.constraint_arg_locs,
+                ) {
                     Some(t) => elem = t,
                     None => return self.recover_err(&kids, loc),
                 }
@@ -530,6 +562,9 @@ impl Sema<'_, '_> {
         if self.is_dependent_type(elem) || self.contains_auto(elem) {
             let first = arrays.first().copied();
             let expr = self.dependent_new(global, loc, placement, elem, first, init, tid.loc, end);
+            if tid.auto_loc.is_valid() && tid.auto_loc != tid.loc {
+                self.inst.concepts.new_auto_locs.insert(expr, tid.auto_loc);
+            }
             if let Some(w) = written_elem {
                 self.builder().set_cast_written_type(expr, w);
             }
@@ -1052,12 +1087,15 @@ impl Sema<'_, '_> {
     }
 
     /// `new auto(e)` / `new auto{e}`: the type deduced from the single
-    /// initializer ([expr.new]/2, [dcl.type.auto.deduct]).
+    /// initializer ([expr.new]/2, [dcl.type.auto.deduct]), with any
+    /// type-constraint checked against the deduced placeholder type.
     fn deduce_new_auto(
         &mut self,
         declared: QualType,
         init: &NewInit,
         loc: Loc,
+        at: (Loc, Loc),
+        arg_locs: &[Loc],
     ) -> Option<QualType> {
         use crate::templ::auto::{AutoFail, AutoInit};
         let exprs: Vec<ExprId> = match init {
@@ -1087,12 +1125,17 @@ impl Sema<'_, '_> {
         if self.is_error_type(ety) {
             return None;
         }
+        if self.placeholder_constraint_dependent(declared)
+            && !self.dependent_placeholder_constraint_list_ok(declared, arg_locs, at.1)
+        {
+            return None;
+        }
         // Deduce through `deduce_auto` so deferred function template-ids,
         // member overload sets, and compound placeholders (`new auto*`,
         // `new auto Q::*`, `new decltype(auto)`) all follow
         // [dcl.type.auto.deduct] / [temp.deduct.call].
         match self.deduce_auto(declared, &[Some(e)], AutoInit::Expr) {
-            Ok(t) => Some(t),
+            Ok(t) => self.check_placeholder_constraint(declared, t, at).then_some(t),
             Err(AutoFail::Error) => None,
             Err(_) => {
                 if self.placeholder_keyword(declared)

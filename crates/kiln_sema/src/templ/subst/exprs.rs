@@ -2253,7 +2253,16 @@ impl Substituter<'_, '_, '_> {
             let size = self.opt_expr(x.array_size)?;
             declarator.chunks.push(Chunk::Array { size, loc: x.type_loc });
         }
-        let tid = NewTypeId { base, declarator, loc: x.type_loc, parenthesized: false };
+        let auto_loc =
+            self.sema.inst.concepts.new_auto_locs.get(&e).copied().unwrap_or(Loc::INVALID);
+        let tid = NewTypeId {
+            base,
+            declarator,
+            loc: x.type_loc,
+            auto_loc,
+            constraint_arg_locs: Vec::new(),
+            parenthesized: false,
+        };
         let init = self.new_initializer(e, x.init, loc)?;
         let global = n.has(ExprFlags::GLOBAL);
         let trapped = self.sema.sfinae_errors();

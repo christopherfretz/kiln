@@ -2332,7 +2332,11 @@ impl Parser<'_, '_> {
     /// True at a type-constraint followed by `auto` or `decltype(auto)`
     /// (a constrained placeholder, [dcl.spec.auto.general]/1).
     pub(crate) fn at_constrained_placeholder(&self) -> bool {
-        let Some((end, false, NameClass::Concept(_), _)) = self.scan_name_at(self.pos()) else {
+        self.at_constrained_placeholder_at(self.pos())
+    }
+
+    pub(crate) fn at_constrained_placeholder_at(&self, i: usize) -> bool {
+        let Some((end, false, NameClass::Concept(_), _)) = self.scan_name_at(i) else {
             return false;
         };
         match self.kw_of(self.tok_at(end)) {

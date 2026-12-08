@@ -9525,7 +9525,23 @@ and aggregate element types.
 - **The allocated type** ([expr.new]/1-2): not a function type, a
   reference or an incomplete type; `auto` is deduced from a single
   parenthesized or braced argument (`new auto(x)`; `new auto*(p)`
-  deduces as `auto *x = p`, tests/conformance/expr.new/new-auto-pointer.cpp). The new-declarator's first bound is converted to `size_t`
+  deduces as `auto *x = p`, tests/conformance/expr.new/new-auto-pointer.cpp).
+  A constrained placeholder (`new C auto(e)`, `new C<Args...> auto{e}`,
+  `new const C auto(e)`, `new C auto*(p)`, `new C auto S::*(m)`,
+  `new C decltype(auto)(e)`, `new (C auto)(e)`) checks the deduced
+  placeholder type against its type-constraint (`check_placeholder_constraint`,
+  [expr.new]/2, [dcl.type.auto.deduct]; WP-4913), reporting clang's
+  `deduced type 'T' does not satisfy 'C'` at the type-constraint with its
+  satisfaction notes (and acting as a substitution failure in `requires`
+  and SFINAE contexts). In a template definition, a placeholder whose only
+  dependence is its type-constraint (`new C<T> auto(...)`) still rejects
+  arrays of `auto`, missing/multiple initializers, and ill-formed
+  type-constraint argument lists when the initializer is non-dependent
+  (`dependent_placeholder_constraint_list_ok`), deferring satisfaction to
+  instantiation. Tests: `expr.new/constrained-auto-errors.cpp`,
+  `expr.new/constrained-auto-templates-errors.cpp`,
+  `expr.new/constrained-auto-constraint-args.cpp`,
+  `expr.new/constrained-auto-run.cpp`. The new-declarator's first bound is converted to `size_t`
   ([expr.new]/8). From C++14 that is an implicit conversion (clang
   `PerformImplicitConversion`, `AssignmentAction::Converting`): a class
   bound uses its non-explicit conversion functions (templates deduced
