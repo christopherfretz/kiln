@@ -1368,7 +1368,7 @@ impl Sema<'_, '_> {
 
     /// `e` with its overload set `ule` replaced by `r` (parentheses and
     /// `&` rebuilt around it).
-    fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
+    pub(crate) fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
         if e == ule {
             return r;
         }

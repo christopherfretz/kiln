@@ -2251,7 +2251,7 @@ impl Sema<'_, '_> {
     /// row when the parked outcome carries a key, and records no
     /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
-        let x = self.ignore_parens(callee);
+        let x = self.addr_operand(callee);
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {

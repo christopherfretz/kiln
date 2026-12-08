@@ -6388,18 +6388,34 @@ impl Sema<'_, '_> {
         // The reference a one-candidate overload set resolved to, whose
         // written reference waits for the argument conversions.
         let mut single = None;
-        let callee = if self.ast.exprs.get(callee_name).kind() == ExprKind::UnresolvedLookupExpr
-            && !self.expr_is_type_dependent(callee)
+        let callee = if !self.expr_is_type_dependent(callee)
             && !args_dep
+            && let Some((ule, addr)) = self.overload_operand(callee)
         {
-            // `(f)(x)`, `(f<A>)(x)`: the parentheses stay around the
-            // resolved name (clang's `FixOverloadedFunctionReference`).
+            // `(f)(x)`, `(f<A>)(x)`, `(&f)(x)`, `(&t)(x)`: parentheses and
+            // unary `&` stay around the resolved name (clang's
+            // `FixOverloadedFunctionReference`).
             match self.resolve_unresolved_call(callee, args, &braced) {
                 Some((e, adl)) if !self.is_err_expr(e) => {
                     adl_winner = adl;
-                    single = Some(e);
-                    self.rebuild_parens(callee, e)
+                    single = (!addr).then_some(e);
+                    if addr {
+                        self.rebuild_over(callee, ule, e)
+                    } else {
+                        self.rebuild_parens(callee, e)
+                    }
                 }
+                _ => return self.recover_err(&kids, loc),
+            }
+        } else if !self.expr_is_type_dependent(callee)
+            && !args_dep
+            && let Some((x, true)) = self.implicit_member_operand(callee)
+        {
+            // `(&f)(x)` inside a member function where `f` names an
+            // overloaded member set: only static and explicit-object
+            // members are callable through `&` ([over.call.func]).
+            match self.resolve_implicit_member_addr_call(callee, x, args, &braced) {
+                Some(e) if !self.is_err_expr(e) => self.rebuild_over(callee, x, e),
                 _ => return self.recover_err(&kids, loc),
             }
         } else if self.member_overload(callee).is_some()
@@ -6491,7 +6507,7 @@ impl Sema<'_, '_> {
         // checks and immediate invocation are those of a direct call
         // ([expr.ref], [dcl.fct.default]/1).
         let named = {
-            let x = self.ignore_parens(callee);
+            let x = self.unwrap_call_callee(callee);
             match self.ast.exprs.get(x).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
                 _ => None,
@@ -6673,15 +6689,10 @@ impl Sema<'_, '_> {
         }
         let call = self.builder().call(f, &conv_args, ty, vk, loc, rparen, flags);
         let call = self.maybe_bind_temporary(call);
-        let imm = named.map(|d| (d, self.ignore_parens(callee))).or_else(|| {
-            let r = self.unwrap_call_callee(callee);
-            matches!(self.ast.exprs.get(r).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
-                .then(|| self.ast.exprs.decl(r))
-                .filter(|&d| self.ast.decls.function(d).is_some())
-                .map(|d| (d, r))
-        });
-        match imm {
-            Some((d, r)) => self.check_immediate_invocation(call, d, Some(r)),
+        match named {
+            Some(d) => {
+                self.check_immediate_invocation(call, d, Some(self.unwrap_call_callee(callee)))
+            }
             None => call,
         }
     }

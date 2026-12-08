@@ -582,6 +582,7 @@ impl Substituter<'_, '_, '_> {
             ExprKind::UnaryOperator => {
                 let op = ex(self).unary_op(e);
                 let o = ex(self).operand(e);
+                let callee = std::mem::take(&mut self.as_callee);
                 // `&C::m` stays the qualified name, not `this->C::m`
                 // (`Sema::act_on_id_expression_in`).
                 let addr = op == kiln_ast::expr::UnaryOp::AddrOf
@@ -604,7 +605,15 @@ impl Substituter<'_, '_, '_> {
                         _ => false,
                     };
                 let saved = std::mem::replace(&mut self.sema.address_operand, addr);
+                // Forward `as_callee` through one unary `&` (e.g. `(&t<T>)(x)`
+                // or `(&C::template sf<T>)(x)`), not through nested unary ops.
+                let pass_callee = callee
+                    && op == kiln_ast::expr::UnaryOp::AddrOf
+                    && self.sema.ast.exprs.get(self.sema.ignore_parens(o)).kind()
+                        != ExprKind::UnaryOperator;
+                let saved_callee = std::mem::replace(&mut self.as_callee, pass_callee);
                 let o = self.expr(o);
+                self.as_callee = saved_callee;
                 self.sema.address_operand = saved;
                 let o = o?;
                 self.sema.oper_override = self.oper_rebuild_set(e);
@@ -787,13 +796,14 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::UnresolvedLookupExpr => {
                 let addr = std::mem::take(&mut self.sema.address_operand);
+                let callee = std::mem::take(&mut self.as_callee);
                 match self.local_using_ref(e, false) {
                     Some(r) => Ok(r),
                     // A function template-id not called (`&f<T>`, `auto *p =
                     // f<T>;`) names its one specialization once the arguments
                     // are substituted, as the parser resolves a non-dependent
                     // one ([over.over]/3 via [temp.arg.explicit]/4).
-                    None if self.sema.ast.templates.expr_targs.get(e).is_some() => {
+                    None if !callee && self.sema.ast.templates.expr_targs.get(e).is_some() => {
                         let r = self.callee(e)?;
                         Ok(self.sema.resolve_single_template_id_in(r, addr))
                     }
@@ -3852,6 +3862,22 @@ impl Substituter<'_, '_, '_> {
                 let end = self.sema.ast.exprs.end_loc(c).unwrap_or(n.loc());
                 let o = self.callee(inner)?;
                 return Ok(self.sema.act_on_paren(o, n.loc(), end));
+            }
+            // `(&t<T>)(x)`, `(&C::template sf<T>)(x)`, `(C::template sf<T>)(x)`:
+            // keep the template-id as an overload set so the call resolves it
+            // against its arguments ([over.call.func], [temp.arg.explicit]/4).
+            let target = self.sema.addr_operand(c);
+            let tk = self.sema.ast.exprs.get(target).kind();
+            if (target != named && tk == ExprKind::UnresolvedLookupExpr)
+                || tk == ExprKind::DependentScopeDeclRefExpr
+                || (tk == ExprKind::CXXDependentScopeMemberExpr
+                    && ExprId::from_raw(self.sema.ast.exprs.get(target).a()).is_none()
+                    && self.sema.ast.templates.expr_targs.get(target).is_some())
+            {
+                let saved = std::mem::replace(&mut self.as_callee, true);
+                let r = self.expr(c);
+                self.as_callee = saved;
+                return r;
             }
         }
         if n.kind() != ExprKind::UnresolvedLookupExpr {
