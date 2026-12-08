@@ -3295,7 +3295,7 @@ impl Substituter<'_, '_, '_> {
     /// True when pack-expanded using-declaration `d` expands to an empty pack
     /// in the current substitution (`[namespace.udecl]`, `[temp.variadic]`,
     /// WP-4920).
-    fn using_decl_is_empty_pack(&mut self, d: DeclId, loc: Loc) -> bool {
+    pub(super) fn using_decl_is_empty_pack(&mut self, d: DeclId, loc: Loc) -> bool {
         let mut pats = Vec::new();
         if let Some(pnns) = self.sema.ast.using_qualifier(d)
             && self

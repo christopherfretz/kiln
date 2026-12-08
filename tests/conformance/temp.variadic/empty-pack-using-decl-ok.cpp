@@ -60,3 +60,23 @@ static_assert(!PackRequires<>::r_arrow);
 static_assert(PackRequires<BaseM>::r_unqual);
 static_assert(PackRequires<BaseM>::r_dot);
 static_assert(PackRequires<BaseM>::r_arrow);
+
+// 5. Pack-expanded `using typename Ms::type...;` positive and SFINAE cases.
+struct TypeA {
+    using type = int;
+};
+struct TypeB {
+    using type = int;
+};
+template<class... Ms> struct PackTypename : Ms... {
+    using typename Ms::type...;
+    static constexpr int w = sizeof(type);
+    static constexpr bool r_unqual = requires { sizeof(type); };
+    static constexpr bool r_qual = requires { typename PackTypename::type; };
+};
+static_assert(PackTypename<TypeA>::w == sizeof(int));
+static_assert(PackTypename<TypeA, TypeB>::w == sizeof(int));
+static_assert(!PackTypename<>::r_unqual);
+static_assert(!PackTypename<>::r_qual);
+static_assert(PackTypename<TypeA>::r_unqual);
+static_assert(PackTypename<TypeA>::r_qual);

@@ -344,7 +344,10 @@ impl Substituter<'_, '_, '_> {
     /// The type a type declaration found by lookup names.
     pub(crate) fn decl_type(&mut self, d: DeclId) -> QualType {
         match self.sema.kind_of(d) {
-            DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TemplateTypeParm => {
+            DeclKind::Typedef
+            | DeclKind::TypeAlias
+            | DeclKind::TemplateTypeParm
+            | DeclKind::UnresolvedUsingTypename => {
                 self.sema.ast.decls.get(d).ty().unwrap_or(QualType::ERROR)
             }
             // A `using typename B<T>::type;` member instantiated as a
@@ -853,6 +856,32 @@ impl Substituter<'_, '_, '_> {
                 self.ty(injected, loc)
             }
             TypeView::UnresolvedUsing(d) => {
+                // A pack-expanded `using typename` whose pack instantiates to
+                // empty produces no member in the specialization; diagnose
+                // `member using declaration '<name>' instantiates to an empty
+                // pack` (clang `err_using_decl_empty_pack`, WP-4920).
+                if self.sema.kind_of(d) == DeclKind::UnresolvedUsingTypename
+                    && self.using_decl_is_empty_pack(d, loc)
+                    && let Some(parent) = self.sema.ast.decls.get(d).ctx()
+                {
+                    let inst_parent = self.find_instantiated_decl(parent, loc)?;
+                    let def = self.sema.ast.definition(inst_parent).unwrap_or(inst_parent);
+                    if inst_parent != parent
+                        && self.instantiated_from_parent(inst_parent, parent)
+                        && self.find_member_of(inst_parent, d).is_none()
+                        && self.find_member_of(def, d).is_none()
+                    {
+                        let at = self.written(WrittenKey::Type(q.without_quals()), loc);
+                        let name = self.sema.decl_name_str(self.sema.ast.decls.get(d).name());
+                        let msg = self
+                            .sema
+                            .diag(DiagId::sema_using_decl_empty_pack, at)
+                            .arg(1u8)
+                            .arg(name);
+                        self.sema.emit(msg);
+                        return Err(SubstFail);
+                    }
+                }
                 // The instantiated using-declaration's named type.
                 let i = self.find_instantiated_decl(d, loc)?;
                 if i == d {
@@ -1299,7 +1328,7 @@ impl Substituter<'_, '_, '_> {
                             && self.pack.found.is_none()
                             && self.sema.ast.written_refs.has_pattern_nodes()
                         {
-                            let at = self.written(WrittenKey::Type(q), loc);
+                            let at = self.written(WrittenKey::Type(q.without_quals()), loc);
                             if !as_nns || self.has_spec_type_node(q, at) {
                                 let pat_at = self.pattern_loc(q, at);
                                 if self.guessed(pat_at) {

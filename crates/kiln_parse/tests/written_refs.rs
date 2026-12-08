@@ -24781,3 +24781,218 @@ template<class T> struct X {
         }
     }
 }
+
+/// When an earlier declaration interns a `[temp.over.link]` `ProfileId` for
+/// `decltype(g(1))` with an unchanged found set, later declarations wrapping
+/// `decltype(g(1))` in compound types (pointer, const reference, template
+/// argument, function pointer, parameter pointer, alias/typedef, alias
+/// template, array pointer, member pointer) must still compare their own
+/// written `Decltype` expressions and report `SignatureChanged` when an
+/// overload moves across them (WP-4920).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers every compound wrapper shape sharing a ProfileId")]
+fn wp4920_wrapped_dependent_decltype_exact_map_equiv() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::exact_map::{
+        DeclMap, ResolvedFileEdit, ResolvedMove, TextReplacement, UnmappedReason,
+        file_identity_in_sm,
+    };
+
+    fn ident_str(ast: &kiln_ast::Ast, d: kiln_ast::DeclId) -> Option<&str> {
+        ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+    }
+
+    let parse_one = |src: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4920_wrapped.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat: 22,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "errors: {:?}",
+            sink.diagnostics().iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+
+    let find_member = |ast: &kiln_ast::Ast, kind: DeclKind, name: &str| {
+        (1..=ast.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == kind
+                    && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                    && n.ctx().is_some_and(|c| {
+                        ast.decls.get(c).kind() == DeclKind::CXXRecord
+                            && ident_str(ast, c) == Some("X")
+                    })
+                    && ident_str(ast, d) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("missing pattern member X::{name}"))
+    };
+
+    let body = "\
+template<class U> struct W {};
+template<class U> using Ptr = U*;
+template<class T> struct X {
+    char g(double) const;
+    short g(const char*) const;
+    auto f1_raw() const -> decltype(g(1));
+    auto f1_ptr() const -> decltype(g(1))*;
+    auto f1_ref() const -> const decltype(g(1))&;
+    auto f1_tpl() const -> W<decltype(g(1))>;
+    auto f1_fnptr() const -> decltype(g(1))(*)();
+    void f1_param(decltype(g(1))*) const;
+    using R1 = decltype(g(1));
+    auto f1_alias() const -> R1*;
+    auto f1_atpl() const -> Ptr<decltype(g(1))>;
+    auto f1_arr() const -> decltype(g(1)) (*)[2];
+    auto f1_memptr() const -> decltype(g(1)) (X::*)();
+#ifndef B
+    long long g(int) const;
+#endif
+    auto f2_raw() const -> decltype(g(1));
+    auto f2_ptr() const -> decltype(g(1))*;
+    auto f2_ref() const -> const decltype(g(1))&;
+    auto f2_tpl() const -> W<decltype(g(1))>;
+    auto f2_fnptr() const -> decltype(g(1))(*)();
+    void f2_param(decltype(g(1))*) const;
+    using R2 = decltype(g(1));
+    auto f2_alias() const -> R2*;
+    auto f2_atpl() const -> Ptr<decltype(g(1))>;
+    auto f2_arr() const -> decltype(g(1)) (*)[2];
+    auto f2_memptr() const -> decltype(g(1)) (X::*)();
+#ifdef B
+    long long g(int) const;
+#endif
+};
+";
+
+    let src_a = format!("//         \n{body}");
+    let src_b = format!("#define B 1\n{body}");
+    let (ast_a, sm_a, file_a) = parse_one(&src_a);
+    let (ast_b, sm_b, _file_b) = parse_one(&src_b);
+    let file_id = file_identity_in_sm(&sm_a, file_a).expect("file identity");
+
+    let matching: Vec<_> = (1..=ast_a.decls.len())
+        .map(|i| kiln_ast::DeclId::new(i as u32))
+        .filter(|&d| {
+            let n = ast_a.decls.get(d);
+            n.kind() == DeclKind::CXXMethod
+                && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                && n.ctx().is_some_and(|c| {
+                    ast_a.decls.get(c).kind() == DeclKind::CXXRecord
+                        && ident_str(&ast_a, c) == Some("X")
+                })
+                && ident_str(&ast_a, d) == Some("g")
+        })
+        .collect();
+    let moved_a = *matching.last().expect("moved g(int) in X");
+    let moved_line = "long long g(int) const;";
+    let b_start = src_b.rfind(moved_line).expect("moved line in B") as u32;
+    let b_end = b_start + moved_line.len() as u32;
+    let edits = vec![ResolvedFileEdit {
+        file: file_id.clone(),
+        replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+    }];
+    let moves = vec![ResolvedMove {
+        decl: moved_a,
+        target_file: file_id,
+        target_start: b_start,
+        target_end: b_end,
+    }];
+
+    let map = DeclMap::build(&ast_a, &sm_a, &ast_b, &sm_b, &edits, &moves);
+
+    let unchanged_methods = [
+        "f1_raw",
+        "f1_ptr",
+        "f1_ref",
+        "f1_tpl",
+        "f1_fnptr",
+        "f1_param",
+        "f1_alias",
+        "f1_atpl",
+        "f1_arr",
+        "f1_memptr",
+    ];
+    let changed_methods = [
+        "f2_raw",
+        "f2_ptr",
+        "f2_ref",
+        "f2_tpl",
+        "f2_fnptr",
+        "f2_param",
+        "f2_alias",
+        "f2_atpl",
+        "f2_arr",
+        "f2_memptr",
+    ];
+
+    for name in unchanged_methods {
+        let a = find_member(&ast_a, DeclKind::CXXMethod, name);
+        let b = find_member(&ast_b, DeclKind::CXXMethod, name);
+        assert_eq!(map.get(a), Some(b), "X::{name} before the move must still map");
+    }
+    assert_eq!(
+        map.get(find_member(&ast_a, DeclKind::TypeAlias, "R1")),
+        Some(find_member(&ast_b, DeclKind::TypeAlias, "R1")),
+        "X::R1 before the move must still map"
+    );
+
+    for name in changed_methods {
+        let a = find_member(&ast_a, DeclKind::CXXMethod, name);
+        assert_eq!(
+            map.get(a),
+            None,
+            "X::{name} must NOT map when its wrapped decltype found set changed"
+        );
+        assert_eq!(
+            map.unmapped_reason(a),
+            Some(UnmappedReason::SignatureChanged),
+            "X::{name} must report SignatureChanged"
+        );
+    }
+    let r2_a = find_member(&ast_a, DeclKind::TypeAlias, "R2");
+    assert_eq!(map.get(r2_a), None, "X::R2 must NOT map when its decltype found set changed");
+    assert_eq!(
+        map.unmapped_reason(r2_a),
+        Some(UnmappedReason::SignatureChanged),
+        "X::R2 must report SignatureChanged"
+    );
+
+    // Positive control: unchanged TU maps every f1_* and f2_* member and alias.
+    let (ast_a2, sm_a2, _) = parse_one(&src_a);
+    let map_same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
+    for name in unchanged_methods.into_iter().chain(changed_methods) {
+        let a = find_member(&ast_a, DeclKind::CXXMethod, name);
+        let a2 = find_member(&ast_a2, DeclKind::CXXMethod, name);
+        assert_eq!(map_same.get(a), Some(a2), "unchanged X::{name} must map");
+    }
+    for name in ["R1", "R2"] {
+        let a = find_member(&ast_a, DeclKind::TypeAlias, name);
+        let a2 = find_member(&ast_a2, DeclKind::TypeAlias, name);
+        assert_eq!(map_same.get(a), Some(a2), "unchanged X::{name} must map");
+    }
+}

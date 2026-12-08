@@ -324,6 +324,8 @@ Version 276 (WP-4869) adds `TemplateTables::dependent_member_found`, the
 definition-time found declarations of a `CXXDependentScopeMemberExpr`
 (spec/ast.md §8.10).
 
+Version 277 (WP-4920) adds `DiagId::sema_using_decl_empty_pack`.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

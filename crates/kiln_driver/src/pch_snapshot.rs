@@ -347,7 +347,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
 /// Version 276 (WP-4869) adds `TemplateTables::dependent_member_found`.
-pub(crate) const FORMAT_VERSION: u32 = 276;
+/// Version 277 (WP-4920) adds `DiagId::sema_using_decl_empty_pack`.
+pub(crate) const FORMAT_VERSION: u32 = 277;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
