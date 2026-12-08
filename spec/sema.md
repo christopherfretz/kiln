@@ -8045,6 +8045,31 @@ under its own name, the same signature, gating and codegen
   arguments), by unary `&`, and by an expression statement (which then
   gets no unused-result warning). The expression recovers as an error
   expression.
+- **Non-addressable `std` builtins** ([namespace.std]/6; WP-4929):
+  the seven single-parameter namespace-scope functions directly in
+  `::std` (through inline namespaces and linkage specifications) that
+  clang recognizes as standard-library builtins (`addressof`,
+  `__addressof`, `as_const`, `forward`, `forward_like`, `move`, and
+  `move_if_noexcept`, unless disabled by `-fno-builtin`,
+  `-ffreestanding`, or `-fno-builtin-std-<name>`) may only be directly
+  called (through parentheses; `act_on_call` decays them directly).
+  The three-argument `<algorithm>` `std::move` and other multi-parameter
+  or variadic declarations are unaffected; for template specializations
+  of `move`, `move_if_noexcept`, and `forward`, a reference return type
+  whose pattern return type is not a top-level placeholder (`auto` /
+  `decltype(auto)`) is required, matching clang. Deleted overloads remain
+  diagnosed as deleted functions. Any
+  other use (`&`, implicit function-to-pointer decay, reference binding,
+  casts, binary/conditional operands, non-type template arguments,
+  discarded expressions, and non-template or parenthesized unevaluated
+  operands) reports `taking address of non-addressable standard library
+  function` (`sema_address_of_non_addressable_std_fn`, hard error and
+  SFINAE failure from C++20) or `taking address of non-addressable
+  standard library function is incompatible with C++20`
+  (`sema_cxx20_compat_address_of_non_addressable_std_fn`,
+  `-Wc++20-compat` warning before C++20, allowing the expression to
+  proceed).
+  Tests: `namespace.std/p6-non-addressable-std-*.cpp`.
 - **Evaluation:** the Oven answers `true` in a manifestly
   constant-evaluated context and `false` otherwise (spec/oven.md);
   codegen emits `i1 false` (spec/codegen.md).
