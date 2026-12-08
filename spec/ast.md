@@ -160,9 +160,9 @@ struct DeclNode {        // 28 bytes
     kind: DeclKind,      // u8 (§4.2)
     flags: DeclFlags,    // u8: INVALID IMPLICIT USED REFERENCED HAS_ATTRS
                          //     HAS_LEXICAL_CTX DEPENDENT_CTX INJECTED
-    misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) reserved(3, zero)
-                         //      name_independent(1, P2169 `_`) linkage cache(3) visibility(2)
-                         //      first(1) definition(1)
+    misc: DeclMisc,      // u16: access(2) friend(2) local_extern(1) expl_inst_directive(1)
+                         //      expl_inst_dump_kind(2) name_independent(1, P2169 `_`)
+                         //      linkage_cache(3) visibility_cache(2) first(1) definition(1)
     name: DeclName,      // u32
     ctx: Option<DeclId>, // semantic DeclContext; None only for the TU
     next: Option<DeclId>,// next sibling in the *lexical* context's member list
@@ -182,10 +182,23 @@ struct DeclNode {        // 28 bytes
   a non-redeclarable declaration is its own definition. A template decl
   is first when its pattern is first and describes it; a concept always
   is; `Ast::set_definition(d)` sets `d`'s definition bit.
-- The three reserved bits are zero: no declaration header records module
-  ownership; the owner is `Ast::modules.owner(d)` (spec/modules.md), and
-  the never-called `DeclMisc::with_module_ownership` and its enum were
-  removed (WP-2477).
+- **`DeclMisc(u16)` bit layout** (all 16 bits occupied; WP-2477 removed
+  module ownership from bits `5..=7` — ownership lives in
+  `Ast::modules.owner(d)`, `spec/modules.md` — and WP-4738 assigned bits
+  `5..=7` to explicit instantiation directives; WP-4791):
+
+  | bits | field | meaning | WP | PCH (`Snap`) | modules (BMI image) |
+  |---|---|---|---|---|---|
+  | `0..=1` | `access` | `Access`: `None=0`, `Public=1`, `Protected=2`, `Private=3` | WP-041 | carried verbatim (`DeclNode` `Snap`) | carried in declaration/member records (locals with non-`None` access fall back to replay) |
+  | `2..=3` | `friend` | `FriendKind`: `None=0`, `Declared=1`, `Undeclared=2` | WP-041 | carried verbatim | carried (`friend::owner_bits` / `with_friend`) |
+  | `4` | `local_extern` | block-scope `extern` declaration (currently no writer; WP-2080) | WP-041 | carried verbatim | refused if set (falls back to replay; block-scope `extern`s travel via `local_externs`, WP-1293) |
+  | `5` | `expl_inst_directive` | per-directive explicit instantiation redeclaration kept in `members(opening)` for lexical/written namespace ownership, hidden from `-fdump-ast`, and never treated as a variable definition | WP-4738 | carried verbatim | not stored directly; reconstructed when explicit instantiation sections replay sema actions on import (`check_carried_explicit_spec` / `varspec` refuse unsupported forms and fall back to replay) |
+  | `6..=7` | `expl_inst_dump_kind` | per-redeclaration `-fdump-ast` kind override for no-effect class explicit instantiations following an explicit specialization (`[temp.explicit]/8`: `0=None` follow `SpecInfo::kind`, `1=Some(true)` declaration, `2=Some(false)` definition) | WP-4738 | carried verbatim | not carried (`check_carried_explicit_spec` refuses `Some(_)`, falling back to replay) |
+  | `8` | `name_independent` | P2169 `_` name-independent placeholder declaration (`[basic.scope.scope]/5`) | WP-041 | carried verbatim | refused if set (falls back to replay) |
+  | `9..=11` | `linkage_cache` | cached linkage (`0` = uncomputed, else sema linkage code + 1) | WP-041 | carried verbatim | not carried (starts at `0` on import; recomputed lazily) |
+  | `12..=13` | `visibility_cache` | cached visibility (2 bits, sema-defined) | WP-041 | carried verbatim | not carried (starts at `0` on import; recomputed lazily) |
+  | `14` | `first` (`is_first`) | arena-owned query cache: `Ast::first(d) == d` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` on import) |
+  | `15` | `definition` (`is_definition`) | arena-owned query cache: `Ast::definition(d) == Some(d)` | WP-655 | carried verbatim | not carried (recomputed by `DeclArena::push` / `Ast::set_definition` on import) |
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
   definitions, friends, local externs, redeclarations/definitions in a
