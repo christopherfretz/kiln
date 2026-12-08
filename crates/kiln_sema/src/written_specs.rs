@@ -630,6 +630,14 @@ impl Sema<'_, '_> {
             return;
         }
         let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if let Some(&ule) = self.ovl.template_id_refs.get(&peeled) {
+            if let Some(id) = p.spec {
+                self.ast.written_refs.set_spec_last(ule, id);
+            }
+            if let Some((k, i)) = p.key {
+                self.ast.written_refs.set_subst_last(ule, k, i);
+            }
+        }
         if r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0

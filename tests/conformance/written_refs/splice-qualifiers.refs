@@ -12,7 +12,7 @@
 29:50-29:51  expr  'R' -> R@29:25 in=unknown_scope@29:32
 29:55-29:56  expr  'm' -> (dependent) q=specifier:29:48 in=unknown_scope@29:32
 30:65-30:66  type  'T' -> T@30:17 in=namespace_call@30:24
-30:63-30:64  expr  'f' -> (dependent) q=specifier:30:50 in=namespace_call@30:24 routes=qual(scope@25:11->scope::f@27:26) def=1
+30:63-30:64  expr  'f' -> scope::f@27:26 q=specifier:30:50 in=namespace_call@30:24 dep routes=qual(scope@25:11->scope::f@27:26) def=1
 30:63-30:64  expr  'f' def=scope::f@27:26
 31:63-31:64  type  'T' -> T@31:17 in=type_scope@31:24
 31:67-31:68  expr  'v' -> (dependent) q=specifier:31:46 in=type_scope@31:24 dep-lookup=type-member

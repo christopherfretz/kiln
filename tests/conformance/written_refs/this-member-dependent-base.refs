@@ -28,7 +28,7 @@
 39:26-39:27  member  'x' -> R::x@34:7 in=R::b@39:7 would-be-dep
 39:36-39:37  member  's' -> R::s@35:24 in=R::b@39:7 would-be-dep
 39:58-39:59  type  'T' -> T@29:17 in=R::b@39:7
-39:55-39:57  template  'mf' -> (dependent) in=R::b@39:7 def=1
+39:55-39:57  template  'mf' -> R::mf@31:33 in=R::b@39:7 dep def=1
 39:55-39:57  template  'mf' def=R::mf@31:33
 39:55-39:57  template  'mf' -> R<int>::mf<int>@31:33 found=R<int>::mf@31:33 spec=R<int>::b@39:7
 39:38-39:39  operator  '+' -> (dependent) in=R::b@39:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -62,7 +62,7 @@
 40:27-40:28  operator  '+' -> (builtin) spec=R<int>::c@40:7 how=builtin routes=none
 40:41-40:42  nns  'R' -> R@29:27 in=R::c@40:7 how=injected
 40:56-40:57  type  'T' -> T@29:17 in=R::c@40:7
-40:53-40:55  expr  'mf' -> (dependent) q=40:41 in=R::c@40:7 def=1
+40:53-40:55  expr  'mf' -> R::mf@31:33 q=40:41 in=R::c@40:7 dep def=1
 40:53-40:55  expr  'mf' def=R::mf@31:33
 40:53-40:55  expr  'mf' -> R<int>::mf<int>@31:33 found=R<int>::mf@31:33 spec=R<int>::c@40:7
 40:39-40:40  operator  '+' -> (dependent) in=R::c@40:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl

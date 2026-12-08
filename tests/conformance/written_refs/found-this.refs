@@ -32,7 +32,7 @@
 22:11-22:13  member  'mt' -> C<int>::mt<int>@16:27 found=C<int>::mt@16:27 spec=C<int>::use@17:8
 22:14-22:15  expr  't' -> t@17:14 in=C::use@17:8
 23:23-23:24  type  'T' -> T@11:17 in=C::use@17:8
-23:20-23:22  template  'mt' -> (dependent) in=C::use@17:8 def=1
+23:20-23:22  template  'mt' -> C::mt@16:27 in=C::use@17:8 dep def=1
 23:20-23:22  template  'mt' def=C::mt@16:27
 23:20-23:22  template  'mt' -> C<int>::mt<int>@16:27 found=C<int>::mt@16:27 spec=C<int>::use@17:8
 23:26-23:27  expr  't' -> t@17:14 in=C::use@17:8

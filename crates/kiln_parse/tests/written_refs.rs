@@ -1312,6 +1312,7 @@ fn rename_claims_dependent_template_ids() {
                 .chain(t.entries_finding(d).map(|id| line_col(sm, t.get(id).range.lo)))
                 .collect();
             at.sort_unstable();
+            at.dedup();
             at
         };
         // `n::v`, from its non-dependent use in `h`.
@@ -1337,12 +1338,15 @@ fn rename_claims_dependent_template_ids() {
         let want = cols_in(TEMPLATE_IDS, 8, "mw<", 0);
         assert_eq!(want.len(), 3);
         assert_eq!(claims(mw), want);
-        // `n::one<T>(t)`: dependent, claimed through its found set.
+        // `n::one<T>(t)`: dependent, closed single-template function
+        // template-id names the template directly (WP-4810) and also keeps
+        // its found set.
         let call = entry_at(t, sm, pos_in(TEMPLATE_IDS, 12, "one<"));
         assert_ne!(t.get(call).flags & REF_DEPENDENT, 0);
         let set = t.found_at_definition(call).expect("a found set");
         let [one] = set.decls else { panic!("one template") };
         assert!(set.is_closed());
+        assert_eq!(t.get(call).entity, Some(one.decl));
         assert_eq!(pos(one.decl), pos_in(TEMPLATE_IDS, 4, "one("));
         assert_eq!(claims(one.decl), [pos_in(TEMPLATE_IDS, 12, "one<")]);
     });
@@ -5108,16 +5112,33 @@ fn check_qualified_ule(
     let id = entry_at(t, sm, at);
     let r = t.get(id);
     assert_ne!(r.flags & REF_DEPENDENT, 0, "ULE entry must be DEPENDENT at {at:?}");
-    assert_eq!(r.entity, None, "DEPENDENT entry has no entity at {at:?}");
-    assert_eq!(r.how, RefLookup::None, "DEPENDENT entry how is None at {at:?}");
+    let set = t
+        .found_at_definition(id)
+        .unwrap_or_else(|| panic!("expected found_at_definition at {at:?}"));
+    let fn_tmpls: Vec<_> = set
+        .decls
+        .iter()
+        .filter(|el| ast.decls.get(el.decl).kind() == DeclKind::FunctionTemplate)
+        .collect();
+    if ast.templates.expr_targs.get(expr).is_some() && fn_tmpls.len() == 1 {
+        let only = fn_tmpls[0];
+        assert_eq!(
+            r.entity,
+            Some(only.decl),
+            "closed single-template function template-id binds entity at {at:?}"
+        );
+        let want_found = (only.found != only.decl).then_some(only.found);
+        assert_eq!(r.found, want_found, "closed single-template found shadow at {at:?}");
+        assert_eq!(r.how, RefLookup::Qualified, "closed single-template how at {at:?}");
+    } else {
+        assert_eq!(r.entity, None, "DEPENDENT entry has no entity at {at:?}");
+        assert_eq!(r.how, RefLookup::None, "DEPENDENT entry how is None at {at:?}");
+    }
     if global {
         assert_eq!(r.qualifier.link(), QualLink::Global, "global qualifier at {at:?}");
     } else {
         assert!(matches!(r.qualifier.link(), QualLink::Entry(_)), "entry qualifier at {at:?}");
     }
-    let set = t
-        .found_at_definition(id)
-        .unwrap_or_else(|| panic!("expected found_at_definition at {at:?}"));
     assert!(set.is_closed(), "expected closed set at {at:?}, flags={}", set.flags);
     assert!(!set.adl(), "qualified call must not set ADL flag at {at:?}");
     assert_eq!(set.flags, 0, "expected flags==0 at {at:?}");
@@ -21919,4 +21940,484 @@ int run_neg() {
         aneg.known_divergences()
     );
     assert!(!dneg.contains("routes=incomplete"), "probe must not leave incomplete routes:\n{dneg}");
+}
+
+/// Helper for WP-4810 tests: parses C++20 with written-refs, substitution keys,
+/// and the written-ref verifier all enabled, asserting zero diagnostics/faults.
+fn parse_wp4810_verified(src: &str) -> (kiln_ast::Ast, SourceManager, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4810.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.diagnostics();
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(diags.is_empty(), "expected 0 diagnostics/verifier faults, got {diags:?}\n{dump}");
+    (tu.ast, sm, dump)
+}
+
+/// WP-4810: function template-id written references — concrete forms (plain,
+/// qualified, using-declared, ADL P0846, multi-template overload set, explicit
+/// specialization), closed single-template dependent forms (bind entity with
+/// `REF_DEPENDENT` + found/udir/routes + `SpecRef`), and fail-closed dependent
+/// forms (multi-template, open ADL, dependent base, dependent qualifier).
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers full concrete + dependent function template-id matrix"
+)]
+#[test]
+fn wp4810_function_template_ids_concrete_and_dependent() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{
+        FOUND_ADL, FOUND_DEPENDENT_BASE, REF_DEPENDENT, RefLookup, RouteState,
+    };
+
+    let src = "\
+template <class T> int plain(T x) { return (int)x; }
+namespace TagNs {
+  struct Tag {};
+  template <class T> int adl_fn(Tag) { return sizeof(T); }
+}
+namespace N {
+  template <class T> int only(T x) { return (int)x; }
+  template <> int only<char>(char x) { return (int)x + 1; }
+  template <class T> int ov(T x) { return (int)x; }
+  template <class T, class U> int ov(T x, U y) { return (int)x + (int)y; }
+  int mixed(int x) { return x; }
+  template <class T> int mixed(T x) { return (int)x; }
+}
+namespace M {
+  using N::only;
+}
+namespace U {
+  template <class T> int uonly(T x) { return (int)x; }
+}
+using namespace U;
+struct Base {
+  template <class T> int hb(T x) { return (int)x; }
+};
+template <class B> struct DepBase {};
+template <class T> struct Cur {
+  template <class U> int m(U x) { return (int)x; }
+  int call_m(T t) { return this->m<T>(t) + this->template m<int>(t); }
+};
+template <class T> struct WithDepBase : Base, DepBase<T> {
+  int call_hb(T t) { return hb<int>(t); }
+};
+template <class T> struct Wrap {
+  template <class U> static int sm(U x) { return (int)x; }
+};
+int concrete() {
+  using N::only;
+  TagNs::Tag tag{};
+  return plain<int>(1)
+       + N::only<int>(2)
+       + only<int>(3)
+       + adl_fn<int>(tag)
+       + N::ov<int>(4)
+       + N::ov<int, long>(5, 6L)
+       + N::only<char>('a');
+}
+template <class T> int dep_uninst(T t) {
+  return N::only<T>(t) + M::only<T>(t) + (uonly<T>)(t) + N::mixed<T>(t);
+}
+template <class T> int dep_inst(T t) {
+  TagNs::Tag tag{};
+  return N::only<T>(t)
+       + N::only<int>(t)
+       + N::template only<T>(t)
+       + M::only<T>(t)
+       + (uonly<T>)(t)
+       + N::mixed<T>(t)
+       + N::ov<T>(t)
+       + N::ov<int>(t)
+       + plain<T>(t)
+       + adl_fn<T>(tag)
+       + Wrap<T>::template sm<T>(t);
+}
+int run() {
+  Cur<int> c;
+  WithDepBase<int> w;
+  return concrete() + dep_inst(1) + c.call_m(1) + w.call_hb(1);
+}
+";
+    let (ast, sm, dump) = parse_wp4810_verified(src);
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(&sm, ast.decls.get(d).loc());
+    let find_decl_at = |line: u32, needle: &str, kind: DeclKind| {
+        let want = pos_in(src, line, needle);
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && pos(d) == want)
+            .unwrap_or_else(|| panic!("missing {kind:?} at {line}:{needle}\n{dump}"))
+    };
+
+    let d_plain = find_decl_at(1, "plain(", DeclKind::FunctionTemplate);
+    let d_adl = find_decl_at(4, "adl_fn(", DeclKind::FunctionTemplate);
+    let d_only = find_decl_at(7, "only(", DeclKind::FunctionTemplate);
+    let d_ov1 = find_decl_at(9, "ov(", DeclKind::FunctionTemplate);
+    let d_ov2 = find_decl_at(10, "ov(", DeclKind::FunctionTemplate);
+    let d_mixed_tmpl = find_decl_at(12, "mixed(", DeclKind::FunctionTemplate);
+    let d_m_shadow = find_decl_at(15, "only;", DeclKind::UsingShadow);
+    let d_udir_fn = find_decl_at(18, "uonly(", DeclKind::FunctionTemplate);
+    let d_cur_m = find_decl_at(26, "m(", DeclKind::FunctionTemplate);
+
+    // 1. Concrete calls & explicit specialization.
+    let e_plain = entry_at(t, &sm, pos_in(src, 38, "plain<"));
+    let r = t.get(e_plain);
+    assert_eq!(r.flags & REF_DEPENDENT, 0);
+    assert_eq!(r.found, Some(d_plain));
+    assert_eq!(ast.decls.get(r.entity.unwrap()).kind(), DeclKind::Function);
+    assert_eq!(r.how, RefLookup::Unqualified);
+    assert_eq!(t.route_state(e_plain), RouteState::Complete);
+
+    let e_qual = entry_at(t, &sm, pos_in(src, 39, "only<"));
+    let r = t.get(e_qual);
+    assert_eq!(r.flags & REF_DEPENDENT, 0);
+    assert_eq!(r.found, Some(d_only));
+    assert_eq!(r.how, RefLookup::Qualified);
+
+    let e_using = entry_at(t, &sm, pos_in(src, 40, "only<"));
+    let r = t.get(e_using);
+    assert_eq!(r.flags & REF_DEPENDENT, 0);
+    assert_eq!(ast.decls.get(r.found.unwrap()).kind(), DeclKind::UsingShadow);
+    assert_eq!(ast.first(ast.strip_shadow(r.found.unwrap())), d_only);
+
+    let e_adl = entry_at(t, &sm, pos_in(src, 41, "adl_fn<"));
+    let r = t.get(e_adl);
+    assert_eq!(r.flags & REF_DEPENDENT, 0);
+    assert_eq!(r.found, Some(d_adl));
+    assert_eq!(r.how, RefLookup::Adl);
+    assert!(t.adl_set(e_adl).is_some());
+
+    let e_ov1 = entry_at(t, &sm, pos_in(src, 42, "ov<"));
+    let e_ov2 = entry_at(t, &sm, pos_in(src, 43, "ov<"));
+    assert_eq!(t.get(e_ov1).found, Some(d_ov1));
+    assert_eq!(t.get(e_ov2).found, Some(d_ov2));
+    assert_ne!(t.get(e_ov1).entity, t.get(e_ov2).entity);
+
+    // Explicit specialization declarator + call to explicit specialization.
+    let e_expl_decl = entry_at(t, &sm, pos_in(src, 8, "only<"));
+    assert_eq!(t.get(e_expl_decl).role, RefRole::SpecTarget);
+    assert_eq!(t.get(e_expl_decl).entity, Some(d_only));
+    let e_expl_call = entry_at(t, &sm, pos_in(src, 44, "only<"));
+    assert_eq!(t.get(e_expl_call).found, Some(d_only));
+    assert_eq!(pos(t.get(e_expl_call).entity.unwrap()), pos_in(src, 8, "only<"));
+
+    // 2. Uninstantiated dependent closed single-template calls STILL bind entity!
+    for (needle, want_ent, want_found, want_how) in [
+        ("only<T>(t) + M", d_only, None, RefLookup::Qualified),
+        ("only<T>(t) + (", d_only, Some(d_m_shadow), RefLookup::Qualified),
+        ("uonly<T>", d_udir_fn, None, RefLookup::Unqualified),
+        ("mixed<T>", d_mixed_tmpl, None, RefLookup::Qualified),
+    ] {
+        let id = entry_at(t, &sm, pos_in(src, 47, needle));
+        let r = t.get(id);
+        assert_ne!(r.flags & REF_DEPENDENT, 0, "dependent flag for {needle}");
+        assert_eq!(r.entity, Some(want_ent), "bound template for {needle}\n{dump}");
+        assert_eq!(r.found, want_found, "found shadow for {needle}\n{dump}");
+        assert_eq!(r.how, want_how, "how for {needle}\n{dump}");
+        assert_eq!(t.specs_of(id).count(), 0, "uninstantiated has 0 specs for {needle}");
+    }
+    let e_uninst_uonly = entry_at(t, &sm, pos_in(src, 47, "uonly<"));
+    assert!(t.using_directive(e_uninst_uonly).is_some(), "udir preserved on closed uonly");
+    assert_eq!(t.route_state(e_uninst_uonly), RouteState::Complete);
+
+    // 3. Instantiated dependent closed single-template calls bind entity AND keep SpecRef.
+    for (line, needle, want_ent, want_found, want_how) in [
+        (51, "only<T>", d_only, None, RefLookup::Qualified),
+        (52, "only<int>", d_only, None, RefLookup::Qualified),
+        (53, "only<T>", d_only, None, RefLookup::Qualified),
+        (54, "only<T>", d_only, Some(d_m_shadow), RefLookup::Qualified),
+        (55, "uonly<T>", d_udir_fn, None, RefLookup::Unqualified),
+        (56, "mixed<T>", d_mixed_tmpl, None, RefLookup::Qualified),
+        (27, "m<T>", d_cur_m, None, RefLookup::Member),
+        (27, "m<int>", d_cur_m, None, RefLookup::Member),
+    ] {
+        let id = entry_at(t, &sm, pos_in(src, line, needle));
+        let r = t.get(id);
+        assert_ne!(r.flags & REF_DEPENDENT, 0, "line {line} {needle}");
+        assert_eq!(r.entity, Some(want_ent), "line {line} {needle}\n{dump}");
+        assert_eq!(r.found, want_found, "line {line} {needle}\n{dump}");
+        assert_eq!(r.how, want_how, "line {line} {needle}\n{dump}");
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 1, "one SpecRef at line {line} {needle}\n{dump}");
+        let (_, sr) = specs[0];
+        assert!(sr.entity.is_some());
+        if want_found.is_some() {
+            assert_eq!(sr.found, want_found, "SpecRef keeps UsingShadow at line {line}");
+        }
+    }
+
+    // 4. Fail-closed dependent forms: multi-template, open ADL, dependent base, dependent qual.
+    for (line, needle, want_flag) in [
+        (57, "ov<T>", Some(0u8)),
+        (58, "ov<int>", Some(0u8)),
+        (59, "plain<T>", Some(FOUND_ADL)),
+        (60, "adl_fn<T>", Some(FOUND_ADL)),
+        (30, "hb<int>", Some(FOUND_DEPENDENT_BASE)),
+        (61, "sm<T>", None),
+    ] {
+        let id = entry_at(t, &sm, pos_in(src, line, needle));
+        let r = t.get(id);
+        assert_ne!(r.flags & REF_DEPENDENT, 0, "fail-closed line {line} {needle}");
+        assert_eq!(
+            r.entity, None,
+            "must fail closed (entity == None) at line {line} {needle}\n{dump}"
+        );
+        assert_eq!(r.how, RefLookup::None, "fail-closed how == None at line {line} {needle}");
+        match want_flag {
+            Some(f) => {
+                let set = t.found_at_definition(id).expect("found set");
+                assert_eq!(set.flags & f, f, "found flags at line {line} {needle}");
+            }
+            None => assert!(t.found_at_definition(id).is_none()),
+        }
+        assert_eq!(t.specs_of(id).count(), 1, "instantiated SpecRef at line {line} {needle}");
+    }
+}
+
+/// WP-4810 / WP-2340: `[over.over]` address-of-overload-set retargeting for
+/// function template-ids works in concrete code (including updating `udir`
+/// across `using namespace`), inside template instantiations (qualified,
+/// unqualified, parenthesized, `static_cast`, call argument, NTTP, member
+/// pointer, and dependent-qualifier member pointer), and inside active
+/// `SubstKey` scopes.
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers concrete, instantiation, and SubstKey retarget matrix"
+)]
+#[test]
+fn wp4810_over_over_retarget_concrete_instantiation_and_subst_key() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let src = "\
+namespace A { template <class T> int f(T); }
+namespace B { template <class T, class U> int f(T, U); }
+using namespace A;
+using namespace B;
+namespace N {
+  template <class T> int g(T);
+  template <class T, class U> int g(T, U);
+}
+struct S {
+  template <class T> int m(T);
+  template <class T, class U> int m(T, U);
+};
+template <class X> struct C {
+  template <class T> int m(T);
+  template <class T, class U> int m(T, U);
+};
+int take2(int (*)(int, long));
+int take_mem(int (C<int>::*)(int, long));
+template <int (*P)(int, long)> struct FnTag {};
+template <class T> using FnRet = decltype(take2(&f<T>));
+template <class W> using MemRet = decltype(take_mem(&W::template m<int>));
+void concrete() {
+  int (*p1)(int, long) = &f<int>;
+  int (*p2)(int, long) = (&f<int>);
+  (void)take2(&f<int>);
+  auto p3 = static_cast<int (*)(int, long)>(&f<int>);
+  int (S::*pm)(int, long) = &S::m<int>;
+  (void)p1; (void)p2; (void)p3; (void)pm;
+}
+template <class T> void inst() {
+  int (*p1)(T, long) = &N::g<T>;
+  int (*p2)(T, long) = N::g<T>;
+  int (*p3)(T, long) = (&N::g<T>);
+  auto p4 = static_cast<int (*)(T, long)>(&N::g<T>);
+  int (*p5)(T, long) = &f<T>;
+  (void)take2(&f<T>);
+  FnTag<&f<T>> tag;
+  int (S::*pm1)(T, long) = &S::m<T>;
+  int (C<T>::*pm2)(T, long) = &C<T>::template m<T>;
+  (void)p1; (void)p2; (void)p3; (void)p4; (void)p5; (void)tag; (void)pm1; (void)pm2;
+}
+FnRet<int> r1 = 0;
+MemRet<C<int>> r2 = 0;
+template void inst<int>();
+";
+    let (ast, sm, dump) = parse_wp4810_verified(src);
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(&sm, ast.decls.get(d).loc());
+    let find_decl = |line: u32, needle: &str, kind: DeclKind| {
+        let want = pos_in(src, line, needle);
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && pos(d) == want)
+            .unwrap_or_else(|| panic!("missing {kind:?} at {line}:{needle}\n{dump}"))
+    };
+
+    let d_bf = find_decl(2, "f(", DeclKind::FunctionTemplate);
+    let d_udir_b = find_decl(4, "using namespace B", DeclKind::UsingDirective);
+    let d_ng2 = find_decl(7, "g(", DeclKind::FunctionTemplate);
+    let d_sm2 = find_decl(11, "m(", DeclKind::FunctionTemplate);
+    let d_cm2_loc = pos_in(src, 15, "m(");
+
+    // 1. Concrete retargets: point to B::f<int, long> with udir=B (NOT stale A!).
+    for line in [23u32, 24, 25, 26] {
+        let id = entry_at(t, &sm, pos_in(src, line, "f<"));
+        let r = t.get(id);
+        assert_eq!(r.flags & REF_DEPENDENT, 0);
+        assert_eq!(r.found, Some(d_bf), "concrete line {line} found B::f\n{dump}");
+        assert_eq!(pos(r.entity.unwrap()), pos(d_bf), "concrete line {line} entity\n{dump}");
+        assert_eq!(t.using_directive(id), Some(d_udir_b), "concrete line {line} udir=B\n{dump}");
+    }
+    let id_pm = entry_at(t, &sm, pos_in(src, 27, "m<"));
+    assert_eq!(t.get(id_pm).found, Some(d_sm2));
+
+    // 2. Instantiation retargets: pattern stays dependent (entity == None),
+    // every SpecRef points to the 2-param specialization!
+    for (line, needle, want_tmpl_pos, want_udir) in [
+        (31u32, "g<", pos(d_ng2), None),
+        (32, "g<", pos(d_ng2), None),
+        (33, "g<", pos(d_ng2), None),
+        (34, "g<", pos(d_ng2), None),
+        (35, "f<", pos(d_bf), Some(d_udir_b)),
+        (36, "f<", pos(d_bf), Some(d_udir_b)),
+        (37, "f<", pos(d_bf), Some(d_udir_b)),
+        (38, "m<", pos(d_sm2), None),
+        (39, "m<", d_cm2_loc, None),
+    ] {
+        let id = entry_at(t, &sm, pos_in(src, line, needle));
+        assert_ne!(t.get(id).flags & REF_DEPENDENT, 0);
+        assert_eq!(t.get(id).entity, None, "multi-template/dep-qual fails closed at line {line}");
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 1, "one SpecRef at line {line}\n{dump}");
+        let (_, sr) = specs[0];
+        assert_eq!(
+            pos(sr.entity.expect("spec entity")),
+            want_tmpl_pos,
+            "SpecRef retargeted to 2-param specialization at line {line}\n{dump}"
+        );
+        assert_eq!(
+            pos(sr.found.expect("spec found")),
+            want_tmpl_pos,
+            "SpecRef found updated at line {line}\n{dump}"
+        );
+        if let Some(u) = want_udir {
+            assert_eq!(sr.udir, Some(u), "SpecRef udir updated to B at line {line}\n{dump}");
+        }
+    }
+
+    // 3. SubstKey retargets (alias:FnRet<int> and alias:MemRet<C<int>>):
+    // both SpecRef AND SubstRef point to the 2-param specialization, 0 unaccounted!
+    for (line, needle, want_tmpl_pos, want_udir) in
+        [(20u32, "f<", pos(d_bf), Some(d_udir_b)), (21, "m<", d_cm2_loc, None)]
+    {
+        let id = entry_at(t, &sm, pos_in(src, line, needle));
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 1, "SpecRef on alias line {line}\n{dump}");
+        assert_eq!(pos(specs[0].1.entity.unwrap()), want_tmpl_pos);
+        let substs: Vec<_> = t.subst_rows_of(id).collect();
+        assert_eq!(substs.len(), 1, "SubstRef on alias line {line}\n{dump}");
+        let (_, sr) = substs[0];
+        assert_eq!(pos(sr.entity.unwrap()), want_tmpl_pos, "SubstRef retargeted at line {line}");
+        assert_eq!(pos(sr.found.unwrap()), want_tmpl_pos, "SubstRef found updated at line {line}");
+        if let Some(u) = want_udir {
+            assert_eq!(sr.udir, Some(u), "SubstRef udir updated to B at line {line}");
+        }
+    }
+    assert!(dump.contains("unaccounted=0"), "expected unaccounted=0:\n{dump}");
+    assert!(!dump.contains("unaccounted=1"), "unexpected unaccounted row:\n{dump}");
+}
+
+/// WP-4810: requalification parity — moving a namespace (`N` -> `M`) preserves
+/// canonical template identity on concrete calls, `[over.over]` addresses, and
+/// both uninstantiated and instantiated closed dependent function template-ids.
+#[test]
+fn wp4810_requalification_parity() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let make_src = |ns: &str| {
+        format!(
+            "\
+namespace {ns} {{
+  template <class T> int only(T x) {{ return (int)x; }}
+  template <class T> int ov(T x) {{ return (int)x; }}
+  template <class T, class U> int ov(T x, U y) {{ return (int)x + (int)y; }}
+}}
+int concrete_use() {{
+  int (*p)(int, long) = &{ns}::ov<int>;
+  return {ns}::only<int>(1) + p(2, 3L);
+}}
+template <class T> int uninst_use(T t) {{
+  return {ns}::only<T>(t);
+}}
+template <class T> int inst_use(T t) {{
+  int (*p)(T, long) = &{ns}::ov<T>;
+  return {ns}::only<T>(t) + p(t, 4L);
+}}
+int driver() {{ return concrete_use() + inst_use(1); }}
+"
+        )
+    };
+
+    let check = |ns: &str| {
+        let src = make_src(ns);
+        let (ast, sm, dump) = parse_wp4810_verified(&src);
+        let t = &ast.written_refs;
+        let pos = |d: kiln_ast::DeclId| line_col(&sm, ast.decls.get(d).loc());
+        let d_only = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && pos(d) == pos_in(&src, 2, "only(")
+            })
+            .expect("only template");
+        let d_ov2 = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && pos(d) == pos_in(&src, 4, "ov(")
+            })
+            .expect("ov2 template");
+
+        // Concrete [over.over] and concrete call bind the canonical template via found.
+        let e_c_ov = entry_at(t, &sm, pos_in(&src, 7, "ov<"));
+        let e_c_only = entry_at(t, &sm, pos_in(&src, 8, "only<"));
+        assert_eq!(t.get(e_c_ov).found, Some(d_ov2), "{ns}:\n{dump}");
+        assert_eq!(t.get(e_c_only).found, Some(d_only), "{ns}:\n{dump}");
+
+        // Uninstantiated and instantiated closed dependent template-ids bind `d_only`
+        // directly in `entity` (so a consumer keys by entity, not spelling).
+        let e_uninst = entry_at(t, &sm, pos_in(&src, 11, "only<"));
+        let e_inst = entry_at(t, &sm, pos_in(&src, 15, "only<"));
+        for e in [e_uninst, e_inst] {
+            assert_ne!(t.get(e).flags & REF_DEPENDENT, 0);
+            assert_eq!(t.get(e).entity, Some(d_only), "{ns}:\n{dump}");
+        }
+        // Instantiated multi-template [over.over] stays fail-closed at definition
+        // and repoints its SpecRef to `d_ov2`.
+        let e_dep_ov = entry_at(t, &sm, pos_in(&src, 14, "ov<"));
+        assert_eq!(t.get(e_dep_ov).entity, None);
+        let (_, sr) = t.specs_of(e_dep_ov).next().expect("ov SpecRef");
+        assert_eq!(sr.found, Some(d_ov2), "{ns}:\n{dump}");
+        assert_eq!(pos(sr.entity.unwrap()), pos(d_ov2), "{ns}:\n{dump}");
+
+        // Compare canonical template coordinates (line, name) independent of namespace spelling.
+        (
+            pos(t.get(e_c_only).found.unwrap()).0,
+            pos(t.get(e_c_ov).found.unwrap()).0,
+            pos(t.get(e_uninst).entity.unwrap()).0,
+            pos(t.get(e_inst).entity.unwrap()).0,
+            pos(sr.found.unwrap()).0,
+        )
+    };
+
+    assert_eq!(check("N"), check("M"));
 }

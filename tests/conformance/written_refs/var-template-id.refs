@@ -26,7 +26,7 @@
 30:10-30:11  expr  'v' -> n::v@14:35 found=v@29:12 in=never@28:25
 30:20-30:21  nns  'n' -> n@13:11 in=never@28:25 routes=ord(::->n@13:11)
 30:25-30:26  type  'T' -> T@28:17 in=never@28:25
-30:23-30:24  expr  'g' -> (dependent) q=30:20 in=never@28:25 routes=qual(n@13:11->n::g@21:24) def=1
+30:23-30:24  expr  'g' -> n::g@21:24 q=30:20 in=never@28:25 dep routes=qual(n@13:11->n::g@21:24) def=1
 30:23-30:24  expr  'g' def=n::g@21:24
 30:28-30:29  type  'T' -> T@28:17 in=never@28:25
 30:17-30:19  operator  '&&' -> (dependent) in=never@28:25 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
