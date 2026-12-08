@@ -6481,7 +6481,16 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     `member_using_typename`) it is redone as an ordinary
     using-declarator, and the `UnresolvedUsing` type in instantiated
     members resolves to the type of its shadow's target
-    (`subst/types.rs` `decl_type`). With a non-dependent qualifier, or
+    (`subst/types.rs` `decl_type`). During partial substitution where
+    `find_instantiated_decl` yields an `UnresolvedUsingTypename` (the
+    same declaration when its enclosing template level is retained, as
+    when substituting a member template's default template argument for
+    an in-class use in the enclosing class template, or a newly
+    redeclared still-dependent `UnresolvedUsingTypename` from partial
+    instantiation), `TypeView::UnresolvedUsing` stays dependent (`q` or
+    the new declaration's `UnresolvedUsing` type) and carries its
+    written occurrence forward via `rebuilt_still_dependent` (WP-4842).
+    With a non-dependent qualifier, or
     at instantiation, a target that is not a type reports `'typename'
     keyword used on a non-type` at the name, with the `target of using
     declaration` note (clang's `err_using_typename_non_type`).

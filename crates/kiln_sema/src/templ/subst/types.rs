@@ -854,9 +854,22 @@ impl Substituter<'_, '_, '_> {
             }
             TypeView::UnresolvedUsing(d) => {
                 // The instantiated using-declaration's named type.
+                let carry_mark = self.sema.attempt_carry_mark();
                 let i = self.find_instantiated_decl(d, loc)?;
-                if i == d {
-                    return Err(SubstFail);
+                if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    // Still dependent: either `d`'s enclosing template level is
+                    // retained (e.g., substituting a member template's default
+                    // template argument for an in-class use in the enclosing
+                    // template; `[temp.arg.general]`, `[namespace.udecl]`) or
+                    // partial instantiation redeclared `d` as a still-dependent
+                    // `UnresolvedUsingTypename`.
+                    let r = if i == d {
+                        q
+                    } else {
+                        QualType::unqual(self.sema.ast.types.unresolved_using_type(i))
+                    };
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
+                    return Ok(r);
                 }
                 // What the name names in this specialization: the
                 // declaration the using-declaration's shadow stands for

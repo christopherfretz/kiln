@@ -2906,4 +2906,88 @@ int main() { return from_header() + rec<long>(); }
         );
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4842 (`[temp.arg.general]`, `[namespace.udecl]`): a class template
+    /// declared in a PCH header with `using typename T::In;` and an in-class
+    /// use of a member template whose default template argument names `In` or
+    /// `In::k` preserves its still-dependent default across PCH snapshot
+    /// restore and evaluates to the right values on instantiation.
+    #[test]
+    fn pch_snapshot_preserves_member_template_default_using_typename() {
+        let d = scratch("wp4842-member-default-using-typename");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(
+            d.join("h.h"),
+            "struct Base { struct In { static constexpr int k = 7; using type = short; }; };\n\
+             struct Base2 { struct In { static constexpr int k = 100; using type = long long; }; };\n\
+             template <class T> struct Box : T {\n\
+                 using typename T::In;\n\
+                 template <class U, int N = sizeof(U) + In::k> struct MemDep { static constexpr int v = N; };\n\
+                 template <class U, int N = sizeof(U) + In::k> static constexpr int fn_dep() { return N; }\n\
+                 template <class U, class V = typename In::type> struct TypeDep { static constexpr int v = sizeof(U) + sizeof(V); };\n\
+                 template <class U, class V = In> struct DirectDep { using type = V; };\n\
+                 static constexpr int w = MemDep<char>::v;\n\
+                 static constexpr int w_fn = fn_dep<char>();\n\
+                 static constexpr int w_type = TypeDep<char>::v;\n\
+                 using direct_t = typename DirectDep<char>::type;\n\
+                 int y = MemDep<char>::v;\n\
+             };\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "static_assert(Box<Base>::w == 8);\n\
+             static_assert(Box<Base>::MemDep<char>::v == 8);\n\
+             static_assert(Box<Base>::w_fn == 8);\n\
+             static_assert(Box<Base>::w_type == 1 + static_cast<int>(sizeof(short)));\n\
+             static_assert(__is_same(Box<Base>::direct_t, Base::In));\n\
+             constexpr Box<Base> b1{};\n\
+             static_assert(b1.y == 8);\n\
+             static_assert(Box<Base2>::w == 101);\n\
+             static_assert(Box<Base2>::MemDep<char>::v == 101);\n\
+             constexpr Box<Base2> b2{};\n\
+             static_assert(b2.y == 101);\n",
+        )
+        .unwrap();
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let use_pch = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "-fsyntax-only",
+                "consumer.cpp",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let use_err = String::from_utf8_lossy(&use_pch.stderr);
+        assert!(use_pch.status.success(), "PCH consumer failed:\n{use_err}");
+        assert!(
+            use_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{use_err}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -8960,3 +8960,74 @@ static_assert(use_base<int(*)(int)>(1) == 1);
         imp.stderr
     );
 }
+
+/// WP-4842 (`[temp.arg.general]`, `[namespace.udecl]`): an exported class
+/// template with `using typename T::In;` and an in-class use of a member
+/// template whose default template argument names `In` or `In::k` preserves
+/// its still-dependent default across BMI declaration-image export and import
+/// and evaluates to the right values on instantiation.
+#[test]
+fn bmi_image_preserves_member_template_default_using_typename() {
+    const MOD: &str = "\
+export module mem_default_using;
+export struct Base { struct In { static constexpr int k = 7; using type = short; }; };
+export struct Base2 { struct In { static constexpr int k = 100; using type = long long; }; };
+export template <class T> struct Box : T {
+  using typename T::In;
+  template <class U, int N = sizeof(U) + In::k> struct MemDep { static constexpr int v = N; };
+  template <class U, int N = sizeof(U) + In::k> static constexpr int fn_dep() { return N; }
+  template <class U, class V = typename In::type> struct TypeDep { static constexpr int v = sizeof(U) + sizeof(V); };
+  template <class U, class V = In> struct DirectDep { using type = V; };
+  static constexpr int w = MemDep<char>::v;
+  static constexpr int w_fn = fn_dep<char>();
+  static constexpr int w_type = TypeDep<char>::v;
+  using direct_t = typename DirectDep<char>::type;
+  int y = MemDep<char>::v;
+};
+";
+    const IMP: &str = "\
+import mem_default_using;
+static_assert(Box<Base>::w == 8);
+static_assert(Box<Base>::MemDep<char>::v == 8);
+static_assert(Box<Base>::w_fn == 8);
+static_assert(Box<Base>::w_type == 1 + static_cast<int>(sizeof(short)));
+static_assert(__is_same(Box<Base>::direct_t, Base::In));
+constexpr Box<Base> b1{};
+static_assert(b1.y == 8);
+static_assert(Box<Base2>::w == 101);
+static_assert(Box<Base2>::MemDep<char>::v == 101);
+constexpr Box<Base2> b2{};
+static_assert(b2.y == 101);
+";
+    let d = scratch("wp4842-member-default-using-typename");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=mem_default_using=m.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'mem_default_using' from its declaration image"),
+        "expected declaration-image import:\n{}",
+        imp.stderr
+    );
+}
