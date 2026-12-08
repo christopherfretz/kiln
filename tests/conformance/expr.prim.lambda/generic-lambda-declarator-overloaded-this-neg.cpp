@@ -5,6 +5,13 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ args: -ferror-limit=0
+//@ diag: 24:34 error "no matching function for call to object of type"
+//@ diag: 25 error "call to"
+//@ diag: 26:45 error "'this' cannot be implicitly used in a static member function declaration"
+//@ diag: 27 error "call to"
+//@ diag: 31:45 error "'this' cannot be implicitly used in a static member function declaration"
+//@ diag: 32 error "call to"
+//@ diag: 33:38 error "no matching function for call to object of type"
 
 struct Base {
   long ov(int) { return 2; }

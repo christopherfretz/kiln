@@ -1840,27 +1840,14 @@ impl Sema<'_, '_> {
             }
             k if k.is_function() => self.method_this_type(outer),
             DeclKind::CXXRecord => {
-                if let Some(owner) = self.ast.closure_owner(closure) {
-                    match self.kind_of(owner) {
-                        DeclKind::Field => {
-                            let t = self.this_class_type(outer);
-                            Some(self.ast.types.pointer_to(t))
-                        }
-                        k if k.is_function() => self.method_this_type(owner),
-                        _ => None,
+                let owner = self.ast.closure_owner(closure)?;
+                match self.kind_of(owner) {
+                    DeclKind::Field => {
+                        let t = self.this_class_type(outer);
+                        Some(self.ast.types.pointer_to(t))
                     }
-                } else {
-                    let data = self.ast.exprs.lambdas.get(id);
-                    let may_capture = data.default != CaptureDefault::None
-                        || data
-                            .captures
-                            .iter()
-                            .any(|c| matches!(c.kind, CaptureKind::This | CaptureKind::StarThis));
-                    if !may_capture {
-                        return None;
-                    }
-                    let t = self.this_class_type(outer);
-                    Some(self.ast.types.pointer_to(t))
+                    k if k.is_function() => self.method_this_type(owner),
+                    _ => None,
                 }
             }
             _ => None,

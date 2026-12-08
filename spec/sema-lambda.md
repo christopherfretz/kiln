@@ -913,6 +913,23 @@ in each instantiation of a nested generic lambda, kiln reports it once.
 enclosing `this` ([expr.prim.this]/2), not the closure's: the enclosing
 member function's, through each enclosing lambda, or an NSDMI's class
 under a capture-default or `this` capture (`instantiated_lambda_this`).
+(WP-4814) A lambda's declarator (trailing return type, *noexcept-specifier*)
+and `requires`-clause likewise resolve `this` to the enclosing class rather
+than the closure type ([expr.prim.this]/2, [expr.prim.lambda.closure]/12):
+`act_on_start_this_scope` and `constraint_function_scope` query
+`closure_enclosing_this(..., body = false)` (omitting `[*this]` `const`
+qualification, which applies only inside the body when `body = true`).
+When the closure's context is an enclosing function or enclosing lambda call
+operator, `closure_enclosing_this` walks out through nested lambdas
+(`instantiated_lambda_this`) or takes the enclosing method's `method_this_type`.
+When the closure's context is a class (`CXXRecord`), `closure_enclosing_this`
+inspects `Ast::closure_owner`: a non-static data member (`DeclKind::Field`,
+NSDMI) provides the enclosing class's `this` (`C*`) without requiring a
+capture (valid in unevaluated declarator contexts such as `decltype(...)`);
+a function owner uses `method_this_type(owner)` (yielding the non-static
+member function's `this`, or `None` for a `static` member function); and any
+other owner (a `static` data member initializer, default argument, or
+class-scope `static_assert`) yields `None`.
 A dependent call naming class members by an unqualified id (e.g.
 `Get<T>(v)` in a generic lambda) captures `this` when the lambda is
 defined, as clang's `BuildImplicitMemberExpr`: when every candidate is
@@ -920,7 +937,10 @@ a non-static member function, with the usual diagnostics, and when the
 set mixes static and non-static members only if `this` is capturable
 without error (a potential capture, `this_capturable`;
 `note_implicit_this_of_dependent_call`). Tests:
-`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`.
+`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-neg.cpp`,
+`temp.dep.type/trailing-decltype-overloaded-base-member-run.cpp`.
 
 ### 4.3 The closure's members
 
