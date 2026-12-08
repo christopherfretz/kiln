@@ -270,16 +270,29 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn only_file_alias_frames(&self) -> bool {
+        // Translation-unit and namespace-scope alias templates stay in the
+        // caller's declaration context (clang's `CheckTemplateIdType` enters a
+        // new `ContextRAII` whenever `!Alias->getDeclContext()->isFileContext()`,
+        // where `isFileContext` is `TranslationUnit | Namespace` only — not
+        // `LinkageSpec`, `Export`, or class contexts), so only pure
+        // translation-unit/namespace alias-template frames inherit an active
+        // non-function delay point.
+        self.inst.stack.frames.iter().all(|f| {
+            f.kind == crate::templ::stack::FrameKind::AliasTemplate
+                && matches!(
+                    self.kind_of(self.ast.decls.get(f.template).ctx().unwrap_or(self.ast.tu)),
+                    DeclKind::TranslationUnit | DeclKind::Namespace
+                )
+        })
+    }
+
     fn delay_alias_availability(&self) -> bool {
         self.trap_now().is_none()
+            && self.func.is_none()
             && !self.kind_of(self.ctx).is_function()
             && self.depr_points.last() == Some(&self.ctx)
-            && self
-                .inst
-                .stack
-                .frames
-                .iter()
-                .all(|f| f.kind == crate::templ::stack::FrameKind::AliasTemplate)
+            && self.only_file_alias_frames()
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -311,9 +324,11 @@ impl Sema<'_, '_> {
         // An alias's type-id can reference an unavailable entity in a
         // context that suppresses the diagnostic. Check again at each use,
         // including when this substitution is nested in another alias.
+        let mut in_alias_frame = false;
         for frame in &mut self.inst.stack.frames {
             if frame.kind == crate::templ::stack::FrameKind::AliasTemplate {
                 frame.availability_checked = true;
+                in_alias_frame = true;
             }
         }
         let unavail = v.result == AvailResult::Unavailable;
@@ -349,9 +364,11 @@ impl Sema<'_, '_> {
             self.diag(DiagId::note_marked_deprecated, at)
         };
         let mut msg = msg.with_note(note.arg(self.name_for_diagnostic(owner)));
-        if note_at.is_some() {
+        if note_at.is_some() || in_alias_frame {
             // The template's warning shares the specialization's id and
-            // location; both print.
+            // location, and alias-template substitutions share the alias's
+            // `using` location across uses and repeated occurrences; each
+            // prints (WP-4835).
             msg = msg.allow_duplicate();
         }
         if self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some() {
@@ -362,9 +379,6 @@ impl Sema<'_, '_> {
             && self.depr_points.last() == Some(&self.ctx))
             || self.delay_alias_availability()
         {
-            if !self.inst.stack.is_empty() {
-                msg = msg.allow_duplicate();
-            }
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
             return;

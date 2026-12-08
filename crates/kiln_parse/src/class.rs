@@ -1987,10 +1987,6 @@ impl Parser<'_, '_> {
     /// member-declaration ([class.mem]; clang's
     /// `ParseCXXClassMemberDeclaration`).
     pub(crate) fn parse_member_declaration(&mut self) {
-        // Deprecation warnings in the decl-specifiers and first declarator
-        // wait for the member they declare (clang's `ParsingDeclRAIIObject`).
-        let level = self.s.begin_delayed_deprecation();
-        let saved = self.member_depr.replace(level);
         // The member's declarators claim its written names (spec/ast.md
         // §18.3).
         let wmark = self.member_ref_mark;
@@ -2002,8 +1998,6 @@ impl Parser<'_, '_> {
         self.ext_drop_lead();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
-        self.member_depr = saved;
-        self.s.end_delayed_deprecation_to(level, None);
     }
 
     /// After empty decl-specifiers: no declarator that may omit them
@@ -2015,10 +2009,6 @@ impl Parser<'_, '_> {
             && !self.at_qualified_member_declarator()
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one member-declarator list, each kind handled inline"
-    )]
     fn parse_member_declaration_inner(&mut self) {
         if self.at_kw(Kw::Extension) {
             // `__extension__ member-declaration`, silenced as a whole.
@@ -2031,6 +2021,25 @@ impl Parser<'_, '_> {
         if !self.stack_ok() || self.parse_member_declaration_leader() {
             return;
         }
+        // Deprecation warnings in the decl-specifiers and first declarator
+        // wait for the member they declare (clang's `ParsingDeclRAIIObject`);
+        // leader forms (`using Z = T;`, `static_assert`, `template<...>`)
+        // are not wrapped in one.
+        let level = self.s.begin_delayed_deprecation();
+        let saved = self.member_depr.replace(level);
+        self.parse_member_declaration_specs(tmpl_kind);
+        self.member_depr = saved;
+        self.s.end_delayed_deprecation_to(level, None);
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one member-declarator list, each kind handled inline"
+    )]
+    fn parse_member_declaration_specs(
+        &mut self,
+        tmpl_kind: Option<crate::templ::TemplateDeclKind>,
+    ) {
         let begin = self.ext_begin();
         let specs_pos = self.pos();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);

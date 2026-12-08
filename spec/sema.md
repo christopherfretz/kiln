@@ -3377,8 +3377,14 @@ instantiation unless stated.
   another alias template are diagnosed when substitution revisits them.
   An alias type-id whose substitution checks availability is substituted
   again at each use because the use context can suppress the diagnostic;
-  non-function declaration delay points defer warnings produced solely
-  through alias template frames outside SFINAE and diagnostic captures.
+  non-function declaration delay points defer warnings produced outside
+  SFINAE and diagnostic captures when the active stack consists solely of
+  translation-unit or namespace-scope alias-template frames
+  (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang's
+  `DeclContext::isFileContext`), leaving member `using`
+  alias-declarations, member alias templates, and `LinkageSpec`/`Export`
+  alias templates undelayed with their instantiation notes (WP-4835,
+  WP-4849).
   A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
@@ -4838,10 +4844,13 @@ instantiation unless stated.
     a non-dependent discarded nodiscard call).
     Type names warn too (WP-297, `deprecated.rs`): a class, enumeration,
     typedef or alias named as a type (`check_type_name_access`), an
-    elaborated-type-specifier that refers to a class, and a template-id
+    elaborated-type-specifier that refers to a class, a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
-    instantiation notes). The deprecation is the decl's own attribute
+    instantiation notes), and at clang compat 22 only a dependent member
+    type `typename T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
+    warn on `typename T::X`). The deprecation is the decl's own attribute
     (on any redeclaration), else an undeclared specialization's
     pattern's (an explicit or partial specialization has its own class-head
     attributes); a typedef/alias looks through to its class or enum and
@@ -4859,11 +4868,24 @@ instantiation unless stated.
     initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
     point, and the parser opens one alone around a member-declaration's
-    decl-specifiers and first declarator (`begin_delayed_deprecation`);
+    decl-specifiers and first declarator (`begin_delayed_deprecation`,
+    after leader forms such as member `using` alias-declarations);
     they are dropped when the declared entity is deprecated or in a
     deprecated context, discarded with a dropped access delay point
     (specialization class-head arguments), and otherwise join the
-    enclosing point. Delay applies only outside instantiation.
+    enclosing point. Delay applies outside instantiation and inside pure
+    translation-unit / namespace-scope alias-template frames at a
+    non-function declaration delay point (`DeclKind::TranslationUnit |
+    DeclKind::Namespace`, matching clang `DeclContext::isFileContext`;
+    member `using` alias-declarations, member alias templates, and alias
+    templates directly inside `LinkageSpec` (`extern "C++" { ... }`) or
+    `Export` (`export ...` / `export { ... }`) blocks are not delayed,
+    matching clang; WP-4835). Warnings emitted inside an
+    alias-template frame are marked `allow_duplicate` so repeated uses at
+    the alias's `using` location each warn (while `availability_checked`
+    keeps the alias uncached), and availability warnings are skipped
+    during `-fkiln-written-ref-keys` canonical-root replay
+    (`replaying_alias_root`) so keys-on and keys-off diagnostics agree.
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that

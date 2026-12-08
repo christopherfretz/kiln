@@ -3268,11 +3268,13 @@ errors.
      specialization also takes the `nodiscard`/`pure`/`const` of the
      template's other declarations (`function_spec_attrs`;
      spec/landed/sema/WP-491.md).
-   - A member typedef or alias-declaration gets the pattern's `aligned`
-     attributes, a dependent operand substituted (`var_align_attrs` in
-     `typedef_decl_in`; clang `InstantiateAttrs`; WP-335): libc++'s
-     `atomic_ref` names its object through `typedef _Tp _Aligned_Tp
-     __attribute__((aligned(required_alignment)))`.
+   - A member typedef or alias-declaration gets the pattern's attributes
+     (`class_attrs` in `typedef_decl_in`; clang
+     `TemplateDeclInstantiator::VisitTypedefNameDecl` → `InstantiateAttrs`;
+     WP-335, WP-4835): `aligned` (with a dependent operand substituted, as in
+     libc++'s `atomic_ref` `typedef _Tp _Aligned_Tp
+     __attribute__((aligned(required_alignment)))`), `[[deprecated]]`,
+     `availability`, `warn_unused_result`, etc.
    - **member declarations**. [temp.inst]/3 decides what happens to each
      kind of member:
 
@@ -4328,8 +4330,11 @@ and the §6.2 tests.
   one at 19. An alias specialization is therefore substituted once per
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
-  later use reuses both. A result whose substitution checked access or
-  had an error trapped by a SFINAE context is not cached (below).
+  later use reuses both. A result whose substitution checked access,
+  checked availability/deprecation (`availability_checked`, including
+  clang 22 `typename T::X` deprecation diagnostics on member typedefs,
+  WP-4835), created a lambda, or had an error trapped by a SFINAE context
+  is not cached (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a

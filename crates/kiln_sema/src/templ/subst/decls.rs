@@ -2295,16 +2295,11 @@ impl Substituter<'_, '_, '_> {
             // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
             self.propagate_typedef_for_anon(d, td, u, ty);
         }
-        // A typedef's `__attribute__((aligned(N)))` is instantiated with
-        // it (clang `InstantiateAttrs`; libc++'s `atomic_ref` names its
-        // object as `typedef _Tp _Aligned_Tp
-        // __attribute__((aligned(required_alignment)))`).
-        if self.sema.ast.described_template(d).is_some() {
-            // A member alias template can itself be unavailable when named.
-            self.class_attrs(td, d);
-        } else {
-            self.var_align_attrs(td, d);
-        }
+        // Instantiate the pattern typedef/alias's attributes (`[[deprecated]]`,
+        // `availability`, `aligned`, `warn_unused_result`, etc.; clang
+        // `TemplateDeclInstantiator::VisitTypedefNameDecl` -> `InstantiateAttrs`,
+        // WP-4835).
+        self.class_attrs(td, d);
         if n.kind() != DeclKind::TypeAlias {
             self.copy_begin_loc(d, td, ty);
         }
