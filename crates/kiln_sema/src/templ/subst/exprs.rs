@@ -564,6 +564,7 @@ impl Substituter<'_, '_, '_> {
                 self.expr(r)
             }
             ExprKind::DeclRefExpr => {
+                let addr = std::mem::take(&mut self.sema.address_operand);
                 let d = ex(self).decl(e);
                 if self.sema.kind_of(d) == DeclKind::NonTypeTemplateParm {
                     return self.nttp_ref(e, d, loc);
@@ -604,14 +605,16 @@ impl Substituter<'_, '_, '_> {
                     None => None,
                 };
                 let conv_written = self.subst_conv_written_type(e, loc)?;
-                if let Some(r) = self.respecialized_member_template(d, nns, loc)? {
+                if let Some(r) = self.respecialized_member_template(d, nns, loc, addr)? {
                     if let Some(w) = conv_written {
                         self.sema.note_conv_written_type(r, w);
                     }
                     return Ok(r);
                 }
                 let i = self.find_instantiated_decl(d, loc)?;
+                let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
                 let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
+                self.sema.address_operand = saved_addr;
                 if let Some(w) = conv_written {
                     self.sema.note_conv_written_type(r, w);
                 }
@@ -658,6 +661,12 @@ impl Substituter<'_, '_, '_> {
                         ExprKind::DependentScopeDeclRefExpr => true,
                         ExprKind::UnresolvedLookupExpr => {
                             self.sema.ast.templates.expr_nns.get(o).is_some()
+                        }
+                        // `&D::m` naming a member from a dependent
+                        // using-declarator (`using T::m;`).
+                        ExprKind::CXXDependentScopeMemberExpr => {
+                            ExprId::from_raw(self.sema.ast.exprs.get(o).a()).is_none()
+                                && self.sema.ast.templates.expr_nns.get(o).is_some()
                         }
                         _ => false,
                     };
@@ -944,18 +953,21 @@ impl Substituter<'_, '_, '_> {
                 let p = self.sema.var_ttp_ref(e).ok_or(SubstFail)?;
                 self.ttp_template_id(e, p, loc).unwrap_or(Err(SubstFail))
             }
-            ExprKind::UnresolvedLookupExpr => match self.local_using_ref(e, false) {
-                Some(r) => Ok(r),
-                // A function template-id not called (`&f<T>`, `auto *p =
-                // f<T>;`) names its one specialization once the arguments
-                // are substituted, as the parser resolves a non-dependent
-                // one ([over.over]/3 via [temp.arg.explicit]/4).
-                None if self.sema.ast.templates.expr_targs.get(e).is_some() => {
-                    let r = self.callee(e)?;
-                    Ok(self.sema.resolve_single_template_id(r))
+            ExprKind::UnresolvedLookupExpr => {
+                let addr = std::mem::take(&mut self.sema.address_operand);
+                match self.local_using_ref(e, false) {
+                    Some(r) => Ok(r),
+                    // A function template-id not called (`&f<T>`, `auto *p =
+                    // f<T>;`) names its one specialization once the arguments
+                    // are substituted, as the parser resolves a non-dependent
+                    // one ([over.over]/3 via [temp.arg.explicit]/4).
+                    None if self.sema.ast.templates.expr_targs.get(e).is_some() => {
+                        let r = self.callee(e)?;
+                        Ok(self.sema.resolve_single_template_id_in(r, addr))
+                    }
+                    None => self.callee(e),
                 }
-                None => self.callee(e),
-            },
+            }
             ExprKind::MemberExpr => {
                 let base = ex(self).operand(e);
                 let m = ex(self).decl(e);
@@ -1179,6 +1191,7 @@ impl Substituter<'_, '_, '_> {
                 Ok(r)
             }
             ExprKind::DependentScopeDeclRefExpr => {
+                let addr = std::mem::take(&mut self.sema.address_operand);
                 let callee = std::mem::take(&mut self.as_callee);
                 let Some(nns) = NnsId::try_new(n.a()) else {
                     return Err(SubstFail);
@@ -1347,7 +1360,11 @@ impl Substituter<'_, '_, '_> {
                             let x = self.sema.widen_function_template_id_dn(x, name, Some(ctx));
                             self.sema.set_template_id_begin(x, begin, loc);
                             self.sema.set_template_id_qualifier(x, nns);
-                            Ok(if callee { x } else { self.sema.resolve_single_template_id(x) })
+                            Ok(if callee {
+                                x
+                            } else {
+                                self.sema.resolve_single_template_id_in(x, addr)
+                            })
                         }
                         // `T::template X<A>()` with `X` a class or alias
                         // template once instantiated: a template-id after
@@ -1401,7 +1418,7 @@ impl Substituter<'_, '_, '_> {
                 }
                 let q = crate::using::Qualifier { ctx, nns, loc: begin };
                 let trapped = self.sema.sfinae_errors();
-                let r = self.sema.act_on_id_expression_dn(name, loc, Some(q));
+                let r = self.sema.act_on_id_expression_dn_in(name, loc, Some(q), addr);
                 if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
                     self.sema.note_written_expr_attempt_failure(e);
                 }
@@ -3041,6 +3058,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     fn implicit_dependent_member(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let addr = std::mem::take(&mut self.sema.address_operand);
         let callee = std::mem::take(&mut self.as_callee);
         let name = self.sema.ast.dependent_member_name(e);
         let using_owner = self.sema.ast.templates.dependent_using_owner.get(e).copied();
@@ -3148,7 +3166,7 @@ impl Substituter<'_, '_, '_> {
                 let inst_owner = self.resolve_using_owner(owner, loc)?;
                 self.sema.act_on_id_expression_in_using_owner(name, loc, inst_owner)
             }
-            _ => self.sema.act_on_id_expression_dn(name, loc, qual),
+            _ => self.sema.act_on_id_expression_dn_in(name, loc, qual, addr),
         };
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -3765,6 +3783,7 @@ impl Substituter<'_, '_, '_> {
         d: DeclId,
         nns: Option<NnsId>,
         loc: Loc,
+        addr: bool,
     ) -> SubstResult<Option<ExprId>> {
         let Some((ft, args)) = self.sema.ast.spec_info(d).map(|(_, s)| (s.template, s.args)) else {
             return Ok(None);
@@ -3786,7 +3805,10 @@ impl Substituter<'_, '_, '_> {
         }
         let l = self.args(args, loc)?;
         if let Some(spec) = self.structural_member_spec(it, l, loc)? {
-            return Ok(Some(self.sema.build_decl_ref_qualified(spec, loc, None, nns)));
+            let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
+            let r = self.sema.build_decl_ref_qualified(spec, loc, None, nns);
+            self.sema.address_operand = saved_addr;
+            return Ok(Some(r));
         }
         let ty = &self.sema.ast.types;
         let flat: Vec<TemplateArg> = ty
@@ -3806,7 +3828,7 @@ impl Substituter<'_, '_, '_> {
                 if let Some(q) = nns {
                     self.sema.set_template_id_qualifier(x, q);
                 }
-                Ok(Some(self.sema.resolve_single_template_id(x)))
+                Ok(Some(self.sema.resolve_single_template_id_in(x, addr)))
             }
             _ => Err(SubstFail),
         }
