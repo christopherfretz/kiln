@@ -10099,14 +10099,21 @@ impl Sema<'_, '_> {
             self.ast.decls.mark_var(v, style);
         }
         self.check_self_reference(v, e, direct);
+        // [class.temporary]/6: the temporaries the variable binds live as
+        // long as it does (spec/sema-class.md §5.4). Extend before finishing
+        // the full-expression so constant-initialization folding inside
+        // `finish_immediate_invocations` sees each extended temporary's
+        // storage duration and `LifetimeExtendedTemporary` decl.
+        if !self.is_err_expr(e)
+            && !self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
+        {
+            self.extend_temporaries(v, e);
+        }
         self.note_checked_var_init_full_expr(v);
         let name_loc = self.ast.decls.get(v).loc();
         let e = self.act_on_full_expr_at(e, name_loc);
         let _ = self.builder().set_var_init(v, e);
-        // [class.temporary]/6: the temporaries the variable binds live as
-        // long as it does (spec/sema-class.md §5.4).
         if !self.is_err_expr(e) {
-            self.extend_temporaries(v, e);
             self.check_var_lifetime(v, e);
             // [class.dtor]/15 (spec/sema-class.md §4.8).
             let vty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);

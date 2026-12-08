@@ -10139,8 +10139,14 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   to an immediate function during `mark_function_referenced` is evaluated
   as an immediate invocation (`recheck_shared_call`). Likewise, a variable
   whose initializer folds to a non-consteval-only constant initializer
-  (`fold_immediate_init`) clears pending `bad_refs` as a manifestly
-  constant-evaluated context ([expr.const]/15, /17). An error taking the address of
+  (`fold_immediate_init`, covering `constexpr`, static/thread-storage,
+  reference, and `const` non-volatile integral/enum locals) clears
+  pending `bad_refs` as a manifestly constant-evaluated context
+  ([expr.const]/15, /17); `extend_temporaries` runs before
+  `act_on_full_expr_at` in `act_on_init_in` so constant-initialization
+  folding sees each lifetime-extended temporary's storage duration and
+  `LifetimeExtendedTemporary` declaration ([class.temporary]/6,
+  WP-4895). An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared

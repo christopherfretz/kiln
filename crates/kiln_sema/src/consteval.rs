@@ -2027,8 +2027,8 @@ impl Sema<'_, '_> {
 
     /// Whether `v`'s initializer is checked for constant initialization
     /// when it is declared (clang's `CheckCompleteVariableDeclaration`):
-    /// `constexpr`, static or thread storage duration, or a `const`
-    /// non-volatile integral or enumeration local.
+    /// `constexpr`, static or thread storage duration, a reference, or a
+    /// `const` non-volatile integral or enumeration local.
     pub(crate) fn checks_constant_init(&self, v: DeclId) -> bool {
         let Some(var) = self.ast.decls.var(v) else { return false };
         if var.spec.is_constexpr()
@@ -2038,6 +2038,9 @@ impl Sema<'_, '_> {
             return true;
         }
         let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+        if self.ast.types.is_reference(ty) {
+            return true;
+        }
         let q = self.ast.types.effective_quals(ty);
         q.is_const() && !q.is_volatile() && self.is_integral_or_enum(ty)
     }
