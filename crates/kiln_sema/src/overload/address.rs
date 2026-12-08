@@ -1340,6 +1340,21 @@ impl Sema<'_, '_> {
             self.diagnose_member_set_not_called_at(x, false, at);
             return None;
         }
+        // Casting an overloaded member template-id to `void` (e.g.
+        // `(void)&s.mix2<int>` where explicit args alone pick a non-static
+        // specialization) resolves that specialization first as clang's
+        // `CheckToVoid` does, then diagnoses the bound member function.
+        if self.ast.types.is_void(target)
+            && let Some((d, _)) = self.single_member_template_spec(x)
+            && !self.is_static_method(d)
+        {
+            let no_args = self.fn_min_args(d) == 0 && !self.inst.stack.is_sfinae();
+            let msg = self
+                .diag(DiagId::sema_bound_member_not_called, self.eloc(x))
+                .arg(u8::from(no_args));
+            self.emit(msg);
+            return None;
+        }
         let m = self.ovl.members.get(&x)?;
         let name = self.decl_name_str(m.name);
         let mut cands = m.decls.clone();
@@ -1601,6 +1616,17 @@ impl Sema<'_, '_> {
         if let Some(x) = member {
             let at = self.paren_loc_of(e, x);
             self.diagnose_member_set_not_called_at(x, false, at);
+            return true;
+        }
+        if let Some(x) = self.member_overload_operand(e) {
+            let loc = self.begin_loc(e);
+            let msg = self.diag(DiagId::sema_ovl_unresolvable, loc).arg(0u8);
+            let notes: Vec<Diag> = self
+                .member_overload_decls(x)
+                .iter()
+                .map(|&d| self.diag(DiagId::note_possible_target, self.ast.decls.get(d).loc()))
+                .collect();
+            self.emit(notes.into_iter().fold(msg, Diag::with_note));
             return true;
         }
         let Some((ule, _)) = self.overload_operand(e) else { return false };

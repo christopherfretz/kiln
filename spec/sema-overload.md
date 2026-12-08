@@ -1903,6 +1903,36 @@ Where the code differs from (or details) the design above:
     from the queue ([temp.inst]/5), so an ill-formed body of the
     unselected `wrap<1>(void*)` is never instantiated (WP-802,
     `tests/conformance/over.over/template-id-retarget-unselected-not-instantiated-run.cpp`).
+  - [over.over]/1, /3, [expr.unary.op]/4 (WP-4831): taking the address of
+    a member function template-id through an explicit object (`&s.sf<args>`,
+    `&sp->sf<args>`, `&s.S::sf<args>`, `&this->S::sf<args>`,
+    `&(s.sf<args>)`) resolves a single static specialization to a
+    `MemberExpr` (`Sema::address_of` / `address_of_member_template_id`)
+    and records a synthetic `UnresolvedLookupExpr` carrying its overload
+    set, naming class, and explicit template arguments in
+    `ovl.template_id_refs` (tracking `ovl.template_id_queued` as for a
+    free template-id). When explicit arguments alone select a non-static
+    specialization while another template in the set is static
+    (`&s.mix2<int>`), `address_of_member_template_id` keeps `&e` as a
+    `UnaryOperator(AddrOf)` over the `QualType::OVERLOAD` member access:
+    a target type resolves it via `resolve_member_address` (rebuilt per
+    instantiation because `Substituter::expr` checks
+    `member_overload_operand`), targetless uses (`decltype`, `sizeof`,
+    `==`) diagnose via `check_overload_use` (`member_overload_operand`)
+    with "reference to overloaded function could not be resolved", and
+    casts to `void` resolve the single non-static specialization to
+    diagnose "reference to non-static member function must be called".
+    `retarget_template_id`, `mismatched_template_id`,
+    `resolve_member_address`, and `deduce_call` retarget `MemberExpr`
+    template-ids against non-member function-pointer/reference targets
+    while preserving the base object expression (and its side effects),
+    and refuse pointer-to-member targets (`&s.S::mf<int>`,
+    `&this->S::mf<int>` cannot form a pointer to member).
+    `Sema::member_overload_as_lookup` and qualified `member_refs`
+    tracking in `Sema::finish_member_winner` apply only to implicit-`this`
+    accesses, so explicit-object qualified accesses keep their base and
+    reject ill-formed non-static or non-template addresses identically to
+    clang.
 
 ### 10.8 Landed (WP-106): the rest of the template candidates
 - Conversion-function templates: `build_conversion_set` /

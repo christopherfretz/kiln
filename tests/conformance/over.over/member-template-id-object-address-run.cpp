@@ -23,6 +23,14 @@ struct S {
     P p = &this->sf<int>;
     return p;
   }
+  template<class P> constexpr P mem_this_qual() const {
+    P p = &this->S::sf<int>;
+    return p;
+  }
+  constexpr int mem_this_qual_nondep() const {
+    int (*p)(int, long) = &this->S::sf<int>;
+    return p(1, 2L);
+  }
   template<class P> constexpr P mem_implicit() const {
     P p = &sf<int>;
     return p;
@@ -109,6 +117,9 @@ static_assert(g_cast<int(*)(int, long)>()(1, 2L) == 2);
 static_assert(g_assign<int(*)(int, long)>()(1, 2L) == 2);
 static_assert(g_ret<int(*)(int, long)>()(1, 2L) == 2);
 static_assert(gs.mem_this<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(gs.mem_this_qual<int(*)(int)>()(1) == 1);
+static_assert(gs.mem_this_qual<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(gs.mem_this_qual_nondep() == 2);
 static_assert(gs.mem_implicit<int(*)(int, long)>()(1, 2L) == 2);
 static_assert([] { S s{}; return g_dep_obj<S, int(*)(int, long)>(s)(1, 2L); }() == 2);
 static_assert([] { S s{}; return g_dep_ptr<S, int(*)(int, long)>(&s)(1, 2L); }() == 2);

@@ -15263,6 +15263,21 @@ This section is the promise kiln makes, and where it makes none.
   such calls at argument 0 (the object), while non-member calls such as
   `(&S::f)(s, 2)` keep their callee begin and explicit-object `operator()`
   (`CXXOperatorCallExpr`) already begins at its object.
+- WP-4831 extends `[over.over]` early template-id carriage
+  (`ovl.template_id_refs`, BMI `COLD_TEMPLATE_ID_REF`) to `MemberExpr`
+  template-ids through an explicit object (`&s.sf<args>`, `&sp->sf<args>`,
+  `&s.S::sf<args>`, `&this->S::sf<args>`): early resolution records the
+  synthetic `UnresolvedLookupExpr` (with `expr_begin` and template-id
+  end preserved via `keep_template_id_end` and pattern written-ref nodes
+  moved via `retarget_written_ref`), mixed static/non-static sets whose
+  explicit arguments select a non-static specialization (`&s.mix2<int>`)
+  stay as a `UnaryOperator(AddrOf)` over the `QualType::OVERLOAD` member
+  access (`member_overload_operand`), retargeting preserves the base
+  `MemberExpr` and refuses pointer-to-member targets, and
+  `member_overload_as_lookup` / qualified `member_refs` tracking apply
+  only to implicit-`this` accesses (so explicit-object qualified forms
+  keep their object extent and base evaluation rather than converting to
+  a qualified `UnresolvedLookupExpr` / `DeclRefExpr`).
 
 ### 21.2 Decisions
 
