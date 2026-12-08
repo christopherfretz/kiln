@@ -4064,21 +4064,8 @@ impl Sema<'_, '_> {
                     ExprFlags::CANNOT_OVERFLOW,
                 );
             }
-            // `&b.f<args>` naming one static member function
-            // specialization is that function's address ([over.over]/3;
-            // clang's `ResolveSingleFunctionTemplateSpecialization`).
-            if let Some((d, f)) = self.single_member_template_spec(x)
-                && self.is_static_method(d)
-                && let Some(m) = self.ovl.members.remove(&x)
-            {
-                let at = self.ast.exprs.get(x).loc();
-                self.resolve_written_ref(x, d, Some(f), Some(m.naming));
-                let r = self.finish_member_winner(&m, d, f, at);
-                // `&this->sf<int>` ends at the template-id's `>`
-                // (spec/ast.md §21).
-                self.keep_template_id_end(x, r);
-                let r = self.rebuild_parens(e, r);
-                return self.address_of(r, loc);
+            if let Some(r) = self.address_of_member_template_id(e, x, loc) {
+                return r;
             }
             // [expr.unary.op]/4: `&b.f` is not a pointer to member.
             self.error(DiagId::sema_nonconst_member_fn_ptr, loc);
@@ -4155,6 +4142,73 @@ impl Sema<'_, '_> {
         }
         let ty = self.ast.types.pointer_to(t);
         self.builder().unary(UnaryOp::AddrOf, e, ty, loc, ExprFlags::CANNOT_OVERFLOW)
+    }
+
+    /// `&b.f<args>` where `x` is the overloaded member access under `e`:
+    /// resolves a single static member function specialization (recording its
+    /// overload set in `ovl.template_id_refs` so a target type under
+    /// `[over.over]/1` can retarget it, WP-4831), or keeps `&e` overloaded when
+    /// explicit arguments alone select a non-static specialization while
+    /// another template in the set is static.
+    fn address_of_member_template_id(&mut self, e: ExprId, x: ExprId, loc: Loc) -> Option<ExprId> {
+        let Some((d, f)) = self.single_member_template_spec(x) else {
+            let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+            self.discard_explicit_nttp_resolutions(explicit);
+            return None;
+        };
+        if self.is_static_method(d)
+            && let Some(m) = self.ovl.members.remove(&x)
+        {
+            let at = self.ast.exprs.get(x).loc();
+            let fresh = !self.inst.queued.contains(&d)
+                && !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::USED);
+            self.resolve_written_ref(x, d, Some(f), Some(m.naming));
+            let r = self.finish_member_winner(&m, d, f, at);
+            // Move any template-pattern written-ref node from the discarded
+            // overloaded member access `x` onto the resolved node `r`.
+            self.retarget_written_ref(x, r);
+            // `&this->sf<int>` ends at the template-id's `>` (spec/ast.md §21).
+            self.keep_template_id_end(x, r);
+            if fresh && self.inst.queued.contains(&d) {
+                let _ = self.ovl.template_id_queued.insert(r, d);
+            }
+            if !self.is_err_expr(r)
+                && let Some(targs) = m.targs
+            {
+                let ule = self.build_overload_ref(
+                    m.name,
+                    &m.decls,
+                    &m.found,
+                    Some(m.naming),
+                    false,
+                    m.nns,
+                    at,
+                );
+                if self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr {
+                    let _ = self.ast.templates.expr_targs.insert(ule, targs);
+                    if let Some(&b) = self.ast.templates.expr_begin.get(x) {
+                        let _ = self.ast.templates.expr_begin.insert(ule, b);
+                    }
+                    if let Some(end) = self.ast.exprs.end_loc(x) {
+                        self.set_template_id_end(ule, end);
+                    }
+                    let _ = self.ovl.template_id_refs.insert(r, ule);
+                }
+            }
+            let r = self.rebuild_parens(e, r);
+            return Some(self.address_of(r, loc));
+        }
+        let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+        self.discard_explicit_nttp_resolutions(explicit);
+        self.has_static_member_template(x).then(|| {
+            self.builder().unary(
+                UnaryOp::AddrOf,
+                e,
+                QualType::OVERLOAD,
+                loc,
+                ExprFlags::CANNOT_OVERFLOW,
+            )
+        })
     }
 
     /// clang's `CheckAddressOfOperand` for an operand that is not a

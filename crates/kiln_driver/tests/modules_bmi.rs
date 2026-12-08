@@ -8960,3 +8960,134 @@ static_assert(use_base<int(*)(int)>(1) == 1);
         imp.stderr
     );
 }
+
+const WP4831_MOD: &str = "\
+export module m;
+export struct S {
+    template<class T> static constexpr int sf(T) { return 1; }
+    template<class T, class U> static constexpr int sf(T, U) { return 2; }
+    template<class T, class U, class V> static constexpr int sf(T, U, V) { return 3; }
+
+    template<class T> constexpr int mix2(T) const { return 50; }
+    template<class T, class U> static constexpr int mix2(T, U) { return 60; }
+
+    template<class P> constexpr P mem_this() const {
+        P p = &this->sf<int>;
+        return p;
+    }
+    template<class P> constexpr P mem_implicit() const {
+        P p = &sf<int>;
+        return p;
+    }
+};
+export constexpr S gs{};
+export template<class P> constexpr P g_obj() { S s{}; P p = &s.sf<int>; return p; }
+export template<class P> constexpr P g_ptr() { S s{}; S *sp = &s; P p = &sp->sf<int>; return p; }
+export template<class P> constexpr P g_qual() { S s{}; P p = &s.S::sf<int>; return p; }
+export template<class P> constexpr P g_global() { P p = &gs.sf<int>; return p; }
+export template<class P> constexpr P g_global_mix2() { P p = &gs.mix2<int>; return p; }
+export template<class P> constexpr P g_mix2() { S s{}; P p = &s.mix2<int>; return p; }
+export template<class P> constexpr int g_se(int a, long b) {
+    int n = 0;
+    P p = &(++n, S{}).sf<int>;
+    return n * 10 + p(a, b);
+}
+export template<class P> constexpr int g_qual_se(int a, long b) {
+    int n = 0;
+    P p = &(++n, S{}).S::sf<int>;
+    return n * 10 + p(a, b);
+}
+";
+
+const WP4831_IMP: &str = "\
+import m;
+static_assert(g_obj<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_obj<int(*)(int)>()(1) == 1);
+static_assert(g_ptr<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_qual<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_global<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_global<int(*)(int, long, double)>()(1, 2L, 3.0) == 3);
+static_assert(g_global_mix2<int(*)(int, long)>()(1, 2L) == 60);
+static_assert(g_mix2<int(*)(int, long)>()(1, 2L) == 60);
+static_assert(gs.mem_this<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(gs.mem_implicit<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_se<int(*)(int, long)>(1, 2L) == 12);
+static_assert(g_qual_se<int(*)(int, long)>(1, 2L) == 12);
+";
+
+/// WP-4831: `&s.sf<int>` (static member function template-id through an
+/// object, pointer, qualified member access, global object, mixed static/
+/// non-static overload set, or side-effecting base) inside an exported
+/// template preserves its overload set across BMI declaration image import
+/// (`COLD_TEMPLATE_ID_REF` / `OVL_MEMBER`) and retargets cleanly in the
+/// importer.
+#[test]
+fn exported_template_member_template_id_object_address_bmi_image() {
+    let d = scratch("wp4831-member-template-id-object-address-bmi");
+    std::fs::write(d.join("m.cppm"), WP4831_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4831_IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp =
+        kiln(&d, &["-v", "-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(imp.code, 0, "BMI image importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+
+    // Replay control must also accept identically.
+    let replay =
+        kiln(&d, &["-fsyntax-only", "-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(replay.code, 0, "replay importer failed:\n{}", replay.stderr);
+
+    // Written-references mode with invariant verification must also pass.
+    let run_wr = |args: &[&str]| {
+        let out = Command::new(kilnpp())
+            .arg("-std=c++20")
+            .args(args)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "kiln++ {args:?} failed:\n{err}");
+        err
+    };
+    let pre_wr_err = run_wr(&[
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "m.cppm",
+        "-o",
+        "m_wr.pcm",
+    ]);
+    assert!(pre_wr_err.contains("with a declaration image"), "expected image:\n{pre_wr_err}");
+    let imp_wr_err = run_wr(&[
+        "-v",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "-fmodule-file=m=m_wr.pcm",
+        "imp.cpp",
+    ]);
+    assert!(
+        imp_wr_err.contains("imported 'm' from its declaration image"),
+        "expected import from image:\n{imp_wr_err}"
+    );
+}

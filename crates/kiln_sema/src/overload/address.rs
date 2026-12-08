@@ -5,7 +5,7 @@
 //! "reference to overloaded function could not be resolved".
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{ExprKind, UnaryOp};
+use kiln_ast::expr::{DeclRefExtra, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::types::{ExcSpec, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -88,6 +88,15 @@ impl Sema<'_, '_> {
             || (self.ast.exprs.get(m.base).kind() == ExprKind::CXXThisExpr
                 && self.ast.exprs.this_is_implicit(m.base));
         (implicit && m.targs.is_none()).then_some((x, addr))
+    }
+
+    /// The overloaded member access `e` names (through parentheses and one
+    /// `&`), when `e` has `QualType::OVERLOAD`.
+    pub(crate) fn member_overload_operand(&self, e: ExprId) -> Option<ExprId> {
+        if self.ast.exprs.get(e).ty() != QualType::OVERLOAD {
+            return None;
+        }
+        self.member_overload(self.addr_operand(e))
     }
 
     /// The matching static members of the implicit member overload set
@@ -188,6 +197,18 @@ impl Sema<'_, '_> {
         self.member_overload_decls(x)
             .iter()
             .any(|&d| self.is_static_method(self.templated_or_self(d)))
+    }
+
+    /// Whether the member overload set `x` is a template-id with at least
+    /// one static member function template.
+    pub(crate) fn has_static_member_template(&self, x: ExprId) -> bool {
+        self.ovl.members.get(&x).is_some_and(|m| {
+            m.targs.is_some()
+                && m.decls.iter().any(|&d| {
+                    self.kind_of(d) == DeclKind::FunctionTemplate
+                        && self.is_static_method(self.templated_or_self(d))
+                })
+        })
     }
 
     /// The candidates (function, found declaration) of the overload set
@@ -465,7 +486,7 @@ impl Sema<'_, '_> {
             self.discard_explicit_nttp_resolutions(explicit);
             return r;
         }
-        if let Some(x) = self.member_overload(e) {
+        if let Some(x) = self.member_overload_operand(e) {
             let r = match self.member_address_candidates(x, target)[..] {
                 [(d, _)] => Some(d),
                 _ => None,
@@ -967,7 +988,7 @@ impl Sema<'_, '_> {
             (x, matches)
         } else {
             let Some((ule, addr)) = self.overload_operand(e) else {
-                if let Some(x) = self.member_overload(e) {
+                if let Some(x) = self.member_overload_operand(e) {
                     return self.resolve_member_address(e, x, target, complain, ctx, at);
                 }
                 if complain {
@@ -1161,7 +1182,7 @@ impl Sema<'_, '_> {
     /// when the target selects no single function.
     pub(crate) fn retarget_template_id(&mut self, e: ExprId, to: QualType) -> Option<ExprId> {
         let ule = self.overload_set_of(e)?;
-        let (fnty, _) = self.address_target(to);
+        let (fnty, member) = self.address_target(to);
         if !self.ast.types.is_function(fnty)
             || self.ast.templates.expr_targs.get(ule).is_none()
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
@@ -1175,9 +1196,40 @@ impl Sema<'_, '_> {
         // given since (the re-runs', whose closures are discarded) stay
         // given (spec/sema-lambda.md §3.5, WP-1170).
         let early = self.addr_operand(e);
+        let is_member_expr = self.ast.exprs.get(early).kind() == ExprKind::MemberExpr;
+        // `&s.f<args>` through an explicit object can never form a pointer
+        // to non-static member function ([expr.unary.op]/4, WP-4831).
+        if member && is_member_expr {
+            return None;
+        }
         let r = self.taking_over_numbers(early, |s| {
             s.resolve_address_of_overloaded(ule, to, false, AddrCtx::Convert, at)
         })?;
+        // Keep the member-access base (so `&make_s().sf<int>` evaluates
+        // its object expression) and its qualifier/template-args metadata.
+        let r = if is_member_expr && self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr {
+            let d = self.ast.exprs.decl(r);
+            let ty = self.ast.exprs.get(r).ty();
+            let base = self.ast.exprs.operand(early);
+            let arrow = self.ast.exprs.get(early).has(ExprFlags::ARROW);
+            let loc = self.ast.exprs.get(early).loc();
+            let early_extra = self.ast.exprs.decl_ref_extra(early).copied();
+            let r_extra = self.ast.exprs.decl_ref_extra(r).copied();
+            let qualifier = early_extra.and_then(|x| x.qualifier);
+            let found_decl = r_extra.and_then(|x| x.found_decl);
+            let template_args = early_extra
+                .and_then(|x| x.template_args)
+                .or_else(|| r_extra.and_then(|x| x.template_args));
+            let extra = (qualifier.is_some() || found_decl.is_some() || template_args.is_some())
+                .then_some(DeclRefExtra { qualifier, template_args, found_decl });
+            let mem = self.build_member_expr(base, d, ty, arrow, loc, extra);
+            self.keep_template_id_end(early, mem);
+            let _ = self.ovl.template_id_refs.remove(&r);
+            let _ = self.ovl.template_id_refs.insert(mem, ule);
+            mem
+        } else {
+            r
+        };
         // The operand's parentheses and `&` stay around the new
         // resolution: `&S::m<int>` is a pointer to member
         // ([expr.unary.op]/4), not the member function it names.
@@ -1227,6 +1279,7 @@ impl Sema<'_, '_> {
         let target = self.address_target(to);
         if !self.ast.types.is_function(target.0)
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
+            || (target.1 && self.ast.exprs.get(r).kind() == ExprKind::MemberExpr)
         {
             return None;
         }
@@ -1269,8 +1322,9 @@ impl Sema<'_, '_> {
             }
             self.resolve_written_ref(x, d, Some(f), Some(m.naming));
             let r = self.finish_member_winner(&m, d, f, loc);
+            self.retarget_written_ref(x, r);
             self.keep_template_id_end(x, r);
-            return Some(self.rebuild_parens(e, r));
+            return Some(self.rebuild_over(e, x, r));
         }
         let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
         self.discard_explicit_nttp_resolutions(explicit);

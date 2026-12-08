@@ -89,7 +89,7 @@ impl Substituter<'_, '_, '_> {
         // cannot be shared between specializations (clang's
         // `TransformUnresolvedMemberExpr`).
         if !self.needs_rebuild(e)
-            && self.sema.member_overload(e).is_none()
+            && self.sema.member_overload_operand(e).is_none()
             && !self.dealiased_in_expansion(e)
         {
             if self.lambda_bodies > 0 {

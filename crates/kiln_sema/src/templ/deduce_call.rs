@@ -3235,6 +3235,7 @@ impl Sema<'_, '_> {
         let &ule = self.ovl.template_id_refs.get(&r)?;
         let member_form = addr
             && self.ast.exprs.operand(x) == r
+            && self.ast.exprs.get(r).kind() != ExprKind::MemberExpr
             && self.ast.templates.expr_nns.get(ule).is_some();
         Some(OverloadSetArg { ule, addr, member_form })
     }
