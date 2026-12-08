@@ -5,10 +5,11 @@
 //! (`[temp.param]/14`, `[temp.arg]/4`, `[temp.deduct]/5`, `[temp.deduct.call]/1`,
 //! `[temp.deduct.decl]`, `[temp.alias]`).
 
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::process::Command;
 
-use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, view_steps};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{
@@ -738,6 +739,275 @@ const FN_TMPL_REFUSE: &[RefuseCase] = &[
                      int (*p)() = N::f;\n",
         target_name: "f",
         target_nth: 1,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // Braced-init-list `{1, 2}` passed to `T` where `T` defaults to a class with a
+    // `std::initializer_list<int>` constructor: per `[temp.deduct.call]/1` and
+    // `[temp.deduct.type]/5.7`, `{1, 2}` is a non-deduced context for plain `T`.
+    RefuseCase {
+        label: "fn_tmpl_braced_init_list_ctor_class_remove",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct V { V(std::initializer_list<int>) {} };\n\
+                     template<class T = V> int f(T);\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n",
+        edited: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct V { V(std::initializer_list<int>) {} };\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // Same initializer_list-ctor class case: placed and unplaced move of default-bearing `f` after call.
+    RefuseCase {
+        label: "fn_tmpl_braced_init_list_ctor_class_move_after",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct V { V(std::initializer_list<int>) {} };\n\
+                     template<class T = V> int f(T);\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     struct V { V(std::initializer_list<int>) {} };\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n\
+                     namespace N { template<class T = V> int f(T); }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // Braced-init-list `{1, 2}` passed to plain `T` defaulting directly to `std::initializer_list<int>`
+    // (`CXXStdInitializerListExpr` with non-`initializer_list<P'>` pattern parameter type `T`).
+    RefuseCase {
+        label: "fn_tmpl_braced_init_list_default_std_init_list_remove",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     template<class T = std::initializer_list<int>> int f(T);\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n",
+        edited: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     template<class T> int f(T) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // Overload-set argument (multiple non-template functions `h(int)`, `h(double)`):
+    // non-deduced per `[temp.deduct.call]/6`, `[temp.deduct.type]/5.6` (remove-only).
+    RefuseCase {
+        label: "fn_tmpl_overload_set_arg_remove",
+        source: "namespace N {\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // Overload-set argument with `&N::h`: placed and unplaced move of default-bearing `f` after call.
+    RefuseCase {
+        label: "fn_tmpl_overload_set_addr_arg_move_after",
+        source: "namespace N {\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::h);\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void h(int) {}\n\
+                     void h(double) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::h);\n\
+                     namespace N { template<class T = int> int f(void (*)(T)); }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // Function-template argument (`template<class U> void h(U){}`) without explicit args:
+    // non-deduced per `[temp.deduct.call]/6`, `[temp.deduct.type]/5.6` (remove-only).
+    RefuseCase {
+        label: "fn_tmpl_fn_template_arg_remove",
+        source: "namespace N {\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     template<class U> void h(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     template<class U> void h(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::h);\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+        also_unplaced: false,
+    },
+    // Function-template argument with `&N::h`: placed and unplaced move of default-bearing `f` after call.
+    RefuseCase {
+        label: "fn_tmpl_fn_template_addr_arg_move_after",
+        source: "namespace N {\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     template<class U> void h(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::h);\n\
+                     namespace N { /*P*/ }\n",
+        edited: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     template<class U> void h(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::h);\n\
+                     namespace N { template<class T = int> int f(void (*)(T)); }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: Some("N"),
+        also_unplaced: true,
+    },
+    // Static member overload-set argument (`&N::S::m`): non-deduced per `[temp.deduct.call]/6`.
+    RefuseCase {
+        label: "fn_tmpl_member_overload_set_arg_remove",
+        source: "namespace N {\n\
+                     struct S {\n\
+                       static void m(int) {}\n\
+                       static void m(double) {}\n\
+                     };\n\
+                     template<class T = int> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::S::m);\n",
+        edited: "namespace N {\n\
+                     struct S {\n\
+                       static void m(int) {}\n\
+                       static void m(double) {}\n\
+                     };\n\
+                     template<class T> int f(void (*)(T)) { return 0; }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(&N::S::m);\n",
+        target_name: "f",
+        target_nth: 0,
         add_to_ns: None,
         also_unplaced: false,
     },
@@ -1643,6 +1913,100 @@ const WP4782_CONTROLS: &[ControlCase] = &[
         target_nth: 0,
         add_to_ns: Some("N"),
     },
+    // 3g. Braced-init-list `{1, 2}` passed to `std::initializer_list<T>` DOES deduce `T = int`
+    //     (`[temp.deduct.call]/1`); removing the default-bearing redeclaration certifies.
+    ControlCase {
+        label: "fn_tmpl_std_init_list_param_deduces",
+        source: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     template<class T = double> int f(std::initializer_list<T>);\n\
+                     template<class T> int f(std::initializer_list<T>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f({1, 2});\n",
+        edited_template: "namespace std {\n\
+                     template<class E> class initializer_list {\n\
+                       const E* b; decltype(sizeof(0)) n;\n\
+                       constexpr initializer_list(const E* p, decltype(sizeof(0)) s) noexcept : b(p), n(s) {}\n\
+                     public:\n\
+                       constexpr initializer_list() noexcept : b(nullptr), n(0) {}\n\
+                       constexpr decltype(sizeof(0)) size() const noexcept { return n; }\n\
+                       constexpr const E* begin() const noexcept { return b; }\n\
+                       constexpr const E* end() const noexcept { return b + n; }\n\
+                     };\n\
+                     }\n\
+                     namespace N {\n\
+                     template<class T> int f(std::initializer_list<T>) { return sizeof(T); }\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f({1, 2});\n\
+                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // 3h. Single non-template function `single(int)` IS deducible (`[temp.deduct.call]/6`);
+    //     removing the default-bearing redeclaration certifies.
+    ControlCase {
+        label: "fn_tmpl_single_non_template_fn_arg_deduces",
+        source: "namespace N {\n\
+                     template<class T = double> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void single(int) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r1 = N::f(N::single);\n\
+                     int r2 = N::f(&N::single);\n",
+        edited_template: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     void single(int) {}\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r1 = N::f(N::single);\n\
+                     int r2 = N::f(&N::single);\n\
+                     int main() { return (r1 == sizeof(int) && r2 == sizeof(int)) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
+    // 3i. Single function-template-id with all explicit template args (`N::tmpl_single<int>`)
+    //     uniquely names a single function and deduces `T = int`; removing the default certifies.
+    ControlCase {
+        label: "fn_tmpl_explicit_fn_template_id_arg_deduces",
+        source: "namespace N {\n\
+                     template<class T = double> int f(void (*)(T));\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     template<class U> void tmpl_single(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     void N::g() {}\n\
+                     int r = N::f(N::tmpl_single<int>);\n",
+        edited_template: "namespace N {\n\
+                     template<class T> int f(void (*)(T)) { return sizeof(T); }\n\
+                     template<class U> void tmpl_single(U) {}\n\
+                     void g();\n\
+                     }\n\
+                     /*G*/\n\
+                     int r = N::f(N::tmpl_single<int>);\n\
+                     int main() { return r == sizeof(int) ? 0 : 1; }\n",
+        target_name: "f",
+        target_nth: 0,
+        add_to_ns: None,
+    },
 ];
 
 #[test]
@@ -1675,4 +2039,176 @@ fn wp4782_controls_certify_and_run() {
     for case in WP4782_CONTROLS {
         run_control_case(&scratch, case);
     }
+}
+
+/// Measures `view_steps` for `k` moved declarations sharing a depth-`k`
+/// recursive function-template (`use_class = false`) or class-template
+/// (`use_class = true`) implicit instantiation closure, for both unplaced and
+/// placed self-moves.
+fn measure_moved_inst_steps(scratch: &Scratch, k: usize, use_class: bool, placed: bool) -> u64 {
+    let mut src = String::from("namespace N {\n");
+    if use_class {
+        src.push_str(
+            "template<int I> struct R { static constexpr int k = R<I - 1>::k + 1; };\n\
+             template<> struct R<0> { static constexpr int k = 1; };\n",
+        );
+    } else {
+        src.push_str(
+            "template<int I> constexpr int f() { if constexpr (I <= 0) return 1; else return f<I - 1>() + 1; }\n",
+        );
+    }
+    for i in 0..k {
+        if use_class {
+            let _ = writeln!(src, "constexpr int r{i} = R<{k}>::k;");
+        } else {
+            let _ = writeln!(src, "constexpr int r{i} = f<{k}>();");
+        }
+    }
+    src.push_str("/*P0*/\n/*P1*/\nvoid g();\n}\nvoid N::g() {}\n");
+
+    let tag = format!(
+        "scale-{}-{}-k{k}",
+        if use_class { "cls" } else { "fn" },
+        if placed { "pl" } else { "un" }
+    );
+    let file = scratch.write(&format!("wp4782-{tag}.cpp"), &src);
+    let mut steps = 0u64;
+    parse_at_compat(&file, &src, 22, |fe, _, _| {
+        let ast = fe.ast;
+        let n_decl = ns(ast, &["N"]);
+        let n_ns = NsRef::Real(n_decl);
+        let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+        let mut moved = Vec::with_capacity(k);
+        for i in 0..k {
+            moved.push(nth_lex_member(ast, n_decl, &format!("r{i}"), 0));
+        }
+        let remove: Vec<_> = moved.iter().map(|&d| (n_ns, d)).collect();
+        let add: Vec<_> = moved.iter().map(|&d| (n_ns, d)).collect();
+        let cf = NsCounterfactual { remove: &remove, add: &add, ..NsCounterfactual::NONE };
+        let placements: Vec<_> = if placed {
+            let p0 = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P0*/").unwrap()).unwrap());
+            let p1 = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P1*/").unwrap()).unwrap());
+            // Assign placements in reverse/alternating order to exercise sorting.
+            moved.iter().enumerate().map(|(i, &d)| (d, if i % 2 == 0 { p1 } else { p0 })).collect()
+        } else {
+            Vec::new()
+        };
+        let session = if placed {
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &placements)
+                .unwrap_or_else(|r| panic!("{tag}: with_placements {r:?}"))
+        } else {
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf)
+        };
+        let _ = view_steps();
+        assert!(
+            respell_admissible(&session, def_id, 1, n_ns, false).is_ok(),
+            "{tag}: self-move must certify"
+        );
+        steps = view_steps();
+    });
+    steps
+}
+
+/// Linear-cost scaling gate: moving `K` declarations that share a depth-`K`
+/// recursive implicit specialization closure must scale linearly in `view_steps`
+/// (`O(K + depth)`), not quadratically (`O(K * depth)`).
+#[test]
+fn wp4782_moved_implicit_inst_scales_linearly() {
+    let scratch = Scratch::new();
+    for (label, use_class, placed) in
+        [("fn_unplaced", false, false), ("fn_placed", false, true), ("class_unplaced", true, false)]
+    {
+        let s50 = measure_moved_inst_steps(&scratch, 50, use_class, placed);
+        let s100 = measure_moved_inst_steps(&scratch, 100, use_class, placed);
+        let s200 = measure_moved_inst_steps(&scratch, 200, use_class, placed);
+        assert!(s50 >= 50, "{label}: view_steps unexpectedly low for K=50: {s50}");
+        // Linear growth doubles from K=100 -> K=200 (ratio ~2.0x; quadratic is ~4.0x)
+        // and quadruples from K=50 -> K=200 (ratio ~4.0x; quadratic is ~16.0x).
+        assert!(
+            s200 * 10 <= s100 * 26,
+            "{label}: non-linear view_steps from K=100 ({s100}) to K=200 ({s200})"
+        );
+        assert!(
+            s200 * 10 <= s50 * 52,
+            "{label}: non-linear view_steps from K=50 ({s50}) to K=200 ({s200})"
+        );
+    }
+}
+
+/// Soundness check for cross-declaration specialization memoization: when two
+/// moved declarations share an implicit specialization `use_m(S{})` that
+/// depends on a default supplied between `/*P0*/` and `/*P1*/`, placing one
+/// moved declaration at `/*P1*/` (valid) and the other at `/*P0*/` (invalid)
+/// must refuse regardless of declaration order.
+#[test]
+fn wp4782_moved_inst_memo_respects_earliest_placement() {
+    let scratch = Scratch::new();
+    let src = "\
+namespace N {
+template<class X> constexpr int use_m(X x) { return x.template m<>(); }
+struct S { template<class T> constexpr int m() const; };
+/*P0*/
+template<class T = int> constexpr int S::m() const { return sizeof(T); }
+/*P1*/
+constexpr int r_first = use_m(S{});
+constexpr int r_second = use_m(S{});
+void g();
+}
+void N::g() {}
+";
+    let orig_runnable = format!(
+        "{src}int main() {{ return (N::r_first == sizeof(int) && N::r_second == sizeof(int)) ? 0 : 1; }}\n"
+    );
+    let bad_edited = "\
+namespace N {
+template<class X> constexpr int use_m(X x) { return x.template m<>(); }
+struct S { template<class T> constexpr int m() const; };
+constexpr int r_second = use_m(S{});
+template<class T = int> constexpr int S::m() const { return sizeof(T); }
+constexpr int r_first = use_m(S{});
+void g();
+}
+void N::g() {}
+";
+    for compat in [19, 22] {
+        clang_compile_and_run(&scratch, "memo_earliest_orig", &orig_runnable, compat);
+        clang_must_reject(&scratch, "memo_earliest_bad", bad_edited, compat);
+    }
+    let file = scratch.write("wp4782-memo-earliest.cpp", src);
+    parse_at_compat(&file, src, 22, |fe, _, _| {
+        let ast = fe.ast;
+        let n_decl = ns(ast, &["N"]);
+        let n_ns = NsRef::Real(n_decl);
+        let r_first = nth_lex_member(ast, n_decl, "r_first", 0);
+        let r_second = nth_lex_member(ast, n_decl, "r_second", 0);
+        let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+        let p0 =
+            fe.sm.loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P0*/").unwrap()).unwrap());
+        let p1 =
+            fe.sm.loc(fe.main_file.unwrap(), u32::try_from(src.find("/*P1*/").unwrap()).unwrap());
+        let remove = [(n_ns, r_first), (n_ns, r_second)];
+        let add = [(n_ns, r_first), (n_ns, r_second)];
+        let cf = NsCounterfactual { remove: &remove, add: &add, ..NsCounterfactual::NONE };
+
+        // Earlier-declared `r_first` at valid `p1`, later-declared `r_second` at invalid `p0`: must refuse.
+        let mixed_places = [(r_first, p1), (r_second, p0)];
+        let s_mixed =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &mixed_places)
+                .unwrap();
+        assert_all_forms_refuse(&s_mixed, def_id, n_ns, "memo_earliest_r1_p1_r2_p0");
+
+        // Control: both at valid `p1` (after default-supplying `S::m`): must certify.
+        let valid_places = [(r_first, p1), (r_second, p1)];
+        let s_valid =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &valid_places)
+                .unwrap();
+        assert!(
+            respell_admissible(&s_valid, def_id, 1, n_ns, false).is_ok(),
+            "memo_earliest both at p1 must certify"
+        );
+    });
 }

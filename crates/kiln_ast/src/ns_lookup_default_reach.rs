@@ -99,6 +99,24 @@ struct UseCtx {
     decl_loc: Loc,
 }
 
+/// Ordering bucket for moved declarations so `visit_moved_implicit_inst`
+/// checks the strictest placement first and memoizes shared specialization
+/// closures across moved declarations in linear time.
+#[derive(Clone, Copy)]
+enum MovedBucket {
+    Unplaced,
+    PlacedInvalid,
+    PlacedValid(Loc),
+}
+
+/// Result of checking whether one surviving `DefaultOcc` satisfies a use site.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OccMatch {
+    No,
+    Global,
+    SameAnchor,
+}
+
 impl View<'_, '_> {
     /// Verifies that every surviving call and template-id in the translation
     /// unit retains a reachable declaration supplying each default function
@@ -125,7 +143,13 @@ struct DefaultReach<'v, 'a, 'c> {
     seen_exprs: FxHashSet<ExprId>,
     seen_stmts: FxHashSet<StmtId>,
     handled_callees: FxHashSet<ExprId>,
-    visited_moved_insts: FxHashSet<DeclId>,
+    // Cross-declaration memoization of implicit specializations walked for
+    // moved declarations (partitioned by unplaced vs. placed; placed moved
+    // declarations are visited in ascending placement order).
+    visited_moved_insts_unplaced: FxHashSet<DeclId>,
+    visited_moved_insts_placed: FxHashSet<DeclId>,
+    newly_visited_moved_insts: Vec<DeclId>,
+    used_same_anchor_shortcut: bool,
     expr_stack: Vec<(ExprId, Loc)>,
     stmt_stack: Vec<StmtId>,
     kids: Vec<ExprId>,
@@ -145,7 +169,10 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             seen_exprs: FxHashSet::default(),
             seen_stmts: FxHashSet::default(),
             handled_callees: FxHashSet::default(),
-            visited_moved_insts: FxHashSet::default(),
+            visited_moved_insts_unplaced: FxHashSet::default(),
+            visited_moved_insts_placed: FxHashSet::default(),
+            newly_visited_moved_insts: Vec::new(),
+            used_same_anchor_shortcut: false,
             expr_stack: Vec::new(),
             stmt_stack: Vec::new(),
             kids: Vec::new(),
@@ -159,6 +186,20 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         }
     }
 
+    fn moved_bucket(&self, anchor: DeclId) -> MovedBucket {
+        let Some(exact) = self.view.exact.as_ref() else {
+            return MovedBucket::Unplaced;
+        };
+        let Some(p) = exact.placement(anchor) else {
+            return MovedBucket::Unplaced;
+        };
+        if !p.is_valid() || exact.sm.entry_bounds(p).is_none() {
+            MovedBucket::PlacedInvalid
+        } else {
+            MovedBucket::PlacedValid(p)
+        }
+    }
+
     fn run(&mut self) {
         self.collect_edits();
         if self.removed_fn.is_empty()
@@ -168,6 +209,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             return;
         }
         let tu_scan = !self.removed_fn.is_empty() || !self.removed_tmpl.is_empty();
+        let mut moved_decls: Vec<(UseCtx, MovedBucket)> = Vec::new();
         for d in self.ast.decls.ids() {
             if self.failed {
                 return;
@@ -195,6 +237,50 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 continue;
             }
             let ctx = UseCtx { decl: d, anchor, moved, decl_loc: self.ast.decls.get(d).loc() };
+            if moved {
+                moved_decls.push((ctx, self.moved_bucket(anchor)));
+            } else {
+                self.visit_decl(ctx);
+            }
+        }
+        if self.failed || moved_decls.is_empty() {
+            return;
+        }
+        if moved_decls.len() > 1 {
+            let sm = self.view.exact.as_ref().map(|e| e.sm);
+            moved_decls.sort_by(|&(a_ctx, a_b), &(b_ctx, b_b)| {
+                let ord = match (a_b, b_b) {
+                    (MovedBucket::Unplaced, MovedBucket::Unplaced)
+                    | (MovedBucket::PlacedInvalid, MovedBucket::PlacedInvalid) => {
+                        std::cmp::Ordering::Equal
+                    }
+                    (MovedBucket::Unplaced, _) => std::cmp::Ordering::Less,
+                    (_, MovedBucket::Unplaced) => std::cmp::Ordering::Greater,
+                    (MovedBucket::PlacedInvalid, _) => std::cmp::Ordering::Less,
+                    (_, MovedBucket::PlacedInvalid) => std::cmp::Ordering::Greater,
+                    (MovedBucket::PlacedValid(pa), MovedBucket::PlacedValid(pb)) => {
+                        if pa == pb {
+                            std::cmp::Ordering::Equal
+                        } else if let Some(sm) = sm {
+                            if crate::exact_map::is_before_in_tu(sm, pa, pb) {
+                                std::cmp::Ordering::Less
+                            } else if crate::exact_map::is_before_in_tu(sm, pb, pa) {
+                                std::cmp::Ordering::Greater
+                            } else {
+                                std::cmp::Ordering::Equal
+                            }
+                        } else {
+                            std::cmp::Ordering::Equal
+                        }
+                    }
+                };
+                ord.then_with(|| a_ctx.decl.index().cmp(&b_ctx.decl.index()))
+            });
+        }
+        for (ctx, _) in moved_decls {
+            if self.failed {
+                return;
+            }
             self.visit_decl(ctx);
         }
     }
@@ -447,16 +533,33 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         param_idx: usize,
         ctx: UseCtx,
         use_loc: Loc,
-    ) -> bool {
+    ) -> OccMatch {
         if !occ.written.get(param_idx).copied().unwrap_or(false) {
-            return false;
+            return OccMatch::No;
         }
         // Same syntactic declaration anchor (e.g. recursive call inside the
         // function, or member/friend inside the same class): relative order
         // is preserved unless the inner decl was separately removed.
-        if occ.anchor == ctx.anchor && (occ.decl == occ.anchor || !self.view.in_remove(occ.decl)) {
-            return true;
+        let same_anchor =
+            occ.anchor == ctx.anchor && (occ.decl == occ.anchor || !self.view.in_remove(occ.decl));
+        let global_ok = self.occ_satisfies_use_globally(occ, supply, param_idx, ctx, use_loc);
+        if global_ok {
+            OccMatch::Global
+        } else if same_anchor {
+            OccMatch::SameAnchor
+        } else {
+            OccMatch::No
         }
+    }
+
+    fn occ_satisfies_use_globally(
+        &self,
+        occ: &DefaultOcc,
+        supply: &EntitySupply,
+        param_idx: usize,
+        ctx: UseCtx,
+        use_loc: Loc,
+    ) -> bool {
         // Imported module declaration is always visible before any TU-local use.
         if !occ.added && self.ast.modules.owner(occ.decl).unit != 0 {
             return true;
@@ -537,16 +640,24 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             self.fn_supplies.insert(ent, s);
         }
         let supply = if is_tmpl { &self.tmpl_supplies[&ent] } else { &self.fn_supplies[&ent] };
-        let ok = if supply.unknown_pending {
-            false
-        } else {
-            supply
-                .occs
-                .iter()
-                .any(|occ| self.occ_satisfies_use(occ, supply, param_idx, ctx, use_loc))
-        };
-        if !ok {
+        let mut any_global = false;
+        let mut any_same_anchor = false;
+        if !supply.unknown_pending {
+            for occ in &supply.occs {
+                match self.occ_satisfies_use(occ, supply, param_idx, ctx, use_loc) {
+                    OccMatch::Global => {
+                        any_global = true;
+                        break;
+                    }
+                    OccMatch::SameAnchor => any_same_anchor = true,
+                    OccMatch::No => {}
+                }
+            }
+        }
+        if !any_global && !any_same_anchor {
             self.refuse(ent);
+        } else if !any_global && any_same_anchor {
+            self.used_same_anchor_shortcut = true;
         }
     }
 
@@ -722,7 +833,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         let deduced = if has_pack {
             FxHashSet::default()
         } else {
-            collect_deducible_from_call_args(self.ast, ent, call_args)
+            collect_deducible_from_call_args(self.ast, ent, call_args, ctx.decl)
         };
         self.check_template_id_args(ent, explicit_args, Some(&deduced), ctx, use_loc);
     }
@@ -759,18 +870,60 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
         self.check_template_id_args(ent, None, deduced.as_ref(), ctx, use_loc);
     }
 
-    #[allow(clippy::too_many_lines, reason = "visits every live declaration slot")]
+    fn reset_per_decl_scratch(&mut self) {
+        // Drop oversized scratch tables after walking a large transitive
+        // instantiation closure so subsequent small declarations do not pay
+        // O(capacity) to zero hashbrown control bytes.
+        if self.seen_exprs.capacity() > 256 {
+            self.seen_exprs = FxHashSet::default();
+        } else {
+            self.seen_exprs.clear();
+        }
+        if self.seen_stmts.capacity() > 256 {
+            self.seen_stmts = FxHashSet::default();
+        } else {
+            self.seen_stmts.clear();
+        }
+        if self.handled_callees.capacity() > 256 {
+            self.handled_callees = FxHashSet::default();
+        } else {
+            self.handled_callees.clear();
+        }
+        self.newly_visited_moved_insts.clear();
+        self.used_same_anchor_shortcut = false;
+        self.expr_stack.clear();
+        self.stmt_stack.clear();
+    }
+
     fn visit_decl(&mut self, ctx: UseCtx) {
+        self.reset_per_decl_scratch();
+        self.visit_decl_inner(ctx);
+        // If checking this moved declaration relied on the anchor-specific
+        // `occ.anchor == ctx.anchor` shortcut, un-memoize any specializations
+        // newly cached during this declaration so later moved declarations
+        // with different anchors still check them against their own placement.
+        if !self.failed
+            && self.used_same_anchor_shortcut
+            && !self.newly_visited_moved_insts.is_empty()
+        {
+            let is_placed =
+                self.view.exact.as_ref().and_then(|e| e.placement(ctx.anchor)).is_some();
+            let set = if is_placed {
+                &mut self.visited_moved_insts_placed
+            } else {
+                &mut self.visited_moved_insts_unplaced
+            };
+            for first in self.newly_visited_moved_insts.drain(..) {
+                set.remove(&first);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines, reason = "visits every live declaration slot")]
+    fn visit_decl_inner(&mut self, ctx: UseCtx) {
         let ast = self.ast;
         let d = ctx.decl;
         let n = ast.decls.get(d);
-
-        self.seen_exprs.clear();
-        self.seen_stmts.clear();
-        self.handled_callees.clear();
-        self.visited_moved_insts.clear();
-        self.expr_stack.clear();
-        self.stmt_stack.clear();
 
         // Walk written types, qualifiers, and template arguments unconditionally
         // so embedded expressions (decltype, array bounds, noexcept, alias/typedef
@@ -1453,6 +1606,10 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
     /// moved declaration's new placement; seed its expressions, statements, and
     /// member types under `ctx` so defaults required during instantiation are
     /// checked against the moved declaration's placement.
+    ///
+    /// Memoized across moved declarations (partitioned by unplaced vs. placed,
+    /// with placed moved declarations visited in ascending TU placement order)
+    /// so shared specialization closures are walked once in linear time.
     fn visit_moved_implicit_inst(&mut self, spec: DeclId, ctx: UseCtx) {
         if !ctx.moved || self.failed {
             return;
@@ -1462,9 +1619,17 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
             return;
         }
         let first = ast.first(spec);
-        if !self.visited_moved_insts.insert(first) {
+        let is_placed = self.view.exact.as_ref().and_then(|e| e.placement(ctx.anchor)).is_some();
+        let visited = if is_placed {
+            &mut self.visited_moved_insts_placed
+        } else {
+            &mut self.visited_moved_insts_unplaced
+        };
+        if !visited.insert(first) {
             return;
         }
+        self.newly_visited_moved_insts.push(first);
+        step(1);
         let def = ast.definition(spec).unwrap_or(spec);
         let dloc = ast.decls.get(def).loc();
         if let Some(f) = ast.decls.function(def)
@@ -1489,6 +1654,7 @@ impl<'v, 'a, 'c> DefaultReach<'v, 'a, 'c> {
                 if self.failed {
                     return;
                 }
+                step(1);
                 let mloc = ast.decls.get(m).loc();
                 if let Some(t) = ast.decls.get(m).ty() {
                     self.visit_type_at(t, None, ctx, mloc, &mut seen_types);
@@ -2623,12 +2789,329 @@ fn is_array_param_type(ast: &Ast, mut q: QualType) -> bool {
     false
 }
 
+/// When `ty` (under references/sugar) is `std::initializer_list<P'>`, returns
+/// the element type `P'` against which a braced-init-list argument can deduce
+/// template parameters (`[temp.deduct.call]/1`, `[temp.deduct.type]/5.7`).
+fn std_initializer_list_elem_type(ast: &Ast, mut q: QualType) -> Option<QualType> {
+    for _ in 0..UNWRAP_BOUND {
+        match ast.types.view(q.ty()) {
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                let tmpl = resolve_template_name(ast, name)?;
+                if ast.is_std_named(tmpl, "initializer_list")
+                    && let Some(ArgView::Type(elem)) =
+                        ast.types.args(args).first().map(TemplateArg::view)
+                {
+                    return Some(elem);
+                }
+                return None;
+            }
+            TypeView::Record(r) => {
+                if ast.is_std_named(r, "initializer_list")
+                    && let Some((_, spec)) = ast.spec_info(r)
+                    && let Some(ArgView::Type(elem)) =
+                        ast.types.args(spec.args).first().map(TemplateArg::view)
+                {
+                    return Some(elem);
+                }
+                return None;
+            }
+            TypeView::LValueRef(x)
+            | TypeView::RValueRef(x)
+            | TypeView::Paren(x)
+            | TypeView::Elaborated { named: x, .. }
+            | TypeView::Using { underlying: x, .. }
+            | TypeView::Typedef { underlying: x, .. }
+            | TypeView::Attributed { modified: x, .. }
+            | TypeView::ExtQual { base: x, .. } => q = x,
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn unwrap_using_shadow(ast: &Ast, mut d: DeclId) -> DeclId {
+    for _ in 0..UNWRAP_BOUND {
+        if matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+        ) && let Some(t) = ast.using_target(d)
+            && t != d
+        {
+            d = t;
+            continue;
+        }
+        break;
+    }
+    d
+}
+
+/// True when `explicit` explicitly supplies every non-pack template parameter
+/// of `tmpl` (so a function-template-id argument names a single specialization
+/// without relying on template-argument deduction against the target parameter
+/// type, `[temp.deduct.type]/5.6`).
+fn all_non_pack_tmpl_params_explicit(ast: &Ast, tmpl: DeclId, explicit: Option<ArgListId>) -> bool {
+    let Some(list) = explicit else {
+        return false;
+    };
+    let ent = primary_template_entity(ast, tmpl);
+    let Some(info) = ast.template_info(ent) else {
+        return false;
+    };
+    let pl = ast.templates.param_list(info.params);
+    let mut n_explicit = 0usize;
+    for &a in ast.types.args(list) {
+        if is_pack_expansion_arg(ast, a) || matches!(a.view(), ArgView::Null) {
+            break;
+        }
+        n_explicit += 1;
+    }
+    for (j, p) in ast.lists.iter::<DeclId>(pl.params).enumerate() {
+        if ast.template_parm(p).is_some_and(|tp| tp.pack) {
+            continue;
+        }
+        if j >= n_explicit {
+            return false;
+        }
+    }
+    true
+}
+
+fn fn_cand_conflicts(
+    ast: &Ast,
+    raw_cand: DeclId,
+    self_ent: DeclId,
+    explicit: Option<ArgListId>,
+) -> (bool, bool) {
+    let c = unwrap_using_shadow(ast, raw_cand);
+    let ck = ast.decls.get(c).kind();
+    if !matches!(ck, DeclKind::Function | DeclKind::CXXMethod | DeclKind::FunctionTemplate) {
+        return (false, false);
+    }
+    let ent = primary_fn_entity(ast, c);
+    if ent != self_ent {
+        return (true, false);
+    }
+    if ck == DeclKind::FunctionTemplate && !all_non_pack_tmpl_params_explicit(ast, c, explicit) {
+        return (true, true);
+    }
+    (false, true)
+}
+
+fn ns_closure_has_overload(
+    ast: &Ast,
+    root_ns: DeclId,
+    name: DeclName,
+    self_ent: DeclId,
+    explicit: Option<ArgListId>,
+) -> (bool, bool) {
+    let mut visited = FxHashSet::default();
+    let mut stack = vec![ast.primary_context(ast.redecl_context(root_ns))];
+    let mut saw_self = false;
+    while let Some(ns) = stack.pop() {
+        if visited.len() >= UNWRAP_BOUND {
+            // Bounded out: fail closed (treat as overloaded).
+            return (true, saw_self);
+        }
+        if !visited.insert(ns) {
+            continue;
+        }
+        step(1);
+        for c in ast.lookup_local(ns, name).iter() {
+            let (conflict, is_self) = fn_cand_conflicts(ast, c, self_ent, explicit);
+            if conflict {
+                return (true, saw_self);
+            }
+            saw_self |= is_self;
+        }
+        for &child in ast.lookup.inline_children(ns) {
+            stack.push(ast.primary_context(ast.redecl_context(child)));
+        }
+        for &nom in ast.lookup.using_directives(ns) {
+            stack.push(ast.primary_context(ast.redecl_context(nom)));
+        }
+    }
+    (false, saw_self)
+}
+
+/// True when resolved function reference `arg` -> `decl` names an overload set
+/// (more than one distinct function/function-template entity in its lookup
+/// scope, or a function template without all template arguments explicitly
+/// supplied), making `arg` a non-deduced context (`[temp.deduct.call]/6`,
+/// `[temp.deduct.type]/5.6`).
+fn is_overloaded_function_ref(
+    ast: &Ast,
+    arg: ExprId,
+    decl: DeclId,
+    explicit: Option<ArgListId>,
+    caller_decl: DeclId,
+) -> bool {
+    let self_ent = primary_fn_entity(ast, decl);
+    let name = ast.decls.get(decl).name();
+    if ast.decls.get(decl).kind() == DeclKind::CXXMethod {
+        let naming_cls = ast
+            .exprs
+            .member_overload(arg)
+            .map(|o| o.naming_class)
+            .or_else(|| {
+                ast.exprs
+                    .decl_ref_extra(arg)
+                    .and_then(|x| x.qualifier)
+                    .and_then(|q| resolve_concrete_class_of_nns(ast, q))
+            })
+            .or_else(|| ast.decls.get(decl).ctx());
+        let Some(cls) = naming_cls else {
+            return true;
+        };
+        let mut visited = FxHashSet::default();
+        let mut stack = vec![ast.definition(cls).unwrap_or(cls)];
+        while let Some(c) = stack.pop() {
+            if visited.len() >= UNWRAP_BOUND {
+                return true;
+            }
+            if !visited.insert(ast.first(c)) {
+                continue;
+            }
+            step(1);
+            for m in ast.lookup_local(c, name).iter() {
+                if fn_cand_conflicts(ast, m, self_ent, explicit).0 {
+                    return true;
+                }
+            }
+            if ast.decls.record(c).is_some() {
+                for b in ast.decls.bases(c, &ast.lists) {
+                    if let Some(base_cls) = resolve_concrete_class_of_type(ast, b.ty) {
+                        stack.push(base_cls);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    let extra = ast.exprs.decl_ref_extra(arg);
+    let mut checked_any = false;
+    if let Some(qual) = extra.and_then(|x| x.qualifier) {
+        match ast.types.nns_view(qual) {
+            Nns::Namespace { ns, .. } => {
+                checked_any = true;
+                if ns_closure_has_overload(ast, ns, name, self_ent, explicit).0 {
+                    return true;
+                }
+            }
+            Nns::Global => {
+                checked_any = true;
+                if ns_closure_has_overload(ast, ast.tu, name, self_ent, explicit).0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    } else {
+        let mut cur = semantic_namespace(ast, caller_decl);
+        for _ in 0..UNWRAP_BOUND {
+            checked_any = true;
+            let (conflict, saw_self) = ns_closure_has_overload(ast, cur, name, self_ent, explicit);
+            if conflict {
+                return true;
+            }
+            if saw_self || cur == ast.tu {
+                break;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx() else {
+                break;
+            };
+            cur = semantic_namespace(ast, parent);
+        }
+    }
+    if let Some(found) = extra.and_then(|x| x.found_decl)
+        && let Some(fctx) = ast.decls.get(found).ctx()
+        && matches!(ast.decls.get(fctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    {
+        checked_any = true;
+        if ns_closure_has_overload(ast, fctx, name, self_ent, explicit).0 {
+            return true;
+        }
+    }
+    if !checked_any {
+        let decl_ns = semantic_namespace(ast, decl);
+        if ns_closure_has_overload(ast, decl_ns, name, self_ent, explicit).0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_unresolved_arg_deducible(ast: &Ast, arg: ExprId) -> bool {
+    let cands = ast.unresolved_decls(arg);
+    if cands.is_empty() {
+        return false;
+    }
+    let explicit = ast.templates.expr_targs.get(arg).copied();
+    let mut single_ent: Option<DeclId> = None;
+    for cand in cands {
+        let c = unwrap_using_shadow(ast, cand);
+        let ck = ast.decls.get(c).kind();
+        if ck == DeclKind::FunctionTemplate && !all_non_pack_tmpl_params_explicit(ast, c, explicit)
+        {
+            return false;
+        }
+        let ent = if matches!(
+            ck,
+            DeclKind::Function | DeclKind::CXXMethod | DeclKind::FunctionTemplate
+        ) {
+            primary_fn_entity(ast, c)
+        } else {
+            ast.first(c)
+        };
+        if let Some(prev) = single_ent
+            && prev != ent
+        {
+            return false;
+        }
+        single_ent = Some(ent);
+    }
+    true
+}
+
+fn is_decl_ref_arg_deducible(ast: &Ast, arg: ExprId, caller_decl: DeclId) -> bool {
+    let decl = ast.exprs.decl(arg);
+    let dk = ast.decls.get(decl).kind();
+    if dk == DeclKind::FunctionTemplate {
+        return false;
+    }
+    if matches!(dk, DeclKind::Function | DeclKind::CXXMethod) {
+        let explicit = ast
+            .exprs
+            .decl_ref_extra(arg)
+            .and_then(|x| x.template_args)
+            .or_else(|| ast.exprs.member_overload(arg).and_then(|x| x.template_args))
+            .or_else(|| ast.templates.expr_targs.get(arg).copied());
+        if let Some((_, spec)) = ast.spec_info(decl)
+            && !all_non_pack_tmpl_params_explicit(ast, spec.template, explicit)
+        {
+            return false;
+        }
+        if is_overloaded_function_ref(ast, arg, decl, explicit, caller_decl) {
+            return false;
+        }
+    }
+    true
+}
+
 /// True when call argument `arg` can deduce template parameters against
 /// pattern parameter type `param_ty` (`[temp.deduct.call]/1`,
-/// `[temp.deduct.type]/5`). Default arguments and non-array braced-init-lists
-/// are non-deduced contexts.
-fn is_arg_deducible_for_param(ast: &Ast, mut arg: ExprId, param_ty: QualType) -> bool {
-    if ast.exprs.get(arg).kind() == ExprKind::CXXDefaultArgExpr {
+/// `[temp.deduct.call]/6`, `[temp.deduct.type]/5`). Default arguments,
+/// non-array / non-`initializer_list` braced-init-lists, overload sets, and
+/// function templates without full explicit template arguments are non-deduced
+/// contexts.
+fn is_arg_deducible_for_param(
+    ast: &Ast,
+    mut arg: ExprId,
+    param_ty: QualType,
+    caller_decl: DeclId,
+    depth: usize,
+) -> bool {
+    if depth >= UNWRAP_BOUND || ast.exprs.get(arg).kind() == ExprKind::CXXDefaultArgExpr {
         return false;
     }
     for _ in 0..UNWRAP_BOUND {
@@ -2639,20 +3122,74 @@ fn is_arg_deducible_for_param(ast: &Ast, mut arg: ExprId, param_ty: QualType) ->
             | ExprKind::CXXBindTemporaryExpr
             | ExprKind::ParenExpr
             | ExprKind::ImplicitCastExpr => arg = ast.exprs.operand(arg),
-            ExprKind::InitListExpr
-            | ExprKind::ImplicitValueInitExpr
-            | ExprKind::CXXScalarValueInitExpr => return is_array_param_type(ast, param_ty),
+            ExprKind::UnaryOperator
+                if matches!(ast.exprs.unary_op(arg), UnaryOp::AddrOf | UnaryOp::Extension) =>
+            {
+                arg = ast.exprs.operand(arg);
+            }
+            ExprKind::CXXStdInitializerListExpr => {
+                let Some(elem_ty) = std_initializer_list_elem_type(ast, param_ty) else {
+                    return false;
+                };
+                let mut inner = ast.exprs.operand(arg);
+                for _ in 0..UNWRAP_BOUND {
+                    match ast.exprs.get(inner).kind() {
+                        ExprKind::ExprWithCleanups
+                        | ExprKind::MaterializeTemporaryExpr
+                        | ExprKind::CXXBindTemporaryExpr
+                        | ExprKind::ImplicitCastExpr => inner = ast.exprs.operand(inner),
+                        _ => break,
+                    }
+                }
+                if ast.exprs.get(inner).kind() != ExprKind::InitListExpr {
+                    return false;
+                }
+                return ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(inner)).any(|elem| {
+                    is_arg_deducible_for_param(ast, elem, elem_ty, caller_decl, depth + 1)
+                });
+            }
+            ExprKind::InitListExpr => {
+                if is_array_param_type(ast, param_ty) {
+                    return ast
+                        .lists
+                        .iter::<ExprId>(ast.exprs.init_list_inits(arg))
+                        .next()
+                        .is_some();
+                }
+                if let Some(elem_ty) = std_initializer_list_elem_type(ast, param_ty) {
+                    return ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(arg)).any(|elem| {
+                        is_arg_deducible_for_param(ast, elem, elem_ty, caller_decl, depth + 1)
+                    });
+                }
+                return false;
+            }
+            ExprKind::ImplicitValueInitExpr | ExprKind::CXXScalarValueInitExpr => {
+                return is_array_param_type(ast, param_ty);
+            }
             ExprKind::CXXConstructExpr => {
                 let info = ast.exprs.construct_info(arg);
-                if info.list && !info.std_init_list {
+                if info.list {
                     return is_array_param_type(ast, param_ty);
                 }
+                let mut ctor_args = ast.lists.iter::<ExprId>(ast.exprs.construct_args(arg));
+                if let Some(first) = ctor_args.next()
+                    && ctor_args.next().is_none()
+                {
+                    arg = first;
+                    continue;
+                }
                 return true;
+            }
+            ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr => {
+                return is_unresolved_arg_deducible(ast, arg);
+            }
+            ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                return is_decl_ref_arg_deducible(ast, arg, caller_decl);
             }
             _ => return true,
         }
     }
-    true
+    false
 }
 
 /// Collects template parameters deducible from a function template declaration's
@@ -2678,12 +3215,14 @@ fn collect_deducible_from_fn_decl(ast: &Ast, ft_ent: DeclId) -> FxHashSet<(u16, 
 
 /// Collects template parameters deducible from call arguments `call_args`
 /// against function template `ft_ent` (`[temp.deduct.call]/1`,
-/// `[temp.deduct.type]/5`), respecting default arguments, non-deduced
-/// braced-init-lists, and parameter packs.
+/// `[temp.deduct.call]/6`, `[temp.deduct.type]/5`), respecting default
+/// arguments, non-deduced braced-init-lists, overload sets, function templates,
+/// and parameter packs.
 fn collect_deducible_from_call_args(
     ast: &Ast,
     ft_ent: DeclId,
     call_args: &[ExprId],
+    caller_decl: DeclId,
 ) -> FxHashSet<(u16, u16)> {
     let mut out = FxHashSet::default();
     let Some(pat_fn) = fn_decl_of_any(ast, ft_ent) else { return out };
@@ -2699,7 +3238,7 @@ fn collect_deducible_from_call_args(
     if pack_positions.is_empty() {
         for (&p, &arg) in pat_params.iter().zip(call_args) {
             if let Some(ty) = ast.decls.get(p).ty()
-                && is_arg_deducible_for_param(ast, arg, ty)
+                && is_arg_deducible_for_param(ast, arg, ty, caller_decl, 0)
             {
                 collect_deducible_in_type(ast, ty, &mut out, 0);
             }
@@ -2709,7 +3248,7 @@ fn collect_deducible_from_call_args(
         let tail = pat_params.len() - 1 - pk;
         for (&p, &arg) in pat_params[..pk].iter().zip(call_args) {
             if let Some(ty) = ast.decls.get(p).ty()
-                && is_arg_deducible_for_param(ast, arg, ty)
+                && is_arg_deducible_for_param(ast, arg, ty, caller_decl, 0)
             {
                 collect_deducible_in_type(ast, ty, &mut out, 0);
             }
@@ -2718,16 +3257,16 @@ fn collect_deducible_from_call_args(
         // ([temp.deduct.call]/1).
         if tail == 0
             && let Some(ty) = ast.decls.get(pat_params[pk]).ty()
-            && call_args
-                .get(pk..)
-                .is_some_and(|rest| rest.iter().any(|&a| is_arg_deducible_for_param(ast, a, ty)))
+            && call_args.get(pk..).is_some_and(|rest| {
+                rest.iter().any(|&a| is_arg_deducible_for_param(ast, a, ty, caller_decl, 0))
+            })
         {
             collect_deducible_in_type(ast, ty, &mut out, 0);
         } else if tail > 0 && call_args.len() >= pk + tail {
             let tail_args = &call_args[call_args.len() - tail..];
             for (&p, &arg) in pat_params[pk + 1..].iter().zip(tail_args) {
                 if let Some(ty) = ast.decls.get(p).ty()
-                    && is_arg_deducible_for_param(ast, arg, ty)
+                    && is_arg_deducible_for_param(ast, arg, ty, caller_decl, 0)
                 {
                     collect_deducible_in_type(ast, ty, &mut out, 0);
                 }

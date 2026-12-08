@@ -1431,15 +1431,21 @@ pub enum MacroState { Undefined, Defined(u32) }
     instantiations triggered by that moved declaration), every surviving call
     (qualified, unqualified, ADL, `using`-declaration snapshot, member,
     overloaded/dependent member, operator, constructor, `new`, friend, or
-    template body, respecting non-deduced braced-init-lists and parameter
-    packs) and template-id (class, variable, alias, or function template-id,
+    template body, respecting non-deduced braced-init-lists — including
+    `std::initializer_list`-constructor classes, `[temp.deduct.call]/1`,
+    `[temp.deduct.type]/5.7` — overload-set and function-template arguments,
+    `[temp.deduct.call]/6`, `[temp.deduct.type]/5.6`, and parameter packs) and
+    template-id (class, variable, alias, or function template-id,
     partial/explicit specialization, friend specialization, out-of-line member
     template, or CTAD) that relies on a default parameter must still have a
     declaration supplying that parameter's default in the entity's surviving
     scope strictly before the use site (or sharing the same syntactic
     declaration anchor), failing closed when relative order is unknown while
     keeping calls and template-ids that supply, deduce, or inherit their
-    defaults from a kept earlier declaration certified. Two
+    defaults from a kept earlier declaration certified; implicit
+    instantiations triggered by moved declarations are memoized across moved
+    declarations (visited in ascending placement order for placed moves) so
+    shared instantiation closures stay linear. Two
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
