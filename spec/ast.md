@@ -3295,7 +3295,12 @@ split ADL / overloaded-operator lookups across the translation unit
   qualifier component moves away while the declaration itself is not carried
   intact into the renamed namespace, when any non-moved row, specialization row,
   or token-less selection resolves through a `UsingShadow` or `UsingDirective`
-  in a moved opening, or when a namespace-scope `using`-declaration,
+  in a moved opening (except unqualified or relative-qualified lookups inside
+  the out-of-line definition of a moved-only entity semantically owned under
+  the renamed root, `[namespace.memdef]/2`, WP-4800, provided every inline
+  namespace crossed by the lookup preserves its `inline` keyword on its
+  earliest selected opening, `[namespace.def]/8`), or when a namespace-scope
+  `using`-declaration,
   `using enum`, or `using`-directive inside a moved opening can be observed by
   a later retained opening, a later retained out-of-line declaration, a
   non-moved `using namespace` directive, or a dependent/uncertain/incomplete
