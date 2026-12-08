@@ -9533,15 +9533,20 @@ and aggregate element types.
   [expr.new]/2, [dcl.type.auto.deduct]; WP-4913), reporting clang's
   `deduced type 'T' does not satisfy 'C'` at the type-constraint with its
   satisfaction notes (and acting as a substitution failure in `requires`
-  and SFINAE contexts). In a template definition, a placeholder whose only
-  dependence is its type-constraint (`new C<T> auto(...)`) still rejects
-  arrays of `auto`, missing/multiple initializers, and ill-formed
+  and SFINAE contexts). Parenthesized and nested braced initializer lists
+  (`new auto({1})`, `new C auto({1.0})`, `new auto{{1}}`) are rejected at the
+  braced list with `cannot deduce actual type for '...' from
+  parenthesized|nested initializer list`, including in template definitions
+  when the initializer is not a pack expansion. In a template definition, a
+  placeholder whose only dependence is its type-constraint (`new C<T> auto(...)`)
+  still rejects arrays of `auto`, missing/multiple initializers, and ill-formed
   type-constraint argument lists when the initializer is non-dependent
   (`dependent_placeholder_constraint_list_ok`), deferring satisfaction to
   instantiation. Tests: `expr.new/constrained-auto-errors.cpp`,
   `expr.new/constrained-auto-templates-errors.cpp`,
   `expr.new/constrained-auto-constraint-args.cpp`,
-  `expr.new/constrained-auto-run.cpp`. The new-declarator's first bound is converted to `size_t`
+  `expr.new/constrained-auto-run.cpp`,
+  `expr.new/auto-paren-init-list.cpp`. The new-declarator's first bound is converted to `size_t`
   ([expr.new]/8). From C++14 that is an implicit conversion (clang
   `PerformImplicitConversion`, `AssignmentAction::Converting`): a class
   bound uses its non-explicit conversion functions (templates deduced

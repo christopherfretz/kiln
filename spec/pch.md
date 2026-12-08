@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 276)
+u32 FORMAT_VERSION                      little-endian (now 277)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -323,6 +323,14 @@ in `WrittenRefsSection` (spec/ast.md §18.15).
 Version 276 (WP-4832) removes the dead `OverloadState::template_id_queued`
 field, replaced by transient provisional use deferral in
 `SpecialState::pending_tid_uses` (`#[snap(skip)]`, spec/sema-overload.md).
+
+Version 277 (WP-4913) adds `ConceptState::new_auto_locs`, carrying the
+placeholder keyword (`auto` / `decltype(auto)`) source location of dependent
+constrained placeholder `new`-expressions (`new C<T> auto(...)`) so
+instantiation after a PCH restore reports type-constraint argument-list errors
+at the placeholder keyword while satisfaction errors point at
+`NewExtra::type_loc` (`tests/pch_snapshot.rs`
+`pch_snapshot_preserves_constrained_new_auto_locs`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

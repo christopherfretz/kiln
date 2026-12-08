@@ -3143,4 +3143,110 @@ template<class P> constexpr P use_esc_h() { P p = &esc_h<int>; return p; }
         }
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4913: dependent constrained placeholder `new`-expressions restored
+    /// from a PCH snapshot preserve `ConceptState::new_auto_locs` so
+    /// type-constraint argument-list errors report at the `auto` keyword while
+    /// satisfaction failures report at the type-constraint.
+    #[test]
+    fn pch_snapshot_preserves_constrained_new_auto_locs() {
+        let d = scratch("wp4913-constrained-new-auto-locs-pch");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        let header = "\
+template <class T, class U> concept Same = __is_same(T, U);\n\
+template <class T> auto make_same(auto x) {\n\
+  return new Same<T> auto(x);\n\
+}\n\
+template <class... Ts> void bad_pack_inst(auto x) {\n\
+  auto p = new Same<Ts...> auto(x);\n\
+  (void)p;\n\
+}\n";
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(
+            d.join("ok.cpp"),
+            "int main() {\n\
+               int *p = make_same<int>(42);\n\
+               int v = *p;\n\
+               delete p;\n\
+               return v == 42 ? 0 : 1;\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("neg_sat.cpp"), "void f() { (void)make_same<int>(1.0); }\n").unwrap();
+        std::fs::write(d.join("neg_arity.cpp"), "void f() { bad_pack_inst<>(1); }\n").unwrap();
+
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fclang-compat=22",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let link = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fclang-compat=22",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "ok.cpp",
+                "-o",
+                "prog",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let link_err = String::from_utf8_lossy(&link.stderr);
+        assert!(link.status.success(), "PCH consumer link failed:\n{link_err}");
+        assert!(
+            link_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{link_err}"
+        );
+        let run = Command::new(d.join("prog")).output().unwrap();
+        assert!(run.status.success(), "PCH consumer binary exited with {:?}", run.status);
+
+        for (src, needle) in [
+            ("neg_sat.cpp", "h.h:3:12: error: deduced type 'double' does not satisfy 'Same<int>'"),
+            ("neg_arity.cpp", "h.h:6:26: error: too few template arguments for concept 'Same'"),
+        ] {
+            let neg = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "-fclang-compat=22",
+                    "-fkiln-pch-snapshot",
+                    "-v",
+                    "-include-pch",
+                    "h.pch",
+                    "-fsyntax-only",
+                    src,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let neg_err = String::from_utf8_lossy(&neg.stderr);
+            assert!(!neg.status.success(), "expected {src} to fail");
+            assert!(
+                neg_err.contains("': snapshot matches; restoring it"),
+                "expected snapshot restore in {src}:\n{neg_err}"
+            );
+            assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

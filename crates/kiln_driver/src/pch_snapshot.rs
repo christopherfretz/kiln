@@ -346,7 +346,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// declaration-order exemptions.
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
-pub(crate) const FORMAT_VERSION: u32 = 276;
+/// Version 276 (WP-4832) removes `OverloadState::template_id_queued`.
+/// Version 277 (WP-4913) adds `ConceptState::new_auto_locs` for constrained
+/// placeholder `new`-expression keyword locations across PCH restore.
+pub(crate) const FORMAT_VERSION: u32 = 277;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
