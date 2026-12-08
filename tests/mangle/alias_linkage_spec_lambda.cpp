@@ -26,6 +26,16 @@ template <class T> using NLinkL = decltype([] { return 5; });
 template <class T> using NLinkB = Box<[] { return 15; }>;
 }
 }
+namespace NSCol {
+template <class T = decltype([] { return 1; })> struct A {
+  int f() { return T{}(); }
+};
+extern "C++" {
+template <class T> using LA = decltype([] { return 2; });
+}
+}
+template <class U> int use_nscol() { return NSCol::A<>{}.f() * 10 + NSCol::LA<U>{}(); }
+template int use_nscol<int>();
 
 template <class T> int use_type(T t) { return t(); }
 

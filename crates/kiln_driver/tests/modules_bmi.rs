@@ -9064,3 +9064,185 @@ template int tmpl_fn<long>();
         }
     }
 }
+
+/// WP-4861: closures in `export namespace N { ... }` and closures formed via
+/// alias templates in `namespace N { export { ... } }` share one numbering
+/// stream keyed by the namespace's primary declaration, producing distinct
+/// `_ZNK1NW2mrUlvE_clEv` / `_ZNK1NW2mrUlvE0_clEv` symbols and exiting 12 at
+/// both compat 19 and compat 22.
+#[test]
+fn wp4861_reopened_namespace_export_module_lambda_numbering() {
+    let d = scratch("wp4861-reopened-ns-export-mod");
+    let m_reopened = "export module mr;
+export namespace N {
+  template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } };
+}
+namespace N {
+  export {
+    template<class T> using LA = decltype([]{ return 2; });
+  }
+}
+export template<class U> int tf() { return N::LA<U>{}(); }
+export int run() { return N::A<>{}.f() * 10 + tf<int>(); }
+";
+    let main_reopened = "import mr;\nint main() { return run(); }\n";
+    std::fs::write(d.join("mr.cppm"), m_reopened).unwrap();
+    std::fs::write(d.join("main_mr.cpp"), main_reopened).unwrap();
+
+    for compat in [19u32, 22u32] {
+        let ll = format!("mr_{compat}.ll");
+        let compat_flag = format!("-fclang-compat={compat}");
+        ok(
+            &d,
+            &[
+                "-std=c++23",
+                &compat_flag,
+                "-x",
+                "c++-module",
+                "-S",
+                "-emit-llvm",
+                "mr.cppm",
+                "-o",
+                &ll,
+            ],
+        );
+        let ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+        let k_syms: Vec<(String, String)> = ir_defined_symbols(&ir)
+            .into_iter()
+            .map(|(p, s)| (p.split_whitespace().next().unwrap_or("").to_string(), s))
+            .collect();
+        for expected in
+            [("linkonce_odr", "_ZNK1NW2mrUlvE_clEv"), ("linkonce_odr", "_ZNK1NW2mrUlvE0_clEv")]
+        {
+            assert!(
+                k_syms.iter().any(|(l, s)| l == expected.0 && s == expected.1),
+                "compat {compat}: missing {expected:?} in {k_syms:?}"
+            );
+        }
+        let pcm = format!("mr_{compat}.pcm");
+        let mo = format!("mr_{compat}.o");
+        let uo = format!("main_mr_{compat}.o");
+        let exe = format!("run_mr_{compat}");
+        ok(
+            &d,
+            &[
+                "-std=c++23",
+                &compat_flag,
+                "-c",
+                "-x",
+                "c++-module",
+                "mr.cppm",
+                &format!("-fmodule-output={pcm}"),
+                "-o",
+                &mo,
+            ],
+        );
+        ok(
+            &d,
+            &[
+                "-std=c++23",
+                &compat_flag,
+                "-c",
+                &format!("-fmodule-file=mr={pcm}"),
+                "main_mr.cpp",
+                "-o",
+                &uo,
+            ],
+        );
+        ok(&d, &[&mo, &uo, "-o", &exe]);
+        let st = Command::new(d.join(&exe)).status().unwrap();
+        assert_eq!(st.code(), Some(12), "compat {compat}: expected exit 12");
+    }
+}
+
+/// WP-4861: BMI import (both declaration image and capsule replay) separates
+/// reopened-namespace closure streams by module attachment and seeds imported
+/// namespace closure numbers so global-module importers and module
+/// implementation units never collide with imported module closures.
+#[test]
+fn wp4861_reopened_namespace_bmi_import_lambda_numbering() {
+    let d = scratch("wp4861-reopened-ns-bmi-import");
+    let m_iface = "export module m;
+export namespace N {
+  template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } };
+  inline int fa() { return A<>{}.f(); }
+  int fa_oob() { return A<>{}.f(); }
+  template<class T = decltype([]{ return 3; })> struct C { int f() { return T{}(); } };
+  int fb();
+}
+";
+    let u_src = "import m;
+namespace N {
+  template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } };
+}
+int main() { return N::B<>{}.f() * 100 + N::fa() * 10 + N::C<>{}.f(); }
+";
+    let impl_src = "module m;
+namespace N {
+  template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } };
+  int fb() { return B<>{}.f(); }
+}
+";
+    let main_impl = "import m;\nint main() { return N::fa_oob() * 10 + N::fb(); }\n";
+    std::fs::write(d.join("m.cppm"), m_iface).unwrap();
+    std::fs::write(d.join("u.cpp"), u_src).unwrap();
+    std::fs::write(d.join("m_impl.cpp"), impl_src).unwrap();
+    std::fs::write(d.join("main_impl.cpp"), main_impl).unwrap();
+
+    for (tag, bmi_flag) in [("image", "-fkiln-bmi-image"), ("replay", "-fno-kiln-bmi-image")] {
+        let (pcm, mo) = (format!("m_{tag}.pcm"), format!("m_{tag}.o"));
+        let mf = format!("-fmodule-file=m={pcm}");
+        ok(
+            &d,
+            &[
+                "-std=c++23",
+                bmi_flag,
+                "-c",
+                "-x",
+                "c++-module",
+                "m.cppm",
+                &format!("-fmodule-output={pcm}"),
+                "-o",
+                &mo,
+            ],
+        );
+        let u_ll = format!("u_{tag}.ll");
+        ok(&d, &["-std=c++23", bmi_flag, &mf, "-S", "-emit-llvm", "u.cpp", "-o", &u_ll]);
+        let u_syms: Vec<String> =
+            ir_defined_symbols(&std::fs::read_to_string(d.join(&u_ll)).unwrap())
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect();
+        for expected in ["_ZNK1NUlvE_clEv", "_ZNK1NUlvE0_clEv", "_ZNK1NW1mUlvE_clEv"] {
+            assert!(
+                u_syms.iter().any(|s| s == expected),
+                "{tag} u.cpp: missing {expected} in {u_syms:?}"
+            );
+        }
+        let (uo, u_exe) = (format!("u_{tag}.o"), format!("u_{tag}"));
+        ok(&d, &["-std=c++23", bmi_flag, "-c", &mf, "u.cpp", "-o", &uo]);
+        ok(&d, &[&mo, &uo, "-o", &u_exe]);
+        assert_eq!(Command::new(d.join(&u_exe)).status().unwrap().code(), Some(213));
+
+        let impl_ll = format!("m_impl_{tag}.ll");
+        ok(&d, &["-std=c++23", bmi_flag, &mf, "-S", "-emit-llvm", "m_impl.cpp", "-o", &impl_ll]);
+        let impl_syms: Vec<String> =
+            ir_defined_symbols(&std::fs::read_to_string(d.join(&impl_ll)).unwrap())
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect();
+        // `fa()` consumes `UlvE_` and `fa_oob()` consumes `UlvE0_` in `m.pcm`,
+        // so `m_impl.cpp`'s `B<>` advances to `UlvE1_` in both image and replay
+        // modes without colliding with either imported closure.
+        assert!(
+            impl_syms.iter().any(|s| s == "_ZNK1NW1mUlvE1_clEv"),
+            "{tag} m_impl.cpp: expected _ZNK1NW1mUlvE1_clEv in {impl_syms:?}"
+        );
+        let (io, mio, i_exe) =
+            (format!("m_impl_{tag}.o"), format!("main_impl_{tag}.o"), format!("impl_{tag}"));
+        ok(&d, &["-std=c++23", bmi_flag, "-c", &mf, "m_impl.cpp", "-o", &io]);
+        ok(&d, &["-std=c++23", bmi_flag, "-c", &mf, "main_impl.cpp", "-o", &mio]);
+        ok(&d, &[&mo, &io, &mio, "-o", &i_exe]);
+        assert_eq!(Command::new(d.join(&i_exe)).status().unwrap().code(), Some(12));
+    }
+}

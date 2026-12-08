@@ -441,16 +441,24 @@ alias template (`ns::A<int>`) and a variable template's declared type
 `CheckTemplateIdType`, where `isFileContext()` is `TranslationUnit | Namespace`
 only, and `BuildVariableInstantiation`), while an alias template directly inside
 `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
-`export { ... }`) enters its own declaration context (unwrapping transparent
-`LinkageSpec | Export` blocks to the enclosing semantic `TranslationUnit` or
-`Namespace` for lambda numbering, closure linkage, and module-prefix mangling,
-matching `clang++-19` and deliberately diverging from `clang++-22` when
-closures inside `extern "C++" { ... }` or `export { ... }` share an enclosing
-namespace with other namespace-numbered closures, where `clang++-22` keys its
-numbering stream by the `LinkageSpec`/`Export` `DeclContext` and collides at
-`_ZNK1NUlvE_clEv`; `docs/status/deviations.md`,
+`export { ... }`) enters its own declaration context; for lambda numbering,
+closure linkage, and module-prefix mangling, kiln unwraps transparent
+`LinkageSpec | Export` blocks and keys namespace lambda numbering by the
+namespace's primary (first) declaration (`ast.first(ns)`, partitioned by
+`module_attachment` for non-anonymous namespaces in C++20 modules and seeded
+from imported BMI closures on declaration-image load so BMI image and replay
+agree). This matches `clang++-19` within a single namespace body and
+deliberately avoids symbol collisions and miscompiles in `clang++-22` (which
+keys the numbering stream by the `LinkageSpec`/`Export` `DeclContext`) and in
+both `clang++-19` and `clang++-22` across reopened namespaces (ordinary,
+inline, nested, unnamed, PCH, and C++20 module reopenings, where both clangs
+restart numbering per reopening and collide at `_ZNK1NUlvE_clEv` /
+`_ZNK1NW1mUlvE_clEv`; `docs/status/deviations.md`,
 `tests/conformance/expr.prim.lambda/alias-linkage-spec-namespace-collision-run.cpp`,
-WP-4861), and an alias template
+`reopened-namespace-alias-linkage-spec-run.cpp`,
+`reopened-namespace-closure-numbering-run.cpp`,
+`reopened-namespace-export-module-run.cpp`,
+`reopened-namespace-pch-run.cpp`, WP-4861), and an alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline

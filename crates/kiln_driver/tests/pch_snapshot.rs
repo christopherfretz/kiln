@@ -386,7 +386,7 @@ static_assert(alignof(typename [: saved :]) == 16);
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")]
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5"), Some("6")]
             .map(|policy| with_identity_component(&pch, "Itanium closure numbering", policy));
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);

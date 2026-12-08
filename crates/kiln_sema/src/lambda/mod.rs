@@ -1054,7 +1054,7 @@ impl Sema<'_, '_> {
             {
                 let ctx = outer.closure;
                 outer.exception_lambdas.push(id);
-                self.record_lambda_number(id, f, ctx, None);
+                self.record_lambda_number(id, closure, f, ctx, None);
                 return;
             }
         }
@@ -1065,20 +1065,24 @@ impl Sema<'_, '_> {
             self.lambda_numbering_context(ctx)
         };
         if let Some((key, context)) = numbering {
-            self.record_lambda_number(id, f, key, context);
+            self.record_lambda_number(id, closure, f, key, context);
         }
     }
 
     fn record_lambda_number(
         &mut self,
         id: LambdaId,
+        closure: DeclId,
         f: DeclId,
         key: DeclId,
         context: Option<DeclId>,
     ) {
         // clang `ItaniumNumberingContext::getManglingNumber` keys on the
-        // mangled <lambda-sig>.
-        let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
+        // mangled <lambda-sig>. For non-anonymous namespace-scope closures in
+        // C++20 modules, separate streams by module attachment so closures
+        // with distinct module prefixes (`W<mod>` vs global module) do not
+        // shift one another's numbers across reopened namespaces.
+        let sig = self.lambda_mangle_sig(closure, f, key, context);
         if let Some(j) = self.lambda_mangle.journal.as_mut() {
             j.push((key, sig.clone()));
         }
@@ -1088,6 +1092,56 @@ impl Sema<'_, '_> {
         let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
         m.number = number;
         m.context = context;
+    }
+
+    fn lambda_mangle_sig(
+        &self,
+        closure: DeclId,
+        f: DeclId,
+        key: DeclId,
+        context: Option<DeclId>,
+    ) -> String {
+        let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
+        if context.is_none()
+            && self.ast.modules.active
+            && self.kind_of(key) == DeclKind::Namespace
+            && !self.in_anon_namespace(key)
+            && let Some(m) = self.ast.module_attachment(closure)
+        {
+            format!("W{m}\0{sig}")
+        } else {
+            sig
+        }
+    }
+
+    fn in_anon_namespace(&self, mut ctx: DeclId) -> bool {
+        loop {
+            let n = self.ast.decls.get(ctx);
+            if n.kind() == DeclKind::Namespace && n.name() == DeclName::EMPTY {
+                return true;
+            }
+            let Some(p) = n.ctx() else { return false };
+            ctx = p;
+        }
+    }
+
+    /// Seeds `lambda_mangle.numbers` from an imported BMI closure so later
+    /// closures numbered in the same namespace (or translation unit) and
+    /// module attachment advance past already-imported mangling numbers.
+    pub(crate) fn seed_imported_lambda_number(&mut self, closure: DeclId, op: DeclId) {
+        let Some(l) = self.ast.decls.record(closure).and_then(|r| r.lambda) else { return };
+        let m = self.ast.exprs.lambdas.get(l).mangling;
+        if m.number == 0 || m.context.is_some() {
+            return;
+        }
+        let Some(parent) = self.ast.decls.get(closure).ctx() else { return };
+        let key = self.unwrap_transparent_ctx(parent);
+        if !matches!(self.kind_of(key), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return;
+        }
+        let sig = self.lambda_mangle_sig(closure, op, key, None);
+        let n = self.lambda_mangle.numbers.entry((key, sig)).or_insert(0);
+        *n = (*n).max(m.number);
     }
 
     /// The call operator's declarator and body share a numbering stream.
@@ -1264,6 +1318,9 @@ impl Sema<'_, '_> {
         while matches!(self.kind_of(ctx), DeclKind::LinkageSpec | DeclKind::Export) {
             let Some(p) = self.ast.decls.get(ctx).ctx() else { break };
             ctx = p;
+        }
+        if self.kind_of(ctx) == DeclKind::Namespace {
+            ctx = self.ast.first(ctx);
         }
         ctx
     }
