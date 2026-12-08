@@ -280,6 +280,11 @@ const COLD_USING_OWNER: u32 = 8_388_608;
 /// only on a resolved `DeclRefExpr` or `MemberExpr` (never
 /// [`super::ovlmember::OVL_MEMBER`]).
 const COLD_TEMPLATE_ID_REF: u32 = 16_777_216;
+/// A call built in a template pattern inside an immediate function context or
+/// manifestly constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+/// WP-4927): flag bit only (no payload words), only on `CallExpr`,
+/// `CXXOperatorCallExpr`, or `CXXMemberCallExpr`.
+const COLD_PATTERN_CONST_EVAL: u32 = 33_554_432;
 
 /// Expression kinds permitted to carry [`COLD_CONV_WRITTEN`].
 fn cold_conv_written_ok(k: ExprKind) -> bool {
@@ -1750,6 +1755,13 @@ pub(super) fn validate_section(
             || (e.cold & COLD_TEMPLATE_ID_REF != 0
                 && (!matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
                     || e.kind == super::ovlmember::OVL_MEMBER))
+            || (e.cold & COLD_PATTERN_CONST_EVAL != 0
+                && !matches!(
+                    k,
+                    ExprKind::CallExpr
+                        | ExprKind::CXXOperatorCallExpr
+                        | ExprKind::CXXMemberCallExpr
+                ))
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps
                 & !ExprDeps::TYPE_VALUE_INST
@@ -2316,6 +2328,9 @@ impl Writer<'_, '_, '_> {
         if let Some(&ule) = self.s.ovl.template_id_refs.get(&e) {
             cold |= COLD_TEMPLATE_ID_REF;
             v.push(Fv::E(Some(ule)));
+        }
+        if self.s.is_pattern_const_eval_call(e) {
+            cold |= COLD_PATTERN_CONST_EVAL;
         }
         cold
     }
@@ -3865,6 +3880,9 @@ impl Sema<'_, '_> {
         {
             let _ = self.ovl.template_id_refs.insert(id, ule);
         }
+        if e.cold & COLD_PATTERN_CONST_EVAL != 0 {
+            self.note_pattern_const_eval_call(id);
+        }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
@@ -4672,5 +4690,46 @@ mod tests {
         let mut bad_ovl = img.clone();
         bad_ovl.bodies.exprs[dref_idx as usize].kind = super::super::ovlmember::OVL_MEMBER;
         expect_err(&bad_ovl, "bad expression bits");
+    }
+
+    /// WP-4927: `COLD_PATTERN_CONST_EVAL` (bit 25, flag only) round-trips on
+    /// `CallExpr`, `CXXOperatorCallExpr`, and `CXXMemberCallExpr`, and is
+    /// rejected on other expression kinds.
+    #[test]
+    fn cold_pattern_const_eval_round_trip() {
+        use super::{COLD_PATTERN_CONST_EVAL, EXPR_KINDS};
+        use kiln_ast::expr::ExprKind;
+
+        let mut img = sample();
+        let ty = img.bodies.exprs[0].ty;
+        let int_kind =
+            EXPR_KINDS.iter().position(|&k| k == ExprKind::IntegerLiteral).unwrap() as u8;
+        let call_kind = EXPR_KINDS.iter().position(|&k| k == ExprKind::CallExpr).unwrap() as u8;
+        let callee_idx = 0u32;
+        img.bodies.exprs.push(ExprRec {
+            kind: call_kind,
+            bits: 0,
+            aux: 0,
+            cold: COLD_PATTERN_CONST_EVAL,
+            deps: 0,
+            ty,
+            loc: 0,
+            words: vec![callee_idx, 0],
+        });
+        let bytes = encode(&img);
+        assert_eq!(decode(&bytes).as_ref(), Ok(&img));
+
+        let mut bad = img.clone();
+        bad.bodies.exprs.push(ExprRec {
+            kind: int_kind,
+            bits: 0,
+            aux: 0,
+            cold: COLD_PATTERN_CONST_EVAL,
+            deps: 0,
+            ty,
+            loc: 0,
+            words: vec![0, 0],
+        });
+        assert_eq!(decode(&encode(&bad)).unwrap_err().0, "declaration image: bad expression bits");
     }
 }

@@ -5826,6 +5826,7 @@ instantiation unless stated.
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
     message in a constant-evaluated context, `parse_constant_expr`,
+    recording pattern calls in `ImmState::pattern_const_eval_calls`,
     template substitution keeps `sa.message` in `enter_constant_evaluated`
     in `Substituter::static_assert_decl`, and `static_assert_message_parts`
     synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
@@ -10141,7 +10142,14 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   template escalates. Direct callees are tracked in an `FxHashSet` for
   O(N) lookup, and any outermost bare shared call whose callee escalated
   to an immediate function during `mark_function_referenced` is evaluated
-  as an immediate invocation (`recheck_shared_call`). Likewise, a variable
+  as an immediate invocation (`recheck_shared_call`) unless the pattern
+  call was already built inside an immediate function context or manifestly
+  constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+  recorded in `check_immediate_invocation` and persisted in PCH snapshots
+  and BMI images via `COLD_PATTERN_CONST_EVAL`; WP-4927), in which case
+  its subtree is skipped for immediate-invocation and immediate-reference
+  rechecks (the enclosing constant expression evaluates it if and only if
+  that branch is reached). Likewise, a variable
   whose initializer folds to a non-consteval-only constant initializer
   (`fold_immediate_init`) clears pending `bad_refs` as a manifestly
   constant-evaluated context ([expr.const]/15, /17). An error taking the address of

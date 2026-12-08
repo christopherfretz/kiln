@@ -4899,12 +4899,31 @@ in `cast_written` and read back by `Exprs::unresolved_construct_type`
 `.../functional-cast-reference-type-lvalue.cpp`.
 
 A template argument and any other constant expression
-([expr.const]/2) are potentially evaluated even inside an unevaluated
-operand (`sizeof(A<f()>)`, `decltype(B<N + g()>{})`): the parser's
-`parse_constant_expr` (`enter_constant_expression`) and the template-argument
-substitution both clear the unevaluated depth for the operand, so
-odr-uses and constexpr calls in it are evaluated
-(`expr.context/template-argument-in-unevaluated-operand.cpp`).
+([expr.const]/2, [expr.const]/22) are manifestly constant-evaluated and
+potentially evaluated even inside an unevaluated operand (`sizeof(A<f()>)`,
+`decltype(B<N + g()>{})`): the parser's `parse_constant_expr`
+(`enter_constant_expression`), `parse_requires_clause` / nested requirements
+(`enter_constant_evaluated`), and template substitution
+(`Substituter::constant_operand` / `constant_expand_exprs`, plus
+`enter_constant_evaluated` for `static_assert` messages) all run inside a
+constant-evaluated context so neither shared nor dependent-rebuilt `consteval`
+or escalated immediate calls in unselected branches are evaluated as standalone
+immediate invocations. This covers template arguments, atomic constraints
+(`sat_atom_uncached`), `static_assert` conditions and messages, `case` labels,
+bit-field widths, `noexcept(expr)` and `explicit(expr)` specifiers, `alignas` /
+priority / `align_value` attributes, pack-indexing indices, `_BitInt` widths
+(in both `ci_expr_operand_ty` and `ty_node`), dependent array / vector /
+address-space bounds, array designators, enum initializers, and reflection
+splices (WP-4927;
+`expr.context/template-argument-in-unevaluated-operand.cpp`,
+`expr.const.imm/constant-evaluated-subst*.cpp`). In addition,
+`Sema::check_immediate_invocation` records every pattern call built inside an
+immediate function context or manifestly constant-evaluated operand in
+`ImmState::pattern_const_eval_calls` (carried across PCH snapshots and BMI
+declaration images via `COLD_PATTERN_CONST_EVAL`), and
+`Sema::mark_shared_expr_referenced` consults that set so shared pattern calls
+from those contexts are never rechecked as immediate invocations during
+substitution.
 
 Related non-template rules fixed with the same work (WP-1506), noted
 here because the GCC cases reaching them are template tests:

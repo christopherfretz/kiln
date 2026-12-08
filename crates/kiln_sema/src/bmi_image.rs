@@ -185,7 +185,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 183 (WP-4822) adds `COLD_TEMPLATE_ID_REF` (bit 24) carrying
 /// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
 /// overload set of an early-resolved function template-id).
-pub(crate) const IMAGE_VERSION: u32 = 183;
+/// Version 184 (WP-4927) adds `COLD_PATTERN_CONST_EVAL` (bit 25, flag only)
+/// carrying `ImmState::pattern_const_eval_calls` (pattern calls built inside
+/// an immediate function context or manifestly constant-evaluated operand).
+pub(crate) const IMAGE_VERSION: u32 = 184;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
