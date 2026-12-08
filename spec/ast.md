@@ -1792,8 +1792,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     O(n), not O(n^2). The scaling tests count work units
     (`ns_lookup::view_steps`: each own set read, each add read there,
     each declaration the conflict test puts or compares, each written
-    name and type node the stability check reads) rather than wall
-    time. The elaborated-class checks read each lexical
+    name and type node the stability check reads, and requalification's
+    written-span index construction, stabbing queries over its implicit
+    max-`hi` segment tree, and linear template-head owner sweep, WP-4784)
+    rather than relying on wall time alone. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
