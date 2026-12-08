@@ -146,6 +146,13 @@ pub(crate) fn step(n: usize) {
     STEPS.with(|s| s.set(s.get().saturating_add(n as u64)));
 }
 
+/// Records `n` work units toward [`view_steps`] from sibling crates (such as
+/// requalification span indexing and interval queries).
+#[doc(hidden)]
+pub fn record_view_steps(n: usize) {
+    step(n);
+}
+
 /// The work units the counterfactual lookups on this thread have done
 /// since the last call, which resets the count: each namespace whose own
 /// set is read, each `add` read there, each declaration put in or
@@ -1290,6 +1297,11 @@ pub(crate) struct View<'a, 'c> {
     /// under each name, built lazily on first declaring elaborated-type-specifier
     /// check under `Friends::Detached` (WP-4086).
     ns_name_presence: OnceCell<HashMap<DeclName, NsNamePresence>>,
+    /// Distinct function redeclaration chains (`ast.first`) declared under each
+    /// non-empty name across all scopes of the unit, built lazily on first
+    /// deduced-parameter view proof (WP-4782, rule N). Any instantiated
+    /// function marks its name `Many`.
+    fn_name_census: OnceCell<HashMap<DeclName, NsNamePresence>>,
     /// Added declarations (direct and carried by added classes) whose entity
     /// carries at least one written or inherited default argument, indexed
     /// once per view by `(scope, first_decl)` (WP-4776).
@@ -1299,10 +1311,10 @@ pub(crate) struct View<'a, 'c> {
     entity_has_default: RefCell<HashMap<DeclId, bool>>,
 }
 
-/// How many distinct canonical entities (`ast.first(d)`) appear under a name
-/// across all namespace-scope lookup tables of the unit (WP-4086).
+/// How many distinct canonical entities appear under a name (`One(entity)` or
+/// `Many`; WP-4086, WP-4782).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NsNamePresence {
+pub(super) enum NsNamePresence {
     /// Exactly one canonical entity appears under this name.
     One(DeclId),
     /// Two or more distinct canonical entities appear under this name.
@@ -1750,6 +1762,7 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
+            fn_name_census: OnceCell::new(),
             default_arg_adds: OnceCell::new(),
             entity_has_default: RefCell::default(),
         })
@@ -4960,6 +4973,45 @@ impl<'a, 'c> View<'a, 'c> {
         })
     }
 
+    /// Lazy census of distinct function redeclaration chains (`ast.first`)
+    /// across all scopes of the unit, by non-empty `DeclName` (WP-4782, rule N).
+    /// Instantiated functions (such as non-template hidden friends instantiated
+    /// from a class-template pattern) are never collapsed into their pattern
+    /// and always mark their name `Many`.
+    fn fn_name_census(&self) -> &HashMap<DeclName, NsNamePresence> {
+        let ast = self.ast;
+        self.fn_name_census.get_or_init(|| {
+            let mut map: HashMap<DeclName, NsNamePresence> = HashMap::new();
+            for d in ast.decls.ids() {
+                step(1);
+                let node = ast.decls.get(d);
+                let kind = node.kind();
+                if !kind.is_function() && kind != DeclKind::FunctionTemplate {
+                    continue;
+                }
+                let name = node.name();
+                if name.is_empty() {
+                    continue;
+                }
+                let first = ast.first(d);
+                if ast.instantiated_from(d).is_some() || ast.instantiated_from(first).is_some() {
+                    map.insert(name, NsNamePresence::Many);
+                    continue;
+                }
+                map.entry(name)
+                    .and_modify(|slot| {
+                        if let NsNamePresence::One(prev) = *slot
+                            && prev != first
+                        {
+                            *slot = NsNamePresence::Many;
+                        }
+                    })
+                    .or_insert(NsNamePresence::One(first));
+            }
+            map
+        })
+    }
+
     /// Table A for written reference `wref` of a signature, found entity
     /// `entity`: matched by role and lookup kind (no arm accepts by
     /// default), then CONTENT for a name after a class qualifier
@@ -6777,6 +6829,7 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     for body in self.class_bodies(c) {
                         for m in ast.members(body) {
+                            step(1);
                             let md = ast.decls.get(m);
                             if md.has(DeclFlags::IMPLICIT) {
                                 continue;
@@ -7534,6 +7587,7 @@ impl<'a, 'c> View<'a, 'c> {
         if !self.cf.add.is_empty() {
             let mut uds: HashSet<(NsRef, DeclId)> = HashSet::new();
             for &(raw_t, d) in self.cf.add {
+                step(1);
                 let t = self.norm(raw_t);
                 let kind = ast.decls.get(d).kind();
                 let using = match kind {
@@ -7581,6 +7635,7 @@ impl<'a, 'c> View<'a, 'c> {
                 } else {
                     'friends: for (&(holder, name), list) in &friends.by_name {
                         for &fr in list {
+                            step(1);
                             if fr.side == Side::Specialization
                                 || (self.dest_conflict(holder, name, fr.decl, &[fr.decl], fr.side)
                                     && !self.harmless_friend_redecl(holder, name, fr))

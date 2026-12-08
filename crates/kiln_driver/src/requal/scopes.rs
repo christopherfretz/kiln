@@ -8,6 +8,7 @@ use kiln_ast::decl_extents::DeclExtent;
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclNameKind;
+use kiln_ast::ns_lookup::record_view_steps;
 use kiln_ast::types::{ExcSpec, Nns};
 use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, WrittenRef};
 use kiln_ast::{Ast, DeclId};
@@ -338,23 +339,28 @@ pub(super) fn written_parameter_shadow(
     let ast = session.ast;
     let sm = session.sm;
     let scopes = session.written_template_scopes.get_or_init(|| {
-        let declarations = Positions::new(sm, ast.decl_extents.iter().map(|(_, e)| (e.full, *e)));
+        let mut heads: Vec<_> = ast
+            .templates
+            .param_lists()
+            .map(|head| (sm.expansion_loc(head.template_loc), head))
+            .collect();
+        if heads.is_empty() {
+            return Positions::empty();
+        }
+        heads.sort_unstable_by_key(|&(at, _)| at);
+        let declarations =
+            Positions::new(sm, ast.decl_extents.iter().map(|(_, e)| (e.full, e.full)));
         let mut scopes = Vec::new();
-        for head in ast.templates.param_lists() {
-            let at = sm.expansion_loc(head.template_loc);
-            let Some((_, owner)) = declarations.at(sm, at).min_by(|(a, _), (b, _)| {
-                tu_cmp(sm, b.lo, a.lo).then_with(|| tu_cmp(sm, a.hi, b.hi))
-            }) else {
-                continue;
-            };
+        declarations.visit_innermost_sorted(sm, &heads, |_, head, owner_full| {
             for param in ast.lists.iter::<DeclId>(head.params) {
+                record_view_steps(1);
                 let Some(name) = ast.decls.get(param).name().as_ident() else { continue };
                 let Some(extent) = ast.decl_extent(param) else { continue };
-                if contains(sm, owner.full, sm.expansion_loc(extent.full.lo)) {
-                    scopes.push((Span::new(extent.full.hi, owner.full.hi), name));
+                if contains(sm, owner_full, sm.expansion_loc(extent.full.lo)) {
+                    scopes.push((Span::new(extent.full.hi, owner_full.hi), name));
                 }
             }
-        }
+        });
         Positions::new(sm, scopes)
     });
     scopes.at(sm, at).any(|(_, name)| leaders.contains(&Some(name)))
