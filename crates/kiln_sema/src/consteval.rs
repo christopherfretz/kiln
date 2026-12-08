@@ -70,6 +70,11 @@ pub(crate) struct ImmPending {
     /// `DeclRefExpr`s naming an immediate function, not (yet) known to
     /// be the callee of an immediate invocation.
     refs: Vec<ExprId>,
+    /// Subset of [`ImmPending::refs`] that are shared pattern nodes from
+    /// [`Sema::mark_shared_expr_referenced`]: escalating an instantiation
+    /// on one must not set `ExprFlags::IMMEDIATE_ESCALATING` on the shared
+    /// pattern node so later instantiations see the same unflagged pattern.
+    shared_refs: Vec<ExprId>,
     /// Depth of manifestly constant-evaluated contexts ([expr.const]/22)
     /// entered by the parser.
     const_eval: u32,
@@ -192,6 +197,7 @@ struct DefaultInv {
 pub(crate) struct OuterImm {
     candidates: Vec<(ExprId, DeclId)>,
     refs: Vec<ExprId>,
+    shared_refs: Vec<ExprId>,
     default_uses: Vec<DefaultUse>,
     prefolded: Vec<(ExprId, Result<ConstValueId, EvalFailure>)>,
 }
@@ -419,6 +425,7 @@ impl Sema<'_, '_> {
         let inner = std::mem::take(&mut self.imm.pending);
         pending.candidates.extend(inner.candidates);
         pending.refs.extend(inner.refs);
+        pending.shared_refs.extend(inner.shared_refs);
         pending.default_uses.extend(inner.default_uses);
         if immediate.is_none() {
             pending.const_eval = inner.const_eval;
@@ -462,13 +469,16 @@ impl Sema<'_, '_> {
         let (keep, refs) =
             std::mem::take(&mut p.refs).into_iter().partition(|r| inside.contains(r));
         p.refs = keep;
+        let (keep, shared_refs) =
+            std::mem::take(&mut p.shared_refs).into_iter().partition(|r| inside.contains(r));
+        p.shared_refs = keep;
         let (keep, default_uses) =
             std::mem::take(&mut p.default_uses).into_iter().partition(|u| inside.contains(&u.expr));
         p.default_uses = keep;
         let (keep, prefolded) =
             std::mem::take(&mut p.prefolded).into_iter().partition(|c| inside.contains(&c.0));
         p.prefolded = keep;
-        OuterImm { candidates, refs, default_uses, prefolded }
+        OuterImm { candidates, refs, shared_refs, default_uses, prefolded }
     }
 
     /// Returns what [`Sema::set_aside_outer_immediates`] set aside to the
@@ -477,6 +487,7 @@ impl Sema<'_, '_> {
         let p = &mut self.imm.pending;
         p.candidates.extend(out.candidates);
         p.refs.extend(out.refs);
+        p.shared_refs.extend(out.shared_refs);
         p.default_uses.extend(out.default_uses);
         p.prefolded.extend(out.prefolded);
     }
@@ -856,13 +867,20 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The callee `DeclRefExpr` of call `call`, if any (ignoring implicit
+    /// casts and parentheses, so direct calls `a<int>(x)` and `(a<int>)(x)`
+    /// are not mistaken for taking `a<int>`'s address).
+    pub(crate) fn call_callee_ref(&self, call: ExprId) -> Option<ExprId> {
+        let r = self.ignore_implicit_for_imm(self.ast.exprs.callee(call));
+        (self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr).then_some(r)
+    }
+
     /// The callee `DeclRefExpr` of the immediate invocation `c`, if any.
     pub(crate) fn invocation_callee_ref(&self, c: ExprId) -> Option<ExprId> {
         let e = self.ignore_implicit_for_imm(self.ast.exprs.operand(c));
         match self.ast.exprs.get(e).kind() {
             ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr | ExprKind::CXXMemberCallExpr => {
-                let r = self.ignore_implicit_for_imm(self.ast.exprs.callee(e));
-                (self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr).then_some(r)
+                self.call_callee_ref(e)
             }
             _ => None,
         }
@@ -1027,6 +1045,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [`Sema::note_immediate_ref_if_fn`] for a shared pattern node `e`
+    /// visited by [`Sema::mark_shared_expr_referenced`] (WP-4844).
+    pub(crate) fn note_shared_immediate_ref_if_fn(&mut self, e: ExprId, d: DeclId) {
+        let before = self.imm.pending.refs.len();
+        self.note_immediate_ref_if_fn(e, d);
+        if self.imm.pending.refs.len() > before && !self.imm.pending.shared_refs.contains(&e) {
+            self.imm.pending.shared_refs.push(e);
+        }
+    }
+
+    /// [`Sema::note_immediate_ref`] for a shared pattern node `e` visited by
+    /// [`Sema::mark_shared_expr_referenced`] (WP-4844).
+    pub(crate) fn note_shared_immediate_ref(&mut self, e: ExprId, d: DeclId) {
+        if !self.immediate_exempt() {
+            self.note_shared_immediate_ref_if_fn(e, d);
+        }
+    }
+
     /// A reference `e` to function `d`: recorded when `d` is immediate
     /// and `e` is not exempt ([expr.const]/17).
     pub(crate) fn note_immediate_ref(&mut self, e: ExprId, d: DeclId) {
@@ -1040,6 +1076,9 @@ impl Sema<'_, '_> {
     pub(crate) fn forget_immediate_ref(&mut self, e: ExprId) {
         if let Some(i) = self.imm.pending.refs.iter().rposition(|&x| x == e) {
             self.imm.pending.refs.remove(i);
+        }
+        if let Some(i) = self.imm.pending.shared_refs.iter().rposition(|&x| x == e) {
+            self.imm.pending.shared_refs.remove(i);
         }
     }
 
@@ -1084,15 +1123,18 @@ impl Sema<'_, '_> {
     pub(crate) fn finish_immediate_parts(&mut self, parts: &[ExprId]) {
         let candidates = std::mem::take(&mut self.imm.pending.candidates);
         let refs = std::mem::take(&mut self.imm.pending.refs);
+        let shared_refs = std::mem::take(&mut self.imm.pending.shared_refs);
         let uses = std::mem::take(&mut self.imm.pending.default_uses);
         for &e in parts {
             self.imm.pending.candidates.clone_from(&candidates);
             self.imm.pending.refs.clone_from(&refs);
+            self.imm.pending.shared_refs.clone_from(&shared_refs);
             self.imm.pending.default_uses.clone_from(&uses);
             self.finish_immediate_invocations(e);
         }
         self.imm.pending.candidates.clear();
         self.imm.pending.refs.clear();
+        self.imm.pending.shared_refs.clear();
         self.imm.pending.default_uses.clear();
     }
 
@@ -1468,6 +1510,7 @@ impl Sema<'_, '_> {
         }
         let candidates = std::mem::take(&mut self.imm.pending.candidates);
         let refs = std::mem::take(&mut self.imm.pending.refs);
+        let shared_refs = std::mem::take(&mut self.imm.pending.shared_refs);
         if default_init {
             self.finish_default_init(e, candidates, &uses);
             return;
@@ -1581,7 +1624,7 @@ impl Sema<'_, '_> {
         if self.reflection && var.is_some_and(|v| self.is_constexpr_var(v)) {
             bad_refs.clear();
         }
-        self.check_immediate_refs(bad_refs, escalating);
+        self.check_immediate_refs(bad_refs, &shared_refs, escalating);
         self.check_default_uses(uses, e, var, escalating);
         self.imm.default_use_locs.clear();
         self.imm.early_defaults.clear();
@@ -1637,7 +1680,12 @@ impl Sema<'_, '_> {
     /// The references to immediate functions outside every immediate
     /// invocation ([expr.const]/18): each escalates `escalating`, or is
     /// an error.
-    fn check_immediate_refs(&mut self, bad_refs: Vec<ExprId>, escalating: Option<DeclId>) {
+    fn check_immediate_refs(
+        &mut self,
+        bad_refs: Vec<ExprId>,
+        shared_refs: &[ExprId],
+        escalating: Option<DeclId>,
+    ) {
         for r in bad_refs {
             // Already immediate-escalating (an instantiation's copy of a
             // pattern's reference): clang skips it.
@@ -1647,7 +1695,11 @@ impl Sema<'_, '_> {
             let d = self.ast.exprs.decl(r);
             let loc = self.begin_loc(r);
             if let Some(g) = escalating {
-                self.ast.exprs.set_immediate_escalating(r);
+                // Do not mutate a shared pattern node: other instantiations
+                // of the same template share it and must escalate too (WP-4844).
+                if !shared_refs.contains(&r) {
+                    self.ast.exprs.set_immediate_escalating(r);
+                }
                 self.escalate(
                     g,
                     Escalation {
@@ -1916,6 +1968,7 @@ impl ImmState {
                 "pending",
                 !(p.candidates.is_empty()
                     && p.refs.is_empty()
+                    && p.shared_refs.is_empty()
                     && p.const_eval == 0
                     && p.var_init.is_none()
                     && !p.var_defer

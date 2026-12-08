@@ -1536,8 +1536,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // the instantiation (`s.template f<&C::g>()` in a generic
             // lambda converted `&C::g` in a dependent context; clang's
             // `TransformDeclRefExpr` marks a kept node referenced).
+            // Template arguments are manifestly constant-evaluated, so
+            // marking them must not queue pending immediate-function refs
+            // outside an enclosing full-expression.
             if let ArgView::Expr { expr, .. } = a.view() {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(expr);
+                self.sema.exit_constant_evaluated(None);
             }
             // A canonical non-dependent expression argument (the `2` of a
             // dependent `Arr<T, 2>` in a conversion-function-id's
@@ -1547,7 +1552,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if let ArgView::Profile(p) = a.view()
                 && let Some(e) = self.sema.ast.types.profile_expr(p)
             {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(e);
+                self.sema.exit_constant_evaluated(None);
                 return Ok(self.sema.ast.builder().template_arg_expr(e));
             }
             return Ok(a);

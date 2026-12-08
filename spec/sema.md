@@ -10122,7 +10122,17 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   flagged `immediate-escalating` (an address taken outside an immediate
   invocation, not an invocation's callee) escalates the instantiation
   too (`recheck_shared_ref`, reason "evaluates the address of"); clang
-  19 neither escalates nor diagnoses it. An error taking the address of
+  19 neither escalates nor diagnoses it. A shared `DeclRefExpr` not
+  flagged in the pattern, not a direct call callee, not inside a shared
+  `ConstantExpr`, and not deferred as a retargetable root is checked
+  with `note_shared_immediate_ref` *after* `mark_function_referenced`
+  has instantiated (and potentially escalated) its target (WP-4844), so
+  non-root `&a<int>` / `a<int>` / `&S::m<int>`, deferred `consteval`
+  template-ids, and escalating class-template members are diagnosed or
+  escalate the enclosing immediate-escalating instantiation; shared
+  pattern nodes tracked in `ImmPending::shared_refs` never have
+  `IMMEDIATE_ESCALATING` mutated on them so every specialization of the
+  template escalates. An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared

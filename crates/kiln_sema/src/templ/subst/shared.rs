@@ -54,7 +54,7 @@ impl Sema<'_, '_> {
             && self.ast.decls.function(d).is_some()
         {
             if let Some(ule) = defer_ule {
-                self.defer_template_id_use(ule, x, d, loc, kind == ExprKind::DeclRefExpr);
+                self.defer_shared_template_id_use(ule, x, d, loc, kind == ExprKind::DeclRefExpr);
             } else {
                 self.mark_function_referenced(d, loc);
             }
@@ -126,6 +126,50 @@ impl Sema<'_, '_> {
         self.ovl.template_id_refs.get(&r).map(|&u| (r, u))
     }
 
+    /// Checks a non-deferred, non-callee shared `DeclRefExpr` outside any
+    /// shared `ConstantExpr` for immediate-function escalation after
+    /// `mark_function_referenced` has instantiated its target (WP-4844).
+    fn check_shared_immediate_ref(&mut self, x: ExprId) {
+        if self.ast.exprs.get(x).has(ExprFlags::IMMEDIATE_ESCALATING) {
+            self.recheck_shared_ref(x);
+        } else {
+            let d = self.ast.exprs.decl(x);
+            self.note_shared_immediate_ref(x, d);
+        }
+    }
+
+    /// Replays default arguments/member initializers and collects vararg and
+    /// `diagnose_if` rechecks on the direct children `kids` of a shared call,
+    /// construction, or initializer list `x`.
+    fn note_shared_call_kids(
+        &mut self,
+        x: ExprId,
+        kind: ExprKind,
+        loc: Loc,
+        kids: &[ExprId],
+        varargs: &mut Vec<(ExprId, u8)>,
+        diagnose_ifs: &mut Vec<ExprId>,
+    ) {
+        let at = match kind {
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
+                Some(self.begin_loc(self.ast.exprs.callee(x)))
+            }
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => Some(loc),
+            ExprKind::InitListExpr => self.ast.exprs.end_loc(x),
+            _ => None,
+        };
+        let Some(at) = at else { return };
+        if !self.vararg_recheck.is_empty() && kind != ExprKind::InitListExpr {
+            varargs
+                .extend(kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (*k, c))));
+        }
+        if !self.diagnose_if_recheck.is_empty() && kind != ExprKind::InitListExpr {
+            diagnose_ifs
+                .extend(kids.iter().copied().filter(|k| self.diagnose_if_recheck.contains_key(k)));
+        }
+        self.note_default_uses(kids, at);
+    }
+
     /// Marks the functions that the shared expression `e` odr-uses
     /// referenced (which defines or instantiates them on use), warns
     /// again about its null dereferences ([`Sema::reissue_null_derefs`]),
@@ -143,13 +187,22 @@ impl Sema<'_, '_> {
         let mut derefs = Vec::new();
         let mut varargs = Vec::new();
         let mut diagnose_ifs = Vec::new();
-        // The callees of the immediate invocations (not references).
+        // The callees of direct calls and immediate invocations (not
+        // address-taking references).
         let mut callees = Vec::new();
+        // Stack depths of enclosing shared `ConstantExpr`s: descendants
+        // popped at `stack.len() >= len` are inside an immediate invocation
+        // or manifestly constant-evaluated expression.
+        let mut imm_ctx_below: Vec<usize> = Vec::new();
         let mut compares = Vec::new();
         let recompare = !self.null_compare_rewarn.is_empty();
         let retargetable = self.retargetable_root_template_id(e);
         let mut stack = self.take_walk_stack(e);
         while let Some(x) = stack.pop() {
+            while imm_ctx_below.last().is_some_and(|&len| stack.len() < len) {
+                imm_ctx_below.pop();
+            }
+            let in_imm_ctx = !imm_ctx_below.is_empty();
             let kind = self.ast.exprs.get(x).kind();
             let loc = self.eloc(x);
             if recompare && self.null_compare_rewarn.contains_key(&x) {
@@ -167,11 +220,19 @@ impl Sema<'_, '_> {
                 | ExprKind::LambdaExpr => continue,
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let defer_ule = retargetable.and_then(|(r, u)| (r == x).then_some(u));
-                    if kind == ExprKind::DeclRefExpr && !callees.contains(&x) && defer_ule.is_none()
-                    {
-                        self.recheck_shared_ref(x);
-                    }
                     self.reference_shared_name(x, kind, loc, defer_ule, &mut stack);
+                    if kind == ExprKind::DeclRefExpr
+                        && !in_imm_ctx
+                        && !callees.contains(&x)
+                        && defer_ule.is_none()
+                    {
+                        self.check_shared_immediate_ref(x);
+                    }
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXMemberCallExpr => {
+                    callees.extend(self.call_callee_ref(x));
                 }
                 ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                     let c = self.ast.exprs.constructor(x);
@@ -192,6 +253,7 @@ impl Sema<'_, '_> {
                 ExprKind::ConstantExpr => {
                     callees.extend(self.invocation_callee_ref(x));
                     self.recheck_shared_invocation(x);
+                    imm_ctx_below.push(stack.len());
                 }
                 ExprKind::CXXDeleteExpr => self.mark_delete_referenced(x, loc),
                 _ => {}
@@ -199,31 +261,14 @@ impl Sema<'_, '_> {
             // The children, pushed onto the stack: `stack[base..]`.
             let base = stack.len();
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
-            let kids = &stack[base..];
-            // The default arguments and member initializers it uses are
-            // used again here: their immediate invocations are evaluated
-            // (clang's rebuilt `CXXDefaultArgExpr`/`CXXDefaultInitExpr`).
-            let at = match kind {
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr => Some(self.begin_loc(self.ast.exprs.callee(x))),
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => Some(loc),
-                ExprKind::InitListExpr => self.ast.exprs.end_loc(x),
-                _ => None,
-            };
-            if let Some(at) = at {
-                if !self.vararg_recheck.is_empty() && kind != ExprKind::InitListExpr {
-                    varargs.extend(
-                        kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (*k, c))),
-                    );
-                }
-                if !self.diagnose_if_recheck.is_empty() && kind != ExprKind::InitListExpr {
-                    diagnose_ifs.extend(
-                        kids.iter().copied().filter(|k| self.diagnose_if_recheck.contains_key(k)),
-                    );
-                }
-                self.note_default_uses(kids, at);
-            }
+            self.note_shared_call_kids(
+                x,
+                kind,
+                loc,
+                &stack[base..],
+                &mut varargs,
+                &mut diagnose_ifs,
+            );
         }
         self.put_walk_stack(stack);
         if !derefs.is_empty() {
