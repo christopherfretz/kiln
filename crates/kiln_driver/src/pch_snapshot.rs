@@ -347,7 +347,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
 /// Version 276 (WP-4833) adds `VarData::local_index` (`Ast::local_index`).
-pub(crate) const FORMAT_VERSION: u32 = 276;
+/// Version 277 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
+pub(crate) const FORMAT_VERSION: u32 = 277;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -8475,6 +8475,164 @@ Bad<S> x;
     );
 }
 
+/// WP-4825 (`spec/ast.md` §18.9.4, §18.14): `using typename T::In;` + `In::k`
+/// and `In::template Rebind<U>::m` reached through member-template defaults
+/// round-trip with exact parity (zero `spec-miss`, `unaccounted=0`, and
+/// `UsingShadow` member routes) through both PCH snapshots and native BMI
+/// declaration images.
+#[test]
+#[allow(clippy::too_many_lines, reason = "PCH snapshot and BMI image parity test")]
+fn wp4825_unresolved_using_typename_qualifier_round_trips_pch_and_bmi() {
+    let shared = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    template <class X> struct Rebind { static constexpr int m = 9; };
+  };
+};
+template <class T>
+struct Box : T {
+  using typename T::In;
+  template <class U, int N = sizeof(U) + In::k>
+  struct MemDep { static constexpr int v = N; };
+  template <class U, int N = In::template Rebind<U>::m>
+  struct MemRebind { static constexpr int v = N; };
+};
+";
+    let pch_header = format!("{shared}inline Box<Base> inst_in_pch;\n");
+    let consumer = "\
+int a = Box<Base>::MemDep<char>::v;
+int b = Box<Base>::MemRebind<char>::v;
+";
+
+    // 1. PCH snapshot parity (including pre-instantiated Box<Base> in PCH).
+    let pch_dir = scratch("wp4825-pch");
+    std::fs::write(pch_dir.join("h.h"), &pch_header).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), consumer).unwrap();
+    let made = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+    assert!(!via_pch.stdout.contains("spec-miss  "), "{}", via_pch.stdout);
+    assert!(via_pch.stdout.contains("census-spec-misses 0\n"), "{}", via_pch.stdout);
+    assert!(via_pch.stdout.contains("routes=member(Box<Base>@"), "{}", via_pch.stdout);
+    assert!(via_pch.stdout.contains("unaccounted=0"), "{}", via_pch.stdout);
+    assert!(!via_pch.stdout.contains("unaccounted-misses"), "{}", via_pch.stdout);
+
+    // 2. Native BMI declaration image carry (type-form `typename In::type`
+    // in member `DefaultArg` and `Alias` templates exported via declaration image).
+    let bmi_shared = "\
+struct Base {
+  struct In {
+    using type = int;
+  };
+};
+template <class, int> struct P {};
+template <class T>
+struct Box : T {
+  using typename T::In;
+  template <class U, class V = P<typename In::type, (int)sizeof(U)>>
+  struct MemType {};
+  template <class U>
+  using AliasType = P<typename In::type, (int)sizeof(U)>;
+};
+";
+    let bmi_consumer = "\
+Box<Base>::MemType<char> d;
+Box<Base>::AliasType<char> e;
+";
+    let bmi_dir = scratch("wp4825-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4825_m.cppm"),
+        format!("export module wp4825_m;\nexport {{\n{bmi_shared}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), format!("import wp4825_m;\n{bmi_consumer}"))
+        .unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4825_m.cppm",
+            "-o",
+            "wp4825_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fmodule-file=wp4825_m=wp4825_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4825_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    assert!(!via_img.stdout.contains("spec-miss  "), "{}", via_img.stdout);
+    assert!(via_img.stdout.contains("census-spec-misses 0\n"), "{}", via_img.stdout);
+    assert!(via_img.stdout.contains("routes=member(Box<Base>@"), "{}", via_img.stdout);
+    assert!(!via_img.stdout.contains("unaccounted-misses"), "{}", via_img.stdout);
+    assert!(via_img.stdout.contains("unaccounted=0"), "{}", via_img.stdout);
+}
+
 /// WP-4815 / WP-4829 (`[temp.alias]`, `[temp.param]`, `spec/ast.md` §18.14.11):
 /// verifier-only shadow re-substitutions of cached dependent alias expansions
 /// (`KILN_VERIFY_WRITTEN_REFS=1`) must not bump `withheld-run`, any other census

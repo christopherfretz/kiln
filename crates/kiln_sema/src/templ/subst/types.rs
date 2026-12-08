@@ -135,6 +135,14 @@ impl Substituter<'_, '_, '_> {
         self.ty_with_use(q, loc, TypeUse::Type)
     }
 
+    /// Substitutes a type appearing as a nested-name-specifier component
+    /// (`In::k`, `typename In::type`, `T::template X<args>::`). Its
+    /// written-reference row lives on the qualifier entry
+    /// (`note_written_spec_qualifiers`), not a standalone type node (WP-4825).
+    pub(super) fn nns_ty(&mut self, q: QualType, loc: Loc) -> SubstResult<QualType> {
+        self.ty_with_use(q, loc, TypeUse::Qualifier { rebuilt_prefix: None })
+    }
+
     /// Substitutes a `T::template X<args>::` qualifier component. When its
     /// embedded qualifier is the same as the component's outer prefix, both
     /// represent one written occurrence and use the same rebuilt qualifier.
@@ -769,7 +777,11 @@ impl Substituter<'_, '_, '_> {
                     Some(n) => Some(self.nns(n, loc)?),
                     None => None,
                 };
-                let named = self.ty(named, loc)?;
+                let named_use = match use_ {
+                    TypeUse::Type => TypeUse::Type,
+                    TypeUse::Qualifier { .. } => TypeUse::Qualifier { rebuilt_prefix: None },
+                };
+                let named = self.ty_with_use(named, loc, named_use)?;
                 Ok(self.sema.ast.types.elaborated(keyword, nns, named))
             }
             TypeView::TemplateSpecialization { name, args, underlying, alias } => {
@@ -860,8 +872,11 @@ impl Substituter<'_, '_, '_> {
                 }
                 // What the name names in this specialization: the
                 // declaration the using-declaration's shadow stands for
-                // (spec/ast.md §18.9.4).
-                if self.sema.ast.written_refs.has_pattern_nodes() {
+                // (spec/ast.md §18.9.4). As a qualifier component (`In::k`),
+                // its row belongs to the qualifier entry written by
+                // `note_written_spec_qualifiers`, not a standalone type node
+                // (WP-4825).
+                if matches!(use_, TypeUse::Type) && self.sema.ast.written_refs.has_pattern_nodes() {
                     let s = self.sema.ast.using_shadows(i).next();
                     let e = s.map(|s| self.sema.ast.strip_shadow(s));
                     let at = self.written(WrittenKey::Type(q), loc);
@@ -1585,6 +1600,9 @@ impl Substituter<'_, '_, '_> {
         let no_kw = std::mem::take(&mut self.dtor_template_name);
         let Ok(ctx) = self.nns_context(n, loc) else { return Err(None) };
         let found = self.sema.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
+        if self.sema.diagnose_member_ambiguity(&found, name, loc) {
+            return Err(None);
+        }
         let Some(&d) = found.decls.first() else {
             let d = self
                 .sema

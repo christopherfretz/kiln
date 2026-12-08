@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 276)
+u32 FORMAT_VERSION                      little-endian (now 277)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -319,6 +319,9 @@ ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
 still-dependent pattern origins (`stmt_pattern_origins`),
 `TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
 in `WrittenRefsSection` (spec/ast.md §18.15).
+
+Version 277 (WP-3930) adds `DeclExtent::locus`, the exact
+point-of-declaration token location (spec/ast.md §4.6).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
