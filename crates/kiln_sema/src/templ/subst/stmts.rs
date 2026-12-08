@@ -681,6 +681,7 @@ impl Substituter<'_, '_, '_> {
         }
         let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
         if let Some(v) = v {
+            self.copy_local_index(v, d);
             self.locals.insert(d, super::DeclOrPack::Decl(v));
             self.note_active_fn_local(v);
         }
@@ -897,6 +898,7 @@ impl Substituter<'_, '_, '_> {
                 let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else {
                     return Err(SubstFail);
                 };
+                self.copy_local_index(v, lv);
                 (ds, v)
             };
             self.locals.insert(lv, super::DeclOrPack::Decl(v));

@@ -3407,15 +3407,16 @@ impl Writer<'_, '_, '_> {
             VarEvalState::Value(c) => self.cnst(c)?.unwrap_or(NONE),
             VarEvalState::Evaluating => return Err("a variable under evaluation"),
         };
+        let local_index = vd.local_index;
         if let Some(e) = vd.init {
             // WP-1344: a pattern's static data member's, as a section.
             if let Some(i) = self.static_init_section(d, e) {
                 let spec = bits | super::specinit::INIT_SECT;
-                return Ok(Payload::Var { ty, spec, init: i, eval });
+                return Ok(Payload::Var { ty, spec, init: i, eval, local_index });
             }
             self.bs.roots.push(Root::Init(rec, e));
         }
-        Ok(Payload::Var { ty, spec: bits, init: NONE, eval })
+        Ok(Payload::Var { ty, spec: bits, init: NONE, eval, local_index })
     }
 }
 

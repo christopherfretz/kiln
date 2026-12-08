@@ -680,7 +680,7 @@ bit 25 of the function specifier bits (`IMAGE_VERSION` 83). Pinned by `crates/ki
 `exception_spec_computed_vs_written`.
 
 ```rust
-struct VarData {                    // 24 bytes
+struct VarData {                    // 28 bytes
     redecl: Redecl,
     init: Option<ExprId>,
     spec: VarSpec,                  // u32: storage(3) tls(2) init_style(2: c/call/list/paren-list) constexpr(1) constinit(1)
@@ -689,7 +689,24 @@ struct VarData {                    // 24 bytes
                                     //   static_init_fact(8, bits 16-23, §25.3; not in module images)
     eval: VarEval,                  // u32, §9.2: 0 NotEvaluated | MAX Evaluating | MAX-1 NotConstant | else ConstValueId
     templ: TemplLink,
+    local_index: u32,               // 0-based local object index (WP-4833), or VarData::NO_LOCAL_INDEX (u32::MAX)
 }
+```
+
+**Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a user-declared block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
+- **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
+- **Per-function scoping.** Each function body, member function body (including methods of local classes), and lambda call operator body maintains its own independent 0-based counter (`FnState::next_local_index`). Locals inside a lambda or local-class member function start at `0` for that call operator or method and do not advance the enclosing function's counter.
+- **Instantiation stability.** Every instantiated block-scope variable copies `local_index` from its pattern variable (`Substituter::copy_local_index`) rather than recounting in the instantiation. Consequently, a variable has the same `local_index` in its pattern and in every specialization (including multi-level generic lambdas and nested templates), and `if constexpr` discarded branches or `template for` expansions never shift the `local_index` of following variables.
+- **Included (`Some(idx)`):** user-declared block-scope variables (`DeclKind::Var` with function/method/lambda semantic context, excluding block-scope `extern` declarations): automatic, `static`, `thread_local`, `constexpr`, and `constinit` locals in any block or nested block; init-statement variables (`if`/`switch`/`for`/range-`for`); condition variables (`if`/`while`/`switch`/`for`); range-based `for` user loop variables; structured-binding decomposition variables (`DeclArena::is_decomposition`, clang's `DecompositionDecl`); `catch`-handler exception variables (named and unnamed); and block-scope anonymous union unnamed objects.
+- **Structured bindings.** `DeclKind::Binding` returns `None`; a structured binding `b` is identified stably as `(ast.local_index(ast.decls.binding_decomp(b)?), pos)` where `pos` is `b`'s 0-based position in `ast.decls.decomp_bindings(decomp)`.
+- **Excluded (`None`; do not advance the counter):** non-variables; function and template parameters (`ParmVar` / `ImplicitParam`, which already carry `index` + `scope_depth`); `Binding` decls; namespace-scope and global variables; class fields and static data members; variable template specializations; block-scope `extern` declarations (`VarStorage::Extern` / single-line `extern "C"`, which refer to namespace-scope entities); and all compiler-synthesized or non-block-body implicit variables:
+  - range-based `for` implicit variables (`__range`, `__begin`, `__end`: `__begin`/`__end` exist only once the range is non-dependent);
+  - tuple-like structured-binding per-binding holding variables (`DeclArena::binding_var` / `AstBuilder::holding_var`: created only once the decomposition initializer is non-dependent);
+  - coroutine implicit variables (coroutine frame / `__promise` / parameter move copies: created only when the coroutine is non-dependent);
+  - lambda captures (simple captures are closure `Field`s; init-capture variables created via `AstBuilder::init_capture_var` belong to the lambda-introducer's `LambdaData::captures` and may be pack-expanded);
+  - expansion-statement implicit iteration variables and synthesized defaulted-comparison or special-member helper variables.
+
+```rust
 struct RecordData { redecl: Redecl, members: Members /*first, last*/,
                     bases: ListId /*1-based indices into DeclArena::base_specs*/,
                     defn: DefinitionBits /*u64, clang's DefinitionData flags; bits 24–49
@@ -6377,7 +6394,7 @@ file.
 
 ## 14. Tests (`crates/kiln_ast/tests/`)
 - `layout.rs`: `size_of::<ExprNode>() == 20`, `StmtNode == 16`,
-  `DeclNode == 28`, `FunctionData == 24`, `VarData == 24`, `AttrNode == 16`,
+  `DeclNode == 28`, `FunctionData == 24`, `VarData == 28`, `AttrNode == 16`,
   `Option<ExprId> == 4`, and the types.md list.
 - `builder.rs`: dependence propagation per expression kind; value
   categories of the M2 kinds; redeclaration groups; lookup for overload
@@ -12142,7 +12159,12 @@ definition when available and choose a declaration by physical source
 position otherwise. A partial-specialization scope includes both its
 argument pattern and definition position. Template and function
 parameters display their depth and index, including references within
-expression arguments. A contract result uses the same name regardless
+expression arguments. A block-scope local variable referenced in a key
+argument displays its stable `Ast::local_index` (WP-4833) as
+`<name>[local=<index>]` (or `local#<index>` when unnamed), and a
+block-scope structured binding displays `<name>[local=<index>.<binding>]`
+using its holding decomposition variable's `local_index` and its 0-based
+position in `decomp_bindings`. A contract result uses the same name regardless
 of its spelling. Resolved names include their semantic scope. Function
 names include canonical parameter types and cv- and ref-qualifiers.
 A function template also includes its pattern's return type, template

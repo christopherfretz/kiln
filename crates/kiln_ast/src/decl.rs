@@ -1271,7 +1271,7 @@ impl VarEval {
     }
 }
 
-/// Hot payload of variable kinds (24 bytes, spec/ast.md §4.2).
+/// Hot payload of variable kinds (28 bytes, spec/ast.md §4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub struct VarData {
     /// Redeclaration link.
@@ -1284,6 +1284,19 @@ pub struct VarData {
     pub eval: VarEval,
     /// Template link.
     pub templ: TemplLink,
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects in locus order
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833), or
+    /// [`VarData::NO_LOCAL_INDEX`] when not a block-scope local object.
+    /// Instantiated locals carry their pattern variable's index.
+    pub local_index: u32,
+}
+
+impl VarData {
+    /// Sentinel value of [`VarData::local_index`] for variables that are not
+    /// block-scope local objects (globals, static data members, block-scope
+    /// `extern` declarations, and compiler-synthesized implicit variables).
+    pub const NO_LOCAL_INDEX: u32 = u32::MAX;
 }
 
 /// struct / class / union ([class.pre]).
@@ -2230,6 +2243,7 @@ impl Default for DeclArena {
                 spec: VarSpec::new(),
                 eval: VarEval::default(),
                 templ: TemplLink::NONE,
+                local_index: VarData::NO_LOCAL_INDEX,
             }],
             records: vec![RecordData {
                 redecl: DUMMY_REDECL,
@@ -3277,6 +3291,19 @@ impl DeclArena {
             self.bump_decl_gen();
         }
         r
+    }
+
+    /// Records the block-scope local object index (`Ast::local_index`,
+    /// spec/ast.md §4.2; WP-4833) on variable `v`.
+    pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+        self.var_mut(v).local_index = index;
+    }
+
+    /// The block-scope local object index of declaration `d`
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        let idx = self.var(d)?.local_index;
+        (idx != VarData::NO_LOCAL_INDEX).then_some(idx)
     }
 
     /// Sets late variable bits ([`VarSpec::LATE`]: NRVO).

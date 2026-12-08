@@ -1704,6 +1704,37 @@ impl Ast {
         self.decls.holding_binding(self.holding_object(t)?)
     }
 
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects, in declaration
+    /// (locus) order (spec/ast.md §4.2; WP-4833).
+    ///
+    /// - Includes user-declared block-scope variables (automatic, `static`,
+    ///   `thread_local`, `constexpr`, `constinit`), init-statement variables,
+    ///   condition variables, range-based `for` loop variables, structured
+    ///   binding decomposition variables (`DeclArena::is_decomposition`),
+    ///   `catch`-handler exception variables, and block-scope anonymous union
+    ///   objects.
+    /// - Each enclosing function, member function (including methods of local
+    ///   classes), and lambda call operator maintains its own 0-based counter.
+    /// - Instantiated block-scope variables carry their pattern variable's
+    ///   index, so discarded `if constexpr` branches and `template for`
+    ///   expansions never shift indices between a pattern and its
+    ///   instantiations.
+    /// - Returns `None` for non-variables, parameters (`ParmVar` /
+    ///   `ImplicitParam`), structured binding names (`Binding` — identify via
+    ///   `(ast.local_index(ast.decls.binding_decomp(b)?), pos_in_decomp_bindings)`),
+    ///   namespace-scope / global variables, class fields and static data
+    ///   members, variable template specializations, block-scope `extern`
+    ///   declarations, lambda captures (including init-capture variables),
+    ///   and compiler-synthesized implicit variables (range-for
+    ///   `__range`/`__begin`/`__end`, tuple-like structured-binding holding
+    ///   variables, coroutine frame/promise/parameter-move variables,
+    ///   expansion-statement implicit variables, and synthesized comparison
+    ///   or special-member helper variables).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        self.decls.local_index(d)
+    }
+
     // -- redeclarations (§4.4) ------------------------------------------
 
     /// The first declaration of `d`'s entity (`d` itself if not
