@@ -1747,6 +1747,56 @@ impl Ast {
         })
     }
 
+    /// The bound variable template (canonical first declaration) and optional
+    /// `UsingShadow` that an `UnresolvedLookupExpr` variable-template-id names
+    /// (`[temp.names]/2`, `[temp.dep.expr]/3`, spec/ast.md §8.8; WP-4809).
+    ///
+    /// Total: returns `Some((canonical_var_template, using_shadow))` iff `e`
+    /// is an `UnresolvedLookupExpr` whose lookup found one declaration and
+    /// stripping any using-shadow yields a `DeclKind::VarTemplate`. Returns
+    /// `None` for every other expression kind, empty or multi-candidate
+    /// overload sets, ambiguous lookups, function templates, and non-template
+    /// variables.
+    ///
+    /// Shared with written-refs recording (`Sema::written_var_template`) so
+    /// downstream consumers and written-refs follow one rule, including on
+    /// instantiation, default-argument, and partial-specialization copies of
+    /// the `UnresolvedLookupExpr` that carry no written-ref entry, and after
+    /// PCH snapshot or module declaration image deserialization.
+    #[must_use]
+    pub fn unresolved_var_template_with_shadow(
+        &self,
+        e: ExprId,
+    ) -> Option<(DeclId, Option<DeclId>)> {
+        let n = self.exprs.get(e);
+        if n.kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let mut iter = self.lists.iter::<DeclId>(ListId::new(n.b()));
+        let d = iter.next()?;
+        if iter.next().is_some() {
+            return None;
+        }
+        let t = self.strip_shadow(d);
+        if self.decls.get(t).kind() != DeclKind::VarTemplate {
+            return None;
+        }
+        let shadow = self
+            .unresolved_shadow(e, 0)
+            .filter(|&f| f != t && self.decls.get(f).kind() == DeclKind::UsingShadow)
+            .or_else(|| (d != t).then_some(d));
+        Some((self.first(t), shadow))
+    }
+
+    /// The bound variable template (canonical first declaration) that an
+    /// `UnresolvedLookupExpr` variable-template-id names (spec/ast.md §8.8;
+    /// WP-4809). Shorthand for
+    /// [`Self::unresolved_var_template_with_shadow`]`(e).map(|(t, _)| t)`.
+    #[must_use]
+    pub fn unresolved_var_template(&self, e: ExprId) -> Option<DeclId> {
+        self.unresolved_var_template_with_shadow(e).map(|(t, _)| t)
+    }
+
     /// Records what lookup found for the declarations of unresolved
     /// lookup `e` (`found`, parallel to them; spec/ast.md §8.8): an
     /// element of `found` is kept when it is a using-shadow of the
@@ -2750,6 +2800,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::Specialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2829,6 +2880,7 @@ impl AstBuilder<'_> {
             spec: vspec,
             eval: crate::decl::VarEval::default(),
             templ,
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
@@ -2864,6 +2916,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(h, tmpl, params, args, canonical, DeclKind::Var, ty, payload, None)
     }
@@ -2894,6 +2947,7 @@ impl AstBuilder<'_> {
             spec,
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            local_index: crate::decl::VarData::NO_LOCAL_INDEX,
         });
         self.add_partial(
             h,
@@ -3716,5 +3770,98 @@ mod tests {
         let empty_owned = SpecWrittenArgs::Owned(Vec::new());
         assert_eq!(empty_borrowed, empty_owned);
         assert_ne!(empty_borrowed, one);
+    }
+
+    #[test]
+    fn unresolved_var_template_totality_and_rule() {
+        use std::sync::Arc;
+
+        use kiln_source::symbol::Interner;
+
+        use crate::builder::DeclHead;
+        use crate::decl::{DeclKind, FnSpec, VarSpec};
+        use crate::expr::{ExprFlags, NonOdrUse};
+        use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+        let interner = Arc::new(Interner::new());
+        let (v_sym, f_sym, p_sym) =
+            (interner.intern("V"), interner.intern("F"), interner.intern("plain"));
+        let mut ast = Ast::new(interner, TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let loc = Loc::from_raw(10);
+        let params = ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+
+        let plain_var = ast.builder().var(
+            DeclHead::new(tu, DeclName::ident(p_sym), loc),
+            QualType::BOOL,
+            VarSpec::new(),
+            None,
+        );
+        let lit = ast.builder().bool_literal(QualType::BOOL, true, loc);
+        let dre = ast.builder().decl_ref(
+            plain_var,
+            QualType::BOOL,
+            loc,
+            None,
+            NonOdrUse::None,
+            ExprFlags::NONE,
+        );
+        assert_eq!(ast.unresolved_var_template(lit), None);
+        assert_eq!(ast.unresolved_var_template_with_shadow(lit), None);
+        assert_eq!(ast.unresolved_var_template(dre), None);
+
+        let mut mk_vt = |prev_var, prev_tmpl| {
+            let pat = ast.builder().var(
+                DeclHead::new(tu, DeclName::ident(v_sym), loc),
+                QualType::BOOL,
+                VarSpec::new(),
+                prev_var,
+            );
+            (pat, ast.builder().template_decl(DeclKind::VarTemplate, pat, params, prev_tmpl))
+        };
+        let (v_pat1, vt1) = mk_vt(None, None);
+        let (_, vt2) = mk_vt(Some(v_pat1), Some(vt1));
+        let (_, vt_other) = mk_vt(None, None);
+
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let fn_pat = ast.builder().function(
+            DeclHead::new(tu, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::new(),
+            None,
+        );
+        let ft = ast.builder().template_decl(DeclKind::FunctionTemplate, fn_pat, params, None);
+        let shadow =
+            ast.builder().using_shadow(DeclHead::new(tu, DeclName::ident(v_sym), loc), vt2, None);
+
+        let mut mk_ule = |sym, decls: &[DeclId]| {
+            ast.builder().unresolved_lookup(DeclName::ident(sym), decls, false, None, None, loc)
+        };
+        let ule_empty = mk_ule(v_sym, &[]);
+        let ule_var = mk_ule(p_sym, &[plain_var]);
+        let ule_fn = mk_ule(f_sym, &[ft]);
+        let ule_ambig = mk_ule(v_sym, &[vt1, vt_other]);
+        let ule_redecl = mk_ule(v_sym, &[vt2]);
+        let ule_found_shadow = mk_ule(v_sym, &[vt2]);
+        let ule_direct_shadow = mk_ule(v_sym, &[shadow]);
+        assert!(ast.note_unresolved_found(ule_found_shadow, &[shadow]));
+
+        assert_eq!(ast.unresolved_var_template(ule_empty), None);
+        assert_eq!(ast.unresolved_var_template(ule_var), None);
+        assert_eq!(ast.unresolved_var_template(ule_fn), None);
+        assert_eq!(ast.unresolved_var_template(ule_ambig), None);
+        assert_eq!(ast.unresolved_var_template(ule_redecl), Some(vt1));
+        assert_eq!(ast.unresolved_var_template_with_shadow(ule_redecl), Some((vt1, None)));
+        assert_eq!(ast.unresolved_var_template(ule_found_shadow), Some(vt1));
+        assert_eq!(
+            ast.unresolved_var_template_with_shadow(ule_found_shadow),
+            Some((vt1, Some(shadow)))
+        );
+        assert_eq!(ast.unresolved_var_template(ule_direct_shadow), Some(vt1));
+        assert_eq!(
+            ast.unresolved_var_template_with_shadow(ule_direct_shadow),
+            Some((vt1, Some(shadow)))
+        );
     }
 }

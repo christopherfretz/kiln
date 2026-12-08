@@ -2326,7 +2326,6 @@ impl Sema<'_, '_> {
                     if self.ast.decls.builtin_id(e).is_some() {
                         Some(self.intern_empty_complete_routes(&[name]))
                     } else {
-                        self.ast.written_refs.note_unqual_member_call(entry);
                         Some(self.implicit_member_pattern_routes(entry, name))
                     }
                 } else if self.kind_of(e).is_function() {
@@ -2466,12 +2465,10 @@ impl Sema<'_, '_> {
                 && r.qualifier.link() == QualLink::None
                 && r.flags & REF_MEMBER == 0
                 && r.entity.is_some()
+                && self.ast.written_refs.route_set_id(w).is_none()
             {
-                self.ast.written_refs.note_unqual_member_call(w);
-                if self.ast.written_refs.route_set_id(w).is_none() {
-                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
-                    self.ast.written_refs.set_routes(w, rs);
-                }
+                let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                self.ast.written_refs.set_routes(w, rs);
             }
             return;
         }
@@ -2484,12 +2481,10 @@ impl Sema<'_, '_> {
                 && r.qualifier.link() == QualLink::None
                 && r.flags & REF_MEMBER == 0
                 && r.entity.is_some()
+                && self.ast.written_refs.route_set_id(w).is_none()
             {
-                self.ast.written_refs.note_unqual_member_call(w);
-                if self.ast.written_refs.route_set_id(w).is_none() {
-                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
-                    self.ast.written_refs.set_routes(w, rs);
-                }
+                let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                self.ast.written_refs.set_routes(w, rs);
             }
             return;
         }
@@ -2520,7 +2515,6 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        self.ast.written_refs.note_unqual_member_call(entry);
         let rs = self.implicit_member_pattern_routes(entry, name);
         if let Some(old) = spec
             && self.ast.written_refs.spec(old).routes.is_none()
@@ -2624,9 +2618,22 @@ impl Sema<'_, '_> {
         };
         let routes = routes.or_else(|| {
             entity.and_then(|d| {
-                self.unqualified_function_name(&r, d).map(|name| {
-                    self.pattern_function_name_routes(w, self.winner_lookup_key(d), name)
-                })
+                if let Some(name) = self.unqualified_function_name(&r, d) {
+                    Some(self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
+                } else if r.role == RefRole::Expr
+                    && r.qualifier.link() == QualLink::None
+                    && r.flags & REF_MEMBER == 0
+                    && self.is_class_member_fn(d)
+                {
+                    let name = self.ast.decls.get(self.winner_lookup_key(d)).name();
+                    if name == DeclName::EMPTY {
+                        None
+                    } else {
+                        Some(self.implicit_member_pattern_routes(w, name))
+                    }
+                } else {
+                    None
+                }
             })
         });
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
@@ -3081,7 +3088,7 @@ impl Sema<'_, '_> {
 
     /// Peels implicit casts, constant wrappers and parens around `e` as
     /// [`Sema::written_target`] does, to match [`WrittenRefs::take_last_naming`].
-    fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
+    pub(crate) fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
         let exprs = &self.ast.exprs;
         for _ in 0..16 {
             match exprs.get(e).kind() {

@@ -9554,6 +9554,9 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
+        if !ext && prev_ok.is_none() {
+            self.assign_local_index(v, ds);
+        }
         if prev_ok.is_some_and(|p| {
             self.ast.member_spec_info(self.ast.first(p)).is_some_and(|(_, i)| {
                 i.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
@@ -15270,6 +15273,7 @@ impl Sema<'_, '_> {
             };
             let h = if invalid { h.flags(DeclFlags::IMPLICIT.with(DeclFlags::INVALID)) } else { h }; // ledger: born invalid
             let v = self.builder().var(h, ty, VarSpec::new().with_storage(storage), None);
+            self.assign_local_index(v, ds);
             self.note_born_invalid(v);
             // The unnamed object is default-initialized ([dcl.init.general]/7;
             // clang `ActOnUninitializedDecl` from
