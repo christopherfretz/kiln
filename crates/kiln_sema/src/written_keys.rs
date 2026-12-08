@@ -432,6 +432,17 @@ impl KeyScope {
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
+/// Per-ULE early-resolved template-id rows awaiting potential `[over.over]`
+/// retargeting inside an instantiation or `SubstKey` scope (WP-2340 / WP-4810).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TemplateIdRows {
+    pub(crate) entry: WrittenRefId,
+    pub(crate) owner_spec: Option<DeclId>,
+    pub(crate) owner_key: Option<(u32, u32)>,
+    pub(crate) spec: Option<SpecRefId>,
+    pub(crate) key: Option<(ScopeRef, u32)>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
@@ -493,6 +504,17 @@ pub(crate) struct KeyScopes {
     /// step-budget hook to guard against O(N^2) regressions).
     #[cfg(test)]
     dep_loc_scan_steps: usize,
+    /// Per-ULE early-resolved template-id rows (`SpecRefId` / `SubstRef` slot)
+    /// awaiting potential `[over.over]` retargeting (`repoint_written_name`,
+    /// WP-2340 / WP-4810). Keyed by the substituted `UnresolvedLookupExpr` so
+    /// interleaved calls, duplicate template-ids, and unqualified static member
+    /// function templates never clobber one another.
+    pub(crate) template_id_rows: FxHashMap<ExprId, TemplateIdRows>,
+    /// Maps a parse-time early-resolved template-id `DeclRefExpr` inside a
+    /// template pattern (`P p = &f<int>;`) to its pattern `WrittenRefId`, so
+    /// each instantiation pushes its own `SpecRef`/`SubstRef` row without ever
+    /// mutating the shared pattern entry (WP-2340 / WP-4810).
+    pub(crate) template_id_pattern_entries: FxHashMap<ExprId, WrittenRefId>,
     /// Incremental index of dependent `WrittenRefs` entries keyed by `range.lo`
     /// (first entry per location), populated lazily on demand so `Deduction`
     /// failure-site lookups run in amortized O(1).

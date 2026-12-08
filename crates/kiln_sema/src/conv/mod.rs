@@ -1093,6 +1093,7 @@ fn bind_reference(
             return bind_reference(s, x, to, ctx);
         }
         s.rerun_template_id_resolution(e, r_un);
+        s.note_matched_template_id_spec(e, r_un);
         let target = s.ast.types.qualify(r_un, rq);
         // clang `FK_ReferenceInitFailed`: the referee as written.
         let Some(scs) = standard_conversion(s, e, r_un, ConvCtx::Initialization) else {
@@ -1598,6 +1599,7 @@ pub fn implicit_convert(
     // reuses the resolution of its check, a condition resolved it before).
     if ctx != ConvCtx::Condition {
         s.rerun_template_id_resolution(e, to);
+        s.note_matched_template_id_spec(e, to);
     }
     let (fr, tr) = (s.ast.types.as_record(from), s.ast.types.as_record(to));
     if tr.is_some() {

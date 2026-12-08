@@ -9815,11 +9815,22 @@ tool that reports on a call) finds the entry of its name by location.
   entries, refreshing its lookup provenance such as `udir`; before
   WP-2326 the entry kept the early one). Inside a template instantiation
   or active substitution key scope (WP-2340, WP-4810),
-  `repoint_written_name` likewise updates the per-specialization
-  `SpecRef` and active `SubstRef` rows (including `entity`, `found`,
-  `udir`, and `routes`) — for both `UnresolvedLookupExpr` and
-  dependent-qualifier `DependentScopeDeclRefExpr` template-ids — rather
-  than leaving them pointing at the early specialization.
+  `repoint_written_name` never mutates a shared pattern entry:
+  early-resolved rebuilt template-ids are tracked per
+  `UnresolvedLookupExpr` (`KeyScopes::template_id_rows`, surviving
+  interleaved calls, duplicate template-ids in one call, unqualified
+  static member function templates, and alias substitution keys) and
+  update their own `SpecRef` and active `SubstRef` rows (including
+  `entity`, `found`, `udir`, and `routes`) for both
+  `UnresolvedLookupExpr` and dependent-qualifier
+  `DependentScopeDeclRefExpr` template-ids; a shared non-dependent
+  template-id inside a template resolved against a dependent target type
+  (`P p = &f<int>;`) leaves its shared pattern entry intact and pushes
+  per-specialization `SpecRef` / `SubstRef` rows (with definition-time
+  per-candidate `udir` and `routes` provenance) for both retargeted and
+  matched instantiations; and any unmapped retarget inside an
+  instantiation fails closed with a `SpecMiss` (and poisons any active
+  substitution key scope).
 - **Where the location is**, for each way of writing the name:
 
 | written | expression | `loc()` | the entry |

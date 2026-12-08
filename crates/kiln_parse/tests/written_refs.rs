@@ -22421,3 +22421,219 @@ int driver() {{ return concrete_use() + inst_use(1); }}
 
     assert_eq!(check("N"), check("M"));
 }
+
+/// WP-4810 / WP-2340: per-ULE tracking of early-resolved template-ids survives
+/// interleaved overload resolution (`take2(&f<T>, g<T>(t))`), duplicate
+/// template-ids in one call (`take_dup(&f<T>, &f<T>)`), unqualified static
+/// member function templates (`&sm<T>` in both class template and non-template
+/// class), and alias `SubstKey` evaluation (`using R = decltype(take2(...))`).
+#[test]
+fn wp4810_over_over_per_ule_interleaved_duplicate_static_member_and_alias() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let src = "\
+namespace A { template <class T> int f(T); }
+namespace B { template <class T, class U> int f(T, U); }
+using namespace A;
+using namespace B;
+template <class T> int g(T);
+int take2(int (*)(int, long), int);
+int take_dup(int (*)(int, long), int (*)(int, long));
+template <class T> int interleaved(T t) { return take2(&f<T>, g<T>(t)); }
+template <class T> int duplicate(T) { return take_dup(&f<T>, &f<T>); }
+template <class T> using AliasInterleaved = decltype(take2(&f<T>, g<T>(T())));
+template <class X> struct C {
+  template <class T> static int sm(T);
+  template <class T, class U> static int sm(T, U);
+  template <class T> int run() { int (*p)(T, long) = &sm<T>; return p(T{}, 1L); }
+};
+struct Plain {
+  template <class T> static int sm(T);
+  template <class T, class U> static int sm(T, U);
+  template <class T> int run() { int (*p)(T, long) = &sm<T>; return p(T{}, 1L); }
+};
+int driver() {
+  AliasInterleaved<int> a = interleaved(1) + duplicate(2);
+  C<int> c;
+  Plain pl;
+  return a + c.run<int>() + pl.run<int>();
+}
+";
+    let (ast, sm, dump) = parse_wp4810_verified(src);
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(&sm, ast.decls.get(d).loc());
+    let find_decl = |line: u32, needle: &str, kind: DeclKind| {
+        let want = pos_in(src, line, needle);
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && pos(d) == want)
+            .unwrap_or_else(|| panic!("missing {kind:?} at {line}:{needle}\n{dump}"))
+    };
+
+    let d_bf = find_decl(2, "f(", DeclKind::FunctionTemplate);
+    let d_udir_b = find_decl(4, "using namespace B", DeclKind::UsingDirective);
+    let d_g = find_decl(5, "g(", DeclKind::FunctionTemplate);
+    let c_sm2_pos = pos_in(src, 13, "sm(");
+    let plain_sm2 = find_decl(18, "sm(", DeclKind::FunctionTemplate);
+
+    // 1. Interleaved `take2(&f<T>, g<T>(t))`: `f` retargeted to B::f<int, long> udir=B,
+    // and `g` stays g<int>.
+    let id_inter_f = entry_at(t, &sm, pos_in(src, 8, "f<"));
+    assert_ne!(t.get(id_inter_f).flags & REF_DEPENDENT, 0);
+    let specs_inter_f: Vec<_> = t.specs_of(id_inter_f).collect();
+    assert_eq!(specs_inter_f.len(), 1, "interleaved f SpecRef\n{dump}");
+    assert_eq!(pos(specs_inter_f[0].1.entity.unwrap()), pos(d_bf), "interleaved f entity\n{dump}");
+    assert_eq!(specs_inter_f[0].1.found, Some(d_bf), "interleaved f found\n{dump}");
+    assert_eq!(specs_inter_f[0].1.udir, Some(d_udir_b), "interleaved f udir=B\n{dump}");
+
+    let id_inter_g = entry_at(t, &sm, pos_in(src, 8, "g<"));
+    let specs_inter_g: Vec<_> = t.specs_of(id_inter_g).collect();
+    assert_eq!(specs_inter_g.len(), 1, "interleaved g SpecRef\n{dump}");
+    assert_eq!(pos(specs_inter_g[0].1.entity.unwrap()), pos(d_g), "interleaved g entity\n{dump}");
+
+    // 2. Duplicate `take_dup(&f<T>, &f<T>)`: BOTH occurrences point to B::f<int, long> udir=B.
+    let line9 = src.lines().nth(8).expect("line 9");
+    let first_col = line9.find("&f<").expect("first &f<") as u32 + 2;
+    let second_col = line9.rfind("&f<").expect("second &f<") as u32 + 2;
+    assert_ne!(first_col, second_col);
+    for col in [first_col, second_col] {
+        let id = entry_at(t, &sm, (9, col));
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 1, "duplicate f at 9:{col}\n{dump}");
+        assert_eq!(
+            pos(specs[0].1.entity.unwrap()),
+            pos(d_bf),
+            "duplicate f entity 9:{col}\n{dump}"
+        );
+        assert_eq!(specs[0].1.found, Some(d_bf), "duplicate f found 9:{col}\n{dump}");
+        assert_eq!(specs[0].1.udir, Some(d_udir_b), "duplicate f udir 9:{col}\n{dump}");
+    }
+
+    // 3. Unqualified static member function template `&sm<T>` in class template C<int>
+    // and in non-template class Plain: both retargeted to 2-param `sm<int, long>`.
+    for (line, want_pos, label) in
+        [(14u32, c_sm2_pos, "C<int>::sm"), (19, pos(plain_sm2), "Plain::sm")]
+    {
+        let id = entry_at(t, &sm, pos_in(src, line, "sm<"));
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 1, "{label} SpecRef\n{dump}");
+        assert_eq!(pos(specs[0].1.entity.unwrap()), want_pos, "{label} entity\n{dump}");
+        assert_eq!(pos(specs[0].1.found.unwrap()), want_pos, "{label} found\n{dump}");
+    }
+
+    // 4. Alias SubstKey `AliasInterleaved<int>`: both SpecRef and SubstRef point to
+    // B::f<int, long> udir=B, and unaccounted=0.
+    let id_alias_f = entry_at(t, &sm, pos_in(src, 10, "f<"));
+    let specs_alias: Vec<_> = t.specs_of(id_alias_f).collect();
+    assert_eq!(specs_alias.len(), 1, "alias f SpecRef\n{dump}");
+    assert_eq!(pos(specs_alias[0].1.entity.unwrap()), pos(d_bf), "alias f SpecRef entity\n{dump}");
+    assert_eq!(specs_alias[0].1.found, Some(d_bf), "alias f SpecRef found\n{dump}");
+    assert_eq!(specs_alias[0].1.udir, Some(d_udir_b), "alias f SpecRef udir=B\n{dump}");
+    let substs_alias: Vec<_> = t.subst_rows_of(id_alias_f).collect();
+    assert_eq!(substs_alias.len(), 1, "alias f SubstRef\n{dump}");
+    assert_eq!(
+        pos(substs_alias[0].1.entity.unwrap()),
+        pos(d_bf),
+        "alias f SubstRef entity\n{dump}"
+    );
+    assert_eq!(substs_alias[0].1.found, Some(d_bf), "alias f SubstRef found\n{dump}");
+    assert_eq!(substs_alias[0].1.udir, Some(d_udir_b), "alias f SubstRef udir=B\n{dump}");
+    assert!(dump.contains("unaccounted=0"), "expected unaccounted=0:\n{dump}");
+    assert!(!dump.contains("unaccounted=1"), "unexpected unaccounted row:\n{dump}");
+}
+
+/// WP-4810 / WP-2340: a shared non-dependent template-id (`P p = &f<int>;`)
+/// inside a template with a dependent target type never mutates the shared
+/// pattern entry from inside an instantiation; in both instantiation orders
+/// (retarget-first and match-first), the pattern entry stays unchanged and each
+/// instantiation records its own `SpecRef` row (`B::f<int, long> udir=B` and
+/// `A::f<int> udir=A`).
+#[test]
+fn wp4810_over_over_nondep_in_template_preserves_pattern_and_emits_spec_rows() {
+    use kiln_ast::decl::DeclKind;
+
+    let src = "\
+namespace A { template <class T> int f(T); }
+namespace B { template <class T, class U> int f(T, U); }
+using namespace A;
+using namespace B;
+template <class T> int g(T);
+template <class P> int use_ba() {
+  P p = &f<int>;
+  return p != nullptr;
+}
+template <class P> int use_ab() {
+  P p = &f<int>;
+  return p != nullptr;
+}
+template <class P, class T> using CastR = decltype((void)g<T>(T{}), static_cast<P>(&f<int>));
+int driver() {
+  int a = use_ba<int (*)(int, long)>() + use_ba<int (*)(int)>();
+  int b = use_ab<int (*)(int)>() + use_ab<int (*)(int, long)>();
+  CastR<int (*)(int, long), int> p1 = nullptr;
+  CastR<int (*)(int), int> p2 = nullptr;
+  return a + b + (p1 != nullptr) + (p2 != nullptr);
+}
+";
+    let (ast, sm, dump) = parse_wp4810_verified(src);
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(&sm, ast.decls.get(d).loc());
+    let find_decl = |line: u32, needle: &str, kind: DeclKind| {
+        let want = pos_in(src, line, needle);
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && pos(d) == want)
+            .unwrap_or_else(|| panic!("missing {kind:?} at {line}:{needle}\n{dump}"))
+    };
+
+    let tmpl_a = find_decl(1, "f(", DeclKind::FunctionTemplate);
+    let tmpl_b = find_decl(2, "f(", DeclKind::FunctionTemplate);
+    let udir_first = find_decl(3, "using namespace A", DeclKind::UsingDirective);
+    let udir_second = find_decl(4, "using namespace B", DeclKind::UsingDirective);
+
+    for (line, label) in [(7u32, "use_ba"), (11, "use_ab"), (14, "CastR")] {
+        let id = entry_at(t, &sm, pos_in(src, line, "f<"));
+        let r = t.get(id);
+        // Shared pattern entry stays untouched: A::f<int> with udir=A.
+        assert_eq!(pos(r.entity.unwrap()), pos(tmpl_a), "{label} pattern entity untouched\n{dump}");
+        assert_eq!(r.found, Some(tmpl_a), "{label} pattern found untouched\n{dump}");
+        assert_eq!(
+            t.using_directive(id),
+            Some(udir_first),
+            "{label} pattern udir untouched\n{dump}"
+        );
+
+        // Each instantiation gets its own per-specialization row (A and B).
+        let specs: Vec<_> = t.specs_of(id).collect();
+        assert_eq!(specs.len(), 2, "{label} expects 2 SpecRef rows (A and B)\n{dump}");
+        let mut saw_a = false;
+        let mut saw_b = false;
+        for (_, sr) in specs {
+            if sr.found == Some(tmpl_a) {
+                assert_eq!(pos(sr.entity.unwrap()), pos(tmpl_a), "{label} A spec entity\n{dump}");
+                assert_eq!(sr.udir, Some(udir_first), "{label} A spec udir=A\n{dump}");
+                saw_a = true;
+            } else if sr.found == Some(tmpl_b) {
+                assert_eq!(pos(sr.entity.unwrap()), pos(tmpl_b), "{label} B spec entity\n{dump}");
+                assert_eq!(sr.udir, Some(udir_second), "{label} B spec udir=B\n{dump}");
+                saw_b = true;
+            } else {
+                panic!("{label} unexpected SpecRef: {sr:?}\n{dump}");
+            }
+        }
+        assert!(saw_a && saw_b, "{label} missing A ({saw_a}) or B ({saw_b})\n{dump}");
+    }
+    // CastR SubstKeys also record distinct SubstRef rows (A and B) with unaccounted=0.
+    let id_cast = entry_at(t, &sm, pos_in(src, 14, "f<"));
+    let substs_cast: Vec<_> = t.subst_rows_of(id_cast).collect();
+    assert_eq!(substs_cast.len(), 2, "CastR expects 2 SubstRef rows (A and B)\n{dump}");
+    assert!(
+        substs_cast.iter().any(|(_, sr)| sr.found == Some(tmpl_a) && sr.udir == Some(udir_first))
+    );
+    assert!(
+        substs_cast.iter().any(|(_, sr)| sr.found == Some(tmpl_b) && sr.udir == Some(udir_second))
+    );
+    assert!(dump.contains("unaccounted=0"), "expected unaccounted=0:\n{dump}");
+    assert!(!dump.contains("unaccounted=1"), "unexpected unaccounted row:\n{dump}");
+}
