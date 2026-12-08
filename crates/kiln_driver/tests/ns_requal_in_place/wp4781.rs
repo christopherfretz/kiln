@@ -121,11 +121,15 @@ fn assert_certifies_in_place(label: &str, source: &str, decl_anchor: &str, sel_n
                 RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             let chosen = opening_nth(fe, "detail", sel_nth);
             let acme = ast.symbols().intern("acme");
-            let detail = ast.symbols().intern("detail");
+            let parts: Vec<&str> = decl_anchor.split("::").collect();
+            let mut expected = vec![acme];
+            for &seg in &parts[1..parts.len() - 1] {
+                expected.push(ast.symbols().intern(seg));
+            }
             let terminal = redecl_row(fe, source, decl_anchor);
             assert_eq!(
                 respell_out_of_line_in_place(&session, terminal, &[chosen], acme),
-                Ok(vec![acme, detail]),
+                Ok(expected),
                 "{label} c{compat} out_of_line"
             );
             for form in FORMS {
@@ -817,6 +821,18 @@ int legacy::detail::anchor() { return 0; }
         1,
     ),
     (
+        "external-using-inside-moved-nested-opening",
+        "\
+namespace other_ns { int helper() { return 1; } }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { namespace sub { using other_ns::helper; using namespace other_ns; int anchor(); } }
+namespace legacy::detail { int keep_after() { return 2; } }
+int legacy::detail::sub::anchor() { return 0; }
+",
+        "legacy::detail::sub::anchor",
+        1,
+    ),
+    (
         "non-split-rename-unchanged",
         "\
 namespace legacy::detail { int f(int); }
@@ -908,5 +924,207 @@ using legacy::detail::f;
                 "split session c{compat} must refuse split TU-scope using"
             );
         });
+    }
+}
+
+/// WP-4781: namespace-scope `using`-decl, `using enum`, and
+/// `using namespace` inside a MOVED opening of a split namespace are visible to
+/// later retained openings, later retained out-of-line definitions, TU-scope
+/// `using namespace` directives, and old-path qualified uses. Moving the
+/// opening out of `legacy::detail` into `acme::detail` silently changes lookup
+/// in every shape below (clang 19 & 22 exit `0 -> 1`).
+const MOVED_USING_LEAK_ORACLE_CASES: &[(&str, &str, &str, usize, &str)] = &[
+    (
+        "shape-a-global-helper-shadowed-by-moved-using",
+        "\
+namespace other_ns { int helper(long) { return 0; } }
+int helper(int) { return 1; }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+namespace legacy::detail { int g() { return helper(42L); } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::helper;",
+    ),
+    (
+        "shape-b-retained-overload-shadowed-by-moved-using",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace legacy::detail { int f(int) { return 1; } }
+namespace legacy::detail { using other_ns::f; int anchor(); }
+namespace legacy::detail { int g() { return f(42L); } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::f;",
+    ),
+    (
+        "shape-c-qualified-old-path-finds-moved-using",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace legacy::detail { int f(int) { return 1; } }
+namespace legacy::detail { using other_ns::f; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::f(42L); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::f;",
+    ),
+    (
+        "shape-d-using-enum-in-moved-opening",
+        "\
+namespace other_ns { enum class E { A = 0 }; }
+constexpr int A = 1;
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using enum other_ns::E; int anchor(); }
+namespace legacy::detail { int g() { return static_cast<int>(A); } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using enum other_ns::E;",
+    ),
+    (
+        "shape-e-type-using-in-moved-opening",
+        "\
+namespace other_ns { struct T { char c[4]; }; }
+struct T { char c[1]; };
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::T; int anchor(); }
+namespace legacy::detail { int g() { return sizeof(T) == 4 ? 0 : 1; } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::T;",
+    ),
+    (
+        "shape-k-using-directive-in-moved-opening-retained-fallback",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace fallback { int f(int) { return 1; } }
+namespace legacy::detail { using namespace fallback; }
+namespace legacy::detail { using namespace other_ns; int anchor(); }
+namespace legacy::detail { int g() { return f(42L); } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using namespace other_ns;",
+    ),
+    (
+        "shape-k2-using-directive-in-moved-opening-global",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+int f(int) { return 1; }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using namespace other_ns; int anchor(); }
+namespace legacy::detail { int g() { return f(42L); } }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using namespace other_ns;",
+    ),
+    (
+        "shape-k3-using-directive-in-moved-opening-qualified",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace fallback { int f(int) { return 1; } }
+namespace legacy::detail { using namespace fallback; }
+namespace legacy::detail { using namespace other_ns; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int main() { return legacy::detail::f(42L); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using namespace other_ns;",
+    ),
+    (
+        "shape-inline-ns-moved-using",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace legacy::detail { int f(int) { return 1; } }
+namespace legacy::detail { inline namespace v1 { using other_ns::f; int anchor(); } }
+namespace legacy::detail { int g() { return f(42L); } }
+int legacy::detail::v1::anchor() { return 0; }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::v1::anchor",
+        1,
+        "namespace legacy::detail { inline namespace v1 {",
+    ),
+    (
+        "shape-ool-retained-def-after-moved-using",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace legacy::detail { int f(int) { return 1; } int g(); }
+namespace legacy::detail { using other_ns::f; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+int legacy::detail::g() { return f(42L); }
+int main() { return legacy::detail::g(); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::f;",
+    ),
+    (
+        "shape-tu-using-dir-sees-moved-using",
+        "\
+namespace other_ns { int f(long) { return 0; } }
+namespace legacy::detail { int f(int) { return 1; } }
+namespace legacy::detail { using other_ns::f; int anchor(); }
+int legacy::detail::anchor() { return 0; }
+using namespace legacy::detail;
+int main() { return f(42L); }
+",
+        "legacy::detail::anchor",
+        1,
+        "namespace legacy::detail { using other_ns::f;",
+    ),
+];
+
+#[test]
+fn wp4781_moved_opening_using_leaks_refuse_and_match_clang_oracle() {
+    for &(label, source, anchor, sel_nth, moved_open_prefix) in MOVED_USING_LEAK_ORACLE_CASES {
+        let edited = source
+            .replacen(
+                moved_open_prefix,
+                &moved_open_prefix.replacen(
+                    "namespace legacy::detail",
+                    "namespace acme::detail",
+                    1,
+                ),
+                1,
+            )
+            .replacen("int legacy::detail::anchor()", "int ::acme::detail::anchor()", 1)
+            .replacen("int legacy::detail::v1::anchor()", "int ::acme::detail::v1::anchor()", 1);
+        let sources = Sources::new("", source);
+        for compat in ["19", "22"] {
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-orig"), source)
+            {
+                assert_eq!(rc, 0, "{label} c{compat}: original program must exit 0");
+            }
+            if let Some(rc) =
+                run_clang_exit_code(&sources, compat, &format!("{label}-edit"), &edited)
+            {
+                assert_eq!(
+                    rc, 1,
+                    "{label} c{compat}: naive in-place edit must silently change exit code 0 -> 1"
+                );
+            }
+        }
+        assert_refuses_in_place(label, source, anchor, sel_nth);
     }
 }
