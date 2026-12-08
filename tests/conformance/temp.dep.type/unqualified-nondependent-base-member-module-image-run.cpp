@@ -8,7 +8,7 @@
 //@ skip(clang): kiln-only flags
 //@ expect: run
 //@ std: c++20
-//@ stdout: 11 100
+//@ stdout: 11 9 100 100
 import nondep_base_bound_mod;
 extern "C" int printf(const char *, ...);
 
@@ -27,5 +27,5 @@ struct VConflict : virtual MVBase {
 int main() {
   MSmall<Conflict> s;
   MVSmall<VConflict> vs;
-  printf("%d %d\n", s.u(), vs.u());
+  printf("%d %d %d %d\n", s.u(), s.gen_lam(), vs.u(), vs.gen_lam());
 }

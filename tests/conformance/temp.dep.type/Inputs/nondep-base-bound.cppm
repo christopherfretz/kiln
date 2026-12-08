@@ -18,8 +18,16 @@ export struct MVMid : virtual MVBase {};
 
 export template <class T> struct MSmall : MBase, T {
   int u() { return field + ov(1) + tmpl(0) + tmpl<int>(0); }
+  int gen_lam() {
+    return [this](auto x) {
+      return [this, x](auto y) { return field + ov(y) + tmpl(y) + ov(x); }(x);
+    }(1);
+  }
 };
 
 export template <class T> struct MVSmall : MVMid, T {
   int u() { return field + ov(1) + vf(); }
+  int gen_lam() {
+    return [this](auto x) { return field + ov(x) + vf(); }(1);
+  }
 };

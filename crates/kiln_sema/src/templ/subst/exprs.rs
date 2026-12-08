@@ -1041,20 +1041,65 @@ impl Substituter<'_, '_, '_> {
                 };
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
                 let shadow = ex(self).decl_ref_extra(e).and_then(|x| x.found_decl);
-                // [temp.dep.type]: an unqualified member name inside a class
-                // template with a dependent base that bound to a member of a
-                // non-dependent base at template definition time stays bound
-                // to that member and must not re-lookup into dependent bases
-                // at instantiation (WP-4802).
-                let r = if qual.is_none()
+                // [temp.dep.type]: an unqualified member name that bound to a
+                // member of a non-dependent base class stays bound to that base
+                // across single and multi-level (member template / generic
+                // lambda) substitutions instead of re-looking up across
+                // dependent bases (WP-4802).
+                let ovl_bound_owner = if qual.is_none()
                     && arrow
-                    && targs.is_none()
-                    && !self.sema.ovl.members.contains_key(&e)
-                    && self.sema.kind_of(m) != DeclKind::VarTemplate
-                    && self.sema.ast.spec_info(m).is_none()
-                    && self.is_implicit_inherited_base_member(orig_base, m, shadow)
+                    && let Some(ovl) = self.sema.ovl.members.get(&e)
+                    && ovl.implicit
                 {
-                    self.rebuild_implicit_bound_member(base, m, shadow, loc, op, arrow)?
+                    self.sema.single_inherited_base_owner(ovl.def, &ovl.found)
+                } else {
+                    None
+                };
+                let single_bound_owner =
+                    if qual.is_none() && arrow && !self.sema.ovl.members.contains_key(&e) {
+                        self.implicit_inherited_base_owner(orig_base, m, shadow)
+                    } else {
+                        None
+                    };
+                let r = if let Some(owner) = ovl_bound_owner {
+                    let owner = self.find_instantiated_decl(owner, loc)?;
+                    let owner = self.sema.ast.definition(owner).unwrap_or(owner);
+                    self.sema.pattern_member_access = true;
+                    let r = self.sema.act_on_template_member_bound(
+                        base,
+                        Some(owner),
+                        name,
+                        targs,
+                        false,
+                        loc,
+                        op,
+                        arrow,
+                    );
+                    self.sema.pattern_member_access = false;
+                    r
+                } else if let Some(owner) = single_bound_owner {
+                    if targs.is_none()
+                        && self.sema.kind_of(m) != DeclKind::VarTemplate
+                        && self.sema.ast.spec_info(m).is_none()
+                    {
+                        self.rebuild_implicit_bound_member(base, m, shadow, loc, op, arrow)?
+                    } else {
+                        let owner = self.find_instantiated_decl(owner, loc)?;
+                        let owner = self.sema.ast.definition(owner).unwrap_or(owner);
+                        self.sema.pattern_member_access = true;
+                        let r = self.sema.act_on_template_member_bound(
+                            base,
+                            Some(owner),
+                            name,
+                            targs,
+                            false,
+                            loc,
+                            op,
+                            arrow,
+                        );
+                        self.sema.pattern_member_access = false;
+                        r
+                    }
                 } else {
                     self.sema.pattern_member_access = true;
                     let r = self
@@ -2779,39 +2824,35 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// True if `orig_base` peels implicit casts to an implicit `CXXThisExpr`
-    /// of a class with a dependent base and `m` (or its using-shadow `shadow`)
-    /// is inherited from a non-dependent base class rather than declared
-    /// directly in that class (`[temp.dep.type]`, WP-4802).
-    fn is_implicit_inherited_base_member(
+    /// If `orig_base` peels implicit casts to an implicit `CXXThisExpr` of
+    /// class `C` and `m` (or its using-shadow `shadow`) belongs to a base
+    /// `CXXRecord` `B` distinct from `C`, returns `Some(B)` (`[temp.dep.type]`,
+    /// WP-4802). Does not require `C` to still have dependent bases so
+    /// multi-level substitutions (e.g., generic lambdas inside an already
+    /// instantiated class template specialization) preserve the base binding.
+    fn implicit_inherited_base_owner(
         &self,
         mut orig_base: ExprId,
         m: DeclId,
         shadow: Option<DeclId>,
-    ) -> bool {
+    ) -> Option<DeclId> {
         let exprs = &self.sema.ast.exprs;
         for _ in 0..16 {
             match exprs.get(orig_base).kind() {
                 ExprKind::ImplicitCastExpr => orig_base = exprs.operand(orig_base),
                 ExprKind::CXXThisExpr => {
                     if !exprs.this_is_implicit(orig_base) {
-                        return false;
+                        return None;
                     }
                     let bt = self.sema.ety(orig_base);
-                    let Some(obj) = self.sema.pointee_sugared(bt) else { return false };
-                    let Some(cls) = self.sema.ast.types.as_record(obj) else { return false };
-                    if !self.sema.has_dependent_bases(cls) {
-                        return false;
-                    }
-                    let via = shadow.unwrap_or(m);
-                    let Some(owner) = self.sema.ast.decls.get(via).ctx() else { return false };
-                    return self.sema.kind_of(owner) == DeclKind::CXXRecord
-                        && self.sema.ast.first(owner) != self.sema.ast.first(cls);
+                    let obj = self.sema.pointee_sugared(bt)?;
+                    let cls = self.sema.ast.types.as_record(obj)?;
+                    return self.sema.single_inherited_base_owner(cls, &[shadow.unwrap_or(m)]);
                 }
-                _ => return false,
+                _ => return None,
             }
         }
-        false
+        None
     }
 
     /// Rebuilds an unqualified implicit-`this` member access that bound at

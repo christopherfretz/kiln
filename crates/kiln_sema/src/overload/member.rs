@@ -312,7 +312,24 @@ impl Sema<'_, '_> {
         class: DeclId,
         via: &[DeclId],
     ) -> Option<DeclId> {
-        if via.is_empty() || !self.has_dependent_bases(class) {
+        if !self.has_dependent_bases(class) {
+            return None;
+        }
+        self.single_inherited_base_owner(class, via)
+    }
+
+    /// When every found declaration `via` (non-empty) of an unqualified member
+    /// lookup belongs to a single base `CXXRecord` `B` distinct from `class`,
+    /// returns `Some(B)` (its definition when available). Used both at
+    /// definition time (`bound_non_dependent_base_owner`) and across
+    /// multi-level template/generic-lambda substitutions where `class` is
+    /// already instantiated (`[temp.dep.type]`, WP-4802).
+    pub(crate) fn single_inherited_base_owner(
+        &self,
+        class: DeclId,
+        via: &[DeclId],
+    ) -> Option<DeclId> {
+        if via.is_empty() {
             return None;
         }
         let class_first = self.ast.first(class);

@@ -930,7 +930,11 @@ the name or let `T` dominate a virtual base):
   `Sema::implicit_member_overload` / `Sema::implicit_member_template_id`; at
   instantiation, `Sema::act_on_template_member_bound` / `Sema::member_access_in`
   looks the name up in that bound base while keeping `nns = None` and
-  `naming = def`.
+  `naming = def`. Across multi-level substitutions (e.g., generic lambdas or
+  nested generic lambdas inside a class template or member function template),
+  subsequent substitutions recover the same bound base class from the implicit
+  `OvlMember` (`ovl.found`) or `MemberExpr` (`Sema::single_inherited_base_owner`)
+  so the definition-time binding is preserved at every nesting depth.
 - Explicit `this->field`, `(*this).field`, `x.field`, and `Small::field`
   remain dependent member lookups across the instantiated class (and continue
   to diagnose ambiguity or apply virtual-base dominance from `T`).
